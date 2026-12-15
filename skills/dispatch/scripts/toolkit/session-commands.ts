@@ -50,16 +50,18 @@ import { configRootOf, loadPhases } from "./host-config.ts";
 import { incrementStates } from "./increments.ts";
 import {
   appendRecords,
+  bindPaths,
   confirmGate,
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
   levelGate,
   stampRecords,
+  withBindHashes,
 } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
-import type { RecordInput } from "./records.ts";
+import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
 interface SeedOptions {
@@ -100,9 +102,11 @@ const verifySeededSession = (
   for (const seed of expected.seeds) {
     const found = records.find((row) => row.kind === seed.kind);
 
+    const stored = found?.kind === "bind" ? bindPaths(found.data) : found?.data;
+
     if (
       found === undefined ||
-      stableValue([found.by, found.quote, found.data]) !==
+      stableValue([found.by, found.quote, stored]) !==
         stableValue([seed.by, seed.quote, seed.data])
     ) {
       throw mismatch(`${dir} holds a different ${seed.kind} record`);
@@ -116,6 +120,7 @@ interface SeedSource {
   sessionId: string;
   designPath: string;
   seeds: RecordInput[];
+  hashes: Hashes;
   admit: (increment: string) => void;
 }
 
@@ -255,6 +260,7 @@ const readSeedSource = (
     sessionId: designManifest.sessionId,
     designPath,
     seeds,
+    hashes,
     admit,
   } satisfies SeedSource;
 };
@@ -270,7 +276,7 @@ export const seedIncrement = async ({
   phases,
 }: SeedOptions) => {
   const source = readSeedSource(designSession, repositoryRoot, phases);
-  const { design, designPath, seeds } = source;
+  const { design, designPath, seeds, hashes } = source;
 
   source.admit(increment);
 
@@ -312,7 +318,9 @@ export const seedIncrement = async ({
           increment,
           objective,
         }),
-        stampRecords(seeds, 1, instant)
+        stampRecords(seeds, 1, instant).map((row) =>
+          row.kind === "bind" ? withBindHashes(row, hashes) : row
+        )
       );
 
       return { dir: fs.realpathSync(dir), reused: false };

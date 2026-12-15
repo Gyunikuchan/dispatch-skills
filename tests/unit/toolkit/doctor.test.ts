@@ -19,6 +19,7 @@ import {
   doctorReportWithProbe,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
   defined,
@@ -525,7 +526,9 @@ test("doctor reports the session host and keeps it inside the capped summary", a
       source: "declared",
     });
     assert.ok(Buffer.byteLength(JSON.stringify(declared.value)) > 1024);
-    assert.ok(Buffer.byteLength(declared.out.summary) <= 2048);
+    assert.ok(
+      Buffer.byteLength(declared.out.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
+    );
     assert.ok(
       declared.out.summary.includes(
         '"host":{"platform":"copilot","source":"declared"}'

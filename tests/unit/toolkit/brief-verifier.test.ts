@@ -9,6 +9,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   defined,
+  flag,
   listOf,
   optional,
   readJson,
@@ -238,20 +239,414 @@ test("a re-check of cycle h reuses assignment.json and names the next report and
   }
 });
 
-test("a re-check refuses --init-assignment because the cycle already holds its assignment", async () => {
+const SCAFFOLD_VALUE = withFields({
+  assignmentPath: text,
+  scaffolded: flag,
+  warnings: optional(listOf(text)),
+});
+
+const assignmentRows = withFields({
+  claims: listOf(withFields({ id: text, req: text, claim: text })),
+  uncovered: optional(listOf(withFields({ req: text, reason: text }))),
+});
+
+const cycleAssignment = (f: Fixture, cycle = "1") =>
+  readJson(
+    path.join(f.session, "verification", cycle, "assignment.json"),
+    assignmentRows
+  );
+
+/** Binds the fixture spec and `plan` (a plan source) for the verifier; a render then reads the plan from the ledger. */
+const bindPlan = async (f: Fixture, plan: string) => {
+  f.artifact("work.spec.md", SPEC);
+  f.artifact("work.plan.md", plan);
+
+  await appendRecords(
+    f.session,
+    recordInput({
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind",
+      data: { spec: "work.spec.md", plan: "work.plan.md" },
+    }),
+    f.deps
+  );
+};
+
+/** A plan whose criteria are the `[title, Satisfies]` entries, SC1 first. */
+const criteriaPlan = (criteria: readonly (readonly [string, string])[]) => {
+  const labels = criteria.map((_, index) => `SC${index + 1}`);
+
+  return planSource()
+    .replace("| none | SC1 |", `| none | ${labels.join(", ")} |`)
+    .replace(
+      /- \[SC1\][\s\S]*?(?=\n## Verification Plan)/u,
+      criteria
+        .map(
+          ([title, satisfies], index) =>
+            `- [SC${index + 1}] ${title}\n  - Satisfies: ${satisfies}\n  - Changes: src/work.ts\n  - Check: \`node --test tests/work.test.ts\`\n  - Evidence: check\n`
+        )
+        .join("\n")
+    );
+};
+
+/** The reply value that the output line points at. */
+const scaffoldReply = (out: { path: string | null }) =>
+  readJson(defined(out.path), SCAFFOLD_VALUE);
+
+/** The scaffold fields of the reply, without its other warnings. */
+const scaffoldOf = (out: { path: string | null }) => {
+  const { assignmentPath, scaffolded } = scaffoldReply(out);
+
+  return { assignmentPath, scaffolded };
+};
+
+test("a re-check reuses the cycle's assignment.json for a given or an omitted assignmentPath", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await reopenedCycle(f);
 
+    const file = path.join(f.session, "verification", "2", "assignment.json");
+    const before = fs.readFileSync(file, "utf-8");
+
+    for (const assignmentPath of [
+      undefined,
+      "verification/2/assignment.json",
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each render observes the unchanged file
+      const { exit, out, briefs } = await render(
+        f,
+        values(f, { assignmentPath })
+      );
+
+      assert.equal(exit, 0, out.summary);
+      assert.deepEqual(scaffoldOf(out), {
+        assignmentPath: "verification/2/assignment.json",
+        scaffolded: false,
+      });
+      assert.ok(
+        briefs[0]?.includes(slash(fs.realpathSync(file))) === true,
+        briefs[0]
+      );
+      assert.equal(fs.readFileSync(file, "utf-8"), before);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a first call scaffolds the cycle's assignment, also when it names the bound path before it exists, and a second call reuses it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const assignmentPath of [
+      "verification/1/assignment.json",
+      undefined,
+    ]) {
+      const fresh = sessionFixture({ memory: true });
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each path starts from its own session
+        const { exit, out, briefs } = await render(
+          fresh,
+          values(fresh, { assignmentPath, cycle: "1" })
+        );
+
+        assert.equal(exit, 0, out.summary);
+        assert.deepEqual(scaffoldOf(out), {
+          assignmentPath: "verification/1/assignment.json",
+          scaffolded: true,
+        });
+
+        assert.deepEqual(cycleAssignment(fresh).claims, [
+          {
+            id: "A1",
+            req: "REQ-1",
+            claim: "REQ-1 holds as the bound spec states",
+          },
+          {
+            id: "A2",
+            req: "REQ-2",
+            claim: "REQ-2 holds as the bound spec states",
+          },
+        ]);
+
+        assert.ok(
+          briefs[0]?.includes(
+            slash(
+              fs.realpathSync(
+                path.join(fresh.session, "verification", "1", "assignment.json")
+              )
+            )
+          ) === true,
+          briefs[0]
+        );
+      } finally {
+        fresh.cleanup();
+      }
+    }
+
+    const first = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    const file = path.join(f.session, "verification", "1", "assignment.json");
+    const written = fs.readFileSync(file, "utf-8");
+
+    const second = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(first.exit, 0);
+    assert.equal(second.exit, 0);
+    assert.equal(scaffoldOf(second.out).scaffolded, false);
+    assert.equal(fs.readFileSync(file, "utf-8"), written);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("--init-assignment refuses as an unknown flag and writes nothing", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
     const { exit, out } = await render(
       f,
-      values(f, { assignmentPath: undefined }),
+      values(f, { assignmentPath: undefined, cycle: "1" }),
       ["--init-assignment"]
     );
 
     assert.equal(exit, 1);
-    assert.match(out.summary, /assignment\.json already exists/u);
+    assert.match(out.summary, /init-assignment/u);
+    assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a bound plan seeds one claim per criterion, a multi-REQ Satisfies as one row, and one generic claim per scoped REQ no criterion names", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(
+      f,
+      criteriaPlan([
+        ["First works", "REQ-1"],
+        ["Both work", "REQ-1, REQ-2"],
+      ])
+    );
+
+    const { exit, out } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(
+      (scaffoldReply(out).warnings ?? []).filter((warning) =>
+        warning.startsWith("bound plan")
+      ),
+      []
+    );
+    assert.deepEqual(cycleAssignment(f).claims, [
+      { id: "A1", req: "REQ-1", claim: "SC1 First works" },
+      { id: "A2", req: "REQ-1, REQ-2", claim: "SC2 Both work" },
+    ]);
+
+    const other = sessionFixture({ memory: true });
+
+    try {
+      await bindPlan(other, criteriaPlan([["First works", "REQ-1"]]));
+      await render(
+        other,
+        values(other, { assignmentPath: undefined, cycle: "1" })
+      );
+
+      assert.deepEqual(cycleAssignment(other).claims, [
+        { id: "A1", req: "REQ-1", claim: "SC1 First works" },
+        {
+          id: "A2",
+          req: "REQ-2",
+          claim: "REQ-2 holds as the bound spec states",
+        },
+      ]);
+    } finally {
+      other.cleanup();
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a carried row keeps its ID and claim and covers a seed that its REQ names, so only the other seeds are numbered above it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(
+      f,
+      criteriaPlan([
+        ["First works", "REQ-1"],
+        ["Second works", "REQ-2"],
+      ])
+    );
+
+    put(f, "verification/1/report.txt", "# Report");
+
+    put(
+      f,
+      "verification/1/claims.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "A7",
+            req: "REQ-2",
+            claim: "carried second",
+            grade: "failed",
+            issue: "1:V1",
+          },
+        ],
+      })
+    );
+
+    await appendRecords(
+      f.session,
+      recordInput({
+        kind: "integrate",
+        by: "orchestrator",
+        key: "seed:carry",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          outcome: "partial",
+          head: HEAD,
+          reason: "seed",
+          open: ["1:V1"],
+          report: "verification/1/report.txt",
+          claims: ["verification/1/claims.json"],
+          spec: "work.spec.md",
+          target: "other",
+        },
+      }),
+      f.deps
+    );
+
+    const { exit, out } = await render(
+      f,
+      values(f, {
+        assignmentPath: undefined,
+        cycle: "2",
+        specPath: "work.spec.md",
+      })
+    );
+
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(cycleAssignment(f, "2").claims, [
+      { id: "A7", req: "REQ-2", claim: "carried second" },
+      { id: "A8", req: "REQ-1", claim: "SC1 First works" },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("carried rows that name a multi-REQ seed's REQs separately keep their IDs and leave the combined seed to a fresh ID", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f, criteriaPlan([["Both work", "REQ-1, REQ-2"]]));
+    put(f, "verification/1/report.txt", "# Report");
+
+    put(
+      f,
+      "verification/1/claims.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "A7",
+            req: "REQ-1",
+            claim: "carried first",
+            grade: "not proved",
+            reason: "seed",
+          },
+          {
+            id: "A8",
+            req: "REQ-2",
+            claim: "carried second",
+            grade: "not proved",
+            reason: "seed",
+          },
+        ],
+      })
+    );
+
+    await appendRecords(
+      f.session,
+      recordInput({
+        kind: "integrate",
+        by: "orchestrator",
+        key: "seed:carry",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          head: HEAD,
+          reason: "seed",
+          open: [],
+          report: "verification/1/report.txt",
+          claims: ["verification/1/claims.json"],
+          spec: "work.spec.md",
+          target: "other",
+        },
+      }),
+      f.deps
+    );
+
+    const { exit, out } = await render(
+      f,
+      values(f, {
+        assignmentPath: undefined,
+        cycle: "2",
+        specPath: "work.spec.md",
+      })
+    );
+
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(cycleAssignment(f, "2").claims, [
+      { id: "A7", req: "REQ-1", claim: "carried first" },
+      { id: "A8", req: "REQ-2", claim: "carried second" },
+      { id: "A9", req: "REQ-1, REQ-2", claim: "SC1 Both work" },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a bound plan with defects falls back to spec seeds and warns with its reason", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f, "# Plan");
+
+    const { exit, out } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    const warning = (scaffoldReply(out).warnings ?? []).find((item) =>
+      item.startsWith("bound plan")
+    );
+
+    assert.equal(exit, 0, out.summary);
+    assert.match(
+      warning ?? "",
+      /^bound plan cannot seed claims: .+; spec seeds used$/u
+    );
+    assert.deepEqual(
+      cycleAssignment(f).claims.map(({ req }) => req),
+      ["REQ-1", "REQ-2"]
+    );
   } finally {
     f.cleanup();
   }
@@ -265,7 +660,7 @@ const VALID_CLAIMS = JSON.stringify({
     {
       id: "A1",
       req: "REQ-1",
-      claim: "first works",
+      claim: "REQ-1 holds as the bound spec states",
       grade: "inspected",
       source: ["src/file.ts:1"],
     },

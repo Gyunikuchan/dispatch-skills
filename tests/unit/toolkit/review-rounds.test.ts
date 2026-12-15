@@ -15,6 +15,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import {
   completedReviewRounds,
@@ -2992,7 +2993,7 @@ test("hot units are named with streak and byte delta within the bound", async ()
         assert.ok(summary.includes(`§ Unit ${i} of six with a long`), summary);
       }
 
-      assert.ok(Buffer.byteLength(summary) <= 1024, summary);
+      assert.ok(Buffer.byteLength(summary) <= SUMMARY_MAX_BYTES, summary);
       assert.ok(summary.includes(" more in result"), summary);
     } finally {
       f.cleanup();
@@ -3005,7 +3006,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
 
   try {
     const titles = Array.from(
-      { length: 25 },
+      { length: 60 },
       (_, i) => `Unit ${i + 1} of many with a long descriptive heading`
     );
 
@@ -3024,7 +3025,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
     await acceptAll(
       f,
       Array.from(
-        { length: 25 },
+        { length: 60 },
         (_, i) => `R1-F${String(i + 1).padStart(3, "0")}`
       )
     );
@@ -3039,17 +3040,17 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
     const { summary } = second.output;
 
     const match =
-      /; 25 hot units: (?<g5>.+), \+(?<g6>\d+) more in findings\.json units/u.exec(
+      /; 60 hot units: (?<g5>.+), \+(?<g6>\d+) more in findings\.json units/u.exec(
         summary
       );
 
     assert.ok(match, summary);
     const named = defined(match[1]).split(", ");
     assert.ok(
-      named.length >= 1 && named.length + Number(match[2]) === 25,
+      named.length >= 1 && named.length + Number(match[2]) === 60,
       summary
     );
-    assert.ok(Buffer.byteLength(summary) <= 1024, summary);
+    assert.ok(Buffer.byteLength(summary) <= SUMMARY_MAX_BYTES, summary);
   } finally {
     f.cleanup();
   }
@@ -3074,7 +3075,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
       );
 
       const paths = Array.from(
-        { length: 10 },
+        { length: 26 },
         (_, i) => `src/generated/${i}/${"x".repeat(80)}.ts`
       );
 
@@ -3560,7 +3561,7 @@ test("step-back: the clause names units and the fix-induced share, and unit name
   );
 
   const units = Array.from(
-    { length: 30 },
+    { length: 100 },
     (_, i) => `Unit number ${i} of many`
   );
 
@@ -3570,15 +3571,15 @@ test("step-back: the clause names units and the fix-induced share, and unit name
     { units, fixInduced: [9, 10] }
   );
 
-  assert.ok(Buffer.byteLength(notice) <= 1024 - 200, notice);
+  assert.ok(Buffer.byteLength(notice) <= SUMMARY_MAX_BYTES - 200, notice);
   assert.match(
     notice,
-    /; step-back due: \+30 more in findings\.json stepBack; fix-induced 9 of 10$/u
+    /; step-back due: \+100 more in findings\.json stepBack; fix-induced 9 of 10$/u
   );
-  assert.match(notice, /^; 30 hot units: Unit number 0 of many ×2, /u);
+  assert.match(notice, /^; 100 hot units: Unit number 0 of many ×2, /u);
 
   assert.match(
-    hotUnitsNotice([hotUnit("T1", 2)], 1024 - 70, {
+    hotUnitsNotice([hotUnit("T1", 2)], SUMMARY_MAX_BYTES - 70, {
       units: ["T1"],
       fixInduced: [9, 10],
     }),

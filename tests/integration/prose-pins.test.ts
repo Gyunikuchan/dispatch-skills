@@ -82,7 +82,7 @@ const proseBlocks = (markdown: string) => {
       if (!/^\|[\s:|-]*$/u.test(line)) {
         blocks.push(
           ...line
-            .split("|")
+            .split(/(?<!\\)\|/u)
             .filter((cell) => !cell.trim().startsWith("`"))
             .map((text) => ({ text, cell: true }))
         );

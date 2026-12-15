@@ -7,6 +7,7 @@ import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defined,
   flag,
@@ -91,7 +92,9 @@ test("one caller commit through public entry preserves standalone review", async
 
       const output = narrow(parseJson(defined(lines[0])), outputGuard);
 
-      assert.ok(Buffer.byteLength(output.summary, "utf-8") <= 1024);
+      assert.ok(
+        Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+      );
 
       for (const key of ["v", "run", "reply", "await", "at"]) {
         assert.equal(Object.hasOwn(output, key), false, key);

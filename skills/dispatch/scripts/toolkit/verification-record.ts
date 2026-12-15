@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isNonBlank, isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import { readSpec } from "./artifacts.ts";
 import {
@@ -16,7 +17,11 @@ import {
 import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
-import { HTTPS_LINK, toPosixPath } from "./domain/relative-path.ts";
+import {
+  HTTPS_LINK,
+  isEvidencePath,
+  toPosixPath,
+} from "./domain/relative-path.ts";
 import { openingSeq } from "./integration-state.ts";
 import { present, strings } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -174,7 +179,101 @@ const checkReference = (session: string, field: string, relative: string) => {
   }
 };
 
+/** Each row's evidence entries that read as session file paths or HTTPS links; the caller parsed `bytes` already, so they are a JSON object with a `rows` array. */
+const rawEvidence = (bytes: Uint8Array) => {
+  // The same fatal decoder as `parseClaimDocument`, which strips a leading BOM.
+  const parsed: unknown = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  );
+
+  const rows: unknown = isRecord(parsed) ? parsed["rows"] : [];
+
+  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown, index) => {
+    const given = isRecord(row) ? row : {};
+    const { id, evidence } = given;
+
+    return Array.isArray(evidence)
+      ? [
+          {
+            index,
+            id: isNonBlank(id) ? id : "(no id)",
+            evidence: evidence.filter(isEvidencePath),
+          },
+        ]
+      : [];
+  });
+};
+
+/** The rows that disagree with the cycle's assignment: an assigned ID with another `req` or `claim`, or an unassigned ID without `added: true`. An absent assignment checks nothing; an unparsable one is itself a mismatch, because it cannot vouch for any row. */
+const assignmentGaps = (
+  session: string,
+  cycle: number,
+  relative: string,
+  rows: readonly ClaimRow[]
+) => {
+  const assignmentFile = sessionRegularFile(
+    session,
+    assignmentRel(cycleRelOf(cycle))
+  );
+
+  if (assignmentFile === undefined) {
+    return [];
+  }
+
+  const { claims, problem } = readAssignment(fs.readFileSync(assignmentFile));
+
+  if (claims === undefined) {
+    return [
+      `${relative} assignment-mismatch: ${assignmentRel(cycleRelOf(cycle))} ${problem ?? "is unusable"}`,
+    ];
+  }
+
+  const assigned = new Map(claims.map((claim) => [claim.id, claim]));
+
+  return rows.flatMap((row) => {
+    const given = assigned.get(row.id);
+
+    if (given === undefined) {
+      return row.added === true
+        ? []
+        : [
+            `${relative} id ${row.id} assignment-mismatch: the assignment does not assign it; add "added": true`,
+          ];
+    }
+
+    return given.req === row.req && given.claim === row.claim
+      ? []
+      : [
+          `${relative} id ${row.id} assignment-mismatch: req and claim must match the assignment (${given.req}: ${given.claim})`,
+        ];
+  });
+};
+
+/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session, and the rows that contradict the cycle's assignment. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped from `rows`, and its evidence files still need naming. */
+export const claimsFileGaps = (
+  session: string,
+  cycle: number,
+  relative: string,
+  bytes: Uint8Array,
+  rows: readonly ClaimRow[]
+) => [
+  ...rawEvidence(bytes).flatMap(({ index, id, evidence }) =>
+    evidence
+      .filter(
+        (item) =>
+          !HTTPS_LINK.test(item) &&
+          sessionRegularFile(session, item) === undefined
+      )
+      .map(
+        (item) =>
+          `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
+      )
+  ),
+  ...assignmentGaps(session, cycle, relative, rows),
+];
+
 const claimDocument = (
+  session: string,
   kind: "claims" | "corrections",
   field: string,
   relative: string,
@@ -195,7 +294,24 @@ const claimDocument = (
     );
   }
 
-  return parseClaimDocument(kind, field, relative, bytes, cycle, seen, gaps);
+  const document = parseClaimDocument(
+    kind,
+    field,
+    relative,
+    bytes,
+    cycle,
+    seen,
+    gaps
+  );
+
+  // A lane claims file compares against the cycle's assignment like a single-brief one.
+  if (kind === "claims") {
+    gaps.push(
+      ...claimsFileGaps(session, cycle, relative, bytes, document.rows)
+    );
+  }
+
+  return document;
 };
 
 /** Existence of the named paths, then the parsed claims and corrections files. */
@@ -230,6 +346,7 @@ const readVerificationFiles = (
 
   const documents: ClaimDocument[] = claimPaths.map((relative, index) =>
     claimDocument(
+      session,
       "claims",
       `data.claims.${index}`,
       relative,
@@ -243,6 +360,7 @@ const readVerificationFiles = (
   const correctionsDocument =
     typeof corrections === "string" && correctionsFile !== undefined
       ? claimDocument(
+          session,
           "corrections",
           "data.corrections",
           corrections,

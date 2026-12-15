@@ -1169,8 +1169,13 @@ const claim = (id: string, req: string, extra: JsonObject = {}) =>
     }).filter(([, value]) => value !== undefined)
   );
 
-const notProved = (id: string, req: string, reason: string) =>
-  claim(id, req, { grade: "not proved", source: undefined, reason });
+const notProved = (
+  id: string,
+  req: string,
+  reason: string,
+  extra: JsonObject = {}
+) =>
+  claim(id, req, { grade: "not proved", source: undefined, reason, ...extra });
 
 const warned = async (f: Fixture, data: JsonObject = {}) => {
   const result = await appendRecords(f.session, verification(data), f.deps);
@@ -2434,6 +2439,12 @@ const assigned = (id: string, req: string) => ({
   claim: `claim ${id}`,
 });
 
+// Text of `observedRow`, so a carried observed row still matches its assignment.
+const assignedRow = (id: string, req: string) => ({
+  ...assigned(id, req),
+  claim: SAMPLE.observed.claim,
+});
+
 const storedRows = (f: Fixture) =>
   storedTable(lastRecord(f).data).rows.map(
     ({ id, req, grade, cycle, reason }) => ({ id, req, grade, cycle, reason })
@@ -2540,7 +2551,10 @@ test("owed rows: nothing missing, no assignment or a no-op record adds no row", 
     put(
       f,
       "verification/1/claims.json",
-      claims(claim("A1", "REQ-1"), notProved("A2", "REQ-2", "later"))
+      claims(
+        claim("A1", "REQ-1"),
+        notProved("A2", "REQ-2", "later", { added: true })
+      )
     );
 
     assert.equal(await warned(f), undefined);
@@ -2569,15 +2583,85 @@ test("owed rows: nothing missing, no assignment or a no-op record adds no row", 
   });
 });
 
-test("owed rows: an unparsable assignment warns and assembles nothing", async () => {
+test("owed rows: an unparsable assignment refuses a claims file and warns on a corrections-only record", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/assignment.json", "{broken");
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
 
-    assert.deepEqual(await warned(f), [
-      "verification/1/assignment.json cannot be parsed: is not UTF-8 JSON; owed not proved rows not assembled",
-    ]);
-    assert.equal(storedRows(f).length, 1);
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      "verification/1/claims.json assignment-mismatch: verification/1/assignment.json is not UTF-8 JSON"
+    );
+  });
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/assignment.json", "{broken");
+    put(f, "verification/1/corrections.json", { retire: [] });
+
+    assert.deepEqual(
+      await warned(f, {
+        claims: [],
+        corrections: "verification/1/corrections.json",
+      }),
+      [
+        "verification/1/assignment.json cannot be parsed: is not UTF-8 JSON; owed not proved rows not assembled",
+        "cycle 1 holds no claim row of its own",
+      ]
+    );
+  });
+});
+
+test("claims checks run inline: one refusal joins an assignment mismatch and a missing evidence file", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")] });
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(
+        observedRow("A1", "REQ-1", { evidence: ["verification/1/gone.png"] })
+      )
+    );
+
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      /claims\.json row 0 id A1 field evidence: verification\/1\/gone\.png/u,
+      "verification/1/claims.json id A1 assignment-mismatch: req and claim must match the assignment (REQ-1: claim A1)"
+    );
+  });
+});
+
+test("claims checks run inline: a lane claims file is compared to the cycle assignment and an added row passes", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      lanes: [
+        { claims: ["A1"], resources: [] },
+        { claims: ["A2"], resources: [] },
+      ],
+    });
+    put(f, "verification/1/lane-1/claims.json", claims(claim("A1", "REQ-9")));
+
+    await refused(
+      f,
+      { claims: ["verification/1/lane-1/claims.json"] },
+      "invalid-record",
+      "verification/1/lane-1/claims.json id A1 assignment-mismatch: req and claim must match the assignment (REQ-1: claim A1)"
+    );
+
+    put(
+      f,
+      "verification/1/lane-1/claims.json",
+      claims(claim("A1", "REQ-1"), claim("A3", "REQ-3", { added: true }))
+    );
+    await append(f, { claims: ["verification/1/lane-1/claims.json"] });
+    assert.deepEqual(
+      storedRows(f).map(({ id }) => id),
+      ["A1", "A3", "A2"]
+    );
   });
 });
 
@@ -2609,7 +2693,7 @@ test("owed rows: the next A<n> skips assigned, carried and added IDs and a repea
     put(
       f,
       "verification/1/claims.json",
-      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4"))
+      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4", { added: true }))
     );
 
     await append(f);
@@ -2825,7 +2909,7 @@ test("a retired claim stays retired across later cycles", async () => {
 
     const assignAll = (cycle: number, ids: string[]) => {
       putAssignment(f, cycle, {
-        claims: ids.map((id, index) => assigned(id, `REQ-${index + 1}`)),
+        claims: ids.map((id, index) => assignedRow(id, `REQ-${index + 1}`)),
       });
     };
 
@@ -2898,7 +2982,7 @@ test("a retired claim stays retired across later cycles", async () => {
 
     // a fresh uncovered REQ numbers above the retired ID
     putAssignment(f, 6, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      claims: [assignedRow("A1", "REQ-1"), assignedRow("A2", "REQ-2")],
       uncovered: [{ req: "REQ-9", reason: "needs a browser" }],
     });
     put(f, "verification/6/claims.json", observed("A1", "A2"));
@@ -3087,7 +3171,10 @@ test("increment scope: an out-of-increment REQ without a row or an owed row rais
     put(
       f,
       "verification/1/claims.json",
-      claims(observedRow("A1", "REQ-1"), observedRow("A2", "REQ-2"))
+      claims(
+        observedRow("A1", "REQ-1", { claim: "claim A1" }),
+        observedRow("A2", "REQ-2", { added: true })
+      )
     );
 
     assert.equal(await warned(f, PROVED), undefined);

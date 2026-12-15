@@ -47,24 +47,46 @@ const codes = (source: string) => {
   ].map((d) => d.code);
 };
 
-test("spec lint requires every template section", () => {
+test("spec lint allows omitting empty optional sections", () => {
   assert.ok(parseSpec(spec()).ok);
 
-  const incomplete = spec({
+  const lean = spec({
     Background: null,
     Decisions: null,
     "Discussion Record": null,
     "Open Questions": null,
   });
 
-  assert.deepEqual(codes(incomplete), [
-    "missing-section",
-    "missing-section",
-    "missing-section",
-    "missing-section",
-  ]);
+  const result = parseSpec(lean);
 
-  assert.deepEqual(codes(spec({ Constraints: null })), ["missing-section"]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(defined(result.spec).decIds, []);
+});
+
+test("spec lint requires the non-optional sections", () => {
+  for (const heading of [
+    "At a Glance",
+    "Intent & Problem",
+    "Non-goals",
+    "Constraints",
+  ]) {
+    assert.deepEqual(codes(spec({ [heading]: null })), ["missing-section"]);
+  }
+
+  assert.equal(parseSpec(spec({ Requirements: null })).ok, false);
+  assert.deepEqual(codes(spec({ Requirements: null })), ["missing-section"]);
+});
+
+test("spec lint requires Decisions once a DEC heading exists", () => {
+  const bare = { Decisions: null, Constraints: `- portable\n\n${DECS}` };
+
+  assert.deepEqual(codes(spec(bare)), ["missing-section"]);
+  assert.deepEqual(codes(spec({ ...bare, Decisions: DECS })), []);
+  assert.deepEqual(
+    codes(spec({ Decisions: null, Constraints: "- cites DEC-1 in prose" })),
+    []
+  );
 });
 
 test("spec lint: section order reports an out-of-order section", () => {

@@ -12,17 +12,22 @@ import {
   resolveHost,
   validateValues,
   valueForm,
-  warningCount,
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
 import { cliPathFor } from "./brief-utility.ts";
 import { CHECK_EVIDENCE_REL, evidenceIndex } from "./check.ts";
-import { nextClaimNumber, storedTable, uncoveredReqs } from "./claim-table.ts";
+import {
+  nextClaimNumber,
+  readAssignment,
+  storedTable,
+  uncoveredReqs,
+} from "./claim-table.ts";
 import type { ClaimRow, ClaimTable } from "./claim-table.ts";
 import { isCleanupOwned } from "./cleanup-lanes.ts";
 import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
+import type { ParsedPlan } from "./domain/types.ts";
 import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -37,7 +42,7 @@ import {
 } from "./integration-state.ts";
 import { appendRecords, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { ToolError, capSummary, summaryWithItems } from "./output.ts";
+import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -114,33 +119,46 @@ const assignmentWarnings = (
 const namesReq = (row: ClaimRow, id: string) =>
   uncoveredReqs([id], [row.req]).length === 0;
 
-/** The assignment that `--init-assignment` writes: each stored row of the carry source keeps its ID and claim under its REQ, a scoped REQ that no row names gets a fresh claim numbered above every stored and retired ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
+/** The claims to seed: one per plan criterion that names a scoped REQ, then one per scoped REQ that no criterion names; without a plan, one per scoped REQ. */
+const claimSeeds = (
+  scoped: readonly string[],
+  plan: ParsedPlan | undefined
+) => {
+  const criteria = (plan?.criteria ?? []).flatMap(
+    ({ id, title, satisfies = [] }) =>
+      scoped.some((req) => satisfies.includes(req))
+        ? [{ ids: satisfies, claim: `${id} ${title}` }]
+        : []
+  );
+
+  const named = criteria.flatMap(({ ids }) => ids);
+
+  return [
+    ...criteria,
+    ...uncoveredReqs(scoped, named).map((id) => ({
+      ids: [id],
+      claim: `${id} holds as the bound spec states`,
+    })),
+  ];
+};
+
+/** The assignment that a verifier call scaffolds: each stored row of the carry source keeps its ID and claim under its REQ, each seed that no single stored row covers gets a fresh claim numbered above every stored and retired ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
 const scaffoldAssignment = (
   reqIds: readonly string[],
-  scoped: readonly string[],
+  seeds: ReturnType<typeof claimSeeds>,
   { rows: stored, retired }: ClaimTable
 ) => {
   let next = nextClaimNumber([...stored.map(({ id }) => id), ...retired]);
 
-  const placed = new Set<ClaimRow>();
-  const claims: { id: string; req: string; claim: string }[] = [];
+  const claims = [
+    ...new Set(
+      reqIds.flatMap((id) => stored.filter((row) => namesReq(row, id)))
+    ),
+  ].map(({ id, req, claim }) => ({ id, req, claim }));
 
-  for (const id of reqIds) {
-    const named = stored.filter((row) => namesReq(row, id));
-
-    for (const row of named) {
-      if (!placed.has(row)) {
-        placed.add(row);
-        claims.push({ id: row.id, req: row.req, claim: row.claim });
-      }
-    }
-
-    if (named.length === 0 && scoped.includes(id)) {
-      claims.push({
-        id: `A${next}`,
-        req: id,
-        claim: `${id} holds as the bound spec states`,
-      });
+  for (const { ids, claim } of seeds) {
+    if (!stored.some((row) => uncoveredReqs(ids, [row.req]).length === 0)) {
+      claims.push({ id: `A${next}`, req: ids.join(", "), claim });
       next += 1n;
     }
   }
@@ -347,14 +365,6 @@ const recheckTestFiles = async (
   }
 };
 
-const refuseAssignment = (assignmentPath: string): never => {
-  throw new ToolError(
-    1,
-    "invalid-input",
-    `assignmentPath must name an existing file in the session: ${assignmentPath}; give a session-relative path`
-  );
-};
-
 const DEFAULT_SOURCE = {
   checkoutPath: "an open integration",
   base: "an open integration",
@@ -420,7 +430,7 @@ const verifierValues = (
   };
 };
 
-/** The real path where `--init-assignment` writes; it refuses when the file exists or a directory on the way resolves outside the session. */
+/** The real path where a scaffold is written; it refuses when the file exists or a directory on the way resolves outside the session. */
 const scaffoldTarget = (session: string, cycle: string) => {
   const cycleRel = cycleRelOf(cycle);
 
@@ -432,7 +442,7 @@ const scaffoldTarget = (session: string, cycle: string) => {
         throw new ToolError(
           1,
           "invalid-input",
-          `${directory} resolves outside the session; --init-assignment writes nothing`
+          `${directory} resolves outside the session; no assignment scaffolded`
         );
       }
     }
@@ -447,7 +457,7 @@ const scaffoldTarget = (session: string, cycle: string) => {
     throw new ToolError(
       1,
       "invalid-input",
-      `${assignmentRel(cycleRel)} already exists; omit --init-assignment to use it`
+      `${assignmentRel(cycleRel)} already exists but is not a readable file`
     );
   }
 
@@ -493,86 +503,49 @@ const boundAssignment = (cycle: string, assignmentPath: string | undefined) => {
   return bound;
 };
 
-/** The assignment of one verifier call: the given file and the warnings of its coverage; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
-const resolveAssignment = (
+/** The scaffold text for a cycle with no assignment file, and the warnings of its seed source. The bound spec is read first and a bound plan seeds one claim per criterion; a plan that cannot be read or parsed falls back to spec seeds with a warning. */
+const newScaffold = (
   ctx: HandlerContext,
   fold: Fold,
-  values: { cycle: string; specPath: string },
-  assignmentPath: string | undefined,
+  values: { specPath: string },
   carried: ClaimTable
 ) => {
-  const file =
-    assignmentPath === undefined
-      ? undefined
-      : (sessionRegularFile(ctx.session, assignmentPath) ??
-        refuseAssignment(assignmentPath));
-
-  const bound = boundAssignment(values.cycle, assignmentPath);
-  const loaded = file === undefined ? undefined : loadAssignment(file);
-
-  if (loaded === undefined) {
-    return { assignment: loaded, assignmentFile: file, warnings: [] };
-  }
-
-  // NOTE: the spec is unread only when no file parsed, so a loaded assignment here reports its parse problem.
-  if (loaded.reqs === undefined) {
-    return {
-      assignment: loaded,
-      assignmentFile: file,
-      warnings: assignmentWarnings(loaded, bound, [], []),
-    };
-  }
-
   const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
-  const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
+  const { scoped } = verifiedCoverage(ctx, fold, reqIds);
+  const read = boundPlan(fold, ctx.manifest.repositoryRoot);
+
+  const scaffold = scaffoldAssignment(
+    reqIds,
+    claimSeeds(scoped, read.state === "ok" ? read.plan : undefined),
+    carried
+  );
 
   return {
-    assignment: loaded,
-    assignmentFile: file,
-    warnings: [
-      ...warnings,
-      ...assignmentWarnings(loaded, bound, scoped, carried.rows),
-    ],
+    text: `${JSON.stringify(scaffold, null, 2)}\n`,
+    warnings:
+      read.state === "ok" || read.state === "unbound"
+        ? []
+        : [`bound plan cannot seed claims: ${read.reason}; spec seeds used`],
   };
 };
 
-/** `--init-assignment`: writes the scaffold of the bound spec as the cycle's `assignment.json` and nothing else (no brief, no record), and replies with its session-relative path and the warnings of its coverage; the spec is read first, so an unreadable spec or an existing file refuses before any write. */
-const initAssignment = (
+/** The warnings of one loaded assignment: its parse problem, or its REQ coverage of the bound spec; the spec is read whenever the assignment parses, so an unreadable spec refuses here. */
+const assignmentCoverage = (
   ctx: HandlerContext,
   fold: Fold,
-  values: { cycle: string; specPath: string },
-  assignmentPath: string | undefined,
-  carried: ClaimTable
+  values: { specPath: string },
+  assignment: ReturnType<typeof loadAssignment>,
+  { rows, bound }: { rows: readonly ClaimRow[]; bound: string }
 ) => {
-  const relative = boundAssignment(values.cycle, assignmentPath);
+  // NOTE: the spec is unread only when no file parsed, so a loaded assignment here reports its parse problem.
+  if (assignment.reqs === undefined) {
+    return assignmentWarnings(assignment, bound, [], []);
+  }
+
   const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
   const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
-  const scaffold = scaffoldAssignment(reqIds, scoped, carried);
-  const file = scaffoldTarget(ctx.session, values.cycle);
 
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-
-  // NOTE: `wx` keeps a file that appeared since the check.
-  fs.writeFileSync(file, `${JSON.stringify(scaffold, null, 2)}\n`, {
-    flag: "wx",
-  });
-
-  const allWarnings = [
-    ...warnings,
-    ...cycleWarnings(fold, Number(values.cycle)),
-  ];
-
-  return {
-    ok: true,
-    exit: 0,
-    value: { assignmentPath: relative, warnings: allWarnings },
-    summary: capSummary(
-      summaryWithItems(
-        `assignment scaffold written: ${relative}${warningCount(allWarnings)}`,
-        allWarnings
-      )
-    ),
-  };
+  return [...warnings, ...assignmentWarnings(assignment, bound, scoped, rows)];
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
@@ -605,20 +578,29 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = cycleRelOf(values.cycle);
 
-  // NOTE: the scaffold renders no brief and needs no host or config, so it returns before `resolveHost`.
-  if (ctx.values["init-assignment"] === true) {
-    return initAssignment(ctx, fold, values, assignmentPath, carried);
-  }
-
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
-  const {
-    assignment,
-    assignmentFile,
-    warnings: assignmentNotes,
-  } = resolveAssignment(ctx, fold, values, assignmentPath, carried);
+  const bound = boundAssignment(values.cycle, assignmentPath);
+  const found = sessionRegularFile(ctx.session, bound);
+  const assignmentFile = found ?? scaffoldTarget(ctx.session, values.cycle);
 
-  // An invalid config refuses here, before the lane directories, briefs and launches.
+  // An invalid config refuses here, before the scaffold, lane directories, briefs and launches.
   const resolved = resolveHost(ctx);
+
+  const scaffold =
+    found === undefined ? newScaffold(ctx, fold, values, carried) : undefined;
+
+  const assignment = scaffold
+    ? readAssignment(Buffer.from(scaffold.text))
+    : loadAssignment(assignmentFile);
+
+  const assignmentNotes = [
+    ...(scaffold?.warnings ?? []),
+    ...assignmentCoverage(ctx, fold, values, assignment, {
+      rows: carried.rows,
+      bound,
+    }),
+  ];
+
   const limit = resolveWriteConcurrency(ctx.deps.skillRoot);
   const { lanes, waves, warnings: planWarnings } = planLanes(assignment, limit);
 
@@ -684,10 +666,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       slots: {
         ...values,
         focus: slot.focus,
-        assignment:
-          assignmentFile === undefined
-            ? "none"
-            : `\`${toPosixPath(assignmentFile)}\``,
+        assignment: `\`${toPosixPath(assignmentFile)}\``,
         retired: carried.retired.map((id) => `\`${id}\``).join(", "),
         evidenceDir: toPosixPath(slot.evidenceDir),
         cycleDir: toPosixPath(slot.cycleDir),
@@ -715,6 +694,13 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     ...planWarnings,
     ...cycleWarnings(fold, cycle),
   ];
+
+  if (scaffold) {
+    fs.mkdirSync(path.dirname(assignmentFile), { recursive: true });
+
+    // NOTE: `wx` keeps a file that appeared since the check.
+    fs.writeFileSync(assignmentFile, scaffold.text, { flag: "wx" });
+  }
 
   const directory = prepareBriefDirectory(ctx.session);
 
@@ -764,21 +750,21 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     ctx.deps
   );
 
-  if (lanes.length === 0) {
-    return published;
-  }
-
   return {
     ...published,
     value: {
       ...published.value,
-      lanes: briefSlots.map((slot, index) => ({
-        lane: index + 1,
-        briefPath: files[index],
-        bytes: Buffer.byteLength(texts[index] ?? ""),
-        evidenceDir: slot.evidenceDir,
-      })),
-      waves,
+      assignmentPath: bound,
+      scaffolded: scaffold !== undefined,
+      ...(lanes.length > 0 && {
+        lanes: briefSlots.map((slot, index) => ({
+          lane: index + 1,
+          briefPath: files[index],
+          bytes: Buffer.byteLength(texts[index] ?? ""),
+          evidenceDir: slot.evidenceDir,
+        })),
+        waves,
+      }),
     },
   };
 };

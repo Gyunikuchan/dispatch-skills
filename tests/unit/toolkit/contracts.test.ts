@@ -104,6 +104,10 @@ const sampleField = (
     return ["SC1"];
   }
 
+  if (kind === "bind" && field === "hashes") {
+    return { spec: HASH };
+  }
+
   if (kind === "ruling" && field === "fix") {
     return "proposed";
   }
@@ -342,6 +346,23 @@ describe("contracts and help call table", () => {
             [field]: sampleField(schema.kind, undefined, field),
           };
 
+          // The append records bind hashes, so an input that carries them refuses.
+          if (schema.kind === "bind" && field === "hashes") {
+            assert.throws(
+              () =>
+                validateRecord({
+                  kind: "bind",
+                  by: "user",
+                  quote: "approved",
+                  key: "k:bind:hashes",
+                  data: withOptional,
+                }),
+              { reason: "invalid-record", message: /stored-only/u }
+            );
+
+            continue;
+          }
+
           if (schema.kind === "ruling" && field === "fix") {
             withOptional["subject"] = "review:code-integration:R1-F001";
             withOptional["fix"] = sampleField(schema.kind, undefined, "fix");
@@ -563,7 +584,6 @@ describe("contracts and help call table", () => {
         "fix-review-lite",
         "fresh",
         "helper-cleanup",
-        "init-assignment",
         "no-check",
         "probe",
         "relaunch",
@@ -576,6 +596,20 @@ describe("contracts and help call table", () => {
       flagsWhere((_, multiple) => multiple),
       ["native-failed"]
     );
+
+    for (const flag of [
+      "class",
+      "rationale",
+      "affects",
+      "diff-ref",
+      "confirm",
+    ]) {
+      assert.deepEqual(
+        FLAG_GRAMMAR.get(flag),
+        { type: "string", multiple: false, actions: ["lint run"] },
+        flag
+      );
+    }
   });
 
   test("routing options name the actions they apply to", () => {
@@ -715,7 +749,7 @@ describe("contracts and help call table", () => {
     );
   });
 
-  test("the call table intro states the structured JSON summary bound and its pointer fallback", () => {
+  test("the call table intro states the key fields, the structured JSON summary bound and its pointer fallback", () => {
     const intro = renderCallTable();
 
     assert.ok(
@@ -724,6 +758,12 @@ describe("contracts and help call table", () => {
       )
     );
     assert.ok(intro.includes(`\`summary\` <=${SUMMARY_MAX_BYTES} B`));
+
+    const keyFields =
+      // NOTE: parity: the call table intro renders the stdout key fields into toolkit.md.
+      "plus the string or number value of `briefPath`, `assignmentPath`, `findingsCount`, `rulingsFile`, `hash` or `warning` when the handler returns it";
+
+    assert.ok(intro.includes(keyFields));
   });
 
   test("renderCallTable and dispatch help call table emit all contracts within the byte limit", async () => {

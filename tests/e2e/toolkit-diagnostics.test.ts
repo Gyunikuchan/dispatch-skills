@@ -15,6 +15,7 @@ import {
   readManifest,
   recordHost,
 } from "../../skills/dispatch/scripts/lib/session.ts";
+import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defined,
   listOf,
@@ -115,7 +116,9 @@ test("diagnostics stay observational across CLI recovery and report render", asy
 
       const output = narrow(parseJson(defined(lines[0])), outputGuard);
 
-      assert.ok(Buffer.byteLength(output.summary) <= 2048);
+      assert.ok(
+        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
+      );
 
       const value =
         output.path === undefined || output.path === null || output.path === ""

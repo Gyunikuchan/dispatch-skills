@@ -1655,7 +1655,7 @@ test("codex utility briefs carry the host-neutral launch line", async () => {
       JSON.stringify({
         checkoutPath: "checkout",
         base: "base",
-        specPath: "spec.md",
+        specPath: f.artifact("spec.md", assignmentSpec(1)),
         cycle: "1",
         focus: "Cycle 1. Check the proof.",
       })
@@ -2809,7 +2809,7 @@ test("brief results name the host model and effort", async () => {
       JSON.stringify({
         checkoutPath: "integration",
         base: "a".repeat(40),
-        specPath: "work.spec.md",
+        specPath: f.artifact("verifier.spec.md", assignmentSpec(1)),
         cycle: "2",
         focus: "Cycle 2. Re-check the proof.",
       })
@@ -2982,7 +2982,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
         values("verifier", {
           checkoutPath: "checkout",
           base: "base",
-          specPath: "spec.md",
+          specPath: f.artifact("spec.md", assignmentSpec(1)),
           cycle: "1",
           focus: "Cycle 1. Re-check the proof. No test edits.",
         }),
@@ -3218,7 +3218,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; the b
     const values = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: "spec.md",
+      specPath: f.artifact("spec.md", assignmentSpec(1)),
       cycle: "2",
       focus: "Cycle 2. Re-check the proof. No test edits.",
     };
@@ -3302,7 +3302,7 @@ test("verifier brief names the claims file and the check-evidence directory and 
       JSON.stringify({
         checkoutPath: "checkout",
         base: "base",
-        specPath: "spec.md",
+        specPath: f.artifact("spec.md", assignmentSpec(1)),
         cycle: "3",
         focus: "Cycle 3. Re-check the proof. checks passed.",
       })
@@ -3490,6 +3490,8 @@ const putAssignment = (f: Fixture, content: unknown) => {
 
 const verifierValueCheck = withFields({
   briefPath: text,
+  assignmentPath: optional(text),
+  scaffolded: optional(flag),
   warnings: optional(listOf(text)),
 });
 
@@ -3563,11 +3565,8 @@ const runVerifierBrief = async (
     {
       checkoutPath: "checkout",
       base: "base",
-      // An assignment is checked against a readable spec, so a call that names one gets a one-REQ spec unless it names its own.
-      specPath:
-        extra.assignmentPath === undefined
-          ? "spec.md"
-          : f.artifact("default.spec.md", assignmentSpec(1)),
+      // A scaffold or an assignment is checked against a readable spec, so a call gets a one-REQ spec unless it names its own.
+      specPath: f.artifact("default.spec.md", assignmentSpec(1)),
       cycle: "1",
       focus: "Cycle 1. Re-check the proof. No test edits.",
       ...extra,
@@ -3581,7 +3580,7 @@ const assertNothingWritten = (f: Fixture) => {
   assert.equal(fs.existsSync(path.join(f.session, ".state", "briefs")), false);
 };
 
-test("assignment path refuses a missing file, an escaping path and a directory before any write", async () => {
+test("assignment path refuses any path other than the cycle's own file before any write", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3603,8 +3602,8 @@ test("assignment path refuses a missing file, an escaping path and a directory b
 
       assert.ok(
         out.summary.includes(
-          // NOTE: parity: brief.ts emits this refusal summary and toolkit.md documents it.
-          `assignmentPath must name an existing file in the session: ${assignmentPath}`
+          // NOTE: parity: brief-verifier.ts emits this refusal summary and toolkit.md documents it.
+          `assignmentPath must be verification/1/assignment.json for cycle 1: ${assignmentPath}`
         ),
         out.summary
       );
@@ -3643,7 +3642,7 @@ test("assignment path refuses a link that resolves outside the session before an
   }
 });
 
-test("assignment path renders its real path and no warnings for a valid assignment, and none without it", async () => {
+test("assignment path renders its real path and no warnings for a valid assignment, and an omitted path reuses the cycle's file", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3673,9 +3672,10 @@ test("assignment path renders its real path and no warnings for a valid assignme
     assert.equal(bare.exit, 0);
     assert.equal("warnings" in defined(bare.value), false);
 
-    assert.match(
-      fs.readFileSync(defined(bare.value).briefPath, "utf-8"),
-      /Assignment: none\b/u
+    assert.ok(
+      fs
+        .readFileSync(defined(bare.value).briefPath, "utf-8")
+        .includes(`\`${slash(fs.realpathSync(file))}\``)
     );
   } finally {
     f.cleanup();
@@ -3991,7 +3991,7 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
     const base = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: "spec.md",
+      specPath: f.artifact("spec.md", assignmentSpec(1)),
       focus: "Cycle 2. Re-check the proof.",
     };
 
@@ -5783,7 +5783,7 @@ test("brief value refusals name the accepted form", async () => {
     const verifierBase = {
       checkoutPath: "checkout",
       base: "base",
-      specPath: "spec.md",
+      specPath: f.artifact("spec.md", assignmentSpec(1)),
       cycle: "1",
     };
 
@@ -5987,10 +5987,9 @@ test("brief assignmentPath refusal names the accepted form", async () => {
     assert.equal(out.reason, "invalid-input");
     assert.match(
       out.summary,
-      // NOTE: parity: brief.ts emits this refusal summary and toolkit.md documents it.
-      /^assignmentPath must name an existing file in the session: \.\.\/outside\.json/u
+      // NOTE: parity: brief-verifier.ts emits this refusal summary and toolkit.md documents it.
+      /^assignmentPath must be verification\/1\/assignment\.json for cycle 1: \.\.\/outside\.json/u
     );
-    assert.match(out.summary, /session-relative path/u);
   } finally {
     f.cleanup();
   }
@@ -6005,7 +6004,7 @@ const INTEGRATION_BASE = "c".repeat(40);
 /** Binds `BOUND_SPEC` (three REQs unless given) and opens an integration, so each omitted verifier value has a record. */
 const openVerifyIntegration = async (f: Fixture, spec = assignmentSpec(3)) => {
   f.artifact(BOUND_SPEC, spec);
-  f.artifact("work.plan.md", "# Plan");
+  f.artifact("work.plan.md", PLAN);
   fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
 
   await appendRecords(
@@ -6048,24 +6047,13 @@ const runDefaultedVerifier = async (
     flags
   );
 
-/** Runs `brief verifier --init-assignment` with only the values given; on success the stored value holds the scaffold reply. */
+/** Runs `brief verifier` with only the values given; a cycle without an assignment scaffolds it, and absent warnings read as none. */
 const runScaffold = async (f: Fixture, values: JsonObject = {}) => {
-  const { exit, out } = await runVerifierCommand(
-    f,
-    { focus: "Re-check the proof. No test edits.", ...values },
-    ["--init-assignment"]
-  );
+  const run = await runDefaultedVerifier(f, values);
 
   return {
-    exit,
-    out,
-    value:
-      exit === 0
-        ? readJson(
-            defined(out.path),
-            withFields({ assignmentPath: text, warnings: listOf(text) })
-          )
-        : undefined,
+    ...run,
+    value: run.value && { ...run.value, warnings: run.value.warnings ?? [] },
   };
 };
 
@@ -6292,7 +6280,7 @@ test("verifier values: an assignment path other than the cycle's own file refuse
   }
 });
 
-test("assignment scaffold: one claim per bound REQ in order, written once with no brief or record, and a later brief uses the file", async () => {
+test("assignment scaffold: one call writes one claim per bound REQ in order and renders the brief on it, and a second call reuses the file", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -6313,43 +6301,42 @@ test("assignment scaffold: one claim per bound REQ in order, written once with n
     assert.deepEqual(scaffolded(f, 1), expected);
     assert.equal(loadAssignment(assignmentFileOf(f, 1)).problem, undefined);
 
-    assert.deepEqual(run.value, {
-      assignmentPath: "verification/1/assignment.json",
-      warnings: [],
-    });
-
-    // The scaffold renders no brief and appends no `verification-brief` record.
     assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "briefs")),
-      false
+      defined(run.value).assignmentPath,
+      "verification/1/assignment.json"
     );
-    assert.equal(foldLedger(f.session).records.length, opened);
+    assert.equal(defined(run.value).scaffolded, true);
+    assert.deepEqual(defined(run.value).warnings, []);
 
+    const assignmentLine = `Assignment: \`${slash(fs.realpathSync(assignmentFileOf(f, 1)))}\``;
+
+    assert.ok(
+      fs
+        .readFileSync(defined(run.value).briefPath, "utf-8")
+        .includes(assignmentLine)
+    );
+    assert.equal(foldLedger(f.session).records.length, opened + 1);
+
+    // A second call of the same cycle reuses the file, with or without its path, and adds one brief record each.
     const before = fs.readFileSync(assignmentFileOf(f, 1), "utf-8");
 
-    const rendered = await runDefaultedVerifier(f, {
-      assignmentPath: defined(run.value).assignmentPath,
-    });
+    for (const [index, assignmentPath] of [
+      undefined,
+      "verification/1/assignment.json",
+    ].entries()) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each call observes the unchanged file
+      const again = await runScaffold(f, { cycle: "1", assignmentPath });
 
-    assert.equal(rendered.exit, 0, rendered.out.summary);
-
-    const brief = fs.readFileSync(defined(rendered.value).briefPath, "utf-8");
-    assert.ok(
-      brief.includes(
-        `Assignment: \`${slash(fs.realpathSync(assignmentFileOf(f, 1)))}\``
-      ),
-      brief
-    );
-    assert.equal(foldLedger(f.session).records.length, opened + 1);
-
-    // A second scaffold of the same cycle refuses and keeps the file and the record count.
-    const again = await runScaffold(f, { cycle: "1" });
-
-    assert.equal(again.exit, 1);
-    assert.equal(again.out.reason, "invalid-input");
-    assert.match(again.out.summary, /already exists/u);
-    assert.equal(fs.readFileSync(assignmentFileOf(f, 1), "utf-8"), before);
-    assert.equal(foldLedger(f.session).records.length, opened + 1);
+      assert.equal(again.exit, 0, again.out.summary);
+      assert.equal(defined(again.value).scaffolded, false);
+      assert.equal(fs.readFileSync(assignmentFileOf(f, 1), "utf-8"), before);
+      assert.ok(
+        fs
+          .readFileSync(defined(again.value).briefPath, "utf-8")
+          .includes(assignmentLine)
+      );
+      assert.equal(foldLedger(f.session).records.length, opened + 2 + index);
+    }
   } finally {
     f.cleanup();
   }
@@ -6422,13 +6409,13 @@ test("assignment scaffold: with no integration open, every stored row of a prior
 
     assert.deepEqual(scaffolded(f, 2), {
       claims: [
+        { id: "A1", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        { id: "A3", req: "REQ-3", claim: "REQ-3 is documented" },
         {
           id: "A4",
           req: "REQ-1",
           claim: "REQ-1 holds as the bound spec states",
         },
-        { id: "A1", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
-        { id: "A3", req: "REQ-3", claim: "REQ-3 is documented" },
       ],
       uncovered: [
         {
@@ -6463,7 +6450,10 @@ test("assignment scaffold: scaffold, verify, scaffold carries the open row for i
           grade: "inspected",
           source: ["docs/a.md:1"],
         },
-        failedRow("A2", "REQ-2", "1:V1"),
+        {
+          ...failedRow("A2", "REQ-2", "1:V1"),
+          claim: "REQ-2 holds as the bound spec states",
+        },
         {
           id: "A3",
           req: "REQ-3",
@@ -6487,7 +6477,11 @@ test("assignment scaffold: scaffold, verify, scaffold carries the open row for i
           req: "REQ-1",
           claim: "REQ-1 holds as the bound spec states",
         },
-        { id: "A2", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        {
+          id: "A2",
+          req: "REQ-2",
+          claim: "REQ-2 holds as the bound spec states",
+        },
         {
           id: "A3",
           req: "REQ-3",
@@ -6568,7 +6562,9 @@ test("retired claims: the scaffold skips a retired id and numbers above it, and 
 
     // no retired claim: the sentence is absent
     assert.equal(
-      briefOf(await runDefaultedVerifier(f)).includes("Retired"),
+      briefOf(await runDefaultedVerifier(f, { cycle: "9" })).includes(
+        "Retired"
+      ),
       false
     );
 
@@ -6576,7 +6572,7 @@ test("retired claims: the scaffold skips a retired id and numbers above it, and 
       f,
       1,
       [
-        passedRow("A1", "REQ-1"),
+        passedRow("A1", "REQ-1", "REQ-1 holds as the bound spec states"),
         passedRow("A2", "REQ-2"),
         passedRow("A3", "REQ-3"),
       ],
@@ -6595,13 +6591,12 @@ test("retired claims: the scaffold skips a retired id and numbers above it, and 
       corrections: "verification/corrections.json",
     });
 
-    // without an assignment the carried retired ids still reach the brief
-    assert.ok(briefOf(await runDefaultedVerifier(f)).includes(retiredSentence));
-
-    // the scaffold drops the retired claim and gives the REQ a fresh id above it, and the brief that names it still lists the retired claim
+    // the first render of the cycle scaffolds without the retired claim, gives the REQ a fresh id above it, and lists the retired claim
     const scaffold = await runScaffold(f, {});
-    assert.equal(scaffold.exit, 0, scaffold.out.summary);
+    assert.equal(defined(scaffold.value).scaffolded, true);
+    assert.ok(briefOf(scaffold).includes(retiredSentence));
 
+    // a render that names the scaffold lists it too
     assert.ok(
       briefOf(
         await runDefaultedVerifier(f, {
@@ -6612,7 +6607,11 @@ test("retired claims: the scaffold skips a retired id and numbers above it, and 
 
     assert.deepEqual(scaffolded(f, 3), {
       claims: [
-        { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        {
+          id: "A1",
+          req: "REQ-1",
+          claim: "REQ-1 holds as the bound spec states",
+        },
         { id: "A2", req: "REQ-2", claim: "REQ-2 is documented" },
         {
           id: "A4",
@@ -6723,12 +6722,12 @@ test("assignment scaffold: an increment mints fresh claims for its REQs only and
     assert.deepEqual(scaffolded(f, 2), {
       claims: [
         { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        { id: "A5", req: "REQ-3", claim: "REQ-3 is documented" },
         {
           id: "A6",
           req: "REQ-2",
           claim: "REQ-2 holds as the bound spec states",
         },
-        { id: "A5", req: "REQ-3", claim: "REQ-3 is documented" },
       ],
     });
     assert.deepEqual(defined(run.value).warnings, []);

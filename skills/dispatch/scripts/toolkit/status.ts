@@ -27,6 +27,7 @@ import {
   findingRulings,
   reviewRulings,
 } from "./domain/severity.ts";
+import { specApproval, specStatusLine } from "./domain/spec.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -78,6 +79,7 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import {
+  bindPaths,
   confirmGate,
   currentHashes,
   currentSnapshot,
@@ -538,8 +540,8 @@ export const statusReport = async (
   fold: Fold = foldLedger(session)
 ) => {
   const level = textValue(selectedLevel(fold));
-  const bound = latest(fold, "bind")?.data ?? {};
-  const current = currentHashes(repositoryRoot, bound);
+  const bound = bindPaths(latest(fold, "bind")?.data ?? {});
+  const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
   const opening = integrationRecord(fold);
   const late = opening && lateFixView(fold, opening.seq);
 
@@ -742,6 +744,21 @@ export const statusReport = async (
   const rejectionWarnings = pendingRejectionWarnings(session, fold);
   const lite = owedLite(session, fold);
 
+  // A crash between the `confirm` append and the stamp leaves the Status line without the quote.
+  const confirm = latest(fold, "confirm");
+  const specPath = bound["spec"];
+
+  const warnings = [
+    lite.warning,
+    typeof specPath === "string" &&
+      confirm?.quote !== undefined &&
+      confirm.data["spec"] === current.spec &&
+      specStatusLine(bytes.spec ?? "")?.includes(
+        specApproval(confirm.quote)
+      ) !== true &&
+      `spec-status-pending: ${specPath} Status line lacks the confirmed quote; rerun lint run ${specPath} --confirm "${confirm.quote}"`,
+  ].filter((warning) => typeof warning === "string");
+
   const sections: StatusSections | undefined = derived.sections
     ? { ...derived.sections, ...(await derived.loadCriteria()) }
     : undefined;
@@ -773,7 +790,7 @@ export const statusReport = async (
     verificationWarnings: verificationWarnings(fold, openingSeq(fold)),
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...(lite.owed && { owedLite: lite.owed }),
-    ...(lite.warning !== undefined && { warnings: [lite.warning] }),
+    ...(warnings.length > 0 && { warnings }),
     ...sections,
   };
 };

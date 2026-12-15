@@ -77,6 +77,7 @@ import {
   writeCapture,
   writeJson,
 } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const requestForLog = (logPath: string) => {
   const cwd = path.dirname(path.dirname(logPath));
@@ -5659,7 +5660,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
         JSON.stringify({
           checkoutPath: "checkout",
           base: "base",
-          specPath: "spec.md",
+          specPath: f.artifact("spec.md", specSource()),
           cycle: "1",
           focus: "Cycle 1. Re-check the proof.",
         })
@@ -6212,7 +6213,7 @@ test("launch record: brief verifier records the utility brief it wrote", async (
 
   try {
     const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
-    f.artifact("mission.spec.md", "# Mission\n");
+    f.artifact("mission.spec.md", specSource());
 
     const exit = await main(
       [

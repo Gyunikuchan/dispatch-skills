@@ -3,11 +3,10 @@ import path from "node:path";
 
 import { within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
-import { parseClaimDocument, readAssignment } from "./claim-table.ts";
+import { parseClaimDocument } from "./claim-table.ts";
 import {
   repositoryFile,
   repositoryReader,
@@ -44,21 +43,14 @@ import {
   parsePlan,
   validateSpecTraceability,
 } from "./domain/plan.ts";
-import {
-  HTTPS_LINK,
-  isEvidencePath,
-  toPosixPath,
-} from "./domain/relative-path.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
-import {
-  assignmentRel,
-  cycleRel as cycleDirRel,
-  reportRel,
-} from "./verifier-lanes.ts";
+import { claimsFileGaps } from "./verification-record.ts";
+import { reportRel } from "./verifier-lanes.ts";
 
 interface BindRecord {
   readonly data: JsonObject;
@@ -567,76 +559,6 @@ const claimsCycle = (relative: string, flag: string | undefined) => {
   return Number(cycle);
 };
 
-/** Each row's evidence entries that read as session file paths or HTTPS links; the caller parsed `bytes` already, so they are a JSON object with a `rows` array. */
-const rawEvidence = (bytes: Buffer) => {
-  // The same fatal decoder as `parseClaimDocument`, which strips a leading BOM.
-  const parsed: unknown = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-  );
-
-  const rows: unknown = isRecord(parsed) ? parsed["rows"] : [];
-
-  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown, index) => {
-    const given = isRecord(row) ? row : {};
-    const { id, evidence } = given;
-
-    return Array.isArray(evidence)
-      ? [
-          {
-            index,
-            id: isNonBlank(id) ? id : "(no id)",
-            evidence: evidence.filter(isEvidencePath),
-          },
-        ]
-      : [];
-  });
-};
-
-/** The rows that disagree with the cycle's assignment: an assigned ID with another `req` or `claim`, or an unassigned ID without `added: true`. An absent assignment checks nothing; an unparsable one is itself a mismatch, because it cannot vouch for any row. */
-const assignmentGaps = (
-  realSession: string,
-  cycle: number,
-  relative: string,
-  rows: readonly { id: string; req: string; claim: string; added?: true }[]
-) => {
-  const assignmentFile = sessionRegularFile(
-    realSession,
-    assignmentRel(cycleDirRel(cycle))
-  );
-
-  if (assignmentFile === undefined) {
-    return [];
-  }
-
-  const { claims, problem } = readAssignment(fs.readFileSync(assignmentFile));
-
-  if (claims === undefined) {
-    return [
-      `${relative} assignment-mismatch: ${assignmentRel(cycleDirRel(cycle))} ${problem ?? "is unusable"}`,
-    ];
-  }
-
-  const assigned = new Map(claims.map((claim) => [claim.id, claim]));
-
-  return rows.flatMap((row) => {
-    const given = assigned.get(row.id);
-
-    if (given === undefined) {
-      return row.added === true
-        ? []
-        : [
-            `${relative} id ${row.id} assignment-mismatch: the assignment does not assign it; add "added": true`,
-          ];
-    }
-
-    return given.req === row.req && given.claim === row.claim
-      ? []
-      : [
-          `${relative} id ${row.id} assignment-mismatch: req and claim must match the assignment (${given.req}: ${given.claim})`,
-        ];
-  });
-};
-
 /** Read-only claims-file check: the parse gaps, the missing or escaping evidence files and the rows that contradict the cycle's assignment, all named in one refusal, and a warning for a report that is absent. */
 export const lintClaims = (
   session: string,
@@ -678,21 +600,7 @@ export const lintClaims = (
     gaps
   );
 
-  // The raw rows, not the parsed ones: a row with another gap is dropped from `rows`, and its evidence files still need naming.
-  for (const { index, id, evidence } of rawEvidence(bytes)) {
-    for (const item of evidence) {
-      if (
-        !HTTPS_LINK.test(item) &&
-        sessionRegularFile(realSession, item) === undefined
-      ) {
-        gaps.push(
-          `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
-        );
-      }
-    }
-  }
-
-  gaps.push(...assignmentGaps(realSession, cycle, relative, rows));
+  gaps.push(...claimsFileGaps(realSession, cycle, relative, bytes, rows));
 
   if (gaps.length > 0) {
     refuse(gaps.join("; "));

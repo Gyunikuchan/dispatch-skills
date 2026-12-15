@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
   defined,
@@ -604,7 +605,7 @@ test("design-stage review binds its spec and preserves an in-place revision with
   }
 });
 
-test("review native-pending summary lists distinct summaryLaunch items within 1024 bytes", async () => {
+test("review native-pending summary lists distinct summaryLaunch items within the summary cap", async () => {
   const f = await fixture(false);
 
   try {
@@ -662,8 +663,8 @@ test("review native-pending summary lists distinct summaryLaunch items within 10
     assert.equal(value.pending.length, 7);
     const { summary } = output;
     assert.ok(
-      Buffer.byteLength(summary, "utf-8") <= 1024,
-      `summary exceeded 1024 bytes: ${Buffer.byteLength(summary, "utf-8")}`
+      Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
+      `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
     );
     assert.ok(
       summary.includes(

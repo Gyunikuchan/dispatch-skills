@@ -981,8 +981,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "explorer brief (scope map)", portable: 9152 },
   { label: "explorer brief (research)", portable: 3644 },
   { label: "test-cleanup brief", portable: 5989 },
-  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule.
-  { label: "verifier brief", portable: 5761 },
+  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before.
+  { label: "verifier brief", portable: 5799 },
   { label: "fix-review-lite brief", portable: 3879 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 13_988 },

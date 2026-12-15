@@ -42,6 +42,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   KINDS,
   latest,
@@ -95,7 +96,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       readManifest(defined(created.path)).sessionId,
       /^[0-9a-f-]{36}$/u
     );
-    assert.ok(Buffer.byteLength(created.summary) <= 1024);
+    assert.ok(Buffer.byteLength(created.summary) <= SUMMARY_MAX_BYTES);
 
     const active = await invoke([
       "session",
@@ -108,7 +109,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 
     assert.equal(active.exit, 0);
     assert.equal(active.path, created.path);
-    assert.ok(Buffer.byteLength(active.summary) <= 1024);
+    assert.ok(Buffer.byteLength(active.summary) <= SUMMARY_MAX_BYTES);
 
     const status = await invoke([
       "status",
@@ -176,7 +177,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       const invalid = await invoke(defined(args));
       assert.equal(invalid.exit, 1);
       assert.equal(invalid.reason, "usage");
-      assert.ok(Buffer.byteLength(invalid.summary) <= 1024);
+      assert.ok(Buffer.byteLength(invalid.summary) <= SUMMARY_MAX_BYTES);
     }
 
     const broken = await invoke([
@@ -190,7 +191,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 
     assert.equal(broken.exit, 2);
     assert.equal(broken.reason, "fault");
-    assert.ok(Buffer.byteLength(broken.summary) <= 1024);
+    assert.ok(Buffer.byteLength(broken.summary) <= SUMMARY_MAX_BYTES);
 
     const explicit = await invoke([
       "session",
@@ -1506,7 +1507,7 @@ test("help refuses an unknown or empty heading with the valid headings inside th
       assert.equal(out.ok, false);
       assert.equal(out.reason, "usage");
       assert.equal(out.path, null);
-      assert.ok(Buffer.byteLength(out.summary) <= 1024);
+      assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
       assert.match(
         out.summary,
         /Index, call table, Tool actions.*Native-slot replies, Session commands.*session quota-reprobe/u

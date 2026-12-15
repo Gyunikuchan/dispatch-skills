@@ -6,6 +6,7 @@ import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -85,7 +86,7 @@ export const call = async (r: Repo, args: string[], hook?: CliDeps["hook"]) => {
 
   const envelope = narrow(parseJson(defined(lines[0])), envelopeShape);
 
-  assert.ok(Buffer.byteLength(envelope.summary) <= 1024);
+  assert.ok(Buffer.byteLength(envelope.summary) <= SUMMARY_MAX_BYTES);
 
   const value =
     envelope.path === undefined ||

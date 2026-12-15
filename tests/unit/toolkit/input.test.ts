@@ -33,6 +33,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const MINIMAL_PLAN = [
   "# Work",
@@ -659,13 +660,13 @@ describe("unified payload input reader and handlers", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("mission.spec.md", "# Mission\n");
+      f.artifact("verifier.spec.md", specSource());
       f.deps.orchestrator = { platform: "codex", model: null };
 
       const render = async (cycle: string) =>
         await renderVerifierBrief(
           makeContext(f, [], {
-            json: `{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":${cycle},"focus":"Check SC1"}`,
+            json: `{"checkoutPath":"chk","base":"abc","specPath":"verifier.spec.md","cycle":${cycle},"focus":"Check SC1"}`,
           })
         );
 
@@ -1058,6 +1059,7 @@ describe("CLI payload forms", () => {
 
     try {
       await openBriefSession(f);
+      f.artifact("verifier.spec.md", specSource());
 
       const host = ["--host", "codex"];
       const base = "a".repeat(40);
@@ -1090,7 +1092,7 @@ describe("CLI payload forms", () => {
           payload: {
             checkoutPath: "chk",
             base: "abc",
-            specPath: "mission.spec.md",
+            specPath: "verifier.spec.md",
             cycle: "1",
             focus: "Check CLI inputs",
           },

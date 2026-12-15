@@ -14,6 +14,7 @@ import {
   foldLedger,
   stampRecords,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
   validateRecord,
@@ -1514,7 +1515,7 @@ test("repository note keys require a report suffix", () => {
   );
 });
 
-test("malformed data errors include the kind allowed field withFields within 1024 UTF-8 bytes", () => {
+test("malformed data errors include the kind allowed field withFields within the summary cap", () => {
   const hash = `sha256:${"a".repeat(64)}`;
   const git = "a".repeat(40);
 
@@ -1532,7 +1533,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         data: { spec: "s.spec.md" },
       },
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /^data is invalid; expected a spec and at least one plan or design; allowed for bind: an object with spec, plan\?, design\?$/u,
+      /^data is invalid; expected a spec and at least one plan or design; allowed for bind: an object with spec, plan\?, design\?, hashes\?$/u,
     ],
     [
       {
@@ -1589,7 +1590,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         assert.equal(failure.reason, "invalid-record");
         assert.match(failure.message, pattern);
         assert.ok(
-          Buffer.byteLength(failure.message, "utf-8") <= 1024,
+          Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
           failure.message
         );
 
@@ -1641,7 +1642,7 @@ test("malformed data errors include the kind allowed field withFields within 102
           assert.match(failure.message, prefix);
           assert.ok(failure.message.endsWith(expectedSuffix), failure.message);
           assert.ok(
-            Buffer.byteLength(failure.message, "utf-8") <= 1024,
+            Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
             failure.message
           );
 
@@ -1674,7 +1675,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         assert.equal(failure.reason, "invalid-record");
         assert.ok(failure.message.endsWith(expectedSuffix), failure.message);
         assert.ok(
-          Buffer.byteLength(failure.message, "utf-8") <= 1024,
+          Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
           String(Buffer.byteLength(failure.message, "utf-8"))
         );
 

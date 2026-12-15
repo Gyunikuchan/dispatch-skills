@@ -292,9 +292,15 @@ const SPEC_CASES: readonly [string, string, string, Severity][] = [
     "defect",
   ],
   [
-    "missing Background",
+    "missing Constraints",
     "missing-section",
-    spec({ Background: null }),
+    spec({ Constraints: null }),
+    "warning",
+  ],
+  [
+    "missing Decisions beside a DEC",
+    "missing-section",
+    spec({ Decisions: null, Constraints: "- portable\n\n### DEC-1 — Format" }),
     "warning",
   ],
   [

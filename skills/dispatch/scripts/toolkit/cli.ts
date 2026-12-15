@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import type { ParseArgsConfig } from "node:util";
 
 import { errorMessage } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
 import { orchestratorFor } from "../lib/platform.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
@@ -101,6 +102,19 @@ const joinNegativeSince = (argv: readonly string[]) =>
 
     return [arg];
   });
+
+const KEY_FIELD =
+  /^(?:briefPath|assignmentPath|findingsCount|rulingsFile|hash|warning)$/u;
+
+/** The next-action fields a routine step reads from stdout instead of the result file; a non-scalar stays in the file. */
+const keyFields = (value: unknown) =>
+  Object.fromEntries(
+    Object.entries(isRecord(value) ? value : {}).filter(
+      ([key, field]) =>
+        KEY_FIELD.test(key) &&
+        (typeof field === "string" || typeof field === "number")
+    )
+  );
 
 const parsesAsJson = (summary: string) => {
   try {
@@ -388,6 +402,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
         ...(step !== undefined && { step }),
         ...(stepped !== undefined && { help: stepped }),
         ...(hint !== undefined && hint !== "" && { hint }),
+        ...keyFields(outcome.value),
       },
       structured === undefined
         ? undefined

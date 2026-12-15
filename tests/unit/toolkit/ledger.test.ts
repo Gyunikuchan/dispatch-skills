@@ -13,6 +13,7 @@ import {
   foldLedger,
   withLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
@@ -480,7 +481,7 @@ test("ledger append processes record arrays atomically", async () => {
   }
 });
 
-test("severity correction and missing-bind approval rejections include current state within 1024 bytes", async () => {
+test("severity correction and missing-bind approval rejections include current state within the summary cap", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -510,7 +511,7 @@ test("severity correction and missing-bind approval rejections include current s
           // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
           /spec,\s*plan\?,\s*design\?/u.test(message) &&
           /none/iu.test(message) &&
-          Buffer.byteLength(message, "utf-8") <= 1024
+          Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
         );
       }
     );
@@ -590,7 +591,7 @@ test("severity correction and missing-bind approval rejections include current s
           return (
             reasonOf(error) === "invalid-record" &&
             pattern.test(message) &&
-            Buffer.byteLength(message, "utf-8") <= 1024
+            Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
           );
         }
       );

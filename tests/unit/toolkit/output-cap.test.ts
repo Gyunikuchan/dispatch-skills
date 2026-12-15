@@ -21,6 +21,8 @@ import {
   capSummary,
   printReply,
   skeletonSummary,
+  STRUCTURED_SUMMARY_MAX_BYTES,
+  SUMMARY_MAX_BYTES,
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -282,7 +284,9 @@ test("summary byte cap preserves large delegate answers review findings and nati
         f.lines.join("\n")
       );
       const output = f.output();
-      assert.ok(Buffer.byteLength(output.summary, "utf-8") <= 1024);
+      assert.ok(
+        Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+      );
       assert.equal(output.ok, !native);
 
       if (!Object.hasOwn(output, "reason")) {
@@ -361,12 +365,12 @@ test("summary byte cap preserves large delegate answers review findings and nati
 test("summary byte cap includes marker and preserves multibyte code points", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   for (const text of [
-    "a".repeat(2000),
-    "a".repeat(1020) + "😀".repeat(300),
-    "界".repeat(500),
+    "a".repeat(SUMMARY_MAX_BYTES * 2),
+    "a".repeat(SUMMARY_MAX_BYTES - 4) + "😀".repeat(600),
+    "界".repeat(SUMMARY_MAX_BYTES),
   ]) {
     const summary = capSummary(text);
-    assert.ok(Buffer.byteLength(summary) <= 1024);
+    assert.ok(Buffer.byteLength(summary) <= SUMMARY_MAX_BYTES);
     assert.ok(summary.endsWith("…"));
     assert.equal(Buffer.from(summary).toString("utf-8"), summary);
     assert.ok(text.startsWith(summary.slice(0, -1)));
@@ -391,18 +395,18 @@ const json = (size: number) =>
     pad: "x".repeat(size - Buffer.byteLength('{"pad":""}')),
   });
 
-test("printReply clips a summary at 1,024 B unless the caller sets the structured bound", () => {
-  // `status show --resume` and `doctor run` print summaries up to 2,048 B intact.
-  const structured = { summaryMaxBytes: 2048 };
+test("printReply clips a summary at the plain cap unless the caller sets the structured bound", () => {
+  // `status show --resume` and `doctor run` print summaries up to the structured bound intact.
+  const structured = { summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES };
 
   // A summary at the structured bound prints whole, and as JSON it parses.
-  const whole = json(2048);
+  const whole = json(STRUCTURED_SUMMARY_MAX_BYTES);
   assert.equal(print(whole, structured), whole);
 
-  // Without the option the same summary takes the 1,024 B clip, and so does a refusal's prose.
-  for (const long of [whole, "界".repeat(1000)]) {
+  // Without the option the same summary takes the plain clip, and so does a refusal's prose.
+  for (const long of [whole, "界".repeat(STRUCTURED_SUMMARY_MAX_BYTES / 3)]) {
     const clipped = print(long);
-    assert.ok(Buffer.byteLength(clipped) <= 1024);
+    assert.ok(Buffer.byteLength(clipped) <= SUMMARY_MAX_BYTES);
     assert.ok(clipped.endsWith("…"));
   }
 });
@@ -500,7 +504,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
       0
     );
     const output = f.output();
-    assert.ok(Buffer.byteLength(output.summary) <= 1024);
+    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -596,10 +600,12 @@ test("summary byte cap applies to every tool with full result files including re
         exit
       );
       const output = f.output();
-      // `doctor run` frames its JSON summary at the structured bound (2,048 B).
+      // `doctor run` frames its JSON summary at the structured bound.
       assert.ok(
         Buffer.byteLength(output.summary) <=
-          (args[0] === "doctor" ? 2048 : 1024)
+          (args[0] === "doctor"
+            ? STRUCTURED_SUMMARY_MAX_BYTES
+            : SUMMARY_MAX_BYTES)
       );
       assert.ok(fs.existsSync(defined(output.path)));
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
@@ -711,7 +717,7 @@ test("summary byte cap keeps all report rows in its result file", async () => {
       0
     );
     const output = f.output();
-    assert.ok(Buffer.byteLength(output.summary, "utf-8") <= 1024);
+    assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
     assert.equal(output.ok, true);
     assert.ok((output.path ?? "") !== "");
 
@@ -764,7 +770,7 @@ test("summary items keep totals and remaining count within the cap", () => {
   ];
 
   const summary = summaryWithItems(head, long);
-  assert.ok(Buffer.byteLength(summary, "utf-8") <= 1024);
+  assert.ok(Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES);
   assert.equal(capSummary(summary), summary);
   assert.equal(Buffer.from(summary, "utf-8").toString("utf-8"), summary);
   assert.ok(summary.startsWith(`${head}; first `));
@@ -803,27 +809,31 @@ test("skeleton summary keeps the whole skeleton tail and clips the message from 
   );
 
   for (const [label, message, reserve] of [
-    ["ascii", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(80)}`, 0],
-    ["reserved", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(80)}`, 10],
-    ["multibyte", `Sync merge abc123; ${"界".repeat(400)}`, 0],
+    ["ascii", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`, 0],
+    ["reserved", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`, 10],
+    ["multibyte", `Sync merge abc123; ${"界".repeat(800)}`, 0],
   ] as const) {
     const summary = skeletonSummary(message, skeleton, reserve);
 
     assert.ok(summary.endsWith(`…${tail}`), label);
     assert.ok(summary.startsWith("Sync merge abc123; "), label);
-    assert.ok(bytes(summary) + reserve <= 1024, label);
+    assert.ok(bytes(summary) + reserve <= SUMMARY_MAX_BYTES, label);
     // A clip never splits a code point and leaves no more than one code point of room unused.
     assert.equal(Buffer.from(summary, "utf-8").toString("utf-8"), summary);
-    assert.ok(bytes(summary) + reserve > 1024 - 3, label);
+    assert.ok(bytes(summary) + reserve > SUMMARY_MAX_BYTES - 3, label);
   }
 
   // A message that fits exactly the budget stays whole.
-  const exact = "m".repeat(1024 - 10 - bytes(tail));
+  const exact = "m".repeat(SUMMARY_MAX_BYTES - 10 - bytes(tail));
   assert.equal(skeletonSummary(exact, skeleton, 10), `${exact}${tail}`);
 });
 
 test("skeleton summary falls back to the plain cap when the skeleton alone exceeds the budget", () => {
-  const skeleton = { kind: "note", data: { text: "x".repeat(1100) } };
+  const skeleton = {
+    kind: "note",
+    data: { text: "x".repeat(SUMMARY_MAX_BYTES + 100) },
+  };
+
   const message = "Sync merge abc123 needs a lite review";
 
   assert.equal(
@@ -835,7 +845,9 @@ test("skeleton summary falls back to the plain cap when the skeleton alone excee
   const near = {
     data: {
       text: "y".repeat(
-        1024 - 2 - Buffer.byteLength('; skeleton {"data":{"text":""}}')
+        SUMMARY_MAX_BYTES -
+          2 -
+          Buffer.byteLength('; skeleton {"data":{"text":""}}')
       ),
     },
   };

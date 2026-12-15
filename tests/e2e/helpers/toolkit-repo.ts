@@ -28,6 +28,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   checks as planChecks,
   loadPlan,
@@ -462,7 +463,9 @@ const repoAt = async (root: string, bind: boolean) => {
       assert.ok(line !== undefined);
 
       const output = readEnvelope(line);
-      assert.ok(Buffer.byteLength(output.summary) <= 2048);
+      assert.ok(
+        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
+      );
 
       const value: JsonValue | null =
         output.path === undefined || output.path === null || output.path === ""
@@ -504,7 +507,9 @@ const repoAt = async (root: string, bind: boolean) => {
       assert.ok(line !== undefined);
 
       const output = readEnvelope(line);
-      assert.ok(Buffer.byteLength(output.summary) <= 2048);
+      assert.ok(
+        Buffer.byteLength(output.summary) <= STRUCTURED_SUMMARY_MAX_BYTES
+      );
 
       const value: JsonValue | null =
         output.path === undefined || output.path === null || output.path === ""

@@ -11,6 +11,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round.ts";
 import {
   anything,
@@ -1035,7 +1036,9 @@ test("review run summary lists first findings by severity", async () => {
 
     assert.deepEqual(listed, ["MUST", "MUST", "SHOULD", "SHOULD", "SHOULD"]);
     assert.match(first.output.summary, /; \+2 more in result$/u);
-    assert.ok(Buffer.byteLength(first.output.summary, "utf-8") <= 1024);
+    assert.ok(
+      Buffer.byteLength(first.output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+    );
   } finally {
     f.cleanup();
   }
@@ -1377,7 +1380,7 @@ test("findings file: long review IDs and trailing notices retain both paths in t
     );
     assert.ok(resultValue.blocked.length);
     assert.equal(defined(resultValue.repositoryChanges[0]).paths.length, 5);
-    assert.ok(Buffer.byteLength(result.output.summary) <= 1024);
+    assert.ok(Buffer.byteLength(result.output.summary) <= SUMMARY_MAX_BYTES);
     const round = `.state/reviews/${review}/round-4`;
     assert.ok(
       result.output.summary.includes(

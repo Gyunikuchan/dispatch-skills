@@ -269,6 +269,12 @@ const nested = (
 const dest = nested({ branch: text, path: text });
 const artifacts = nested({ spec: hash, plan: hash, design: hash }, ["design"]);
 
+const bindHashes = nested({ spec: hash, plan: hash, design: hash }, [
+  "spec",
+  "plan",
+  "design",
+]);
+
 const reviewFix = nested({
   review: text,
   round: positive,
@@ -444,6 +450,19 @@ const ORCHESTRATOR_RULINGS = [
 const requirePlanOrDesign = (data: JsonObject) => {
   if (!Object.hasOwn(data, "plan") && !Object.hasOwn(data, "design")) {
     invalid("data", "a spec and at least one plan or design");
+  }
+};
+
+/** Bind hashes record the files at the first bind, so only the append builds them. */
+const checkBind = (data: JsonObject, stored: boolean) => {
+  requirePlanOrDesign(data);
+
+  if (!stored && Object.hasOwn(data, "hashes")) {
+    throw new ToolError(
+      1,
+      "invalid-record",
+      "data.hashes is stored-only; the append records it"
+    );
   }
 };
 
@@ -695,9 +714,9 @@ const incrementIdentity = {
 
 const LEDGER_KINDS = {
   bind: {
-    fields: { spec: text, plan: text, design: text },
-    optional: ["plan", "design"],
-    check: requirePlanOrDesign,
+    fields: { spec: text, plan: text, design: text, hashes: bindHashes },
+    optional: ["plan", "design", "hashes"],
+    check: checkBind,
     key: "required",
   },
   approval: {

@@ -77,7 +77,7 @@ export interface ActionContract {
 
 const CALL_TABLE_INTRO: readonly string[] = [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
-  `Stdout is \`{ok, summary, path, reason?}\` (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B, except a JSON summary of \`doctor run\` or \`status show --resume\`: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
+  `Stdout is \`{ok, summary, path, reason?}\` plus the string or number value of \`briefPath\`, \`assignmentPath\`, \`findingsCount\`, \`rulingsFile\`, \`hash\` or \`warning\` when the handler returns it (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B, except a JSON summary of \`doctor run\` or \`status show --resume\`: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list every phase.",
 ];
@@ -184,7 +184,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief verifier": {
     arguments:
-      "brief verifier [<values.json|->] [--json <json|->] [--init-assignment] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json|->] --session <session> --host <platform>",
     handler: renderVerifierBrief,
   },
   "ledger append": {

@@ -170,13 +170,45 @@ const lintIds = (
   return blocks;
 };
 
+// NOTE: mirrors `STATUS_LINE` in `artifacts.ts`; `lint run --confirm` checks the stamped hash, so drift cannot move the governed hash silently.
+const SPEC_STATUS_LINE = /^> \*\*Status:\*\*.*/mu;
+
+/** The status text that records the user's confirmation. */
+export const specApproval = (quote: string) => `approved by user — "${quote}"`;
+
+/** The header `> **Status:**` line (before the first `##` heading), if any. */
+export const specStatusLine = (source: string) =>
+  SPEC_STATUS_LINE.exec(source.split(/^(?=## )/mu)[0] ?? "")?.[0];
+
+/** The source with its header Status line replaced by the approval stamp. */
+export const withSpecApproval = (
+  source: string,
+  quote: string,
+  date: string
+) => {
+  const [head = "", ...sections] = source.split(/^(?=## )/mu);
+  const stamp = `> **Status:** ${specApproval(quote)} (${date})`;
+
+  return head.replace(SPEC_STATUS_LINE, () => stamp) + sections.join("");
+};
+
 /** Parses and lints a spec; any defect fails the parse. Prose is not scanned for IDs. */
 export const parseSpec = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];
 
+  // Empty optional sections may be absent, but `Decisions` is required once a DEC block exists.
+  const optional = new Set<string>([
+    SPEC_HEADINGS.background,
+    SPEC_HEADINGS.openQuestions,
+    SPEC_HEADINGS.discussion,
+    ...(lines.some(({ text }) => /^###\s+DEC-\d/u.test(text))
+      ? []
+      : [SPEC_HEADINGS.decisions]),
+  ]);
+
   for (const heading of Object.values(SPEC_HEADINGS)) {
-    if (!sectionRanges(lines, heading).length) {
+    if (!optional.has(heading) && !sectionRanges(lines, heading).length) {
       const missing =
         heading === SPEC_HEADINGS.requirements ? requirementsLint : lint;
 

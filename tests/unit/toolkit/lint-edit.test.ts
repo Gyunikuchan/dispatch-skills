@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -526,10 +530,6 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
   const { f, edits, run } = await fixture(t);
   const before = artifactHash("plan", PLAN);
   const fields = { ...FIELDS, before };
-  const missing = await run(FIELDS);
-  assert.equal(missing.exit, 1);
-  assert.match(missing.summary, /\bbefore\b/u);
-  assert.match(missing.summary, /value\.hash/u);
   const runResult3 = await run(fields);
 
   assert.equal(runResult3.reason, "no-change");
@@ -784,10 +784,23 @@ test("lint edit refuses an explicit before that differs from the reviewed target
     assert.deepEqual(edits(), []);
   }
 
-  // no head, no completed round and no explicit before names the missing review round
+  // a bind that stored no hash, no head, no completed round and no explicit before names the missing review round
   {
-    const { edits, run, write, review } = await fixture(t);
+    const { f, edits, run, write, review } = await fixture(t);
     review(artifactHash("plan", PLAN), 1, false);
+    const seq = foldLedger(f.session).lastSeq + 1;
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq,
+          kind: "bind",
+          key: "legacy-bind",
+          by: "orchestrator",
+          at: "now",
+          data: { spec: "s.spec.md", plan: PLAN_NAME },
+        },
+      ]);
+    });
     write("First change");
     const refused = await run(FIELDS);
     assert.equal(refused.exit, 1, refused.summary);
@@ -796,4 +809,95 @@ test("lint edit refuses an explicit before that differs from the reviewed target
     assert.match(refused.summary, /review round/u);
     assert.deepEqual(edits(), []);
   }
+});
+
+test("lint edit derives the first before from the bind hashes", async (t) => {
+  const bound = artifactHash("plan", PLAN);
+
+  // an incomplete review round leaves the bind hash as the first source
+  {
+    const { edits, run, write, review } = await fixture(t);
+    review(bound, 1, false);
+    const after = write("First change");
+    const derived = await run(FIELDS);
+    assert.equal(derived.exit, 0, derived.summary);
+    assert.deepEqual(derived.value?.edit, {
+      seq: defined(edits()[0]).seq,
+      deduped: false,
+      before: bound,
+      after,
+    });
+  }
+
+  // an explicit before that differs from the bind hash refuses and names both hashes
+  {
+    const { edits, run, write } = await fixture(t);
+    write("First change");
+    const other = artifactHash("plan", PLAN.replace("Change a file", "Other"));
+    const refused = await run({ ...FIELDS, before: other });
+    assert.equal(refused.exit, 1, refused.summary);
+    assert.equal(refused.reason, "invalid-input");
+    assert.ok(refused.summary.includes(other), refused.summary);
+    assert.ok(refused.summary.includes(bound), refused.summary);
+    assert.deepEqual(edits(), []);
+  }
+
+  // an explicit before that equals the bind hash appends
+  {
+    const { edits, run, write } = await fixture(t);
+    write("First change");
+    const explicit = await run({ ...FIELDS, before: bound });
+    assert.equal(explicit.exit, 0, explicit.summary);
+    assert.equal(defined(edits()[0]).data["before"], bound);
+  }
+});
+
+test("lint run direct edit flags record the same edit as the JSON payload", async (t) => {
+  const { f, edits, write } = await fixture(t);
+  const bound = artifactHash("plan", PLAN);
+  const after = write("First change");
+
+  const direct = async (...flags: string[]) =>
+    await main(
+      [
+        "lint",
+        "run",
+        path.join(f.root, PLAN_NAME),
+        ...flags,
+        "--session",
+        f.session,
+      ],
+      f.deps
+    );
+
+  const all = [
+    "--class",
+    FIELDS.class,
+    "--rationale",
+    FIELDS.rationale,
+    "--affects",
+    " T1 , T2",
+    "--diff-ref",
+    FIELDS.diffRef,
+  ];
+
+  f.lines.length = 0;
+  assert.equal(await direct(...all.slice(0, 6)), 1);
+  assert.equal(f.output().reason, "invalid-input");
+  assert.match(f.output().summary, /missing --diff-ref/u);
+
+  f.lines.length = 0;
+  assert.equal(await direct(...all, "--json", JSON.stringify(FIELDS)), 1);
+  assert.equal(f.output().reason, "invalid-input");
+  assert.match(f.output().summary, /only one input form/u);
+  assert.deepEqual(edits(), []);
+
+  f.lines.length = 0;
+  assert.equal(await direct(...all), 0, f.output().summary);
+  assert.deepEqual(defined(edits()[0]).data, {
+    ...FIELDS,
+    artifact: "plan",
+    before: bound,
+    after,
+  });
 });

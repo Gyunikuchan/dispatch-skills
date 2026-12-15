@@ -7,6 +7,7 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { normalizeBindPath } from "../../../skills/dispatch/scripts/toolkit/bind-path.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -89,6 +90,94 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
       true
     );
     assert.deepEqual(foldLedger(f.session), prior);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("ledger bind stores the bound file hashes, refuses input hashes and dedupes a replay after a file change", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact("s.spec.md", "spec");
+    f.artifact("p.plan.md", "plan");
+
+    const bind = {
+      kind: "bind",
+      key: "bind",
+      by: "orchestrator",
+      data: { spec: "s.spec.md", plan: "p.plan.md" },
+    };
+
+    const hashes = {
+      spec: artifactHash("spec", "spec"),
+      plan: artifactHash("plan", "plan"),
+    };
+
+    const first = await appendRecords(f.session, bind, f.deps);
+    assert.deepEqual(foldLedger(f.session).records[0]?.data, {
+      ...bind.data,
+      hashes,
+    });
+
+    // Input hashes refuse on a new key and on a replay of a stored key.
+    for (const key of ["fresh", "bind"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe the refusal against each key
+      await assert.rejects(
+        appendRecords(
+          f.session,
+          { ...bind, key, data: { ...bind.data, hashes } },
+          f.deps
+        ),
+        (error) =>
+          narrow(error, refusal).reason === "invalid-record" &&
+          narrow(error, isError).message.startsWith(
+            "data.hashes is stored-only; the append records it"
+          ),
+        key
+      );
+    }
+
+    // A replay after the plan changed dedupes and keeps the hashes of the first bind.
+    f.artifact("p.plan.md", "plan edited");
+    const replay = await appendRecords(f.session, bind, f.deps);
+    assert.deepEqual(
+      { seq: replay.seq, deduped: replay.deduped },
+      { seq: first.seq, deduped: true }
+    );
+    assert.deepEqual(foldLedger(f.session).records[0]?.data["hashes"], hashes);
+
+    // A new bind key stores the hashes of the files as they are then.
+    await appendRecords(f.session, { ...bind, key: "rebind" }, f.deps);
+    assert.deepEqual(foldLedger(f.session).records[1]?.data["hashes"], {
+      spec: hashes.spec,
+      plan: artifactHash("plan", "plan edited"),
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a stored bind whose spec had no hash at bind time still folds", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const bind = {
+      kind: "bind",
+      key: "bind",
+      by: "orchestrator",
+      data: {
+        spec: "s.spec.md",
+        plan: "p.plan.md",
+        hashes: { plan: artifactHash("plan", "plan") },
+      },
+    };
+
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [{ ...bind, seq: 1, at: "now" }]);
+    });
+
+    assert.deepEqual(foldLedger(f.session).records[0]?.data, bind.data);
   } finally {
     f.cleanup();
   }

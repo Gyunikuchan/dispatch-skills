@@ -26,6 +26,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { textValue } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   checks as planChecks,
   loadPlan,
@@ -130,6 +131,11 @@ test("status report exposes bindings approval gate open escalations without a le
 
     const report = await run();
     assert.equal(report.level, "high");
+    // The stored bind holds hashes, yet `bound` lists the paths only.
+    assert.deepEqual(latest(foldLedger(f.session), "bind")?.data["hashes"], {
+      spec: hashes.spec,
+      plan: hashes.plan,
+    });
     assert.deepEqual(report.bound, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
@@ -2919,7 +2925,7 @@ test("status refuses escaping writer and integration paths before running Git an
   await checkEscapingIntegrationPath("symlink");
 });
 
-test("compact status with diagnostics resumeRef keeps result within 2048 B and stdout summary JSON within 1024 B", async () => {
+test("compact status with diagnostics resumeRef keeps result within 2048 B and stdout summary JSON within the summary cap", async () => {
   const f = sessionFixture({ memory: true });
   skipLowApproval(f);
 
@@ -3101,7 +3107,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
     const resultBytes = fs.readFileSync(defined(out.path));
     assert.ok(resultBytes.length <= 2048, `result bytes ${resultBytes.length}`);
     assert.ok(
-      Buffer.byteLength(out.summary, "utf-8") <= 1024,
+      Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES,
       `summary bytes ${Buffer.byteLength(out.summary, "utf-8")}`
     );
 
@@ -6024,6 +6030,78 @@ test("status show reports the owed lite round", async () => {
 
     const noted = await run();
     assert.equal(noted.owedLite, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("status show warns spec-status-pending only while the confirmed spec lacks its stamped quote", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const quote = "I confirm the spec";
+    const draft = "# Spec\n\n> **Status:** draft\n\n## Requirements\n";
+    const file = f.artifact("work.spec.md", draft);
+    f.artifact("work.plan.md", PLAN);
+
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        key: "bind",
+        by: "tool",
+        data: { spec: "work.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
+    const warnings = async () => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["status", "show", "--session", f.session], f.deps),
+        0
+      );
+
+      return readJson(
+        defined(f.output().path),
+        withFields({ warnings: optional(listOf(text)) })
+      ).warnings;
+    };
+
+    // No confirm record: nothing to reconcile.
+    assert.equal(await warnings(), undefined);
+
+    await appendRecords(
+      f.session,
+      {
+        kind: "confirm",
+        key: "confirm",
+        by: "user",
+        quote,
+        data: { spec: artifactHash("spec", draft) },
+      },
+      f.deps
+    );
+
+    assert.deepEqual(await warnings(), [
+      `spec-status-pending: work.spec.md Status line lacks the confirmed quote; rerun lint run work.spec.md --confirm "${quote}"`,
+    ]);
+
+    fs.writeFileSync(
+      file,
+      draft.replace("draft", `approved by user — "${quote}" (2026-12-15)`)
+    );
+    assert.equal(await warnings(), undefined);
+
+    // A spec with no Status line lacks the quote too, and its hash equals the confirmed one (the Status line is outside the hash).
+    fs.writeFileSync(file, draft.replace("> **Status:** draft\n", ""));
+    assert.deepEqual(await warnings(), [
+      `spec-status-pending: work.spec.md Status line lacks the confirmed quote; rerun lint run work.spec.md --confirm "${quote}"`,
+    ]);
+
+    // A spec edited past the confirmed hash is the approval chain's concern, not a lost stamp.
+    fs.writeFileSync(file, `${draft}- More.\n`);
+    assert.equal(await warnings(), undefined);
   } finally {
     f.cleanup();
   }

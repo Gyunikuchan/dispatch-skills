@@ -13,6 +13,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   anything,
@@ -1368,7 +1369,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
   }
 });
 
-test("delegate native-pending summary lists distinct summaryLaunch items within 1024 bytes", async () => {
+test("delegate native-pending summary lists distinct summaryLaunch items within the summary cap", async () => {
   const f = fixture();
 
   try {
@@ -1391,8 +1392,8 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
     assert.equal(pending.value.native?.length, 7);
     const { summary } = pending.output;
     assert.ok(
-      Buffer.byteLength(summary, "utf-8") <= 1024,
-      `summary exceeded 1024 bytes: ${Buffer.byteLength(summary, "utf-8")}`
+      Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,
+      `summary exceeded ${SUMMARY_MAX_BYTES} bytes: ${Buffer.byteLength(summary, "utf-8")}`
     );
     assert.ok(
       summary.includes(

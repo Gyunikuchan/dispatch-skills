@@ -117,23 +117,50 @@ export const currentSnapshot = (root: string, bind: unknown) => {
 export const currentHashes = (root: string, bind: unknown) =>
   currentSnapshot(root, bind).hashes;
 
+/** The artifact-path entries of bind data; `hashes` is stored metadata, not a bound path. */
+export const bindPaths = (data: JsonObject): JsonObject =>
+  Object.fromEntries(
+    Object.entries(data).filter(([kind]) => isArtifactKind(kind))
+  );
+
+/** The bind with the canonical hash of each bound file at bind time, so the first edit derives `before` from them; an unreadable file gets none, so every kind is optional. */
+export const withBindHashes = <T extends { data: JsonObject }>(
+  record: T,
+  hashes: Hashes
+): T => ({
+  ...record,
+  data: {
+    ...record.data,
+    hashes: Object.fromEntries(
+      Object.entries(hashes).filter(
+        ([kind, hash]) =>
+          typeof hash === "string" && Object.hasOwn(record.data, kind)
+      )
+    ),
+  },
+});
+
 // Dedupe compares input fields only: the append adds the stored-only fields to a verification record, sets `outcome` when the input omits it (an explicit input `outcome` is still compared) and stores `open` without the issues of rows outside the verified REQ scope; only an explicit-key retry whose scoped `open` differs dedupes instead of refusing, because default keys hash the input `open`.
 const APPENDED = new Set(VERIFICATION_APPENDED);
 
-const content = (record: RecordInput | LedgerRecord, keep?: unknown) =>
-  stableValue({
+const content = (record: RecordInput | LedgerRecord, keep?: unknown) => {
+  // A stored bind adds `hashes`, so a retry compares the bound paths.
+  const data = record.kind === "bind" ? bindPaths(record.data) : record.data;
+
+  return stableValue({
     kind: record.kind,
     by: record.by,
     ...(record.quote !== undefined && { quote: record.quote }),
     data: isPhase(record, "integrate", "verification")
       ? Object.fromEntries(
-          Object.entries(record.data).filter(
+          Object.entries(data).filter(
             ([key]) =>
               !APPENDED.has(key) || (key === "outcome" && keep !== undefined)
           )
         )
-      : record.data,
+      : data,
   });
+};
 
 type ApprovalChainResult =
   | { allowed: true }
@@ -762,6 +789,7 @@ const prepareRecord = (
       : [];
 
   const bind = latest(fold, "bind");
+  const bound = bindPaths(bind?.data ?? {});
 
   if (record.kind === "bind") {
     for (const [kind, file] of Object.entries(record.data)) {
@@ -786,7 +814,7 @@ const prepareRecord = (
     }
 
     const hashes = currentHashes(root, bind);
-    const artifacts = Object.keys(bind.data).toSorted();
+    const artifacts = Object.keys(bound).toSorted();
 
     // `allIncrements` and `delegatedFrom` are fields of the approval, never artifact hashes.
     const approvedArtifacts = Object.keys(record.data)
@@ -825,9 +853,9 @@ const prepareRecord = (
 
   if (
     record.kind === "edit" &&
-    !Object.hasOwn(bind?.data ?? {}, textValue(record.data["artifact"]))
+    !Object.hasOwn(bound, textValue(record.data["artifact"]))
   ) {
-    const boundKinds = Object.keys(bind?.data ?? {}).toSorted();
+    const boundKinds = Object.keys(bound).toSorted();
     const boundSummary = boundKinds.length ? boundKinds.join(", ") : "none";
     throw new ToolError(
       1,
@@ -842,7 +870,10 @@ const prepareRecord = (
     record.kind === "approval" ? pendingRejectionWarnings(session, fold) : [];
 
   return {
-    record: preparedRecord,
+    record:
+      record.kind === "bind"
+        ? withBindHashes(preparedRecord, currentHashes(root, record.data))
+        : preparedRecord,
     key,
     warnings: [...prepared.warnings, ...lateFixWarnings, ...approvalWarnings],
   };
@@ -1187,7 +1218,7 @@ export const gate = (
 
   const approval = latest(fold, "approval");
   const bind = latest(fold, "bind");
-  const artifacts = Object.keys(bind?.data ?? current);
+  const artifacts = Object.keys(bind ? bindPaths(bind.data) : current);
 
   if (
     !approval ||

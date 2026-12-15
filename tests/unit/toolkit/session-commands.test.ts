@@ -15,6 +15,7 @@ import {
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   appendRecords,
+  bindPaths,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -248,7 +249,16 @@ test("seeding creates the increment session with verbatim bind, level and confir
     const [bind, level, confirm, ...rest] = r.records(seeded.path);
     const design = r.records(r.design);
     assert.deepEqual(rest, []);
-    assert.deepEqual(bind, design[0]);
+    const source = defined(design[0]);
+    const stored = defined(bind);
+    assert.deepEqual(bindPaths(stored.data), bindPaths(source.data));
+
+    // The child bind records the file hashes of the seed time.
+    const bound = currentHashes(r.root, source);
+    assert.deepEqual(stored.data["hashes"], {
+      spec: bound.spec,
+      design: bound.design,
+    });
     assert.deepEqual(level, design[1]);
     assert.deepEqual(confirm, design[2]);
 
@@ -271,6 +281,50 @@ test("seeding creates the increment session with verbatim bind, level and confir
       fs.readdirSync(r.sessionRoot).filter((name) => name.startsWith(".")),
       []
     );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("reusing a seeded session after a recorded design edit refuses nothing", async () => {
+  const r = await seedRepo();
+
+  try {
+    const seeded = await r.seed("I01");
+    const designFile = path.join(r.root, "work.design.md");
+
+    const designHash = () =>
+      defined(
+        currentHashes(r.root, latest(foldLedger(r.design), "bind")).design
+      );
+
+    const before = designHash();
+    const source = fs.readFileSync(designFile, "utf-8");
+
+    fs.writeFileSync(designFile, source.replace("Run everything.", "Run all."));
+
+    const after = designHash();
+
+    assert.notEqual(after, before);
+
+    await r.append({
+      kind: "edit",
+      key: "edit-1",
+      by: "orchestrator",
+      data: {
+        artifact: "design",
+        before,
+        after,
+        class: "non-intent",
+        affects: [],
+        rationale: "Reword",
+        diffRef: "design.diff",
+      },
+    });
+
+    const again = await r.seed("I01");
+    assert.equal(again.reused, true);
+    assert.equal(again.path, seeded.path);
   } finally {
     r.cleanup();
   }

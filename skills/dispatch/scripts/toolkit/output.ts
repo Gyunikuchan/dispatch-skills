@@ -64,7 +64,7 @@ export const inStep = (error: unknown, step: string, detail?: string) => {
 
   const { exit, reason, message } = toolFailure(error, 2, "fault");
 
-  // The receipt leads so the 1,024 B summary cap clips only the underlying message.
+  // The receipt leads so the summary cap clips only the underlying message.
   const rest =
     error instanceof ToolError && message === reason ? "" : `; ${message}`;
 
@@ -111,10 +111,10 @@ export const clipBytes = (text: string, max: number) => {
   return `${clipped}…`;
 };
 
-export const SUMMARY_MAX_BYTES = 1024;
+export const SUMMARY_MAX_BYTES = 2048;
 
 /** The summary bound of a structured JSON reply (`doctor run`, `status show --resume`): clipping would break the JSON, so a larger one prints a pointer. */
-export const STRUCTURED_SUMMARY_MAX_BYTES = 2048;
+export const STRUCTURED_SUMMARY_MAX_BYTES = 4096;
 
 export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
 
@@ -137,7 +137,7 @@ export const skeletonSummary = (
 // A combined action names the failing step first; the CLI adds this prefix to the handler summary.
 export const stepPrefix = (step: string) => `${step}: `;
 
-/** `reserve` leaves room for text the caller adds before the 1,024 B cap applies. */
+/** `reserve` leaves room for text the caller adds before the summary cap applies. */
 export const summaryWithItems = (
   head: string,
   items: readonly string[],

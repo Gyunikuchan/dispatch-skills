@@ -23,7 +23,10 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { clipBytes } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import {
+  clipBytes,
+  SUMMARY_MAX_BYTES,
+} from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
@@ -438,7 +441,7 @@ test("fix-review-lite brief: a missing config renders null launch values and a w
       /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u
     );
     assert.match(output.summary, /; 1 warning/u);
-    assert.ok(Buffer.byteLength(output.summary) <= 1024);
+    assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
     assert.ok(
       output.summary.includes("; skeleton {"),
       "the note skeleton stays whole"
@@ -2129,35 +2132,45 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
 });
 
 for (const [label, basename, model, keepLaunch, sessionBytes] of [
-  ["shortens a long absolute path", "work.plan", "haiku", true, 950],
+  ["shortens a long absolute path", "work.plan", "haiku", true, 1974],
   [
     "prioritizes the launch line over a long prefix",
     `${"a".repeat(245)}.plan`,
-    "h".repeat(240),
+    "h".repeat(1264),
     true,
-    600,
+    1624,
   ],
   [
     "clips a long launch line after giving up the prefix",
     `${"a".repeat(245)}.plan`,
-    "界".repeat(230),
+    "界".repeat(570),
     false,
-    600,
+    1624,
   ],
 ] as const) {
   test(`note skeleton: ${label}`, async () => {
     const f = await fixture();
 
     try {
-      const segments =
-        sessionBytes === 950 ? [180, 180, 180, 180, 130] : [180, 180, 100];
-
-      const parent = path.join(
-        f.root,
-        ...segments.map((size) => "s".repeat(size))
-      );
-
       const folder = path.basename(f.session);
+
+      const parentOf = (count: number) =>
+        path.join(
+          f.root,
+          ...Array.from({ length: count }, () => "s".repeat(180))
+        );
+
+      // Whole 180-byte segments leave a final segment of at most 255 bytes, the component limit.
+      let count = 0;
+
+      while (
+        sessionBytes - 2 - Buffer.byteLength(parentOf(count) + folder) >
+        255
+      ) {
+        count += 1;
+      }
+
+      const parent = parentOf(count);
 
       const session = path.join(
         parent,
@@ -2229,7 +2242,7 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
         (json ?? "").length > 0,
         "summary must include a note skeleton"
       );
-      assert.ok(Buffer.byteLength(output.summary) <= 1024);
+      assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
       assert.deepEqual(
         JSON.parse(defined(json)),
         defined(value)["noteSkeleton"]
@@ -3470,7 +3483,7 @@ const call = async (f: Fixture, session: string, args: string[]) => {
   const raw: unknown = JSON.parse(defined(f.lines[0]));
   const envelope = narrow(raw, envelopeShape);
 
-  assert.ok(Buffer.byteLength(envelope.summary) <= 1024);
+  assert.ok(Buffer.byteLength(envelope.summary) <= SUMMARY_MAX_BYTES);
 
   const value =
     envelope.path === undefined ||

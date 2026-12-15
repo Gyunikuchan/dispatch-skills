@@ -13,6 +13,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   both,
   defined,
@@ -493,7 +494,10 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             /orchestrator blocker claude\[0\]: m0 denied/u
           );
           assert.match(second.output.summary, /\+\d+ more blocked/u);
-          assert.ok(Buffer.byteLength(second.output.summary, "utf-8") <= 1024);
+          assert.ok(
+            Buffer.byteLength(second.output.summary, "utf-8") <=
+              SUMMARY_MAX_BYTES
+          );
         } finally {
           f.cleanup();
         }
@@ -4265,7 +4269,9 @@ const assertReviewWarning = (
     warning === undefined ? "review " : `warning: ${warning}; review `;
 
   assert.ok(result.output.summary.startsWith(prefix), result.output.summary);
-  assert.ok(Buffer.byteLength(result.output.summary, "utf-8") <= 1024);
+  assert.ok(
+    Buffer.byteLength(result.output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+  );
 };
 
 const integrationWarningCases: {
@@ -4478,7 +4484,7 @@ for (const item of reviewWarningCases) {
         fs.mkdirSync(fanout, { recursive: true });
 
         const removedPaths = Object.fromEntries(
-          Array.from({ length: 12 }, (_, i) => [
+          Array.from({ length: 30 }, (_, i) => [
             `src/${"a".repeat(115)}${i}.ts`,
             "? removed - old-hash",
           ])
@@ -4916,7 +4922,7 @@ test("review run --note at the ceiling appends the note and still returns the ce
         PLAN_CEILING_OPTIONS
       )}`
     );
-    assert.ok(Buffer.byteLength(out.summary, "utf-8") <= 1024);
+    assert.ok(Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES);
     assert.deepEqual(
       readJson(defined(out.path), withFields({ skeleton: jsonObject }))
         .skeleton,

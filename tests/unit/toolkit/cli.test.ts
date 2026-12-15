@@ -23,6 +23,7 @@ import {
   SUMMARY_MAX_BYTES,
   summaryWithItems,
   ToolError,
+  STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   checks as checkPlan,
@@ -2400,7 +2401,16 @@ describe("stepped outcomes", () => {
         (_, index) => `src/${String(index).padStart(2, "0")}/${"p".repeat(186)}`
       );
 
-      const head = `conflict; ${paths.length} paths`;
+      // Pad the head until all five items still fit alone, so the step prefix is what overflows.
+      let head = `conflict; ${paths.length} paths`;
+
+      while (
+        Buffer.byteLength(summaryWithItems(`${head}.`, paths)) <=
+          SUMMARY_MAX_BYTES &&
+        summaryWithItems(`${head}.`, paths).includes("first 5:")
+      ) {
+        head += ".";
+      }
 
       assert.ok(
         Buffer.byteLength(
@@ -2427,8 +2437,11 @@ describe("stepped outcomes", () => {
       );
 
       assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
-      assert.match(out.summary, /^integrate: conflict; 30 paths; first 4: /u);
-      assert.match(out.summary, /; \+26 more in result$/u);
+      assert.match(
+        out.summary,
+        /^integrate: conflict; 30 paths\.+; first [1-4]: /u
+      );
+      assert.match(out.summary, /; \+\d+ more in result$/u);
     } finally {
       f.cleanup();
     }
@@ -2533,7 +2546,7 @@ describe("stepped outcomes", () => {
       };
 
       const tail = `; skeleton ${JSON.stringify(skeleton)}`;
-      const long = `Sync merge abc123; ${"resolved src/file.ts, ".repeat(60)}`;
+      const long = `Sync merge abc123; ${"resolved src/file.ts, ".repeat(120)}`;
 
       for (const [label, step, message, expected] of [
         ["fits", undefined, "Sync merge abc123", `Sync merge abc123${tail}`],
@@ -2558,7 +2571,10 @@ describe("stepped outcomes", () => {
         });
 
         assert.equal(exit, 4, label);
-        assert.ok(Buffer.byteLength(out.summary, "utf-8") <= 1024, label);
+        assert.ok(
+          Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES,
+          label
+        );
         assert.ok(out.summary.endsWith(tail), label);
 
         if (expected === undefined) {
@@ -2742,7 +2758,10 @@ describe("bookkeeping flags", () => {
 
       assert.equal(out.reason, "invalid-input");
       assert.equal(out.step, undefined);
-      assert.match(out.summary, /--fix-review-lite needs --edit or --json/u);
+      assert.match(
+        out.summary,
+        /--fix-review-lite needs --edit, --json or --class/u
+      );
       assert.equal(foldLedger(f.session).lastSeq, before);
     } finally {
       f.cleanup();
@@ -3109,13 +3128,16 @@ describe("structured summary framing", () => {
 
     try {
       for (const args of [resume, doctor]) {
-        const value = valueOfBytes(2048);
+        const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
         const { exit, out } = await framed(f, args, respond(value));
 
         assert.equal(exit, 0, args.join(" "));
-        assert.equal(Buffer.byteLength(out.summary), 2048);
+        assert.equal(
+          Buffer.byteLength(out.summary),
+          STRUCTURED_SUMMARY_MAX_BYTES
+        );
         assert.deepEqual(JSON.parse(out.summary), value);
         assert.deepEqual(readJson(defined(out.path), jsonObject), value);
       }
@@ -3129,14 +3151,14 @@ describe("structured summary framing", () => {
 
     try {
       for (const args of [resume, doctor]) {
-        const value = valueOfBytes(2049);
+        const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES + 1);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
         const { out } = await framed(f, args, respond(value));
 
         assert.equal(
           out.summary,
-          '{"truncated":true,"bytes":2049}',
+          `{"truncated":true,"bytes":${STRUCTURED_SUMMARY_MAX_BYTES + 1}}`,
           args.join(" ")
         );
         assert.deepEqual(readJson(defined(out.path), jsonObject), value);
@@ -3146,13 +3168,13 @@ describe("structured summary framing", () => {
     }
   });
 
-  test("a refusal and every other action keep the 1,024 B clip", async () => {
+  test("a refusal and every other action keep the plain summary clip", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
       const prose = {
         ok: false,
-        summary: "x".repeat(3000),
+        summary: "x".repeat(SUMMARY_MAX_BYTES + 1000),
         value: {},
         exit: 0,
         reason: "invalid-input",
@@ -3163,15 +3185,50 @@ describe("structured summary framing", () => {
         [resume, async () => await Promise.resolve(prose)],
         [doctor, async () => await Promise.resolve(prose)],
         // A JSON summary of an action outside the structured set is clipped.
-        [["status", "show"], respond(valueOfBytes(1500))],
-        [["ledger", "query"], respond(valueOfBytes(1500))],
+        [["status", "show"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
+        [["ledger", "query"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
         const { out } = await framed(f, [...args], handler);
 
-        assert.equal(Buffer.byteLength(out.summary), 1024);
+        assert.equal(Buffer.byteLength(out.summary), SUMMARY_MAX_BYTES);
         assert.ok(out.summary.endsWith("…"));
       }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("string and number key fields of the handler value print top level; other values stay in the result file", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const value = {
+        briefPath: "briefs/T1.md",
+        findingsCount: 3,
+        warning: "owed lite review",
+        hash: ["sha256:x"],
+        rulingsFile: { path: "rulings.json" },
+        assignmentPath: null,
+        extra: "stays in the file",
+      };
+
+      await framed(f, ["status", "show"], respond(value));
+
+      const line: unknown = JSON.parse(defined(f.lines[0]));
+
+      const printed = narrow(line, jsonObject);
+
+      assert.deepEqual(
+        [printed["briefPath"], printed["findingsCount"], printed["warning"]],
+        ["briefs/T1.md", 3, "owed lite review"]
+      );
+
+      for (const key of ["hash", "rulingsFile", "assignmentPath", "extra"]) {
+        assert.ok(!Object.hasOwn(narrow(line, jsonObject), key), key);
+      }
+
+      assert.deepEqual(readJson(defined(f.output().path), jsonObject), value);
     } finally {
       f.cleanup();
     }
@@ -3202,9 +3259,14 @@ describe("structured summary framing", () => {
         resumeRef,
       });
 
-      const large = await framed(f, resume, respond(valueOfBytes(2048)), {
-        skillRoot: skill,
-      });
+      const large = await framed(
+        f,
+        resume,
+        respond(valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES)),
+        {
+          skillRoot: skill,
+        }
+      );
 
       const stored = readJson(
         defined(large.out.path),
