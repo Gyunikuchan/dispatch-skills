@@ -2,12 +2,16 @@
 
 ## Launch
 
-<!-- role: host, child-orchestrator, explorer -->
+<!-- role: host, child-orchestrator -->
+Give each subagent, which starts without your context, a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+<!-- /role: host, child-orchestrator -->
+
+<!-- role: explorer -->
 Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
-<!-- /role: host, child-orchestrator, explorer -->
+<!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator -->
-Request fresh context without parent history via the host's control; if unsupported or unverifiable, continue and report it once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
+Request fresh context (no parent history) via the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 <!-- /role: host, child-orchestrator -->
 
 <!-- role: host -->
@@ -31,9 +35,9 @@ Launch each nested map explorer as write-capable, because it writes its partial 
 <!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator -->
-Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
 
-If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
+If the host cannot apply the launch or configured models run out, report a blocker with retained evidence and launch nothing.
 <!-- /role: host, child-orchestrator -->
 
 ## Await and continue
@@ -43,7 +47,7 @@ Await completion notices; never poll status, reread outputs or sleep-loop while 
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
-Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round; never replace or duplicate work only for fresh context.
+Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading, already paid for; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; never replace or duplicate work just for fresh context.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
@@ -69,13 +73,13 @@ An explorer launched by the orchestrator or a child orchestrator is a lead and m
 ## Two writers
 
 <!-- role: host, child-orchestrator -->
-Two writers never share a worktree.
+Two writers never share a worktree: each lands as one task's change.
 <!-- /role: host, child-orchestrator -->
 
 ## Write boundaries
 
 <!-- role: host, child-orchestrator -->
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](quality-bar.md#shared)). The orchestrator or a child orchestrator launches:
+Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](quality-bar.md#shared)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
 - Writer (Coding): writes assigned task paths, or the integration worktree for a review fix.
@@ -83,5 +87,5 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 - Explorer, map or research (Utility): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
 <!-- /role: host, child-orchestrator -->
 <!-- role: host -->
-- Child orchestrator (inherited tier; launched by the orchestrator): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
+- Child orchestrator (inherited tier): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 <!-- /role: host -->

@@ -1,6 +1,6 @@
 # Diagnostics
 
-When enabled, at each verb's final handoff merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects). With no notes, add nothing; with no file, write `[]`. Then run `diagnostics render` ([cost and recovery](toolkit.md#diagnostics-render)). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
+When enabled, at each verb's final handoff merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects). With no notes, add nothing; with no file, write `[]`. Then run `diagnostics render` (`help diagnostics render` prints cost and recovery). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
 
 Item: `{id,component,category,evidence,impact,proposedFix}`.
 

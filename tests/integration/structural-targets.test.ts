@@ -70,20 +70,20 @@ test("toolkit stays within the structural size budgets", () => {
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 6836,
-    `SKILL.md bytes ${bytes} exceeds 6836 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 6688,
+    `SKILL.md bytes ${bytes} exceeds 6688 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
   // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled.
   assert.ok(
-    hostRulesBytes <= 4816,
-    `hostRules ${hostRulesBytes} bytes exceed the 4816 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+    hostRulesBytes <= 4756,
+    `hostRules ${hostRulesBytes} bytes exceed the 4756 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
-const STEP_BUDGET = 31_909;
+const STEP_BUDGET = 30_320;
 
-const PLAN_AUTHORING_BUDGET = 24_725;
+const PLAN_AUTHORING_BUDGET = 24_364;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {

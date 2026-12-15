@@ -23,17 +23,17 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 
 ## Quality
 
-- Precedence: read in-scope host rule files (`AGENTS.md`; nearest wins); skip tool-enforced checks. Host rules govern and never widen scope, write boundaries, verification or safety; on substance this bar fills their silences.
-- Conflicts: report host-rule/brief conflicts under concerns or limits.
-- Evidence: Limit external-format claims to the inspected sample; state the uncertainty. Back an absence claim with direct host-supported evidence (index query, exhaustive listing) after checking the search's blind spots (ignored paths, dynamic dispatch); else mark unverified.
+- Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); they govern and never widen scope, write boundaries, verification or safety, and this bar fills their silences.
+- Conflicts: report host-rule/brief conflicts as concerns or limits.
+- Evidence: limit external-format claims to the inspected sample and state its limits. An absence claim needs direct host-supported evidence (index query, exhaustive listing) after you check the search's blind spots (ignored paths, dynamic dispatch), else mark it unverified.
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 
-- **testing** — Each durable test must earn its place: it costs run time, tokens and upkeep on every change, so keep it only when it passes four gates:
-  1. Contract: observable behaviour (returns, errors, persisted state, effects) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
-  2. Defect: a named plausible regression that is severe (contract, data-integrity, security or protocol breakage) or non-obvious (past defect, review-missed surprise).
-  3. Oracle: requirement-derived, exact for deterministic output (else a property or tolerance); fails on broken behaviour, survives behaviour-preserving refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
+- **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only when it passes four gates:
+  1. Contract: it observes behaviour (returns, errors, persisted state, effects) some consumer, internal included, relies on, traced to a REQ, DEC, doc or past defect.
+  2. Defect: it names a plausible regression that is severe (contract, data, security, protocol) or non-obvious (past defect, review-missed surprise).
+  3. Oracle: requirement-derived; exact for deterministic output, else a property or tolerance; fails on broken behaviour, survives refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
   4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or transitions.
-- Shape: one case per equivalence class and boundary at the cheapest observing layer (logic > unit > integration > end-to-end); merge only within one consumer scenario (tabulating is not merging). Use typed boundary fakes verified by shared contract checks; assert state over call counts and exact values over type-only matchers; amortize expensive setup at the highest viable level (`Run > File > Test`); write FIRST tests; add no browser/E2E harness to a repository without one. When setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
+- Shape: one case per equivalence class and boundary at the cheapest layer that observes it (logic > unit > integration > end-to-end); merge only within one consumer scenario (tabulating is not merging). Use typed boundary fakes proved by shared contract checks, state over call counts, exact values over type matchers, expensive setup amortized at the highest viable level (`Run > File > Test`), and FIRST tests. Add no browser/E2E harness to a repository without one; when setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
 - Prune: a test stays only when one line names the contract it guards and the regression only it catches; otherwise delete, merge or downgrade it. This covers tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect through the same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), and dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor boundaries (security, auth, trust boundaries, persistence, protocol transitions). A test a criterion's `Check:` selects meets the same bar. Strengthen weak oracles (truthy, no-throw, key-shape-only); flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 - Naming: name tests, describe blocks, files, comments, headers and fixtures for behaviour.
 

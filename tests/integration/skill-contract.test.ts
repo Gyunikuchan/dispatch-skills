@@ -91,8 +91,16 @@ const templateDoc = (name: string) => referenceDoc(`templates/${name}`);
 const headingBody = (text: string, heading: string) =>
   text.split(`## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
 
+// A step runs to the next numbered step or the next `##` heading, so a guide's later sections never satisfy a step check.
 const guideStep = (guide: string, n: number) =>
-  guide.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d+\. /u)[0] ?? "";
+  guide.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d+\. |\n## /u)[0] ??
+  "";
+
+/** Whether one line of the text holds every token, so tokens of different rules in one scope cannot satisfy each other. */
+const lineWith = (text: string, tokens: string[]) =>
+  text
+    .split("\n")
+    .some((line) => tokens.every((token) => line.includes(token)));
 
 test("markdown links resolve to files and headings and carry no machine-local paths", () => {
   for (const file of [
@@ -377,7 +385,6 @@ test("merge-back delivery: toolkit worktree deliver names the refusals, records 
 
 test("merge-back delivery: implement guide names the delivery refusals and routes sync recovery through status", () => {
   const implement = referenceDoc("verbs/implement");
-  const procedure = implement.split("## Interruption recovery")[0] ?? "";
 
   for (const term of [
     "`sync-conflict`",
@@ -385,7 +392,7 @@ test("merge-back delivery: implement guide names the delivery refusals and route
     "`recovery-blocked`",
     "`integration-dirty`",
   ]) {
-    assert.ok(procedure.includes(term), term);
+    assert.ok(guideStep(implement, 11).includes(term), term);
   }
 
   // The deliver contract names the key of the skeleton that `worktree deliver` emits for a sync review; the grammar lives in code.
@@ -404,10 +411,13 @@ test("merge-back delivery: implement guide names the delivery refusals and route
 });
 
 test("native-slot docs name the cliWave, --native-failed and repository-change tokens the toolkit emits", () => {
-  const platforms = read(`${root}references/platforms.md`);
+  const slots = headingBody(
+    read(`${root}references/platforms.md`),
+    "Native slots"
+  );
 
   for (const term of ['`cliWave: "pending"`', "--native-failed"]) {
-    assert.ok(platforms.includes(term), term);
+    assert.ok(slots.includes(term), term);
   }
 
   const coverage = read(`${root}references/review-coverage.md`);
@@ -435,16 +445,41 @@ test("native-slot docs name the cliWave, --native-failed and repository-change t
 const seconds = (ms: number) => `${String(ms / 1000)} s`;
 
 test("platforms.md states the runner idle limits and the platforms it never idle-stops", () => {
-  const platforms = read(`${root}references/platforms.md`);
+  const controls = headingBody(
+    read(`${root}references/platforms.md`),
+    "Shared platform controls"
+  );
+
+  // The paragraph that holds the limits also names the platforms the limits skip.
+  const idle =
+    controls
+      .split(/\r?\n\r?\n/u)
+      .find((paragraph) => paragraph.includes(seconds(BETWEEN_STEPS_MS))) ?? "";
 
   for (const term of [
-    `${seconds(BETWEEN_STEPS_MS)} of silence between steps`,
-    `${seconds(IN_STEP_MS)} inside a step`,
-    `other streaming platforms stop after ${seconds(IDLE_TIMEOUT_MS)}`,
+    seconds(BETWEEN_STEPS_MS),
+    seconds(IN_STEP_MS),
+    seconds(IDLE_TIMEOUT_MS),
     // NOTE: parity: platforms.md names the specs marked `silentUntilExit`.
-    "Claude and Antigravity are never idle-stopped",
+    "Claude",
+    "Antigravity",
   ]) {
-    assert.ok(platforms.includes(term), term);
+    assert.ok(idle.includes(term), term);
+  }
+
+  assert.match(idle, /\bClaude and Antigravity\b[^.;]*\bnever\b/u);
+
+  // Each limit pairs with the steps it covers: no other number sits between them.
+  for (const [first, second] of [
+    [seconds(BETWEEN_STEPS_MS), "between steps"],
+    [seconds(IN_STEP_MS), "inside a step"],
+    ["other streaming platforms", seconds(IDLE_TIMEOUT_MS)],
+  ] as const) {
+    assert.match(
+      idle,
+      new RegExp(String.raw`\b${first}\b[^\d.;]*\b${second}\b`, "u"),
+      `${first}: ${second}`
+    );
   }
 
   assert.deepEqual(
@@ -458,7 +493,10 @@ test("platforms.md states the runner idle limits and the platforms it never idle
 
 test("native slots and test cleanup docs name the prompt path, reason codes and review-fix flag", () => {
   assert.ok(
-    read(`${root}references/platforms.md`).includes("`promptPath`"),
+    headingBody(
+      read(`${root}references/platforms.md`),
+      "Native slots"
+    ).includes("`promptPath`"),
     "promptPath"
   );
 
@@ -512,15 +550,11 @@ test("quality lists: each guide links the qualitySections of its kind", () => {
   const implement = referenceDoc("verbs/implement");
 
   assert.deepEqual(
-    qualityAnchors(
-      implement.split("\n7. Apply [shared]")[1]?.split("\n8. Review")[0] ?? ""
-    ),
+    qualityAnchors(guideStep(implement, 7)),
     expectedQuality("cleanup")
   );
   assert.deepEqual(
-    qualityAnchors(
-      implement.split("\n8. Review")[1]?.split("\n9. When")[0] ?? ""
-    ),
+    qualityAnchors(guideStep(implement, 8)),
     expectedQuality("code")
   );
 
@@ -581,15 +615,8 @@ test("guides name toolkit sections through resolving help pointers, never throug
       continue;
     }
 
-    // NOTE: the rendered host rules pin the diagnostics link, so only this one anchor stays a link.
-    const allowed = file.endsWith("references/diagnostics.md")
-      ? ["toolkit.md#diagnostics-render"]
-      : [];
-
-    const anchors = links(text).filter(
-      (target) =>
-        target.includes("toolkit.md#") &&
-        !allowed.some((link) => target.endsWith(link))
+    const anchors = links(text).filter((target) =>
+      target.includes("toolkit.md#")
     );
 
     assert.deepEqual(anchors, [], `${file}: toolkit anchor links`);
@@ -685,7 +712,7 @@ test("role table names the capability tier of each role", () => {
 
 test("implement guide bounds active task writers by doctor run writeConcurrency", () => {
   const implement = read(`${root}references/verbs/implement.md`);
-  assert.ok(implement.includes("`writeConcurrency`"));
+  assert.ok(guideStep(implement, 3).includes("`writeConcurrency`"));
   assert.match(
     section(read(`${root}references/toolkit.md`), "doctor run"),
     /writeConcurrency/u
@@ -695,28 +722,40 @@ test("implement guide bounds active task writers by doctor run writeConcurrency"
 test("implement and verify guides keep the check-run calls and the approval gate", () => {
   const implementGuide = read(`${root}references/verbs/implement.md`);
 
-  for (const term of [
-    "check run --task",
-    "check run --affected",
-    "verification-recheck",
-  ]) {
-    assert.ok(implementGuide.includes(term), term);
+  for (const [step, term] of [
+    [5, "check run --task"],
+    [6, "check run --affected"],
+    [9, "verification-recheck"],
+  ] as const) {
+    assert.ok(
+      guideStep(implementGuide, step).includes(term),
+      `implement step ${String(step)}: ${term}`
+    );
   }
 
   const verifyGuide = read(`${root}references/verbs/verify.md`);
 
-  for (const term of [
-    "status show",
-    "check run",
-    "NEEDS_APPROVAL",
-    "approval quote",
-    "declined check",
-    "not proved",
-    "verification:<cycle>:V<n>",
-    "testEdits",
-  ]) {
-    assert.ok(verifyGuide.includes(term), term);
+  for (const [step, term] of [
+    [2, "status show"],
+    [2, "check run"],
+    [3, "testEdits"],
+    // The approval step batches the request, records the user's quote through the Decision Frame gate and grades a declined check.
+    [4, "NEEDS_APPROVAL"],
+    [4, "decision-frame.md#user-gate-boundaries"],
+    [4, "approval quote"],
+    [5, "verification:<cycle>:V<n>"],
+  ] as const) {
+    assert.ok(
+      guideStep(verifyGuide, step).includes(term),
+      `verify step ${String(step)}: ${term}`
+    );
   }
+
+  // A declined check is `not proved`.
+  assert.match(
+    guideStep(verifyGuide, 4),
+    /\bdeclined check\b[^.;]*`not proved`/u
+  );
 
   const verifyManual = read(`${root}references/readme/verify.md`);
   assert.match(verifyManual, /verification\/<cycle>\/report\.txt/u);
@@ -726,13 +765,13 @@ test("implement and verify guides keep the check-run calls and the approval gate
 test("verification record guidance names the claims path, record fields, grades and states", () => {
   const verify = read(`${root}references/verbs/verify.md`);
 
-  const step = (n: number) =>
-    verify.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
-
-  assert.match(step(5), /<session>\/verification\/<n>\/claims\.json/u);
+  assert.match(
+    guideStep(verify, 5),
+    /<session>\/verification\/<n>\/claims\.json/u
+  );
 
   for (const term of ["`claims`", "`corrections`", "`target`", "`other`"]) {
-    assert.ok(step(6).includes(term), term);
+    assert.ok(guideStep(verify, 6).includes(term), term);
   }
 
   const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
@@ -788,9 +827,15 @@ test("re-check, code-review target and child-routing steps name their required f
   );
 
   // The re-check opens with a `verification-recheck` record that needs no report file.
-  assert.match(
-    guideStep(implement, 9),
-    /`integrate` `verification-recheck`[^.]*`cycle`[^.]*`head`[^.]*`reason`/u
+  assert.ok(
+    lineWith(guideStep(implement, 9), [
+      "`integrate`",
+      "`verification-recheck`",
+      "`cycle`",
+      "`head`",
+      "`reason`",
+    ]),
+    "step 9 record line"
   );
 
   // The code review starts on the one target `review run` resolves first.
@@ -820,7 +865,7 @@ test("static-check concerns route through the verify ruling and the re-check add
   const concernStep = guideStep(verify, 6);
 
   for (const term of [
-    "static-check",
+    "`alternative`",
     "`testEdits: true`",
     "`late-fix:",
     "`unaffected`",
@@ -829,8 +874,20 @@ test("static-check concerns route through the verify ruling and the re-check add
     assert.ok(concernStep.includes(term), `verify step 6: ${term}`);
   }
 
-  assert.match(concernStep, /target `other`[^.]*uncommitted/u);
-  assert.ok(guideStep(implement, 9).includes("add tests or checks"));
+  // The static-check concern is one bullet: it needs a `testEdits: true` cycle and keeps its edit uncommitted on target `other`.
+  assert.ok(
+    lineWith(concernStep, [
+      "static-check",
+      "`testEdits: true`",
+      "`other`",
+      "uncommitted",
+    ]),
+    "static-check concern bullet"
+  );
+
+  // The re-check adds no tests or checks and reports a test gap as a limit.
+  assert.match(guideStep(implement, 9), /\bnever\b[^.;]*\badd tests\b/iu);
+  assert.match(guideStep(implement, 9), /\btest gap\b[^.;]*\blimit\b/u);
   assert.ok(toolkit.includes("report missed static checks as concerns"));
   assert.ok(!lanes.includes("tests or checks"));
 });
@@ -861,32 +918,38 @@ test("late fix toolkit reference", () => {
 
 test("verify guide names the assignment file, row IDs, concern keys and warnings the toolkit emits", () => {
   const verify = read(`${root}references/verbs/verify.md`);
-
-  const step = (n: number) =>
-    verify.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
-
-  const step3 = step(3);
+  const step3 = guideStep(verify, 3);
   assert.match(step3, /<session>\/verification\/<n>\/assignment\.json/u);
 
+  // The assignment line names the claim fields and the uncovered entry; the warning line names the specPath case.
+  assert.ok(
+    lineWith(step3, [
+      "assignment.json",
+      "`id`",
+      "`req`",
+      "`claim`",
+      "`uncovered`",
+      "`reason`",
+    ]),
+    "step 3 assignment line"
+  );
+
   for (const term of [
-    "`id`, `req`, `claim`",
-    "`uncovered`",
-    "`reason`",
     "`assignmentPath`",
     "`A<cycle>.<k>`",
     "`specPath`",
-    "assignment REQ coverage not checked",
+    "`assignment REQ coverage not checked`",
   ]) {
     assert.ok(step3.includes(term), `step 3: ${term}`);
   }
 
-  const step5 = step(5);
+  const step5 = guideStep(verify, 5);
 
   for (const term of ["`concerns: <n>`", "`added: true`"]) {
     assert.ok(step5.includes(term), `step 5: ${term}`);
   }
 
-  const step6 = step(6);
+  const step6 = guideStep(verify, 6);
 
   for (const term of [
     "`spec`",
@@ -1036,7 +1099,7 @@ test("verification guide and manual name the report render call and artifacts", 
 });
 
 test("review fix procedure names its calls and the fix-review-lite brief keeps its input slots", () => {
-  const rules = referenceDoc("review-rules");
+  const rules = headingBody(referenceDoc("review-rules"), "Fix");
 
   for (const call of [
     "`lint run --edit --fix-review-lite`",
@@ -1159,15 +1222,17 @@ test("session init stdout and SKILL.md resume wording name sessionIdSource", () 
   );
   assert.match(init, /`generated`[^.]*warn/u);
 
-  const skill = read(`${root}SKILL.md`);
+  const invocation = headingBody(read(`${root}SKILL.md`), "Invocation");
 
-  assert.match(skill, /sessionIdSource/u);
+  assert.match(invocation, /`sessionIdSource`/u);
+  assert.ok(invocation.includes("`help session commands`"));
 });
 
-/** The backticked spans of the sentence that opens with `Actions: ` and ends at the next full stop followed by a space. */
+/** The backticked spans of the sentence that opens with `Actions: ` in the `## Tool loop` section and ends at the next full stop followed by a space. */
 const actionSpans = (skill: string) => {
-  const start = skill.indexOf("Actions: ");
-  const sentence = skill.slice(start, skill.indexOf(". ", start));
+  const loop = headingBody(skill, "Tool loop");
+  const start = loop.indexOf("Actions: ");
+  const sentence = loop.slice(start, loop.indexOf(". ", start));
 
   return [...sentence.matchAll(/`(?<span>[^`]+)`/gu)].map((match) =>
     defined(match.groups?.["span"])
@@ -1187,6 +1252,7 @@ test("SKILL.md action list names every contract action and session action", () =
       .map((verb) => `${span.slice(0, space)} ${verb}`);
   });
 
+  // The sorted lists match exactly: a stale, missing or duplicated entry fails.
   assert.deepEqual(
     named.toSorted(byDefaultOrder),
     [
@@ -1197,29 +1263,41 @@ test("SKILL.md action list names every contract action and session action", () =
 });
 
 test("SKILL.md keeps help on demand and after a refusal", () => {
-  const skill = read(`${root}SKILL.md`);
+  const loop = headingBody(read(`${root}SKILL.md`), "Tool loop");
 
-  assert.match(skill, /`help <action\|kind>`[^.]*uncertain/u);
-  // NOTE: gate: SKILL.md must keep help on refusal once the call-table read is gone.
-  assert.match(skill, /after each `ok:false` result with a `help` field/u);
-  assert.match(skill, /`help call table` lists all/u);
+  assert.ok(
+    lineWith(loop, ["`help call table`"]),
+    "the loop names the call table"
+  );
+  assert.ok(
+    lineWith(loop, ["`help <action|kind>`", "when uncertain"]),
+    "help on demand"
+  );
+  assert.ok(
+    // NOTE: gate: SKILL.md must keep help on refusal once the call-table read is gone.
+    lineWith(loop, [
+      "`help <action|kind>`",
+      "after each `ok:false`",
+      "`help` field",
+    ]),
+    "help after a refusal that carries a help field"
+  );
 });
 
 test("SKILL.md resume wording keeps the ask-which-first and explicit-selection-wins rules and names hostRules", () => {
-  const skill = read(`${root}SKILL.md`);
+  const invocation = headingBody(read(`${root}SKILL.md`), "Invocation");
 
-  assert.match(
-    skill,
-    // NOTE: gate: SKILL.md keeps the resume rules that every run needs before any session command.
-    /several retained sessions without selecting one, ask which first/u
+  // NOTE: gate: SKILL.md keeps the resume rules that every run needs before any session command: ask which of several unselected sessions, and an explicit selection wins.
+  assert.match(invocation, /\bseveral\b[^.;]*\bask\b/u);
+  assert.match(invocation, /\bexplicit\b[^.;]*\bover\b[^.;]*\bremembered\b/u);
+  assert.ok(
+    lineWith(invocation, ["`sessionIdSource`", "decides reuse"]),
+    "sessionIdSource decides reuse"
   );
-  assert.match(
-    skill,
-    // NOTE: gate: SKILL.md keeps the resume rules that every run needs before any session command.
-    /an explicit selection wins over a remembered directory/u
+  assert.ok(
+    lineWith(invocation, ["follow", "`hostRules`"]),
+    "follow hostRules"
   );
-  assert.match(skill, /`sessionIdSource` decides reuse/u);
-  assert.match(skill, /follow its `hostRules`/u);
 
   const sessions = headingBody(referenceDoc("toolkit"), "Session commands");
 
@@ -1233,14 +1311,23 @@ test("child orchestrator model targeting is stated once per host file", () => {
 
   assert.match(agy, /map only `Model`/u);
 
-  for (const [file, pattern] of [
-    ["platforms.md", /host file/u],
-    ["readme/concepts.md", /host/u],
-  ] as const) {
-    const text = read(`${root}references/${file}`);
+  const children = headingBody(
+    read(`${root}references/platforms.md`),
+    "Child orchestrators"
+  );
 
-    assert.match(text, pattern, file);
-  }
+  // The host file owns the model rule, and the host brief carries it.
+  assert.match(children, /\bhost file\b[^.;]*\bowns\b/u);
+  assert.ok(
+    children.includes("`<session>/.state/briefs/host.md`"),
+    "host brief"
+  );
+  assert.ok(children.includes("`Model`"), "model-only host");
+  assert.match(
+    read(`${root}references/readme/concepts.md`),
+    /host/u,
+    "readme/concepts.md"
+  );
 });
 
 test("check run documents the reuse evidence files and fields", () => {
@@ -1264,8 +1351,7 @@ test("implement procedure delivers the verified source before it cleans owned wo
 });
 
 test("SKILL.md invocation names the session reactivate call and implement recovery names status show --resume", () => {
-  const skill = read(`${root}SKILL.md`);
-  const invocation = skill.split("## Invocation\n")[1]?.split("\n## ")[0] ?? "";
+  const invocation = headingBody(read(`${root}SKILL.md`), "Invocation");
 
   assert.ok(
     invocation.includes(
@@ -1281,7 +1367,19 @@ test("SKILL.md invocation names the session reactivate call and implement recove
 });
 
 test("quality bar keeps the no-Git-write rule for writers", () => {
-  assert.ok(templateDoc("quality-bar").includes("Run no Git write commands"));
+  // One bullet of the shared section names every Git write command it forbids.
+  assert.ok(
+    lineWith(headingBody(templateDoc("quality-bar"), "shared"), [
+      "Run no",
+      "Git",
+      "add",
+      "stash",
+      "commit",
+      "checkout",
+      "reset",
+      "restore",
+    ])
+  );
 });
 
 test("lint run and review run name the broken-citation refusal", () => {
@@ -1292,11 +1390,17 @@ test("lint run and review run name the broken-citation refusal", () => {
 });
 
 test("dispatch-rules template keeps the two-writers worktree rule", () => {
+  // NOTE: gate: two writers never share a worktree; implement links this section's anchor.
+  const rule = headingBody(templateDoc("dispatch-rules"), "Two writers")
+    .replaceAll(/<!--[\s\S]*?-->/gu, "")
+    .trim();
+
+  assert.match(rule, /\bnever\b[^.:;]*\bworktree\b/u);
   assert.ok(
-    headingBody(templateDoc("dispatch-rules"), "Two writers").includes(
-      // NOTE: gate: two writers never share a worktree; implement links this section's anchor.
-      "Two writers never share a worktree"
-    )
+    referenceDoc("verbs/implement").includes(
+      "templates/dispatch-rules.md#two-writers"
+    ),
+    "implement links the two-writers anchor"
   );
 });
 
@@ -1465,33 +1569,42 @@ test("toolkit session and doctor sections name the fields, files and reasons the
 });
 
 test("platforms and review run docs name the runner constants and tokens the code emits", () => {
-  const platforms = referenceDoc("platforms");
+  const opencode = headingBody(
+    referenceDoc("platforms"),
+    "OpenCode private launches"
+  );
 
   for (const term of [
-    "60 s",
-    "180 s",
-    "120 s",
     "`--standalone`",
     "`OPENCODE_CONFIG_CONTENT`",
     "`taskkill`",
   ]) {
-    assert.ok(platforms.includes(term), term);
+    assert.ok(opencode.includes(term), term);
   }
 });
 
 test("decision frame keeps the deviation and replace-only gate terms", () => {
-  const gates =
-    referenceDoc("decision-frame")
-      .split("## User Gate Boundaries\n")[1]
-      ?.split("\n## ")[0] ?? "";
+  const gates = headingBody(
+    referenceDoc("decision-frame"),
+    "User Gate Boundaries"
+  );
 
   assert.match(gates, /`deviation:REQ-<n>`/u);
-  assert.match(gates, /replace-only/u);
+  // `focus` re-records its full set: the gate section points to its help section.
+  assert.ok(
+    lineWith(gates, ["`focus`", "replace-only", "`help focus`"]),
+    "focus line"
+  );
 });
 
 test("plan docs name the inspection ruling and the implement guide names the inspection-pending reason", () => {
   assert.ok(templateDoc("plan").includes("`inspection:SC<n>`"));
-  assert.ok(referenceDoc("verbs/implement").includes("`inspection-pending`"));
+  assert.ok(
+    headingBody(
+      referenceDoc("verbs/implement"),
+      "Interruption recovery"
+    ).includes("`inspection-pending`")
+  );
 });
 
 test("plan triggers: trigger guidance writes no user stop outside the user-gate classes", () => {
@@ -2575,15 +2688,19 @@ test("approval docs state the delegated child approval and key the tuple to plan
   const configuration = referenceDoc("readme/configuration");
   const approval = section(referenceDoc("toolkit"), "approval");
 
-  assert.match(specStage, /approval\.data\.allIncrements: true/u);
-  assert.match(specStage, /`delegatedFrom`/u);
+  const specApproval = headingBody(specStage, "Approval");
+
+  assert.match(specApproval, /approval\.data\.allIncrements: true/u);
+  assert.match(specApproval, /`delegatedFrom`/u);
+  assert.match(headingBody(frame, "User Gate Boundaries"), /`delegatedFrom`/u);
   assert.doesNotMatch(specStage, /user-quoted `note`/u);
 
-  for (const [name, text] of [
-    ["spec-stage", specStage],
-    ["decision-frame", frame],
+  for (const [name, text, negation] of [
+    ["spec-stage", specApproval, "unless"],
+    ["decision-frame", headingBody(frame, "User Gate Boundaries"), "not `0`"],
   ] as const) {
-    assert.match(text, /`plan-review` targets/u, name);
+    // The approval tuple is keyed to the level's `plan-review` targets: it applies unless they are `0`.
+    assert.ok(lineWith(text, ["`plan-review`", negation, "`0`"]), name);
     assert.doesNotMatch(text, /At medium and above/u, name);
   }
 

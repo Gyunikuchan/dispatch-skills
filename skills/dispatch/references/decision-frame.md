@@ -1,12 +1,12 @@
 # Decision Frame
 
-Investigate before consulting the user. A user question or a [ruling report](#ruling-report) presents four parts: the **conflict or blocker** (the pending or ruled decision), **verified facts** (inspected code, tests or artifacts), a **recommendation** or ruling with technical rationale, and **consequences** (trade-offs and the effect of alternatives).
+Investigate before consulting the user: verified facts leave the user only the decision. A user question or a [ruling report](#ruling-report) presents four parts: the **conflict or blocker** (the pending or ruled decision), **verified facts** (inspected code, tests or artifacts), a **recommendation** or ruling with technical rationale, and **consequences** (trade-offs and the effect of alternatives).
 
 ## User Gate Boundaries
 
 Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval`); waivers, manual completion and xhigh/max selection need a user quote.
 
-Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
+Other user gates are choices only the user can make: what they asked for, the risk they carry, the work they accepted. They are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
 A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
@@ -89,9 +89,9 @@ Consequences: <trade-offs, how to reverse>
 
 Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives. Intent changes follow [spec operation](spec-stage.md#revision-protocol).
 
-A step-back outcome `user` enters here: present the [step-back procedure's](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` do not remove it, and one recommended option.
+For a step-back outcome `user`, present the [step-back](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave the shared cause in place, and one recommended option.
 
-A `review-ceiling` refusal is the [continuation rule's](review-rules.md#rounds-and-convergence) ceiling branch. Recommend exactly one option from the evidence:
+For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence:
 
 - Re-author from current knowledge under a different approach.
 - Raise the level, model or effort for one more round.
@@ -101,4 +101,4 @@ A `review-ceiling` refusal is the [continuation rule's](review-rules.md#rounds-a
 
 Offer `close:` and `defer:` only for plan and design reviews; they grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form `review run` sets.
 
-Record the decision with the refusal `skeleton`, filled with their option, evidence and actual quote (`help escalation`).
+Fill the refusal `skeleton` with their option, evidence and actual quote and record it (`help escalation`).

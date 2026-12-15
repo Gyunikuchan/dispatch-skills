@@ -35,7 +35,7 @@ Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action
 
 Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|test-cleanup|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. `help call table` lists all actions and record kinds; run `help <action|kind>` for arguments or fields when uncertain and after each `ok:false` result with a `help` field. Follow `help native-slot replies`. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
-Handle `native-pending` under [native slots](references/platforms.md#native-slots). [Platforms](references/platforms.md) own platform controls.
+Handle `native-pending` under [native slots](references/platforms.md#native-slots); [platforms](references/platforms.md) own platform controls.
 
 ## Routing
 
@@ -57,7 +57,7 @@ Keep on the orchestrator the work whose judgment it must own at any size (ruling
 
 Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading: one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state.
 
-At any step of any verb, launch a research explorer with `brief explorer` (parallel for independent topics; add `--solo` when you bounded it to named files). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
+At any step of any verb, launch a research explorer with `brief explorer` (add `--solo` when you bounded it to named files). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
 
 ## Launch and continue
 

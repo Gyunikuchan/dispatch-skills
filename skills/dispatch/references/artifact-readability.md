@@ -32,17 +32,17 @@ Reject decorative, stale and duplicate visuals. A visual that repeats visible pr
 
 ## Keep a diagram light
 
-- Keep a Mermaid diagram to about 8 to 10 nodes and 2 nesting levels. Split a denser graph into focused views, each with its own summary.
+A reader should see the one boundary that matters at a glance.
+
+- Keep a Mermaid diagram to about 8 to 10 nodes and 2 nesting levels. Split a denser graph into focused views, each with its own summary. Prefer a table or diff to a dense graph when the content is attributes or a before/after.
 - Label nodes in plain language (`Cache`, `Read path`), not raw paths, symbols or hashes. Put exact identifiers in an adjacent table or code block.
 - Include relevant unchanged ownership, boundaries and flow. Mark current context against proposed change with labels or diff notation, not color alone.
-- Prefer a table or diff to a dense graph when the content is attributes or a before/after.
 
 ## Write valid Mermaid
 
 - Quote a label that holds parentheses, brackets, colons or quotes: `Cache["Cache (new)"]`. Leave HTML tags out of labels.
-- Use one direction (`flowchart LR` or `TD`) and let layout carry order; no styling that carries meaning alone.
-- Put a `Text summary:` line on the next non-blank line after each `mermaid` block. Tables and code or data blocks need none.
-- Keep explanatory text adjacent to the visual.
+- Use one direction (`flowchart LR` or `TD`) and let layout carry order.
+- Let no styling carry meaning alone, and put a `Text summary:` line on the next non-blank line after each `mermaid` block. Tables and code or data blocks need none. Keep explanatory text adjacent to the visual.
 
 ## Pair visuals with collapsed detail
 
@@ -52,12 +52,7 @@ Readers skip `<details>`, so a visible visual may summarize collapsed content, s
 
 ### Spec: orientation in At a Glance
 
-A spec adds a read cache. `Outcome` states the visible result; the visual shows the changed path against the unchanged one:
-
-```markdown
-- **What:** Reads of account data get faster because the API caches them.
-- **Outcome:** Repeat reads return from the cache; writes show at once.
-```
+A spec adds a read cache. `Outcome` states the visible result (repeat reads return from the cache; writes show at once); the visual shows the changed path against the unchanged one:
 
 ```mermaid
 flowchart LR
@@ -71,30 +66,7 @@ Text summary: Reads try the cache first and fall back to the store on a miss; wr
 
 ### Design: focused against cluttered
 
-Cluttered: three nesting levels, raw symbols and internal helpers hide the one boundary that matters.
-
-```mermaid
-flowchart TD
-  subgraph src
-    subgraph api
-      subgraph handlers
-        H1["handler.ts getUser()"]
-      end
-      V["validate.ts check(req)"]
-    end
-    subgraph cache
-      L["lru.ts get(k)"]
-      M["lru.ts evict()"]
-    end
-  end
-  H1 --> V --> L
-  L -->|miss| S["store.ts read()"]
-  L --> M
-```
-
-Text summary: Cluttered view of one read path through handler, validation, cache and store.
-
-Focused: plain labels in Architecture & Boundaries, with identifiers in a table.
+A cluttered view hides the one boundary that matters behind three nesting levels, raw symbols such as `handler.ts getUser()` and internal helpers such as `lru.ts evict()`. A focused view uses plain labels in Architecture & Boundaries, with identifiers in a table:
 
 ```mermaid
 flowchart LR
@@ -122,25 +94,12 @@ For a risk section, explain the boundary in words: "API readers use the new cach
 
 ### Plan: task-local view and before/after
 
-Keep the task's behaviour bullets and its view visible; fold the worker spec:
-
-```markdown
-### T2 — Add read-through cache
-
-- Repeat reads of an account return from the cache; a write evicts its entry.
+Keep the task's behaviour bullets and its view visible, and fold the worker spec into `<details>`. For a behaviour change, the view is a before/after table:
 
 | Behaviour   | Before                   | After                         |
 | ----------- | ------------------------ | ----------------------------- |
 | Repeat read | Store query on each call | Cache hit; store only on miss |
 | Write       | Store write              | Store write, then evict entry |
-
-<details>
-<summary>Worker spec & file changes</summary>
-
-- #### [NEW] src/cache.ts
-
-</details>
-```
 
 State stage honestly: "Proposed: repeated reads use the cache. Planned verification: run the read-path test."
 

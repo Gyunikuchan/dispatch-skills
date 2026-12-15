@@ -26,23 +26,23 @@
 
 ## Launch
 
-Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent, which starts without your context, a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
 
-Request fresh context without parent history via the host's control; if unsupported or unverifiable, continue and report it once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
+Request fresh context (no parent history) via the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 
 Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
 
-If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
+If the host cannot apply the launch or configured models run out, report a blocker with retained evidence and launch nothing.
 
 ## Await and continue
 
 Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
 
-Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round; never replace or duplicate work only for fresh context.
+Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading, already paid for; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; never replace or duplicate work just for fresh context.
 
 ## Replies and fallback
 
@@ -56,11 +56,11 @@ An explorer launched by the orchestrator or a child orchestrator is a lead and m
 
 ## Two writers
 
-Two writers never share a worktree.
+Two writers never share a worktree: each lands as one task's change.
 
 ## Write boundaries
 
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)). The orchestrator or a child orchestrator launches:
+Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
 - Writer (Coding): writes assigned task paths, or the integration worktree for a review fix.
@@ -79,7 +79,7 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 ## Diagnostics
 
-When enabled, at each verb's final handoff merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects). With no notes, add nothing; with no file, write `[]`. Then run `diagnostics render` ([cost and recovery](<<skill-root>/references/toolkit.md#diagnostics-render>)). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
+When enabled, at each verb's final handoff merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects). With no notes, add nothing; with no file, write `[]`. Then run `diagnostics render` (`help diagnostics render` prints cost and recovery). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
 
 Item: `{id,component,category,evidence,impact,proposedFix}`.
 

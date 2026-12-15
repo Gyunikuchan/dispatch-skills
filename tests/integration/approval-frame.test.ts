@@ -108,17 +108,17 @@ test("plan or design approval frame fits one screen with machine fields collapse
   }
 });
 
-test("plan or design approval section stays below its base bytes", () => {
+test("plan or design approval section stays within its byte limit", () => {
   const source = frame();
 
-  // The 25980b03 baseline section is 517 UTF-8 bytes without a trailing newline.
+  // The limit equals the section size in UTF-8 bytes without a trailing newline.
   const sectionText = `### Plan or design approval\n${source}`.replace(
     /\n+$/u,
     ""
   );
 
   assert.ok(
-    Buffer.byteLength(sectionText, "utf-8") < 517,
-    `approval section is ${Buffer.byteLength(sectionText, "utf-8")} bytes; base is 517`
+    Buffer.byteLength(sectionText, "utf-8") <= 460,
+    `approval section is ${Buffer.byteLength(sectionText, "utf-8")} bytes; limit is 460`
   );
 });

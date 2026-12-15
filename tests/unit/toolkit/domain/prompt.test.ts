@@ -126,7 +126,7 @@ function testingBarLines() {
     "<!-- for: code,plan,writer,cleanup -->",
     "- Shape: shape.",
     "<!-- for: writer -->",
-    "- Writer focus.",
+    "- Scoped marker.",
     "<!-- for: code,plan,design,cleanup -->",
     "- Prune: prune.",
   ];
@@ -768,6 +768,33 @@ const specStage = read(templates, "../spec-stage.md");
 
 const reviewKinds = ["code", "plan", "design"] as const;
 
+/** Bullet lines of one `## <name>` section of the bar: tags, blank lines and wrapped continuations left out. */
+const sectionBullets = (bar: string, name: string) =>
+  defined(
+    defined(bar.split(new RegExp(`^## ${name}$`, "mu"))[1]).split(/^## /mu)[0]
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("- "));
+
+/** Bullet lines that the bar tags for authors only: they never reach a review or writer slice. */
+const authorBullets = (bar: string) =>
+  [...bar.matchAll(/<!-- for: author -->\n\n(?<bullet>- [^\n]+)/gu)].map(
+    (match) => defined(match.groups?.["bullet"])
+  );
+
+/** A bullet line that names every token: the shape of a rule that a rewrite may reword but keeps its commands and terms. */
+const lineWithAll = (criteria: string, tokens: readonly string[]) =>
+  criteria
+    .split("\n")
+    .some((line) =>
+      tokens.every((token) =>
+        new RegExp(
+          `(?<![\\w-])${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}(?![\\w-])`,
+          "u"
+        ).test(line)
+      )
+    );
+
 const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
   skillRoot: path.resolve("skills/dispatch"),
   spec: {
@@ -959,11 +986,36 @@ test("review voices receive identical guidance in rotated axis order", () => {
 
 test("design prompt calibrates altitude, severity, and advisory Grounding leads", () => {
   const prompt = reviewPrompt("design", reviewContext("design"));
-  assert.match(
-    prompt,
-    /^- Shared criteria: .*design altitude.*feasibility.*file-by-file plans/mu
+
+  // The design reviewer reads the design section of the bar whole, in the order of the file.
+  const designBullets = sectionBullets(
+    read(templates, "quality-bar.md"),
+    "design"
   );
-  assert.match(prompt, /a verifiable acceptance strategy/u);
+
+  assert.ok(
+    designBullets.some((line) => line.startsWith("- Shared criteria:")),
+    "design section keeps its shared-criteria label"
+  );
+
+  // The design reviewer verifies feasibility at design altitude and does not ask for file-by-file plans.
+  assert.ok(
+    lineWithAll(prompt, [
+      "Shared criteria",
+      "design altitude",
+      "feasibility",
+      "file-by-file plans",
+    ]),
+    "design shared criteria"
+  );
+
+  // The design acceptance strategy stays testable.
+  assert.match(prompt, /verifiable acceptance strategy/u);
+
+  for (const line of designBullets) {
+    assert.ok(prompt.includes(line), line);
+  }
+
   assert.match(
     prompt,
     /Grounding leads:.*advisory.*binding .*REQ.*DEC.*invariant.*known dead ends/u
@@ -1066,35 +1118,39 @@ test("every review prompt renders the grounding block once and the frame keeps n
 const flat = (kind: (typeof reviewKinds)[number]) =>
   assembled(kind).replaceAll(/\s+/gu, " ");
 
-const ruleText = (kind: QualityConsumer) =>
-  qualityBar(read(templates, "quality-bar.md"), kind, 0, specStage).replaceAll(
-    /\s+/gu,
-    " "
-  );
-
 test("quality selection covers every consumer and includes each selected rule once", () => {
   for (const kind of ["code", "plan"] as const) {
-    for (const term of [
-      "N+1",
-      "unpaginated reads",
-      "index new filter or sort columns",
-      "object ownership",
-      "sensitive data in logs",
-    ]) {
-      assert.ok(ruleText(kind).includes(term), `${kind}: ${term}`);
-    }
+    // Each bullet is named by its domain terms; the surrounding wording is free.
+    const rules = qualityBar(
+      read(templates, "quality-bar.md"),
+      kind,
+      0,
+      specStage
+    );
+
+    assert.ok(
+      lineWithAll(rules, [
+        "security",
+        "object ownership",
+        "sensitive data in logs",
+        "STRIDE",
+        "OWASP/CWE",
+      ]),
+      `${kind}: security bullet`
+    );
+    assert.ok(
+      lineWithAll(rules, [
+        "performance",
+        "N+1",
+        "unpaginated reads",
+        "index",
+        "sort columns",
+      ]),
+      `${kind}: performance bullet`
+    );
   }
 
   const bar = read(templates, "quality-bar.md");
-
-  const sectionMarkers = [
-    ["shared", "gold-plating"],
-    ["spec", "IEEE 29148 quality"],
-    ["code", "Treat ambiguous or contradictory governing text"],
-    ["testing", "Unique kill"],
-    ["plan", "INVEST task sizing"],
-    ["design", "Weigh alternatives"],
-  ] as const;
 
   for (const kind of ["code", "plan", "design"] as const) {
     const prompt = assembled(kind);
@@ -1105,13 +1161,40 @@ test("quality selection covers every consumer and includes each selected rule on
 
     assert.equal(prompt.split(quality).length, 2, kind);
 
-    for (const [section, marker] of sectionMarkers) {
+    // Each section holds a term of art that no other section holds: a selected section shows it once, any other not at all.
+    for (const [section, term] of [
+      ["shared", "gold-plating"],
+      ["spec", "IEEE 29148"],
+      ["code", "Safe DRY"],
+      ["testing", "Unique kill"],
+      ["plan", "INVEST task sizing"],
+      ["design", "Weigh alternatives"],
+    ] as const) {
       assert.equal(
-        prompt.split(marker).length - 1,
+        prompt.split(term).length - 1,
         // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
         (qualitySections[kind] as readonly string[]).includes(section) ? 1 : 0,
         `${kind}: ${section}`
       );
+    }
+
+    // A section the kind does not select leaves no bullet in the prompt; a selected one is the single `quality` copy above.
+    for (const section of [
+      "shared",
+      "spec",
+      "code",
+      "testing",
+      "plan",
+      "design",
+    ]) {
+      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+      if ((qualitySections[kind] as readonly string[]).includes(section)) {
+        continue;
+      }
+
+      for (const line of sectionBullets(bar, section)) {
+        assert.ok(!prompt.includes(line), `${kind}: ${section} leaks ${line}`);
+      }
     }
   }
 });
@@ -1299,7 +1382,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   const writer = qualityCriteria(bar, "writer", 0, specStage);
   assert.ok(writer.includes("Writer clause"), "writer clause");
   assert.ok(writer.includes("Git rule"), "writer git rule");
-  assert.ok(writer.includes("Writer focus"), "writer focus");
+  assert.ok(writer.includes("Scoped marker"), "writer scoped marker");
   assert.doesNotMatch(writer, /Reviewer clause/u, "writer no reviewer clause");
   assert.doesNotMatch(writer, /^- Prune:/mu, "writer no prune");
 
@@ -1327,7 +1410,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
   assert.ok(verifier.includes("Writer clause"), "verifier writer clause");
   assert.doesNotMatch(verifier, /Git rule/u, "verifier no git rule");
-  assert.doesNotMatch(verifier, /Writer focus/u, "verifier no writer focus");
+  assert.doesNotMatch(verifier, /Scoped marker/u, "verifier no scoped marker");
   assert.doesNotMatch(verifier, /^- Prune:/mu, "verifier no prune");
   assert.ok(
     verifier.includes("**testing** — Testing gates."),
@@ -1387,16 +1470,25 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
 
   for (const consumer of ["writer", "cleanup"] as const) {
     assert.ok(
-      // NOTE: gate: writing consumers run no Git write commands.
-      qualityCriteria(realBar, consumer, 0, specStage).includes(
-        "Run no Git write commands"
-      ),
+      lineWithAll(qualityCriteria(realBar, consumer, 0, specStage), GIT_WRITE),
       `real ${consumer} git`
     );
   }
 });
 
 const qualityConsumers = Object.keys(qualitySections).map(rawConsumer);
+
+/** The Git write commands that a writing consumer must never run; one bullet of the bar names them all. */
+const GIT_WRITE = [
+  "Run no",
+  "Git",
+  "add",
+  "stash",
+  "commit",
+  "checkout",
+  "reset",
+  "restore",
+];
 
 const bareFamilies = (criteria: string) =>
   [...criteria.matchAll(/^- \*\*(?<g4>[^*]+)\*\* —/gmu)].map((match) =>
@@ -1439,6 +1531,52 @@ test("REQUIRED_RULES_BY_CONSUMER: every consumer slice of the real bar holds exa
       [...REAL_BAR_FAMILIES[consumer]].toSorted(),
       consumer
     );
+  }
+});
+
+// A moved rule renders only for the readers that act on it, so each row names its domain term and its readers.
+const RULE_READERS: readonly (readonly [
+  string,
+  RegExp,
+  readonly QualityConsumer[],
+])[] = [
+  [
+    "retention gates",
+    /1\. Contract:[\s\S]*4\. Unique kill:/u,
+    ["code", "plan", "cleanup", "verifier"],
+  ],
+  ["shape", /^- Shape:/mu, ["code", "plan", "writer", "cleanup"]],
+  ["writer exploratory tests", /exploratory tests freely/u, ["writer"]],
+  ["writer leaves pruning", /\bpruning\b[^.]*\btest cleanup\b/u, ["writer"]],
+  [
+    "coupling rule",
+    /^- Structure findings:[^\n]*\bnever\b/mu,
+    ["code", "plan", "design"],
+  ],
+  [
+    "tool-check rule",
+    /\bSkip\b[^.;]*\btool already checks\b/u,
+    ["code", "plan", "design"],
+  ],
+  ["writer focus label", /Writer focus/u, []],
+  [
+    "code-section spec bullet",
+    /\bcontradictory\b[^.;]*\bspec defect\b/u,
+    ["code", "writer"],
+  ],
+];
+
+test("each moved quality rule renders for exactly the readers that act on it", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  for (const [rule, pattern, readers] of RULE_READERS) {
+    for (const consumer of qualityConsumers) {
+      assert.equal(
+        pattern.test(qualityCriteria(bar, consumer, 0, specStage)),
+        readers.includes(consumer),
+        `${rule} for ${consumer}`
+      );
+    }
   }
 });
 
@@ -1630,7 +1768,8 @@ test("security rule: every author and reviewer slice holds one bullet naming STR
   for (const consumer of ["code", "writer", "plan", "design"] as const) {
     const bullets = securityBullets(consumer);
     assert.equal(bullets.length, 1, consumer);
-    assert.match(defined(bullets[0]), /STRIDE[\s\S]*OWASP\/CWE/u, consumer);
+    assert.match(defined(bullets[0]), /STRIDE/u, consumer);
+    assert.match(defined(bullets[0]), /OWASP\/CWE/u, consumer);
   }
 
   for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
@@ -1674,15 +1813,9 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
     "- Conflicts:",
     "- Evidence:",
     "- **testing** —",
-    "4. Unique kill:",
   ];
 
-  const keptByCleanupOnly = [
-    "- Run no Git write commands",
-    "- Shape:",
-    "- Prune:",
-    "- Naming:",
-  ];
+  const keptByCleanupOnly = ["- Shape:", "- Prune:", "- Naming:"];
 
   const keptByNeither = [
     "- Altitude:",
@@ -1694,13 +1827,24 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
     "- **compatibility** —",
     "- **operability** —",
     "- **usability** —",
-    "- Writer focus",
     "- Fix bar:",
     "- Proportionality:",
   ];
 
   for (const consumer of ["cleanup", "verifier"] as const) {
     const rendered = slice(consumer);
+
+    // The four retention gates stay numbered under the testing bullet.
+    assert.equal(
+      rendered.split("\n").filter((line) => /^\s+[1-4]\. /u.test(line)).length,
+      4,
+      `${consumer} keeps the four numbered gates`
+    );
+    assert.equal(
+      lineWithAll(rendered, GIT_WRITE),
+      consumer === "cleanup",
+      `${consumer}: git rule`
+    );
 
     for (const rule of keptByBoth) {
       assert.ok(rendered.includes(rule), `${consumer} keeps ${rule}`);
@@ -1723,11 +1867,11 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
 // SECTION: Durable test bar and plan-free naming
 
 test("quality selection keeps artifact finding loci in review kind blocks", () => {
-  const bar = read(templates, "quality-bar.md");
+  const barText = read(templates, "quality-bar.md");
 
   for (const consumer of ["code", "writer", "plan", "design"] as const) {
     assert.doesNotMatch(
-      qualityBar(bar, consumer, 0, specStage),
+      qualityBar(barText, consumer, 0, specStage),
       /Adjacent findings|nearest plan|nearest design/u
     );
   }
@@ -1751,17 +1895,14 @@ test("quality selection keeps artifact finding loci in review kind blocks", () =
 test("plan authors and reviewers share the binding decision standard", () => {
   const bar = read(templates, "quality-bar.md");
 
-  const planSection = defined(
-    defined(bar.split(/^## plan$/mu)[1]).split(/^## design$/mu)[0]
+  const standards = sectionBullets(bar, "plan").filter((line) =>
+    line.startsWith("- Plan standard:")
   );
-
-  const standards = planSection
-    .split("\n")
-    .filter((line) => line.startsWith("- Plan standard:"));
 
   assert.equal(standards.length, 1, "one canonical plan standard");
   const standard = defined(standards[0]).replaceAll(/\s+/gu, " ");
 
+  // The standard lists what a plan states and names the one case that needs an exact algorithm.
   for (const term of [
     "observable outcomes",
     "binding interfaces and invariants",
@@ -1786,16 +1927,28 @@ test("plan authors and reviewers share the binding decision standard", () => {
   }
 
   // Authors read it through pointers, without a second copy.
+  const standardWords = standard.split(" ");
+
   for (const name of ["plan.md", "../verbs/plan.md"]) {
-    const author = read(templates, name);
+    const author = read(templates, name).replaceAll(/\s+/gu, " ");
+
     assert.ok(
       author.includes("quality-bar.md#plan"),
       `${name}: points to the canonical plan standard`
     );
+
     assert.ok(
       !author.includes("exact algorithm"),
       `${name}: no restated standard`
     );
+
+    // No run of eight words of the standard appears in an author guide.
+    for (let at = 0; at + 8 <= standardWords.length; at += 1) {
+      assert.ok(
+        !author.includes(standardWords.slice(at, at + 8).join(" ")),
+        `${name}: no restated standard at word ${String(at)}`
+      );
+    }
   }
 
   // Reviewers separate a decision that blocks safe implementation from a routine writer choice.
@@ -1813,12 +1966,11 @@ test("quality bullets reach only their audience: labels sliced per consumer on t
   const audience = {
     "- Prune:": ["code", "plan", "cleanup"],
     "- Shape:": ["code", "plan", "writer", "cleanup"],
-    "- Writer focus": ["writer"],
     "- Naming & comments:": ["code", "writer"],
     "- Safe DRY:": ["code", "writer"],
     "- Altitude:": ["code", "plan", "design", "writer"],
     "- Precedence:": [...qualityConsumers],
-    "- Form (": ["code", "plan", "design", "writer"],
+    "- Form": ["code", "plan", "design", "writer"],
     "- Conflicts:": qualityConsumers.filter((name) => name !== "explorer"),
     "- Fix bar:": ["code", "plan", "design", "writer"],
     // NOTE: removed labels stay unread, which pins their absence.
@@ -1984,11 +2136,20 @@ test("qualityCriteria inlines spec-stage layers and filters reviewer rules", () 
       /\(templates\//u,
       `${kind}: no templates link`
     );
-    assert.doesNotMatch(
-      criteria,
-      /Treat settled DECs, non-goals, and prior accepted or rejected rulings/u,
-      `${kind}: no settled-ruling text`
+
+    // A tag form the helper cannot read would leave the loops below empty.
+    assert.ok(
+      authorBullets(bar).length > 0,
+      "the bar tags author-only bullets"
     );
+    assert.ok(
+      authorBullets(bar).some((line) => line.includes("Settled DECs")),
+      "the settled-decision rule stays author-only"
+    );
+
+    for (const line of authorBullets(bar)) {
+      assert.ok(!criteria.includes(line), `${kind}: no author-only bullet`);
+    }
   }
 
   {
@@ -1999,31 +2160,27 @@ test("qualityCriteria inlines spec-stage layers and filters reviewer rules", () 
       ),
       "writer inlined layers"
     );
-    assert.doesNotMatch(
-      writer,
-      /Treat settled DECs, non-goals, and prior accepted or rejected rulings/u,
-      "writer no settled text"
-    );
+
+    for (const line of authorBullets(bar)) {
+      assert.ok(!writer.includes(line), "writer: no author-only bullet");
+    }
   }
 
   for (const kind of ["plan", "design"] as const) {
     const criteria = qualityCriteria(bar, kind, 0, specStage);
+    // The reviewer visual check is the one bullet that names the callout markers and the collapsed-details tag.
     assert.ok(
-      criteria.includes("- Visuals, summaries, and callouts:"),
+      lineWithAll(criteria, [
+        "[!NOTE]",
+        "[!IMPORTANT]",
+        "details",
+        "stale",
+        "contradicts",
+        "decorative",
+        "duplicates",
+        "misused",
+      ]),
       `${kind}: reviewer visual check`
-    );
-    assert.ok(criteria.includes("stale"), `${kind}: stale`);
-    assert.ok(criteria.includes("contradicts"), `${kind}: contradictory`);
-    assert.ok(criteria.includes("decorative"), `${kind}: decorative`);
-    assert.ok(criteria.includes("duplicate"), `${kind}: duplicate`);
-    assert.ok(criteria.includes("[!NOTE]"), `${kind}: NOTE definition`);
-    assert.ok(
-      criteria.includes("[!IMPORTANT]"),
-      `${kind}: IMPORTANT definition`
-    );
-    assert.ok(
-      criteria.includes("misused") || criteria.includes("misuse"),
-      `${kind}: misuse`
     );
     assert.doesNotMatch(
       criteria,
