@@ -29,7 +29,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 
 ### Budget
 Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
+<<slot:deadline>>
 <<slot:budget>>
 
 ### Severity
@@ -61,6 +61,12 @@ Spec Hash is lint's identity, not a raw-file hash.
 - Scope: <Review Scope>
 - Advisory Tool Turn Target: <Tool Turn Budget>
 ````
+
+## Platform deadline template
+
+```markdown
+Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
+```
 
 ## Re-review template
 

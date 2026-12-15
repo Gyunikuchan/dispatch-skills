@@ -1042,30 +1042,73 @@ test("checks passed lists the latest evidence path of each criterion from the le
   }
 });
 
-test("a brief without checks passed or without evidence names no evidence file", async () => {
+// NOTE: parity: the `no-checks-passed` block of verifier-brief.md opens with this clause.
+const DISCOVERY_CLAUSE = "Find the test command in host rule files";
+
+test("a brief without checks passed holds no evidence clause and names no evidence file", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordEvidence(f, "SC1", ".state/evidence/one.json");
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, {
+        assignmentPath: undefined,
+        cycle: "1",
+        focus: "Re-check the proof. Run the baseline.",
+      })
+    );
+
+    const brief = briefs[0] ?? "";
+
+    assert.equal(exit, 0);
+    assert.equal(brief.includes("cite their evidence in"), false);
+    assert.equal(brief.includes("one.json"), false);
+    assert.ok(brief.includes(DISCOVERY_CLAUSE));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a brief with checks passed and no recorded evidence keeps the evidence clause without a file", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    const brief = briefs[0] ?? "";
+
+    assert.equal(exit, 0);
+    assert.ok(brief.includes(`${CHECKS_PASSED_SENTENCE}. For a claim`));
+    assert.equal(brief.includes(DISCOVERY_CLAUSE), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a brief renders the clause of its mode only and never the none clause", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const bare = values(f, { assignmentPath: undefined, cycle: "1" });
-    const none = await render(f, bare);
+    const withChecks = await render(f, bare);
+    const without = await render(f, { ...bare, focus: "Re-check the proof." });
+    const passed = withChecks.briefs[0] ?? "";
+    const plain = without.briefs[0] ?? "";
 
-    assert.equal(none.exit, 0);
-    assert.ok(
-      (none.briefs[0] ?? "").includes(`${CHECKS_PASSED_SENTENCE}. For a claim`)
-    );
+    assert.ok(passed.includes("do not rerun them"));
+    assert.equal(passed.includes(DISCOVERY_CLAUSE), false);
+    assert.ok(plain.includes(DISCOVERY_CLAUSE));
+    assert.equal(plain.includes("do not rerun them"), false);
 
-    await recordEvidence(f, "SC1", ".state/evidence/one.json");
-
-    const other = await render(f, {
-      ...bare,
-      focus: "Re-check the proof. Run the baseline.",
-    });
-
-    assert.equal(other.exit, 0);
-    assert.ok(
-      (other.briefs[0] ?? "").includes(`${CHECKS_PASSED_SENTENCE}. For a claim`)
-    );
-    assert.equal((other.briefs[0] ?? "").includes("one.json"), false);
+    for (const brief of [passed, plain]) {
+      assert.equal(brief.includes("choose claims that cover"), false);
+      assert.equal(brief.includes("<!--"), false);
+    }
   } finally {
     f.cleanup();
   }

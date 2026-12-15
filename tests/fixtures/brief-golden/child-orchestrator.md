@@ -30,7 +30,7 @@ Give each subagent a self-contained brief (objective, decisions, constraints, cu
 
 Request fresh context without parent history via the host's control; if unsupported or unverifiable, continue and report it once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 
-Launch each subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
@@ -68,10 +68,6 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 - Explorer, map or research (Utility): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
 
 ## Claude Code
-
-### Launch
-
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 
 ### Sandbox recovery
 

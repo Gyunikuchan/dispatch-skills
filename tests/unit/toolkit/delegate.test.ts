@@ -677,6 +677,43 @@ test("delegate run attributes reserve and cross-platform native answers to their
   }
 });
 
+test("delegate run drops the deadline sentence from a native-only slot prompt and keeps it on a CLI slot", async () => {
+  const f = fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          claude: { targets: [{ medium: { model: "cli" } }] },
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ medium: { model: "native" } }],
+          },
+        },
+      })
+    );
+    f.deps.orchestrator = { platform: "codex", model: "host-model" };
+    f.script("claude", "cli", "CLI answer");
+
+    const pending = await f.call("--pins", "(codex,claude)");
+    assert.equal(pending.output.reason, "native-pending");
+
+    const deadline = /Platform delegates receive a `\[DEADLINE\]`/u;
+
+    assert.match(
+      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
+      deadline
+    );
+    assert.doesNotMatch(
+      fs.readFileSync(defined(pending.value.native?.[0]).promptPath, "utf-8"),
+      deadline
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 const nativeExclusionFixture = () => {
   const f = fixture();
   fs.writeFileSync(

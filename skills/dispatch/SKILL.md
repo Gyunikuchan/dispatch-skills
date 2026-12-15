@@ -55,9 +55,9 @@ Keep on the orchestrator the work whose judgment it must own at any size (ruling
 | Writer | Coding | Orchestrator, child orchestrator |
 | Reviewer / voice | Reasoning | Orchestrator, child orchestrator |
 
-Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading: one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state. An explorer dispatches only under its brief split rule.
+Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading: one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state.
 
-At any step of any verb, launch a research explorer with `brief explorer` (parallel for independent topics). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
+At any step of any verb, launch a research explorer with `brief explorer` (parallel for independent topics; add `--solo` when you bounded it to named files). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
 
 ## Launch and continue
 

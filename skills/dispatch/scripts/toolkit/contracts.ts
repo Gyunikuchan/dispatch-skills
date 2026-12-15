@@ -114,7 +114,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief explorer": {
     arguments:
-      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
+      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] [--solo] --session <session> --host <platform>",
     handler: renderExplorerBrief,
     hint: false,
   },

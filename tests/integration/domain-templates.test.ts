@@ -587,13 +587,13 @@ test("templates: every kept template exists and none are extra", () => {
   assert.deepEqual(files.toSorted(), [...KEPT].toSorted());
 });
 
-// Explorer selectors: `kind: map|research` and `phase: scope` blocks, each marker on its own line.
+// Explorer selectors: `kind: map|research` and `phase: scope` pick the render kind, `nesting` and `solo` pick the nesting rules; each marker may sit inside a line.
 const EXPLORER_MARKER =
-  /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope)\s*-->\s*$/u;
+  /<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope|nesting|solo)\s*-->/gu;
 
-// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules, `retired` keeps or drops the retired-claims sentence; each marker may sit inside a line.
+// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules, `retired` keeps or drops the retired-claims sentence, `checks-passed` and `no-checks-passed` pick the clause of the focus; each marker may sit inside a line.
 const VERIFIER_MARKER =
-  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired|recheckTests|recheckLimit)\s*-->/gu;
+  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired|checks-passed|no-checks-passed|recheckTests|recheckLimit)\s*-->/gu;
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
@@ -645,28 +645,7 @@ test("templates: kept templates hold only audience, selector and role comment ma
     }
 
     if (name === "explorer-brief.md") {
-      const stripped = text
-        .split("\n")
-        .filter((line) => !EXPLORER_MARKER.test(line))
-        .join("\n");
-
-      assert.ok(
-        !stripped.includes("<!--"),
-        `${name} contains non-selector <!--`
-      );
-
-      for (const line of text
-        .split("\n")
-        // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
-        .filter((line) => line.includes("<!--"))) {
-        assert.match(
-          line,
-          EXPLORER_MARKER,
-          `${name}: invalid selector marker ${line.trim()}`
-        );
-      }
-
-      text = stripped;
+      text = text.replaceAll(EXPLORER_MARKER, "");
     }
 
     if (name === "verifier-brief.md") {
@@ -947,7 +926,7 @@ test("templates: writer brief declares exactly the placeholders the toolkit fill
     "{{design}}",
     "{{planHash}}",
     "{{planPath}}",
-    "{{qualityBarPath}}",
+    "{{quality}}",
     "{{reportPath}}",
     "{{section}}",
     "{{shared}}",

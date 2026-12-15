@@ -926,6 +926,58 @@ const underfilled = {
   excluded: ["copilot"],
 };
 
+test("review rounds drop the deadline sentence from a native-only reviewer prompt and keep it on a CLI reviewer", async () => {
+  const f = await fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ low: { model: "native", effort: "high" } }],
+          },
+          agy: { targets: [{ low: { model: "fake" } }] },
+        },
+        phases: {
+          "plan-review": {
+            targets: { low: 0, medium: 2 },
+            rounds: { low: 0, medium: 2 },
+          },
+        },
+      })
+    );
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    f.deps.orchestrator = {
+      platform: "codex",
+      model: "native",
+    } as typeof f.deps.orchestrator;
+
+    const pending = await f.call();
+    assert.equal(pending.output.reason, "native-pending");
+
+    const deadline = /Platform delegates get a `\[DEADLINE\]` line/u;
+    const cli = f.launches.find((launch) => launch.platform === "agy");
+    assert.ok(cli, "the CLI reviewer launched");
+    assert.match(fs.readFileSync(cli.request.promptPath, "utf-8"), deadline);
+
+    const [native] = narrow(
+      pending.value,
+      withFields({ pending: listOf(withFields({ promptPath: text })) })
+    ).pending;
+
+    assert.ok(native, "the native reviewer is pending");
+
+    const nativePrompt = fs.readFileSync(native.promptPath, "utf-8");
+
+    assert.match(nativePrompt, /### Budget\nStop early when grounded/u);
+    assert.doesNotMatch(nativePrompt, deadline);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("review native-pending and resumed final results report and retain underfill for excluded native-only platforms", async () => {
   const f = await underfillFixture();
 

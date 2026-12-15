@@ -643,7 +643,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const dispatchRules = dispatchRulesFor(ctx, "verifier", resolved);
 
   // NOTE: read from the fold, never from `index.json`, so a stale file cannot reach the brief.
-  const checkEvidence = /checks passed/iu.test(values.focus)
+  const checksPassed = /checks passed/iu.test(values.focus);
+
+  const checkEvidence = checksPassed
     ? Object.entries(evidenceIndex(fold))
         .map(([criterion, file]) => `${criterion} ${file}`)
         .join("; ")
@@ -657,6 +659,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["retired", carried.retired.length > 0],
       ["testEdits", slot.testEdits],
       ["no-testEdits", !slot.testEdits],
+      ["checks-passed", checksPassed],
+      ["no-checks-passed", !checksPassed],
       ["recheckTests", recheck.files.length > 0],
       ["recheckLimit", recheck.limited],
     ] as const;

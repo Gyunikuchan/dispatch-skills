@@ -213,6 +213,11 @@ const interRoundBlock = (
       )}\n`
     : "";
 
+const deadlineBody = (frameMarkdown: string, native = false) =>
+  native
+    ? ""
+    : extractTemplate(frameMarkdown, "Platform deadline template").template;
+
 export const reviewPrompt = (
   kind: ReviewKind,
   context: {
@@ -230,6 +235,8 @@ export const reviewPrompt = (
     requests?: readonly RejectionRequest[];
     rotation?: number;
     round: number;
+    /** A native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence. */
+    native?: boolean;
     /** Reads one template file by absolute path; a round passes a memoizing reader so its slots share one read. */
     readTemplate?: (file: string) => string;
   }
@@ -271,6 +278,7 @@ export const reviewPrompt = (
     read("review-severity.md"),
     `## rereview\n\n${rereviewBody}`,
     `## preregister\n\n${preregisterBody}`,
+    `## deadline\n\n${deadlineBody(frameMarkdown, context.native)}`,
   ]);
 
   // The quality bar checks its own slice; this check also catches a family bullet that another review template adds.

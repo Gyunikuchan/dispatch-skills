@@ -209,7 +209,7 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
   // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
   if (owed !== undefined) {
     return formatHint(
-      `Fix-review-lite skipped — help ledger append — ${owed.review} round ${owed.round} had accepted fixes and no lite note; record a note explaining the skip`
+      `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session> --host <platform>; owed ${owed.review} round ${owed.round}`
     );
   }
 
@@ -277,9 +277,12 @@ export const stepHint = ({
   // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
   const bind = latest(fold, "bind");
 
+  const step = isRecord(result.value) ? result.value["confirm"] : undefined;
+
   if (
-    action === "ledger append" &&
-    !deduped &&
+    (action === "ledger append"
+      ? !deduped
+      : action === "lint run" && isRecord(step) && step["deduped"] === false) &&
     last?.kind === "confirm" &&
     last.by === "user" &&
     !bind

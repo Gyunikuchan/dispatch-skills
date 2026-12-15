@@ -8,6 +8,7 @@ import { normalizePlatform } from "../lib/platform-registry.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
 import {
+  briefQuality,
   briefSummary,
   launchValues,
   prepareBriefDirectory,
@@ -22,7 +23,6 @@ import {
   taskParts,
   writerPlanContext,
 } from "./domain/plan.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import type { readHostConfig } from "./host-config.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
@@ -204,7 +204,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     section,
     criteria,
     specScope: specScope(fs.statSync(specPath).size, section, criteria),
-    qualityBarPath: toPosixPath(path.join(templates, "quality-bar.md")),
+    quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
     contracts: present(
       checks(parsed.plan).find((check) => check.criterion === "contract"),

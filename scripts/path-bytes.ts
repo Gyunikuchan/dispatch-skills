@@ -17,6 +17,7 @@ import {
 } from "./brief-fixture.ts";
 import type { BriefFixture, BriefRender } from "./brief-fixture.ts";
 import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "./fixtures/brief-golden-inputs.ts";
+import { REVIEW_PROMPT_INPUTS } from "./fixtures/review-prompt-inputs.ts";
 
 // SECTION: Types
 
@@ -353,36 +354,38 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
+  // NOTE: the I04 `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
-    distinct: 56_736,
-    workload: 56_736,
-    editableDistinct: 45_189,
-    editableWorkload: 45_189,
+    distinct: 56_712,
+    workload: 56_712,
+    editableDistinct: 45_165,
+    editableWorkload: 45_165,
   },
   review: {
-    distinct: 34_754,
-    workload: 34_754,
-    editableDistinct: 24_904,
-    editableWorkload: 24_904,
+    distinct: 34_730,
+    workload: 34_730,
+    editableDistinct: 24_880,
+    editableWorkload: 24_880,
   },
   verify: {
-    distinct: 23_428,
-    workload: 23_428,
-    editableDistinct: 21_897,
-    editableWorkload: 21_897,
+    distinct: 23_322,
+    workload: 23_322,
+    editableDistinct: 21_791,
+    editableWorkload: 21_791,
   },
   plan: {
-    distinct: 63_883,
-    workload: 63_883,
-    editableDistinct: 48_254,
-    editableWorkload: 48_254,
+    distinct: 63_859,
+    workload: 63_859,
+    editableDistinct: 48_230,
+    editableWorkload: 48_230,
   },
+  // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 70_214,
-    workload: 70_214,
-    editableDistinct: 56_249,
-    editableWorkload: 56_249,
+    distinct: 68_150,
+    workload: 68_150,
+    editableDistinct: 54_185,
+    editableWorkload: 54_185,
   },
 };
 
@@ -972,22 +975,28 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  { label: "host brief", portable: 4842 },
-  { label: "writer brief", portable: 5700 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields.
-  { label: "increment orchestrator brief", portable: 6109 },
-  // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands.
-  { label: "explorer brief (pre-spec map)", portable: 8326 },
-  { label: "explorer brief (scope map)", portable: 9152 },
-  { label: "explorer brief (research)", portable: 3644 },
+  // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines.
+  { label: "host brief", portable: 4814 },
+  // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; the user waived REQ-2's pack-size decrease for this pack until I06 rewrites `quality-bar.md`.
+  { label: "writer brief", portable: 10_304 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line.
+  { label: "increment orchestrator brief", portable: 6081 },
+  // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
+  { label: "explorer brief (pre-spec map)", portable: 8282 },
+  { label: "explorer brief (scope map)", portable: 9108 },
+  { label: "explorer brief (research)", portable: 3600 },
+  // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the lead research brief.
+  { label: "explorer brief (solo research)", portable: 1523 },
   { label: "test-cleanup brief", portable: 5989 },
-  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before.
-  { label: "verifier brief", portable: 5799 },
+  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before; the brief states only its mode's test-command or evidence clause and no `none` assignment clause.
+  { label: "verifier brief", portable: 5583 },
   { label: "fix-review-lite brief", portable: 3879 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 13_988 },
   // NOTE: round-1 prompts keep the `Pre-registration` line, which holds plan at 15,852 bytes and design at 11,422.
   { label: "review prompt (plan)", portable: 15_852 },
+  // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
+  { label: "review prompt (plan, native slot)", portable: 15_704 },
   { label: "review prompt (design)", portable: 11_422 },
 ];
 
@@ -1109,18 +1118,20 @@ export const PACK_LABELS: ReadonlyMap<string, string> = new Map([
   ["explorer-pre-spec", "explorer brief (pre-spec map)"],
   ["explorer-map", "explorer brief (scope map)"],
   ["explorer-research", "explorer brief (research)"],
+  ["explorer-research-solo", "explorer brief (solo research)"],
   ["test-cleanup", "test-cleanup brief"],
   ["verifier", "verifier brief"],
   ["fix-review-lite", "fix-review-lite brief"],
   ["review-code", "review prompt (code)"],
   ["review-plan", "review prompt (plan)"],
+  ["review-plan-native", "review prompt (plan, native slot)"],
   ["review-design", "review prompt (design)"],
   ["delegate", "delegate prompt"],
 ]);
 
-/** The shared renders plus the pre-spec explorer map. */
+/** The shared renders plus the pre-spec explorer map, the solo research explorer and the native plan review. */
 const packRenders = (fixture: BriefFixture): BriefRender[] => {
-  const { layout, brief } = fixture;
+  const { layout, kit, brief } = fixture;
   const { objective, questions, preSpecMapFile } = FIXTURE.explorer;
 
   return [
@@ -1141,6 +1152,39 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
           ],
           "briefPath"
         ),
+    },
+    {
+      name: "explorer-research-solo",
+      worktree: layout.integration,
+      render: async () =>
+        await brief(
+          [
+            "brief",
+            "explorer",
+            ...toolkitValues({ objective, questions }),
+            "--solo",
+          ],
+          "briefPath"
+        ),
+    },
+    {
+      name: "review-plan-native",
+      worktree: layout.integration,
+      render: () =>
+        kit.prompts.reviewPrompt("plan", {
+          skillRoot: layout.skillRoot,
+          spec: {
+            path: layout.specPath,
+            hash:
+              kit.ledger.currentHashes(layout.repo, { spec: FIXTURE.specFile })
+                .spec ?? "",
+          },
+          artifact: layout.planPath,
+          scope: REVIEW_PROMPT_INPUTS.plan["Review Scope"] ?? "",
+          turnTarget: Number(REVIEW_PROMPT_INPUTS.plan["Tool Turn Budget"]),
+          round: 1,
+          native: true,
+        }),
     },
   ].map((render) => ({
     ...render,

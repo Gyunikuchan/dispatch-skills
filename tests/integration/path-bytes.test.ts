@@ -1191,6 +1191,7 @@ test("report renders every actor pack through its renderer", async () => {
       ["# Explorer brief", FIXTURE.explorer.mapFile, "For a scope round"],
     ],
     ["explorer brief (research)", ["# Explorer brief"]],
+    ["explorer brief (solo research)", ["# Explorer brief"]],
     ["test-cleanup brief", ["# Test cleanup brief"]],
     ["verifier brief", ["# Runtime verification brief"]],
     ["fix-review-lite brief", ["# Fix-review-lite brief"]],
@@ -1199,6 +1200,7 @@ test("report renders every actor pack through its renderer", async () => {
       [defined(REVIEW_PROMPT_INPUTS.code["Task Summary"])],
     ],
     ["review prompt (plan)", [FIXTURE.planFile]],
+    ["review prompt (plan, native slot)", [FIXTURE.planFile]],
     ["review prompt (design)", [FIXTURE.designFile]],
     ["delegate prompt", ["# Delegate", FIXTURE.delegate.question]],
   ];
@@ -1231,6 +1233,17 @@ test("report renders every actor pack through its renderer", async () => {
       "For a scope round"
     )
   );
+
+  // A solo explorer and a native slot each carry less than their lead and delegate-slot counterparts.
+  for (const [pruned, full] of [
+    ["explorer brief (solo research)", "explorer brief (research)"],
+    ["review prompt (plan, native slot)", "review prompt (plan)"],
+  ] as const) {
+    assert.ok(
+      rowFor(rows, pruned).portable < rowFor(rows, full).portable,
+      `${pruned} is smaller than ${full}`
+    );
+  }
 
   // The fixture pins win32 and leaves diagnostics off, so the orchestrator row holds the Windows block and no diagnostics block; the writer and explorer rows get neither.
   const orchestrator = rowFor(rows, "increment orchestrator brief").text;

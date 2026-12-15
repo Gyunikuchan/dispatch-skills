@@ -11,8 +11,8 @@ Governing plan: `{{planPath}}` (governed hash {{planHash}}). Use the plan slice 
 For agent-consumed documents, read authoring references named in Shared plan context or Task scope (resolved from repo/worktree or plan base); report NEEDS_CONTEXT if missing or unreadable.
 
 1. Treat plan `Constraints:`, `Overlap:`, `Invariants:` and stated exact algorithms as binding; decide routine implementation choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks.
-2. After the checks pass, run one focused self-clean pass over your production diff (names, comments, safe DRY) against the checklist, preserving scope, external contracts, `Shortcut:` records, and `Writer focus` (leave test pruning, merging, and tier downgrades to post-integration test cleanup).
-3. Apply the checklist below (local coverage is optional feedback). Run full modified test files and impacted consumers before aggregate checks; pass every Check and contract command. Run a formatter only when the repository's own configuration resolves inside the worktree, since default settings reformat whole files; when a run rewrites untouched lines, revert that churn and report a concern. Report out-of-scope paths or wrong/infeasible plan details to the orchestrator; keep plan edits there.
+2. After the checks pass, run one focused self-clean pass over your production diff (names, comments, safe DRY) against the Quality criteria below, preserving scope, external contracts, `Shortcut:` records, and `Writer focus` (leave test pruning, merging, and tier downgrades to post-integration test cleanup).
+3. Apply the Quality criteria below (local coverage is optional feedback). Run full modified test files and impacted consumers before aggregate checks; pass every Check and contract command. Run a formatter only when the repository's own configuration resolves inside the worktree, since default settings reformat whole files; when a run rewrites untouched lines, revert that churn and report a concern. Report out-of-scope paths or wrong/infeasible plan details to the orchestrator; keep plan edits there.
 4. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `{{reportPath}}`; a one-line summary; and `concerns: <n>`.
 
 ## Shared plan context
@@ -37,21 +37,4 @@ Report changed files, commands/results and concerns only to `{{reportPath}}`. Li
 
 ## Quality
 
-- Precedence: in-scope host rule files (`AGENTS.md`, nearest wins) govern form and never widen scope, write boundaries, verification or safety; the quality bar fills their silences. Report host-rule/brief conflicts under concerns.
-- Fix bar: remove the defect's cause for every reachable triggering state with the smallest change at the right layer; prefer deletion.
-- Proportionality: a guard, fallback or validation branch needs a reachable trigger and harm above its cost. Trust-boundary validation and the simplicity floor always stay; fail closed on data loss. Never swallow a reachable failure.
-- Reuse order: delete, reuse, stdlib or platform, installed dependency, new.
-- Safe DRY: unify only duplicates of identical intent and behaviour; report the rest.
-- Names carry domain meaning; comments carry rationale only.
-- Intent: trace each change to its REQs and DECs; send intent changes to the user gate.
-- Correctness: hold invariants and domain validity (units, transitions, off-by-one).
-- Reliability: handle empty and boundary inputs, partial failure, idempotency and races.
-- Security: guard trust boundaries (injection, traversal, authorization); keep secrets out of logs.
-- Performance: bound hot-path cost at the expected scale.
-- Compatibility: keep callers and persisted formats working and OS, shell, path and encoding handling portable.
-- Usability: make errors actionable and CLI use predictable.
-- Writer focus: write exploratory tests freely, because test cleanup prunes them; a durable test pins a contract with an exact oracle.
-- Evidence: limit format claims to the inspected sample; back an absence claim with direct evidence or mark it unverified.
-- Never run Git write commands (add, stash, commit, checkout, reset, restore).
-
-For any judgement this checklist does not settle, read only the `## shared`, `## code` and `## testing` sections of `{{qualityBarPath}}`, and skip each bullet under a `for:` tag that names neither `all` nor `writer`.
+{{quality}}

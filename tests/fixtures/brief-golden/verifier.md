@@ -6,9 +6,9 @@ Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and
 
 Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods. Build no substantial tooling; stop when more proof adds little. Where a base run is cheap, you may add a fail-at-base comparison (fails on `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, passes on the verified revision).
 
-Unless the focus says `checks passed`, find the test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `.state/evidence`. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence`. Report missing capabilities (screenshot tooling, refused evidence writes) as limits; install no tooling.
+Find the test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence`. Report missing capabilities (screenshot tooling, refused evidence writes) as limits; install no tooling.
 
-Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ. Number new rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, with `<k>` counting from 1 within the cycle. Add an extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit.
+Grade each assigned claim under its `id`, `req` and unchanged `claim` text. Number new rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, with `<k>` counting from 1 within the cycle. Add an extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit.
 
 ## Proof standards
 

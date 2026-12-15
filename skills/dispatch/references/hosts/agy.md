@@ -9,7 +9,7 @@ Launch each nested map explorer as `TypeName: self` and each nested research exp
 <!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator, explorer -->
-Antigravity subagents map only `Model`, with no effort control: set `Model` to the closest available model to each configured model and ignore its effort.
+Antigravity subagents map only `Model` and have no effort control: set `Model` to the closest available model to each configured model.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host -->

@@ -16,6 +16,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SeedRow } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { briefQuality } from "../../../skills/dispatch/scripts/toolkit/brief-shared.ts";
 import {
   specScope,
   WHOLE_SPEC_MAX_BYTES,
@@ -32,6 +33,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { isRelativeLinkTarget } from "../../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import { loadAssignment } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
 import {
   anything,
@@ -554,54 +556,18 @@ describe("writer brief", () => {
       assert.ok(result.output.summary.includes(result.value.path));
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(result.value.path, "utf-8");
-      const quality = getQuality(f.deps.skillRoot);
+      const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
+      assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
+      assert.ok(!brief.includes("quality-bar.md"));
 
-      const [checklist = "", pointer = ""] = defined(
-        brief.split("\n## Quality\n\n")[1]
-      ).split("\n\nFor any judgement");
-
-      assert.ok(Buffer.byteLength(checklist) <= 1800);
-
-      for (const rule of [
-        "Precedence:",
-        "Fix bar:",
-        "Proportionality:",
-        "Reuse order:",
-        "Safe DRY:",
-        "Names carry",
-        "Intent:",
-        "Correctness:",
-        "Reliability:",
-        "Security:",
-        "Performance:",
-        "Compatibility:",
-        "Usability:",
-        "Writer focus:",
-        "Evidence:",
-        "Git write commands",
-      ]) {
-        assert.ok(checklist.includes(rule), rule);
+      for (const link of embedded.matchAll(
+        /\[[^\]]+\]\((?<target>[^)]+)\)/gu
+      )) {
+        assert.ok(
+          !isRelativeLinkTarget(defined(link.groups?.["target"])),
+          link[0]
+        );
       }
-
-      const barPath = slash(
-        path.join(f.deps.skillRoot, "references/templates/quality-bar.md")
-      );
-
-      assert.ok(pointer.includes(`\`${barPath}\``));
-      assert.ok(pointer.includes("`## shared`, `## code` and `## testing`"));
-      assert.ok(pointer.includes("neither `all` nor `writer`"));
-      assert.ok(fs.existsSync(barPath));
-
-      // NOTE: the pointer replaces the embedded bar, so no bar bullet appears in the brief.
-      assert.ok(
-        !brief.includes(
-          defined(
-            quality
-              .split("\n")
-              .find((line) => line.startsWith("- Proportionality:"))
-          )
-        )
-      );
 
       assert.ok(
         brief.includes(
@@ -1321,7 +1287,7 @@ describe("explorer brief", () => {
   });
 });
 
-/** Explorer values as a caller may send them, including the removed `solo` value the toolkit refuses as unknown. */
+/** Explorer values as a caller may send them, including `solo`, which only the `--solo` flag sets and a values file refuses as unknown. */
 interface ExplorerValues {
   objective: string;
   questions: string;
@@ -1329,26 +1295,15 @@ interface ExplorerValues {
   solo?: boolean | string;
 }
 
-/** Renders an explorer brief on a codex host and returns the exit code, refusal reason and brief text. */
-const renderExplorer = async (
+/** Renders an explorer brief on a codex host from `input` (values-file argument or direct flags) and returns the exit code, refusal reason and brief text. */
+const runExplorer = async (
   f: Awaited<ReturnType<typeof fixture>>,
-  name: string,
-  values: ExplorerValues
+  input: string[]
 ) => {
-  const valuesPath = path.join(f.session, `${name}.json`);
-  fs.writeFileSync(valuesPath, JSON.stringify(values));
   f.lines.length = 0;
 
   const exit = await main(
-    [
-      "brief",
-      "explorer",
-      valuesPath,
-      "--session",
-      f.session,
-      "--host",
-      "codex",
-    ],
+    ["brief", "explorer", ...input, "--session", f.session, "--host", "codex"],
     f.deps
   );
 
@@ -1370,8 +1325,30 @@ const renderExplorer = async (
   };
 };
 
+/** Renders an explorer brief from a values file, with optional extra flags such as `--solo`. */
+const renderExplorer = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  name: string,
+  values: ExplorerValues,
+  flags: string[] = []
+) => {
+  const valuesPath = path.join(f.session, `${name}.json`);
+  fs.writeFileSync(valuesPath, JSON.stringify(values));
+
+  return await runExplorer(f, [valuesPath, ...flags]);
+};
+
 // The lead sentence carries the interpolated lint command, map path and session path.
 const LEAD_SENTENCE = /`node [^`]+ lint run [^`\s]+ --session [^`]+`/u;
+
+// Text only a non-solo render holds: the split rule, nested explorers, consolidation, partial maps, the lead and the launch rules.
+const NESTING_TEXT = [
+  /Split threshold/u,
+  /nested explorer/iu,
+  /Consolidate the partial maps|consolidates the nested replies|consolidated map/u,
+  /Launch each subagent as its `launchAs`/u,
+  /\blead\b/u,
+];
 
 // NOTE: anchor: the `scope` phase markers in explorer-brief.md select this paragraph for scope-round maps; the golden shows the fullest variant only.
 const SCOPE_ROUND = /For a scope round/u;
@@ -1450,6 +1427,122 @@ describe("explorer map brief selection", () => {
     }
   });
 
+  test("solo map and research briefs drop the nesting, consolidation and launch rules and keep the limit, lint and reply rules", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const mapValues = {
+        objective: "Map.",
+        questions: "- Q?",
+        outputPath: ".scratch/session/work.plan.context.md",
+      };
+
+      const cases = [
+        { name: "map", values: mapValues },
+        {
+          name: "research",
+          values: { objective: "Research.", questions: "- Q?" },
+        },
+      ];
+
+      for (const { name, values } of cases) {
+        /* oxlint-disable eslint/no-await-in-loop -- sequential awaits build and observe fixture state */
+        const full = await renderExplorer(f, `explorer-full-${name}`, values);
+
+        const solo = await renderExplorer(f, `explorer-solo-${name}`, values, [
+          "--solo",
+        ]);
+        /* oxlint-enable eslint/no-await-in-loop */
+
+        assert.equal(full.exit, 0, name);
+        assert.equal(solo.exit, 0, name);
+
+        for (const nesting of NESTING_TEXT) {
+          assert.match(full.brief, nesting, `${name}: non-solo ${nesting}`);
+          assert.doesNotMatch(solo.brief, nesting, `${name}: solo ${nesting}`);
+        }
+
+        assert.doesNotMatch(solo.brief, /<!--/u, name);
+        assert.match(
+          solo.brief,
+          /Token limit for this host: .+ Finish the topic whole/u,
+          name
+        );
+        assert.match(solo.brief, /launch no subagent/u, name);
+        assert.ok(solo.brief.length < full.brief.length, name);
+      }
+
+      const map = await renderExplorer(f, "explorer-solo-map-lint", mapValues, [
+        "--solo",
+      ]);
+
+      assert.match(map.brief, LEAD_SENTENCE);
+      assert.match(map.brief, /Append `\(uncommitted\)` to each entry/u);
+      assert.match(map.brief, /Reply only with its path, lint status/u);
+      assert.match(map.brief, /16,384/u);
+      assert.match(map.brief, /## Tool order/u);
+      assert.match(map.brief, /## Coverage/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("--solo works from direct flags and from a values file", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const direct = await runExplorer(f, [
+        "--objective",
+        "Map.",
+        "--questions",
+        "Which callers cover it?",
+        "--output-path",
+        "out.md",
+        "--solo",
+      ]);
+
+      assert.equal(direct.exit, 0, JSON.stringify(f.output()));
+
+      const withoutFlag = await runExplorer(f, [
+        "--objective",
+        "Map.",
+        "--questions",
+        "Which callers cover it?",
+        "--output-path",
+        "out.md",
+      ]);
+
+      const fromFile = await renderExplorer(
+        f,
+        "explorer-solo-file",
+        {
+          objective: "Map.",
+          questions: "Which callers cover it?",
+          outputPath: "out.md",
+        },
+        ["--solo"]
+      );
+
+      assert.equal(direct.exit, 0, JSON.stringify(f.output()));
+      assert.equal(withoutFlag.exit, 0);
+      assert.equal(fromFile.exit, 0);
+      assert.match(direct.brief, /launch no subagent/u);
+
+      for (const nesting of NESTING_TEXT) {
+        assert.doesNotMatch(direct.brief, nesting);
+        assert.match(withoutFlag.brief, nesting);
+      }
+
+      assert.equal(fromFile.brief, direct.brief);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("brief explorer refuses solo as an unknown value", async () => {
     const f = await fixture();
 
@@ -1463,7 +1556,7 @@ describe("explorer map brief selection", () => {
 
       const map = {
         objective: "Map.",
-        questions: "- Q?",
+        questions: "Which callers cover it?",
         outputPath: "out.md",
       };
 
@@ -1471,7 +1564,11 @@ describe("explorer map brief selection", () => {
         { ...map, solo: "true" },
         { ...map, solo: true },
         { ...map, solo: "false" },
-        { objective: "Research.", questions: "- Q?", solo: "true" },
+        {
+          objective: "Research.",
+          questions: "Which callers cover it?",
+          solo: "true",
+        },
       ];
 
       for (const [index, values] of cases.entries()) {
@@ -1574,13 +1671,13 @@ test("agy briefs carry the host-neutral launch line", async () => {
 
     const map = await brief("explorer", {
       objective: "Map.",
-      questions: "- Q?",
+      questions: "Which callers cover it?",
       outputPath: "out.md",
     });
 
     const research = await brief("explorer", {
       objective: "Map.",
-      questions: "- Q?",
+      questions: "Which callers cover it?",
     });
 
     for (const explorer of [map, research]) {
@@ -2690,7 +2787,7 @@ test("brief results name the host model and effort", async () => {
         valuesPath,
         JSON.stringify({
           objective: "Map.",
-          questions: "- Q?",
+          questions: "Which callers cover it?",
           outputPath: "out.md",
         })
       );
@@ -2970,7 +3067,10 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
       [
         "brief",
         "explorer",
-        values("explorer", { objective: "Map.", questions: "- Q?" }),
+        values("explorer", {
+          objective: "Map.",
+          questions: "Which callers cover it?",
+        }),
       ],
     ],
     ["test-cleanup", ["brief", "test-cleanup"]],
@@ -5910,7 +6010,7 @@ test("verifier and explorer briefs name the same forward-slash CLI path for lint
       valuesPath,
       JSON.stringify({
         objective: "Map.",
-        questions: "- Q?",
+        questions: "Which callers cover it?",
         outputPath: "out.md",
       })
     );

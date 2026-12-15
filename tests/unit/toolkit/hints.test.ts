@@ -270,13 +270,24 @@ describe("stepHint review run rows", () => {
     const owedLite = { review: "plan-work.plan", round: 1 };
 
     const skipped =
-      "Fix-review-lite skipped — help ledger append — plan-work.plan round 1 had accepted fixes and no lite note; record a note explaining the skip";
+      'Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session> --host <platform>; owed plan-work.plan round 1';
 
     for (const bind of [planBind, designBind]) {
       const hint = reviewHint(bind, { owedLite });
       assert.equal(hint, skipped);
       assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
     }
+
+    // The longest review name the hint must hold whole is 40 bytes.
+    const longest = reviewHint(planBind, {
+      owedLite: { review: "x".repeat(40), round: 12 },
+    });
+
+    assert.ok(Buffer.byteLength(longest ?? "", "utf-8") <= HINT_MAX_BYTES);
+    assert.ok(
+      (longest ?? "").endsWith(`owed ${"x".repeat(40)} round 12`),
+      longest
+    );
 
     const owedNote = "; owed fix-review-lite note: plan-work.plan round 1";
 
@@ -3213,6 +3224,41 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("a new confirm with no bind points to the Scope Round", () => {
     assert.equal(append(makeFold(confirm)), SCOPE_ROUND);
     assert.equal(append(makeFold(confirm), { spec: null }), SCOPE_ROUND);
+  });
+
+  const lintRun = (
+    fold: ReturnType<typeof makeFold>,
+    value: unknown,
+    current: Hashes = baseHashes
+  ) =>
+    stepHint({
+      phases: {},
+      fold,
+      current,
+      action: "lint run",
+      result: okResult(value),
+    });
+
+  test("a new lint run --confirm with no bind points to the Scope Round", () => {
+    assert.equal(
+      lintRun(makeFold(confirm), { confirm: { seq: 1, deduped: false } }),
+      SCOPE_ROUND
+    );
+  });
+
+  test("a lint run hint is absent for a deduped confirm, a bind or a run without a confirm step", () => {
+    assert.equal(
+      lintRun(makeFold(confirm), { confirm: { seq: 1, deduped: true } }),
+      undefined
+    );
+    assert.equal(
+      lintRun(makeFold(confirm, planBind), {
+        confirm: { seq: 1, deduped: false },
+      }),
+      undefined
+    );
+    // A plain lint run after a user confirm with no bind records no confirm of its own.
+    assert.equal(lintRun(makeFold(confirm), { kind: "spec" }), undefined);
   });
 
   test("a confirm hint is absent for a deduped append, an older confirm, a bind, an open escalation or an unapproved extreme level", () => {

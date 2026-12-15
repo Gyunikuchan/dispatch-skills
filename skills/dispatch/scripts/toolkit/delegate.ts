@@ -133,7 +133,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
       {
         dir,
         slots,
-        prompt: delegatePrompt(question, ""),
+        prompt: (slot) => delegatePrompt(question, "", slot.native),
         cwd: manifest.repositoryRoot,
         sessionRoot: session,
         validate(raw) {

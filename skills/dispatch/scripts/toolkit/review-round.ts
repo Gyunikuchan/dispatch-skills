@@ -1527,6 +1527,7 @@ const fanOutRound = async (
       requests: requestsBySlot.get(slot.slot) ?? [],
       rotation: position === -1 ? 0 : position,
       round: round.round,
+      native: slot.native,
     });
   };
 

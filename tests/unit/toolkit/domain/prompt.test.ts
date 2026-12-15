@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { REVIEW_PROMPT_INPUTS } from "../../../../scripts/fixtures/review-prompt-inputs.ts";
 import {
   assembleTemplate,
+  delegatePrompt,
   extractTemplate,
   fillTemplate,
   qualityBar,
@@ -2671,4 +2672,40 @@ test("review prompts put the design context before the Context block and drop th
       assert.ok(plain.includes(PREREGISTER_BLOCK), `${kind}: pre-registration`);
     }
   }
+});
+
+// NOTE: parity: the deadline sentences of the review frame and the delegate stop condition.
+const DEADLINE_SENTENCE =
+  /Platform delegates (?:get|receive) a `\[DEADLINE\]`/u;
+
+test("reviewPrompt and delegatePrompt drop the deadline sentence only for a native slot", () => {
+  for (const kind of reviewKinds) {
+    const cli = reviewPrompt(kind, reviewContext(kind));
+
+    const absent = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      native: false,
+    });
+
+    const native = reviewPrompt(kind, { ...reviewContext(kind), native: true });
+
+    assert.match(cli, DEADLINE_SENTENCE, kind);
+    assert.equal(absent, cli, kind);
+    assert.doesNotMatch(native, DEADLINE_SENTENCE, kind);
+
+    const lines = cli.split("\n");
+    const at = lines.findIndex((line) => DEADLINE_SENTENCE.test(line));
+
+    assert.equal(native, lines.toSpliced(at, 1).join("\n"), kind);
+  }
+
+  const cli = delegatePrompt("Why?", "");
+
+  assert.match(cli, DEADLINE_SENTENCE);
+  assert.equal(delegatePrompt("Why?", "", false), cli);
+
+  const native = delegatePrompt("Why?", "", true);
+
+  assert.doesNotMatch(native, DEADLINE_SENTENCE);
+  assert.match(native, /say what remains unknown\.\n\n### Output/u);
 });

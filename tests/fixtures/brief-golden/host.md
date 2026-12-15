@@ -8,7 +8,7 @@ Request fresh context without parent history via the host's control; if unsuppor
 
 When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review run` (every round).
 
-Launch each subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 
 Only a child orchestrator inherits its tier.
 
@@ -47,10 +47,6 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 - Child orchestrator (inherited tier; launched by the orchestrator): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
 ## Claude Code
-
-### Launch
-
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 
 ### Child orchestrators
 

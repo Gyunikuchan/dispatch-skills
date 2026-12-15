@@ -51,11 +51,16 @@ const explorerRender = (values: { outputPath?: string }) =>
     preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
   }) as const;
 
-const explorerBlocks = (render: ReturnType<typeof explorerRender>) =>
+const explorerBlocks = (
+  render: ReturnType<typeof explorerRender>,
+  solo: boolean
+) =>
   [
     [String.raw`kind:\s*map`, render.kind === "map"],
     [String.raw`kind:\s*research`, render.kind === "research"],
     [String.raw`phase:\s*scope`, !render.preSpec],
+    ["nesting", !solo],
+    ["solo", solo],
   ] as const;
 
 const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
@@ -81,6 +86,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
 
   const render = explorerRender(values);
   const { kind } = render;
+  const solo = ctx.values["solo"] === true;
 
   const templates = templatesDir(ctx.deps.skillRoot);
 
@@ -108,7 +114,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     limit,
     splitAt,
-    dispatchRules: dispatchRulesFor(ctx, "explorer", resolved),
+    dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {
@@ -127,7 +133,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   };
 
   const text = renderTemplate("explorer", templateText, {
-    blocks: explorerBlocks(render),
+    blocks: explorerBlocks(render, solo),
     slots,
     verbatimSlots: ["objective", "questions"],
   });

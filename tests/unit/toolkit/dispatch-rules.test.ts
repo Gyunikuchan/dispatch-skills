@@ -184,25 +184,39 @@ test("the child orchestrator gets no generic no-launch-tool fallback", () => {
   assert.doesNotMatch(render("child-orchestrator"), fallback);
 });
 
-test("a platform adds its host file after the template blocks and null adds none", () => {
-  const platforms: PlatformId[] = [
-    "claude",
-    "opencode",
-    "codex",
-    "agy",
-    "copilot",
-  ];
+const PLATFORMS: readonly PlatformId[] = [
+  "claude",
+  "opencode",
+  "codex",
+  "agy",
+  "copilot",
+];
 
+/** The roles whose render a platform file adds text to; a file that names no block for a role leaves that render equal to the null-platform render. */
+const HOST_FILE_ROLES: Record<PlatformId, readonly DispatchRulesRole[]> = {
+  claude: ["host", "child-orchestrator"],
+  opencode: ["host", "child-orchestrator", "explorer"],
+  codex: ["host"],
+  agy: ["host", "child-orchestrator", "explorer"],
+  copilot: ["host"],
+};
+
+test("a platform adds its host file after the template blocks only for the roles its file names", () => {
   for (const role of ROLES) {
     const bare = render(role, { platform: null });
 
     assert.notEqual(bare, "", role);
 
-    for (const platform of platforms) {
+    for (const platform of PLATFORMS) {
       const text = render(role, { platform });
 
       assert.ok(text.startsWith(bare), `${platform} ${role}`);
-      assert.ok(text.length > bare.length, `${platform} ${role}`);
+
+      if (HOST_FILE_ROLES[platform].includes(role)) {
+        assert.ok(text.length > bare.length, `${platform} ${role}`);
+      } else {
+        assert.equal(text, bare, `${platform} ${role}`);
+      }
     }
   }
 
@@ -210,6 +224,58 @@ test("a platform adds its host file after the template blocks and null adds none
     render("host", { platform: "claude" }),
     render("host", { platform: "opencode" })
   );
+});
+
+test("the pins rule renders for the host role on every platform, OS and diagnostics value and for no other role", () => {
+  // NOTE: anchor: the `(pins)` role-block marker in the template selects the host-only sentence that names the `--pins` flag.
+  const pins = /When invoked with `\(pins\)`, pass `--pins "<pins>"` on/u;
+
+  for (const platform of [null, ...PLATFORMS]) {
+    for (const hostOs of ["linux", "win32"] as const) {
+      for (const diagnostics of [false, true]) {
+        const where = `${String(platform)} ${hostOs} ${String(diagnostics)}`;
+        const options = { platform, hostOs, diagnostics };
+
+        assert.match(render("host", options), pins, where);
+
+        for (const role of [
+          "child-orchestrator",
+          "explorer",
+          "verifier",
+        ] as const) {
+          assert.doesNotMatch(render(role, options), /--pins/u, role + where);
+        }
+      }
+    }
+  }
+});
+
+test("the generic launch rule states the no-effort rule once for each launching role on every platform, and Antigravity keeps its model-only mapping beside it", () => {
+  for (const platform of [null, ...PLATFORMS]) {
+    for (const role of ROLES) {
+      const text = render(role, { platform });
+
+      assert.equal(
+        text.split("no effort set").length - 1,
+        1,
+        `${String(platform)} ${role}`
+      );
+    }
+  }
+
+  assert.doesNotMatch(
+    render("verifier", { hostOs: "win32" }),
+    /no effort set/u
+  );
+
+  for (const role of ROLES) {
+    const text = render(role, { platform: "agy" });
+
+    // NOTE: anchor: the Antigravity file states the model-only mapping and the template launch rule names effort control, so the render holds both.
+    assert.match(text, /map only `Model`/u, role);
+    assert.match(text, /no effort control/u, role);
+    assert.match(text, /any effort control/u, role);
+  }
 });
 
 test("host files add child orchestrator rules for the host role only", () => {
@@ -335,7 +401,7 @@ test("host files render under their own heading with nested headings demoted", (
   const text = render("host", { hostOs: "win32" });
 
   assert.match(text, /^## Claude Code$/mu);
-  assert.match(text, /^### Launch$/mu);
+  assert.doesNotMatch(text, /^### Launch$/mu);
   assert.match(text, /^### Child orchestrators$/mu);
   assert.match(text, /^## Windows$/mu);
 });

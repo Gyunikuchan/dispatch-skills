@@ -590,6 +590,7 @@ describe("contracts and help call table", () => {
         "resume",
         "reuse",
         "skip",
+        "solo",
       ]
     );
     assert.deepEqual(

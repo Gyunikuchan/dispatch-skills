@@ -15,7 +15,7 @@ When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review
 <!-- /role: host -->
 
 <!-- role: host, child-orchestrator, explorer -->
-Launch each subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host -->
