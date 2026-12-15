@@ -47,6 +47,7 @@ export const ledgerAppend = async ({
       session,
       values["cleanup"],
       input,
+      manifest,
       deps
     );
 

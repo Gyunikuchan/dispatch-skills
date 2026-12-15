@@ -102,6 +102,27 @@ export const matchesDeclared = (
 
 const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
 
+/** True for a documentation path, whether or not a criterion pins it. */
+export const isDocPath = (file: string) => DOC_PATH.test(normalizePath(file));
+
+/** Changed paths that a cleanup worker may edit or a test run observes: test paths, test-support paths and every declared `Tests:` path. A diff with none of them has no test to clean. */
+export const testTouchedPaths = (
+  paths: readonly string[],
+  criteria: readonly Pick<PlanCriterion, "tests">[]
+) => {
+  const declaredTests = criteria.flatMap((criterion) => criterion.tests);
+
+  return paths.filter((file) => {
+    const target = normalizePath(file);
+
+    return (
+      isTestPath(target) ||
+      TEST_SUPPORT_PATH.test(target) ||
+      matchesDeclared(target, declaredTests)
+    );
+  });
+};
+
 /** Changed paths that need test cleanup: all but docs that no test or automated criterion pins (a pinned doc is contract). */
 export const cleanupRequiredPaths = (
   paths: readonly string[],

@@ -22,7 +22,11 @@ import {
   DEFAULT_RESEARCH_REPLY_LIMIT,
 } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { cleanupRequiredPaths } from "./evidence.ts";
+import {
+  cleanupRequiredPaths,
+  isDocPath,
+  testTouchedPaths,
+} from "./evidence.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -183,6 +187,10 @@ const cleanupValueWarnings = async (
   return warnings;
 };
 
+/** Why a diff with no test path skips cleanup: an empty or all-docs diff is `doc-only`, any other has only code or contract paths. */
+const skipReason = (paths: readonly string[]) =>
+  paths.every((file) => isDocPath(file)) ? "doc-only" : "no-test-paths";
+
 export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const given = readJsonPayload(ctx, {
     positional: "values",
@@ -209,13 +217,17 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const required = cleanupRequiredPaths(paths, plan.criteria);
   const warnings = await cleanupValueWarnings(ctx, values, delta);
 
-  if (required.length === 0) {
+  // A diff with no test, support or declared `Tests:` path has no test to clean, so it skips like a doc-only diff.
+  if (testTouchedPaths(paths, plan.criteria).length === 0) {
     const { result, fold: postFold } = await appendCleanupCheckpoint(
       ctx.session,
       "skip",
       { head },
+      ctx.manifest,
       ctx.deps
     );
+
+    const reason = skipReason(paths);
 
     // The checkpoint's own late-fix warnings surface as `ledger append - --cleanup skip` surfaces them.
     const skipWarnings = [...warnings, ...(result.warnings ?? [])];
@@ -228,12 +240,13 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
         head,
         paths,
         required,
+        reason,
         seq: result.seq,
         ...(skipWarnings.length > 0 && { warnings: skipWarnings }),
       },
       summary: capSummary(
         summaryWithItems(
-          `test cleanup skipped: ${paths.length} doc-only path(s) at ${head}`,
+          `test cleanup skipped (${reason}): ${paths.length} path(s) at ${head}`,
           skipWarnings
         )
       ),
@@ -247,7 +260,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     plan.criteria
   );
 
-  // The doc-only skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
+  // The skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
   const resolved = resolveHost(ctx);
 
   const manifest = await cleanupLaneManifest(

@@ -1056,6 +1056,20 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
   const f = sessionFixture({ memory: true });
 
   try {
+    // The skip checkpoint reads the bound plan's declared tests.
+    f.artifact("mission.spec.md", "mission");
+    f.artifact("work.plan.md", PLAN);
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        key: "bind",
+        by: "tool",
+        data: { spec: "mission.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
     const relative = ".state/worktrees/integration";
     fs.mkdirSync(path.join(f.session, relative), { recursive: true });
 
@@ -5856,17 +5870,28 @@ const seedLiteRound = async (
   }
 };
 
+/** A reviewed lite note that names the current governed hash of `artifact`, so it clears the owed round. */
 const noteLite = async (
   f: ReturnType<typeof sessionFixture>,
-  review: string
+  review: string,
+  artifact: string
 ) => {
+  const kind = review.startsWith("design-") ? "design" : "plan";
+
+  const hash = artifactHash(
+    kind,
+    fs.readFileSync(path.join(f.root, artifact), "utf-8")
+  );
+
   await appendRecords(
     f.session,
     {
       kind: "note",
       key: `fix-review-lite:${review}:1:1`,
       by: "orchestrator",
-      data: { text: "checked" },
+      data: {
+        text: `mode=reviewed; hash=${hash}; kind ${kind}; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`,
+      },
     },
     f.deps
   );
@@ -5918,7 +5943,7 @@ test("an owed plan round routes fix-review-lite-pending ahead of approval and ba
     // An approved plan with an owed round still routes to the check, ahead of the baseline.
     assert.deepEqual(await resumeCompact(f), owed);
 
-    await noteLite(f, "plan-work.plan");
+    await noteLite(f, "plan-work.plan", "work.plan.md");
     assert.deepEqual(await resumeCompact(f), {
       next: "continue",
       reason: "baseline-pending",
@@ -5995,7 +6020,7 @@ test("status show reports the owed lite round", async () => {
     });
     assert.equal(report.warnings, undefined);
 
-    await noteLite(f, "plan-work.plan");
+    await noteLite(f, "plan-work.plan", "work.plan.md");
 
     const noted = await run();
     assert.equal(noted.owedLite, undefined);
@@ -6032,7 +6057,7 @@ test("an owed design round routes after spec confirmation and ahead of design ap
   try {
     await seedLiteRound(unapproved.f, "design-work.design", "work.design.md");
     assert.deepEqual(await designResume(unapproved), owed);
-    await noteLite(unapproved.f, "design-work.design");
+    await noteLite(unapproved.f, "design-work.design", "work.design.md");
     assert.deepEqual(
       await designResume(unapproved),
       gate("design-approval-pending", "approval")

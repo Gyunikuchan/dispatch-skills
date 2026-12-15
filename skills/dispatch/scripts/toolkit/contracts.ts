@@ -120,7 +120,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief fix-review-lite": {
     arguments:
-      "brief fix-review-lite [<plan-or-design-path|code-review-id>] --session <session> --host <platform>",
+      "brief fix-review-lite [<plan-or-design-path|code-review-id>] [--skip --reason <reason>] --session <session> --host <platform>",
     handler: renderLiteReview,
     step: "fix-review-lite",
   },

@@ -22,6 +22,8 @@ import {
   excludeSpec,
   liteNoteSkeleton,
   nextNoteOrdinal,
+  skipBlockers,
+  parseLiteNote,
 } from "./domain/fix-review-lite.ts";
 import type { LiteReviewKind } from "./domain/fix-review-lite.ts";
 import {
@@ -43,7 +45,7 @@ import {
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
-import { foldLedger } from "./ledger.ts";
+import { foldLedger, withLedger } from "./ledger.ts";
 import { stringList, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
@@ -191,7 +193,30 @@ const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
   }
 };
 
-/** The bound plan or design round whose accepted fixes still lack a lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
+/** Whether the newest lite note of a round clears its debt: it parses, names the `current` governed hash, and is either a reviewed note or a skipped note that the tool minted. Older notes and a legacy note clear nothing. */
+const liteNoteClears = (
+  fold: Fold,
+  review: string,
+  round: number,
+  current: string
+) => {
+  const last = nextLiteOrdinal(fold, review, round) - 1;
+  const key = liteNoteKey(review, round, last);
+
+  const note =
+    last > 0
+      ? fold.records.find((row) => row.kind === "note" && row.key === key)
+      : undefined;
+
+  const parsed = note ? parseLiteNote(note.data["text"]) : null;
+
+  return (
+    parsed?.hash === current &&
+    (parsed.mode === "reviewed" || note?.by === "tool")
+  );
+};
+
+/** The bound plan or design round whose accepted fixes still lack a current lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
   const bound = boundArtifact(session, fold);
 
@@ -204,16 +229,23 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
   const reviewDir = reviewDirectory(session, review);
   const round = latestArtifactRound(reviewDir, artifact);
 
-  if (
-    !round ||
-    acceptedFixes(fold, review, round.findings).length === 0 ||
-    nextLiteOrdinal(fold, review, round.number) > 1
-  ) {
+  if (!round || acceptedFixes(fold, review, round.findings).length === 0) {
     return {};
   }
 
   try {
     const { source } = briefSources(round, artifact);
+
+    if (
+      liteNoteClears(
+        fold,
+        review,
+        round.number,
+        artifactHash(bound.kind, source)
+      )
+    ) {
+      return {};
+    }
 
     // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
     const input = readText(reviewerInputPath(reviewDir, round.number));
@@ -361,6 +393,8 @@ interface LiteCollector<Identity extends object, Counts extends object> {
   kind: LiteReviewKind;
   fold: Fold;
   noteKey: string;
+  /** The governed hash a plan or design note records, so an edit after the review reopens the debt. */
+  hash?: string;
   /** Writes the kind's sidecar files and the sectioned diff to `diffFile`, recording each path in `written` so a refusal removes it. */
   collect: (files: {
     base: string;
@@ -449,6 +483,7 @@ const planDesignCollector = async (
     kind,
     fold,
     noteKey,
+    hash: artifactHash(kind, source),
     collect: async ({ base, diffFile, written }) => {
       const governedFile = `${base}.governed.md`;
 
@@ -993,7 +1028,11 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
     const text = renderTemplate("fix-review-lite", template, { slots });
     writeBrief(ctx, briefFile, "utility", text);
 
-    const noteSkeleton = liteNoteSkeleton(collector.kind, collector.noteKey);
+    const noteSkeleton = liteNoteSkeleton(
+      collector.kind,
+      collector.noteKey,
+      collector.hash
+    );
 
     const value = {
       briefPath: briefFile,
@@ -1158,6 +1197,96 @@ const selectCodeReview = (
   return { review, round: reviewed.round, generation: reviewed.generation };
 };
 
+/** Records a tool-minted skip note for the owed plan or design round when only the skippable text changed since its input. The comparison runs under the lock on the locked fold, so nothing is written on a refusal, and it never resolves a host. */
+const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
+  const { reason } = ctx.values;
+
+  if (
+    typeof reason !== "string" ||
+    reason.trim() === "" ||
+    /[\r\n\u2028\u2029]/u.test(reason)
+  ) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "--skip needs --reason with a non-blank one-line text"
+    );
+  }
+
+  return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {
+    const bound = boundArtifact(ctx.session, fold);
+
+    if (
+      target !== undefined &&
+      canonical(path.resolve(ctx.manifest.repositoryRoot, target)) !==
+        (bound && canonical(bound.artifact))
+    ) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        "--skip applies to the bound plan or design only, not a code review or another artifact"
+      );
+    }
+
+    const { owed, warning } = owedLiteRound(ctx.session, fold);
+
+    if (!owed || bound === undefined) {
+      throw new ToolError(
+        4,
+        "nothing-to-review",
+        warning ?? "No plan or design lite review is owed"
+      );
+    }
+
+    const input = readText(
+      reviewerInputPath(reviewDirectory(ctx.session, owed.review), owed.round)
+    );
+
+    const source = readText(bound.artifact);
+
+    if (input === null || source === null) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `Cannot read the round input or artifact of ${owed.review}`
+      );
+    }
+
+    const changed = skipBlockers(bound.kind, input, governedText(source));
+
+    if (changed.length > 0) {
+      throw new ToolError(
+        4,
+        "review-required",
+        `Changes outside the skippable text need a lite review: ${changed.join(", ")}`
+      );
+    }
+
+    const noteKey = liteNoteKey(
+      owed.review,
+      owed.round,
+      nextLiteOrdinal(fold, owed.review, owed.round)
+    );
+
+    const hash = artifactHash(bound.kind, source);
+
+    const { seq } = await append({
+      kind: "note",
+      by: "tool",
+      key: noteKey,
+      data: { text: `mode=skipped; hash=${hash}; reason=${reason.trim()}` },
+    });
+
+    return {
+      ok: true,
+      exit: 0,
+      value: { skipped: true, ...owed, noteKey, hash, seq },
+      summary: `fix-review-lite skipped for ${owed.review} round ${owed.round}: note ${noteKey}`,
+      postFold: fold,
+    };
+  });
+};
+
 export const renderLiteReview = async (ctx: HandlerContext) => {
   if (ctx.args.length > 1) {
     throw new ToolError(
@@ -1168,6 +1297,14 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
   }
 
   const [target] = ctx.args;
+
+  if (ctx.values["skip"] === true) {
+    return await skipLiteReview(ctx, target);
+  }
+
+  if (ctx.values["reason"] !== undefined) {
+    throw new ToolError(1, "invalid-input", "--reason is only for --skip");
+  }
 
   if (target === undefined) {
     const fold = foldLedger(ctx.session);

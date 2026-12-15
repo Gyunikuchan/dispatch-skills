@@ -101,7 +101,7 @@ const loadToolkit = async () => {
 
 export type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
 
-/** Git answers for the test-cleanup and fix-review-lite renders: a HEAD past the opening base, a clean working tree, one changed code path and the fixed plan diff. */
+/** Git answers for the test-cleanup and fix-review-lite renders: a HEAD past the opening base, a clean working tree, one changed test path and the fixed plan diff. */
 const fixtureGit: GitDeps["run"] = async (argv) => {
   await Promise.resolve();
 
@@ -119,7 +119,7 @@ const fixtureGit: GitDeps["run"] = async (argv) => {
   }
 
   if (argv[1] === "diff" && argv.includes("--name-only")) {
-    return { exit: 0, stdout: "src/fixture.ts\0", stderr: "" };
+    return { exit: 0, stdout: "src/fx.test.ts\0", stderr: "" };
   }
 
   if (argv[1] === "diff") {

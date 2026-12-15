@@ -5,8 +5,11 @@ import {
   addedCitations,
   consumerSearchArgs,
   consumerSearchText,
+  isExternalSkippedNote,
   liteNoteSkeleton,
   nextNoteOrdinal,
+  skipBlockers,
+  parseLiteNote,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 
 const added = (...lines: string[]) =>
@@ -231,4 +234,214 @@ test("next note ordinal is one past the highest integer suffix under the prefix"
     1,
     "only note records count"
   );
+});
+
+const HASH = `sha256:${"a".repeat(64)}`;
+
+test("lite note skeleton prefixes the reviewed mode and hash only when it is given a hash", () => {
+  assert.equal(
+    liteNoteSkeleton("plan", "k", HASH).data.text,
+    `mode=reviewed; hash=${HASH}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`
+  );
+  assert.equal(
+    liteNoteSkeleton("design", "k", HASH).data.text.startsWith(
+      `mode=reviewed; hash=${HASH}; kind design;`
+    ),
+    true
+  );
+});
+
+test("lite note parser reads the mode and hash of a reviewed or skipped note and nothing else", () => {
+  assert.deepEqual(
+    parseLiteNote(
+      `mode=reviewed; hash=${HASH}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`
+    ),
+    { mode: "reviewed", hash: HASH }
+  );
+  assert.deepEqual(parseLiteNote(`mode=skipped; hash=${HASH}; reason=a; b`), {
+    mode: "skipped",
+    hash: HASH,
+  });
+
+  for (const text of [
+    "kind plan; raised 1; confirmed 1",
+    "checked",
+    `mode=reviewed; hash=${HASH}; raised 1`,
+    `mode=reviewed; hash=${HASH}; kind code; raised 1`,
+    `mode=skipped; hash=${HASH}; kind plan; raised 1`,
+    `mode=skipped; hash=${HASH}; reason=`,
+    `mode=skipped; hash=${HASH}; reason=a\nb`,
+    `mode=skipped; hash=sha256:abc; reason=a`,
+    `Mode=skipped; hash=${HASH}; reason=a`,
+    `mode=other; hash=${HASH}; reason=a`,
+    42,
+    undefined,
+  ]) {
+    assert.equal(parseLiteNote(text), null, String(text));
+  }
+});
+
+test("an external skipped lite note is a lite key with a mode=skipped field, whatever its case", () => {
+  const key = "fix-review-lite:plan-a:1:1";
+
+  assert.equal(isExternalSkippedNote(key, `mode=skipped; hash=${HASH}`), true);
+  assert.equal(isExternalSkippedNote(key, "x; MODE = Skipped; y"), true);
+  assert.equal(
+    isExternalSkippedNote(key, `mode=reviewed; hash=${HASH}`),
+    false
+  );
+  assert.equal(isExternalSkippedNote(key, undefined), false);
+  assert.equal(
+    isExternalSkippedNote("note:other", "mode=skipped; hash=x"),
+    false
+  );
+});
+
+const glance = (text: string) => `## At a Glance\n${text}\n`;
+
+const CRITERIA =
+  "## Success Criteria\n- [SC1] Works\n  - Check: `npm test`\n\n";
+
+const CONSTRAINTS = "## Constraints\n- Keep `Case`.\n\n";
+
+const TASKS = "## Proposed Changes\n### T1 — Work\n- Purpose: keep work.\n\n";
+
+const PLAN = `# Work\n\n> **Risk:** low — fixture\n\n${glance("- Glance.")}## Background\nWhy.\n\n${TASKS}${CRITERIA}${CONSTRAINTS}## Out of Scope\n- None.\n`;
+
+const planChange = (from: string, to: string) =>
+  skipBlockers("plan", PLAN, PLAN.replace(from, to));
+
+test("plan skip comparison allows At a Glance, Background and whitespace edits only", () => {
+  assert.deepEqual(planChange("- Glance.", "- Other.\n- More."), []);
+  assert.deepEqual(planChange("Why.", "Because.\n\nTwo."), []);
+  assert.deepEqual(planChange("- Keep `Case`.", "- Keep `Case`.  "), []);
+  assert.deepEqual(planChange("## Background\nWhy.\n\n", ""), []);
+  assert.deepEqual(planChange("`npm test`", "`npm run t`"), [
+    "## Success Criteria",
+  ]);
+  assert.deepEqual(planChange("- [SC1] Works", "- [SC1] Works\n- [SC2] New"), [
+    "## Success Criteria",
+  ]);
+  assert.deepEqual(planChange("`Case`", "`case`"), ["## Constraints"]);
+  assert.deepEqual(planChange("`Case`", "Case"), ["## Constraints"]);
+  assert.deepEqual(planChange("# Work", "# Other"), ["(preamble)"]);
+  assert.deepEqual(planChange("> **Risk:** low", "> **Risk:** high"), [
+    "(preamble)",
+  ]);
+  assert.deepEqual(
+    planChange("- Purpose: keep work.", "- Purpose: drop work."),
+    ["## Proposed Changes"]
+  );
+  assert.deepEqual(planChange("Keep `Case`.\n", "Keep `Case`.\n\n"), [
+    "## Constraints",
+  ]);
+  assert.deepEqual(
+    planChange("## Out of Scope", "## Extra\n- x\n\n## Out of Scope"),
+    ["## Out of Scope", "## Extra"]
+  );
+});
+
+test("plan skip comparison keeps every whitespace run but trailing, so a marker-gap or dedent edit blocks", () => {
+  assert.deepEqual(planChange("  - Check: `npm test`", "- Check: `npm test`"), [
+    "## Success Criteria",
+  ]);
+  assert.deepEqual(
+    planChange("  - Check: `npm test`", "  -  Check: `npm test`"),
+    ["## Success Criteria"]
+  );
+  assert.deepEqual(planChange("- Keep `Case`.", "-  Keep `Case`."), [
+    "## Constraints",
+  ]);
+  assert.deepEqual(
+    planChange("  - Check: `npm test`", "  - Check: `npm test`\t "),
+    []
+  );
+});
+
+test("plan skip comparison names both places of a moved section", () => {
+  const swapped = PLAN.replace(
+    `${CRITERIA}${CONSTRAINTS}`,
+    `${CONSTRAINTS}${CRITERIA}`
+  );
+
+  assert.deepEqual(skipBlockers("plan", PLAN, swapped), [
+    "## Success Criteria",
+    "## Constraints",
+  ]);
+});
+
+const DESIGN = [
+  "# Design",
+  "",
+  glance("- Box."),
+  "## Approach",
+  "- Plain.",
+  "",
+  "## Increment Details",
+  "### I01",
+  "- I01 works.",
+  "- Grounding leads: ask `x`.",
+  "<details>",
+  "- Increment contract: `a`",
+  "</details>",
+  "",
+  "## Final Integration",
+  "- Grounding leads: not an increment.",
+  "",
+].join("\n");
+
+const designChange = (from: string, to: string) =>
+  skipBlockers("design", DESIGN, DESIGN.replace(from, to));
+
+test("design skip comparison allows At a Glance and increment Grounding leads only", () => {
+  assert.deepEqual(designChange("- Box.", "- Other."), []);
+  assert.deepEqual(designChange("- Grounding leads: ask `x`.\n", ""), []);
+  assert.deepEqual(
+    designChange(
+      "- Grounding leads: ask `x`.",
+      "- Grounding leads: new\n- Grounding leads: two"
+    ),
+    []
+  );
+  assert.deepEqual(
+    designChange("- Increment contract: `a`", "- Increment contract: `b`"),
+    ["## Increment Details"]
+  );
+  assert.deepEqual(designChange("- Plain.", "- Changed."), ["## Approach"]);
+  assert.deepEqual(
+    designChange("- Grounding leads: not", "- Grounding leads: moved"),
+    ["## Final Integration"]
+  );
+  assert.deepEqual(
+    designChange("- I01 works.", "- I01 works.\n- Grounding note: x"),
+    ["## Increment Details"]
+  );
+});
+
+test("a Grounding leads line with a comment marker is compared, so it cannot change the comment state of later fields", () => {
+  const closed = DESIGN.replace("</details>", "</details>\n-->");
+
+  const opened = closed.replace(
+    "- Grounding leads: ask `x`.",
+    "- Grounding leads: ask `x`. <!--"
+  );
+
+  assert.deepEqual(skipBlockers("design", closed, opened), [
+    "## Increment Details",
+  ]);
+  assert.deepEqual(skipBlockers("design", opened, closed), [
+    "## Increment Details",
+  ]);
+});
+
+const fenced = (lead: string) =>
+  DESIGN.replace(
+    "- Grounding leads: ask `x`.",
+    `\`\`\`\n- Grounding leads: ${lead}\n\`\`\``
+  );
+
+test("a Grounding leads line inside a fenced block of Increment Details is no allowlisted line", () => {
+  assert.deepEqual(skipBlockers("design", fenced("a"), fenced("b")), [
+    "## Increment Details",
+  ]);
 });

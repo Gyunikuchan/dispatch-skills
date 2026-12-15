@@ -23,6 +23,7 @@ import {
 import { normalizeBindPath } from "./bind-path.ts";
 import { loadRejections, pendingRejectionWarnings } from "./confirmations.ts";
 import { readRepositoryFile, repositoryFile } from "./contained-path.ts";
+import { isExternalSkippedNote } from "./domain/fix-review-lite.ts";
 import {
   CLEANUP_KEY,
   CONCERN_SUBJECT,
@@ -895,7 +896,7 @@ type AppendResult =
       results: { seq: number; deduped: boolean }[];
     });
 
-/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. `external` refuses a hand-written cleanup checkpoint key. */
+/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. `external` refuses a hand-written cleanup checkpoint key and a hand-written skipped lite note. */
 const commitBatch = async (
   session: string,
   fold: Fold,
@@ -925,16 +926,22 @@ const commitBatch = async (
       continue;
     }
 
-    if (
-      options.external === true &&
-      prepared.record.kind === "note" &&
-      CLEANUP_KEY.parse(prepared.key) !== null
-    ) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        "Use ledger append - --cleanup for a bound cleanup checkpoint"
-      );
+    if (options.external === true && prepared.record.kind === "note") {
+      if (CLEANUP_KEY.parse(prepared.key) !== null) {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          "Use ledger append - --cleanup for a bound cleanup checkpoint"
+        );
+      }
+
+      if (isExternalSkippedNote(prepared.key, prepared.record.data["text"])) {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          "Only brief fix-review-lite --skip records a skipped lite note"
+        );
+      }
     }
 
     const stored = stampRecord(

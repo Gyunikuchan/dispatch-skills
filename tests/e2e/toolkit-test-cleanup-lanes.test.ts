@@ -34,7 +34,7 @@ import {
 } from "./helpers/toolkit-repo.ts";
 
 // SECTION: Test cleanup classification
-// `brief test-cleanup` classifies the integration diff itself: a doc-only diff appends the skip checkpoint, any other diff renders the brief.
+// `brief test-cleanup` classifies the integration diff itself: a diff with no test path appends the skip checkpoint, any other diff renders the brief.
 
 const pinnedPlan = planSource
   .replace(
@@ -51,6 +51,7 @@ const isClassified = withFields({
   head: text,
   paths: listOf(text),
   required: listOf(text),
+  reason: optional(text),
   briefPath: optional(text),
   seq: optional(numeric),
 });
@@ -113,8 +114,12 @@ const briefFiles = (r: Repo) => {
 };
 
 describe("brief test-cleanup classification", () => {
-  test("brief test-cleanup renders the brief for a code diff and lists the paths that need cleanup", async () => {
-    const r = await openedWith("src/file.ts", "docs/notes.md");
+  test("brief test-cleanup renders the brief for a diff that touches a test path and lists the paths that need cleanup", async () => {
+    const r = await openedWith(
+      "src/file.ts",
+      "src/file.test.ts",
+      "docs/notes.md"
+    );
 
     try {
       const done = await classify(r);
@@ -124,11 +129,15 @@ describe("brief test-cleanup classification", () => {
       const value = narrow(defined(done.value), isClassified);
 
       assert.equal(value.skipped, false);
-      assert.deepEqual(value.paths, ["docs/notes.md", "src/file.ts"]);
-      assert.deepEqual(value.required, ["src/file.ts"]);
+      assert.deepEqual(value.paths, [
+        "docs/notes.md",
+        "src/file.test.ts",
+        "src/file.ts",
+      ]);
+      assert.deepEqual(value.required, ["src/file.test.ts", "src/file.ts"]);
       assert.ok(fs.existsSync(defined(value.briefPath)));
       assert.equal(skipNotes(r).length, 0);
-      assert.match(done.output.summary, /1 path\(s\) need cleanup/u);
+      assert.match(done.output.summary, /2 path\(s\) need cleanup/u);
 
       // With no values the brief renders the recorded base and the absolute integration checkout.
       const recorded = await r.run(["brief", "test-cleanup"]);
@@ -165,7 +174,7 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup gives no warning for a branch-name base or another spelling of the checkout path, and warns for each that does not resolve", async () => {
+  test("brief test-cleanup skips a code-only diff without a brief, gives no warning for a branch-name base or another spelling of the checkout path, and warns for each that does not resolve", async () => {
     const r = await openedWith("src/file.ts");
 
     try {
@@ -176,6 +185,15 @@ describe("brief test-cleanup classification", () => {
       );
 
       assert.equal(done.exit, 0, JSON.stringify(done));
+
+      const skipped = narrow(defined(done.value), isClassified);
+
+      assert.equal(skipped.skipped, true);
+      assert.equal(skipped.reason, "no-test-paths");
+      assert.deepEqual(skipped.required, ["src/file.ts"]);
+      assert.equal(skipped.briefPath, undefined);
+      assert.equal(skipNotes(r).length, 1);
+      assert.deepEqual(briefFiles(r), []);
       assert.deepEqual(warningsOf(done), []);
 
       const unresolved = await classify(

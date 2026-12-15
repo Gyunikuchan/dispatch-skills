@@ -4,12 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecords,
   currentHashes,
   foldLedger,
+  withLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -603,7 +605,13 @@ test("cleanup checkpoint refusal names the brief that appends the skip", async (
 
   try {
     await assert.rejects(
-      appendCleanupCheckpoint(f.session, "skip", {}, f.deps),
+      appendCleanupCheckpoint(
+        f.session,
+        "skip",
+        {},
+        readManifest(f.session),
+        f.deps
+      ),
       (error) => {
         const failure = narrow(error, refusal);
         assert.equal(failure.reason, "invalid-input");
@@ -611,6 +619,69 @@ test("cleanup checkpoint refusal names the brief that appends the skip", async (
 
         return true;
       }
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+const lite = (n: number, by: string, text: string) => ({
+  ...note(`fix-review-lite:plan-work.plan:1:${n}`, text),
+  by,
+});
+
+test("external append refuses a mode=skipped lite note whoever the author and keeps reviewed and internal appends", async () => {
+  const f = sessionFixture({ memory: true });
+  const hash = `sha256:${"a".repeat(64)}`;
+  const skipped = `mode=skipped; hash=${hash}; reason=Glance only`;
+
+  try {
+    for (const [n, by] of [
+      [1, "tool"],
+      [2, "orchestrator"],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
+      await assert.rejects(
+        appendRecords(f.session, lite(n, by, skipped), f.deps),
+        (error) => {
+          const failure = narrow(error, refusal);
+          assert.equal(failure.reason, "invalid-input");
+          assert.match(failure.message ?? "", /brief fix-review-lite --skip/u);
+
+          return true;
+        },
+        by
+      );
+    }
+
+    await assert.rejects(
+      appendRecords(
+        f.session,
+        [lite(3, "orchestrator", "MODE=Skipped; x")],
+        f.deps
+      ),
+      (error) => narrow(error, refusal).reason === "invalid-input"
+    );
+    assert.deepEqual(foldLedger(f.session).records, []);
+
+    await appendRecords(
+      f.session,
+      lite(
+        1,
+        "orchestrator",
+        `mode=reviewed; hash=${hash}; kind plan; raised 1`
+      ),
+      f.deps
+    );
+    await withLedger(f.session, f.deps, async ({ append }) => {
+      await append(lite(2, "tool", skipped));
+    });
+    assert.deepEqual(
+      foldLedger(f.session).records.map((row) => row.key),
+      [
+        "fix-review-lite:plan-work.plan:1:1",
+        "fix-review-lite:plan-work.plan:1:2",
+      ]
     );
   } finally {
     f.cleanup();

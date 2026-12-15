@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -4217,6 +4218,7 @@ const recordCleanupSkip = async (f: ReviewFixture) => {
       f.session,
       "skip",
       { head: INTEGRATION_HEAD },
+      readManifest(f.session),
       f.deps
     );
   } finally {
@@ -4773,7 +4775,10 @@ const durableState = (f: ReviewFixture) => ({
   review: treeSnapshot(f.directory),
 });
 
-const noteFile = (f: ReviewFixture) => {
+const noteFile = (
+  f: ReviewFixture,
+  body = "kind plan; raised 1; confirmed 1; mode inline"
+) => {
   const file = path.join(f.root, "note.json");
 
   fs.writeFileSync(
@@ -4782,12 +4787,15 @@ const noteFile = (f: ReviewFixture) => {
       kind: "note",
       by: "orchestrator",
       key: `fix-review-lite:${PLAN_REVIEW}:1:1`,
-      data: { text: "kind plan; raised 1; confirmed 1; mode inline" },
+      data: { text: body },
     })
   );
 
   return file;
 };
+
+const hashOfPlan = (f: ReviewFixture) =>
+  artifactHash("plan", fs.readFileSync(f.plan, "utf-8"));
 
 test("stale findings: --note is not appended when the saved round lacks proposedFix", async () => {
   // Control: the same note on current findings appends.
@@ -5043,9 +5051,35 @@ test("review run --note for the earlier round lands before the round-cap refusal
     assert.equal(await resumeReason(f), "fix-review-lite-pending");
 
     // The note lands before the round-cap refusal and stays durable.
-    const noted = await runPlan(f, "medium", ["--note", noteFile(f)]);
+    const noted = await runPlan(f, "medium", [
+      "--note",
+      noteFile(
+        f,
+        `mode=reviewed; hash=${hashOfPlan(f)}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`
+      ),
+    ]);
+
     assert.equal(noted.exit, 4);
     assert.equal(await resumeReason(f), "approval-pending");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note refuses an orchestrator note that declares mode=skipped and writes nothing", async () => {
+  const f = await fixture();
+
+  try {
+    seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
+    const before = durableState(f);
+
+    const result = await runPlan(f, "medium", [
+      "--note",
+      noteFile(f, `mode=skipped; hash=${hashOfPlan(f)}; reason=Glance only`),
+    ]);
+
+    assert.deepEqual(result, { exit: 1, reason: "invalid-input" });
+    assert.deepEqual(durableState(f), before);
   } finally {
     f.cleanup();
   }

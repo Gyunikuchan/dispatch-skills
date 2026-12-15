@@ -1,6 +1,9 @@
 // Pure fix-review-lite helpers: citations from added diff lines, the consumer-search command and the lite note skeleton.
 
 import { defined } from "./defined.ts";
+import { parseLiteNoteKey } from "./ids.ts";
+import { structuralLines } from "./markdown-structure.ts";
+import { PLAN_HEADINGS } from "./plan-schema.ts";
 
 export interface Citation {
   path: string;
@@ -123,15 +126,102 @@ export const consumerSearchText = (excludes: readonly string[]) =>
 
 export type LiteReviewKind = "plan" | "design" | "code" | "sync";
 
-/** The ledger note every lite review records, one grammar for every kind; the orchestrator fills the counts. */
-export const liteNoteSkeleton = (kind: LiteReviewKind, key: string) => ({
+/** The ledger note every lite review records, one grammar for every kind; the orchestrator fills the counts. A plan or design review passes the governed `hash` it reviewed, so only a note for the current text clears the debt. */
+export const liteNoteSkeleton = (
+  kind: LiteReviewKind,
+  key: string,
+  hash?: string
+) => ({
   kind: "note",
   by: "orchestrator",
   key,
   data: {
-    text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
+    text: `${hash === undefined ? "" : `mode=reviewed; hash=${hash}; `}kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
   },
 });
+
+// A reviewed note continues with its kind; a skipped note ends with its one-line reason, which may hold `;`.
+const LITE_NOTE =
+  /^mode=(?<mode>reviewed|skipped); hash=(?<hash>sha256:[0-9a-f]{64}); (?:(?<kind>kind (?:plan|design); )|reason=\S).*$/u;
+
+/** The mode and governed hash of a plan or design lite note, or null for a legacy, code, sync or malformed note: the only reader of the note grammar. */
+export const parseLiteNote = (text: unknown) => {
+  const { mode, hash, kind } =
+    (typeof text === "string" ? LITE_NOTE.exec(text.trim()) : null)?.groups ??
+    {};
+
+  return hash !== undefined && (kind === undefined) === (mode === "skipped")
+    ? { mode, hash }
+    : null;
+};
+
+/** Whether a note under a lite key declares `mode=skipped`. Only `brief fix-review-lite --skip` proves a skip, so an external append of one is refused whoever the author. */
+export const isExternalSkippedNote = (key: string, text: unknown) =>
+  parseLiteNoteKey(key) !== null &&
+  typeof text === "string" &&
+  /\bmode\s*=\s*skipped\b/iu.test(text);
+
+const DESIGN_DETAILS = "## Increment Details";
+const PREAMBLE = "(preamble)";
+
+/** The normalized text of `text` by `##` section in document order, without the text a skip may change: plan `## At a Glance` and `## Background`; design `## At a Glance` and the `- Grounding leads:` lines of `## Increment Details`. */
+const skippableSections = (kind: "plan" | "design", text: string) => {
+  const dropped: string[] =
+    kind === "plan"
+      ? [PLAN_HEADINGS.glance, PLAN_HEADINGS.background]
+      : [PLAN_HEADINGS.glance];
+
+  const sections = [{ heading: PREAMBLE, text: "" }];
+  let heading = PREAMBLE;
+
+  for (const { text: line, original } of structuralLines(text)) {
+    if (/^##\s+/u.test(line)) {
+      heading = line.trimEnd();
+      sections.push({ heading, text: "" });
+    }
+
+    const skipped =
+      dropped.includes(heading) ||
+      (kind === "design" &&
+        heading === DESIGN_DETAILS &&
+        line.trim().startsWith("- Grounding leads:") &&
+        !/<!--|-->/u.test(original));
+
+    if (!skipped) {
+      // Whitespace outside the allowlist can be plan structure, so lines compare verbatim.
+      defined(sections.at(-1)).text += `${original.trimEnd()}\n`;
+    }
+  }
+
+  return sections.filter(({ heading: name }) => !dropped.includes(name));
+};
+
+/** The `##` sections that differ, by position, between the reviewed round input and the current governed text once the skippable text is removed; empty means a skip proof. A moved section names both places. */
+export const skipBlockers = (
+  kind: "plan" | "design",
+  input: string,
+  current: string
+) => {
+  const before = skippableSections(kind, input);
+  const after = skippableSections(kind, current);
+  const names = new Set<string>();
+  const length = Math.max(before.length, after.length);
+
+  for (let index = 0; index < length; index += 1) {
+    const [old, now] = [before[index], after[index]];
+
+    // The heading line opens each section text, so the text alone decides.
+    if (old?.text !== now?.text) {
+      for (const section of [old, now]) {
+        if (section !== undefined) {
+          names.add(section.heading);
+        }
+      }
+    }
+  }
+
+  return [...names];
+};
 
 /** One more than the highest integer suffix of a note key under `prefix`, so a repeat review never reuses a key. */
 export const nextNoteOrdinal = (

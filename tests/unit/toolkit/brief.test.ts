@@ -238,8 +238,10 @@ const fixture = async (design = false, source = PLAN) => {
     throw new Error("Brief must not run Git");
   };
 
-  /** Opens an integration whose stubbed Git reports one code path, so `brief test-cleanup` classifies and renders. */
-  const openIntegration = async (changed = ["src/file.ts"]) => {
+  /** Opens an integration whose stubbed Git reports one code path and one test path, so `brief test-cleanup` classifies and renders. */
+  const openIntegration = async (
+    changed = ["src/file.ts", "src/file.test.ts"]
+  ) => {
     fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
       recursive: true,
     });
@@ -1825,7 +1827,7 @@ describe("test-cleanup brief", () => {
 });
 
 // SECTION: brief test-cleanup classification
-// `brief test-cleanup` classifies the integration diff: a doc-only or empty diff appends the skip checkpoint, any other diff renders the brief.
+// `brief test-cleanup` classifies the integration diff: a diff with no test path appends the skip checkpoint, any other diff renders the brief.
 
 const PINNED_PLAN = PLAN.replace(
   "#### [NEW] src/second.ts\n- Purpose: Private second detail.",
@@ -1843,6 +1845,7 @@ const isClassified = withFields({
   head: text,
   paths: listOf(text),
   required: listOf(text),
+  reason: optional(text),
   briefPath: optional(text),
   seq: optional(numeric),
   warnings: optional(listOf(text)),
@@ -1948,6 +1951,7 @@ describe("brief test-cleanup classification", () => {
       assert.equal(value.head, INTEGRATION_HEAD);
       assert.deepEqual(value.paths, ["README.txt", "docs/notes.md"]);
       assert.deepEqual(value.required, []);
+      assert.equal(value.reason, "doc-only");
       assert.equal(value.briefPath, undefined);
       assert.deepEqual(cleanupBriefs(f), briefs);
 
@@ -1976,7 +1980,7 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup skips a doc-only diff without reading a broken config, and a code diff refuses it before any brief", async () => {
+  test("brief test-cleanup skips a doc-only diff without reading a broken config, and a diff that touches a test path refuses it before any brief", async () => {
     const changed = ["docs/notes.md"];
     const f = await openedWith(changed);
     const { skillRoot } = f.deps;
@@ -1990,7 +1994,7 @@ describe("brief test-cleanup classification", () => {
       assert.equal(skipped.exit, 0, JSON.stringify(skipped));
       assert.equal(defined(skipped.value).skipped, true);
 
-      changed.push("src/code.ts");
+      changed.push("src/code.test.ts");
 
       const refused = await classify(f);
 
@@ -2023,7 +2027,7 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup treats a doc that a check criterion pins as contract", async () => {
+  test("brief test-cleanup keeps a doc that a check criterion pins required but skips cleanup", async () => {
     const f = await openedWith(["docs/pinned.md"], PINNED_PLAN);
 
     try {
@@ -2031,9 +2035,103 @@ describe("brief test-cleanup classification", () => {
       const value = defined(done.value);
 
       assert.equal(done.exit, 0, JSON.stringify(done));
-      assert.equal(value.skipped, false);
+      assert.equal(value.skipped, true);
+      assert.equal(value.reason, "doc-only");
       assert.deepEqual(value.required, ["docs/pinned.md"]);
+      assert.equal(skipNotes(f).length, 1);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup skips a code-only diff with reason no-test-paths and renders no brief", async () => {
+    const f = await openedWith(["src/file.ts", "docs/notes.md"]);
+
+    try {
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+      const value = defined(done.value);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+      assert.equal(value.skipped, true);
+      assert.equal(value.reason, "no-test-paths");
+      assert.deepEqual(value.required, ["src/file.ts"]);
+      assert.equal(value.briefPath, undefined);
+      assert.match(done.output.summary, /no-test-paths/u);
+      assert.equal(skipNotes(f).length, 1);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup renders the brief for a code diff that also touches a test path", async () => {
+    const f = await openedWith(["src/file.ts", "src/file.test.ts"]);
+
+    try {
+      const done = await classify(f);
+      const value = defined(done.value);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+      assert.equal(value.skipped, false);
+      assert.equal(value.reason, undefined);
+      assert.ok(fs.existsSync(defined(value.briefPath)));
       assert.equal(skipNotes(f).length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("a direct cleanup skip refuses a test-touching diff and appends nothing", async () => {
+    const f = await openedWith(["src/file.ts", "src/file.test.ts"]);
+
+    try {
+      const exit = await main(
+        ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
+        {
+          ...f.deps,
+          readStdin: () => JSON.stringify({ head: INTEGRATION_HEAD }),
+        }
+      );
+
+      assert.equal(exit, 4, JSON.stringify(f.lines));
+      assert.equal(f.output().reason, "review-required");
+      assert.match(f.output().summary, /src\/file\.test\.ts/u);
+      assert.match(f.output().summary, /brief test-cleanup/u);
+      assert.equal(skipNotes(f).length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("a direct cleanup skip on a code-only diff appends once and dedupes on replay", async () => {
+    const f = await openedWith(["src/file.ts"]);
+
+    try {
+      const skip = async () => {
+        f.lines.length = 0;
+
+        return await main(
+          [
+            "ledger",
+            "append",
+            "-",
+            "--cleanup",
+            "skip",
+            "--session",
+            f.session,
+          ],
+          {
+            ...f.deps,
+            readStdin: () => JSON.stringify({ head: INTEGRATION_HEAD }),
+          }
+        );
+      };
+
+      assert.equal(await skip(), 0, JSON.stringify(f.lines));
+      assert.equal(skipNotes(f).length, 1);
+      assert.equal(await skip(), 0, JSON.stringify(f.lines));
+      assert.equal(skipNotes(f).length, 1);
     } finally {
       f.cleanup();
     }
@@ -2057,11 +2155,11 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup renders the recorded base and warns when the given base differs, on a code diff and on a doc-only skip", async () => {
+  test("brief test-cleanup renders the recorded base and warns when the given base differs, on a test-touching diff and on a doc-only skip", async () => {
     const other = "c".repeat(40);
 
     for (const [changed, skipped] of [
-      [["src/file.ts"], false],
+      [["src/file.ts", "src/file.test.ts"], false],
       [["docs/notes.md"], true],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -2370,10 +2468,10 @@ describe("brief test-cleanup lanes", () => {
   });
 
   test("brief test-cleanup refuses a dirty path outside the cleanup scope before it renders anything", async () => {
-    const f = await openedWithNumstat({ "src/file.ts": 10 }, [
-      "src/other.ts",
-      "tests/ok.test.ts",
-    ]);
+    const f = await openedWithNumstat(
+      { "src/file.ts": 10, "tests/a.test.ts": 10 },
+      ["src/other.ts", "tests/ok.test.ts"]
+    );
 
     try {
       const briefs = cleanupBriefs(f);

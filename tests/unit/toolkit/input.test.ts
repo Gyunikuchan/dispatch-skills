@@ -117,7 +117,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   );
   f.deps.orchestrator = { platform: "codex", model: null };
 
-  // test-cleanup classifies the open integration's diff through Git; this stub reports one code path.
+  // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
   });
@@ -150,7 +150,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
       return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
     }
 
-    return { exit: 0, stdout: clean ? "" : "src/file.ts\0", stderr: "" };
+    return { exit: 0, stdout: clean ? "" : "src/file.test.ts\0", stderr: "" };
   };
 };
 

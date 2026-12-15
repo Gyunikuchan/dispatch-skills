@@ -11,6 +11,7 @@ import {
   readDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
@@ -45,7 +46,7 @@ import {
   planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
-import { seedRows } from "./helpers/ledger-row.ts";
+import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -2107,7 +2108,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       by: "orchestrator",
       key: defined(value)["noteKey"],
       data: {
-        text: "kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>",
+        text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
       },
     });
     assert.deepEqual(defined(value)["noteSkeleton"], skeleton);
@@ -2115,7 +2116,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
     const filled = {
       ...skeleton,
       data: {
-        text: "kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none; mode explorer",
+        text: `${skeleton.data.text.split("kind plan;")[0]}kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none; mode explorer`,
       },
     };
 
@@ -2272,14 +2273,24 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 
 const owedNow = (f: Fixture) => owedLiteRound(f.session, foldLedger(f.session));
 
-const liteNote = async (f: Fixture, review: string, round: number, n = 1) => {
+const reviewedText = (f: Fixture) =>
+  `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`;
+
+const liteNote = async (
+  f: Fixture,
+  review: string,
+  round: number,
+  n = 1,
+  text = "checked",
+  by = "orchestrator"
+) => {
   await appendRecords(
     f.session,
     {
       kind: "note",
-      by: "orchestrator",
+      by,
       key: `fix-review-lite:${review}:${round}:${n}`,
-      data: { text: "checked" },
+      data: { text },
     },
     f.deps
   );
@@ -2347,7 +2358,7 @@ test("owed lite round: the newest completed round with an accepted ruling and no
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
     });
-    await liteNote(f, "plan-work.plan", 1, 2);
+    await liteNote(f, "plan-work.plan", 1, 2, reviewedText(f));
     assert.deepEqual(owedNow(f), {});
   } finally {
     f.cleanup();
@@ -2484,7 +2495,7 @@ test("owed lite round: only the newest completed round can be owed", async () =>
       owed: { review: "plan-work.plan", round: 2 },
     });
 
-    await liteNote(f, "plan-work.plan", 2);
+    await liteNote(f, "plan-work.plan", 2, 1, reviewedText(f));
     assert.deepEqual(owedNow(f), {});
   } finally {
     f.cleanup();
@@ -4337,6 +4348,218 @@ test("review run accepts a one-item note array and refuses a longer one with the
 
     assert.equal(one.exit, 0, JSON.stringify(one.envelope));
     assert.equal(notesUnder(f.session, KEY).length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: lite note clearance and skip proof
+
+const PLAN_REVIEW = "plan-work.plan";
+
+const LEGACY_NOTE =
+  "kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none";
+
+const planHash = (f: Fixture) =>
+  artifactHash("plan", fs.readFileSync(f.plan, "utf-8"));
+
+test("owed lite round: only a reviewed note with the current hash clears the debt, and the newest note decides", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+    const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
+
+    await liteNote(f, PLAN_REVIEW, 1, 1, LEGACY_NOTE);
+    assert.deepEqual(owedNow(f), owed, "a note without mode clears nothing");
+
+    await liteNote(f, PLAN_REVIEW, 1, 2, reviewedText(f));
+    assert.deepEqual(owedNow(f), {});
+
+    fs.appendFileSync(f.plan, "\nLater edit.\n");
+    assert.deepEqual(owedNow(f), owed, "an edit after the note reopens it");
+
+    await liteNote(f, PLAN_REVIEW, 1, 3, reviewedText(f));
+    assert.deepEqual(owedNow(f), {});
+
+    await liteNote(f, PLAN_REVIEW, 1, 4, LEGACY_NOTE);
+    assert.deepEqual(owedNow(f), owed, "the newest note alone decides");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a skipped note clears the debt only when the tool authored it", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+
+    for (const [by, cleared] of [
+      ["tool", true],
+      ["orchestrator", false],
+    ] as const) {
+      const fold = foldLedger(f.session);
+
+      fold.records.push(
+        ledgerRow({
+          seq: fold.lastSeq + 1,
+          kind: "note",
+          by,
+          key: `fix-review-lite:${PLAN_REVIEW}:1:1`,
+          at: "2026-01-01T00:00:00.000Z",
+          data: {
+            text: `mode=skipped; hash=${planHash(f)}; reason=Glance; only`,
+          },
+        })
+      );
+
+      assert.equal(
+        owedLiteRound(f.session, fold).owed === undefined,
+        cleared,
+        by
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+// Round 1 with an accepted ruling and no later round, so the lite review is owed.
+const ruledRound = async (f: Fixture) => {
+  const round = await f.call();
+  assert.equal(round.exit, 0, JSON.stringify(round.output));
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R1-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+  withoutNextRound(f);
+};
+
+const skip = async (f: Fixture, target: string | null, ...more: string[]) =>
+  await brief(f, target, "--skip", ...more);
+
+const noteRows = (f: Fixture) => rowsOf(f.session, "note");
+
+test("brief fix-review-lite --skip mints a tool note for allowlisted edits, renders no brief and resolves no host", async () => {
+  const f = await fixture();
+
+  try {
+    await ruledRound(f);
+    // A brief with no config carries a warning and launch fields; a skip resolves no host, so it carries neither.
+    fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
+    // The glance section and the ruling log are skippable; the log is outside the governed text.
+    fs.writeFileSync(
+      f.plan,
+      `${fs.readFileSync(f.plan, "utf-8").replace("Driver log.", "Driver log. Ruled.")}\n## At a Glance\n- Summary.\n`
+    );
+
+    const first = await skip(f, f.plan, "--reason", "Glance only; no contract");
+    assert.equal(first.exit, 0, first.output.summary);
+
+    assert.equal(first.value?.["warnings"], undefined);
+    assert.deepEqual(first.value, {
+      skipped: true,
+      review: PLAN_REVIEW,
+      round: 1,
+      noteKey: `fix-review-lite:${PLAN_REVIEW}:1:1`,
+      hash: planHash(f),
+      seq: foldLedger(f.session).lastSeq,
+    });
+
+    const [note] = noteRows(f);
+    assert.equal(note?.by, "tool");
+
+    assert.deepEqual(note?.data, {
+      text: `mode=skipped; hash=${planHash(f)}; reason=Glance only; no contract`,
+    });
+    assert.deepEqual(briefFiles(f), []);
+    assert.deepEqual(owedNow(f), {});
+
+    fs.appendFileSync(f.plan, "\n## Background\n- More.\n");
+    assert.deepEqual(owedNow(f), { owed: { review: PLAN_REVIEW, round: 1 } });
+
+    const second = await skip(f, null, "--reason", "Background only");
+    assert.equal(second.exit, 0, second.output.summary);
+    assert.equal(
+      second.value?.["noteKey"],
+      `fix-review-lite:${PLAN_REVIEW}:1:2`
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief fix-review-lite --skip refuses a change outside the allowlist and appends nothing", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+    const before = foldLedger(f.session).lastSeq;
+    const refused = await skip(f, null, "--reason", "Glance only");
+
+    assert.equal(refused.exit, 4);
+    assert.equal(refused.output.reason, "review-required");
+    assert.match(refused.output.summary, /## Fix/u);
+    assert.equal(foldLedger(f.session).lastSeq, before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief fix-review-lite --skip reports no owed review when none is owed or the text is unchanged", async () => {
+  for (const ruled of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own session
+    const f = await fixture();
+
+    try {
+      if (ruled) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- see above
+        await ruledRound(f);
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- see above
+      const refused = await skip(f, null, "--reason", "Glance only");
+
+      assert.equal(refused.exit, 4, String(ruled));
+      assert.equal(refused.output.reason, "nothing-to-review");
+      assert.deepEqual(noteRows(f), []);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("brief fix-review-lite --skip refuses a code review, another artifact and a missing or misplaced reason", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+
+    const cases: [string | null, string[]][] = [
+      ["code-integration", ["--skip", "--reason", "x"]],
+      ["other.plan.md", ["--skip", "--reason", "x"]],
+      [null, ["--skip"]],
+      [null, ["--skip", "--reason", "  "]],
+      [null, ["--skip", "--reason", "two\nlines"]],
+      [null, ["--reason", "x"]],
+    ];
+
+    for (const [target, more] of cases) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
+      const refused = await brief(f, target, ...more);
+
+      assert.equal(refused.exit, 1, `${target} ${more.join(" ")}`);
+      assert.equal(refused.output.reason, "invalid-input");
+    }
+
+    assert.deepEqual(noteRows(f), []);
   } finally {
     f.cleanup();
   }

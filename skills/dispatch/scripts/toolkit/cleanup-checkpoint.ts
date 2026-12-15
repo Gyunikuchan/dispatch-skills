@@ -1,4 +1,5 @@
 import { isRecord } from "../lib/json.ts";
+import type { Manifest } from "../lib/session.ts";
 import {
   deleteLaneState,
   isCleanupOwned,
@@ -10,6 +11,7 @@ import {
 import { containedSessionPath } from "./contained-path.ts";
 import { CLEANUP_KEY, cleanupKey, isGitObjectId } from "./domain/ids.ts";
 import type { PlanCriterion } from "./domain/types.ts";
+import { testTouchedPaths } from "./evidence.ts";
 import { git, gitOk, gitPaths, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import {
@@ -21,6 +23,7 @@ import { addedLateFixWarnings, withLedger } from "./ledger.ts";
 import type { LockDeps } from "./lock.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { loadPlan } from "./plan-view.ts";
 import { isPhase } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { TEST_CLEANUP_DATA } from "./review-fix.ts";
@@ -175,6 +178,7 @@ export const appendCleanupCheckpoint = async (
   session: string,
   mode: unknown,
   value: unknown,
+  manifest: Manifest,
   deps: GitDeps & LockDeps
 ) => {
   const input = isRecord(value) ? value : null;
@@ -188,7 +192,7 @@ export const appendCleanupCheckpoint = async (
     throw new ToolError(
       1,
       "invalid-input",
-      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a doc-only diff, and `worktree commit --test-cleanup-json` records zero counts"
+      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a diff that touches no test path, and `worktree commit --test-cleanup-json` records zero counts"
     );
   }
 
@@ -239,6 +243,17 @@ export const appendCleanupCheckpoint = async (
         4,
         "target-moved",
         "Cleanup requires the current clean integration HEAD"
+      );
+    }
+
+    // A skip proves no test path changed, so a diff that touches one must go through the brief.
+    const touched = testTouchedPaths(paths, loadPlan(fold, manifest).criteria);
+
+    if (touched.length > 0) {
+      throw new ToolError(
+        4,
+        "review-required",
+        `Cleanup skip refused: the diff touches test paths; run \`brief test-cleanup\`: ${touched.join(", ")}`
       );
     }
 

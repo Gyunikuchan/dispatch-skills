@@ -10,6 +10,8 @@ import {
   cleanupEvidence,
   matchesDeclared,
   cleanupRequiredPaths,
+  isDocPath,
+  testTouchedPaths,
   unaddressedRequiredFixes,
   affectedCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
@@ -965,6 +967,58 @@ describe("cleanup path classification", () => {
       ),
       [String.raw`docs\spec\page.md`, String.raw`tests\notes.md`]
     );
+  });
+});
+
+describe("test-touched paths", () => {
+  const criteria = [
+    {
+      tests: ["tests/one.test.ts", "docs/proof.md", "checks/declared"],
+    },
+  ];
+
+  test("test, support and declared Tests paths are touched; code and docs are not", () => {
+    assert.deepEqual(
+      testTouchedPaths(
+        [
+          "src/one.ts",
+          "src/one.test.ts",
+          "tests/fixtures/input.md",
+          "helpers/notes.md",
+          "docs/proof.md",
+          "checks/declared/case.json",
+          "docs/guide.md",
+          String.raw`tests\notes.md`,
+        ],
+        criteria
+      ),
+      [
+        "src/one.test.ts",
+        "tests/fixtures/input.md",
+        "helpers/notes.md",
+        "docs/proof.md",
+        "checks/declared/case.json",
+        String.raw`tests\notes.md`,
+      ]
+    );
+  });
+
+  test("a code-only or empty diff touches no test path while cleanupRequiredPaths keeps the code path", () => {
+    assert.deepEqual(testTouchedPaths(["src/other.ts"], criteria), []);
+    assert.deepEqual(testTouchedPaths([], criteria), []);
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        ["src/other.ts"],
+        [{ changes: [], tests: [], evidence: "check" as const }]
+      ),
+      ["src/other.ts"]
+    );
+  });
+
+  test("isDocPath matches documentation extensions case-insensitively", () => {
+    assert.equal(isDocPath("docs/guide.MD"), true);
+    assert.equal(isDocPath(String.raw`docs\a.rst`), true);
+    assert.equal(isDocPath("src/one.ts"), false);
   });
 });
 
