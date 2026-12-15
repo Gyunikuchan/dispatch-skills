@@ -24,13 +24,13 @@ When a verb needs a new spec, including `review` when no spec exists, use this s
    - Omit an empty optional heading.
    - Preserve constraints, alternatives, rejected options and actual user decisions; label inferences as `(assumption)` constraints or put them in Open Questions.
    - For each alternative or approach set you present, record a DEC with `Options` (each rejected option carries its `(rejected: <why>)` reason inline) and the user's actual quote. An assumed default records the Choice tagged `(assumption)` with no user quote; a Confirm override updates that DEC with the user's actual quote. The user's choice governs; the critique alone never blocks progress.
-   - [Lint](toolkit.md#lint-run) the spec and resolve parse errors before downstream authoring.
+   - Run `lint run` on the spec and resolve parse errors before downstream authoring.
    - Then self-check without a subagent: read the spec as its plan author would and sort each gap as answered by chat or grounding (fill in), minor (settle as `(assumption)`), or the user's (ask in Confirm, most important first). Lint again after self-check edits and before Confirm.
 4. **Confirm.** In one exchange, present the spec path, stated and assumed intent separately and recommend `plan` or `design` from the scope check. Keep an explicit `review`, `verify` or `implement` verb; for an explicit `plan` or `design` that the scope contradicts, explain and recommend the other verb.
    - **When `grilling` ran:** this exchange is its closing shared-understanding confirmation. If the reply opens or changes a decision, resume grilling for that branch, update the spec and its DECs with the user's actual quotes, lint it and repeat this exchange; record no `edit` or `confirm` until the user accepts the repeated exchange.
    - **When `grilling` was unavailable or asked no round:** use grounded scope and present the critique, any approach default and the self-check questions in this exchange. The reply is both the decision and confirmation, so add no extra exchange.
      - A reply that settles a presented alternative (an approach default, a self-check answer or a corrected assumption): first update the canonical spec and its DEC with the user's actual quote, then lint it.
      - A reply that changes intent beyond that or opens a new decision: follow the [revision protocol](spec-stage.md#revision-protocol) (for a new decision, resume `grilling` for its branch first when the host provides it), which records the new confirmation.
-   - **Record.** When no revision protocol applies, run `lint run <spec> --confirm "<quote>"` with the user's reply ([toolkit](toolkit.md#confirm)): it stamps `Status` (the spec hash excludes it) and records `confirm` once.
+   - **Record.** When no revision protocol applies, run `lint run <spec> --confirm "<quote>"` with the user's reply (`help confirm`): it stamps `Status` (the spec hash excludes it) and records `confirm` once.
 
 Direct other planning skills' output into this canonical owner. Merge stray material before removing it; deleting tracked work follows the user gate.

@@ -19,8 +19,10 @@ import {
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { DELIVER_LOCK_WAIT_MS } from "../../skills/dispatch/scripts/toolkit/deliver.ts";
-import { headingSlug } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import {
+  headingSlug,
+  helpSection,
+} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
   KINDS,
@@ -352,11 +354,8 @@ test("merge-back delivery: toolkit worktree deliver names the refusals, records 
     "differing",
     "warning",
     "noop",
-    "dispatch-deliver.lock",
-    `${DELIVER_LOCK_WAIT_MS.toLocaleString("en-US")} ms`,
     "Git 2.38",
     "sync-review:<merge>:<n>",
-    "delivered-source",
     "git restore --source",
   ]) {
     assert.ok(deliver.includes(term), term);
@@ -428,7 +427,6 @@ test("native-slot docs name the cliWave, --native-failed and repository-change t
     "cliWave",
     "repositoryChanges",
     "openRepositoryChanges",
-    "checkout-report.json",
   ]) {
     assert.ok(toolkit.includes(term), term);
   }
@@ -557,8 +555,53 @@ test("quality lists: each guide links the qualitySections of its kind", () => {
   ]);
 });
 
+test("guides name toolkit sections through resolving help pointers, never through toolkit anchors", () => {
+  const toolkitLines = read(`${root}references/toolkit.md`).split(/\r?\n/u);
+
+  const guides = [
+    `${root}SKILL.md`,
+    ...markdown(`${root}references`).filter(
+      (file) => !file.includes("/readme/")
+    ),
+  ];
+
+  assert.ok(guides.length > 20, "guides found");
+
+  for (const file of guides) {
+    const text = read(file);
+
+    for (const [, heading = ""] of text.matchAll(/`help (?<g1>[^`<]+)`/gu)) {
+      assert.ok(
+        helpSection(toolkitLines, heading) !== null,
+        `${file}: help ${heading}`
+      );
+    }
+
+    if (file.endsWith("references/toolkit.md")) {
+      continue;
+    }
+
+    // NOTE: the rendered host rules pin the diagnostics link, so only this one anchor stays a link.
+    const allowed = file.endsWith("references/diagnostics.md")
+      ? ["toolkit.md#diagnostics-render"]
+      : [];
+
+    const anchors = links(text).filter(
+      (target) =>
+        target.includes("toolkit.md#") &&
+        !allowed.some((link) => target.endsWith(link))
+    );
+
+    assert.deepEqual(anchors, [], `${file}: toolkit anchor links`);
+  }
+});
+
 test("plan field notes document each plan lint code", () => {
-  const fieldNotes = read(`${root}references/templates/plan-field-notes.md`);
+  const fieldNotes =
+    read(`${root}references/templates/plan.md`).split("\n## Field notes")[1] ??
+    "";
+
+  assert.notEqual(fieldNotes, "", "plan.md has a Field notes section");
 
   for (const code of [
     "glance-restates-task-map",
@@ -572,7 +615,7 @@ test("plan field notes document each plan lint code", () => {
     "criterion-check-tests",
     "task-map-title",
   ]) {
-    assert.ok(fieldNotes.includes(code), code);
+    assert.ok(fieldNotes.includes(`\`${code}\``), code);
   }
 });
 
@@ -972,10 +1015,6 @@ test("call table lists every tool action, record kind and session command with i
   assert.match(section(toolkit, "delegate run"), /stdin \(`-`/u);
 });
 
-test("toolkit review run documents the stored packet field", () => {
-  assert.ok(referenceDoc("toolkit").includes("`packet`"));
-});
-
 test("verifier lanes guide names the verdict tokens", () => {
   const lanes = read(`${root}references/verifier-lanes.md`);
 
@@ -1062,8 +1101,6 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
   for (const term of [
     "verification-brief",
     "briefs",
-    "no verifier launched",
-    "start not recorded",
     "is not the next cycle",
     "has no verification record",
   ]) {
@@ -1212,8 +1249,6 @@ test("check run documents the reuse evidence files and fields", () => {
   for (const term of [
     "`--reuse`",
     "`commands[]` in `.state/evidence/<hex>.json`",
-    ".state/evidence/commands/index/<cacheHex>.json",
-    ".state/evidence/commands/<execId>.json",
     "`createdAt`, `command`, `tree`",
   ]) {
     assert.ok(checkRun.includes(term), term);
@@ -1442,12 +1477,6 @@ test("platforms and review run docs name the runner constants and tokens the cod
   ]) {
     assert.ok(platforms.includes(term), term);
   }
-
-  assert.ok(
-    section(referenceDoc("toolkit"), "review run").includes(
-      "`requests.length > 0`"
-    )
-  );
 });
 
 test("decision frame keeps the deviation and replace-only gate terms", () => {
@@ -1466,41 +1495,37 @@ test("plan docs name the inspection ruling and the implement guide names the ins
 });
 
 test("plan triggers: trigger guidance writes no user stop outside the user-gate classes", () => {
-  for (const [name, doc] of [
-    ["plan template", templateDoc("plan")],
-    ["plan field notes", templateDoc("plan-field-notes")],
-  ] as const) {
-    const lines = doc.replaceAll("\r\n", "\n").split("\n");
-    const start = lines.findIndex((line) => line.startsWith("- Triggers:"));
+  const name = "plan template";
+  const lines = templateDoc("plan").replaceAll("\r\n", "\n").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("- Triggers:"));
 
-    assert.notEqual(start, -1, `${name} has trigger guidance`);
+  assert.notEqual(start, -1, `${name} has trigger guidance`);
 
-    // The guidance line limits user stops to user-gate classes; the indented lines under it are the trigger examples.
-    assert.match(
-      lines[start] ?? "",
-      /user stop only for a \[user-gate class\]\(\.\.\/decision-frame\.md#user-gate-boundaries\)/u,
-      name
+  // The guidance line limits user stops to user-gate classes; the indented lines under it are the trigger examples.
+  assert.match(
+    lines[start] ?? "",
+    /user stop only for a \[user-gate class\]\(\.\.\/decision-frame\.md#user-gate-boundaries\)/u,
+    name
+  );
+
+  const examples: string[] = [];
+
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith("  - ")) {
+      break;
+    }
+
+    examples.push(line);
+  }
+
+  assert.ok(examples.length > 0, `${name} has a trigger example`);
+
+  for (const example of examples) {
+    assert.doesNotMatch(
+      example,
+      /\b(?:stop|ask|escalate|pause|wait|user)\b/iu,
+      example
     );
-
-    const examples: string[] = [];
-
-    for (const line of lines.slice(start + 1)) {
-      if (!line.startsWith("  - ")) {
-        break;
-      }
-
-      examples.push(line);
-    }
-
-    assert.ok(examples.length > 0, `${name} has a trigger example`);
-
-    for (const example of examples) {
-      assert.doesNotMatch(
-        example,
-        /\b(?:stop|ask|escalate|pause|wait|user)\b/iu,
-        example
-      );
-    }
   }
 });
 

@@ -91,7 +91,7 @@ _Plan-local exclusions and deferred follow-ups only._
 
 ## Rollback & Blast Radius
 
-_Include inspected callers or consumers the plan leaves unchanged when they matter for review, plus migrations and rollback paths; omit when empty._
+_Affected consumers, inspected callers left unchanged, reversibility, persistent effects, migrations and rollback paths, when material; omit when empty._
 
 ## Success Criteria
 
@@ -158,51 +158,51 @@ _No reviews conducted yet._
 
 ## Field notes
 
-Notes that explain a lint code live in [plan field notes](plan-field-notes.md); read the note when that code is reported.
+Codes in backticks are lint codes; each is a warning unless called a defect.
 
-- Layout: follow [authoring rules](quality-bar.md#spec).
+- Layout: follow [authoring rules](quality-bar.md#spec) and the skeleton's section order (`section-order`). Omit empty optional sections; keep required machine sections, interfaces, ownership, prerequisites, failure behaviour, compatibility, exact commands and criterion-to-check traceability. Write no second human plan and set no word limit. Fold worker and machine bodies under the labeled `<details>` blocks, indent criterion wrappers and fields by two spaces, and retain field names and file headings.
 
-- Scope: name components or top-level paths, not per-criterion file lists; each criterion's files belong in its Changes and Tests.
+- At a Glance: a table that repeats Task Map IDs is `glance-restates-task-map`; link `## Task Map` instead.
 
-- Out of Scope and Rollback & Blast Radius: keep Out of Scope to plan-local exclusions and deferred follow-ups; put affected consumers, reversibility and persistent effects in Rollback & Blast Radius when material, including inspected callers left unchanged.
+- Task Map: one table with the skeleton's columns. Use `none` for no prerequisites, commas between IDs and `\|` for a literal pipe, also inside inline code. Rows join task sections by ID. `Outcome` is the one-line deliverable; keep Paths in task details. Titles match the `### T<n>` headings (`task-map-title`; `lint run --fix` syncs them). Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
 
-- Omit optional empty prose sections. Retain required machine sections and conditional fields when applicable.
+- Shared range: a [writer brief](writer-brief.md) embeds `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, the Task Map rows of the task, its direct prerequisites and direct dependents, then the task's `### T<n>` section, criterion blocks and contract commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put context that all tasks need in the embedded range and a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. A document-writing task names checked authoring-reference paths, relative to the repository/worktree or explicitly to the governing plan.
 
-- Task Map titles should match the task headings; drift is a `task-map-title` warning that `lint run --fix` syncs. Put task-specific Constraints and Overlap in the matching task's `Worker spec & file changes` block. A [writer brief](writer-brief.md) embeds the task's `### T<n>` section and its criterion blocks verbatim, so every note under the task reaches the writer: `Constraints:`, `Overlap:`, `Invariants:`, `Changes:`, `Purpose:` and `Reuse:`. Put a mandatory file constraint or exception under `Invariants:`. Notes outside the slice remain in full-plan context.
+- Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Author to the [plan standard](quality-bar.md#plan).
 
-- Shared range: At a Glance, Background, Task Map and optional Key Interfaces & Data precede Proposed Changes, while Constraints follows Success Criteria. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria and Contract commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
+- Task behaviour: start each task with one or more observable bullets that say how behaviour changes. Missing bullets, or ones with only a file count or placeholder, are `task-behaviour`.
 
-- Visual placement: put common orientation in the shared range, data shapes in Key Interfaces & Data, and task-local views after behaviour bullets. A task diagram's text summary is a `Text summary:` line and not a bullet. A depicted unchanged component is context, not a writer-owned path. A plan may include diagrams with or without a parent design; judge each visual with the [visual-aid guide](../artifact-readability.md).
+- Worker block: put task-specific `Constraints:` and `Overlap:` here, and a mandatory file constraint or exception under `Invariants:`.
 
-- Format changes: when a task introduces a format, show its exact shape and producer/consumer contracts; when it changes one, show concrete proposed before and after shapes and affected contracts when useful. Label verification as planned until executed.
+- Overlap: a write path repeated by tasks with no transitive prerequisite path is `overlap` (case variants count as one path; references never count). Order the tasks, or justify each shared path with `Overlap:`. A repeat inside one task is a `duplicate-change-path` defect.
 
-- Collapsed detail: fold worker and machine bodies under the labeled `<details>` blocks of the skeleton. Indent criterion wrappers and fields by two spaces; retain field names and file headings.
+- File headings: `[DELETE]` may group comma-separated paths with one shared reason (`#### [DELETE] a.ts, b.ts`); the others use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet.
 
-- Technical-Design Traceability: increment plans only.
+- Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record only the names searched and why none was reused, or `none found`; a decision that binds the writer goes in `Changes:` or `Purpose:`.
 
-- Task Map: author one table with columns ID, Title, Outcome, Prerequisites, Criteria. Use `none` when a task has no prerequisites. Separate multiple task or criterion IDs with commas. Escape literal pipes as `\|`, including inside inline code. Rows join task sections by ID, not position. `Outcome` is the one-line deliverable; the task's visible behaviour bullets say how behaviour changes. Keep Paths in task details and shared Constraints in the shared section. Toolkit lint and brief tools read the table as authored; only `lint run --fix` rewrites it, to sync titles. Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
+- Visuals: judge each with the [visual-aid guide](../artifact-readability.md), with or without a parent design. Put common orientation in the shared range, data shapes in Key Interfaces & Data and task views after the behaviour bullets. A task diagram's summary is a `Text summary:` line, not a bullet. A depicted unchanged component is context, not a writer-owned path.
 
-- Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
-
-- Optional: Review is required for inspect and review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
-
-- Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries, which decisions the plan binds and shared-resource prerequisites.
-
-- Evidence class: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling; `review` only for human judgement, which the user records with `manual-complete`. A `review` or `inspect` criterion needs no Check, with or without `Integration:`.
+- Format changes: show a new format's exact shape and producer/consumer contracts, and a changed one's before and after shapes when useful. Label verification as planned until executed.
 
 - Triggers: a cost, size or scope trigger names an orchestrator ruling and its report; write a user stop only for a [user-gate class](../decision-frame.md#user-gate-boundaries).
   - Example: if a diff passes 400 lines, the orchestrator rules keep or split and reports the ruling.
 
-- Seams: existing public test entry points that criteria check through; the orchestrator chooses them from current tests and checks each criterion's Check against them.
-
-- `[DELETE]`: may group comma-separated paths under one heading with one shared reason (`#### [DELETE] a.ts, b.ts`); `[NEW]`, `[MODIFY]` and `[GENERATED]` use one heading per path.
-
-- Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module, or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record the names searched and why none was reused, or write `none found`. Writer briefs embed `Reuse:` with the task section, so keep it to the names searched and put a reuse decision that binds the writer in `Changes:` or `Purpose:`.
-
-- Affected checks: criterion Check selectors give fast feedback; list other fast affected-file checks under Automated Tests (lint rejects an exact repeat). Writers run affected checks per the [writer brief](writer-brief.md).
-
-- Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree. When criterion Checks already are the automated tests, write `- Covered by criteria`; it adds no contract command and needs at least one criterion Check.
-
-- `[GENERATED]`: name the Command and Inputs needed to reproduce the output; a task producing an Input must be a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet.
+- Criteria mapping: exactly one task lists each criterion and covers its Changes, or the criterion carries `Integration:` when it spans tasks. A task-owned criterion needs Changes naming the task paths it proves; Check alone is a `criterion-task-changes` defect. Ownership names who changes the outcome, not who runs the evidence: a criterion whose `Review:` runs after integration stays with its task.
 
 - Satisfies: name the governing spec REQ IDs on every criterion; missing or unknown references are warnings.
+
+- Evidence: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling, which a later repair makes stale; `review` only for human judgement, which the user records with `manual-complete`. `inspect` and `review` need `Review:` and no Check, also with `Integration:`; a `check` criterion needs a Check. The critical-review lint applies to `review` only.
+
+- Check: list only this criterion's tests. Select by literal behaviour title with the project runner's filter (e.g. `npx jest tests/a.test.ts -t "<title>"`, `pytest tests/test_a.py -k "<name>"`), fail on zero selected tests, and also run each filtered file unfiltered in another Check or under Automated Tests. A Check that names test-like paths but none of the criterion's runnable Tests is `criterion-check-tests`; aggregate Checks such as `npm test` are exempt. A broad or slow required gate belongs in a Check. A Check command or test file name that contains a criterion or finding ID is `plan-id-in-test-name`.
+
+- Tests: the criterion's runnable test files plus every support file (under `fixtures/`, `helpers/` or `mocks/`) it changes or needs, each also in its Changes (`criterion-tests-path`). Each Changes path, support files included, needs its task's file heading (`criterion-change-path` defect). `criterion-check-tests` ignores support files.
+
+- Parallel: `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
+
+- Seams: existing public test entry points that criteria check through; the orchestrator chooses them from current tests and checks each Check against them.
+
+- Automated Tests: list other fast affected-file commands (lint rejects an exact repeat of a Check). Each one is a contract command: writers run it before they submit, and `check run` records it against the integrated tree. When criterion Checks already are the automated tests, write `- Covered by criteria`, which needs at least one criterion Check (`automated-tests-unavailable`).
+
+- Technical-Design Traceability: increment plans only. `Increment ID and inherited contract` contains each backticked span of the increment's `Rollback boundary` and `Affected contracts`, case and backticks ignored; a missing span is a `design-traceability` defect.
+
+- Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.

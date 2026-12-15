@@ -22,7 +22,7 @@ Add `lanes` to the cycle's `assignment.json` beside `claims` and `uncovered`. Ea
 
 ## Render and launch
 
-Render [brief verifier](toolkit.md#brief-verifier) once with the usual values and `assignmentPath`. With two or more lanes and an effective `write-concurrency` above 1, the result adds `lanes` (per lane: `lane`, `briefPath`, `bytes`, `evidenceDir`) and `waves` (lists of lane numbers); `briefPath` and `bytes` name lane 1. Each lane brief holds its focus, lane directory and ID base. With an effective `write-concurrency` of 1, the result renders one brief, adds no `lanes` or `waves`, and returns the limit-1 warning listed below.
+Render `brief verifier` once with the usual values and `assignmentPath`. With two or more lanes and an effective `write-concurrency` above 1, the result adds `lanes` (per lane: `lane`, `briefPath`, `bytes`, `evidenceDir`) and `waves` (lists of lane numbers); `briefPath` and `bytes` name lane 1. Each lane brief holds its focus, lane directory and ID base. With an effective `write-concurrency` of 1, the result renders one brief, adds no `lanes` or `waves`, and returns the limit-1 warning listed below.
 
 - **Refusal:** `lanes <a> and <b> both name resource <name>` refuses with `invalid-input` and writes nothing. Put the claims that use the resource in one lane, then render again.
 - **Warnings:** `claim <id> is in no lane`, `claim <id> is in lanes <a>, <b>`, `lane <n> names no assigned claim`, `assignment lanes cannot be parsed: <problem>; one brief rendered`, and `write-concurrency is 1; lanes ignored; one brief rendered`. Correct the assignment or `write-concurrency` and render again. A warning never stops the render.

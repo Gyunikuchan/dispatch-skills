@@ -304,6 +304,26 @@ test("step read cells hold one link or one help pointer", () => {
   }
 });
 
+test("prose help pointers resolve to toolkit anchors, and a placeholder names no heading", () => {
+  const { guide } = MANIFEST.design;
+  const guideText = readFile(guide);
+
+  const withProse = (prose: string) =>
+    validatePathLinks((file) =>
+      file === guide ? `${guideText}\n${prose}\n` : readFile(file)
+    );
+
+  assert.deepEqual(withProse("Placeholder: `help <action>`."), []);
+
+  assert.deepEqual(withProse("Unknown: `help no such heading`."), [
+    `${guide}: no toolkit.md heading "no such heading"`,
+  ]);
+
+  assert.deepEqual(withProse("Known: `help check run`."), [
+    `${guide}: undeclared link references/toolkit.md#check-run`,
+  ]);
+});
+
 test("path link classes follow the step text and the stated conditions", () => {
   const [wrapped] = guideOccurrences(
     "design",
@@ -504,11 +524,11 @@ test("one-hop declarations validate against the linking section", () => {
 
   const lifecycle = defined(sectionOf(section, "artifact-lifecycle"));
   // Section links beyond the declared hops are not reads, so they need no declaration.
-  assert.ok(lifecycle.includes("](toolkit.md#lint-run)"));
+  assert.ok(lifecycle.includes("](#run-level)"));
 
   assert.ok(
     !Object.keys(MANIFEST.design.oneHop?.[LIFECYCLE] ?? {}).includes(
-      "references/toolkit.md#lint-run"
+      "references/spec-stage.md#run-level"
     )
   );
 

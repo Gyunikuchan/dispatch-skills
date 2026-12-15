@@ -26,7 +26,7 @@ Keep the session folder throughout recovery. A new approval or revised plan does
 
 ## Find and resume a retained session
 
-If you do not remember a session folder, ask your host agent to run `session list`. It lists this repository's retained sessions, newest first, with each objective, host, last use and resume status (`next`, `reason` and `action`). `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>` and `status show --session <session> --resume`.
+If you do not remember a session folder, ask your host agent to run `session list` ([session commands](../toolkit.md#session-commands)). It lists this repository's retained sessions, newest first, with each objective, host, last use and resume status (`next`, `reason` and `action`). `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>` and `status show --session <session> --resume`.
 
 A design session reports one route per design increment: seed the next ready increment, brief a seeded one, wait for a launched one, or decide on a blocked one. An increment whose session folder you deleted shows as missing and is seeded again. Once every increment is completed, the route is `final-integration-pending` (run the design's `## Final Integration` checks and record the result), then `design-complete`.
 

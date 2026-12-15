@@ -45,7 +45,6 @@ const KEPT = [
   "increment-orchestrator-brief.md",
   "test-cleanup-brief.md",
   "verifier-brief.md",
-  "plan-field-notes.md",
 ];
 
 test("code review prompt renders the bound plan line and fills the walkthrough placeholder", () => {

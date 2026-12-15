@@ -549,11 +549,11 @@ const files = (dir: string, names: readonly string[], ext: string) =>
 export const COMPONENTS: ReadonlySet<string> = new Set([
   // BEGIN GENERATED: diagnostic components
   "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
+  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","review-coverage","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
   ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
-  ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
+  ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
   ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","config","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),

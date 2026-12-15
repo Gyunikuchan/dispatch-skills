@@ -96,7 +96,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
-      [`${TOOLKIT}#session-seed-increment`]: conditional("child orchestrator"),
       "references/platforms.md#child-orchestrators": conditional("brief"),
       "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
@@ -163,13 +162,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#testing`]: unconditional,
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       "references/templates/plan.md": unconditional,
-      "references/templates/plan-field-notes.md": conditional(
-        "lint reports a code"
-      ),
       "references/grounding.md#check-and-recover": unconditional,
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
-      "references/review-rules.md#step-back-procedure": conditional("recur"),
     },
     oneHop: LIFECYCLE_HOPS,
   },
@@ -210,20 +205,14 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-rules.md#rounds-and-convergence": unconditional,
       "references/review-rules.md#adjudicate": unconditional,
       "references/review-rules.md#fix": unconditional,
-      "references/review-fixes.md": conditional("accepted fixes run"),
       "references/decision-frame.md#review-escalation":
         conditional("coverage-decision"),
       [`${TOOLKIT}#manual-complete`]: unconditional,
-      [`${TOOLKIT}#report-complete`]: unconditional,
       "references/worktree-cleanup.md": unconditional,
       [`${TOOLKIT}#worktree-deliver`]: unconditional,
       "references/spec-stage.md#revision-protocol": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("Discarding work"),
-      [`${TOOLKIT}#worktree-continue`]: conditional("conflicts"),
-      [`${TOOLKIT}#worktree-abort`]: conditional("conflicts"),
-      [`${TOOLKIT}#worktree-abandon`]: conditional("stopped writer"),
-      [`${TOOLKIT}#worktree-close`]: conditional("retained integration"),
       "references/templates/writer-brief.md": unconditional,
     },
   },
@@ -308,7 +297,7 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  [`${TOOLKIT}#status-show`]: {
+  [`${TOOLKIT}#call-table`]: {
     design: false,
     plan: false,
     implement: false,
@@ -357,35 +346,35 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the I04 `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
-    distinct: 56_712,
-    workload: 56_712,
-    editableDistinct: 45_165,
-    editableWorkload: 45_165,
+    distinct: 56_357,
+    workload: 56_357,
+    editableDistinct: 44_888,
+    editableWorkload: 44_888,
   },
   review: {
-    distinct: 34_730,
-    workload: 34_730,
-    editableDistinct: 24_880,
-    editableWorkload: 24_880,
+    distinct: 34_614,
+    workload: 34_614,
+    editableDistinct: 24_764,
+    editableWorkload: 24_764,
   },
   verify: {
-    distinct: 23_322,
-    workload: 23_322,
-    editableDistinct: 21_791,
-    editableWorkload: 21_791,
+    distinct: 22_775,
+    workload: 22_775,
+    editableDistinct: 21_244,
+    editableWorkload: 21_244,
   },
   plan: {
-    distinct: 63_859,
-    workload: 63_859,
-    editableDistinct: 48_230,
-    editableWorkload: 48_230,
+    distinct: 63_641,
+    workload: 63_641,
+    editableDistinct: 48_090,
+    editableWorkload: 48_090,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 68_150,
-    workload: 68_150,
-    editableDistinct: 54_185,
-    editableWorkload: 54_185,
+    distinct: 67_621,
+    workload: 67_621,
+    editableDistinct: 53_707,
+    editableWorkload: 53_707,
   },
 };
 
@@ -486,6 +475,17 @@ const stepReadLinks = (
       } else {
         links.push(`${TOOLKIT}#${headingSlug(heading)}`);
       }
+    }
+  }
+
+  // A prose pointer names the same read as a link; a placeholder such as `help <action>` names none.
+  for (const [, name = ""] of text.matchAll(/`help (?<heading>[^`<]+)`/gu)) {
+    const heading = helpSection(toolkitText().split(/\r?\n/u), name)?.heading;
+
+    if (heading === undefined) {
+      errors.push(`${source}: no toolkit.md heading "${name}"`);
+    } else {
+      links.push(`${TOOLKIT}#${headingSlug(heading)}`);
     }
   }
 
@@ -1086,7 +1086,9 @@ export const CALL_SEQUENCES: readonly CallSequence[] = [
       step("worktree commit", "--review-fix"),
       step("check run"),
     ],
-    sources: ["skills/dispatch/references/review-fixes.md#reply-and-commit"],
+    sources: [
+      "skills/dispatch/references/review-rules.md#writer-and-utility-fixes",
+    ],
   },
 ];
 

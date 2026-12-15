@@ -10,7 +10,7 @@ Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-au
 
 ## Approval
 
-Confirm new-spec intent under [Resolve and author](#resolve-and-author) first. The [approval tuple](decision-frame.md#user-gate-boundaries) gates implementation unless the level's `plan-review` targets are `0`; then the report shows governing artifacts. Design approval precedes increment planning and is recorded with the first plan's tuple. The user may approve all increments at design approval: `approval.data.allIncrements: true` with their quote. Then the orchestrator appends each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote once the plan lints clean, no escalation is open and plan review is settled; otherwise the user supplies each. For standalone review gating, see [review](verbs/review.md). See [approval records](toolkit.md#approval).
+Confirm new-spec intent under [Resolve and author](#resolve-and-author) first. The [approval tuple](decision-frame.md#user-gate-boundaries) gates implementation unless the level's `plan-review` targets are `0`; then the report shows governing artifacts. Design approval precedes increment planning and is recorded with the first plan's tuple. The user may approve all increments at design approval: `approval.data.allIncrements: true` with their quote. Then the orchestrator appends each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote once the plan lints clean, no escalation is open and plan review is settled; otherwise the user supplies each. For standalone review gating, see [review](verbs/review.md). `help approval` gives the record fields.
 
 ## Run level
 
@@ -20,7 +20,7 @@ Re-assess the level after grounding; when grounding, review or implementation fi
 
 ## Artifact lifecycle
 
-Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
+Use for a design or plan. Run `lint run` on it and resolve parse-critical defects. Before its review, append a `bind` record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
 
 ## Readers and document layers
 
@@ -30,6 +30,6 @@ Authors and reviewers read the whole governing spec. Writers read a spec of at m
 
 ## Revision protocol
 
-Record an intent edit ([user gate](decision-frame.md#user-gate-boundaries)) with the user's quote in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent are orchestrator `non-intent` edits under that rule. Follow the [toolkit edit contract](toolkit.md#edit) for hashes, diffs, rationale and pre-bind revision order.
+Record an intent edit ([user gate](decision-frame.md#user-gate-boundaries)) with the user's quote in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent are orchestrator `non-intent` edits under that rule. `help edit` gives hashes, diffs, rationale and pre-bind revision order.
 
-Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the [note fallback](toolkit.md#note), which grants no edit or approval authority. Continue with unaffected writers and notify the rest under the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use; report changes in walkthrough deviations.
+Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the fallback of `help note`, which grants no edit or approval authority. Continue with unaffected writers and notify the rest under the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use; report changes in walkthrough deviations.

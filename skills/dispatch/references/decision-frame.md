@@ -4,11 +4,11 @@ Investigate before consulting the user. A user question or a [ruling report](#ru
 
 ## User Gate Boundaries
 
-Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a [`delegatedFrom`](toolkit.md#approval) record; waivers, manual completion and xhigh/max selection need a user quote.
+Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval`); waivers, manual completion and xhigh/max selection need a user quote.
 
 Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
-A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only ([0-5 bullets](toolkit.md#focus)): re-record the full set and visual with the deviation, merging into the closest bullet at five.
+A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
 - A gate that implies a spec or plan edit shows its summary and new hash, so one quote covers the decision, `confirm` and `approval`.
 - An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it.
@@ -58,7 +58,7 @@ Approve all increments?
 SHA-256: spec <hash>; plan <hash>; design <hash>
 Sequence: <tasks/increments>
 Verification: <commands>
-Record: <tuple> [tuple](toolkit.md#approval)
+Record: <tuple> (`help approval`)
 
 </details>
 ```
@@ -70,7 +70,7 @@ Record: <tuple> [tuple](toolkit.md#approval)
 | Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection or specific intent change; explain scope and verification effects; follow [intent rulings](review-rules.md#adjudicate) |
 | Writer scope request | Paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; at a user gate, escalate with a bounded alternative |
 | Red baseline | Failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a criterion waiver |
-| Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use [manual completion](toolkit.md#manual-complete) only with criterion evidence |
+| Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use `manual-complete` only with criterion evidence |
 | Optional findings | Bounded options, paths, benefits | Which to select, with cost or risk; record the rest as follow-up; user selection authorizes adjacent work |
 | Concerns | Evidence and impact; limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
 
@@ -99,6 +99,6 @@ A `review-ceiling` refusal is the [continuation rule's](review-rules.md#rounds-a
 - `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
 - `defer:` Defer remaining accepted MUST findings as follow-ups.
 
-Offer `close:` and `defer:` only for plan and design reviews; they grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form the [confirmation-only predicate](toolkit.md#review-run) sets.
+Offer `close:` and `defer:` only for plan and design reviews; they grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form `review run` sets.
 
-Record the decision with the refusal `skeleton`, filled with their option, evidence and actual quote ([escalation record](toolkit.md#escalation)).
+Record the decision with the refusal `skeleton`, filled with their option, evidence and actual quote (`help escalation`).
