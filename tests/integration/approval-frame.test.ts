@@ -48,6 +48,7 @@ test("plan or design approval frame fits one screen with machine fields collapse
       "link governing artifacts and collapse machine detail"
     )
     .replace("<scope>", "the assigned walkthrough and approval-frame paths")
+    .replace("<branch>", "feature/approval-delivery")
     .replace("<hash>", `sha256:${"a".repeat(64)}`)
     .replace("<hash>", `sha256:${"b".repeat(64)}`)
     .replace("<hash>", `sha256:${"c".repeat(64)}`)
@@ -94,6 +95,12 @@ test("plan or design approval frame fits one screen with machine fields collapse
     assert.ok(visible.includes(value), value);
   }
 
+  // NOTE: gate: the user's recorded approval is the instruction to commit, so the visible frame states the branch, one local commit and no push.
+  assert.match(
+    visible,
+    /^Delivery: one local commit \(one per increment for a design\) on feature\/approval-delivery, never pushed$/mu
+  );
+
   // eslint-disable-next-line unicorn/prefer-set-has -- values below are substrings of filled lines, not set members; new Set(string) would test single characters.
   const machine = filled.slice(detailsAt);
 
@@ -111,14 +118,14 @@ test("plan or design approval frame fits one screen with machine fields collapse
 test("plan or design approval section stays within its byte limit", () => {
   const source = frame();
 
-  // The limit equals the section size in UTF-8 bytes without a trailing newline.
+  // The limit equals the section size in UTF-8 bytes without a trailing newline; the visible Delivery line adds 86 bytes.
   const sectionText = `### Plan or design approval\n${source}`.replace(
     /\n+$/u,
     ""
   );
 
   assert.ok(
-    Buffer.byteLength(sectionText, "utf-8") <= 460,
-    `approval section is ${Buffer.byteLength(sectionText, "utf-8")} bytes; limit is 460`
+    Buffer.byteLength(sectionText, "utf-8") <= 546,
+    `approval section is ${Buffer.byteLength(sectionText, "utf-8")} bytes; limit is 546`
   );
 });

@@ -343,13 +343,14 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
+  // NOTE: the approval-commit line in `decision-frame.md` (design, plan, verify), the worktree-setup note in the plan template (plan) and the setup and commit-consent steps in the implement guide (implement) move the figures, and each resets to its measured value; `SKILL.md` ends at its old size and the review figures stay.
   // NOTE: the I04 `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
-    distinct: 55_798,
-    workload: 55_798,
-    editableDistinct: 44_690,
-    editableWorkload: 44_690,
+    distinct: 56_035,
+    workload: 56_035,
+    editableDistinct: 44_941,
+    editableWorkload: 44_941,
   },
   review: {
     distinct: 34_147,
@@ -358,23 +359,23 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 24_447,
   },
   verify: {
-    distinct: 22_412,
-    workload: 22_412,
-    editableDistinct: 20_935,
-    editableWorkload: 20_935,
+    distinct: 22_679,
+    workload: 22_679,
+    editableDistinct: 21_212,
+    editableWorkload: 21_212,
   },
   plan: {
-    distinct: 63_411,
-    workload: 63_411,
-    editableDistinct: 47_892,
-    editableWorkload: 47_892,
+    distinct: 64_183,
+    workload: 64_183,
+    editableDistinct: 48_678,
+    editableWorkload: 48_678,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 66_420,
-    workload: 66_420,
-    editableDistinct: 52_682,
-    editableWorkload: 52_682,
+    distinct: 66_891,
+    workload: 66_891,
+    editableDistinct: 53_167,
+    editableWorkload: 53_167,
   },
 };
 

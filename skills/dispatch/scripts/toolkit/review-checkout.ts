@@ -570,7 +570,7 @@ export const writeCheckoutReport = (
 
 // Durable per-generation evidence that a native voice launched, covering
 // every native descriptor (native-first, native-only, reserve substitutes).
-// fanout.json carries it; only nativeFirst selects the wave path.
+// fanout.json carries it; it never affects routing.
 const generationLaunchedNative = (dir: string, generation: number) => {
   let read: ReturnType<typeof readFanoutState>;
 

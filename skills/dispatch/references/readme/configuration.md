@@ -199,7 +199,7 @@ Dispatch ignores a malformed entry (unknown key, missing `input` or `output`, ne
 <details>
 <summary>Advanced platform settings</summary>
 
-- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped.
+- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped. In a round that also has CLI reviewers, the host starts these native subagents first and the rerun then starts the CLI reviewers, so both run at the same time.
 - OpenCode reads its selected native configuration, including `OPENCODE_CONFIG_DIR`; Dispatch does not copy inline settings into another platform's configuration.
 - Doctor reports configured writer models without launching writers; it does not establish native capacity.
 

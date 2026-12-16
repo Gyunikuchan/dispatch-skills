@@ -310,6 +310,18 @@ export const nativeVoice = (
     return outcome;
   };
 
+  // A fresh native-only attempt that keeps the blocked evidence of the saved failure it replaces.
+  const mintNativeOnly = (logical: RosterSlot, blocked?: BlockedAttempt[]) => {
+    const created = createNativeOnly(logical);
+
+    return publishNative(
+      logical,
+      blocked !== undefined && blocked.length > 0
+        ? { ...created, blocked }
+        : created
+    );
+  };
+
   const createNativeFirst = (
     logical: RosterSlot,
     physical: RosterSlot
@@ -838,6 +850,7 @@ export const nativeVoice = (
     baseTextOf,
     publishNative,
     createNativeOnly,
+    mintNativeOnly,
     createNativeFirst,
     invalidateReply,
     markInvalid,

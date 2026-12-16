@@ -64,6 +64,7 @@ export const runNativeWave = async (
     files: { fileOfLogical, readSaved, replayMarkerOf, saveLogical },
     native: {
       createNativeOnly,
+      mintNativeOnly,
       createNativeFirst,
       invalidateReply,
       markInvalid,
@@ -264,8 +265,8 @@ export const runNativeWave = async (
           }
         }
 
-        // A saved failed native-only reruns below as a fresh native attempt.
-        outcomes.push(publishNative(slot, createNativeOnly(slot)));
+        // A saved failed native-only reruns as a fresh native attempt.
+        outcomes.push(mintNativeOnly(slot, existing?.blocked));
         continue;
       }
 
@@ -856,6 +857,13 @@ export const runNativeWave = async (
       const saved = readSaved(slot.slot);
 
       if (isOnly(slot)) {
+        // A failure saved before this call reruns; this call's own report returns it below, never retried.
+        if (saved?.state === "failed") {
+          outcomes.set(slot.slot, mintNativeOnly(slot, saved.blocked));
+          pendingRemains = true;
+          continue;
+        }
+
         if (!saved || saved.state !== "native") {
           if (saved) {
             outcomes.set(slot.slot, saved);

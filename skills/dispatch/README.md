@@ -120,7 +120,7 @@ Start each document at **At a Glance**. `> [!IMPORTANT]` marks a decision for yo
 
 ## Safety and your branch
 
-- **One local commit:** Dispatch works in its own worktrees and lands the verified result as one commit on your current branch. It never pushes or opens a PR. Undo it with `git revert`.
+- **One local commit:** Dispatch works in its own worktrees and lands the verified result as one commit on your current branch. Your approval of the plan covers it, and the prompt says so. It never pushes or opens a PR. Undo it with `git revert`.
 - **Your work is safe:** your checkout stays untouched until delivery, and delivery refuses rather than overwrite your uncommitted changes.
 - **Contained platform delegates:** external agents run without your ambient credentials, inside an OS sandbox where the platform has one, and reviewers are told to edit nothing. [Sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) has the per-platform details.
 - **Interrupted runs resume:** reuse the same chat, or ask your agent to list Dispatch sessions and pick one.

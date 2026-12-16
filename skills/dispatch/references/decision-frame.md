@@ -18,7 +18,7 @@ A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's s
 
 ### Spec approval
 
-Use the scope check for the next-stage recommendation; follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval).
+Use the scope check for the next-stage recommendation; follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval). Omit the `Delivery` line unless the run's verb is `implement`, because a level can skip plan approval.
 
 ```markdown
 Approve the spec?
@@ -30,6 +30,7 @@ Approve the spec?
 - Unresolved material questions: <questions or none>
 - Recommendation: <`plan` or `design`, with rationale>
 - Consequences: <trade-offs and effect of alternatives>
+- Delivery: one local commit (one per increment for a design) on <branch>, never pushed
 
 <details>
 <summary>Metadata</summary>
@@ -50,6 +51,7 @@ Risk/options: <risk and alternatives>
 Recommend <bounded unit> (<why>)
 Strategy: <strategy>
 Scope: <scope>
+Delivery: one local commit (one per increment for a design) on <branch>, never pushed
 Approve all increments?
 
 <details>

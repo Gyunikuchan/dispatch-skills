@@ -698,15 +698,21 @@ test("delegate run drops the deadline sentence from a native-only slot prompt an
 
     const pending = await f.call("--pins", "(codex,claude)");
     assert.equal(pending.output.reason, "native-pending");
+    assert.equal(pending.value.cliWave, "pending");
+    assert.equal(f.launches.length, 0, "no CLI before the host launches");
 
     const deadline = /Platform delegates receive a `\[DEADLINE\]`/u;
 
-    assert.match(
-      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-      deadline
-    );
     assert.doesNotMatch(
       fs.readFileSync(defined(pending.value.native?.[0]).promptPath, "utf-8"),
+      deadline
+    );
+
+    const waved = await f.call("--pins", "(codex,claude)");
+    assert.equal(waved.value.cliWave, "done");
+
+    assert.match(
+      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
       deadline
     );
   } finally {

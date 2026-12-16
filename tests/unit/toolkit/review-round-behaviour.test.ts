@@ -986,11 +986,13 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
 
     const pending = await f.call();
     assert.equal(pending.output.reason, "native-pending");
+    assert.equal(
+      narrow(pending.value, withFields({ cliWave: text })).cliWave,
+      "pending"
+    );
+    assert.equal(f.launches.length, 0, "no CLI before the host launches");
 
     const deadline = /Platform delegates get a `\[DEADLINE\]` line/u;
-    const cli = f.launches.find((launch) => launch.platform === "agy");
-    assert.ok(cli, "the CLI reviewer launched");
-    assert.match(fs.readFileSync(cli.request.promptPath, "utf-8"), deadline);
 
     const [native] = narrow(
       pending.value,
@@ -1003,6 +1005,11 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
 
     assert.match(nativePrompt, /### Budget\nStop early when grounded/u);
     assert.doesNotMatch(nativePrompt, deadline);
+
+    await f.call();
+    const cli = f.launches.find((launch) => launch.platform === "agy");
+    assert.ok(cli, "the CLI reviewer launched on the next call");
+    assert.match(fs.readFileSync(cli.request.promptPath, "utf-8"), deadline);
   } finally {
     f.cleanup();
   }

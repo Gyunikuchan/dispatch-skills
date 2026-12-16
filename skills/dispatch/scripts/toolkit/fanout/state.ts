@@ -138,6 +138,8 @@ export interface FanOutInput {
   nativeFirstPlatforms?: readonly string[];
   nativeFailures?: readonly NativeFailure[];
   onIgnoredReport?: (attempt: string) => void;
+  /** Set only by the second pass of `fanOutComplete`: appended orphans never make a round mixed. */
+  withOrphans?: true;
 }
 
 /** The fan-out state file of one generation directory. */

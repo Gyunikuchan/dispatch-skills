@@ -26,7 +26,7 @@ import {
   reportEvidence,
 } from "./fanout/native.ts";
 import {
-  atomic,
+  cliWaveState,
   mergeBlocked,
   persistDeferredMarker,
   readState,
@@ -358,7 +358,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     async (name) => await deps.hook?.(name)
   );
 
-  const { fileOfLogical, readSaved, saveLogical } = files;
+  const { readSaved, saveLogical } = files;
 
   const runCliVoice = cliVoice(input, deps, {
     cwd,
@@ -372,12 +372,17 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     },
   });
 
-  const hasNativeFirstNow = targets.some((slot) =>
-    isNativeFirstSlot(slot, nativeFirstPlatforms)
-  );
+  // A native-first target, or a native-only slot beside a CLI slot, starts the
+  // two-call wave, so the host launches before any CLI starts. A round of only
+  // native-only slots does not start it, and appended orphans never mix it.
+  const startsNativeWave =
+    targets.some((slot) => isNativeFirstSlot(slot, nativeFirstPlatforms)) ||
+    (input.withOrphans === undefined &&
+      targets.some((slot) => slot.native) &&
+      targets.some((slot) => !slot.native));
 
   let state = readState(input.dir);
-  const useNativeWave = hasNativeFirstNow || !!state.nativeFirst;
+  const useNativeWave = startsNativeWave || !!state.nativeFirst;
   // Reserve ownership persists across calls; in-memory copy guards concurrent targets in one call.
   let reserveOwner: string | undefined = state.reserveUsedBy;
 
@@ -400,8 +405,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   // Durable per-generation evidence that a native voice launched, covering
   // every native descriptor (native-first, native-only, reserve
   // substitutes). The change check reads it to tell a lost baseline from a
-  // round that never needed one. It never affects routing: only nativeFirst
-  // selects the wave path.
+  // round that never needed one. It never affects routing.
   const markNativeLaunched = () => {
     if (state.nativeLaunched === true) {
       return;
@@ -451,7 +455,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   }
 
   const {
-    createNativeOnly,
+    mintNativeOnly,
     invalidateReply,
     markInvalid,
     fallbackToCli,
@@ -464,8 +468,8 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     emitNativeValidation,
   } = native;
 
-  // CLI-only path: the roster has no native-first target. Keeps today's immediate
-  // CLI with persistent reserve; reserve substitutes stay here too (no wave is
+  // CLI-only path: the roster has no wave trigger. Keeps today's immediate CLI
+  // with persistent reserve; reserve substitutes stay here too (no wave is
   // advertised for them) and are consumed via their physical route.
   const savedBlocked = new Map<string, BlockedAttempt[]>();
   const savedOutcomes = new Map<string, SlotOutcome>();
@@ -713,33 +717,11 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       // Failed reruns immediately, as today. A report-driven native-only failure
       // was already saved and returned above via prepassDone.
       if (slot.native) {
-        const created = createNativeOnly(slot);
-        const blockedBefore = savedBlocked.get(slot.slot);
-
-        const withBlocked =
-          blockedBefore !== undefined && blockedBefore.length > 0
-            ? { ...created, blocked: blockedBefore }
-            : created;
-
-        if (withBlocked.state === "native") {
-          try {
-            fs.appendFileSync(withBlocked.promptPath, "");
-          } catch {
-            void 0;
-            // The prompt already exists; this append only touches it.
-          }
-        }
-
-        // Native-only keeps its prompt: createNativeOnly already appended.
-        atomic(fileOfLogical(slot.slot), withBlocked);
-        emit(slot, { kind: "slot", state: "native" });
-
-        return withBlocked;
+        return mintNativeOnly(slot, savedBlocked.get(slot.slot));
       }
 
-      // No cliWave advertisement: a roster with no native-first target stays
-      // in the CLI-only path, which consumes a native reserve on the next
-      // call via its physical route.
+      // No cliWave advertisement: this path never starts a wave, and it
+      // consumes a native reserve on the next call via its physical route.
       let outcome = await cliThenReserve(slot, { routing: true });
 
       if (outcome.state === "native") {
@@ -877,9 +859,24 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
     return first;
   }
 
+  // In a wave round, a native-only failure this call settled stays final: the
+  // second pass would retry it and hide the failure from the caller. A round of
+  // only native-only slots keeps its immediate retry.
+  const final =
+    cliWaveState(input.dir) === undefined
+      ? []
+      : first.filter(
+          (outcome) =>
+            outcome.state === "failed" &&
+            rostered.some((slot) => slot.slot === outcome.slot && slot.native)
+        );
+
+  const kept = (list: readonly RosterSlot[]) =>
+    list.filter((slot) => !final.some((outcome) => outcome.slot === slot.slot));
+
   const slots = isSlotList(input.slots)
-    ? [...input.slots, ...extra]
-    : { ...input.slots, targets: [...input.slots.targets, ...extra] };
+    ? [...kept(input.slots), ...extra]
+    : { ...input.slots, targets: [...kept(input.slots.targets), ...extra] };
 
   const retry = (input.nativeFailures ?? []).filter((report) =>
     firstIgnored.includes(report.attempt)
@@ -891,6 +888,7 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
     {
       ...input,
       slots,
+      withOrphans: true,
       nativeFailures: retry,
       onIgnoredReport: (attempt) => {
         uniq(secondIgnored, attempt);
@@ -903,5 +901,5 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
     input.onIgnoredReport?.(attempt);
   }
 
-  return second;
+  return [...second, ...final];
 };

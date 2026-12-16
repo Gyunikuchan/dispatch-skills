@@ -271,6 +271,8 @@ test("rejected MUST validation retains logical source across direct reserve nati
       return validate(text);
     };
 
+    // A native-only slot belongs to the host that runs it.
+    f.deps.orchestrator = { platform: "codex", model: null };
     f.script("claude", "good", "direct");
     f.script("opencode", "good", {
       status: "fail",
@@ -293,18 +295,25 @@ test("rejected MUST validation retains logical source across direct reserve nati
       f.deps
     );
 
-    assert.deepEqual(seen, ["claude[0]", "opencode[0]"]);
-    const reserved = first.find((reply) => reply.slot === "opencode[0]");
-    assert.ok(reserved?.state === "done");
-    assert.equal(reserved.responder?.slot, "copilot[0]");
+    assert.equal(
+      seen.length,
+      0,
+      "no CLI voice validates before the host launches"
+    );
+
     const native = first.find((reply) => reply.state === "native");
     assert.ok(native?.state === "native");
     fs.writeFileSync(native.replyPath, "native");
-    seen.length = 0;
-    await fanOut(
+
+    const second = await fanOut(
       { dir, slots, prompt: "confirm", validate: check, quota },
       f.deps
     );
+
+    const reserved = second.find((reply) => reply.slot === "opencode[0]");
+    assert.ok(reserved?.state === "done");
+    assert.equal(reserved.responder?.slot, "copilot[0]");
+    assert.ok(seen.includes("claude[0]"));
     assert.ok(seen.includes("codex[0]"));
     assert.ok(seen.includes("opencode[0]"));
     assert.ok(!seen.includes("copilot[0]"));
@@ -10292,5 +10301,437 @@ test("sessionOf finds the session database from a nested directory and refuses a
     assert.throws(() => sessionOf(f.root), /no session.db ancestor/u);
   } finally {
     f.cleanup();
+  }
+});
+
+/** A round of one CLI slot and one native-only slot on the native-only slot's host. */
+const mixedNativeOnlyRound = (
+  f: ReturnType<typeof sessionFixture>,
+  name: string
+) => {
+  f.deps.orchestrator = { platform: "codex", model: null };
+  f.script("claude", "good", "cli answer");
+
+  const dir = path.join(f.session, name);
+
+  const input = {
+    dir,
+    slots: [slot("claude"), slot("codex", "good", false, true)],
+    prompt: "question",
+    validate,
+    quota,
+    sessionRoot: f.session,
+    nativeFirstPlatforms: [],
+  } satisfies FanOutInput;
+
+  return { dir, input };
+};
+
+/** Slot and state pairs in slot order: the call's own return order is not part of the contract. */
+const outcomeStates = (outcomes: readonly SlotOutcome[]) =>
+  outcomes.map((outcome) => `${outcome.slot}:${outcome.state}`).toSorted();
+
+test("a mixed native-only round returns before any CLI launch", async () => {
+  // The next call settles a native reply that is ready; a later call settles one that was not.
+  for (const readyAtSecondCall of [true, false]) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const { dir, input } = mixedNativeOnlyRound(
+        f,
+        readyAtSecondCall ? "mixed-ready" : "mixed-late"
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await fanOut(input, f.deps);
+      assert.deepEqual(outcomeStates(first), ["codex[0]:native"]);
+      assert.equal(f.launches.length, 0, "no CLI before the host launches");
+      assert.equal(cliWaveState(dir), "pending");
+
+      const { replyPath } = nativeOf(first[0]);
+
+      if (readyAtSecondCall) {
+        fs.writeFileSync(replyPath, "native answer");
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await fanOut(input, f.deps);
+      assert.equal(f.launches.length, 1);
+      assert.equal(cliWaveState(dir), "done");
+      assert.deepEqual(
+        outcomeStates(second),
+        readyAtSecondCall
+          ? ["claude[0]:done", "codex[0]:done"]
+          : ["claude[0]:done", "codex[0]:native"]
+      );
+
+      if (!readyAtSecondCall) {
+        fs.writeFileSync(replyPath, "native answer");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const third = await fanOut(input, f.deps);
+        assert.deepEqual(outcomeStates(third), [
+          "claude[0]:done",
+          "codex[0]:done",
+        ]);
+        assert.equal(f.launches.length, 1, "the CLI never reruns");
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("unmixed native-only and CLI rounds keep their path", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "codex", model: null };
+    f.script("claude", "good", "cli answer");
+
+    const nativeDir = path.join(f.session, "native-only");
+
+    const nativeOnly = await fanOut(
+      {
+        dir: nativeDir,
+        slots: [slot("codex", "good", false, true)],
+        prompt: "question",
+        validate,
+        quota,
+        sessionRoot: f.session,
+        nativeFirstPlatforms: [],
+      },
+      f.deps
+    );
+
+    assert.deepEqual(outcomeStates(nativeOnly), ["codex[0]:native"]);
+    assert.equal(cliWaveState(nativeDir), undefined);
+    assert.equal(f.launches.length, 0);
+
+    const cliDir = path.join(f.session, "cli-only");
+
+    const cliOnly = await fanOut(
+      {
+        dir: cliDir,
+        slots: [slot("claude")],
+        prompt: "question",
+        validate,
+        quota,
+        sessionRoot: f.session,
+        nativeFirstPlatforms: [],
+      },
+      f.deps
+    );
+
+    assert.deepEqual(outcomeStates(cliOnly), ["claude[0]:done"]);
+    assert.equal(cliWaveState(cliDir), undefined);
+    assert.equal(f.launches.length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a rerun gives a failed native-only slot a fresh attempt with its blocked evidence", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { input } = mixedNativeOnlyRound(f, "mixed-retry");
+
+    await fanOutComplete(input, f.deps);
+
+    const waved = await fanOutComplete(input, f.deps);
+
+    const failedAttempt = nativeOf(
+      waved.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    // The call that reports the failure returns it and starts no retry.
+    const reported = await fanOutComplete(
+      {
+        ...input,
+        nativeFailures: [
+          {
+            attempt: failedAttempt.attempt,
+            reason: "BLOCKED: host unavailable",
+            reasonHash: "rh-retry",
+          },
+        ],
+      },
+      f.deps
+    );
+
+    const failed = reported.find((outcome) => outcome.slot === "codex[0]");
+    assert.equal(failed?.state, "failed");
+    assert.ok(hasBlockedReason(failed, "rh-retry"));
+
+    const retried = await fanOutComplete(input, f.deps);
+
+    const fresh = nativeOf(
+      retried.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    assert.notEqual(fresh.attempt, failedAttempt.attempt);
+    assert.ok(hasBlockedReason(fresh, "rh-retry"), JSON.stringify(fresh));
+    assert.equal(f.launches.length, 1, "the CLI slot never reruns");
+
+    fs.writeFileSync(fresh.replyPath, "native answer");
+
+    const done = await fanOutComplete(input, f.deps);
+
+    assert.deepEqual(outcomeStates(done), ["claude[0]:done", "codex[0]:done"]);
+    assert.ok(
+      hasBlockedReason(
+        done.find((outcome) => outcome.slot === "codex[0]"),
+        "rh-retry"
+      )
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a reported native-only failure stays final for its call when a saved orphan forces a second pass", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { dir, input } = mixedNativeOnlyRound(f, "mixed-orphan");
+
+    await fanOutComplete(input, f.deps);
+
+    const waved = await fanOutComplete(input, f.deps);
+
+    const pending = nativeOf(
+      waved.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    // A saved voice whose slot left the roster reconciles through a second pass.
+    fs.writeFileSync(
+      path.join(dir, "slots", "agy[0].json"),
+      JSON.stringify({
+        slot: "agy[0]",
+        state: "done",
+        text: "earlier answer",
+        responder: {
+          slot: "agy[0]",
+          platform: "agy",
+          model: "good",
+          native: false,
+        },
+      })
+    );
+
+    const reported = await fanOutComplete(
+      {
+        ...input,
+        nativeFailures: [
+          {
+            attempt: pending.attempt,
+            reason: "BLOCKED: host unavailable",
+            reasonHash: "rh-orphan",
+          },
+        ],
+      },
+      f.deps
+    );
+
+    assert.deepEqual(outcomeStates(reported), [
+      "agy[0]:done",
+      "claude[0]:done",
+      "codex[0]:failed",
+    ]);
+
+    const retried = await fanOutComplete(input, f.deps);
+
+    const fresh = nativeOf(
+      retried.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    assert.notEqual(fresh.attempt, pending.attempt);
+    assert.ok(hasBlockedReason(fresh, "rh-orphan"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a native-only-only round with a saved orphan still retries a reported failure in the same call", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "codex", model: null };
+
+    const dir = path.join(f.session, "native-only-orphan");
+
+    const input = {
+      dir,
+      slots: [slot("codex", "good", false, true)],
+      prompt: "question",
+      validate,
+      quota,
+      sessionRoot: f.session,
+      nativeFirstPlatforms: [],
+    } satisfies FanOutInput;
+
+    const started = await fanOutComplete(input, f.deps);
+
+    const pending = nativeOf(
+      started.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    fs.writeFileSync(
+      path.join(dir, "slots", "agy[0].json"),
+      JSON.stringify({
+        slot: "agy[0]",
+        state: "done",
+        text: "earlier answer",
+        responder: {
+          slot: "agy[0]",
+          platform: "agy",
+          model: "good",
+          native: false,
+        },
+      })
+    );
+
+    const reported = await fanOutComplete(
+      {
+        ...input,
+        nativeFailures: [
+          {
+            attempt: pending.attempt,
+            reason: "BLOCKED: host unavailable",
+            reasonHash: "rh-only",
+          },
+        ],
+      },
+      f.deps
+    );
+
+    const fresh = nativeOf(
+      reported.find((outcome) => outcome.slot === "codex[0]")
+    );
+
+    assert.notEqual(fresh.attempt, pending.attempt);
+    assert.ok(hasBlockedReason(fresh, "rh-only"));
+    assert.equal(
+      cliWaveState(dir),
+      undefined,
+      "an orphan never makes a round mixed"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** Seeds the slot files that v0.9.0 left behind, with no wave flag in fanout.json. */
+const seedUnflaggedRound = (
+  dir: string,
+  files: Record<string, SlotOutcome>
+) => {
+  fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "prompts", "codex[0].md"), "question");
+
+  for (const [name, body] of Object.entries(files)) {
+    fs.writeFileSync(
+      path.join(dir, "slots", `${name}.json`),
+      JSON.stringify(body)
+    );
+  }
+};
+
+const claudeDone: SlotOutcome = {
+  slot: "claude[0]",
+  state: "done",
+  text: "cli answer",
+  responder: {
+    slot: "claude[0]",
+    platform: "claude",
+    model: "good",
+    native: false,
+  },
+};
+
+test("an unflagged part-way round keeps its saved results and evidence", async () => {
+  // A done CLI slot and a pending native slot replay without a second CLI launch.
+  {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const { dir, input } = mixedNativeOnlyRound(f, "unflagged-pending");
+      const replyPath = path.join(dir, "replies", "codex[0].md");
+
+      seedUnflaggedRound(dir, {
+        "claude[0]": claudeDone,
+        "codex[0]": {
+          slot: "codex[0]",
+          state: "native",
+          promptPath: path.join(dir, "prompts", "codex[0].md"),
+          replyPath,
+          platform: "codex",
+          attempt: "codex[0]#a1b2c3",
+          cwd: f.session,
+          model: "good",
+        },
+      });
+
+      const first = await fanOut(input, f.deps);
+      assert.deepEqual(outcomeStates(first), [
+        "claude[0]:done",
+        "codex[0]:native",
+      ]);
+
+      fs.writeFileSync(replyPath, "native answer");
+      const second = await fanOut(input, f.deps);
+      assert.deepEqual(outcomeStates(second), [
+        "claude[0]:done",
+        "codex[0]:done",
+      ]);
+      assert.equal(f.launches.length, 0, "the saved CLI result is not rerun");
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // A failed native-only slot keeps its blocked evidence in the fresh attempt.
+  {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const { dir, input } = mixedNativeOnlyRound(f, "unflagged-failed");
+
+      seedUnflaggedRound(dir, {
+        "claude[0]": claudeDone,
+        "codex[0]": {
+          slot: "codex[0]",
+          state: "failed",
+          cls: "blocked",
+          reason: "blocked: host unavailable",
+          blocked: [
+            {
+              platform: "codex",
+              model: "good",
+              reason: "host unavailable",
+              reasonHash: "rh-old",
+            },
+          ],
+        },
+      });
+
+      const first = await fanOut(input, f.deps);
+      assert.deepEqual(outcomeStates(first), [
+        "claude[0]:done",
+        "codex[0]:native",
+      ]);
+      assert.ok(
+        hasBlockedReason(
+          first.find((outcome) => outcome.slot === "codex[0]"),
+          "rh-old"
+        ),
+        JSON.stringify(first)
+      );
+      assert.equal(f.launches.length, 0);
+    } finally {
+      f.cleanup();
+    }
   }
 });

@@ -23,6 +23,8 @@ Give concurrent writers separate task worktrees for attribution and isolation. W
 
 Setup and landing take one call per step. `worktree create <task> --brief --host <platform>` runs the launch-independent brief gates, creates the worktree and renders the writer brief; a render failure keeps the worktree and open launch, and a rerun renders for them. `worktree land T1,T2` lands disjoint ready tasks in the given order and stops at the first refusal with earlier tasks kept. It runs one check over the union of their automated criteria; `--no-check` defers it to one wave `check run`, and `--reuse` passes through. Deferral and reuse never lower the bar: `worktree deliver` and `report complete` still require current evidence for every criterion.
 
+A worktree holds tracked files only, so a repo that resolves packages through ignored installed files can load the parent checkout's copies, and a check can pass against code that is not delivered. The plan records the repo's setup command under `### Constraints`, which every writer brief embeds; each writer runs it in its task worktree and the orchestrator in the integration worktree before the first command that needs it, and again after recreation or a dependency change. Each worktree pays for the setup. Rejected: a `config.jsonc` hook, because configuration sits beside the skill and not in one repo, and package-manager detection, because it ties Dispatch to one toolchain and adds a check to every other repo.
+
 ### 3. Recoverable delivery
 
 Preserve unrelated caller work and recovery evidence. Reconcile writer state before retrying, and obtain user consent before discarding work.

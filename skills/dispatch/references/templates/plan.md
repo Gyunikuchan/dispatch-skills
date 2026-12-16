@@ -192,7 +192,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Parallel: `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
 
-- Agent Details: one fold holds `### Constraints` (optional), `### Automated Tests & Seams` (required) and `### Technical-Design Traceability` (design-bound plans); `## Verification Plan` holds only human `Manual Verification`, optional when empty.
+- Agent Details: one fold holds `### Constraints` (optional), `### Automated Tests & Seams` (required) and `### Technical-Design Traceability` (design-bound plans); `## Verification Plan` holds only human `Manual Verification`, optional when empty. When the repo resolves its own packages through ignored installed or built files, a worktree can load them from the parent checkout, so a check can pass against code that is not delivered. Then record the repo's setup command under `### Constraints`: each writer runs it in its task worktree and the orchestrator in the integration worktree, each before the first command there that depends on it. Choose a command that leaves tracked files, such as a lockfile, unchanged (e.g. `npm ci`). A repo without such packages records nothing.
 
 - Seams: existing public test entry points that criteria check through; the orchestrator chooses them from current tests and checks each Check against them.
 

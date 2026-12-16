@@ -15,17 +15,17 @@ Without a verb, fulfil the request through the base layer and routing, asking on
 
 Read the requested verb's guide: [design](references/verbs/design.md), [plan](references/verbs/plan.md), [implement](references/verbs/implement.md), [review](references/verbs/review.md), [verify](references/verbs/verify.md).
 
-Report the set level under [run level](references/spec-stage.md#run-level); re-assess it after grounding.
+Report the set level under [run level](references/spec-stage.md#run-level).
 
 Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-To resume, when the user names several retained sessions without selecting one, ask which first; an explicit selection wins over a remembered directory. Select under `help session commands` (`sessionIdSource` decides reuse), then inspect `status show` and retained worktrees.
+To resume (also after context compaction), when the user names several retained sessions without selecting one, ask which first; an explicit selection wins over a remembered directory. Select under `help session commands` (`sessionIdSource` decides reuse), then follow `status show --resume` and inspect retained worktrees.
 
 ## Base orchestrator layer
 
 Ground first: until grounding completes, give no multi-file answer and no solution, scope or option list for a change, plan, design or new spec; report only verified facts and what grounding will check. Standalone review is exempt.
 
-Outside `implement`, you may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared with another writer; on return, verify the disk and diff yourself.
+Outside `implement`, you may assign workspace edits to utility workers or writers with explicit paths, none shared with another writer, and no Git write commands; on return, verify the disk and diff yourself.
 
 Run `delegate run` only when the user asks for a platform delegate or names pins, a platform, model or effort; pass the named `--model` and `--effort`, and `--level xhigh|max` only on explicit user request.
 

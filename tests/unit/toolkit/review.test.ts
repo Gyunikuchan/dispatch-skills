@@ -350,6 +350,12 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
           f.deps.delegate = () =>
             reply(blockedReport("Cannot read the session artifact"));
+          const launched = await f.call();
+          assert.equal(launched.exit, 4);
+          assert.equal(launched.output.reason, "native-pending");
+          assert.doesNotMatch(launched.output.summary, /blocked claude\[0\]/u);
+
+          // The CLI reviewer runs on the next call, so its blocked report appears there.
           const pending = await f.call();
           assert.equal(pending.exit, 4);
           assert.equal(pending.output.reason, "native-pending");

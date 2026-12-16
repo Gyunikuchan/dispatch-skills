@@ -1234,18 +1234,19 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
-    await fanOut(
-      {
-        dir: path.join(f.session, "unlaunched"),
-        slots: [
-          rosterSlot("claude[0]", "claude"),
-          rosterSlot("codex[0]", "codex", { native: true }),
-        ],
-        prompt: "question",
-        validate: () => ({ ok: true }),
-      },
-      first.deps
-    );
+    const mixedRound = {
+      dir: path.join(f.session, "unlaunched"),
+      slots: [
+        rosterSlot("claude[0]", "claude"),
+        rosterSlot("codex[0]", "codex", { native: true }),
+      ],
+      prompt: "question",
+      validate: () => ({ ok: true as const }),
+    };
+
+    // The first call hands the native slot to the host; the next runs the CLI slot.
+    await fanOut(mixedRound, first.deps);
+    await fanOut(mixedRound, first.deps);
     first.finish({
       ok: false,
       exit: 4,

@@ -616,6 +616,17 @@ test("decision-frame collapses spec-approval metadata below the visible approval
   }
 
   assert.doesNotMatch(defined(visible), /Canonical path|SHA-256/u);
+
+  // NOTE: gate: an `implement` run can skip plan approval, so the spec approval shows the delivery commit.
+  assert.match(
+    defined(visible),
+    /^- Delivery: one local commit \(one per increment for a design\) on <branch>, never pushed$/mu
+  );
+  assert.match(
+    defined(frame.split("### Spec approval\n")[1]),
+    // NOTE: gate: a run of another verb reaches plan approval, which shows the commit, so only `implement` shows it here.
+    /Omit the `Delivery` line unless the run's verb is `implement`/u
+  );
 });
 
 test("templates: every kept template exists and none are extra", () => {
