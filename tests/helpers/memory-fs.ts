@@ -30,15 +30,16 @@ const encode = (
 /** Routes every synchronous `node:fs` call on a path inside `root` to memory until the returned restore runs. Windows keys are lowercased, as on a case-insensitive FS; listings keep the created case, but real paths read back lowercased there. */
 export const memoryFs = (root: string) => {
   const keys = new Map<string, string>();
+  // Read once: a test that fakes `process.platform` later must still find the paths it stored.
+  const foldCase = process.platform === "win32";
 
   const key = (file: string) => {
     let resolved = keys.get(file);
 
     if (resolved === undefined) {
-      resolved =
-        process.platform === "win32"
-          ? path.resolve(file).toLowerCase()
-          : path.resolve(file);
+      resolved = foldCase
+        ? path.resolve(file).toLowerCase()
+        : path.resolve(file);
       keys.set(file, resolved);
     }
 

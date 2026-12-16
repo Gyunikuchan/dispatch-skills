@@ -7,6 +7,9 @@ import type { SessionDbFactory } from "../../skills/dispatch/scripts/lib/session
 import { getSqlite } from "../../skills/dispatch/scripts/lib/sqlite.ts";
 import { ToolError } from "../../skills/dispatch/scripts/lib/tool-error.ts";
 
+// Read once: a test that fakes `process.platform` later must still find the databases it opened.
+const FOLD_CASE = process.platform === "win32";
+
 // A created path and its real path name one database; Windows paths compare lowercased, as on a case-insensitive file system.
 const keyOf = (session: string) => {
   let resolved = path.resolve(session);
@@ -17,7 +20,7 @@ const keyOf = (session: string) => {
     // NOTE: a path that does not exist yet keeps its resolved form.
   }
 
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return FOLD_CASE ? resolved.toLowerCase() : resolved;
 };
 
 const isInside = (root: string, key: string) => {

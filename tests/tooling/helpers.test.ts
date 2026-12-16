@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { BLOCKED_LAUNCHERS, SPAWN_RULE } from "../helpers/block-spawn.ts";
 import { TEMP_ROOT_MARKER } from "../helpers/isolated-temp.ts";
 import { memoryFs } from "../helpers/memory-fs.ts";
+import { memorySessionDbFactory } from "../helpers/session-db.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -63,6 +64,33 @@ test("memory fs statSync matches Node for a missing path: throws ENOENT, or retu
     assert.equal(fs.statSync(missing, { throwIfNoEntry: false }), undefined);
     assert.throws(() => fs.statSync(missing), { code: "ENOENT" });
   } finally {
+    restore();
+  }
+});
+
+test("memory fs and session databases keep the host path case rule while a test fakes the platform", () => {
+  const root = path.join(os.tmpdir(), "Memory-FS-Platform");
+  const session = path.join(root, "Session");
+  const restore = memoryFs(root);
+  const databases = memorySessionDbFactory();
+  const host = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(host);
+
+  try {
+    fs.mkdirSync(session);
+    databases.factory.open(session, "create");
+    Object.defineProperty(process, "platform", {
+      ...host,
+      value: process.platform === "win32" ? "linux" : "win32",
+    });
+
+    const file = path.join(session, "State.json");
+    fs.writeFileSync(file, "{}");
+    assert.deepEqual(fs.readdirSync(session), ["State.json"]);
+    assert.equal(databases.factory.exists(session), true);
+  } finally {
+    Object.defineProperty(process, "platform", host);
+    databases.dispose();
     restore();
   }
 });

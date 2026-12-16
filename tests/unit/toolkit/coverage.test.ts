@@ -34,7 +34,12 @@ import { useMemorySessionDb } from "../../helpers/session-db.ts";
 // SECTION: In-memory review tree
 
 const REVIEW = "code-integration";
-const SPEC = { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` };
+
+// Rooted on the tree's drive: a driveless path resolves against the working directory's drive on Windows.
+const SPEC = {
+  path: path.join(path.parse(os.tmpdir()).root, "spec.md"),
+  hash: `sha256:${"a".repeat(64)}`,
+};
 
 interface Attempt {
   slot: string;
