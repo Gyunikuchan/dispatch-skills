@@ -54,6 +54,8 @@ test("turns: claude counts the last in-window message usage row fields once by s
     fs
   );
 
+  assert.deepEqual(result.childSessionIds?.toSorted(), ["1", "2"]);
+
   assert.deepEqual(result.rows, [
     {
       stage: "plan",

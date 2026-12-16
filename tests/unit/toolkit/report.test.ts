@@ -743,7 +743,7 @@ test("json write: report render writes diagnostics.json beside diagnostics.md", 
     assert.equal(
       readJson(diagnosticsJsonPath(f), withFields({ schemaVersion: numeric }))
         .schemaVersion,
-      1
+      2
     );
   } finally {
     f.cleanup();
@@ -776,7 +776,7 @@ test("json write: report render removes an earlier diagnostics.json when the new
 
   try {
     enableDiagnostics(f);
-    writeJson(diagnosticsJsonPath(f), { schemaVersion: 1, stale: true });
+    writeJson(diagnosticsJsonPath(f), { schemaVersion: 2, stale: true });
     failJsonRename(t, f.session);
     const rendered = await invoke(f, "report", "render");
 

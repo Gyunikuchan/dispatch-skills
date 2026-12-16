@@ -108,6 +108,7 @@ test("turns: codex counts resumed host and direct child usage row fields once by
     result.rows.map((row) => row.turns),
     [1, 1, 1, 1, 1, 1]
   );
+  assert.deepEqual(result.childSessionIds?.toSorted(), ["child", "grandchild"]);
   assert.deepEqual(
     result.rows.map((row) => [
       row.role,

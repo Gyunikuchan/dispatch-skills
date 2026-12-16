@@ -8,8 +8,10 @@ import { zstdCompressSync } from "node:zlib";
 
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
+  foldHostUsage,
   hostSessionId,
   nodeHostUsageFs,
+  readHostRaw,
   readHostUsage,
 } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import {
@@ -18,6 +20,7 @@ import {
   readTranscript,
   stageAt,
 } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { soleModelUsage } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type {
   HostUsageAdapter,
   HostUsageQuery,
@@ -1135,6 +1138,29 @@ test("dispatch role: each subagent response record takes the role of its agent a
   );
 });
 
+test("dispatch role: usage rows of one stage and model stay apart per role and merge within a role", () => {
+  const { rows } = readHostUsage(
+    "codex",
+    { ...input, env: () => "host" },
+    usageFs({}),
+    agentAdapter([
+      agentRow("a", "m", 1, "explorer"),
+      agentRow("b", "m", 2, "writer"),
+      agentRow("c", "m", 4, "explorer"),
+      agentRow("d", "m", 8),
+    ])
+  );
+
+  assert.deepEqual(
+    rows.map((row) => [row.dispatchRole, row.input]),
+    [
+      ["explorer", 5],
+      ["writer", 2],
+      ["unknown", 8],
+    ]
+  );
+});
+
 test("dispatch role: an agent beyond the label cap is unlabelled and its role is unknown", () => {
   const rows = Array.from({ length: 33 }, (_, index) =>
     agentRow(`actor-${index}`, "m", 1, "writer")
@@ -1482,4 +1508,91 @@ test("readHostUsage reports a missing named session with a reason the stored-fac
   });
 
   assert.equal(facts.hostUsages?.[0]?.unavailable, "host id not captured");
+});
+
+test("a sole model keeps its cache-write total and TTL split", () => {
+  assert.deepEqual(
+    soleModelUsage({
+      input: 1,
+      output: 2,
+      cacheRead: 3,
+      cacheWrite: 7,
+      cacheWrite5m: 4,
+      cacheWrite1h: 3,
+      reasoning: 5,
+    }),
+    {
+      input: 1,
+      output: 2,
+      cacheRead: 3,
+      cacheWrite: 7,
+      cacheWrite5m: 4,
+      cacheWrite1h: 3,
+      reasoning: 5,
+    }
+  );
+
+  assert.deepEqual(soleModelUsage({ input: 1, output: 2 }), {
+    input: 1,
+    output: 2,
+  });
+});
+
+test("response groups sum cache writes of the rows that report them", () => {
+  const write = (cacheWrite?: number) => ({
+    ...namedRow("host", "h", 100),
+    ...(cacheWrite !== undefined && { cacheWrite }),
+  });
+
+  const { adapters } = namedAdapter([
+    write(5),
+    write(7),
+    { ...namedRow("subagent", "s", 100), input: 1 },
+  ]);
+
+  const facts = readHostUsage(
+    "claude",
+    { ...input, env: () => "env" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(
+    facts.responses?.map((r) => [r.role, r.observed, r.cacheWrite]),
+    [
+      ["host", 2, 12],
+      ["subagent", 1, undefined],
+    ]
+  );
+});
+
+test("child session ids stay on the raw read and never reach folded facts", () => {
+  const { adapters } = namedAdapter([namedRow("host", "h", 100)]);
+
+  const withChildren = {
+    claude: {
+      ...adapters.claude,
+      read: (q: HostUsageQuery) => ({
+        ...adapters.claude.read(q),
+        childSessionIds: ["child-secret"],
+      }),
+    },
+  };
+
+  const named = { ...input, env: () => "env" };
+  const raw = readHostRaw("claude", named, usageFs({}), withChildren);
+  assert.deepEqual(raw.childSessionIds, ["child-secret"]);
+
+  for (const facts of [
+    foldHostUsage("claude", named, raw),
+    readHostUsage("claude", named, usageFs({}), withChildren),
+  ]) {
+    assert.equal(facts.rows.length, 1);
+    assert.doesNotMatch(JSON.stringify(facts), /child-secret|childSessionIds/u);
+  }
+
+  assert.deepEqual(readHostRaw(null, named, usageFs({})), {
+    rows: [],
+    unavailable: "no adapter",
+  });
 });

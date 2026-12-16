@@ -32,6 +32,7 @@ import {
 import {
   normalizeUsage,
   sanitizeFacts,
+  uncached,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
@@ -4694,7 +4695,31 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
   }
 });
 
-test("H4 and H10 agree on shared cache-read share of non-write input with cacheWrite > 0 and respect floors", () => {
+const hostWithCacheWrite = (cacheWrite: number) =>
+  heuristics({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "delegate",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 50_000,
+            cacheRead: 10_000,
+            cacheWrite,
+            output: 100,
+          },
+        ],
+      },
+    ],
+  });
+
+test("H4 and H10 agree on the shared cache-read share of input and cache tokens with cacheWrite > 0 and respect floors", () => {
   const findings = heuristics({
     phases: [{ key: "delegate", name: "delegate" }],
     reviews: [],
@@ -4741,39 +4766,21 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
   assert.equal(h10.category, "token-economy");
   assert.match(
     h4.evidence,
-    /cache read 40% of input \(40,000 of 100,000 tokens\)/u
+    /cache read 7% of input and cache tokens \(40,000 of 600,000 tokens\)/u
   );
   assert.match(
     h10.evidence,
-    /cache-read share of non-write input 40% \(40,000 of 100,000 tokens\)/u
+    /cache-read share of input and cache tokens 7% \(40,000 of 600,000 tokens\)/u
   );
 
-  const belowFloor = heuristics({
-    phases: [],
-    reviews: [],
-    invocations: [],
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [
-          {
-            stage: "delegate",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 59_999,
-            cacheRead: 40_000,
-            cacheWrite: 500_000,
-            output: 100,
-          },
-        ],
-      },
-    ],
-  });
-
+  // The 100,000-token floor counts input, cache read and cache write together.
   assert.equal(
-    belowFloor.some((f) => f.source === "H10"),
+    hostWithCacheWrite(39_999).some((f) => f.source === "H10"),
     false
+  );
+  assert.equal(
+    hostWithCacheWrite(40_000).some((f) => f.source === "H10"),
+    true
   );
 });
 
@@ -6351,6 +6358,39 @@ test("dispatch role: the allowlist keeps the invocation and delegate response ro
   assert.equal(facts.invocations[0]?.responses?.[1]?.dispatchRole, undefined);
 });
 
+const usageRow = (role: string, dispatchRole: string) => ({
+  stage: "implementation",
+  role,
+  model: "custom/model",
+  effort: null,
+  input: 1,
+  output: 1,
+  dispatchRole,
+});
+
+test("dispatch role: the allowlist keeps the role of a subagent usage row and drops a bad role and a host row's role", () => {
+  const facts = sanitizeFacts({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          usageRow("subagent", "writer"),
+          usageRow("subagent", "bogus"),
+          usageRow("host", "writer"),
+        ],
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    facts.hostUsages?.[0]?.rows.map((row) => row.dispatchRole),
+    ["writer", undefined, undefined]
+  );
+});
+
 const delegateResponse = (index: number) => ({
   stage: "implementation",
   role: "delegate",
@@ -6427,4 +6467,664 @@ test("model counters: the allowlist keeps per-model counters on host response re
   assert.deepEqual(facts.hostUsages?.[0]?.responses?.[0]?.models, {
     "model-a": { input: 2, output: 3, turns: 1 },
   });
+});
+
+// SECTION: Subagent host sessions
+
+interface TranscriptFamily {
+  [sessionId: string]: { lines: string[]; agents?: Record<string, string[]> };
+}
+
+const buffer = (lines: string[]) => Buffer.from(lines.join("\n"));
+
+/** A Claude store holding each session's transcript and the agent transcripts under it; `reads` and `statFailures` expose the port's use. */
+const claudeFamilyFs = (family: TranscriptFamily) => {
+  const reads: string[] = [];
+  const stats = new Map<string, number>();
+  const failAfterStats = new Map<string, number>();
+
+  const linesOf = (file: string) => {
+    const name = path.basename(file, ".jsonl");
+
+    return name.startsWith("agent-")
+      ? Object.values(family)
+          .flatMap(({ agents = {} }) => Object.entries(agents))
+          .find(([id]) => `agent-${id}` === name)?.[1]
+      : family[name]?.lines;
+  };
+
+  return {
+    reads,
+    /** The nth stat of a transcript throws, so a later read of it fails. */
+    failAfterStats,
+    list: (dir: string) => {
+      if (dir.endsWith("projects")) {
+        return ["p"];
+      }
+
+      return path.basename(dir) === "subagents"
+        ? Object.keys(
+            family[path.basename(path.dirname(dir))]?.agents ?? {}
+          ).map((id) => `agent-${id}.jsonl`)
+        : [];
+    },
+    stat: (file: string) => {
+      const name = path.basename(file);
+      stats.set(name, (stats.get(name) ?? 0) + 1);
+
+      if ((stats.get(name) ?? 0) > (failAfterStats.get(name) ?? Infinity)) {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }
+
+      const lines = linesOf(file);
+
+      return lines ? { size: buffer(lines).length, mtimeMs: 1_000_000 } : null;
+    },
+    read: (file: string) => {
+      reads.push(path.basename(file));
+
+      return buffer(defined(linesOf(file)));
+    },
+    decompress: null,
+  };
+};
+
+const hostCapture = (
+  f: ReturnType<typeof sessionFixture>,
+  hostId: string,
+  start: number,
+  end: number
+) => {
+  writeCapture(f.session, `${hostId}-${start}.json`, {
+    host: "claude",
+    hostId,
+    capture: { state: "completed", start, end },
+    phases: [{ key: "lint-run", name: "verification" }],
+    invocations: [],
+    reviews: [],
+  });
+};
+
+const familyFacts = (
+  f: ReturnType<typeof sessionFixture>,
+  hostFs: ReturnType<typeof claudeFamilyFs>,
+  env: Record<string, string> = {}
+) =>
+  sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete", {
+    manifest: {
+      ...readManifest(f.session),
+      createdAt: new Date(100).toISOString(),
+    },
+    deps: {
+      ...f.deps,
+      clock: () => 9000,
+      orchestrator: { platform: "claude" as const, model: "m" },
+      env,
+      hostUsageFs: hostFs,
+    },
+  });
+
+const inputOf = (
+  usage: { rows: { role: string; input: number }[] },
+  role: string
+) => usage.rows.filter((r) => r.role === role).reduce((n, r) => n + r.input, 0);
+
+test("a subagent that ran toolkit calls counts once under its parent whatever the capture order", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const hostFs = claudeFamilyFs({
+      "parent-id": {
+        lines: [usageLine("p1", 1050, 10, 1)],
+        agents: {
+          "child-aaa": [usageLine("a1", 5050, 20, 2)],
+          "child-bbb": [usageLine("b1", 350, 30, 3)],
+        },
+      },
+      "other-id": {
+        lines: [usageLine("o1", 2050, 40, 4)],
+        agents: { "other-sub": [usageLine("s1", 2060, 60, 6)] },
+      },
+    });
+
+    // One subagent captured before its parent's first capture and one after its last; the unrelated session sits between.
+    hostCapture(f, "child-bbb", 300, 400);
+    hostCapture(f, "parent-id", 1000, 1100);
+    hostCapture(f, "other-id", 2000, 2100);
+    hostCapture(f, "child-aaa", 5000, 5100);
+
+    const facts = familyFacts(f, hostFs);
+    const usages = facts.hostUsages ?? [];
+
+    assert.equal(usages.length, 2);
+    assert.equal(facts.unreadHostSessions, undefined);
+    // The parent's window grows to the later subagent's capture end, so its row at 5050 is counted.
+    assert.deepEqual(
+      usages.map((u) => [inputOf(u, "host"), inputOf(u, "subagent")]),
+      [
+        [10, 50],
+        [40, 60],
+      ]
+    );
+
+    // Labels continue across the kept sessions without overlap.
+    const labels = usages.flatMap((u) =>
+      (u.responses ?? []).flatMap((r) =>
+        r.agent === undefined ? [] : [r.agent]
+      )
+    );
+
+    assert.equal(new Set(labels).size, labels.length);
+    assert.equal(labels.filter((l) => l.startsWith("subagent-")).length, 3);
+
+    // Only a parent whose window grew reads twice.
+    assert.equal(hostFs.reads.filter((n) => n === "parent-id.jsonl").length, 2);
+    assert.equal(hostFs.reads.filter((n) => n === "other-id.jsonl").length, 1);
+
+    const serialized = JSON.stringify(facts);
+
+    for (const id of ["parent-id", "other-id", "child-aaa", "child-bbb"]) {
+      assert.equal(serialized.includes(id), false);
+    }
+
+    assert.equal(serialized.includes("childSessionIds"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a grandchild first linked through an absorbed child folds into the root parent and extends its window", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    // A real root read lists descendants at every depth, so the root lists the grandchild beside the child.
+    const grandchild = [usageLine("g1", 4060, 7, 1)];
+
+    const hostFs = claudeFamilyFs({
+      "parent-id": {
+        lines: [usageLine("p1", 1050, 10, 1)],
+        agents: {
+          "child-aaa": [usageLine("a1", 1060, 20, 2)],
+          "grand-ccc": grandchild,
+        },
+      },
+      "child-aaa": {
+        lines: [usageLine("c1", 350, 5, 5)],
+        agents: { "grand-ccc": grandchild },
+      },
+    });
+
+    // The child comes first in session order, so the grandchild links to it before the root claims it.
+    hostCapture(f, "child-aaa", 300, 400);
+    hostCapture(f, "parent-id", 1000, 1100);
+    hostCapture(f, "grand-ccc", 4000, 4100);
+
+    const usages = familyFacts(f, hostFs).hostUsages ?? [];
+
+    assert.equal(usages.length, 1);
+    assert.deepEqual(
+      [
+        inputOf(usages[0] ?? { rows: [] }, "host"),
+        inputOf(usages[0] ?? { rows: [] }, "subagent"),
+      ],
+      [10, 27]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a subagent stays its own host session when its parent's read is unavailable", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const hostFs = claudeFamilyFs({
+      "child-aaa": { lines: [usageLine("c1", 5050, 7, 1)] },
+    });
+
+    hostCapture(f, "parent-id", 1000, 1100);
+    hostCapture(f, "child-aaa", 5000, 5100);
+
+    const facts = familyFacts(f, hostFs);
+
+    assert.equal(facts.hostUsages?.length, 2);
+    assert.equal(facts.unreadHostSessions, 1);
+    assert.equal(inputOf(defined(facts.hostUsages?.[1]), "host"), 7);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a subagent stays its own host session when its parent's extended read fails", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const hostFs = claudeFamilyFs({
+      "parent-id": {
+        lines: [usageLine("p1", 1050, 10, 1)],
+        agents: { "child-aaa": [usageLine("a1", 1060, 20, 2)] },
+      },
+      "child-aaa": { lines: [usageLine("c1", 5050, 7, 1)] },
+    });
+
+    hostFs.failAfterStats.set("parent-id.jsonl", 2);
+    hostCapture(f, "parent-id", 1000, 1100);
+    hostCapture(f, "child-aaa", 5000, 5100);
+
+    const usages = familyFacts(f, hostFs).hostUsages ?? [];
+
+    assert.equal(usages.length, 2);
+    assert.deepEqual(
+      usages.map((u) => inputOf(u, "host")),
+      [10, 7]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("response labels stop at the shared cap across kept host sessions", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const agents = (prefix: string) =>
+      Object.fromEntries(
+        Array.from({ length: 20 }, (_, n) => [
+          `${prefix}-${n}`,
+          [usageLine(`${prefix}${n}`, 1050 + n, 1, 1)],
+        ])
+      );
+
+    const hostFs = claudeFamilyFs({
+      "first-id": {
+        lines: [usageLine("f1", 1050, 1, 1)],
+        agents: agents("fa"),
+      },
+      "second-id": {
+        lines: [usageLine("s1", 2050, 1, 1)],
+        agents: agents("sb"),
+      },
+    });
+
+    hostCapture(f, "first-id", 1000, 1100);
+    hostCapture(f, "second-id", 2000, 2100);
+
+    const [first, second] = familyFacts(f, hostFs).hostUsages ?? [];
+
+    const labelsOf = (usage: typeof first) =>
+      (usage?.responses ?? []).flatMap((r) =>
+        r.agent === undefined ? [] : [r.agent]
+      );
+
+    assert.equal(first?.agentsDropped, false);
+    assert.equal(second?.agentsDropped, true);
+    assert.equal(new Set([...labelsOf(first), ...labelsOf(second)]).size, 32);
+
+    const dropped = second?.responses?.filter(
+      (r) => r.agent === undefined && r.role === "subagent"
+    );
+
+    assert.ok((dropped?.length ?? 0) > 0);
+    assert.equal(
+      dropped?.every(
+        (r) => r.coverage === "partial" && r.dispatchRole === "unknown"
+      ),
+      true
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a round keeps the parent's host tokens when the rendering session is its absorbed subagent", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const review = "plan-a";
+    workloadRound(f.session, review, 1);
+    // A capture without a host id belongs to the rendering host, here the subagent.
+    workloadCapture(
+      f.session,
+      "run",
+      { start: 1000, end: 1100 },
+      "review-run-plan",
+      [reviewRun(roundSubject(f.session, review, 1))],
+      { host: "claude" }
+    );
+    hostCapture(f, "parent-id", 3000, 3100);
+
+    const hostFs = claudeFamilyFs({
+      "parent-id": {
+        lines: [usageLine("p1", 1050, 10, 1)],
+        agents: { "child-aaa": [usageLine("a1", 1060, 20, 2)] },
+      },
+    });
+
+    const facts = familyFacts(f, hostFs, {
+      CLAUDE_CODE_SESSION_ID: "child-aaa",
+    });
+
+    const row = defined(facts.roundWorkload?.[0]);
+
+    assert.equal(facts.hostUsages?.length, 1);
+    assert.equal(facts.unreadHostSessions, undefined);
+    assert.equal(row.hostTokens, 11);
+    assert.equal(row.hostReasoningInOutput, true);
+    assert.deepEqual(row.hostModels?.["m#"]?.bands?.le100k, {
+      input: 10,
+      output: 1,
+    });
+
+    // The stored round survives the allowlist, bands included.
+    assert.deepEqual(
+      sanitizeFacts(structuredClone(facts)).roundWorkload?.[0]?.hostModels,
+      row.hostModels
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review facts record fix-induced counts and invocations record their review round", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const review = "plan-a";
+    const roster = [rosterSlot("claude[0]", "claude")];
+
+    saveRound({
+      session: f.session,
+      review,
+      round: 1,
+      roster,
+      outcomes: doneOutcomes,
+      findings: [
+        causeFinding("R1-F001", "fix-induced"),
+        causeFinding("R1-F002", "fix-induced"),
+        causeFinding("R1-F003", "original"),
+      ],
+    });
+    saveRound({
+      session: f.session,
+      review,
+      round: 2,
+      roster,
+      outcomes: doneOutcomes,
+      findings: [causeFinding("R2-F001", "original")],
+    });
+
+    const subjects = [
+      roundSubject(f.session, review, 1),
+      roundSubject(f.session, review, 2),
+    ];
+
+    workloadCapture(
+      f.session,
+      "r1",
+      { start: 1000, end: 1100 },
+      "review-run-plan",
+      [reviewRun(defined(subjects[0]))]
+    );
+    workloadCapture(
+      f.session,
+      "r2",
+      { start: 2000, end: 2100 },
+      "review-run-plan",
+      [reviewRun(defined(subjects[1]))]
+    );
+    workloadCapture(f.session, "lint", { start: 3000, end: 3100 }, "lint-run", [
+      { ...reviewRun("a".repeat(16)), phase: "lint-run" },
+    ]);
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.deepEqual(
+      facts.reviews.map((r) => [r.round, r.fixInduced]),
+      [
+        [1, 2],
+        [2, undefined],
+      ]
+    );
+    assert.deepEqual(
+      facts.invocations
+        .map((i) => i.reviewRound)
+        .filter((round) => round !== undefined)
+        .toSorted((a, b) => a - b),
+      [1, 2]
+    );
+    // Only the non-review launch lacks a round, so an absent round never reads as round 0.
+    assert.deepEqual(
+      facts.invocations
+        .filter((i) => i.reviewRound === undefined)
+        .map((i) => i.phase),
+      ["lint-run"]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a superseded generation's launches record the round of their review", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    workloadRound(f.session, "plan-a", 3, 2);
+    workloadCapture(
+      f.session,
+      "old",
+      { start: 1000, end: 1100 },
+      "review-run-plan",
+      [reviewRun(roundSubject(f.session, "plan-a", 3, 1))]
+    );
+    workloadCapture(
+      f.session,
+      "new",
+      { start: 2000, end: 2100 },
+      "review-run-plan",
+      [reviewRun(roundSubject(f.session, "plan-a", 3, 2))]
+    );
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.deepEqual(
+      facts.invocations.map((i) => [i.superseded === true, i.reviewRound]),
+      [
+        [true, 3],
+        [false, 3],
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+const verbOf = (
+  records: Fold["records"],
+  prepare?: (session: string) => void
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    prepare?.(f.session);
+
+    return sessionFacts(
+      f.session,
+      { records, lastSeq: records.length },
+      "complete"
+    ).verb;
+  } finally {
+    f.cleanup();
+  }
+};
+
+const record = (kind: string, data: JsonObject) =>
+  stageRecord(1, kind, 1, data);
+
+test("the verb comes from the first artifact the ledger or round state holds", () => {
+  const bind = (data: JsonObject) => [record("bind", data)];
+  const cycle = [cycleRecord(1, 1, 1)];
+
+  assert.equal(
+    verbOf([
+      record("writer", { task: "T1", phase: "launched" }),
+      ...bind({ spec: "s", plan: "p", design: "d" }),
+    ]),
+    "implement"
+  );
+  assert.equal(verbOf(bind({ spec: "s", plan: "p", design: "d" })), "plan");
+  assert.equal(verbOf(bind({ spec: "s", design: "d" })), "design");
+  assert.equal(
+    verbOf([], (session) => {
+      workloadRound(session, "plan-a", 1);
+    }),
+    "review"
+  );
+  assert.equal(verbOf(cycle), "verify");
+  assert.equal(verbOf([record("confirm", {})]), "spec");
+  assert.equal(verbOf(bind({ spec: "s" })), "spec");
+  assert.equal(verbOf([]), undefined);
+});
+
+test("the start instant is the full UTC time beside the date-only pricing day", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    workloadCapture(
+      f.session,
+      "first",
+      { start: 1_767_225_600_123, end: 1_767_225_700_000 },
+      "lint-run"
+    );
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.equal(facts.startedAt, "2026-01-01");
+    assert.equal(facts.startedAtInstant, "2026-01-01T00:00:00.123Z");
+
+    for (const startedAtInstant of [
+      "2026-01-01",
+      "2026-02-30T00:00:00.000Z",
+      "2026-01-01T00:00:00Z",
+      "2026-01-01T01:00:00.000+01:00",
+      5,
+    ]) {
+      assert.equal(
+        sanitizeFacts({ startedAtInstant }).startedAtInstant,
+        undefined
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the allowlist keeps the new counters and verbs and drops invalid ones", () => {
+  const clean = sanitizeFacts({
+    verb: "verify",
+    reviews: [
+      { round: 1, fixInduced: 2 },
+      { round: 2, fixInduced: 0 },
+      { round: 3, fixInduced: -1 },
+    ],
+    invocations: [1, 0, 1.5, -2].map((reviewRound) => ({
+      phase: "p",
+      surface: "cli",
+      reviewRound,
+    })),
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [],
+        responses: [
+          {
+            stage: "implementation",
+            role: "subagent",
+            agent: "subagent-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 2,
+            uncachedInput: 5,
+            cacheWrite: 9,
+          },
+          {
+            stage: "implementation",
+            role: "host",
+            basis: "claude-assistant-message",
+            coverage: "unknown",
+            cacheWrite: 9,
+          },
+        ],
+      },
+    ],
+    roundWorkload: [
+      {
+        review: `review-${"a".repeat(16)}`,
+        round: 1,
+        hostModels: {
+          "m#high": {
+            input: 4,
+            output: 1,
+            bands: { le100k: { input: 4, output: 1 } },
+          },
+        },
+        hostReasoningInOutput: false,
+      },
+      {
+        review: `review-${"a".repeat(16)}`,
+        round: 2,
+        hostModels: { "m#": { input: -1, output: 1 } },
+        hostReasoningInOutput: "yes",
+      },
+    ],
+    phases: [],
+  });
+
+  assert.equal(clean.verb, "verify");
+  assert.deepEqual(
+    clean.reviews.map((r) => r.fixInduced),
+    [2, undefined, undefined]
+  );
+  assert.deepEqual(
+    clean.invocations.map((i) => i.reviewRound),
+    [1, undefined, undefined, undefined]
+  );
+  assert.deepEqual(
+    clean.hostUsages?.[0]?.responses?.map((r) => r.cacheWrite),
+    [9, undefined]
+  );
+  assert.deepEqual(clean.roundWorkload?.[0]?.hostModels, {
+    "m#high": {
+      input: 4,
+      output: 1,
+      bands: { le100k: { input: 4, output: 1 } },
+    },
+  });
+  assert.equal(clean.roundWorkload?.[0]?.hostReasoningInOutput, false);
+  assert.equal(clean.roundWorkload?.[1]?.hostModels, undefined);
+  assert.equal(clean.roundWorkload?.[1]?.hostReasoningInOutput, undefined);
+  assert.equal(
+    sanitizeFacts({ verb: "ship", phases: [], invocations: [], reviews: [] })
+      .verb,
+    undefined
+  );
+});
+
+test("uncached tokens add reasoning only where the platform counts it apart from output", () => {
+  const usage = { input: 10, cacheWrite: 4, output: 3, reasoning: 5 };
+
+  assert.equal(uncached(usage, false), 22);
+  assert.equal(uncached(usage, true), 17);
+  assert.equal(uncached(usage, undefined), 17);
 });

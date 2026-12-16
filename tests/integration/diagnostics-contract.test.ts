@@ -57,6 +57,8 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
     "Tool calls (tool turns)",
     "Rate basis",
     "Uncached input / turn",
+    "New input / turn",
+    "Roles / coverage",
     "Dispatch role",
     "Attempt id",
     "diagnostics.json",
@@ -67,6 +69,7 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
 
   for (const heading of [
     "### Spend & Turns by Role",
+    "### Spend & Turns by Tier",
     "### Spend & Turns by Stage",
     "### Turns & context efficiency by agent",
     "### Responder yield",
@@ -109,11 +112,21 @@ type DiagnosticsJson = Extract<ReportModel, { truncated: false }>;
 
 // `satisfies` refuses a missing or extra key, so each set lists exactly the serialized keys.
 const JSON_KEYS = {
+  provenance: true,
+  warnings: true,
   summary: true,
+  reviewHealth: true,
   roles: true,
+  tiers: true,
   stages: true,
   costDrivers: true,
-  reviewHealth: true,
+  grounding: true,
+  tokensByPlatform: true,
+  tokensByStage: true,
+  phases: true,
+  recovery: true,
+  roundTiming: true,
+  roundWorkload: true,
   agents: true,
   findings: true,
   invocations: true,
@@ -125,6 +138,182 @@ const AGENT_KEYS = {
   noLabel: true,
   responseRows: true,
 } satisfies Record<keyof DiagnosticsJson["agents"], true>;
+
+type Row<
+  K extends
+    | "tiers"
+    | "grounding"
+    | "tokensByPlatform"
+    | "tokensByStage"
+    | "phases"
+    | "roundTiming"
+    | "roundWorkload"
+    | "invocations",
+> = DiagnosticsJson[K][number];
+
+const NESTED_KEYS = {
+  provenance: {
+    version: true,
+    build: true,
+    verb: true,
+    level: true,
+    hosts: true,
+    os: true,
+    startedAt: true,
+    rateBasis: true,
+    collection: true,
+    retroState: true,
+  } satisfies Record<keyof DiagnosticsJson["provenance"], true>,
+  "reviewHealth.roundRows": {
+    run: true,
+    review: true,
+    round: true,
+    totalRounds: true,
+    wallMs: true,
+    cliOnly: true,
+    hostTurns: true,
+    reviewerTurns: true,
+    accepted: true,
+    rejected: true,
+    recurring: true,
+  } satisfies Record<
+    keyof DiagnosticsJson["reviewHealth"]["roundRows"][number],
+    true
+  >,
+  tiers: {
+    tier: true,
+    label: true,
+    roles: true,
+    coverage: true,
+    limited: true,
+    share: true,
+    cost: true,
+    tokens: true,
+    cacheHit: true,
+    llmTurns: true,
+    toolCalls: true,
+    toolTurns: true,
+  } satisfies Record<keyof Row<"tiers">, true>,
+  recovery: {
+    coverage: true,
+    extraLaunches: true,
+    reworkLaunches: true,
+    nudges: true,
+    wrapUps: true,
+    writerRelaunches: true,
+    failedAttempts: true,
+    failedDriverMs: true,
+    wasteCost: true,
+    wasteShare: true,
+    wastePartial: true,
+    byCause: true,
+    reviewChurn: true,
+  } satisfies Record<keyof DiagnosticsJson["recovery"], true>,
+  phases: {
+    run: true,
+    phase: true,
+    outcome: true,
+    wallMs: true,
+    driverMs: true,
+    hostMs: true,
+    userMs: true,
+    invocations: true,
+    input: true,
+    cacheRead: true,
+    cacheWrite: true,
+    output: true,
+    coverage: true,
+    cost: true,
+  } satisfies Record<keyof Row<"phases">, true>,
+  tokensByPlatform: {
+    platform: true,
+    reasoning: true,
+    input: true,
+    cacheRead: true,
+    cacheWrite: true,
+    output: true,
+    coverage: true,
+    costNotes: true,
+    cost: true,
+  } satisfies Record<keyof Row<"tokensByPlatform">, true>,
+  tokensByStage: {
+    stage: true,
+    platform: true,
+    role: true,
+    model: true,
+    effort: true,
+    reasoning: true,
+    input: true,
+    cacheRead: true,
+    cacheWrite: true,
+    output: true,
+    coverage: true,
+    costNotes: true,
+    cost: true,
+  } satisfies Record<keyof Row<"tokensByStage">, true>,
+  grounding: {
+    run: true,
+    phase: true,
+    evidence: true,
+    assessment: true,
+    proposedChange: true,
+  } satisfies Record<keyof Row<"grounding">, true>,
+  roundTiming: {
+    run: true,
+    review: true,
+    round: true,
+    slot: true,
+    wallMs: true,
+    criticalPath: true,
+  } satisfies Record<keyof Row<"roundTiming">, true>,
+  roundWorkload: {
+    run: true,
+    review: true,
+    round: true,
+    kind: true,
+    callsTotal: true,
+    hostTokens: true,
+    hostTurns: true,
+    reviewerTurns: true,
+  } satisfies Record<keyof Row<"roundWorkload">, true>,
+  invocations: {
+    run: true,
+    id: true,
+    phase: true,
+    platform: true,
+    model: true,
+    effort: true,
+    durationMs: true,
+    outcome: true,
+  } satisfies Record<keyof Row<"invocations">, true>,
+  "agents.rows": {
+    run: true,
+    id: true,
+    dispatchRole: true,
+    cost: true,
+    costPartial: true,
+  } satisfies Record<keyof DiagnosticsJson["agents"]["rows"][number], true>,
+  "agents.responseRows": {
+    stage: true,
+    role: true,
+    basis: true,
+    agent: true,
+    dispatchRole: true,
+    observed: true,
+    coverage: true,
+    matchedObserved: true,
+    matchedUncachedInput: true,
+    uncachedInputPerResponse: true,
+    newInputPerTurn: true,
+    model: true,
+    cost: true,
+    toolCalls: true,
+    toolTurns: true,
+  } satisfies Record<
+    keyof DiagnosticsJson["agents"]["responseRows"][number],
+    true
+  >,
+};
 
 test("diagnostics-format.md lists the serialized JSON keys and the stored prompt bands", () => {
   const format = read("references/diagnostics-format.md");
@@ -150,4 +339,9 @@ test("diagnostics-format.md lists the serialized JSON keys and the stored prompt
     ),
     "prompt-size band list"
   );
+
+  // NOTE: parity: the doc names each provenance key the model serializes.
+  for (const key of Object.keys(NESTED_KEYS.provenance)) {
+    assert.ok(format.includes(`\`${key}\``), key);
+  }
 });

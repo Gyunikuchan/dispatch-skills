@@ -2230,7 +2230,7 @@ test("diagnostics report: heuristic H4 fires above threshold and stays silent at
 
     assert.match(
       finding.evidence,
-      /codex: cache read 30% of input \(300 of 1,000 tokens\) across 1 invocation\./u
+      /codex: cache read 30% of input and cache tokens \(300 of 1,000 tokens\) across 1 invocation\./u
     );
   }
 

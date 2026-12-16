@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-10
+- **Updated**: 2026-12-17
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -25,20 +25,24 @@ A hash-tracked JSON rate table stores USD rates per million tokens, prompt-size 
 ### Banded tier pricing and model ID matching
 
 - **Tier pricing with range fallback:** A band within one tier prices the whole request at that tier. A band straddling a threshold, an unsplit aggregate above the lowest threshold, or an unsplit cache write with differing lifetime rates renders a `low–high` range with a named reason. Reasoning tokens add output-rate cost and count toward billed tokens only where reported separately from output (OpenCode and Antigravity).
-- **Model ID resolution:** Qualified IDs match case-insensitively against exact `route/model`, then `route/*`, then the longest generic model prefix after stripping route and version suffixes (covering Bedrock, Vertex and dated aliases). Each priced unit records its rate origin, match kind and tariff period without exposing local override secrets.
+- **Model ID resolution:** Qualified IDs match case-insensitively against exact `route/model`, then `route/*`, then the longest generic model prefix after stripping route and version suffixes (covering Bedrock, Vertex and dated aliases). Suffix stripping repeats until the ID is stable, so stacked suffixes such as `-20260101-free` or `:free` resolve to the base model's list rate. Each priced unit records its rate origin, match kind and tariff period without exposing local override secrets.
 
 ### Coverage notes and compaction-safe placement
 
-Session and comparison reports share coverage calculations and separate unpriced models from missing-telemetry gaps. Native slots rely on host-subagent transcript rows, not a synthetic estimate, to avoid double counting; Copilot stays a documented telemetry gap. Cost totals appear in visible executive sections (`Summary`, `Spend & Turns`, `Cost drivers`, `Review health`) ahead of the collapsed Tier-2 `<details>` breakdowns and the Tier-3 Appendix, so cost visibility survives report compaction.
+Session and comparison reports share coverage calculations and separate unpriced models from missing-telemetry gaps. Native slots rely on host-subagent transcript rows, not a synthetic estimate, to avoid double counting. A host session that a captured host session spawned as a subagent is read once: the render drops the child session and extends the parent's window to the child's end, because a platform that runs a subagent as its own host session otherwise counts its usage under both; Copilot stays a documented telemetry gap. Cost totals appear in visible executive sections (`Summary`, `Spend & Turns`, `Cost drivers`, `Review health`) ahead of the collapsed Tier-2 `<details>` breakdowns and the Tier-3 Appendix, so cost visibility survives report compaction.
 
 ### One compacted model, two formatters
 
 `renderDiagnostics` builds one compacted report model; `diagnostics.md` and `diagnostics.json` are two formatters of it. The JSON serialiser reads no run facts, so a JSON number is the model value that the table cell formats.
 
-- **Schema version 1:** holds the Summary, role, stage, cost-driver, review-health and agent sections, the findings and the invocation rows; other sections stay in the Markdown only. Version 1 makes no compatibility promise across versions. A reader checks `schemaVersion` and `truncated` before any other key.
+- **Schema version 2:** holds the full model: provenance, warnings, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. Version 2 makes no compatibility promise across versions; a reader skips version 1. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
 - **Value states:** a lower bound, an unavailable value and a not-applicable value are separate explicit states, never a formatted string or a bare `0`.
 - **Write order and failure rule:** each render removes an earlier `diagnostics.json`, writes the report, then writes the JSON, each through a temporary file and a rename. A failed JSON write keeps the new report, leaves no JSON and returns the warning `diagnostics.json not written (<code>)`, which holds no path. A failed removal writes nothing, so the earlier pair remains. A report write that fails after the removal writes nothing more. No JSON from an earlier render stays beside a newer report.
 - **Byte cut:** the report keeps its byte cut as a guard. Lists that compaction cannot fold have caps that print an omitted count, so the cut does not fire for the measured fixtures. If it fires, the JSON holds only `schemaVersion` and `truncated: true`.
+
+### Tier rollup and delegate-only phases
+
+`### Spend & Turns by Tier` folds host, subagent and delegate units into six Dispatch tiers (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) by Dispatch role and review stage, so a maintainer sees which tier tuning moves. A host gap joins `Host` and a subagent gap `Unknown`, so Tier rows reconcile with Role rows. `### Phases` covers delegates and toolkit calls only, because attributing host and subagent spend to a phase by time guessed at overlap; that spend stays in the Stage table. `Waste / recovery` splits retry waste from failed-attempt driver time and from review churn, which heuristics `H11` and `H12` price against run cost.
 
 ### Roles from launch records
 

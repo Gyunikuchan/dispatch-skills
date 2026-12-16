@@ -1,5 +1,7 @@
+import { formatCost } from "../../lib/pricing.ts";
 import type { Cost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
+import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
@@ -13,7 +15,9 @@ import {
   ROUTING_STATES,
 } from "./diagnostics-types.ts";
 import type {
+  AgentRow,
   Category,
+  CostValue,
   CountValue,
   Finding,
   FindingSources,
@@ -25,24 +29,32 @@ import type {
 import { plural } from "./sanitize.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
-const DIAGNOSTIC_THRESHOLDS = {
+export const DIAGNOSTIC_THRESHOLDS = {
   reviewRounds: 3,
   minSamples: 3,
   rejectedShare: 0.5,
   cacheReadShare: 0.5,
   invocationShare: 0.5,
   minCacheTokens: 100_000,
+  hotspotShare: 0.35,
+  churnShare: 0.2,
+  hotspotMinUsd: 1,
 } as const;
 
 export const NON_REVIEW_STAGES = new Set<string>(
   STAGE_ORDER.filter((stage) => !stage.endsWith(" review"))
 );
 
+// NOTE: the total matches the report's `Cache hit` denominator: input, cache reads and cache writes.
 const cacheReadMetrics = (
-  items: readonly { input: number; cacheRead?: number }[]
+  items: readonly { input: number; cacheRead?: number; cacheWrite?: number }[]
 ) => {
   const cacheRead = sum(items.map((item) => item.cacheRead)) ?? 0;
-  const total = cacheRead + (sum(items.map((item) => item.input)) ?? 0);
+
+  const total =
+    cacheRead +
+    (sum(items.map((item) => item.input)) ?? 0) +
+    (sum(items.map((item) => item.cacheWrite)) ?? 0);
 
   return { cacheRead, total, share: total > 0 ? cacheRead / total : undefined };
 };
@@ -67,6 +79,7 @@ export const bySeverity = <T extends { category: Category }>(
 interface DraftSources {
   reviews?: readonly string[];
   attempts?: readonly string[];
+  agents?: readonly string[];
   recordKind?: RecordKind;
   omitted?: CountValue;
 }
@@ -541,7 +554,7 @@ const h4PlatformCache = (
       source: "H4",
       category: "token-economy",
       component: "scripts/toolkit/domain/prompt.ts",
-      evidence: `${platform}: cache read ${pct(share)} of input (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
+      evidence: `${platform}: cache read ${pct(share)} of input and cache tokens (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
       impact: "Uncached input is billed and processed in full on every launch.",
       proposedFix:
         "Put stable content (rules, templates, shared context) before per-voice and per-round content so platform prompt caches hit.",
@@ -578,7 +591,7 @@ const h10RecordCache = (record: HostUsageFacts, add: AddFinding) => {
       source: "H10",
       category: "token-economy",
       component: "SKILL.md",
-      evidence: `${platform} ${role}: cache-read share of non-write input ${pct(share)} (${num(cacheRead)} of ${num(total)} tokens).`,
+      evidence: `${platform} ${role}: cache-read share of input and cache tokens ${pct(share)} (${num(cacheRead)} of ${num(total)} tokens).`,
       impact:
         "Low prompt-cache reuse forces the host or subagents to reprocess stable context at full input rates.",
       proposedFix:
@@ -597,7 +610,7 @@ const h5DominantInvocation = (
 
   // Cache reads are cheap and dominate long sessions, so rank launches by uncached tokens; zero-usage failures are not samples.
   const sizes = metered.flatMap((i) => {
-    const value = uncached(i.usage);
+    const value = uncached(i.usage, i.usage.reasoningInOutput);
 
     return value > 0 ? [[i, value] as const] : [];
   });
@@ -699,28 +712,150 @@ const listedSources = (
   {
     reviews = [],
     attempts = [],
+    agents = [],
     recordKind,
     omitted = exactCount(0),
   }: DraftSources,
   run: number
-): FindingSources => {
-  const listed = {
-    state: "listed" as const,
-    reviews: reviews.map((id) => ({ run, id })),
-    attempts: attempts.map((id) => ({ run, id })),
-  };
+): FindingSources => ({
+  state: "listed",
+  reviews: reviews.map((id) => ({ run, id })),
+  attempts: attempts.map((id) => ({ run, id })),
+  // NOTE: `agents` and `recordKind` appear only when set; the JSON key order is reviews, attempts, agents, recordKind, omitted.
+  ...(agents.length > 0 && { agents: agents.map((id) => ({ run, id })) }),
+  ...(recordKind !== undefined && { recordKind }),
+  omitted,
+});
 
-  // NOTE: `recordKind` sits between `attempts` and `omitted` in the JSON key order, so both shapes are built in place.
-  return recordKind === undefined
-    ? { ...listed, omitted }
-    : { ...listed, recordKind, omitted };
+/** One host or subagent `(stage, platform, role, model, effort)` group of a run, with its dispatch role and priced cost. */
+export interface CostGroup {
+  stage: string;
+  platform: string;
+  role: string;
+  model: string;
+  effort: string;
+  dispatchRole: DispatchRole;
+  cost: Cost;
+}
+
+/** The spend a run's cost-weighted findings compare against: its priced total, its host and subagent groups, its agents, and its past-cap review churn. */
+export interface CostContext {
+  total: Cost | undefined;
+  groups: readonly CostGroup[];
+  agents: readonly AgentRow[];
+  pastCap?: { reviews: readonly string[]; rounds: number; cost: CostValue };
+}
+
+const midOf = (cost: { low: number; high: number }) =>
+  (cost.low + cost.high) / 2;
+
+const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
+  explorer: "references/grounding.md",
+  writer: "references/verbs/implement.md",
+  reviewer: "references/review-rules.md",
 };
 
-/** Deterministic findings (H1–H5, H8–H10) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced. */
+/** The Dispatch file that routes a role's work; host, utility and unmatched roles route through the skill itself. */
+const costComponentOf = (role: DispatchRole) =>
+  COST_COMPONENTS[role] ?? "SKILL.md";
+
+const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
+  const T = DIAGNOSTIC_THRESHOLDS;
+
+  if (costs.total?.priced !== true || midOf(costs.total) <= 0) {
+    return;
+  }
+
+  const totalMid = midOf(costs.total);
+
+  const heavy = (cost: Cost) =>
+    cost.priced &&
+    midOf(cost) > T.hotspotMinUsd &&
+    midOf(cost) / totalMid > T.hotspotShare;
+
+  const evidenceOf = (label: string, cost: Cost) =>
+    `${label}: ${formatCost(cost)} of ${formatCost(costs.total)} priced run cost (${pct(midOf(cost) / totalMid)}).`;
+
+  for (const g of costs.groups.filter((group) => heavy(group.cost))) {
+    add({
+      source: "H11",
+      category: "token-economy",
+      component: costComponentOf(g.dispatchRole),
+      evidence: evidenceOf(
+        `${g.platform} ${g.role} ${g.model} (${g.effort}) in ${g.stage}`,
+        g.cost
+      ),
+      impact:
+        "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
+      proposedFix:
+        "Narrow what that role reads and repeats, lower its effort, or route that work to a cheaper model.",
+      sources: { recordKind: "host usage" },
+    });
+  }
+
+  for (const a of costs.agents) {
+    if (a.cost === undefined || !heavy(a.cost)) {
+      continue;
+    }
+
+    add({
+      source: "H11",
+      category: "token-economy",
+      component: costComponentOf(a.dispatchRole),
+      evidence: evidenceOf(`${a.dispatchRole} agent ${a.id}`, a.cost),
+      impact:
+        "One agent dominates the run's priced spend across its stages; its brief or exploration scope likely drives most of it.",
+      proposedFix:
+        "Narrow that agent's brief and scope, cap its turns, or assign it a cheaper model.",
+      sources: { agents: [a.id] },
+    });
+  }
+};
+
+const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
+  const T = DIAGNOSTIC_THRESHOLDS;
+  const { pastCap, total } = costs;
+
+  if (
+    pastCap === undefined ||
+    pastCap.rounds === 0 ||
+    !("low" in pastCap.cost) ||
+    total?.priced !== true ||
+    midOf(total) <= 0
+  ) {
+    return;
+  }
+
+  const share = midOf(pastCap.cost) / midOf(total);
+
+  if (midOf(pastCap.cost) <= T.hotspotMinUsd || share <= T.churnShare) {
+    return;
+  }
+
+  const keys = pastCap.reviews.filter((r) => reviewSubjectKey(r) !== undefined);
+
+  add({
+    source: "H12",
+    category: "review-convergence",
+    component: "references/review-rules.md",
+    evidence: `${plural(pastCap.rounds, "review round")} past the cap: ${formatCost({ ...pastCap.cost, priced: true, reasons: new Set() })} of ${formatCost(total)} priced run cost (${pct(share)}).`,
+    impact:
+      "Rounds past the cap add reviewer launches and host ruling turns that the rounds before it did not settle.",
+    proposedFix:
+      "Follow the step-back procedure at the cap: rewrite the churning units, re-author the artifact, or narrow scope.",
+    sources: {
+      reviews: keys,
+      omitted: exactCount(pastCap.reviews.length - keys.length),
+    },
+  });
+};
+
+/** Deterministic findings (H1–H5, H8–H12) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced; `costs` is the run's own spend. */
 export const heuristics = (
   run: RunFacts,
   runNumber = 1,
-  costOf?: InvocationCost
+  costOf?: InvocationCost,
+  costs?: CostContext
 ): Finding[] => {
   const out: Finding[] = [];
 
@@ -744,6 +879,11 @@ export const heuristics = (
   h5DominantInvocation(run, metered, add);
   h8RejectedTools(run, add);
   h9Relaunches(run, add);
+
+  if (costs !== undefined) {
+    h11CostHotspots(costs, add);
+    h12ReviewChurn(costs, add);
+  }
 
   return bySeverity(out);
 };

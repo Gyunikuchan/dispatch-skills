@@ -125,6 +125,61 @@ test("model id matching strips provider prefixes and version suffixes and takes 
   }
 });
 
+test("model id matching prices bare and stacked free suffixes at the list price", () => {
+  const pricer = resolvePricing(
+    {
+      asOf: "2026-01-01",
+      source: [],
+      models: {
+        "muse-ember-1.1": { rates: { input: 2, output: 8 } },
+        "deepseek-v4.1-flash": { rates: { input: 1, output: 4 } },
+      },
+    },
+    { "opencode-go/muse-ember-1.1-free": ZERO }
+  );
+
+  assert.ok(pricer);
+  const usage = { input: 1_000_000, output: 0 };
+  const low = (id: string) => pricer.price(id, usage).low;
+
+  for (const id of [
+    "openrouter/muse-ember-1.1-free",
+    "openrouter/muse-ember-1.1-20260101-free",
+    "openrouter/muse-ember-1.1-free-20260101",
+    "muse-ember-1.1:free",
+  ]) {
+    assert.equal(low(id), 2, id);
+  }
+
+  for (const id of [
+    "openrouter/deepseek-v4.1-flash:free",
+    "openrouter/deepseek-v4.1-flash@20260101:free",
+    "OpenRouter/DeepSeek-V4.1-Flash:FREE",
+  ]) {
+    assert.equal(low(id), 1, id);
+  }
+
+  assert.equal(
+    low("opencode-go/muse-ember-1.1-free"),
+    0,
+    "a qualified override beats suffix stripping"
+  );
+  assert.equal(pricer.price("openrouter/unlisted:free", usage).priced, false);
+  assert.equal(pricer.price("free", usage).priced, false);
+});
+
+test("a free-suffixed model reporting cache writes stays unpriced without cache-write rates", () => {
+  const cost = custom({
+    "muse-ember-1.1": { rates: { input: 2, output: 8 } },
+  }).price("openrouter/muse-ember-1.1:free", {
+    input: 0,
+    output: 0,
+    cacheWrite: 1000,
+  });
+
+  assert.deepEqual([cost.priced, reasonsOf(cost)], [false, ["unpriced model"]]);
+});
+
 test("model id matching lets a provider wildcard override win and a longer override key beat a shorter one", () => {
   const pricer = resolvePricing(
     {

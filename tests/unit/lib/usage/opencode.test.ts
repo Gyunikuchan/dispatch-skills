@@ -179,6 +179,24 @@ test("turns: opencode host usage keeps each message model and effort for host an
   assert.ok(!JSON.stringify(result).includes(opencodeDbPath("/home", session)));
 });
 
+test("opencode host read lists each child session once and never the root", () => {
+  const raw = opencode.read(
+    { ...query, sessionId: "ses_host-1", collectResponses: true },
+    port(() => ({
+      messages: [
+        message(0, 100, "m", null, 1, 1, { sessionId: "ses_host-1" }),
+        message(1, 200, "m", null, 1, 1, { sessionId: "ses_child-1" }),
+        message(2, 300, "m", null, 1, 1, { sessionId: "ses_child-2" }),
+        message(1, 400, "m", null, 1, 1, { sessionId: "ses_child-1" }),
+      ],
+      skipped: 0,
+      truncated: null,
+    }))
+  );
+
+  assert.deepEqual(raw.childSessionIds, ["ses_child-1", "ses_child-2"]);
+});
+
 test("opencode host usage notes skipped messages and row and session caps", () => {
   const rows = readHostUsage(
     "opencode",

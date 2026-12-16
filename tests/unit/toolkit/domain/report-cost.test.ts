@@ -14,12 +14,15 @@ import type {
   CostReason,
   Pricer,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import {
   DIAGNOSTIC_LIMITS,
   formatDuration,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
+  CostValue,
+  CountValue,
   InvocationFacts,
   RunFacts,
   Usage,
@@ -406,7 +409,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.match(text, /priced 1 · unpriced 2/mu);
   }
 
-  // phase cost sums Platform delegates and host rows by phase, with the rest in unattributed phase and a run total
+  // phase cost sums Platform delegates by phase, with orphan delegates in unattributed phase; host and subagent cost stays out of Phases
   {
     const run = facts({
       phases: [
@@ -439,10 +442,10 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         1
       )[0];
 
-    assert.equal(costOf("plan · p1"), "~$10.00");
-    assert.equal(costOf("implementation · p2"), "~$3.00");
-    assert.equal(costOf("unattributed phase"), "~$8.00");
-    assert.equal(costOf("all phases"), "~$21.00");
+    assert.equal(costOf("plan · p1"), "—");
+    assert.equal(costOf("implementation · p2"), "~$1.00");
+    assert.equal(costOf("unattributed phase"), "~$2.00");
+    assert.equal(costOf("all phases"), "~$3.00");
     assert.match(
       text,
       /^- Estimated cost ~\$21\.00 \(partial\) · priced 6 · unpriced 0/mu
@@ -773,7 +776,11 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     expected,
     "the Summary total predates folding"
   );
-  assert.equal(defined(overviewCells(text)[0]).at(-1), expected);
+  assert.equal(
+    defined(overviewCells(text)[0]).at(-1),
+    "—",
+    "host rows price in the Role and Stage tables, not the Phases table"
+  );
   assert.equal(
     defined(tableCells(text, "### Tokens by platform")[0])[8],
     expected
@@ -1051,9 +1058,9 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
     assert.deepEqual(
       overviewCells(text).map((cells) => [cells[0], cells[8]]),
       [
-        ["plan", "~$3.06"],
+        ["plan", "—"],
         ["code review · review", "~$3.20"],
-        ["all phases", "~$6.26"],
+        ["all phases", "~$3.20"],
       ]
     );
     assert.deepEqual(
@@ -1423,4 +1430,287 @@ test("Role cost and usage coverage reconcile", () => {
   );
   assert.match(text, /cost-midpoint share/u);
   assert.match(text, /1 observed unit unpriced/u);
+});
+
+// SECTION: Phases scope and the Tier table
+
+test("phases: a toolkit-only phase shows no tokens or cost, and all phases equals the delegate cost", () => {
+  const scenario = facts({
+    phases: [
+      { key: "worktree", name: "worktree create", outcome: "complete" },
+      { key: "review", name: "code review", outcome: "complete" },
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [{ ...defined(host)("worktree", "host", "alpha", M) }],
+      },
+    ],
+    invocations: [mega("beta", "low", M, { phase: "review" })],
+  });
+
+  const text = costRender([scenario]);
+  const rows = overviewCells(text);
+
+  const rowOf = (name: string) =>
+    defined(rows.find((cells) => defined(cells[0]).startsWith(name)));
+
+  assert.equal(defined(rowOf("— · worktree").at(-1)), "—");
+  assert.equal(defined(rowOf("— · worktree")[7]), "—");
+  assert.equal(defined(rowOf("code review").at(-1)), "~$2.00");
+  assert.equal(
+    defined(rowOf("all phases").at(-1)),
+    "~$2.00",
+    "the host row of the toolkit phase stays out of the Phases total"
+  );
+  assert.match(text, /^- Estimated cost ~\$12\.00/mu);
+});
+
+test("phases: a Copilot launch with delegate and subagent actors shows delegate tokens and cost only", () => {
+  const evidence = {
+    tokenCoverage: "complete",
+    lineageCoverage: "complete",
+    actorCoverage: "complete",
+    billing: { coverage: "complete", totalNanoAiu: 5 },
+  } as const;
+
+  const scenario = facts({
+    phases: [
+      { key: "review", name: "code review", outcome: "complete" },
+      { key: "impl", name: "implementation", outcome: "complete" },
+    ],
+    invocations: [
+      invocation({
+        platform: "copilot",
+        phase: "review",
+        model: "alpha",
+        effort: "high",
+        usage: {
+          input: 2_000_000,
+          output: 0,
+          copilot: evidence,
+          actors: [
+            {
+              role: "delegate",
+              agent: "actor-1",
+              model: "alpha",
+              effort: "high",
+              depth: 1,
+              copilot: evidence,
+              input: 1_000_000,
+              output: 0,
+            },
+            {
+              role: "subagent",
+              agent: "actor-2",
+              parent: "actor-1",
+              model: "beta",
+              effort: null,
+              depth: 2,
+              copilot: evidence,
+              input: 1_000_000,
+              output: 0,
+            },
+          ],
+        },
+      }),
+      mega("beta", "low", 500_000, { phase: "impl" }),
+    ],
+  });
+
+  const { text, model } = renderDiagnostics([scenario], pricer);
+  const cells = overviewCells(text);
+
+  assert.equal(model.truncated, false);
+
+  const { phases } = model;
+
+  for (const [name, input, usd, cost] of [
+    ["code review", 1_000_000, 10, "~$10.00"],
+    ["all phases", 1_500_000, 11, "~$11.00"],
+  ] as const) {
+    const row = defined(cells.find((c) => defined(c[0]).startsWith(name)));
+    const json = defined(phases.find((r) => r.phase.startsWith(name)));
+
+    assert.equal(row.at(-6), input.toLocaleString("en-US"), name);
+    assert.deepEqual(json.input, { state: "exact", value: input }, name);
+    assert.equal(row.at(-1), cost, name);
+    assert.deepEqual(json.cost, { low: usd, high: usd }, name);
+  }
+});
+
+const sumCounts = (counts: readonly CountValue[]) => ({
+  value: counts.reduce((n, c) => n + ("value" in c ? c.value : 0), 0),
+  // An unavailable row is an unmeasured one: the sum is a lower bound either way.
+  bounded: counts.some((c) => c.state !== "exact"),
+});
+
+const sumCosts = (costs: readonly CostValue[]) => ({
+  low: costs.reduce((n, c) => n + ("low" in c ? c.low : 0), 0),
+  high: costs.reduce((n, c) => n + ("high" in c ? c.high : 0), 0),
+});
+
+const delegateChild = `delegate-child-${"c".repeat(16)}`;
+
+const tierRun = (overrides: Partial<RunFacts> = {}) =>
+  facts({
+    phases: [
+      { key: "plan", name: "plan", outcome: "complete" },
+      { key: "review", name: "code review", outcome: "complete" },
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            ...defined(host)("plan", "host", "alpha", M),
+            turns: 4,
+            toolCalls: 6,
+            toolTurns: 3,
+          },
+          {
+            ...defined(host)("plan", "subagent", "beta", M),
+            turns: 2,
+            dispatchRole: "explorer" as const,
+          },
+        ],
+      },
+    ],
+    invocations: [
+      mega("beta", "low", M, {
+        phase: "review",
+        dispatchRole: "reviewer",
+        usageSource: "session",
+        reportedModels: ["beta"],
+        usage: { input: M, output: 0, turns: 3, toolCalls: 4, toolTurns: 2 },
+        responses: [
+          {
+            stage: "code review",
+            role: "delegate",
+            agent: `delegate-${"a".repeat(16)}`,
+            basis: "codex-token-count",
+            coverage: "complete",
+            observed: 3,
+            dispatchRole: "reviewer",
+          },
+          {
+            stage: "code review",
+            role: "subagent",
+            agent: delegateChild,
+            basis: "codex-token-count",
+            coverage: "complete",
+            observed: 2,
+            toolCalls: 3,
+            toolTurns: 1,
+          },
+        ],
+      }),
+      bare({ phase: "review", dispatchRole: "writer" }),
+    ],
+    ...overrides,
+  });
+
+const assertTiersReconcile = (runs: RunFacts[]) => {
+  const { model } = renderDiagnostics(runs, pricer);
+
+  assert.ok(!model.truncated, "the report must not be cut");
+  assert.ok(model.tiers.length > 0, "the run holds more than host rows");
+  assert.deepEqual(
+    sumCosts(model.tiers.map((row) => row.cost)),
+    sumCosts(model.roles.map((row) => row.cost))
+  );
+
+  // A tier of only unmeasured units reads unavailable where its Role row reads exact, so tokens reconcile by value and the turn columns also by bound.
+  assert.equal(
+    sumCounts(model.tiers.map((row) => row.tokens)).value,
+    sumCounts(model.roles.map((row) => row.tokens)).value
+  );
+
+  for (const column of ["llmTurns", "toolCalls", "toolTurns"] as const) {
+    assert.deepEqual(
+      sumCounts(model.tiers.map((row) => row[column])),
+      sumCounts(model.roles.map((row) => row[column])),
+      column
+    );
+  }
+};
+
+test("tier table: every column sums to the Role table over delegate subagents and a unmeasured host gap", () => {
+  assertTiersReconcile([tierRun()]);
+
+  // A second run without a host read leaves a host and a subagent gap; the gap rows join the host and unknown tiers.
+  assertTiersReconcile([tierRun(), tierRun({ hostUsages: [] })]);
+});
+
+test("tier table: each Dispatch role reaches its documented tier, and an unmatched or missing role stays unknown", () => {
+  // Distinct input counts per role, so a row routed to a wrong tier moves that tier's token total.
+  const cases: [DispatchRole | undefined, number][] = [
+    ["explorer", 1],
+    ["utility", 20],
+    ["writer", 300],
+    ["reviewer", 4000],
+    ["child-orchestrator", 50_000],
+    ["unknown", 600_000],
+    [undefined, 7_000_000],
+  ];
+
+  const subagentRun = facts({
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: cases.map(([dispatchRole, input], index) => {
+          const row = host("plan", "subagent", `model-${index}`, input);
+
+          return dispatchRole === undefined ? row : { ...row, dispatchRole };
+        }),
+      },
+    ],
+    invocations: [],
+  });
+
+  const { model } = renderDiagnostics([subagentRun], pricer);
+
+  assert.equal(model.truncated, false);
+  // The run has no host read, so its host gap row reads unavailable and holds no measured tokens.
+  assert.deepEqual(
+    Object.fromEntries(
+      model.tiers.flatMap((row) =>
+        "value" in row.tokens ? [[row.tier, row.tokens.value]] : []
+      )
+    ),
+    {
+      utility: 21,
+      coding: 300,
+      reasoning: 4000,
+      orchestrator: 50_000,
+      unknown: 7_600_000,
+    }
+  );
+});
+
+test("tier table: the table prints beside the Role table and is left out when only host rows exist", () => {
+  const withDelegates = costRender([tierRun()]);
+
+  assert.match(withDelegates, /^### Spend & Turns by Tier$/mu);
+  assert.ok(
+    withDelegates.indexOf("### Spend & Turns by Role") <
+      withDelegates.indexOf("### Spend & Turns by Tier") &&
+      withDelegates.indexOf("### Spend & Turns by Tier") <
+        withDelegates.indexOf("### Spend & Turns by Stage"),
+    "the Tier table sits between the Role and Stage tables"
+  );
+  assert.doesNotMatch(
+    costRender([
+      tierRun({
+        invocations: [],
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [defined(host)("plan", "host", "alpha", M)],
+          },
+        ],
+      }),
+    ]),
+    /### Spend & Turns by Tier/u
+  );
 });

@@ -280,6 +280,11 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
     ]
   );
   assert.equal(result.unavailable, undefined);
+  assert.deepEqual(result.childSessionIds?.toSorted(), [
+    child1Id,
+    child2Id,
+    grandchildId,
+  ]);
   assert.deepEqual(result.rows, [
     {
       stage: "spec",

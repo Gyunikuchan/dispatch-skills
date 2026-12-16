@@ -1761,12 +1761,15 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "platformSessionId",
   "PlatformSpec",
   "PlatformUsageContext",
+  "platformValues",
   "probePlatform",
   "probePlatforms",
   "SANDBOX_PLATFORMS",
   "SandboxPlatformId",
   "sessionPlatform",
   "SINGLE_PLATFORM_MODEL",
+  "TokenPlatformRowValues",
+  "tokensByPlatform",
   "unknownPlatform",
 ]);
 

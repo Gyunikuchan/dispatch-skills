@@ -19,6 +19,7 @@ import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/tool
 import {
   defined,
   listOf,
+  literal,
   narrow,
   nullable,
   optional,
@@ -217,6 +218,26 @@ test("diagnostics stay observational across CLI recovery and report render", asy
     );
 
     assert.match(report, /Collection warning: partial[\s\S]*incomplete 1/iu);
+
+    const data = narrow(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(
+            path.dirname(path.resolve(f.session, renderedValue.diagnostics)),
+            "diagnostics.json"
+          ),
+          "utf-8"
+        )
+      ),
+      withFields({
+        schemaVersion: literal(2),
+        provenance: withFields({ startedAt: withFields({ state: text }) }),
+        phases: listOf(withFields({ phase: text })),
+      })
+    );
+
+    assert.equal(data.schemaVersion, 2);
+    assert.ok(data.phases.length > 0);
     assert.equal(
       fs.existsSync(path.join(f.session, ".state/diagnostics")),
       false

@@ -29,12 +29,14 @@ import {
 } from "./diagnostics-gates.ts";
 import {
   bySeverity,
-  NON_REVIEW_STAGES,
+  DIAGNOSTIC_THRESHOLDS,
   phaseName,
   heuristics,
+  num,
   reviewSubjectKey,
   sum,
 } from "./diagnostics-heuristics.ts";
+import type { CostContext } from "./diagnostics-heuristics.ts";
 import {
   addYield,
   completeDelegateResponses,
@@ -47,18 +49,31 @@ import {
 import type {
   AgentRow,
   AgentResponseRowValues,
+  CollectionHealthValues,
+  ProvenanceValues,
+  RecoveryValues,
   AgentRowValues,
   CostDriverValues,
+  GroundingRowValues,
   InvocationRowValues,
+  PhaseRowValues,
+  RoundTimingRowValues,
+  RoundWorkloadRowValues,
+  TokenPlatformRowValues,
+  TokenStageRowValues,
   PastCapRowValues,
+  ReviewChurnRunValues,
+  ReviewChurnValues,
   ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
   RoleCoverageValues,
   SummaryValues,
+  TextValue,
   CountValue,
   CostValue,
   DelegateResponseFacts,
+  DispatchTier,
   Finding,
   FindingSources,
   FindingValues,
@@ -74,6 +89,7 @@ import type {
   TurnRowValues,
   Usage,
 } from "./diagnostics-types.ts";
+import { plural } from "./sanitize.ts";
 
 /** Tokens a row bills: reasoning adds to the total only when the platform counts it apart from output. */
 export const billedTokens = (u: Counters, reasoningInOutput?: boolean) =>
@@ -189,18 +205,32 @@ const addOmitted = (count: CountValue, extra: number): CountValue =>
     ? { ...count, value: count.value + extra }
     : count;
 
-/** Attempt rows print only in the appendix, so a report that drops it counts its cited attempts as omitted. */
+/** Attempt rows print only in the appendix and agent rows only in the agent table, so a report that drops one counts its cited rows as omitted. */
 export const printedSourcesOf = (
   sources: FindingSources,
-  appendixPrinted: boolean
-): FindingSources =>
-  sources.state === "notRecorded" || appendixPrinted
+  appendixPrinted: boolean,
+  agentsPrinted = true
+): FindingSources => {
+  if (sources.state === "notRecorded") {
+    return sources;
+  }
+
+  const agents = agentsPrinted ? (sources.agents ?? []) : [];
+
+  const dropped =
+    (appendixPrinted ? 0 : sources.attempts.length) +
+    (sources.agents?.length ?? 0) -
+    agents.length;
+
+  return dropped === 0
     ? sources
     : {
         ...sources,
-        attempts: [],
-        omitted: addOmitted(sources.omitted, sources.attempts.length),
+        attempts: appendixPrinted ? sources.attempts : [],
+        ...(sources.agents !== undefined && { agents }),
+        omitted: addOmitted(sources.omitted, dropped),
       };
+};
 
 const hasAnyToken = (u: ModelUsage) =>
   u.input > 0 ||
@@ -223,6 +253,7 @@ const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
   units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
 
 const UNAVAILABLE_RATIO: RatioValue = { state: "unavailable" };
+const UNAVAILABLE_TEXT: TextValue = { state: "unavailable" };
 const NOT_APPLICABLE_RATIO: RatioValue = { state: "notApplicable" };
 
 export const cacheHitOf = (
@@ -289,20 +320,6 @@ const shareValueOf = (share: number | typeof NA | null): CountValue => {
   return share === null ? UNAVAILABLE_COUNT : { state: "exact", value: share };
 };
 
-export const usageSamples = (items: readonly InvocationFacts[]) =>
-  items.flatMap((i) => {
-    const usage = measured(i);
-
-    return usage
-      ? [
-          {
-            usage,
-            reasoningInOutput: usage.reasoningInOutput,
-          },
-        ]
-      : [];
-  });
-
 // Cost units: one host row, one `model#effort` entry of a launched CLI invocation, or one invocation without usage. Rollups sum unit costs.
 export interface Unit {
   platform: string;
@@ -318,12 +335,20 @@ export interface Unit {
   usageSource?: InvocationFacts["usageSource"];
   cost: Cost | undefined;
   row: boolean;
+  dispatchRole?: DispatchRole;
 }
+
+/** The usage samples of the units that report usage; token columns and cost read the same units. */
+export const unitSamples = (units: readonly Unit[]): UsageSample[] =>
+  units.flatMap((u) =>
+    u.usage ? [{ usage: u.usage, reasoningInOutput: u.reasoningInOutput }] : []
+  );
 
 interface TurnRow {
   platform: string;
   stage: string;
   role: string;
+  dispatchRole?: DispatchRole;
   usage?: ModelUsage;
   reasoningInOutput?: boolean;
   cost: Cost | undefined;
@@ -406,6 +431,7 @@ const delegateFallbackUsage = (i: {
 
 const invocationUnits = (
   i: Omit<SlotYieldAttempt, "effort" | "usage"> & {
+    dispatchRole?: DispatchRole | undefined;
     effort?: string | null | undefined;
     usage?: Usage | undefined;
     responses?: readonly DelegateResponseFacts[];
@@ -437,6 +463,7 @@ const invocationUnits = (
       effort: effortName,
       configured,
       ...(cleanPart && { usage: cleanPart }),
+      ...opt("dispatchRole", i.dispatchRole),
       ...(!(usage?.reasoningInOutput === undefined) && {
         reasoningInOutput: usage.reasoningInOutput,
       }),
@@ -520,6 +547,7 @@ export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
         effort: h.effort ?? DASH,
         configured: false,
         usage: h,
+        ...opt("dispatchRole", h.dispatchRole),
         ...(!(h.reasoningInOutput === undefined) && {
           reasoningInOutput: h.reasoningInOutput,
         }),
@@ -549,11 +577,13 @@ export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
 };
 
 /** Unified turn rows across host, subagents, delegates, and delegate-child responses without duplicating cost/tokens. */
+// oxlint-disable-next-line eslint/complexity -- rows branch per unit usage, response role and coverage.
 const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   const out: TurnRow[] = units.map((u) => ({
     platform: u.platform,
     stage: u.stage,
     role: u.role,
+    ...opt("dispatchRole", u.dispatchRole),
     ...(u.usage && { usage: u.usage }),
     ...(!(u.reasoningInOutput === undefined) && {
       reasoningInOutput: u.reasoningInOutput,
@@ -593,6 +623,7 @@ const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
         platform: i.platform,
         stage,
         role: "subagent",
+        dispatchRole: r.dispatchRole ?? "unknown",
         cost: undefined,
         usage: {
           input: 0,
@@ -655,6 +686,7 @@ const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
   id: agentRow.id,
   dispatchRole: agentRow.dispatchRole,
   ...(agentRow.cost?.priced === true && { cost: costValueOf(agentRow.cost) }),
+  costPartial: agentRow.costPartial,
 });
 
 const yieldModelOf = (
@@ -680,6 +712,70 @@ const isRole = (key: string): key is keyof typeof ROLE_LABELS =>
 
 const ROLE_KEYS = Object.keys(ROLE_LABELS).filter(isRole);
 const ROLE_NAMES: readonly string[] = ROLE_KEYS;
+
+const TIERS: readonly DispatchTier[] = [
+  "host",
+  "utility",
+  "coding",
+  "reasoning",
+  "orchestrator",
+  "unknown",
+];
+
+const TIER_LABELS = {
+  host: "Host",
+  utility: "Utility",
+  coding: "Coding",
+  reasoning: "Reasoning",
+  orchestrator: "Orchestrator",
+  unknown: "Unknown",
+} as const satisfies Record<DispatchTier, string>;
+
+// NOTE: distinct from `REVIEW_STAGES` of the toolkit, which also holds `delegate`; a delegate outside a review stage has no tier.
+const TIER_REASONING_STAGES: ReadonlySet<string> = new Set([
+  "plan review",
+  "design review",
+  "code review",
+]);
+
+const TIER_BY_DISPATCH_ROLE: Partial<Record<DispatchRole, DispatchTier>> = {
+  explorer: "utility",
+  utility: "utility",
+  writer: "coding",
+  reviewer: "reasoning",
+  "child-orchestrator": "orchestrator",
+};
+
+// The role whose usage gap lands in a tier's counts.
+const TIER_GAP_ROLES: Partial<Record<DispatchTier, string>> = {
+  host: "host",
+  unknown: "subagent",
+};
+
+/** The routing tier of a row: the host row, then its Dispatch role, then a delegate's review stage; the rest are unknown. */
+const tierOf = (row: {
+  role: string;
+  dispatchRole?: DispatchRole | undefined;
+  stage: string;
+}): DispatchTier => {
+  if (row.role === "host") {
+    return "host";
+  }
+
+  const byRole =
+    row.dispatchRole === undefined
+      ? undefined
+      : TIER_BY_DISPATCH_ROLE[row.dispatchRole];
+
+  if (byRole !== undefined) {
+    return byRole;
+  }
+
+  return row.role === "delegate" && TIER_REASONING_STAGES.has(row.stage)
+    ? "reasoning"
+    : "unknown";
+};
+
 const STAGE_NAMES: readonly string[] = STAGE_ORDER;
 
 const stageRank = (stage: string) => {
@@ -808,7 +904,7 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
 export const costCoverage = (
   runs: readonly RunFacts[],
   pricer: Pricer | undefined,
-  units = runs.flatMap((run) => unitsOf(run, pricer))
+  units: readonly Unit[] = runs.flatMap((run) => unitsOf(run, pricer))
 ) => {
   const costs = costsOf(units);
 
@@ -1035,6 +1131,8 @@ type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   id?: string;
   // The `reasoningInOutput` that prices this entry: its host record's, or the run's first record's for a delegate entry.
   reasoningInOutput?: boolean;
+  // The pricing day of the entry's run; set on every entry, labelled or not.
+  startedAt?: string;
 };
 
 // NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all aliases together.
@@ -1176,7 +1274,13 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
         );
       }
 
-      return registerResponse(entry, aliases, ordinals, runs.length, index);
+      return registerResponse(
+        { ...entry, ...opt("startedAt", run.startedAt) },
+        aliases,
+        ordinals,
+        runs.length,
+        index
+      );
     };
 
     // The responses of all the run's records pass one register loop, so every label stays unique.
@@ -1249,6 +1353,9 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
   const matchedUncachedInput =
     sum(matched.map((entry) => entry.uncachedInput)) ?? null;
 
+  // A matched entry that reports no cache-write counter adds none, so `New input / turn` then equals the uncached figure.
+  const matchedCacheWrite = sum(matched.map((entry) => entry.cacheWrite)) ?? 0;
+
   const toolCalls =
     exactOf(countOf(rows.map((entry) => entry.toolCalls))) ?? null;
 
@@ -1280,6 +1387,12 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
       matchedUncachedInput !== null
         ? matchedUncachedInput / matchedObserved
         : null,
+    newInputPerResponse:
+      matchedObserved !== null &&
+      matchedObserved !== 0 &&
+      matchedUncachedInput !== null
+        ? (matchedUncachedInput + matchedCacheWrite) / matchedObserved
+        : null,
   };
 };
 
@@ -1294,7 +1407,7 @@ const groupResponseRows = (
       entry.stage,
       entry.role,
       entry.basis,
-      agentDetail ? (entry.agent ?? "Unnamed or folded") : "",
+      agentDetail ? (entry.agent ?? UNNAMED_AGENT) : "",
     ].join("|");
 
     const group = groups.get(key);
@@ -1341,19 +1454,96 @@ const groupDispatchRole = (
   return roles.size === 1 && only !== undefined ? only : "unknown";
 };
 
-/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. */
+/** The entries' summed cost; `undefined` unless each entry has complete counters and every model priced. */
+const entriesCostOf = (
+  entries: readonly ResponseEvidence[],
+  pricer: Pricer | undefined
+): Cost | undefined => {
+  if (pricer === undefined || entries.length === 0) {
+    return undefined;
+  }
+
+  const costs = entries.flatMap((entry) => {
+    const models = Object.entries(entry.models ?? {});
+
+    if (entry.coverage !== "complete" || models.length === 0) {
+      return [];
+    }
+
+    const unitCosts = models.map(([model, usage]) =>
+      priceUnitFor(
+        pricer,
+        model,
+        usage,
+        entry.reasoningInOutput,
+        entry.startedAt
+      )
+    );
+
+    return unitCosts.every((cost) => cost.priced) ? [sumCost(unitCosts)] : [];
+  });
+
+  return costs.length === entries.length ? sumCost(costs) : undefined;
+};
+
+/** The model with the largest billed-token share over the entries, whatever its effort. */
+const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
+  const tokens = new Map<string, number>();
+
+  for (const entry of entries) {
+    for (const [key, usage] of Object.entries(entry.models ?? {})) {
+      const { model } = splitUsageKey(key);
+
+      tokens.set(
+        model,
+        (tokens.get(model) ?? 0) + billedTokens(usage, entry.reasoningInOutput)
+      );
+    }
+  }
+
+  const [best] = [...tokens].toSorted(
+    ([a, x], [b, y]) => y - x || (a < b ? -1 : 1)
+  );
+
+  return best === undefined
+    ? { state: "unavailable" }
+    : { state: "value", value: best[0] };
+};
+
+const midOrNone = (cost: Cost | undefined) =>
+  cost?.priced === true ? midOf(cost) : undefined;
+
+const turnsOf = (count: CountValue) =>
+  count.state === "exact" || count.state === "lowerBound" ? count.value : 0;
+
+/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model and cost from its own entries, and those groups sort by cost midpoint (unpriced last), then observed turns. */
 export const responseTableGroups = (
   rows: readonly ResponseEvidence[],
-  agentDetail: boolean
-) =>
-  groupResponseRows(rows, agentDetail).map(({ entries, ...group }) => ({
-    ...group,
-    ...responseTotals(entries),
-    observed: countOf(entries.map((entry) => entry.observed)),
-    toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
-    toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
-    dispatchRole: groupDispatchRole(entries),
-  }));
+  agentDetail: boolean,
+  pricer?: Pricer
+) => {
+  const groups = groupResponseRows(rows, agentDetail).map(
+    ({ entries, ...group }) => ({
+      ...group,
+      ...responseTotals(entries),
+      observed: countOf(entries.map((entry) => entry.observed)),
+      toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
+      toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
+      dispatchRole: groupDispatchRole(entries),
+      model: modelOfEntries(entries),
+      cost: entriesCostOf(entries, pricer),
+      entries,
+    })
+  );
+
+  return agentDetail
+    ? groups.toSorted(
+        (a, b) =>
+          (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
+          turnsOf(b.observed) - turnsOf(a.observed)
+      )
+    : groups;
+};
 
 /** The labelled identities of the rows, each with its records, in first-seen order. */
 const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
@@ -1382,59 +1572,32 @@ const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
   return [...identities.values()];
 };
 
-/** Each labelled identity of each run: its Dispatch role, and its cost over the non-review records when all of them are priced. */
+/** Each labelled identity of each run: its Dispatch role, and its cost over all its records when every one is priced. A delegate's subagent has no cost. */
 const agentRowsOf = (
-  runs: readonly RunFacts[],
   rows: readonly ResponseEvidence[],
   pricer: Pricer | undefined
 ): AgentRow[] =>
-  identityGroupsOf(rows).map(({ run, id, entries }) => ({
-    run,
-    id,
-    dispatchRole: groupDispatchRole(entries),
-    ...opt("cost", agentCostOf(entries, defined(runs[run - 1]), pricer)),
-  }));
+  identityGroupsOf(rows).map(({ run, id, entries }) => {
+    const counted = entries.filter(
+      (entry) => entry.id?.startsWith(DELEGATE_CHILD_PREFIX) !== true
+    );
+
+    const cost = entriesCostOf(counted, pricer);
+
+    return {
+      run,
+      id,
+      dispatchRole: groupDispatchRole(entries),
+      ...opt("cost", cost),
+      costPartial: cost === undefined || counted.length < entries.length,
+    };
+  });
 
 /** The record's host rows' shared `reasoningInOutput`; undefined when they disagree or set none. */
 const hostReasoningInOutput = (record: HostRecord) => {
   const values = new Set(record?.rows.map((r) => r.reasoningInOutput));
 
   return values.size === 1 ? [...values][0] : undefined;
-};
-
-/** An agent's cost sums its non-review records; a record without complete counters or with an unpriced model, or no counted record, makes it unavailable. A delegate's subagent has no cost. */
-const agentCostOf = (
-  entries: readonly ResponseEvidence[],
-  run: RunFacts,
-  pricer: Pricer | undefined
-): Cost | undefined => {
-  const counted = entries.filter((entry) => NON_REVIEW_STAGES.has(entry.stage));
-
-  if (
-    pricer === undefined ||
-    counted.length === 0 ||
-    entries.some(
-      (entry) => entry.id?.startsWith(DELEGATE_CHILD_PREFIX) === true
-    )
-  ) {
-    return undefined;
-  }
-
-  const costs = counted.flatMap((entry) => {
-    const models = Object.entries(entry.models ?? {});
-
-    if (entry.coverage !== "complete" || models.length === 0) {
-      return [];
-    }
-
-    const unitCosts = models.map(([model, usage]) =>
-      priceUnitFor(pricer, model, usage, entry.reasoningInOutput, run.startedAt)
-    );
-
-    return unitCosts.every((cost) => cost.priced) ? [sumCost(unitCosts)] : [];
-  });
-
-  return costs.length === counted.length ? sumCost(costs) : undefined;
 };
 
 /** The no-label count: identities past the label cap, a lower bound while a record that may hold more is unmeasured. */
@@ -1499,9 +1662,193 @@ const attemptCauseOf = (
 const hasPartialCost = (unit: Unit) =>
   (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false;
 
+/** The review keys of a run with their round numbers, records and cap; the last recorded cap wins, as in H2, and round.json supplies it even when no findings.json exists. */
+const reviewRoundsOf = (run: RunFacts) => {
+  const crit = criticalPathOf([run]);
+  const timing = run.roundTiming ?? [];
+  const workload = run.roundWorkload ?? [];
+
+  const keys = new Set([
+    ...run.reviews.map((r) => r.phase ?? DASH),
+    ...timing.map((t) => t.review),
+    ...workload.map((w) => w.review),
+  ]);
+
+  return [...keys].map((key) => {
+    const reviews = run.reviews.filter((r) => (r.phase ?? DASH) === key);
+    const timed = timing.filter((t) => t.review === key);
+    const worked = workload.filter((w) => w.review === key);
+    const critical = crit.filter((c) => c.review === key);
+
+    const rounds = [
+      ...new Set(
+        [...reviews, ...worked, ...timed, ...critical].map((r) => r.round)
+      ),
+    ].toSorted((a, b) => a - b);
+
+    const cap = [...reviews, ...timed]
+      .filter((r) => r.cap !== undefined)
+      .toSorted((a, b) => a.round - b.round)
+      .at(-1)?.cap;
+
+    return { key, reviews, timed, worked, critical, rounds, cap };
+  });
+};
+
+const sumCostValues = (values: readonly CostValue[]): CostValue => {
+  const priced = values.filter((v) => "low" in v);
+
+  return priced.length === 0
+    ? { state: "unavailable" }
+    : {
+        low: priced.reduce((n, v) => n + v.low, 0),
+        high: priced.reduce((n, v) => n + v.high, 0),
+      };
+};
+
+const churnShareOf = (
+  cost: CostValue,
+  total: Cost,
+  partial: boolean
+): RatioValue =>
+  "low" in cost && total.priced && midOf(total) > 0
+    ? {
+        state: "exact",
+        value: (cost.low + cost.high) / 2 / midOf(total),
+        partial,
+      }
+    : UNAVAILABLE_RATIO;
+
+/** One run's review churn: the rounds past the cap or with a fix-induced finding, priced from the round's host counters and its delegate launches. */
+const churnOfRun = (
+  run: RunFacts,
+  runNumber: number,
+  units: readonly Unit[],
+  pricer: Pricer | undefined
+): ReviewChurnRunValues => {
+  const reviews = new Set<string>();
+  const pastCapReviews = new Set<string>();
+  const costs: Cost[] = [];
+  const pastCapCosts: Cost[] = [];
+  let partial = false;
+  let rounds = 0;
+  let pastCapRounds = 0;
+
+  const launched = run.invocations.filter(
+    (i) => i.surface === "cli" && i.launched
+  );
+
+  const unattributed = launched.filter(
+    (i) =>
+      reviewSubjectKey(i.phase) !== undefined && i.reviewRound === undefined
+  );
+
+  for (const {
+    key,
+    reviews: facts,
+    worked,
+    rounds: nums,
+    cap,
+  } of reviewRoundsOf(run)) {
+    const label = reviewLabel(run, key);
+    let churned = false;
+
+    for (const round of nums) {
+      const past =
+        cap === undefined
+          ? round >= DIAGNOSTIC_THRESHOLDS.reviewRounds
+          : round > cap;
+
+      if (
+        !past &&
+        (facts.find((r) => r.round === round)?.fixInduced ?? 0) === 0
+      ) {
+        continue;
+      }
+
+      churned = true;
+      rounds += 1;
+      reviews.add(label);
+
+      const workload = worked.find((w) => w.round === round);
+      const host = Object.entries(workload?.hostModels ?? {});
+
+      const hostCosts = pricer
+        ? host.map(([model, usage]) =>
+            priceUnitFor(
+              pricer,
+              model,
+              usage,
+              workload?.hostReasoningInOutput,
+              run.startedAt
+            )
+          )
+        : [];
+
+      const delegates = launched
+        .filter((i) => i.phase === key && i.reviewRound === round)
+        .flatMap((i) =>
+          invocationUnits(
+            { ...i, usage: measured(i) },
+            "unattributed",
+            i.phase,
+            pricer,
+            run.startedAt
+          )
+        );
+
+      const roundCosts = [...hostCosts, ...costsOf(delegates)];
+
+      partial ||=
+        host.length === 0 ||
+        hostCosts.some((c) => !c.priced) ||
+        delegates.some(hasPartialCost);
+
+      costs.push(...roundCosts);
+
+      if (past) {
+        pastCapRounds += 1;
+        pastCapReviews.add(label);
+        pastCapCosts.push(...roundCosts);
+      }
+    }
+
+    partial ||= churned && unattributed.some((i) => i.phase === key);
+  }
+
+  const total = sumCost(costsOf(units));
+
+  const asValue = (list: readonly Cost[], n: number): CostValue =>
+    n === 0 && pricer ? { low: 0, high: 0 } : costValueOf(sumCost(list));
+
+  const cost = asValue(costs, rounds);
+
+  return {
+    run: runNumber,
+    reviews: [...reviews],
+    rounds,
+    cost,
+    share: churnShareOf(
+      cost,
+      total,
+      partial || costCoverage([run], pricer, units).coverage.partial
+    ),
+    partial,
+    pastCapReviews: [...pastCapReviews],
+    pastCapRounds,
+    pastCapCost: asValue(pastCapCosts, pastCapRounds),
+    unattributedReviewLaunches: unattributed.length,
+  };
+};
+
 const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
-  const groups = new Map<string, { units: Unit[]; count: number }>();
+  const groups = new Map<
+    string,
+    { units: Unit[]; count: number; driverMs: (number | undefined)[] }
+  >();
+
   const wasteUnits: Unit[] = [];
+  const failedDriverMs: (number | undefined)[] = [];
   let extraLaunches = 0;
   let reworkLaunches = 0;
   let nudges = 0;
@@ -1540,6 +1887,14 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
         wrapUps += 1;
       }
 
+      const durationMs = Number.isFinite(attempt.durationMs)
+        ? attempt.durationMs
+        : undefined;
+
+      if (attempt.outcome !== "ok") {
+        failedDriverMs.push(durationMs);
+      }
+
       const { cause, rework, extra } = attemptCauseOf(attempt, prior);
 
       reworkLaunches += rework;
@@ -1558,8 +1913,9 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
       );
 
       wasteUnits.push(...units);
-      const group = groups.get(cause) ?? { units: [], count: 0 };
+      const group = groups.get(cause) ?? { units: [], count: 0, driverMs: [] };
       group.count += 1;
+      group.driverMs.push(durationMs);
       group.units.push(...units);
       groups.set(cause, group);
     }
@@ -1599,7 +1955,8 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     collectionCoverage = "observed";
   }
 
-  const allUnits = runs.flatMap((run) => unitsOf(run, pricer));
+  const runUnits = runs.map((run) => unitsOf(run, pricer));
+  const allUnits = runUnits.flat();
   const totalCost = sumCost(costsOf(allUnits));
   const wasteSum = sumCost(costsOf(wasteUnits));
   const denomPartial = costCoverage(runs, pricer, allUnits).coverage.partial;
@@ -1633,7 +1990,47 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
           midOf(totalCost)
         : null;
 
+    const byRun = runs.flatMap((run, idx) => {
+      const c = churnOfRun(run, idx + 1, defined(runUnits[idx]), pricer);
+
+      return c.rounds > 0 || c.unattributedReviewLaunches > 0 ? [c] : [];
+    });
+
+    const churnRounds = byRun.reduce((n, c) => n + c.rounds, 0);
+    const churnPartial = byRun.some((c) => c.partial);
+
+    const churnCost =
+      churnRounds === 0 && pricer
+        ? ({ low: 0, high: 0 } satisfies CostValue)
+        : sumCostValues(byRun.map((c) => c.cost));
+
+    const reviewChurn: ReviewChurnValues = {
+      rounds: churnRounds,
+      cost: churnCost,
+      share: churnShareOf(churnCost, totalCost, churnPartial || denomPartial),
+      partial: churnPartial,
+      unattributedReviewLaunches: byRun.reduce(
+        (n, c) => n + c.unattributedReviewLaunches,
+        0
+      ),
+      byRun,
+    };
+
+    const unknown = collectionCoverage === "unknown";
+    // No failed attempt is a measured zero; a failed attempt without a duration makes the time a lower bound.
+    const failed = countOf([failedDriverMs.length]);
+
+    const failedMs = countOf(
+      failedDriverMs.length === 0 ? [0] : failedDriverMs
+    );
+
     return {
+      failedAttempts: unknown ? UNAVAILABLE_COUNT : failed,
+      failedDriverMs: unknown ? UNAVAILABLE_COUNT : failedMs,
+      causeDriverMs: Object.fromEntries(
+        [...groups].map(([cause, group]) => [cause, countOf(group.driverMs)])
+      ),
+      reviewChurn,
       extraLaunches: collectionCoverage === "unknown" ? null : extraLaunches,
       reworkLaunches: collectionCoverage === "unknown" ? null : reworkLaunches,
       nudges: collectionCoverage === "unknown" ? null : nudges,
@@ -1724,7 +2121,7 @@ export const efficiencyOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     uncachedInputPerResponse,
     responses,
     agents: {
-      rows: agentRowsOf(runs, responses, pricer),
+      rows: agentRowsOf(responses, pricer),
       noLabel: noLabelCountOf(unlabelled),
     },
     recovery: recoveryOf(runs, pricer),
@@ -1756,6 +2153,7 @@ export const FOLD_ORDER = [
   "platform",
   "health",
   "yield",
+  "tiers",
 ] as const;
 
 type FoldTable = (typeof FOLD_ORDER)[number];
@@ -1797,6 +2195,7 @@ export const smaller = (rest: readonly unknown[]) =>
   `${rest.length} smaller rows`;
 
 type PhaseRow = Foldable & {
+  run: number;
   label: string;
   phase: string;
   outcome?: string;
@@ -1805,6 +2204,17 @@ type PhaseRow = Foldable & {
   pinned: boolean;
 };
 
+const UNNAMED_AGENT = "Unnamed or folded";
+
+/** A per-turn cell as a ratio value: `partial` unless every row of the group is a complete count. */
+const perTurnRatio = (
+  value: number | null,
+  coverage: ResponseCoverage
+): RatioValue =>
+  value === null
+    ? UNAVAILABLE_RATIO
+    : { state: "exact", value, partial: coverage !== "complete" };
+
 /** The values of one agent-table row, from the same group that `responseCells` formats. */
 const agentResponseValuesOf = (
   g: ReturnType<typeof responseTableGroups>[number]
@@ -1812,13 +2222,22 @@ const agentResponseValuesOf = (
   stage: g.stage,
   role: g.role,
   basis: g.basis,
-  agent: g.agent ?? null,
+  agent:
+    g.agent === undefined || g.agent === UNNAMED_AGENT
+      ? { state: "notApplicable" }
+      : { state: "value", value: g.agent },
   dispatchRole: g.dispatchRole,
   observed: g.observed,
   coverage: g.coverage,
   matchedObserved: countOf([g.matchedObserved ?? undefined]),
   matchedUncachedInput: countOf([g.matchedUncachedInput ?? undefined]),
-  uncachedInputPerResponse: g.uncachedInputPerResponse,
+  uncachedInputPerResponse: perTurnRatio(
+    g.uncachedInputPerResponse,
+    g.coverage
+  ),
+  newInputPerTurn: perTurnRatio(g.newInputPerResponse, g.coverage),
+  model: g.model,
+  cost: costValueOf(g.cost),
   toolCalls: g.toolCalls,
   toolTurns: g.toolTurns,
 });
@@ -1893,7 +2312,7 @@ export const appendixOutcomeCellOf = (i: InvocationFacts) => {
     hasText(i.validationOutcome) ? ` · validation ${i.validationOutcome}` : "",
     hasText(i.routingOutcome) ? ` · routing ${i.routingOutcome}` : "",
     i.slotState === undefined ? "" : ` · slot ${i.slotState}`,
-    (i.lifecycleSteps?.length ?? 0) > 0
+    i.outcome !== "ok" && (i.lifecycleSteps?.length ?? 0) > 0
       ? ` · lifecycle ${(i.lifecycleSteps ?? []).map((s) => `${s.step} ${s.outcome} ${s.elapsedMs}/${s.budgetMs} ms`).join(", ")}`
       : "",
     i.launched ? "" : " (not launched)",
@@ -1939,7 +2358,9 @@ const invocationRowsOf = (runs: readonly RunFacts[]): InvocationRowValues[] =>
       phase: appendixPhaseOf(run, i),
       platform: appendixPlatformOf(i),
       model: appendixModelOf(i),
-      effort: i.effort ?? null,
+      effort: hasText(i.effort)
+        ? { state: "value", value: i.effort }
+        : UNAVAILABLE_TEXT,
       durationMs:
         i.durationMs === undefined
           ? UNAVAILABLE_COUNT
@@ -2096,9 +2517,7 @@ export const costDriversOf = (units: readonly Unit[]) => {
 /** A usage group of the stage token table; a merged row carries its own coverage text. */
 const tokenRowOf = (g: ReturnType<typeof unitGroupOf>) => ({
   ...g,
-  samples: g.units.flatMap((u) =>
-    u.usage ? [{ usage: u.usage, reasoningInOutput: u.reasoningInOutput }] : []
-  ),
+  samples: unitSamples(g.units),
   measured: g.units.filter((u) => u.usage).length,
   launched: g.units.length,
   coverageReasons: new Set(g.units.flatMap((u) => u.coverage ?? [])),
@@ -2116,6 +2535,131 @@ type PlatformRow = Foldable & {
   costNotes: string[];
 };
 
+export const configuredModelOf = (
+  model: string,
+  configured: boolean | undefined
+) => {
+  if (model === DASH) {
+    return DASH;
+  }
+
+  return configured === true ? `${model} (configured)` : model;
+};
+
+export const unique = (values: readonly string[]) =>
+  [...new Set(values)].join(", ") || DASH;
+
+export const omittedAtCap = (omitted: number) =>
+  `+${omitted} omitted at the list cap`;
+
+export const cappedText = (cut: { kept: readonly string[]; omitted: number }) =>
+  [...cut.kept, ...(cut.omitted === 0 ? [] : [omittedAtCap(cut.omitted)])].join(
+    ", "
+  ) || DASH;
+
+export const rateNotes = (units: readonly Unit[]) => {
+  const notes = new Set<string>();
+
+  for (const { cost } of units) {
+    const basis = cost?.rateBasis;
+
+    if (basis && (basis.origin === "override" || basis.match !== "generic")) {
+      notes.add(
+        `${basis.origin} ${basis.match} rate (${basis.effectiveDay ?? "base fallback"})`
+      );
+    }
+  }
+
+  const labels = [...notes].toSorted();
+
+  return labels.length > 8
+    ? [...labels.slice(0, 8), `${labels.length - 8} more rate bases`]
+    : labels;
+};
+
+export const knownSourceNotes = (units: readonly Unit[]) =>
+  [
+    ...new Set(units.flatMap((u) => (u.usageSource ? [sourceOfUsage(u)] : []))),
+  ].toSorted();
+
+/** The `measured/launched` cell of launched CLI invocations; `—` with none. */
+export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
+  const launched = items.filter((i) => i.surface === "cli" && i.launched);
+
+  return launched.length
+    ? `${launched.filter((i) => measured(i)).length}/${launched.length}`
+    : DASH;
+};
+
+export const coverageRow = (r: TokenRow) =>
+  [
+    r.coverage ??
+      (r.role === "delegate"
+        ? `${r.measured}/${r.launched}${r.coverageReasons.size ? ` ${[...r.coverageReasons].join(", ")}` : ""}`
+        : DASH),
+    ...knownSourceNotes(r.units),
+  ].join(" · ");
+
+export const costNotesOf = (r: TokenRow) => [
+  ...r.costNotes,
+  ...rateNotes(r.units),
+];
+
+type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
+
+/** Each slot of a round: its label, its wall span (`undefined` when an attempt has no valid span), and whether it ends last. */
+export const timingSlotsOf = (round: RoundTiming) => {
+  const spans = round.slots.map((slot) => {
+    const invalid =
+      slot.attempts.length === 0 ||
+      slot.attempts.some(
+        (a) =>
+          a.startMs === undefined ||
+          a.endMs === undefined ||
+          a.endMs < a.startMs
+      );
+
+    return invalid
+      ? undefined
+      : {
+          start: Math.min(...slot.attempts.map((a) => defined(a.startMs))),
+          end: Math.max(...slot.attempts.map((a) => defined(a.endMs))),
+        };
+  });
+
+  const latest = spans.every(Boolean)
+    ? spans.findIndex(
+        (span) =>
+          defined(span).end === Math.max(...spans.map((x) => defined(x).end))
+      )
+    : -1;
+
+  return round.slots.map((slot, i) => ({
+    slot:
+      slot.responder === undefined
+        ? slot.slot
+        : `${slot.slot} → ${slot.responder}`,
+    wallMs: spans[i] && spans[i].end - spans[i].start,
+    critical: i === latest,
+  }));
+};
+
+const countCell = (n: number | undefined): CountValue =>
+  n === undefined ? UNAVAILABLE_COUNT : { state: "exact", value: n };
+
+/** The token classes of a row's usage samples; a class the samples lack is unavailable. */
+const tokenClassesOf = (samples: UsageSample[]) => {
+  const t = totals(samples);
+
+  return {
+    input: countCell(t?.input),
+    cacheRead: countCell(t?.cacheRead),
+    cacheWrite: countCell(t?.cacheWrite),
+    output: countCell(t?.output),
+    reasoning: countCell(t?.reasoning),
+  };
+};
+
 /** The rows and list cuts of the sections below the Summary; `diagnostics-render.ts` formats them per fold. */
 // oxlint-disable-next-line eslint/complexity -- section rows branch per run phase shape, review record presence, and unit-row coverage.
 export const sectionsOf = (
@@ -2130,7 +2674,8 @@ export const sectionsOf = (
 
   for (const [index, run] of runs.entries()) {
     const label = `${index + 1} · ${run.verb ?? DASH} · ${run.level ?? DASH}`;
-    const units = defined(runUnits[index]);
+    // A phase row holds delegate units only: host and subagent spend has no recorded phase, so the Stage table carries it.
+    const units = defined(runUnits[index]).filter((u) => u.role === "delegate");
 
     const mkRow = (
       phase: string,
@@ -2140,13 +2685,14 @@ export const sectionsOf = (
       own: readonly Unit[],
       key?: string
     ) => ({
+      run: index + 1,
       label,
       phase,
       ...opt("outcome", outcome),
       timing,
       items,
       units: own,
-      tokens: totals(usageSamples(items))?.all ?? 0,
+      tokens: totals(unitSamples(own))?.all ?? 0,
       key: `${index}\0${key ?? ""}`,
       pinned: key === undefined,
     });
@@ -2196,6 +2742,7 @@ export const sectionsOf = (
   }
 
   const mergePhases = (rest: PhaseRow[]) => ({
+    run: rest[0]?.run ?? 0,
     label: DASH,
     phase: smaller(rest),
     timing: PHASE_TIMING_KEYS.map((_, k) => sum(rest.map((r) => r.timing[k]))),
@@ -2420,8 +2967,14 @@ export const sectionsOf = (
     return { entry, units, totalCost, value };
   });
 
-  const timing = runs.flatMap((run) => run.roundTiming ?? []);
-  const workload = runs.flatMap((run) => run.roundWorkload ?? []);
+  const timing = runs.flatMap((run, idx) =>
+    (run.roundTiming ?? []).map((t) => ({ ...t, run: idx + 1 }))
+  );
+
+  const workload = runs.flatMap((run, idx) =>
+    (run.roundWorkload ?? []).map((w) => ({ ...w, run: idx + 1 }))
+  );
+
   const reviews = runs.flatMap((run) => run.reviews);
 
   const hasReviewHealth =
@@ -2439,7 +2992,7 @@ export const sectionsOf = (
     review: string;
     round: number;
     totalRounds: number;
-    wallMs: number | null;
+    wallMs: number | undefined;
     cliOnly: boolean;
     hostTurns?: number;
     reviewerTurns?: number;
@@ -2450,40 +3003,18 @@ export const sectionsOf = (
   }[] = [];
 
   for (const [runIndex, run] of runs.entries()) {
-    const rReviews = run.reviews;
-    const rTiming = run.roundTiming ?? [];
-    const rWorkload = run.roundWorkload ?? [];
-    const rCrit = criticalPathOf([run]);
-
-    for (const rk of new Set([
-      ...rReviews.map((r) => r.phase ?? DASH),
-      ...rTiming.map((t) => t.review),
-      ...rWorkload.map((w) => w.review),
-    ])) {
+    for (const {
+      key: rk,
+      reviews: rList,
+      timed: tList,
+      worked: wList,
+      critical: cList,
+      rounds: roundNums,
+      cap,
+    } of reviewRoundsOf(run)) {
       reviewKeys.add(`${runIndex}\0${rk}`);
-      const rList = rReviews.filter((r) => (r.phase ?? DASH) === rk);
-      const wList = rWorkload.filter((w) => w.review === rk);
-      const tList = rTiming.filter((t) => t.review === rk);
-      const cList = rCrit.filter((c) => c.review === rk);
-
-      const roundNums = [
-        ...new Set([
-          ...rList.map((r) => r.round),
-          ...wList.map((w) => w.round),
-          ...tList.map((t) => t.round),
-          ...cList.map((c) => c.round),
-        ]),
-      ].toSorted((a, b) => a - b);
-
       const totalRounds = Math.max(...roundNums);
-
       const review = reviewLabel(run, rk);
-
-      // The last recorded cap wins, as in H2; round.json supplies it even when no findings.json exists.
-      const cap = [...rList, ...tList]
-        .filter((r) => r.cap !== undefined)
-        .toSorted((a, b) => a.round - b.round)
-        .at(-1)?.cap;
 
       const pastCap = roundNums.filter((rn) => cap !== undefined && rn > cap);
 
@@ -2521,7 +3052,7 @@ export const sectionsOf = (
           review,
           round: rn,
           totalRounds,
-          wallMs: cp?.elapsedMs ?? null,
+          wallMs: cp?.elapsedMs ?? undefined,
           cliOnly: hasNativeUntimed,
           ...opt("hostTurns", wl?.hostTurns),
           ...opt("reviewerTurns", wl?.reviewerTurns),
@@ -2597,7 +3128,7 @@ export const sectionsOf = (
     review: e.review,
     round: e.round,
     totalRounds: e.totalRounds,
-    wallMs: e.wallMs,
+    wallMs: countOf([e.wallMs]),
     cliOnly: e.cliOnly,
     hostTurns: countOf([e.hostTurns]),
     reviewerTurns: reviewerCountOf([e]),
@@ -2615,7 +3146,12 @@ export const sectionsOf = (
   };
 
   const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
-  const responseAgentRows = responseTableGroups(efficiency.responses, true);
+
+  const responseAgentRows = responseTableGroups(
+    efficiency.responses,
+    true,
+    pricer
+  );
 
   return {
     phaseRows,
@@ -2643,6 +3179,86 @@ export const sectionsOf = (
       ),
     }),
     groundingCut,
+    groundingValues: groundingCut.kept.map((g): GroundingRowValues => ({
+      run: g.run,
+      phase: g.id.slice("grounding-".length),
+      evidence: g.evidence,
+      assessment: g.impact,
+      proposedChange: g.proposedFix,
+    })),
+    platformValues: (fold: Fold): TokenPlatformRowValues[] =>
+      foldTable(platformRows, fold.platform, mergePlatforms).map((r) => ({
+        platform: r.platform,
+        ...tokenClassesOf(r.samples),
+        coverage:
+          [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
+        costNotes: [...r.costNotes, ...rateNotes(r.units)],
+        cost: costValueOf(sumCost(costsOf(r.units))),
+      })),
+    stageValues: (fold: Fold): TokenStageRowValues[] =>
+      foldTable(tokenRows, fold.stage, mergeStages).map((r) => ({
+        stage: r.stage,
+        platform: r.platform,
+        role: r.role,
+        model: configuredModelOf(r.model, r.configured),
+        effort:
+          r.effort === DASH
+            ? UNAVAILABLE_TEXT
+            : { state: "value", value: r.effort },
+        ...tokenClassesOf(r.samples),
+        coverage: coverageRow(r),
+        costNotes: costNotesOf(r),
+        cost: costValueOf(sumCost(costsOf(r.units))),
+      })),
+    phaseValues: (fold: Fold): PhaseRowValues[] =>
+      foldTable(phaseRows, fold.phase, mergePhases, (r) => r.pinned).map(
+        (r) => {
+          const t = tokenClassesOf(unitSamples(r.units));
+          const [wallMs, driverMs, hostMs, userMs] = r.timing.map(countCell);
+
+          return {
+            run: r.run,
+            phase: r.phase,
+            outcome:
+              r.outcome === undefined
+                ? UNAVAILABLE_TEXT
+                : { state: "value", value: r.outcome },
+            wallMs: defined(wallMs),
+            driverMs: defined(driverMs),
+            hostMs: defined(hostMs),
+            userMs: defined(userMs),
+            invocations: r.items.length,
+            input: t.input,
+            cacheRead: t.cacheRead,
+            cacheWrite: t.cacheWrite,
+            output: t.output,
+            coverage: delegateCoverageOf(r.items),
+            cost: costValueOf(sumCost(costsOf(r.units))),
+          };
+        }
+      ),
+    timingValues: (fold: Fold): RoundTimingRowValues[] =>
+      timing.slice(0, fold.timing).flatMap((round) =>
+        timingSlotsOf(round).map((slot) => ({
+          run: round.run,
+          review: round.review,
+          round: round.round,
+          slot: slot.slot,
+          wallMs: countCell(slot.wallMs),
+          criticalPath: slot.critical,
+        }))
+      ),
+    workloadValues: (fold: Fold): RoundWorkloadRowValues[] =>
+      workload.slice(0, fold.workload).map((round) => ({
+        run: round.run,
+        review: round.review,
+        round: round.round,
+        kind: round.kind ?? DASH,
+        callsTotal: countCell(round.calls?.total),
+        hostTokens: countCell(round.calls ? round.hostTokens : undefined),
+        hostTurns: countCell(round.hostTurns),
+        reviewerTurns: reviewerCountOf([round]),
+      })),
     responseAgentRows,
     omitted: {
       groundingRows: groundingCut.omitted,
@@ -2712,7 +3328,26 @@ export const copilotRowsOf = (runs: readonly RunFacts[]) => {
 
 // SECTION: Report values
 
+const textOf = (value: string | undefined): TextValue =>
+  hasText(value) ? { state: "value", value } : UNAVAILABLE_TEXT;
+
+/** The first non-empty value in run order. */
+const firstText = (values: readonly (string | undefined)[]) =>
+  textOf(values.find(hasText));
+
+/** The `UTC day` of the rate basis: its days, `<n> rate days or base-rate fallbacks` past 8, or `undefined` with none. */
+export const effectiveDayText = (days: readonly (string | null)[]) => {
+  const labels = days.map((day) => day ?? "base-rate fallback");
+
+  if (days.length > 8) {
+    return `${days.length} rate days or base-rate fallbacks`;
+  }
+
+  return labels.join(", ") || undefined;
+};
+
 /** Every value of the report before compaction, from each run's sanitized facts. */
+// oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
 export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const runs = input.map(sanitizeFacts);
 
@@ -2728,12 +3363,53 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       .map((o) => ({ ...o, run: index + 1 }))
   );
 
+  const runUnits = runs.map((run) => unitsOf(run, pricer));
+  const allUnits = runUnits.flat();
+
+  const turnRowsByRun = runs.map((run, idx) =>
+    turnRowsOf(run, defined(runUnits[idx]))
+  );
+
+  const allTurnRows = turnRowsByRun.flat();
+  const efficiency = efficiencyOf(runs, pricer);
+  const { recovery } = efficiency;
+
+  // A run's findings weigh its own host and subagent groups, agents and past-cap review churn against its own priced cost.
+  const costContextOf = (idx: number): CostContext => {
+    const units = defined(runUnits[idx]);
+    const pastCap = recovery.reviewChurn.byRun.find((c) => c.run === idx + 1);
+
+    return {
+      total: sumCost(costsOf(units)),
+      groups: unitGroupsOf(units)
+        .filter((g) => g.role === "host" || g.role === "subagent")
+        .map((g) => ({
+          stage: g.stage,
+          platform: g.platform,
+          role: g.role,
+          model: g.model,
+          effort: g.effort,
+          dispatchRole: groupDispatchRole(g.units),
+          cost: sumCost(costsOf(g.units)),
+        })),
+      agents: efficiency.agents.rows.filter((a) => a.run === idx + 1),
+      ...(pastCap && {
+        pastCap: {
+          reviews: pastCap.pastCapReviews,
+          rounds: pastCap.pastCapRounds,
+          cost: pastCap.pastCapCost,
+        },
+      }),
+    };
+  };
+
   const findings = bySeverity(
     runs.flatMap((run, index) => [
       ...heuristics(
         run,
         index + 1,
-        pricer && ((i) => pricedCostOf(run, i, pricer))
+        pricer && ((i) => pricedCostOf(run, i, pricer)),
+        costContextOf(index)
       ),
       ...(retro[index]?.values ?? [])
         .filter((o) => !isGrounding(o))
@@ -2750,15 +3426,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         })),
     ])
   );
-
-  const runUnits = runs.map((run) => unitsOf(run, pricer));
-  const allUnits = runUnits.flat();
-
-  const turnRowsByRun = runs.map((run, idx) =>
-    turnRowsOf(run, defined(runUnits[idx]))
-  );
-
-  const allTurnRows = turnRowsByRun.flat();
 
   // A role gap of a run is one extra unmeasured unit of its role; a stage takes it only where the run has a turn row of that role.
   const summaryGapUnits = runs.reduce(
@@ -2787,8 +3454,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const cover = costCoverage(runs, pricer, allUnits);
   const { total, coverage: scope } = cover;
   const hosts = [...new Set(runs.flatMap(hostsOf))];
-  const efficiency = efficiencyOf(runs, pricer);
-  const { recovery } = efficiency;
   const anyHostGap = runs.some((run) => gapRolesOf(run).includes("host"));
 
   const anySubagentGap = runs.some((run) =>
@@ -2920,12 +3585,97 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     };
   });
 
+  // Tier table: the Role table's rows regrouped by routing tier, so each column sums to the Role table's. A host gap belongs to the host tier and a subagent gap to the unknown tier.
+  const tierGroups = TIERS.flatMap((tier) => {
+    const tRows = allTurnRows.filter((r) => tierOf(r) === tier);
+    const tUnits = allUnits.filter((u) => tierOf(u) === tier);
+    const gapRole = TIER_GAP_ROLES[tier];
+    const gapUnits = gapRole === undefined ? 0 : roleGapUnits(gapRole);
+
+    if (tRows.length === 0 && tUnits.length === 0 && gapUnits === 0) {
+      return [];
+    }
+
+    const observed = tUnits.filter((u) => u.usage);
+    const delegates = tUnits.filter((u) => u.role === "delegate");
+
+    const tokens = observed.reduce(
+      (n, u) => n + billedTokens(defined(u.usage), u.reasoningInOutput),
+      0
+    );
+
+    const gaps = new Set(
+      cover.roles.flatMap((r) => (r.role === gapRole ? [...r.gaps] : []))
+    );
+
+    return [
+      {
+        tier,
+        label: TIER_LABELS[tier],
+        roles: [
+          ...new Set(
+            [...tRows, ...tUnits].map((r) =>
+              r.role === "host" ? "host" : (r.dispatchRole ?? "unknown")
+            )
+          ),
+        ].toSorted(),
+        cost: sumCost(costsOf(tUnits)),
+        tokens,
+        hasUsage: observed.length > 0,
+        cacheHit: cacheHitOf(tUnits, gapUnits > 0),
+        ...usageCountsOf(tRows, gapUnits),
+        coverage: {
+          usageGroups:
+            delegates.length === tUnits.length && tUnits.length > 0
+              ? NOT_APPLICABLE_COUNT
+              : {
+                  state: "exact" as const,
+                  value: observed.filter((u) => u.role !== "delegate").length,
+                },
+          unpricedUnits: observed.filter(
+            (u) => u.cost !== undefined && !u.cost.priced
+          ).length,
+          sources:
+            delegates.length > 0
+              ? sourcesOf(delegates)
+              : { state: "notApplicable" as const },
+        } satisfies RoleCoverageValues,
+        gaps,
+        reasons: [
+          ...new Set(delegates.flatMap((u) => u.coverage ?? [])),
+        ].toSorted(),
+        limited: tRows.some((r) => r.limited === true),
+      },
+    ];
+  });
+
+  // The tier table prints only beside subagents or delegates.
+  const tiersShown = allTurnRows.some((r) => r.role !== "host")
+    ? tierGroups
+    : [];
+
+  const wasteCost: CostValue = recovery.wasteCost
+    ? { low: recovery.wasteCost.low, high: recovery.wasteCost.high }
+    : { state: "unavailable" };
+
+  const wasteShare: RatioValue =
+    recovery.wasteShare === null
+      ? noShareRatio
+      : {
+          state: "exact",
+          value: recovery.wasteShare,
+          partial: recovery.wastePartial,
+        };
+
   // The Summary numbers: each bullet prints from these values, and the JSON `summary` holds the same ones.
   const summaryValues: SummaryValues = {
     runs: runs.length,
     captureSpanMs: captureSpanOf(runs),
-    toolkitMs:
-      sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))) ?? null,
+    toolkitMs: countOf([
+      sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))),
+    ]),
+    verb: firstText(runs.map((run) => run.verb)),
+    level: firstText(runs.map((run) => run.level)),
     cost: costValueOf(total),
     costPartial: total.priced && scope.partial,
     priced: cover.priced,
@@ -2943,18 +3693,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         : undefined,
     ]),
     waste: {
-      cost: recovery.wasteCost
-        ? { low: recovery.wasteCost.low, high: recovery.wasteCost.high }
-        : { state: "unavailable" },
+      cost: wasteCost,
       costPartial: recovery.wasteCost?.partial === true,
-      share:
-        recovery.wasteShare === null
-          ? noShareRatio
-          : {
-              state: "exact" as const,
-              value: recovery.wasteShare,
-              partial: recovery.wastePartial,
-            },
+      share: wasteShare,
       sharePartial: recovery.wastePartial,
     },
     recovery: {
@@ -2966,8 +3707,144 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     },
   };
 
+  const recoveryValues: RecoveryValues = {
+    coverage: recovery.coverage,
+    extraLaunches: summaryValues.recovery.extraLaunches,
+    reworkLaunches: summaryValues.recovery.supersededLaunches,
+    nudges: summaryValues.recovery.nudges,
+    wrapUps: summaryValues.recovery.wrapUps,
+    writerRelaunches: summaryValues.recovery.writerRelaunches,
+    failedAttempts: recovery.failedAttempts,
+    failedDriverMs: recovery.failedDriverMs,
+    wasteCost,
+    wasteShare,
+    wastePartial: recovery.wastePartial,
+    byCause: Object.fromEntries(
+      Object.entries(recovery.byCause).map(([cause, { count, cost }]) => [
+        cause,
+        {
+          count,
+          cost: cost
+            ? { low: cost.low, high: cost.high }
+            : { state: "unavailable" },
+          partial: cost?.partial === true,
+          driverMs: recovery.causeDriverMs[cause] ?? UNAVAILABLE_COUNT,
+        },
+      ])
+    ),
+    reviewChurn: recovery.reviewChurn,
+  };
+
   const sections = sectionsOf(runs, efficiency, grounding, runUnits, pricer);
   const copilotRows = copilotRowsOf(runs);
+  const hostCut = capList(hosts, LIST_CAPS.hosts);
+
+  const osCut = capList(
+    [...new Set(runs.map((run) => run.os ?? DASH))],
+    LIST_CAPS.osValues
+  );
+
+  const hostsText = cappedText(hostCut);
+  const { rateBasis } = cover;
+
+  const collectionPartial = runs.some((r) =>
+    Object.entries(r.collection ?? {}).some(
+      ([key, n]) => key !== "completed" && n > 0
+    )
+  );
+
+  let collectionState: CollectionHealthValues["state"] = "unknown";
+
+  if (collectionPartial) {
+    collectionState = "partial";
+  } else if (runs.some((r) => (r.collection?.completed ?? 0) > 0)) {
+    collectionState = "complete for observed captures";
+  }
+
+  const collected = (key: keyof NonNullable<RunFacts["collection"]>) =>
+    sum(runs.map((r) => r.collection?.[key]));
+
+  const collectionCounts = `corrupt ${num(collected("corrupt"))} · unreadable ${num(collected("unreadable"))} · incomplete ${num(collected("incomplete"))} · storage-failed ${num(collected("storageFailed"))}`;
+
+  const retroStates = unique(
+    runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
+  );
+
+  // The warning lines print as bullets; the Markdown and the JSON share them.
+  const warnings = [
+    ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
+    ...(rateBasis.originCounts.override > 0
+      ? [
+          `- Rate warning: ${plural(rateBasis.originCounts.override, "override rate")} applied`,
+        ]
+      : []),
+    ...(scope.partial
+      ? [`- Coverage warning: partial (${scope.reasons.join(", ")})`]
+      : []),
+    ...(runs.some((r) =>
+      (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
+    )
+      ? [`- Host warning: ${hostsText}`]
+      : []),
+    ...(collectionPartial
+      ? [`- Collection warning: partial · ${collectionCounts}`]
+      : []),
+    ...(runs.some((r, i) =>
+      ["invalid", "malformed", "unreadable"].includes(
+        r.retroState ?? retro[i]?.state ?? ""
+      )
+    )
+      ? [`- Retro warning: ${retroStates}`]
+      : []),
+  ];
+
+  const builds = runs.flatMap(
+    (run): { version?: string | undefined; build?: string | undefined }[] =>
+      run.provenance ?? [{ version: run.version, build: run.build }]
+  );
+
+  const [startedAt] = runs
+    .flatMap((run) =>
+      hasText(run.startedAtInstant) ? [run.startedAtInstant] : []
+    )
+    .filter((instant) => Number.isFinite(Date.parse(instant)))
+    .toSorted((a, b) => Date.parse(a) - Date.parse(b));
+
+  const dayText = effectiveDayText(rateBasis.effectiveDays);
+
+  const provenance: ProvenanceValues = {
+    version: textOf(
+      [
+        ...new Set(
+          builds.flatMap((p) => (hasText(p.version) ? [p.version] : []))
+        ),
+      ].join(", ")
+    ),
+    build: textOf(
+      [
+        ...new Set(builds.flatMap((p) => (hasText(p.build) ? [p.build] : []))),
+      ].join(", ")
+    ),
+    verb: summaryValues.verb,
+    level: summaryValues.level,
+    hosts: hostCut.kept,
+    os: osCut.kept,
+    startedAt: textOf(startedAt),
+    rateBasis: {
+      tableAsOf: textOf(rateBasis.tableAsOf ?? undefined),
+      effectiveDay: textOf(dayText),
+      originCounts: rateBasis.originCounts,
+      matchCounts: rateBasis.matchCounts,
+    },
+    collection: {
+      state: collectionState,
+      corrupt: collected("corrupt") ?? 0,
+      unreadable: collected("unreadable") ?? 0,
+      incomplete: collected("incomplete") ?? 0,
+      storageFailed: collected("storageFailed") ?? 0,
+    },
+    retroState: retroStates === DASH ? UNAVAILABLE_TEXT : textOf(retroStates),
+  };
 
   return {
     runs,
@@ -2976,11 +3853,18 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     allUnits,
     cover,
     hosts,
-    hostCut: capList(hosts, LIST_CAPS.hosts),
-    osCut: capList(
-      [...new Set(runs.map((run) => run.os ?? DASH))],
-      LIST_CAPS.osValues
-    ),
+    hostCut,
+    osCut,
+    hostsText,
+    osText: cappedText(osCut),
+    dayText,
+    collectionPartial,
+    collectionState,
+    collectionCounts,
+    retroStates,
+    warnings,
+    provenance,
+    recoveryValues,
     efficiency,
     hostTurnsComplete,
     allHaveCollection,
@@ -2988,6 +3872,8 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     zeroWasteShare,
     roleGroups,
     roleShares: computeShares(roleGroups),
+    tierGroups: tiersShown,
+    tierShares: computeShares(tiersShown),
     stageGroups,
     stageShares: computeShares(stageGroups),
     summaryValues,
@@ -2998,6 +3884,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     counts: {
       ...sections.counts,
       copilot: Math.min(copilotRows.length, MAX_RESPONSE_AGENTS),
+      tiers: tiersShown.length,
     } satisfies Record<FoldTable, number>,
   };
 };
@@ -3019,9 +3906,17 @@ export const reportModel = (
     )
   );
 
+  const keptAgents = new Set(
+    sections.responseAgentRows
+      .slice(0, fold.responses)
+      .flatMap((group) => group.entries.map((e) => `${e.run}\0${e.id}`))
+  );
+
   // NOTE: the key order is the diagnostics JSON key order; serializeDiagnostics spreads this object.
   return {
     truncated: false,
+    provenance: data.provenance,
+    warnings: data.warnings,
     summary: data.summaryValues,
     reviewHealth: sections.reviewHealthValues(fold),
     roles: data.roleGroups.map((g, i) => ({
@@ -3032,21 +3927,40 @@ export const reportModel = (
       coverage: g.counts,
       limited: g.limited,
     })),
+    tiers: data.tierGroups.slice(0, fold.tiers).map((g, i) => ({
+      share: shareValueOf(data.tierShares[i] ?? null),
+      cost: costValueOf(g.cost),
+      tokens: g.hasUsage
+        ? { state: "exact", value: g.tokens }
+        : { state: "unavailable" },
+      cacheHit: g.cacheHit,
+      llmTurns: g.llmTurns,
+      toolCalls: g.toolCalls,
+      toolTurns: g.toolTurns,
+      tier: g.tier,
+      label: g.label,
+      roles: g.roles,
+      coverage: g.coverage,
+      limited: g.limited,
+    })),
     stages: data.stageGroups.map((g, i) => ({
       ...turnValuesOf(g, data.stageShares[i] ?? null),
       stage: g.stage,
       limited: g.limited,
     })),
     costDrivers: drivers?.drivers ?? [],
+    grounding: sections.groundingValues,
+    tokensByPlatform: sections.platformValues(fold),
+    tokensByStage: sections.stageValues(fold),
+    phases: sections.phaseValues(fold),
+    recovery: data.recoveryValues,
+    roundTiming: sections.timingValues(fold),
+    roundWorkload: sections.workloadValues(fold),
     agents: {
       // The identities of the agent-table rows the fold kept; a row the fold removed is not an agent row of the report.
-      rows: agentRowsOf(
-        runs,
-        groupResponseRows(efficiency.responses, true)
-          .slice(0, fold.responses)
-          .flatMap((group) => group.entries),
-        data.pricer
-      ).map(agentValuesOf),
+      rows: efficiency.agents.rows
+        .filter((a) => keptAgents.has(`${a.run}\0${a.id}`))
+        .map(agentValuesOf),
       noLabel: efficiency.agents.noLabel,
       responseRows: sections.responseAgentRows
         .slice(0, fold.responses)
@@ -3055,7 +3969,11 @@ export const reportModel = (
     findings: findings.slice(0, shown.keep).map((f) =>
       findingValuesOf({
         ...f,
-        sources: printedSourcesOf(f.sources, shown.appendixPrinted),
+        sources: printedSourcesOf(
+          f.sources,
+          shown.appendixPrinted,
+          fold.responses !== 0
+        ),
       })
     ),
     invocations: shown.appendixPrinted ? invocationRowsOf(runs) : [],

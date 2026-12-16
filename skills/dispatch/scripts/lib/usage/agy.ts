@@ -36,6 +36,9 @@ import type {
 } from "./rows.ts";
 import { addCounters, emptyModelMap, soleModelUsage } from "./rows.ts";
 
+/** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
+const MAX_LOOKAHEAD = 3;
+
 /** Agy counts thinking tokens apart from output. */
 const REASONING_IN_OUTPUT = false;
 
@@ -97,6 +100,7 @@ const collectAgyUsage: (
 
   const subagentFallbackModels = new Map<string, string>();
   const visited = new Set<string>();
+  const childSessionIds = new Set<string>();
   visited.add(query.sessionId);
   let userTurns = 0;
   const userTurnsByStage: Partial<Record<HostStage, number>> = {};
@@ -381,40 +385,57 @@ const collectAgyUsage: (
       note(notes, role, "unreadable files");
     }
 
-    let k = 0;
-    let rows: ReturnType<typeof decodeAgyGenMetadata>[] = [];
+    let rows: GenMetadata[] = [];
+    const matched = new Map<number, GenMetadata>();
 
     if (blobs && blobs.length > 0) {
       rows = blobs.map(decodeAgyGenMetadata);
+      let stepIdx = 0;
+      let rowIdx = 0;
+      let lastMatchedStepIndex: number | undefined;
 
-      while (k < Math.min(steps.length, rows.length)) {
-        const r = rows[k];
-        const s = steps[k];
+      const fits = (step?: ParsedStep, gen?: GenMetadata) =>
+        step !== undefined &&
+        gen?.lastStepIndex !== undefined &&
+        (lastMatchedStepIndex === undefined ||
+          gen.lastStepIndex >= lastMatchedStepIndex) &&
+        gen.lastStepIndex < step.step_index &&
+        gen.input === step.input_tokens &&
+        gen.output === step.output_tokens &&
+        gen.model !== null;
 
-        if (!r || !s) {
-          break;
+      // A step without a row, or a row without a step, skips ahead instead of dropping every later pair.
+      while (stepIdx < steps.length && rowIdx < rows.length) {
+        const step = steps[stepIdx];
+        const gen = rows[rowIdx];
+
+        if (step && gen && fits(step, gen)) {
+          matched.set(stepIdx, gen);
+          lastMatchedStepIndex = step.step_index;
+          stepIdx += 1;
+          rowIdx += 1;
+          continue;
         }
 
-        const previous = steps[k - 1];
+        let skip = 0;
 
-        const intervalMatch =
-          r.lastStepIndex !== undefined &&
-          (!previous || r.lastStepIndex >= previous.step_index) &&
-          r.lastStepIndex < s.step_index;
+        for (let d = 1; d <= MAX_LOOKAHEAD && skip === 0; d += 1) {
+          if (fits(step, rows[rowIdx + d])) {
+            rowIdx += d;
+            skip = d;
+          } else if (fits(steps[stepIdx + d], gen)) {
+            stepIdx += d;
+            skip = d;
+          }
+        }
 
-        if (
-          r.input === s.input_tokens &&
-          r.output === s.output_tokens &&
-          intervalMatch &&
-          r.model !== null
-        ) {
-          k += 1;
-        } else {
-          break;
+        if (skip === 0) {
+          stepIdx += 1;
+          rowIdx += 1;
         }
       }
 
-      if (k < steps.length || rows.length !== steps.length) {
+      if (matched.size < steps.length || rows.length !== steps.length) {
         note(notes, role, "unparsed lines");
       }
     } else if (
@@ -442,7 +463,7 @@ const collectAgyUsage: (
       let effort: string | null;
       let reasoning: number | undefined;
 
-      const r = i < k ? rows[i] : undefined;
+      const r = matched.get(i);
 
       if (r && r.model !== null) {
         const {
@@ -624,6 +645,8 @@ const collectAgyUsage: (
         break;
       }
 
+      childSessionIds.add(childId);
+
       candidates.push(
         ...getDescriptorChildren(childId),
         ...childRes.discoveredChildren
@@ -636,6 +659,10 @@ const collectAgyUsage: (
 
   if (excess > 0) {
     note(notes, "subagent", "too many candidates", excess);
+  }
+
+  if (childSessionIds.size > 0) {
+    result.childSessionIds = [...childSessionIds];
   }
 
   return result;
@@ -863,6 +890,8 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
     return { model: null, effort: null };
   }
 };
+
+type GenMetadata = ReturnType<typeof decodeAgyGenMetadata>;
 
 interface ParsedStep {
   step_index: number;

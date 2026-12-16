@@ -12,9 +12,14 @@ export interface TriageFinding {
   run?: number;
 }
 
-/** `spanMs` is the stored capture span when it is exact or a lower bound, else `null`. */
+/** `spanMs` is the stored capture span when it is exact or a lower bound, else `null`. `startMs` is the stored run start, else `null` (the folder timestamp then applies). */
 export type Session =
-  | { folder: string; findings: TriageFinding[]; spanMs: number | null }
+  | {
+      folder: string;
+      findings: TriageFinding[];
+      spanMs: number | null;
+      startMs?: number | null;
+    }
   | { folder: string; skipped: string };
 
 export type ChangedState =
@@ -54,7 +59,7 @@ const DEFAULT_DIR = ".scratch/dispatch-skills";
 const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const FOLDER_TIME_RE =
   /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
@@ -89,9 +94,13 @@ const folderStart = (folder: string) => {
   );
 };
 
-/** The folder timestamp plus the stored span; `null` when the folder has no timestamp prefix. */
-const runEnd = (folder: string, spanMs: number | null) => {
-  const start = folderStart(folder);
+/** The stored run start (else the folder timestamp) plus the stored span; `null` when neither start exists. */
+const runEnd = (
+  folder: string,
+  spanMs: number | null,
+  startMs: number | null
+) => {
+  const start = startMs ?? folderStart(folder);
 
   return start === null ? null : new Date(start + (spanMs ?? 0));
 };
@@ -109,6 +118,25 @@ const parseSpanMs = (summary: unknown) => {
   }
 
   return null;
+};
+
+/** The `provenance.startedAt` text value as epoch milliseconds; `null` unless its state is `value`. A `value` state that is not a valid date is malformed. */
+const parseStartMs = (provenance: unknown) => {
+  const started = isRecord(provenance) ? provenance["startedAt"] : null;
+
+  if (!isRecord(started) || started["state"] !== "value") {
+    return null;
+  }
+
+  const ms = isText(started["value"])
+    ? Date.parse(started["value"])
+    : Number.NaN;
+
+  if (!Number.isFinite(ms)) {
+    throw new TypeError("provenance.startedAt is not a valid date");
+  }
+
+  return ms;
 };
 
 const parseFinding = (value: unknown, index: number) => {
@@ -172,6 +200,7 @@ const parseSession = (folder: string, text: string): Session => {
       folder,
       findings: findings.map(parseFinding),
       spanMs: parseSpanMs(parsed["summary"]),
+      startMs: parseStartMs(parsed["provenance"]),
     };
   } catch (error) {
     return {
@@ -264,7 +293,7 @@ export const aggregate = (
 
     counted += 1;
 
-    const end = runEnd(session.folder, session.spanMs);
+    const end = runEnd(session.folder, session.spanMs, session.startMs ?? null);
 
     for (const item of session.findings) {
       const isCopy =

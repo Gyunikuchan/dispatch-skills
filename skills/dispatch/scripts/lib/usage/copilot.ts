@@ -338,6 +338,7 @@ export const collectCopilotUsage: (
   };
 
   const rows: HostUsageResult["rows"] = [];
+  const childSessionIds = new Set<string>();
   const tokenLimited = new Set<HostRole>();
 
   const totals = {
@@ -425,6 +426,10 @@ export const collectCopilotUsage: (
 
     if (role === "subagent") {
       graph = hasText(actor) ? lineage(actor) : {};
+
+      if (hasText(actor)) {
+        childSessionIds.add(actor);
+      }
     } else {
       graph = { depth: 0 };
     }
@@ -515,6 +520,9 @@ export const collectCopilotUsage: (
 
   return {
     rows,
+    ...(childSessionIds.size > 0 && {
+      childSessionIds: [...childSessionIds],
+    }),
     ...(query.collectResponses && {
       response: { basis: "copilot-usage-record" as const },
     }),

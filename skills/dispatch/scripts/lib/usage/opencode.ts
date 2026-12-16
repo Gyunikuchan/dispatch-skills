@@ -86,6 +86,23 @@ const buildRow = (
   return hostRow;
 };
 
+const recordChildSessions = (
+  result: HostUsageResult,
+  messages: readonly OpencodeMessage[]
+) => {
+  const ids = new Set<string>();
+
+  for (const { depth, sessionId } of messages) {
+    if (depth > 0 && sessionId !== undefined) {
+      ids.add(sessionId);
+    }
+  }
+
+  if (ids.size > 0) {
+    result.childSessionIds = [...ids];
+  }
+};
+
 const canRecordUserTurns = (
   result: HostUsageResult,
   notes: HostNotes,
@@ -165,6 +182,8 @@ const collectOpencodeUsage: (
       buildRow(message, query, result, rootRole, read.userTexts)
     );
   }
+
+  recordChildSessions(result, read.messages);
 
   // The reader sums skipped messages across the root and its descendants without a role split.
   if (read.skipped > 0) {

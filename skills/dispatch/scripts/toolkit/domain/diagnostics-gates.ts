@@ -76,7 +76,7 @@ const MAX_REVIEW_ROUND_CAP = 1000;
 
 // SECTION: Field gates
 
-const VERBS = ["design", "plan", "review", "implement"];
+const VERBS = ["spec", "design", "plan", "review", "verify", "implement"];
 
 const ID = /^[A-Za-z0-9_-]{1,48}$/u;
 
@@ -201,6 +201,21 @@ const modelName = (v: unknown) =>
 
 const isoDate = (v: JsonValue | undefined) => (isIsoDate(v) ? v : undefined);
 
+// A UTC instant that survives a `Date` round trip, so no calendar overflow or offset form passes.
+const isoInstant = (v: unknown) => {
+  const ms =
+    typeof v === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(v)
+      ? Date.parse(v)
+      : Number.NaN;
+
+  return typeof v === "string" &&
+    Number.isFinite(ms) &&
+    new Date(ms).toISOString() === v
+    ? v
+    : undefined;
+};
+
 const responseCoverage = (v: unknown) =>
   RESPONSE_COVERAGES.find((c) => c === v) ?? "unknown";
 
@@ -265,6 +280,8 @@ const copilotOf = (value: unknown) =>
     : undefined;
 
 const count = (v: unknown) => (safeCount(v) ? v : undefined);
+
+const positiveCount = (v: unknown) => (safeCount(v) && v > 0 ? v : undefined);
 
 const millis = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0
@@ -385,7 +402,7 @@ const counters = (v: unknown) => {
   return out === undefined || !record(v) ? undefined : countersValue(v, out);
 };
 
-const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
+export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
   const merged: ModelUsage = addCounters(withoutActivity(a), b);
 
   for (const key of ACTIVITY_KEYS) {
@@ -487,6 +504,47 @@ const collectCopilotActors = (
     : undefined;
 };
 
+/** Per-`model#effort` counters of a saved map; all or none, so one bad entry never skews the sums. */
+const keyedModels = (
+  raw: unknown,
+  canonical: (u: ModelUsage) => ModelUsage
+) => {
+  const entries = record(raw) ? Object.entries(raw) : [];
+
+  // A `<model>#<effort>` key keeps its own effort; an empty or gate-failing part renders `—` but keeps its counters.
+  const parts = entries.map(([key, part]) => {
+    const split = splitUsageKey(key);
+    const name = modelName(split.model);
+
+    const effort =
+      split.effort === undefined ? undefined : (token(split.effort) ?? "");
+
+    return {
+      key: effort === undefined ? name : `${name ?? ""}#${effort}`,
+      part: counters(part),
+      keyed: effort !== undefined,
+    };
+  });
+
+  const valid =
+    parts.length > 0 &&
+    parts.every(
+      ({ key, part, keyed }) =>
+        part !== undefined && (keyed || (key !== undefined && key !== ""))
+    );
+
+  const grouped = new Map<string, ModelUsage>();
+
+  for (const { key, part } of valid ? parts : []) {
+    const name = defined(key);
+    const usage = canonical(defined(part));
+    const current = grouped.get(name);
+    grouped.set(name, current ? mergeModelUsage(current, usage) : usage);
+  }
+
+  return valid ? boundModels(Object.fromEntries(grouped)) : undefined;
+};
+
 const usageDetails = (
   v: JsonObject,
   base: Counters,
@@ -529,40 +587,10 @@ const usageDetails = (
     out.actors = actors;
   }
 
-  const models = record(v["models"]) ? Object.entries(v["models"]) : [];
+  const models = keyedModels(v["models"], canonical);
 
-  // A `<model>#<effort>` key keeps its own effort; an empty or gate-failing part renders `—` but keeps its counters.
-  const parts = models.map(([key, part]) => {
-    const split = splitUsageKey(key);
-    const name = modelName(split.model);
-
-    const effort =
-      split.effort === undefined ? undefined : (token(split.effort) ?? "");
-
-    return {
-      key: effort === undefined ? name : `${name ?? ""}#${effort}`,
-      part: counters(part),
-      keyed: effort !== undefined,
-    };
-  });
-
-  if (
-    parts.length > 0 &&
-    parts.every(
-      ({ key, part, keyed }) =>
-        part !== undefined && (keyed || (key !== undefined && key !== ""))
-    )
-  ) {
-    const grouped = new Map<string, ModelUsage>();
-
-    for (const { key, part } of parts) {
-      const name = defined(key);
-      const usage = canonical(defined(part));
-      const current = grouped.get(name);
-      grouped.set(name, current ? mergeModelUsage(current, usage) : usage);
-    }
-
-    out.models = boundModels(Object.fromEntries(grouped));
+  if (models !== undefined) {
+    out.models = models;
   }
 
   return out;
@@ -582,8 +610,15 @@ export const normalizeUsage = (
   inputSemantics: "includes-cache" | "uncached"
 ) => usageOf(raw, inputSemantics === "includes-cache");
 
-export const uncached = (u: ModelUsage) =>
-  u.input + (u.cacheWrite ?? 0) + u.output;
+/** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
+export const uncached = (
+  u: ModelUsage,
+  reasoningInOutput: boolean | undefined
+) =>
+  u.input +
+  (u.cacheWrite ?? 0) +
+  u.output +
+  (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
 
 export const measured = (i: InvocationFacts) =>
   i.surface !== "cli" || !i.launched ? undefined : i.usage;
@@ -973,6 +1008,10 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
           observed === undefined ? undefined : count(item["uncachedInput"])
         ),
         ...opt(
+          "cacheWrite",
+          observed === undefined ? undefined : count(item["cacheWrite"])
+        ),
+        ...opt(
           "toolCalls",
           observed === undefined ? undefined : count(item["toolCalls"])
         ),
@@ -1020,6 +1059,7 @@ const invocationEnumsOf = (v: JsonObject) => ({
     NATIVE_STATES.find((x) => x === v["nativeState"])
   ),
   ...opt("subject", match(SUBJECT_ID)(v["subject"])),
+  ...opt("reviewRound", positiveCount(v["reviewRound"])),
   ...opt("attempt", count(v["attempt"])),
   ...opt(
     "targetSlot",
@@ -1149,6 +1189,10 @@ const hostUsageDetails = (value: JsonObject) => {
         ...opt("copilot", copilotOf(v["copilot"])),
         ...opt("agent", responseAgent(v["agent"])),
         ...opt("parent", responseAgent(v["parent"])),
+        ...opt(
+          "dispatchRole",
+          role === "subagent" ? dispatchRoleValue(v["dispatchRole"]) : undefined
+        ),
         ...usage,
         ...opt(
           "maxDepth",
@@ -1536,6 +1580,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
     ...opt("hostUsages", hostUsagesOf(r["hostUsages"])),
     ...opt("unreadHostSessions", count(r["unreadHostSessions"])),
     ...opt("startedAt", isoDate(r["startedAt"])),
+    ...opt("startedAtInstant", isoInstant(r["startedAtInstant"])),
     ...opt("hosts", sanitizeHostsOf(r["hosts"])),
     ...opt(
       "capture",
@@ -1661,6 +1706,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
               cap !== undefined && cap <= MAX_REVIEW_ROUND_CAP ? cap : undefined
             ),
             ...opt("cause", cause),
+            ...opt("fixInduced", nonzeroCount(count(v["fixInduced"]))),
           },
         ];
       }),
@@ -1773,6 +1819,16 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                     total === undefined ? undefined : { total, phases }
                   ),
                   ...opt("hostTokens", count(v["hostTokens"])),
+                  ...opt(
+                    "hostModels",
+                    keyedModels(v["hostModels"], (u) => u)
+                  ),
+                  ...opt(
+                    "hostReasoningInOutput",
+                    typeof v["hostReasoningInOutput"] === "boolean"
+                      ? v["hostReasoningInOutput"]
+                      : undefined
+                  ),
                   ...opt("reviewerTurns", count(v["reviewerTurns"])),
                   ...opt(
                     "reviewerTurnsUnmeasured",

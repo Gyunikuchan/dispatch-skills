@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise.
-  const driverLocBudget = 79_327;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. 79,327 to 80,985 (+1,658): subagent-host session deduplication, per-round host counters, tier rollup, review churn, the v2 JSON model and the H11/H12 heuristics.
+  const driverLocBudget = 80_985;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`

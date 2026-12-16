@@ -1420,7 +1420,7 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
 
     assert.match(
       markdown,
-      /\| plan \| subagent \| subagent-1 \| unknown \| claude-assistant-message \|/u
+      /\| plan \| subagent \| subagent-1 \| unknown \| [^|]* \| [^|]* \| claude-assistant-message \|/u
     );
     assert.doesNotMatch(markdown, /subagent-2/u);
   } finally {
@@ -2423,7 +2423,7 @@ test("json write: each render writes diagnostics.json beside diagnostics.md from
       withFields({ schemaVersion: numeric })
     );
 
-    assert.equal(json.schemaVersion, 1);
+    assert.equal(json.schemaVersion, 2);
     assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
   } finally {
     f.cleanup();
@@ -2564,7 +2564,7 @@ test("json write: a re-render after an interrupted write repairs the pair", asyn
         renderedJsonPath(f.session),
         withFields({ schemaVersion: numeric })
       ).schemaVersion,
-      1
+      2
     );
   } finally {
     f.cleanup();
@@ -2641,7 +2641,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     assert.equal(
       parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      1
+      2
     );
     assert.equal(written.includes("canary"), false);
   } finally {

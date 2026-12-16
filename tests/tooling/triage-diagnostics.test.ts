@@ -40,7 +40,7 @@ const ok = (
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion: 2,
     truncated: false,
     summary: { captureSpanMs: { state: "exact", value: 60_000 } },
     findings,
@@ -186,7 +186,7 @@ test("triage counts a design report's copy of an increment finding once", () => 
 });
 
 test("triage reads a finding without a run number as run 1", () => {
-  const report = { schemaVersion: 1, truncated: false };
+  const report = { schemaVersion: 2, truncated: false };
   const base = { code: "H8", component: "a.ts", evidence: "refused once" };
 
   const { ports } = fakePorts({
@@ -234,6 +234,63 @@ test("triage ranks groups by runs then findings", () => {
   assert.deepEqual(ranked, ["H3", "H2", "H1"]);
 });
 
+test("triage reads the run start from provenance and falls back to the folder time", () => {
+  const withProvenance = (startedAt: unknown) =>
+    JSON.stringify({
+      schemaVersion: 2,
+      truncated: false,
+      provenance: { startedAt },
+      summary: { captureSpanMs: { state: "exact", value: 60_000 } },
+      findings: [finding("H8", "scripts/a.ts")],
+    });
+
+  const { ports } = fakePorts({
+    files: {
+      "root/20261201T0000Z-stored/diagnostics.json": withProvenance({
+        state: "value",
+        value: "2026-12-01T13:07:30.000Z",
+      }),
+      "root/20261201T0100Z-unavailable/diagnostics.json": withProvenance({
+        state: "unavailable",
+      }),
+      "root/20261201T0200Z-invalid/diagnostics.json": withProvenance({
+        state: "value",
+        value: "not a date",
+      }),
+      "root/20261201T0300Z-version-one/diagnostics.json": JSON.stringify({
+        schemaVersion: 1,
+        truncated: false,
+        findings: [],
+      }),
+    },
+  });
+
+  const [stored, unavailable, invalid, versionOne] = loadSessions(
+    ports,
+    "root"
+  );
+
+  // Same-day precision: the stored start, not the folder minute, plus the span.
+  assert.deepEqual(stored, {
+    folder: "20261201T0000Z-stored",
+    findings: [finding("H8", "scripts/a.ts")],
+    spanMs: 60_000,
+    startMs: Date.UTC(2026, 11, 1, 13, 7, 30),
+  });
+  assert.equal(
+    unavailable && "startMs" in unavailable ? unavailable.startMs : "skipped",
+    null
+  );
+  assert.match(
+    invalid && "skipped" in invalid ? invalid.skipped : "",
+    /^malformed: /u
+  );
+  assert.match(
+    versionOne && "skipped" in versionOne ? versionOne.skipped : "",
+    /unsupported schemaVersion 1/u
+  );
+});
+
 test("triage lists skipped sessions with reasons", () => {
   const { ports, out } = fakePorts({
     files: {
@@ -241,13 +298,13 @@ test("triage lists skipped sessions with reasons", () => {
         finding("H8", "scripts/toolkit/brief.ts"),
       ]),
       "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         truncated: true,
       }),
       "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
       "root/20261201T0300Z-broken/diagnostics.json": "{not json",
       "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         truncated: false,
         findings: [{ code: "H8" }],
       }),

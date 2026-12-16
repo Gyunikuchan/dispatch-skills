@@ -214,6 +214,8 @@ export interface InvocationFacts {
   validationOutcome?: string;
   nativeState?: (typeof NATIVE_STATES)[number];
   subject?: string;
+  /** The review round that owns `subject`; absent outside review launches. */
+  reviewRound?: number;
   attempt?: number;
   targetSlot?: string;
 }
@@ -233,6 +235,8 @@ export interface ReviewFacts {
   escalation?: Escalation;
   cap?: number;
   cause?: RoundCausePrimary;
+  /** Findings whose origin is `fix-induced`; present only when nonzero. */
+  fixInduced?: number;
 }
 
 /**
@@ -253,6 +257,10 @@ export interface RoundWorkload {
   calls?: { total: number; phases: { key: string; count: number }[] };
   hostTokens?: number;
   hostTurns?: number;
+  /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
+  hostModels?: Record<string, ModelUsage>;
+  /** Set only when every host row of the round agrees. */
+  hostReasoningInOutput?: boolean;
   reviewerTurns?: number;
   /** Reviewer launches without a turn count; a native slot counts as one. */
   reviewerTurnsUnmeasured?: number;
@@ -343,6 +351,8 @@ export interface RunFacts {
   /** Host sessions the render could not read; adds to the coverage reason `host sessions unread`. */
   unreadHostSessions?: number;
   startedAt?: string;
+  /** Full UTC ISO instant of `startedAt`'s source; the date-only `startedAt` stays the pricing day. */
+  startedAtInstant?: string;
   hosts?: string[];
   timingScope?: "tool-calls";
   capture?: {
@@ -490,7 +500,7 @@ export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
 ]);
 
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
-export type RecordKind = "toolkit refusals" | "writer launches";
+export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
 
 /** One cited row: its run and its id, as two fields. */
 export interface SourceRef {
@@ -505,6 +515,7 @@ export type FindingSources =
       state: "listed";
       reviews: SourceRef[];
       attempts: SourceRef[];
+      agents?: SourceRef[];
       recordKind?: RecordKind;
       omitted: CountValue;
     };
@@ -608,6 +619,8 @@ export interface AgentRow {
   id: string;
   dispatchRole: DispatchRole;
   cost?: Cost;
+  /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
+  costPartial: boolean;
 }
 
 /** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
@@ -623,6 +636,12 @@ export interface ListOmitted {
 /** A cache cell: a share of its total, `partial` when an unmeasured unit lies inside the total. */
 export type RatioValue =
   | { state: "exact"; value: number; partial: boolean }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };
+
+/** A text cell: its value, no value, or a cell with no meaning. */
+export type TextValue =
+  | { state: "value"; value: string }
   | { state: "unavailable" }
   | { state: "notApplicable" };
 
@@ -672,7 +691,7 @@ export interface InvocationRowValues {
   phase: string;
   platform: string;
   model: string;
-  effort: string | null;
+  effort: TextValue;
   durationMs: CountValue;
   outcome: string;
 }
@@ -698,20 +717,25 @@ export interface AgentRowValues {
   id: string;
   dispatchRole: DispatchRole;
   cost?: CostValue;
+  costPartial: boolean;
 }
 
-/** One row of the agent table: the group's counts and response totals, as its cells print them. `agent` is null for an unlabelled group. */
+/** One row of the agent table: the group's counts and response totals, as its cells print them. `agent` is `notApplicable` for an unlabelled group; `cost` and `model` come from the row's own group entries. */
 export interface AgentResponseRowValues {
   stage: string;
   role: string;
   basis: string;
-  agent: string | null;
+  agent: TextValue;
   dispatchRole: DispatchRole;
   observed: CountValue;
   coverage: string;
   matchedObserved: CountValue;
   matchedUncachedInput: CountValue;
-  uncachedInputPerResponse: number | null;
+  uncachedInputPerResponse: RatioValue;
+  /** Uncached input plus cache writes per matched turn. */
+  newInputPerTurn: RatioValue;
+  model: TextValue;
+  cost: CostValue;
   toolCalls: CountValue;
   toolTurns: CountValue;
 }
@@ -735,7 +759,9 @@ export interface SummaryValues {
   runs: number;
   /** Milliseconds; a lower bound counts the runs with no closed span as `unmeasured`. */
   captureSpanMs: CountValue;
-  toolkitMs: number | null;
+  toolkitMs: CountValue;
+  verb: TextValue;
+  level: TextValue;
   cost: CostValue;
   costPartial: boolean;
   priced: number;
@@ -770,7 +796,7 @@ export interface ReviewRoundRowValues {
   review: string;
   round: number;
   totalRounds: number;
-  wallMs: number | null;
+  wallMs: CountValue;
   cliOnly: boolean;
   hostTurns: CountValue;
   reviewerTurns: CountValue;
@@ -834,15 +860,191 @@ export interface ReviewHealthValues {
   choices: ReviewChoiceRowValues[];
 }
 
-/** The compacted report model that `renderDiagnostics` returns beside the text: the values the text prints, after the fold. */
+/** The routing tier a role group rolls up to; `unknown` holds subagents and delegates no tier names. */
+export type DispatchTier =
+  | "host"
+  | "utility"
+  | "coding"
+  | "reasoning"
+  | "orchestrator"
+  | "unknown";
+
+/** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
+export interface TierRowValues extends Omit<TurnRowValues, "userTurns"> {
+  tier: DispatchTier;
+  label: string;
+  roles: string[];
+  coverage: RoleCoverageValues;
+  limited: boolean;
+}
+
+export interface RateBasisValues {
+  tableAsOf: TextValue;
+  effectiveDay: TextValue;
+  originCounts: { shipped: number; override: number };
+  matchCounts: { qualified: number; wildcard: number; generic: number };
+}
+
+export interface CollectionHealthValues {
+  state: "complete for observed captures" | "partial" | "unknown";
+  corrupt: number;
+  unreadable: number;
+  incomplete: number;
+  storageFailed: number;
+}
+
+/** The report's Provenance block: run-wide values, each joined or first-run-wins across runs. */
+export interface ProvenanceValues {
+  version: TextValue;
+  build: TextValue;
+  verb: TextValue;
+  level: TextValue;
+  hosts: string[];
+  os: string[];
+  startedAt: TextValue;
+  rateBasis: RateBasisValues;
+  collection: CollectionHealthValues;
+  retroState: TextValue;
+}
+
+export interface GroundingRowValues {
+  run: number;
+  phase: string;
+  evidence: string;
+  assessment: string;
+  proposedChange: string;
+}
+
+/** The token classes of one platform or stage row; `costNotes` are the Cost cell's notes. */
+export interface TokenClassValues {
+  input: CountValue;
+  cacheRead: CountValue;
+  cacheWrite: CountValue;
+  output: CountValue;
+  coverage: string;
+  costNotes: string[];
+  cost: CostValue;
+}
+
+export interface TokenPlatformRowValues extends TokenClassValues {
+  platform: string;
+  reasoning: CountValue;
+}
+
+export interface TokenStageRowValues extends TokenClassValues {
+  stage: string;
+  platform: string;
+  role: string;
+  model: string;
+  effort: TextValue;
+  reasoning: CountValue;
+}
+
+/** One toolkit or delegate phase row; the token cells cover its delegate invocations only. */
+export interface PhaseRowValues {
+  run: number;
+  phase: string;
+  outcome: TextValue;
+  wallMs: CountValue;
+  driverMs: CountValue;
+  hostMs: CountValue;
+  userMs: CountValue;
+  invocations: number;
+  input: CountValue;
+  cacheRead: CountValue;
+  cacheWrite: CountValue;
+  output: CountValue;
+  coverage: string;
+  cost: CostValue;
+}
+
+export interface RecoveryCauseValues {
+  count: number;
+  cost: CostValue;
+  partial: boolean;
+  driverMs: CountValue;
+}
+
+/** Review churn of one run: rounds past the cap or that carry a fix-induced finding, priced from host and delegate usage. `pastCap*` slices to the rounds past the cap. */
+export interface ReviewChurnRunValues {
+  run: number;
+  reviews: string[];
+  rounds: number;
+  cost: CostValue;
+  share: RatioValue;
+  partial: boolean;
+  pastCapReviews: string[];
+  pastCapRounds: number;
+  pastCapCost: CostValue;
+  unattributedReviewLaunches: number;
+}
+
+export interface ReviewChurnValues {
+  rounds: number;
+  cost: CostValue;
+  share: RatioValue;
+  partial: boolean;
+  unattributedReviewLaunches: number;
+  byRun: ReviewChurnRunValues[];
+}
+
+/** `failedAttempts` and `failedDriverMs` cover every launched CLI attempt that did not end `ok`; `byCause` covers the cause groups, so the two sets differ. */
+export interface RecoveryValues {
+  coverage: "observed" | "partial" | "unknown";
+  extraLaunches: CountValue;
+  reworkLaunches: CountValue;
+  nudges: CountValue;
+  wrapUps: CountValue;
+  writerRelaunches: CountValue;
+  failedAttempts: CountValue;
+  failedDriverMs: CountValue;
+  wasteCost: CostValue;
+  wasteShare: RatioValue;
+  wastePartial: boolean;
+  byCause: Record<string, RecoveryCauseValues>;
+  reviewChurn: ReviewChurnValues;
+}
+
+export interface RoundTimingRowValues {
+  run: number;
+  review: string;
+  round: number;
+  slot: string;
+  wallMs: CountValue;
+  criticalPath: boolean;
+}
+
+export interface RoundWorkloadRowValues {
+  run: number;
+  review: string;
+  round: number;
+  kind: string;
+  callsTotal: CountValue;
+  hostTokens: CountValue;
+  hostTurns: CountValue;
+  reviewerTurns: CountValue;
+}
+
+/** The compacted report model that `renderDiagnostics` returns beside the text: the values the text prints, after the fold. Value cells never hold a bare `null`. */
 export type ReportModel =
   | {
       truncated: false;
+      provenance: ProvenanceValues;
+      /** The report's warning lines, shared by the Markdown and the JSON. */
+      warnings: string[];
       summary: SummaryValues;
       reviewHealth: ReviewHealthValues;
       roles: RoleRowValues[];
+      tiers: TierRowValues[];
       stages: StageRowValues[];
       costDrivers: CostDriverValues[];
+      grounding: GroundingRowValues[];
+      tokensByPlatform: TokenPlatformRowValues[];
+      tokensByStage: TokenStageRowValues[];
+      phases: PhaseRowValues[];
+      recovery: RecoveryValues;
+      roundTiming: RoundTimingRowValues[];
+      roundWorkload: RoundWorkloadRowValues[];
       agents: {
         rows: AgentRowValues[];
         noLabel: CountValue;

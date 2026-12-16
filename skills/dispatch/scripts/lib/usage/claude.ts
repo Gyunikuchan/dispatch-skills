@@ -381,6 +381,8 @@ export const collectClaudeUsage = (
     result.userTurnsByStage = userTurnsByStage;
   }
 
+  const childSessionIds = new Set<string>();
+
   const walkSubagents = (dir: string, depth: number) => {
     let names: string[];
 
@@ -419,6 +421,7 @@ export const collectClaudeUsage = (
         }
 
         read(entryPath, "subagent", depth);
+        childSessionIds.add(name.slice("agent-".length, -".jsonl".length));
       } else if (!name.endsWith(".jsonl")) {
         walkSubagents(entryPath, name === "subagents" ? depth : depth + 1);
       }
@@ -430,6 +433,10 @@ export const collectClaudeUsage = (
       path.join(path.dirname(host), query.sessionId, "subagents"),
       1
     );
+  }
+
+  if (childSessionIds.size > 0) {
+    result.childSessionIds = [...childSessionIds];
   }
 
   return result;
@@ -457,6 +464,19 @@ const claudeCacheSplit = (
       split["ephemeral_1h_input_tokens"],
       valid
     );
+  }
+};
+
+/** Keeps a cache-write split that adds up to the entry's own total; a split of another total is not its own. */
+const ownCacheSplit = (part: Counters, usage: unknown) => {
+  const probe = { ...part };
+  claudeCacheSplit(probe, usage, count);
+
+  if (
+    (probe.cacheWrite5m ?? 0) + (probe.cacheWrite1h ?? 0) ===
+    part.cacheWrite
+  ) {
+    Object.assign(part, probe);
   }
 };
 
@@ -522,8 +542,29 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
         "uncached"
       );
 
+      if (part) {
+        const split = row(row(value)?.["cacheCreation"]);
+
+        if (split) {
+          cacheSplit(
+            part,
+            split["ephemeral5mInputTokens"],
+            split["ephemeral1hInputTokens"]
+          );
+        }
+
+        claudeCacheSplit(part, value, count);
+      }
+
       return part ? [{ name, part }] : [];
     });
+
+    // A lone model owns the whole `usage`, so its per-TTL split applies when the totals agree.
+    const [lone] = parts;
+
+    if (lone && parts.length === 1) {
+      ownCacheSplit(lone.part, event["usage"]);
+    }
 
     if (parts.length !== Object.keys(models).length) {
       return undefined;
@@ -556,6 +597,12 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
           }),
           ...(!(part.cacheWrite === undefined) && {
             cacheWrite: part.cacheWrite,
+          }),
+          ...(!(part.cacheWrite5m === undefined) && {
+            cacheWrite5m: part.cacheWrite5m,
+          }),
+          ...(!(part.cacheWrite1h === undefined) && {
+            cacheWrite1h: part.cacheWrite1h,
           }),
           ...(!(part.reasoning === undefined) && {
             reasoning: part.reasoning,

@@ -84,6 +84,10 @@ test("Copilot receipts preserve canonical counters and verified or unknown linea
 
   assert.equal(result.rows.length, 3);
   assert.deepEqual(
+    collectCopilotUsage({ ...query, sessionId: "host" }, fs).childSessionIds,
+    ["child", "nested", "orphan"]
+  );
+  assert.deepEqual(
     result.rows.map((r) => [
       r.input,
       r.output,

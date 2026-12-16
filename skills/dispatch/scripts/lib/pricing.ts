@@ -353,7 +353,14 @@ export const pricingProblems = (override: unknown) => {
 // SECTION: Matching
 
 const WILDCARD = "/*";
-const SUFFIXES = [/\[1m\]$/u, /@\d[\d-]*$/u, /-v\d+:\d+$/u, /-\d{8}$/u];
+
+const SUFFIXES = [
+  /\[1m\]$/u,
+  /@\d[\d-]*$/u,
+  /-v\d+:\d+$/u,
+  /-\d{8}$/u,
+  /[-:]free$/u,
+];
 
 /** Shipped table first, then the override on top; undefined when the shipped table is invalid. */
 export const resolvePricing = (
@@ -427,8 +434,13 @@ export const resolvePricing = (
       rest = rest.slice(slash + 1);
     }
 
-    for (const suffix of SUFFIXES) {
-      rest = rest.replace(suffix, "");
+    // Stacked suffixes (`-20260101-free`) strip in any order, so repeat until stable.
+    for (let previous = ""; previous !== rest;) {
+      previous = rest;
+
+      for (const suffix of SUFFIXES) {
+        rest = rest.replace(suffix, "");
+      }
     }
 
     let best: string | undefined;

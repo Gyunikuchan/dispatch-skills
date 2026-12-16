@@ -134,10 +134,19 @@ test("report complete, diagnostics render and the run measure agree on a deliver
       parseJson(
         fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
       ),
-      withFields({ schemaVersion: numeric })
+      withFields({
+        schemaVersion: numeric,
+        provenance: withFields({
+          verb: withFields({ state: text, value: text }),
+        }),
+      })
     );
 
-    assert.equal(machineReadable.schemaVersion, 1);
+    assert.equal(machineReadable.schemaVersion, 2);
+    assert.deepEqual(machineReadable.provenance.verb, {
+      state: "value",
+      value: "implement",
+    });
 
     const pairs = parsePairs({
       pairs: [

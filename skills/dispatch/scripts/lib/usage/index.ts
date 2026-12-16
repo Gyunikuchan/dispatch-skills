@@ -106,7 +106,8 @@ const foldHostRows = (
     const phase = phaseAt(phases, r.atMs);
     const role = hostRoleOf(r.role);
     const agent = r.copilot ? aliases.get(r.responseActor ?? "") : undefined;
-    const gKey = `${r.stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}`;
+    // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
+    const gKey = `${r.stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}`;
 
     const group = groups.get(gKey) ?? {
       stage: r.stage,
@@ -440,50 +441,41 @@ export type HostSessionRead = HostUsageFacts & {
   roundRows?: HostUsageRow[];
 };
 
-/* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
-export const readHostUsage: (
+type HostAdapters = Partial<
+  Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>
+>;
+
+/** Runs the adapter once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
+export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
   fsPort: HostUsageFs,
-  adapters?: Partial<Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>>
-) => HostSessionRead = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
-  const {
-    sessionId: namedSession,
-    aliasStart = { host: 0, subagent: 0 },
-    roundPhases,
-    ...query
-  } = input;
-
+  adapters: HostAdapters = USAGE_ADAPTERS
+): HostUsageResult => {
+  const { sessionId: namedSession, aliasStart, roundPhases, ...query } = input;
   const adapter = platform ? adapters[platform] : undefined;
 
-  const empty = {
-    platform,
-    rows: [],
-    agentsDropped: false,
-    aliasNext: aliasStart,
-  };
-
   if (!adapter) {
-    return { ...empty, unavailable: "no adapter" };
+    return { rows: [], unavailable: "no adapter" };
   }
 
   const sessionId =
     namedSession ?? adapter.sessionEnv.map(input.env).find(Boolean);
 
   if (!hasText(sessionId)) {
-    return { ...empty, unavailable: "no host id" };
+    return { rows: [], unavailable: "no host id" };
   }
 
   if (validSessionId(sessionId) === null) {
-    return { ...empty, unavailable: "invalid host id" };
+    return { rows: [], unavailable: "invalid host id" };
   }
 
   if (!Number.isFinite(input.startMs)) {
-    return { ...empty, unavailable: "invalid session start" };
+    return { rows: [], unavailable: "invalid session start" };
   }
 
   try {
-    const res = adapter.read(
+    return adapter.read(
       {
         ...query,
         sessionId,
@@ -492,7 +484,21 @@ export const readHostUsage: (
       },
       fsPort
     );
+  } catch (error) {
+    return { rows: [], unavailable: readErrorReason(error) };
+  }
+};
 
+/* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
+/** Folds one raw read into the facts a report keeps, numbering agent labels after `aliasStart`. */
+export const foldHostUsage = (
+  platform: PlatformId | null,
+  input: HostUsageInput,
+  res: HostUsageResult
+): HostSessionRead => {
+  const { aliasStart = { host: 0, subagent: 0 }, roundPhases } = input;
+
+  try {
     const { unavailable, notes } = res;
 
     const hostComplete =
@@ -572,10 +578,28 @@ export const readHostUsage: (
       agentsDropped: responseFold?.agentsDropped === true,
     };
   } catch (error) {
-    return { ...empty, unavailable: readErrorReason(error) };
+    return {
+      platform,
+      rows: [],
+      agentsDropped: false,
+      aliasNext: aliasStart,
+      unavailable: readErrorReason(error),
+    };
   }
 };
 /* oxlint-enable eslint/complexity */
+
+export const readHostUsage = (
+  platform: PlatformId | null,
+  input: HostUsageInput,
+  fsPort: HostUsageFs,
+  adapters: HostAdapters = USAGE_ADAPTERS
+) =>
+  foldHostUsage(
+    platform,
+    input,
+    readHostRaw(platform, input, fsPort, adapters)
+  );
 
 export const nodeHostUsageFs: HostUsageFs = {
   list(dir) {

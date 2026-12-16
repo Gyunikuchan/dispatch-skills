@@ -540,6 +540,10 @@ const collectCodexUsage = (
     pending = next;
   }
 
+  if (acceptedDepths.size > 1) {
+    result.childSessionIds = [...acceptedDepths.keys()].slice(1);
+  }
+
   return result;
 };
 

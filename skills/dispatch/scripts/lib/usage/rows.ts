@@ -143,6 +143,7 @@ export interface DelegateResponse {
   coverage: ResponseCoverage;
   observed?: number;
   uncachedInput?: number;
+  cacheWrite?: number;
   toolCalls?: number;
   toolTurns?: number;
 }
@@ -191,6 +192,7 @@ export interface HostResponseAggregate {
   coverage: ResponseCoverage;
   observed?: number;
   uncachedInput?: number;
+  cacheWrite?: number;
   toolCalls?: number;
   toolTurns?: number;
 }
@@ -309,6 +311,8 @@ export interface HostUsageFs {
 
 export interface HostUsageResult {
   rows: (UsageRow & { stage: HostStage })[];
+  /** Raw platform ids of the descendant sessions this read covered; in memory only, so a dedup can drop them from the report. */
+  childSessionIds?: string[];
   response?: { basis: HostResponseBasis; limited?: true };
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
@@ -359,15 +363,18 @@ export interface ModelMap<V> {
   [key: string]: V;
 }
 
-/** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
-/** The counters of a model that owns the whole usage: input, output, and the cache reads and reasoning when reported. */
+/** The counters of a model that owns the whole usage: input, output, and the cache reads, cache writes (with their TTL split) and reasoning when reported. */
 export const soleModelUsage = (usage: Counters): DiagnosticModelUsage => ({
   input: usage.input,
   output: usage.output,
   ...(usage.cacheRead !== undefined && { cacheRead: usage.cacheRead }),
+  ...(usage.cacheWrite !== undefined && { cacheWrite: usage.cacheWrite }),
+  ...(usage.cacheWrite5m !== undefined && { cacheWrite5m: usage.cacheWrite5m }),
+  ...(usage.cacheWrite1h !== undefined && { cacheWrite1h: usage.cacheWrite1h }),
   ...(usage.reasoning !== undefined && { reasoning: usage.reasoning }),
 });
 
+/** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
 export const emptyModelMap = <V>() => {
   const map: ModelMap<V> = {};
   Object.setPrototypeOf(map, null);
@@ -467,19 +474,29 @@ export const toolTally = (): ToolTally => ({
   allToolTurns: true,
 });
 
-/** Counts one row into a response group: one more observed row, the uncached input sum (dropped once it is not a safe integer) and the tool totals. */
+/** Counts one row into a response group: one more observed row, the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
 export const tallyRow = (
-  group: { observed?: number; uncachedInput?: number },
+  group: { observed?: number; uncachedInput?: number; cacheWrite?: number },
   tally: ToolTally,
-  row: Pick<UsageRow, "input" | "toolCalls" | "toolTurns">
+  row: Pick<UsageRow, "input" | "cacheWrite" | "toolCalls" | "toolTurns">
 ) => {
   group.observed = (group.observed ?? 0) + 1;
   const input = (group.uncachedInput ?? Number.NaN) + row.input;
 
-  if (Number.isSafeInteger(input)) {
+  const written =
+    row.cacheWrite === undefined
+      ? group.cacheWrite
+      : (group.cacheWrite ?? 0) + row.cacheWrite;
+
+  if (Number.isSafeInteger(input) && Number.isSafeInteger(written ?? 0)) {
     group.uncachedInput = input;
+
+    if (written !== undefined) {
+      group.cacheWrite = written;
+    }
   } else {
     delete group.uncachedInput;
+    delete group.cacheWrite;
   }
 
   if (row.toolCalls === undefined) {

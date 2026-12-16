@@ -2499,3 +2499,45 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
   assert.equal(done.invocations[0]?.usage?.input, 200);
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
 });
+
+// NOTE: gate: `codex exec resume --json` reports thread-cumulative `turn.completed` totals, so `resumeUsage` stays `cumulative` and the runner subtracts the prior baseline.
+test("Codex resumed stdout fallback records the delta of the cumulative thread total", async () => {
+  const h = harness(posix);
+  // SAFETY: test fixture pins the concrete shape asserted below.
+  (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs = memUsageFs({});
+
+  const priorUsage = {
+    input: 100,
+    output: 10,
+    scope: "invocation" as const,
+    provenance: "stdout",
+    inputSemantics: "uncached" as const,
+  };
+
+  const pending = runDelegate(
+    { ...codex, parse: () => OK_OUTCOME },
+    { ...req, collectUsage: true, resume: "thread-1", priorUsage },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "turn.completed",
+        usage: { input_tokens: 300, cached_input_tokens: 0, output_tokens: 30 },
+      }),
+    })
+  );
+
+  const done = await pending;
+  const usage = done.invocations[0]?.usage;
+
+  assert.equal(codex.resumeUsage, "cumulative");
+  assert.deepEqual(
+    [usage?.input, usage?.output, usage?.provenance],
+    [200, 20, "stdout"]
+  );
+});

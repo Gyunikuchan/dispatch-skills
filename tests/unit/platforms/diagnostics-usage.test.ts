@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { currentOs } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
+  agy as agyHost,
   agyUsage,
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
@@ -24,7 +25,7 @@ import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/d
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
-import { lines, usageFs } from "../../helpers/usage-fs.ts";
+import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
 
 test("Copilot platform collection uses proven session identity", () => {
@@ -1083,4 +1084,156 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
   } finally {
     f.cleanup();
   }
+});
+
+interface CacheCreation {
+  ephemeral_5m_input_tokens: number;
+  ephemeral_1h_input_tokens: number;
+}
+
+const claudeModel = (
+  cacheWrite: number,
+  nested: Record<string, CacheCreation | Record<string, number>> = {}
+) => ({
+  inputTokens: 1,
+  outputTokens: 1,
+  cacheCreationInputTokens: cacheWrite,
+  ...nested,
+});
+
+const ttl = (fiveMinutes: number, oneHour: number): CacheCreation => ({
+  ephemeral_5m_input_tokens: fiveMinutes,
+  ephemeral_1h_input_tokens: oneHour,
+});
+
+/** The 5m and 1h cache-write counters of the aggregate and then of each model, in model order. */
+const ttlSplits = (
+  modelUsage: Record<string, ReturnType<typeof claudeModel>>,
+  split: CacheCreation
+) => {
+  const usage = defined(claude.usage)(
+    JSON.stringify({
+      type: "result",
+      usage: { cache_creation: split },
+      modelUsage,
+    })
+  );
+
+  return [
+    [usage?.cacheWrite5m, usage?.cacheWrite1h],
+    ...Object.keys(modelUsage).map((name) => [
+      usage?.models?.[name]?.cacheWrite5m,
+      usage?.models?.[name]?.cacheWrite1h,
+    ]),
+  ];
+};
+
+test("Claude modelUsage inherits the per-TTL cache-write split only from a matching single-model usage", () => {
+  assert.deepEqual(ttlSplits({ solo: claudeModel(20) }, ttl(12, 8)), [
+    [12, 8],
+    [12, 8],
+  ]);
+
+  assert.deepEqual(ttlSplits({ solo: claudeModel(20) }, ttl(10, 8)), [
+    [undefined, undefined],
+    [undefined, undefined],
+  ]);
+
+  assert.deepEqual(
+    ttlSplits({ one: claudeModel(12), two: claudeModel(8) }, ttl(12, 8)),
+    [
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ]
+  );
+
+  assert.deepEqual(
+    ttlSplits(
+      {
+        one: claudeModel(12, {
+          cacheCreation: {
+            ephemeral5mInputTokens: 9,
+            ephemeral1hInputTokens: 3,
+          },
+        }),
+        two: claudeModel(8, { cache_creation: ttl(8, 0) }),
+      },
+      ttl(1, 1)
+    ),
+    [
+      [17, 3],
+      [9, 3],
+      [8, 0],
+    ]
+  );
+});
+
+const resyncStep = (index: number, input: number, output: number) => ({
+  step_index: index,
+  type: "PLANNER_RESPONSE",
+  created_at: new Date(1000 + index).toISOString(),
+  input_tokens: input,
+  output_tokens: output,
+});
+
+const genBlob = (
+  lastStepIndex: number,
+  input: number,
+  output: number,
+  model: string,
+  effort: string,
+  reasoning: number
+) =>
+  buildGenMetadataBlob({
+    input,
+    output,
+    reasoning,
+    lastStepIndex,
+    modelSlug: model,
+    displayName: `${model} (${effort})`,
+  });
+
+test("agy gen_metadata resync keeps later steps attributed past one mismatched step", () => {
+  const id = "resync-host";
+
+  const transcript = `/home/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+  // The third blob disagrees with its step; the fourth step repeats the second step's counters.
+  const blobs = [
+    genBlob(0, 10, 1, "gemini-4-argon", "High", 1),
+    genBlob(2, 20, 2, "gemini-3.8-flash", "Low", 2),
+    genBlob(4, 31, 3, "gemini-4-argon", "High", 3),
+    genBlob(6, 20, 2, "gemini-3.8-pro", "Medium", 4),
+    genBlob(8, 50, 5, "gemini-4-argon", "Low", 5),
+  ];
+
+  const result = agyHost.read(
+    { ...query, sessionId: id, startMs: 0, endMs: 10_000 },
+    {
+      ...usageFs({
+        [transcript]: lines(
+          resyncStep(1, 10, 1),
+          resyncStep(3, 20, 2),
+          resyncStep(5, 30, 3),
+          resyncStep(7, 20, 2),
+          resyncStep(9, 50, 5)
+        ),
+        [`/home/.gemini/antigravity/conversations/${id}.db`]: Buffer.alloc(10),
+      }),
+      sqliteGenMetadata: () => blobs,
+    }
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.model, r.effort, r.reasoning]),
+    [
+      ["gemini-4-argon", "high", 1],
+      ["gemini-3.8-flash", "low", 2],
+      ["unknown", null, undefined],
+      ["gemini-3.8-pro", "medium", 4],
+      ["gemini-4-argon", "low", 5],
+    ]
+  );
+  assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
 });
