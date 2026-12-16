@@ -419,14 +419,14 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
 
     const source = `# Work\n日本語の共有文\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n| T1 | Work | Works | none | ${ids.join(
       ", "
-    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n${ids
+    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n\n${ids.map((id) => `- [${id}] 日本語 works`).join("\n")}\n\n<details>\n<summary>Verification fields (${ids.length})</summary>\n\n${ids
       .map(
         (id) =>
-          `- [${id}] 日本語 works\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check`
+          `- [${id}]\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check`
       )
       .join(
         "\n"
-      )}\n## Verification Plan\n### Automated Tests\n- \`node check.ts\`\n`;
+      )}\n\n</details>\n\n## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Automated Tests & Seams\n- \`node check.ts\`\n\n</details>\n`;
 
     const plan = f.artifact("large-multibyte.plan.md", source);
     f.artifact("mission.spec.md", "# Mission\n");
@@ -559,13 +559,18 @@ test("summary byte cap applies to every tool with full result files including re
 
     const plan = f.artifact(
       "large.plan.md",
-      `## Success Criteria\n${Array.from(
+      `## Success Criteria\n\n${Array.from(
+        { length: 200 },
+        (_, i) => `- [SC${i + 1}] File works`
+      ).join(
+        "\n"
+      )}\n\n<details>\n<summary>Verification fields (200)</summary>\n\n${Array.from(
         { length: 200 },
         (_, i) =>
           `- [SC${
             i + 1
-          }] File works\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check\n`
-      ).join("\n")}`
+          }]\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check\n`
+      ).join("\n")}\n</details>\n`
     );
 
     const skill = path.join(f.root, "skill");
@@ -644,14 +649,14 @@ test("summary byte cap keeps all report rows in its result file", async () => {
 
     const source = `# Work\n日本語の共有文\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n| T1 | Work | Works | none | ${ids.join(
       ", "
-    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n${ids
+    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n\n${ids.map((id) => `- [${id}] 日本語 works`).join("\n")}\n\n<details>\n<summary>Verification fields (${ids.length})</summary>\n\n${ids
       .map(
         (id) =>
-          `- [${id}] 日本語 works\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check`
+          `- [${id}]\n  - Changes: src/file.ts\n  - Check: \`node check.ts\`\n  - Evidence: check`
       )
       .join(
         "\n"
-      )}\n## Verification Plan\n### Automated Tests\n- \`node check.ts\`\n`;
+      )}\n\n</details>\n\n## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Automated Tests & Seams\n- \`node check.ts\`\n\n</details>\n`;
 
     f.artifact("report.spec.md", "# Mission\n");
     f.artifact("report.plan.md", source);

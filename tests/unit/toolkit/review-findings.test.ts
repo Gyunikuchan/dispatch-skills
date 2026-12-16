@@ -126,6 +126,22 @@ const addSlotOutcome = (
   );
 };
 
+const render = (
+  f: ReturnType<typeof fixture>,
+  result: ReturnType<typeof reviewRows>,
+  extra: { budget?: string; coverage?: readonly string[] } = {}
+) =>
+  renderFindingsSection(
+    result.rows,
+    result.rounds.map((round) => ({
+      ...round,
+      path: path.resolve(f.session, round.path),
+    })),
+    path.join(f.session, "docs"),
+    extra.budget,
+    extra.coverage
+  );
+
 /** Stores ledger rows as written, so a row may name artifacts that do not exist or hold data `validateRecord` refuses. */
 const storeRows = (f: ReturnType<typeof fixture>, rows: readonly object[]) => {
   writeDb(f.session, (tx) => {
@@ -153,7 +169,7 @@ const bind = (f: ReturnType<typeof fixture>) => {
   ]);
 };
 
-test("completed CLEAN rounds render with per-round relative links", () => {
+test("completed CLEAN rounds render a summary line per round with per-round relative links and no fold for 0 findings", () => {
   const f = fixture();
 
   try {
@@ -161,33 +177,133 @@ test("completed CLEAN rounds render with per-round relative links", () => {
     addRound(f.session, review, 1, [{ id: "R1-F001", severity: "SHOULD" }]);
     addRound(f.session, review, 2, []);
     const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
-
-    const rendered = renderFindingsSection(
-      result.rows,
-      result.rounds.map((round) => ({
-        ...round,
-        path: path.resolve(f.session, round.path),
-      })),
-      path.join(f.session, "docs")
-    );
+    const rendered = render(f, result);
 
     assert.equal(result.rounds.length, 2);
-    assert.match(
+    assert.equal(
       rendered,
-      /\| plan-work\.plan \| R1-F001 \| 1 \| SHOULD \| — \| Open \|/u
+      [
+        "1 finding across 2 rounds (1 open)",
+        "",
+        "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](../.state/reviews/plan-work.plan/round-1/findings.json)",
+        "  <details open>",
+        "  <summary>Round 1 details (1)</summary>",
+        "",
+        "  | ID | Severity | Source | Status | Ruling |",
+        "  | --- | --- | --- | --- | --- |",
+        "  | R1-F001 | SHOULD | — | Open |  |",
+        "",
+        "  </details>",
+        "- **Round 2**: 0 findings — [full findings](../.state/reviews/plan-work.plan/round-2/findings.json)",
+      ].join("\n")
     );
-    assert.match(
-      rendered,
-      /Round 1 \(plan-work\.plan\): 1 findings — \[findings\]\(\.\.\/\.state\/reviews\/plan-work\.plan\/round-1\/findings\.json\)/u
-    );
-    assert.match(
-      rendered,
-      /Round 2 \(plan-work\.plan\): 0 findings — \[findings\]\(\.\.\/\.state\/reviews\/plan-work\.plan\/round-2\/findings\.json\)/u
-    );
-    assert.doesNotMatch(rendered, /No reviews conducted yet/u);
   } finally {
     f.cleanup();
   }
+});
+
+test("settled rounds fold closed, open rounds fold open, and the review name shows only across several reviews", () => {
+  const f = fixture();
+
+  try {
+    bind(f);
+    addRound(f.session, "plan-work.plan", 1, [
+      { id: "R1-F001", severity: "MUST" },
+      { id: "R1-F002", severity: "SHOULD" },
+      { id: "R1-F003", severity: "CONSIDER" },
+    ]);
+    addRound(f.session, "plan-work.plan", 2, [
+      { id: "R2-F001", severity: "SHOULD" },
+    ]);
+    addRound(f.session, "design-strategy.design", 1, [
+      { id: "R1-F001", severity: "MUST" },
+    ]);
+    storeRows(f, [
+      ...["R1-F001", "R1-F003"].map((id, index) => ({
+        kind: "ruling",
+        by: "orchestrator",
+        key: `ruling-${id}`,
+        seq: index + 2,
+        at: "2026-10-28T00:00:00.000Z",
+        data: {
+          subject: `review:plan-work.plan:${id}`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Verified",
+        },
+      })),
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: "ruling-R1-F002",
+        seq: 4,
+        at: "2026-10-28T00:00:00.000Z",
+        data: {
+          subject: "review:plan-work.plan:R1-F002",
+          ruling: "rejected",
+          rationale: "Code prevents it",
+        },
+      },
+    ]);
+
+    const fold = foldLedger(f.session);
+    const plan = reviewRows(f.session, fold, [], ["plan-work.plan"]);
+    const both = reviewRows(f.session, fold, [], undefined);
+    const single = render(f, plan);
+    const multi = render(f, both);
+
+    assert.match(
+      single,
+      /- \*\*Round 1\*\*: 3 findings \(1 MUST, 1 SHOULD, 1 CONSIDER · 2 accepted, 1 rejected\) — \[full findings\]/u
+    );
+    assert.match(
+      single,
+      /\n {2}<details>\n {2}<summary>Round 1 details \(3\)/u
+    );
+    assert.match(
+      single,
+      /\n {2}<details open>\n {2}<summary>Round 2 details \(1\)/u
+    );
+    assert.doesNotMatch(single, /Round \d\*\* \(`/u);
+    assert.doesNotMatch(single, /\| Review \| ID \| Round/u);
+    assert.match(
+      multi,
+      /- \*\*Round 1\*\* \(`design-strategy\.design`\): 1 finding/u
+    );
+    assert.match(multi, /- \*\*Round 1\*\* \(`plan-work\.plan`\): 3 findings/u);
+    assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("budget and coverage lines join the top summary", () => {
+  const f = fixture();
+
+  try {
+    const review = "plan-work.plan";
+    addRound(f.session, review, 1, []);
+    const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
+
+    const rendered = render(f, result, {
+      budget: "Budget (plan-work.plan): next round 2 allowed",
+      coverage: ["- Coverage state unreadable"],
+    });
+
+    assert.equal(
+      rendered.split("\n").slice(0, 3).join("\n"),
+      "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n\n- Coverage state unreadable"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("no rounds render the empty-state line", () => {
+  assert.equal(
+    renderFindingsSection([], [], "docs"),
+    "*No reviews conducted yet.*"
+  );
 });
 
 test("findings sources use current responder metadata and explicit unknowns", () => {
@@ -323,7 +439,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
     ];
 
     assert.deepEqual(defined(result.rows[0]).sources, expected);
-    const rendered = renderFindingsSection(result.rows, [], f.docs);
+    const rendered = render(f, result);
     assert.ok(rendered.includes(`| MUST | ${expected.join(", ")} | Open |`));
   } finally {
     f.cleanup();
@@ -455,7 +571,7 @@ test("refresh appends a missing findings section and skips unmatched reviews", (
     assert.equal(appended, "updated");
     const source = fs.readFileSync(plan, "utf-8");
     assert.match(source, /## Review Findings & Resolutions/u);
-    assert.match(source, /Round 1 \(plan-work\.plan\): 1 findings/u);
+    assert.match(source, /\*\*Round 1\*\*: 1 finding/u);
     assert.match(source, /## Next\nKeep this plan\./u);
   } finally {
     f.cleanup();
@@ -762,13 +878,13 @@ test("origin: marker renders beside a recurrence marker", () => {
       result.rows.map((row) => row.origin),
       ["original", "fix-induced", undefined]
     );
-    const rendered = renderFindingsSection(result.rows, [], f.session);
+    const rendered = render(f, result);
     assert.match(rendered, /\| Open \(origin original\) \|/u);
     assert.match(
       rendered,
       /\| Open \(recurs R0-F001\) \(origin fix-induced\) \|/u
     );
-    assert.match(rendered, /R1-F003 \| 1 \| SHOULD \| — \| Open \|/u);
+    assert.match(rendered, /R1-F003 \| SHOULD \| — \| Open \|/u);
   } finally {
     f.cleanup();
   }

@@ -170,8 +170,11 @@ const summaryLabels = (text: string) =>
 const foldLabels = (text: string) =>
   [
     ...new Set(
-      [...text.matchAll(/^<summary>(?<label>.+)<\/summary>$/gmu)].map((match) =>
-        defined(match.groups?.["label"]).replace(/\((?:<n>|\d+)\)/u, "(<n>)")
+      [...text.matchAll(/^\s*<summary>(?<label>.+)<\/summary>$/gmu)].map(
+        (match) =>
+          defined(match.groups?.["label"])
+            .replace(/\((?:<n>|\d+)\)$/u, "(<n>)")
+            .replace(/^Round (?:<n>|\d+)/u, "Round <n>")
       )
     ),
   ].toSorted();
@@ -202,6 +205,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
         .replace("<low|med|high>", "low")
         .replace("<count>", "1");
       source = source
+        .replace("### AD-<n> — <title>", "### AD-1 — Concrete decision")
         .replace("REQ-<n>", "REQ-1")
         .split("\n")
         .map((line) => {
@@ -227,17 +231,23 @@ test("templates: skeletons parse under layered lint", async (t) => {
         .join("\n");
       const parsed = parseDesign(source);
       assert.ok(parsed.ok, JSON.stringify(parsed));
+      assert.deepEqual(parsed.warnings, []);
+      assert.ok(source.includes("### AD-1 — Concrete decision"));
+
+      // An AD without its trade-offs fold is reported, so the template fold is what keeps the parse clean.
+      const unfolded = parseDesign(
+        source.replace(
+          /<details>\n<summary>Trade-offs[\s\S]*?<\/details>\n/u,
+          "- Trade-off: concrete.\n"
+        )
+      );
+
+      assert.ok(unfolded.ok, JSON.stringify(unfolded));
       assert.deepEqual(
-        parsed.warnings.filter(({ code }) =>
-          ["missing-section", "section-order"].includes(code)
-        ),
-        []
+        unfolded.warnings.map(({ code }) => code),
+        ["unfolded-section"]
       );
       assert.equal(defined(parsed.design.increments[0]).id, "I01");
-      assert.deepEqual(
-        parsed.warnings.filter(({ code }) => code === "increment-behaviour"),
-        []
-      );
       assert.deepEqual(defined(parsed.design.increments[0]).behaviour, [
         "Concrete behavior",
       ]);
@@ -386,16 +396,38 @@ test("templates: skeletons parse under layered lint", async (t) => {
               claim: "Login works",
               grade: "observed",
               cycle: 1,
-              evidence: [],
+              evidence: ["verification/shot.png"],
               source: [],
             },
           ],
-          limits: [],
-          concerns: [],
+          limits: [{ cycle: 1, text: "no browser" }],
+          concerns: [
+            {
+              id: "C1",
+              cycle: 1,
+              questions: "Is the session kept?",
+              evidence: "log",
+              alternative: "none",
+              disposition: { ruling: "accepted", rationale: "kept" },
+            },
+          ],
           warnings: [],
           cycles: [],
           laterNoOps: [],
-          fixes: [],
+          fixes: [
+            {
+              commit: "e".repeat(40),
+              reason: "retry",
+              state: "re-checked",
+              cycle: 2,
+            },
+          ],
+        },
+        verificationContext: {
+          seams: ["tests/a.test.ts"],
+          executedChecks: ["npm test"],
+          inspectedChecks: [],
+          declaredUnrunChecks: [],
         },
       });
 
@@ -408,11 +440,11 @@ test("templates: skeletons parse under layered lint", async (t) => {
       assert.deepEqual(foldLabels(skeleton), foldLabels(full));
       assert.match(
         rendered,
-        /### T1 — Add a file\n\n- The new file supports the feature\. \(\[plan task\]\(example\.plan\.md#t1--add-a-file\)\)\n\n<details>\n<summary>Changed files \(1\)<\/summary>\n\n- `src\/new\.ts` · created\n\n<\/details>/u
+        /\| \[T1 — Add a file\]\(example\.plan\.md#t1--add-a-file\) \| The new file supports the feature\. \| 1 \|\n\n<details>\n<summary>Changed files \(1\)<\/summary>\n\n- \*\*T1 — Add a file\*\*\n {2}- `src\/new\.ts` · created\n\n<\/details>/u
       );
       assert.match(
         rendered,
-        /### Manual\n\n- SC1 · User evidence: manual\/proof\.md; quote: approved/u
+        /- \*\*Manual \(1\):\*\*\n {2}- SC1 · User evidence: manual\/proof\.md; quote: approved/u
       );
     }
   );
@@ -428,20 +460,42 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "Integration:",
         "Overlap:",
         "Seams:",
+        "### Constraints",
+        "### Automated Tests & Seams",
+        "### Technical-Design Traceability",
       ]) {
         assert.ok(template.includes(label));
       }
 
       let source = skeletonOf(template);
 
-      source = source.replace(
-        /## Success Criteria[\s\S]*?(?=## Verification Plan)/u,
-        "## Success Criteria\n- [SC1] Output stays usable\n  - Satisfies: REQ-1\n  - Changes: src/new.ts, src/edit.ts, src/delete.ts, src/generated.ts\n  - Check: `npm test`\n  - Evidence: check\n\n"
-      );
-      source = source.replace(
-        /## Verification Plan[\s\S]*?(?=## Review Findings)/u,
-        "## Verification Plan\n### Automated Tests\n- `npm run lint`\n\n"
-      );
+      // NOTE: a spec-pinned plan holds no design traceability, and a check criterion holds no review or integration field; each command line replaces the option list.
+      source = source
+        .replaceAll(
+          /\n {2}- (?:Tests|Review|Enforcement infeasibility|Integration):.*/gu,
+          ""
+        )
+        .replace(
+          /\n### Technical-Design Traceability\n[\s\S]*?(?=\n\n<\/details>)/u,
+          ""
+        )
+        .replace("\n- Covered by criteria\n- None: <reason>", "")
+        .replace("<one executable command>", "npm run lint")
+        .replace(
+          "<checkable outcome> (REQ-<n> · <check|inspect|review>)",
+          "Output stays usable (REQ-1 · check)"
+        )
+        .replace("Verification fields (<n>)", "Verification fields (1)")
+        .replace("REQ-<n>[, REQ-<n>...]", "REQ-1")
+        .replace(
+          "  - Changes: <relative-path>[, <relative-path>...]",
+          "  - Changes: src/new.ts, src/edit.ts, src/delete.ts, src/generated.ts"
+        )
+        .replace("Check: `<command>`", "Check: `npm test`")
+        .replace("Evidence: <check|inspect|review>", "Evidence: check")
+        .replace("<yes|no>", "yes")
+        .replace("<test entry point>[, <test entry point>...]", "none")
+        .replace("<shared limit every task must preserve>", "Keep API.");
 
       const replacements = {
         "<Goal Description>": "Check output",
@@ -490,12 +544,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
         throw new Error(JSON.stringify(result));
       }
 
-      assert.deepEqual(
-        result.warnings.filter(({ code }) =>
-          ["missing-section", "section-order"].includes(code)
-        ),
-        []
-      );
+      assert.deepEqual(result.warnings, []);
 
       const brief = selectTaskBrief(result.plan, "T1");
 
@@ -532,12 +581,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
 
     const result = parseSpec(source);
     assert.ok(result.ok, JSON.stringify(result));
-    assert.deepEqual(
-      result.warnings.filter(({ code }) =>
-        ["missing-section", "section-order"].includes(code)
-      ),
-      []
-    );
+    assert.deepEqual(result.warnings, []);
   });
 });
 

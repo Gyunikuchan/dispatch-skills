@@ -121,7 +121,7 @@ describe("toolkit CLI rulings contract", () => {
       );
       assert.match(
         fs.readFileSync(plan, "utf-8"),
-        /Round 1 \(plan-work\.plan\): 1 findings/u
+        /- \*\*Round 1\*\*: 1 finding/u
       );
       assert.equal(fs.readFileSync(design, "utf-8"), designBefore);
 
@@ -144,7 +144,7 @@ describe("toolkit CLI rulings contract", () => {
       assert.equal(designResult.value["findingsSection"], "updated");
       assert.match(
         fs.readFileSync(design, "utf-8"),
-        /Round 1 \(design-strategy\.design\): 1 findings/u
+        /- \*\*Round 1\*\*: 1 finding/u
       );
       assert.equal(fs.readFileSync(plan, "utf-8"), planAfter);
     } finally {
@@ -249,7 +249,7 @@ describe("toolkit CLI rulings contract", () => {
       assert.equal(retried.value["findingsSection"], "updated");
       assert.match(
         fs.readFileSync(plan, "utf-8"),
-        /Round 1 \(plan-work\.plan\): 1 findings/u
+        /- \*\*Round 1\*\*: 1 finding/u
       );
     } finally {
       f.cleanup();
@@ -315,7 +315,7 @@ describe("toolkit CLI rulings contract", () => {
         );
         assert.match(
           fs.readFileSync(plan, "utf-8"),
-          /Round 1 \(plan-work\.plan\): 1 findings/u
+          /- \*\*Round 1\*\*: 1 finding/u
         );
       } finally {
         f.cleanup();
@@ -374,22 +374,38 @@ const INSPECT_PLAN = [
   "- Purpose: implements behavior.",
   "",
   "## Success Criteria",
+  "",
   "- [SC1] Figures match",
+  "- [SC2] Judgement reads well",
+  "- [SC3] File works",
+  "",
+  "<details>",
+  "<summary>Verification fields (3)</summary>",
+  "",
+  "- [SC1]",
   "  - Changes: src/file.ts",
   "  - Review: artifact: report.md; scenario: compare figures; pass: totals match",
   "  - Evidence: inspect",
-  "- [SC2] Judgement reads well",
+  "- [SC2]",
   "  - Changes: src/file.ts",
   "  - Review: artifact: report.md; scenario: read the tone; pass: it reads clearly",
   "  - Evidence: review",
-  "- [SC3] File works",
+  "- [SC3]",
   "  - Changes: src/file.ts",
   "  - Check: `node --test tests/file.test.ts`",
   "  - Evidence: check",
   "",
-  "## Verification Plan",
-  "### Automated Tests",
+  "</details>",
+  "",
+  "## Agent Details",
+  "",
+  "<details>",
+  "<summary>Worker constraints, automated tests & design traceability</summary>",
+  "",
+  "### Automated Tests & Seams",
   "- `npm run lint`",
+  "",
+  "</details>",
   "",
 ].join("\n");
 

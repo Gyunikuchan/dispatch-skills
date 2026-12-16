@@ -21,6 +21,7 @@ import {
 import { fixture, CLEAN } from "./helpers/e2e.ts";
 import {
   DELIVER,
+  addCriterion,
   contextMapSource,
   planSource,
 } from "./helpers/toolkit-repo.ts";
@@ -53,24 +54,31 @@ test("one caller commit through public entry preserves standalone review", async
   const f = fixture({ responses: [CLEAN, CLEAN, CLEAN] });
 
   try {
-    const plan = planSource
-      .replaceAll("src/file.ts", "src/a.ts")
-      .replace(
-        'node -e "process.exit(0)"',
-        `node -e "require('assert').match(require('fs').readFileSync('src/a.ts','utf-8'),/value = 2/)"`
-      )
-      .replace(
-        "| T1 | File | Works | none | SC1 |",
-        "| T1 | File | Works | none | SC1 |\n| T2 | Review | Source review is recorded | none | SC2 |"
-      )
-      .replace(
-        "## Success Criteria",
-        "### T2 — Review\n#### [NEW] docs/review.md\n- Purpose: records the review outcome.\n\n## Success Criteria"
-      )
-      .replace(
-        "  - Evidence: check\n\n## Verification Plan",
-        "  - Evidence: check\n- [SC2] Source review is complete\n  - Changes: docs/review.md\n  - Evidence: review\n  - Review: artifact: docs/review.md; scenario: inspect the delivered behavior; pass: the user records review evidence\n\n## Verification Plan"
-      );
+    const plan = addCriterion(
+      planSource
+        .replaceAll("src/file.ts", "src/a.ts")
+        .replace(
+          'node -e "process.exit(0)"',
+          `node -e "require('assert').match(require('fs').readFileSync('src/a.ts','utf-8'),/value = 2/)"`
+        )
+        .replace(
+          "| T1 | File | Works | none | SC1 |",
+          "| T1 | File | Works | none | SC1 |\n| T2 | Review | Source review is recorded | none | SC2 |"
+        )
+        .replace(
+          "## Success Criteria",
+          "### T2 — Review\n#### [NEW] docs/review.md\n- Purpose: records the review outcome.\n\n## Success Criteria"
+        ),
+      {
+        id: "SC2",
+        title: "Source review is complete",
+        fields: [
+          "Changes: docs/review.md",
+          "Evidence: review",
+          "Review: artifact: docs/review.md; scenario: inspect the delivered behavior; pass: the user records review evidence",
+        ],
+      }
+    );
 
     fs.writeFileSync(path.join(f.repo, "work.plan.md"), plan);
     fs.writeFileSync(

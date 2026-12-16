@@ -75,11 +75,19 @@ const planSource = (count = 4, risk?: string) => {
     );
   }
 
-  lines.push("## Success Criteria");
+  lines.push(
+    "## Success Criteria",
+    "",
+    ...ids.map((id, index) => `- [${id}] Criterion ${index + 1} works`),
+    "",
+    "<details>",
+    `<summary>Verification fields (${ids.length})</summary>`,
+    ""
+  );
 
   for (const [index, id] of ids.entries()) {
     lines.push(
-      `- [${id}] Criterion ${index + 1} works`,
+      `- [${id}]`,
       `  - Changes: src/task-${index + 1}.ts`,
       `  - Check: \`node verify-${index + 1}.js\``,
       "  - Evidence: check"
@@ -88,10 +96,19 @@ const planSource = (count = 4, risk?: string) => {
 
   lines.push(
     "",
-    "## Verification Plan",
-    "### Automated Tests",
+    "</details>",
+    "",
+    "## Agent Details",
+    "",
+    "<details>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Automated Tests & Seams",
+    "",
     ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
     "- `node contract-check.js`",
+    "",
+    "</details>",
     ""
   );
 
@@ -683,10 +700,15 @@ test("report complete statuses enforces user records and counts unique integrate
   try {
     const state = gitState(f.session);
     await integrate(f, state);
-    const evidenceForPlanResult = await evidenceForPlan(f, TREE_A, ["SC1"]);
+
+    const evidenceForPlanResult = await evidenceForPlan(f, TREE_A, [
+      "SC1",
+      "contract",
+    ]);
+
     const producerPath = defined(evidenceForPlanResult.get("SC1"));
 
-    for (const criterion of ["SC4", "contract"]) {
+    for (const criterion of ["SC4"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await append(f, {
         kind: "waiver",
@@ -819,15 +841,29 @@ test("report complete statuses enforces user records and counts unique integrate
     assert.ok(walkthrough.includes(producerPath));
     assert.match(
       walkthrough,
-      /### Manual[\s\S]*?- SC3 · User evidence: manual\/sc3\.md; quote: SC3 completed by hand/u
+      /- \*\*Manual \(1\):\*\*\n {2}- SC3 · User evidence: manual\/sc3\.md; quote: SC3 completed by hand/u
     );
     assert.match(
       walkthrough,
-      /### Waived[\s\S]*?- SC2 · Reason: approved exception; quote: SC2 approved/u
+      /- \*\*Waived \(\d+\):\*\*\n[\s\S]*? {2}- SC2 · Reason: approved exception; quote: SC2 approved/u
     );
     assert.match(
       walkthrough,
       new RegExp(`Delivery:\\*\\* main · ${HEAD_A.slice(0, 12)}\\n`, "u")
+    );
+
+    // Only verified checks read as run; waived and manual criteria stay declared but unrun.
+    assert.match(
+      walkthrough,
+      / {2}- Checks run \(2\): `SC1: node verify-1\.js` · `node contract-check\.js`\n/u
+    );
+    assert.match(
+      walkthrough,
+      / {2}- Declared but not run \(3\): `SC2 \(waived\): node verify-2\.js` · `SC3 \(manual\): node verify-3\.js` · `SC4 \(waived\): node verify-4\.js`\n/u
+    );
+    assert.doesNotMatch(
+      walkthrough,
+      /Orchestrator inspection, no command run/u
     );
   } finally {
     f.cleanup();

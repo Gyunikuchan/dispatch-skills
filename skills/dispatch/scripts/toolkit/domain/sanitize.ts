@@ -88,3 +88,9 @@ export const sanitizeText = (text: string) => {
 
   return neutralizeComments(collapsed);
 };
+
+const pluralSuffix = (word: string) =>
+  /(?:s|sh|ch|x)$/u.test(word) ? "es" : "s";
+
+export const plural = (n: number, word: string) =>
+  `${n} ${word}${n === 1 ? "" : pluralSuffix(word)}`;

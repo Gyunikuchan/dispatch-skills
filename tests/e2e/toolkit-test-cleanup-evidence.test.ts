@@ -252,9 +252,16 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
       "utf-8"
     );
 
+    const verification = defined(
+      walkthrough
+        .split("\n## Verification & Runtime Proof\n")[1]
+        ?.split("\n## ")[0],
+      "verification section"
+    );
+
     assert.ok(
-      walkthrough.includes(
-        `**Test cleanup:** deleted 2 · merged 1 tests; criteria with tests removed: SC1 at ${earlyTree.slice(0, 12)}`
+      verification.includes(
+        `- **Test cleanup:** deleted 2 · merged 1 tests; criteria with tests removed: SC1 at ${earlyTree.slice(0, 12)}`
       )
     );
 

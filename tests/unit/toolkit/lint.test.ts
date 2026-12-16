@@ -47,14 +47,28 @@ const PLAN = [
   "- Purpose: implements behavior.",
   "",
   "## Success Criteria",
+  "",
   "- [SC1] File works",
+  "",
+  "<details>",
+  "<summary>Verification fields (1)</summary>",
+  "",
+  "- [SC1]",
   "  - Changes: src/file.ts",
   "  - Check: `node --test tests/file.test.ts`",
   "  - Evidence: check",
   "",
-  "## Verification Plan",
-  "### Automated Tests",
+  "</details>",
+  "",
+  "## Agent Details",
+  "",
+  "<details>",
+  "<summary>Worker constraints, automated tests & design traceability</summary>",
+  "",
+  "### Automated Tests & Seams",
   "- `npm run lint`",
+  "",
+  "</details>",
   "",
 ].join("\n");
 
@@ -463,19 +477,31 @@ const planOf = ({
     ]),
     "",
     "## Success Criteria",
+    "",
     "- [SC1] Files work",
+    "",
+    "<details>",
+    "<summary>Verification fields (1)</summary>",
+    "",
+    "- [SC1]",
     `  - Satisfies: ${satisfies.join(", ")}`,
     `  - Changes: ${changes.join(", ")}`,
     "  - Check: `node --test tests/file.test.ts`",
     "  - Evidence: check",
     "",
-    "## Verification Plan",
-    "### Automated Tests",
+    "</details>",
+    "",
+    "## Agent Details",
+    "",
+    "<details>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Automated Tests & Seams",
     "- `npm run lint`",
     "",
     ...(traced
       ? [
-          "## Technical-Design Traceability",
+          "### Technical-Design Traceability",
           `- Approved revision: \`${artifactHash("design", design)}\``,
           `- Increment ID and inherited contract: ${increment} — ${inherited}`,
           "- Prerequisite evidence: none",
@@ -483,6 +509,8 @@ const planOf = ({
           "",
         ]
       : []),
+    "</details>",
+    "",
   ].join("\n");
 
 const traceFixture = (
@@ -745,8 +773,8 @@ describe("governing traceability", () => {
       lintDiagram(
         "d.plan.md",
         planOf({ satisfies: SCOPED, design }).replace(
-          "## Verification Plan",
-          `${diagram.trim()}\n\n## Verification Plan`
+          "## Agent Details",
+          `${diagram.trim()}\n\n## Agent Details`
         )
       ),
     ];
@@ -1676,7 +1704,9 @@ describe("lint run --fix", () => {
     assert.ok(
       fs
         .readFileSync(file, "utf-8")
-        .includes("### Automated Tests\n- `node --test tests/file.test.ts`")
+        .includes(
+          "### Automated Tests & Seams\n- `node --test tests/file.test.ts`"
+        )
     );
   });
 

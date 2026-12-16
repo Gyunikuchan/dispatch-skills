@@ -22,6 +22,7 @@ import type {
   ReviewFacts,
   RunFacts,
 } from "./diagnostics-types.ts";
+import { plural } from "./sanitize.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 const DIAGNOSTIC_THRESHOLDS = {
@@ -97,12 +98,6 @@ const tally = (values: readonly string[]) =>
   [...new Set(values)]
     .map((v) => `${v} ×${values.filter((x) => x === v).length}`)
     .join(", ");
-
-const pluralSuffix = (word: string) =>
-  /(?:s|sh|ch|x)$/u.test(word) ? "es" : "s";
-
-export const plural = (n: number, word: string) =>
-  `${n} ${word}${n === 1 ? "" : pluralSuffix(word)}`;
 
 /** The full review subject key (`review-<16 hex>`) of a phase key, or `undefined` when the key is not one. */
 export const reviewSubjectKey = (key: string | undefined) =>

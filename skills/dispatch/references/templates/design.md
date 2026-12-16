@@ -33,11 +33,23 @@ _Strategy: REQ → increment mapping; cite REQ IDs, do not restate them. Bullets
 
 ## Architecture & Boundaries
 
-_Constraints, components, invariants and ownership boundaries; add architecture or flow diagrams here when the visual-aid guide admits them._
+_Constraints, components, invariants and ownership boundaries; add diagrams when the visual-aid guide admits them._
 
 ## Alternatives & Decisions
 
-_Architectural decisions, each titled `### AD-<n> — <title>`, with trade-offs, rationale, and rejected alternatives. Intent-level and user decisions live in the governing spec DEC log._
+_Architectural decisions only; intent-level and user decisions live in the governing spec DEC log._
+
+### AD-<n> — <title>
+
+- **Decision:** <chosen approach>
+- **Rationale:** <why>
+
+<details>
+<summary>Trade-offs & rejected alternatives</summary>
+
+- <trade-off, or rejected alternative and why>
+
+</details>
 
 ## Risks, Security & Operations
 
@@ -80,16 +92,12 @@ _No reviews conducted yet._
 
 ## Field notes
 
-- Layout: follow [authoring rules](quality-bar.md#spec).
-
-- Orientation: show relevant existing structure and proposed boundaries; apply the [visual-aid guide](../artifact-readability.md).
-
-- Risks and rollback: when material, explain reversibility, affected consumers and effects that persist after rollback.
+- Layout and orientation: follow the [authoring rules](quality-bar.md#spec) and [visual-aid guide](../artifact-readability.md); show existing structure and proposed boundaries.
+- Risks and rollback: when material, explain reversibility, affected consumers and effects that persist.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`skills/dispatch/references/`), not file lists.
-- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets that contain only a file count or placeholder. Keep the required contract fields in the `Increment contract` block. A child plan must restate every backticked contract of `Rollback boundary` and `Affected contracts`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
-- Grounding leads are optional. Record user preferences in the spec as a REQ, DEC or Constraint and architectural choices as AD entries. Phrase tentative hints for future increments as questions or leads. Omit unverified `path:line` citations.
-- Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md); excluded from governed content.
-
-- Judge design quality against the shared and design criteria in the [quality bar](quality-bar.md#design). Keep the template section order: At a Glance, Approach, Architecture & Boundaries, Alternatives & Decisions, Risks, Security & Operations, then increment detail. A present section out of order is a `section-order` defect. Group each component under a meaningful heading in Architecture & Boundaries, with its outcome, interface and ownership detail beneath it. Place section visuals here; state shared constraints once and keep exceptions beside affected contracts.
-- Retain required sections and increment fields; omit optional empty subsections.
+- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets with only a file count or placeholder. Keep contract fields in the `Increment contract` block. A child plan must restate every backticked contract of `Rollback boundary` and `Affected contracts`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
+- Grounding leads are optional: record user preferences in the spec (REQ, DEC or Constraint) and architectural choices as ADs. Phrase tentative hints as questions or leads; omit unverified `path:line` citations.
+- Alternatives & Decisions: keep each AD's **Decision** and **Rationale** visible; fold trade-offs and rejected alternatives. A missing AD fold, or contract fields outside theirs, is `unfolded-section`.
+- Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.
+- Judge design quality against the [quality bar](quality-bar.md#design). A present section out of the template order is a `section-order` defect. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.

@@ -109,6 +109,7 @@ const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "task-ownership": "defect",
   "task-summary": "warning",
   "unknown-change-marker": "defect",
+  "unfolded-section": "warning",
   "unknown-requirement": "warning",
   "unsatisfied-requirement": "warning",
   "verification-plan": "defect",
@@ -222,6 +223,16 @@ const DESIGN_CASES: readonly [string, string, Severity][] = [
     "missing-increment-field",
     DESIGN.replace("- Validation: node --test I01\n", ""),
     "defect",
+  ],
+  [
+    "unfolded-section",
+    DESIGN.replace(
+      detail("I01"),
+      detail("I01")
+        .replace(/<details>\n<summary>.*<\/summary>\n\n/u, "")
+        .replace("</details>\n", "")
+    ),
+    "warning",
   ],
   ["missing-summary-box", DESIGN.replaceAll(/^> .*\n/gmu, ""), "defect"],
   ["summary-label", DESIGN.replace("> **Decide:** none\n", ""), "defect"],
@@ -369,6 +380,7 @@ const SPEC_CASES: readonly [string, string, string, Severity][] = [
     spec({ Requirements: "### REQ-1 — Lint specs\n- Note: none.\n" }),
     "warning",
   ],
+  ["unfolded Constraints", "unfolded-section", spec(), "warning"],
 ];
 
 test("spec lint codes keep their severity per section", () => {

@@ -495,14 +495,29 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
 #### [NEW] src/first.ts
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
+
 - [SC1] Works
+
+<details>
+<summary>Verification fields (1)</summary>
+
+- [SC1]
   - Satisfies: REQ-1
   - Changes: src/first.ts
   - Check: \`node check\`
   - Evidence: check
-## Verification Plan
-### Automated Tests
+
+</details>
+
+## Agent Details
+
+<details>
+<summary>Worker constraints, automated tests & design traceability</summary>
+
+### Automated Tests & Seams
 - \`node check\`
+
+</details>
 `
     );
     await f.add("writer", {
@@ -642,14 +657,29 @@ test("review voices receive prompts rotated by roster position", async () => {
 #### [NEW] src/first.ts
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
+
 - [SC1] Works
+
+<details>
+<summary>Verification fields (1)</summary>
+
+- [SC1]
   - Satisfies: REQ-1
   - Changes: src/first.ts
   - Check: \`node check\`
   - Evidence: check
-## Verification Plan
-### Automated Tests
+
+</details>
+
+## Agent Details
+
+<details>
+<summary>Worker constraints, automated tests & design traceability</summary>
+
+### Automated Tests & Seams
 - \`node check\`
+
+</details>
 `
     );
     await f.add("writer", {

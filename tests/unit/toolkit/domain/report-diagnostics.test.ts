@@ -156,6 +156,9 @@ const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
 
 // SECTION: Scope gate and redaction
 
+const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
+const GLOSSARY_FOLD = `<details>\n${GLOSSARY_SUMMARY}`;
+
 const LEAKS = [
   "see /home/alice/repo/src/app.ts",
   "at ~/work/app",
@@ -2785,13 +2788,13 @@ test("top findings: one bullet names the first three findings by their Findings 
   }
 });
 
-test("top findings: the bullet carries no evidence, so each evidence sentence appears once in the visible sections", () => {
+test("top findings: the bullet carries no evidence, so each evidence sentence appears once before the glossary", () => {
   const { text } = renderDiagnostics(
     [facts({ observations: findingObservations(5) })],
     testPricer()
   );
 
-  const visible = text.slice(0, text.indexOf("<details>"));
+  const visible = text.slice(0, text.indexOf(GLOSSARY_SUMMARY));
 
   for (let index = 1; index <= 5; index += 1) {
     const sentence = `Evidence sentence ${index} is unique.`;
@@ -2833,6 +2836,51 @@ test("top findings: the third finding is named within the first 30 lines of a re
   assert.match(text.slice(0, text.indexOf("<details>")), /Retro warning/u);
 });
 
+const isFindingRow = (line: string) => /^\| \d+ \| /u.test(line);
+
+test("findings: a summary table precedes one fold of per-finding blocks, and the glossary follows at the end of Tier-1", () => {
+  const { text } = renderDiagnostics(
+    [facts({ observations: findingObservations(2) })],
+    testPricer()
+  );
+
+  const section = sectionOf(text, "## Findings", GLOSSARY_FOLD);
+  const lines = section.trimEnd().split("\n");
+  const header = lines.indexOf("| # | Category | Component | Impact |");
+  const fold = lines.indexOf("<details>");
+  const detailsBody = lines.slice(fold);
+
+  assert.ok(header !== -1 && header < fold, "table opens the section");
+  assert.equal(lines.filter(isFindingRow).length, 2);
+  assert.equal(lines[fold + 1], "<summary>Finding details (2)</summary>");
+  assert.equal(lines.at(-1), "</details>");
+
+  for (const label of [
+    "- Source:",
+    "- Evidence:",
+    "- Impact:",
+    "- Proposed fix (unverified):",
+  ]) {
+    assert.equal(
+      detailsBody.filter((line) => line.startsWith(label)).length,
+      2,
+      label
+    );
+  }
+
+  assert.ok(
+    text.indexOf(GLOSSARY_SUMMARY) <
+      text.indexOf("<summary>Cost & token breakdown")
+  );
+});
+
+test("findings: an empty report prints No findings. with no table or fold before the glossary", () => {
+  const { text } = renderDiagnostics([facts()], testPricer());
+  const section = sectionOf(text, "## Findings", GLOSSARY_FOLD);
+
+  assert.equal(section.trim(), "No findings.");
+});
+
 test("top findings: a compacted report lists only its kept findings, and no bullet when none is kept", () => {
   const runs = Array.from({ length: 12 }, () =>
     facts({
@@ -2849,6 +2897,14 @@ test("top findings: a compacted report lists only its kept findings, and no bull
 
   assert.match(text, /lower-severity findings? omitted/u);
   assert.equal(bullets.length, kept > 0 ? 1 : 0);
+
+  const section = sectionOf(text, "## Findings", GLOSSARY_FOLD);
+
+  assert.equal(section.split("\n").filter(isFindingRow).length, kept);
+  assert.equal(
+    section.includes(`<summary>Finding details (${kept})</summary>`),
+    kept > 0
+  );
 
   if (kept > 0) {
     assert.deepEqual(
@@ -2869,12 +2925,18 @@ test("legend: the marker line defines every marker of the visible sections", () 
   );
 });
 
-test("legend: the terms block defines each term between the Summary and the Role table", () => {
+test("legend: the folded glossary at the end of Tier-1 defines each term and leaves the Summary free of a Terms wall", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-  const start = text.indexOf("Terms:");
-  const end = text.indexOf("### Spend & Turns by Role");
+  const start = text.indexOf(GLOSSARY_SUMMARY);
+  const end = text.indexOf("</details>", start);
 
-  assert.ok(start > 0, "Terms line");
+  assert.ok(start > text.indexOf("## Findings"), "glossary follows Findings");
+  assert.ok(start < text.indexOf("<summary>Cost & token breakdown"));
+  assert.doesNotMatch(text, /^Terms:$/mu);
+  assert.doesNotMatch(
+    sectionOf(text, "## Summary", "### Spend & Turns by Role"),
+    /Terms|<details>/u
+  );
 
   for (const term of [
     "Capture span",
@@ -6021,7 +6083,9 @@ test("finding sources: the legend defines the source, attempt id, launch and rev
     testPricer()
   );
 
-  const terms = defined(defined(text.split("Terms:")[1]).split("### Spend")[0]);
+  const terms = defined(
+    defined(text.split(GLOSSARY_SUMMARY)[1]).split("</details>")[0]
+  );
 
   for (const term of [
     "- Source:",

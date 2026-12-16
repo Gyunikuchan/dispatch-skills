@@ -36,6 +36,9 @@ const PLAN = `# Add retry budget
 ## Proposed Changes
 ### T1 — Cap fetch retries
 
+<details>
+<summary>Worker spec & file changes</summary>
+
 #### [MODIFY] src/fetch.ts
 - Changes: add a retry counter to fetchWithRetry.
 #### [NEW] tests/fetch.test.ts
@@ -44,30 +47,51 @@ const PLAN = `# Add retry budget
 - Command: \`npm run docs\`
 - Inputs: src/fetch.ts
 
+</details>
+
 ## Key Decisions & Assumptions
 - Cap at three attempts (user)
 
 ## Success Criteria
 - [SC1] Fetch stops after three attempts
+- [SC2] Whole suite stays green
+
+<details>
+<summary>Verification fields (2)</summary>
+
+- [SC1]
   - Satisfies: REQ-1
   - Changes: src/fetch.ts, tests/fetch.test.ts
   - Tests: tests/fetch.test.ts
   - Check: \`node --test tests/fetch.test.ts\`
   - Evidence: check
-- [SC2] Whole suite stays green
+- [SC2]
   - Satisfies: REQ-1
   - Changes: src/fetch.ts
   - Check: \`npm test\`
   - Evidence: check
 
+</details>
+
 ## Verification Plan
-### Automated Tests
-- \`npm run lint\`
 ### Manual Verification
 - Observe logs.
 
-## Technical-Design Traceability
+## Agent Details
+
+<details>
+<summary>Worker constraints, automated tests & design traceability</summary>
+
+### Constraints
+- Keep fetch calls idempotent.
+
+### Automated Tests & Seams
+- \`npm run lint\`
+
+### Technical-Design Traceability
 - Approved revision: none
+
+</details>
 
 ## Review Findings & Resolutions
 *No reviews conducted yet.*
@@ -763,9 +787,15 @@ const TASKS = `# Shared contract with consumers
   - Evidence: check
   - Integration: spans reader and writer tasks.
 
-## Verification Plan
-### Automated Tests
+## Agent Details
+
+<details>
+<summary>Worker constraints, automated tests & design traceability</summary>
+
+### Automated Tests & Seams
 - \`npm run lint\`
+
+</details>
 `;
 
 test("task-plan: parses tasks with summary, prerequisites, criteria, owned paths, and generated inputs", () => {
@@ -1541,31 +1571,22 @@ const seamWarnings = (source: string) =>
 
 const withSeams = (declaration: string) =>
   PLAN.replace(
-    "## Verification Plan\n",
-    `## Verification Plan\n${declaration}`
+    "### Automated Tests & Seams\n",
+    `### Automated Tests & Seams\n${declaration}`
   );
 
 test("seam advisory parses declarations, rejecting decoys and empty declarations while permitting explicit none", () => {
   assert.deepEqual(parsed(PLAN).seams, []);
 
-  const declared = PLAN.replace(
-    "## Verification Plan\n",
-    '## Verification Plan\n- Seams: `tests/fetch.test.ts`, `node --test --test-name-pattern="a,b" tests/e2e.test.ts`\n'
+  const declared = withSeams(
+    '- Seams: `tests/fetch.test.ts`, `node --test --test-name-pattern="a,b" tests/e2e.test.ts`\n'
   );
 
   assert.deepEqual(parsed(declared).seams, [
     "tests/fetch.test.ts",
     'node --test --test-name-pattern="a,b" tests/e2e.test.ts',
   ]);
-  assert.deepEqual(
-    parsed(
-      PLAN.replace(
-        "## Verification Plan\n",
-        "## Verification Plan\n- Seams: none\n"
-      )
-    ).seams,
-    []
-  );
+  assert.deepEqual(parsed(withSeams("- Seams: none\n")).seams, []);
 
   for (const source of [
     PLAN,
@@ -1577,7 +1598,7 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
     assert.equal(warnings[0]?.severity, "warning");
     assert.equal(
       warnings[0]?.line,
-      source.split("\n").indexOf("## Verification Plan") + 1
+      source.split("\n").indexOf("### Automated Tests & Seams") + 1
     );
     assert.match(warnings[0]?.message ?? "", /Seams:.*none/u);
     assert.deepEqual(parsed(source).seams, []);
@@ -1591,15 +1612,15 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
     assert.equal(seamWarnings(withSeams(declaration)).length, 1);
   }
 
-  assert.equal(
-    seamWarnings(
-      PLAN.replace(
-        "### Automated Tests\n",
-        "### Automated Tests\n- Seams: none\n"
-      )
-    ).length,
-    1
-  );
+  // Only the `### Automated Tests & Seams` subsection of Agent Details declares seams.
+  for (const heading of ["### Manual Verification\n", "### Constraints\n"]) {
+    assert.equal(
+      seamWarnings(PLAN.replace(heading, `${heading}- Seams: none\n`)).length,
+      1,
+      heading
+    );
+  }
+
   assert.equal(
     seamWarnings(
       PLAN.replace(
@@ -2009,7 +2030,6 @@ const SLICE_SECTIONS = [
   // The fenced `## ` line is no heading, so it stays inside the section.
   "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark\n",
   "## Key Decisions & Assumptions\n- decision-mark\n- open-mark\n",
-  "## Constraints\n- constraint-mark\n",
   "## Out of Scope\n- out-of-scope-mark\n",
 ].join("\n");
 
@@ -2028,6 +2048,10 @@ const slicePlan = () =>
     .replace(
       "## Success Criteria",
       "### T4 — Round trip\n\n#### [NEW] tests/roundtrip.test.ts\n- Purpose: pins the round trip.\n\n## Success Criteria"
+    )
+    .replace(
+      "### Automated Tests & Seams\n",
+      "### Constraints\n- constraint-mark\n\n### Automated Tests & Seams\n"
     );
 
 const mapRows = (context: string) =>
@@ -2057,6 +2081,10 @@ test("writer plan context: shared sections, then the task, prerequisite and depe
     "Preserve unknown fields.",
     "# Shared contract with consumers",
     "TL;DR",
+    "### Automated Tests & Seams",
+    "npm run lint",
+    "<details>",
+    "<summary>",
   ]) {
     assert.ok(!context.includes(omitted), omitted);
   }
@@ -2065,7 +2093,7 @@ test("writer plan context: shared sections, then the task, prerequisite and depe
   const order = [
     "## At a Glance",
     "## Key Interfaces & Data",
-    "## Constraints",
+    "### Constraints",
     "## Task Map",
   ].map((heading) => context.indexOf(heading));
 
@@ -2108,7 +2136,7 @@ test("writer plan context: authored section and row bytes survive and the govern
   for (const section of [
     "## At a Glance\n- **What:** glance-mark",
     "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark",
-    "## Constraints\n- constraint-mark",
+    "### Constraints\n- constraint-mark",
   ]) {
     assert.ok(source.includes(section), `source holds ${section}`);
     assert.ok(context.includes(section), `context holds ${section}`);
@@ -2139,12 +2167,12 @@ test("writer plan context: authored section and row bytes survive and the govern
 
 test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {
   const source = slicePlan().replace(
-    /## Constraints\n- constraint-mark\n\n/u,
+    /### Constraints\n- constraint-mark\n\n/u,
     ""
   );
 
   const context = writerPlanContext(parsed(source), "T1");
-  assert.ok(!context.includes("## Constraints"));
+  assert.ok(!context.includes("### Constraints"));
   assert.ok(context.includes("## At a Glance"));
 
   assert.equal(
@@ -2406,22 +2434,9 @@ test("plan criterion satisfies ids parse with one diagnostic per missing criteri
   }
 });
 
-const collapsed = (source: string) =>
-  source
-    .replace(
-      "### T1 — Cap fetch retries",
-      "### T1 — Cap fetch retries\n<details>\n<summary>Retry implementation</summary>\n"
-    )
-    .replace(
-      "## Key Decisions & Assumptions",
-      "</details>\n\n## Key Decisions & Assumptions"
-    )
-    .replaceAll(
-      /(?<g3>- \[SC\d+\][^\n]*\n)/gu,
-      "$1  <details>\n  <summary>Checks</summary>\n\n"
-    )
-    .replace("- [SC2]", "  </details>\n\n- [SC2]")
-    .replace("## Verification Plan", "  </details>\n\n## Verification Plan");
+/** Opens every fold, as a reader does; `<details open>` must parse like `<details>`. */
+const opened = (source: string) =>
+  source.replaceAll("<details>", "<details open>");
 
 const stripLines = (value: unknown) =>
   parseJson(
@@ -2440,15 +2455,10 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   const source = PLAN.replace(
     "## Task Map",
     "## At a Glance\n- Retry cap.\n\n## Background\n- Context.\n\n## Task Map"
-  )
-    .replace(
-      "## Proposed Changes",
-      "## Key Interfaces & Data\n- Contract.\n\n## Proposed Changes"
-    )
-    .replace(
-      "## Verification Plan",
-      "## Constraints\n- Keep API.\n\n## Verification Plan"
-    );
+  ).replace(
+    "## Proposed Changes",
+    "## Key Interfaces & Data\n- Contract.\n\n## Proposed Changes"
+  );
 
   const result = parsePlan(source);
   assert.ok(result.ok);
@@ -2459,11 +2469,11 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   );
 
   for (const heading of [
-    "At a Glance",
-    "Key Interfaces & Data",
-    "Constraints",
+    "## At a Glance",
+    "## Key Interfaces & Data",
+    "### Constraints",
   ]) {
-    assert.ok(result.plan.sharedContext.includes(`## ${heading}`));
+    assert.ok(result.plan.sharedContext.includes(heading), heading);
   }
 
   assert.ok(!result.plan.sharedContext.includes("#### [MODIFY]"));
@@ -2481,8 +2491,11 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   assert.ok(
     parsePlan(
       source
-        .replace("## At a Glance", "## Constraints")
-        .replace("## Constraints\n- Keep API.", "## At a Glance\n- Keep API.")
+        .replace("## Background\n- Context.\n\n", "")
+        .replace(
+          "## Key Interfaces & Data",
+          "## Background\n- Context.\n\n## Key Interfaces & Data"
+        )
     ).warnings.some((row) => row.code === "section-order")
   );
 
@@ -2545,8 +2558,8 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   assert.deepEqual(empty.plan.glance, { what: "", how: "", visuals: "" });
   assert.equal(parsed(PLAN).glance, null);
 
-  // Details wrappers and callouts leave parse results unchanged.
-  const wrappedSource = collapsed(readable()).replace(
+  // Open details wrappers and callouts leave parse results unchanged.
+  const wrappedSource = opened(readable()).replace(
     "## Task Map",
     "> [!NOTE]\n> User context.\n\n## Task Map"
   );
@@ -2677,34 +2690,22 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "- Assume callers never retry themselves.",
     "",
     "## Success Criteria",
-    "- [SC1] Fetch stops after three attempts",
-    "  <details>",
-    "  <summary>Verification fields</summary>",
+    "- [SC1] Fetch stops after three attempts (REQ-1 · check)",
+    "- [SC2] The docs state the cap (REQ-1 · check)",
     "",
+    "<details>",
+    "<summary>Verification fields (2)</summary>",
+    "",
+    "- [SC1]",
     "  - Satisfies: REQ-1",
     "  - Changes: src/fetch.ts, src/shared.ts",
     "  - Check: `node --test tests/fetch.test.ts`",
     "  - Evidence: check",
-    "",
-    "  </details>",
-    "",
-    "- [SC2] The docs state the cap",
-    "  <details>",
-    "  <summary>Verification fields</summary>",
-    "",
+    "- [SC2]",
     "  - Satisfies: REQ-1",
     "  - Changes: src/shared.ts",
     "  - Check: `node --test tests/docs.test.ts`",
     "  - Evidence: check",
-    "",
-    "  </details>",
-    "",
-    "## Constraints",
-    "",
-    "<details>",
-    "<summary>Shared worker constraints</summary>",
-    "",
-    "- Keep the retry loop synchronous.",
     "",
     "</details>",
     "",
@@ -2713,20 +2714,21 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "### Manual Verification",
     "- Observe the retry logs.",
     "",
+    "## Agent Details",
+    "",
     "<details>",
-    "<summary>Automated test commands & seams</summary>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Constraints",
+    "",
+    "- Keep the retry loop synchronous.",
+    "",
+    "### Automated Tests & Seams",
     "",
     "- Seams: `tests/fetch.test.ts`",
-    "",
-    "### Automated Tests",
     "- `npm run lint`",
     "",
-    "</details>",
-    "",
-    "## Technical-Design Traceability",
-    "",
-    "<details>",
-    "<summary>Design traceability</summary>",
+    "### Technical-Design Traceability",
     "",
     "- Approved revision: none",
     "",
@@ -2758,7 +2760,7 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
 
   assert.deepEqual(result.plan.verification, {
     automated: ["npm run lint"],
-    automatedLines: [107],
+    automatedLines: [101],
     none: null,
     manual: ["Observe the retry logs."],
   });
@@ -2785,13 +2787,11 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
 
   assert.ok(!context.includes("Observe the retry logs."));
 
-  // The previous order warns without blocking.
-  const legacy = foldedPlan()
-    .replace(
-      "## Key Decisions & Assumptions",
-      "## Open Questions & Assumptions"
-    )
-    .replace("## Background", "## Constraints\n- Late.\n\n## Background");
+  // An out-of-order section warns without blocking.
+  const legacy = foldedPlan().replace(
+    "## Background",
+    "## Out of Scope\n- Late.\n\n## Background"
+  );
 
   const legacyResult = parsePlan(legacy);
   assert.ok(legacyResult.ok, JSON.stringify(legacyResult));
@@ -2799,7 +2799,7 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
     legacyResult.warnings.some((item) => item.code === "section-order")
   );
 
-  // Manual steps never absorb folded seams, and seams under Manual Verification are not declarations.
+  // Seams under Manual Verification are not declarations.
   const misplaced = foldedPlan().replace(
     "- Observe the retry logs.\n",
     "- Observe the retry logs.\n- Seams: `tests/other.test.ts`\n"
@@ -2965,4 +2965,251 @@ test("the writer slice keeps a selected task's notes, heading and criterion bloc
   assert.ok(section.startsWith("### T1 — Cap fetch retries"));
   assert.ok(criteria.includes("- [SC1] Fetch stops after three attempts"));
   assert.ok(criteria.includes("  - Check: `npm test`"));
+});
+
+// SECTION: Agent Details and consolidated Success Criteria
+
+const SC2_FIELDS =
+  "- [SC2]\n  - Satisfies: REQ-1\n  - Changes: src/fetch.ts\n  - Check: `npm test`\n  - Evidence: check\n";
+
+const foldWrapper = (summary: string) =>
+  `<details>\n<summary>${summary}</summary>\n\n`;
+
+const foldWrapperLess = (source: string) =>
+  source
+    .replace(foldWrapper("Verification fields (2)"), "")
+    .replace(/\n<\/details>\n(?=\n## Verification Plan)/u, "");
+
+const unfoldedWarnings = (source: string) =>
+  parsePlan(source).warnings.filter((item) => item.code === "unfolded-section");
+
+test("Agent Details feeds writers only its Constraints and holds the automated commands and traceability", () => {
+  const plan = parsed(PLAN);
+
+  assert.deepEqual(plan.verification.automated, ["npm run lint"]);
+  assert.deepEqual(plan.traceability, { "Approved revision": "none" });
+  assert.ok(
+    plan.sharedContext.includes(
+      "### Constraints\n- Keep fetch calls idempotent."
+    )
+  );
+
+  for (const sibling of [
+    "Automated Tests",
+    "Technical-Design Traceability",
+    "npm run lint",
+    "<details>",
+    "<summary>",
+  ]) {
+    assert.ok(!plan.sharedContext.includes(sibling), sibling);
+  }
+
+  assert.equal(
+    parsed(PLAN.replace("- Keep fetch calls idempotent.\n", "")).sharedContext,
+    "",
+    "an empty Constraints subsection adds nothing"
+  );
+});
+
+test("top-level Constraints and Technical-Design Traceability sections are not read", () => {
+  const plan = parsed(
+    PLAN.replace("### Constraints\n- Keep fetch calls idempotent.\n\n", "")
+      .replace(
+        "### Technical-Design Traceability\n- Approved revision: none\n\n",
+        ""
+      )
+      .replace(
+        "## Verification Plan",
+        "## Constraints\n- legacy-mark\n\n## Technical-Design Traceability\n- Approved revision: none\n\n## Verification Plan"
+      )
+  );
+
+  assert.equal(plan.traceability, null);
+  assert.ok(!plan.sharedContext.includes("legacy-mark"));
+});
+
+test("Verification Plan is optional, while one Automated Tests & Seams under one Agent Details is required", () => {
+  const withoutManual = parsed(
+    PLAN.replace(
+      "## Verification Plan\n### Manual Verification\n- Observe logs.\n\n",
+      ""
+    )
+  );
+
+  assert.deepEqual(withoutManual.verification.manual, []);
+  assert.deepEqual(parsed(PLAN).verification.manual, ["Observe logs."]);
+
+  const noAgentDetails = parsePlan(
+    PLAN.replace(/## Agent Details[\s\S]*?<\/details>\n\n/u, "")
+  );
+
+  assert.ok(
+    !noAgentDetails.ok &&
+      noAgentDetails.defects.some((item) => item.code === "verification-plan")
+  );
+
+  const outside = parsePlan(
+    PLAN.replace(
+      "### Automated Tests & Seams\n- `npm run lint`\n\n",
+      ""
+    ).replace(
+      "- Observe logs.\n",
+      "- Observe logs.\n\n### Automated Tests & Seams\n- `npm run lint`\n"
+    )
+  );
+
+  assert.ok(!outside.ok);
+  assert.deepEqual(
+    outside.defects
+      .map((item) => item.code)
+      .filter((code) => code.startsWith("automated-tests")),
+    ["automated-tests", "automated-tests-owner"]
+  );
+});
+
+const defectCodes = (source: string) => {
+  const result = parsePlan(source);
+
+  return result.ok ? [] : result.defects.map((item) => item.code);
+};
+
+test("consolidated Success Criteria pair visible outcomes with fold entries by ID and fail closed", () => {
+  assert.deepEqual(
+    parsed(PLAN).criteria.map((item) => [item.id, item.verify[0]?.command]),
+    [
+      ["SC1", "node --test tests/fetch.test.ts"],
+      ["SC2", "npm test"],
+    ]
+  );
+
+  assert.ok(
+    defectCodes(PLAN.replace(SC2_FIELDS, "")).includes("criterion-format")
+  );
+  assert.equal(
+    defectCodes(PLAN.replace("- [SC2]\n", "- [SC9]\n")).filter(
+      (code) => code === "criterion-format"
+    ).length,
+    2,
+    "an orphan fold entry and the visible outcome it leaves unpaired"
+  );
+  assert.deepEqual(
+    defectCodes(PLAN.replace(SC2_FIELDS, SC2_FIELDS + SC2_FIELDS)),
+    ["duplicate-id"]
+  );
+  assert.ok(
+    defectCodes(
+      PLAN.replace(
+        "- [SC2] Whole suite stays green\n",
+        "- [SC2] Whole suite stays green\n- [SC2] Repeated outcome\n"
+      )
+    ).includes("duplicate-id")
+  );
+});
+
+test("unwrapped Verification fields read by shape and keep the pairing defects", () => {
+  const unwrapped = foldWrapperLess(PLAN);
+  const result = parsePlan(unwrapped);
+
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.equal(unfoldedWarnings(unwrapped).length, 1);
+  assert.deepEqual(result.plan.criteria, parsed(PLAN).criteria);
+
+  for (const [name, source, codes] of [
+    [
+      "missing entry",
+      PLAN.replace(SC2_FIELDS, ""),
+      [
+        "criterion-format",
+        "criterion-mapping",
+        "criterion-evidence",
+        "criterion-task-changes",
+      ],
+    ],
+    [
+      "orphan entry",
+      PLAN.replace("- [SC2]\n", "- [SC9]\n"),
+      [
+        "criterion-format",
+        "criterion-format",
+        "criterion-mapping",
+        "criterion-evidence",
+        "criterion-task-changes",
+      ],
+    ],
+    [
+      "duplicate entry",
+      PLAN.replace(SC2_FIELDS, SC2_FIELDS + SC2_FIELDS),
+      ["duplicate-id"],
+    ],
+  ] as const) {
+    assert.deepEqual(defectCodes(foldWrapperLess(source)), codes, name);
+  }
+
+  assert.ok(
+    defectCodes(
+      PLAN.replace("- [SC1] Fetch stops after three attempts", "- [SC1]")
+    ).includes("criterion-id"),
+    "a folded visible line with no outcome text stays a defect"
+  );
+});
+
+test("omitted folds warn without blocking and folded or open folds stay clean", () => {
+  assert.deepEqual(unfoldedWarnings(PLAN), []);
+  assert.deepEqual(unfoldedWarnings(opened(PLAN)), []);
+
+  const unwrappedCriteria = PLAN.replace(
+    /- \[SC1\] Fetch stops after three attempts[\s\S]*?<\/details>\n/u,
+    [
+      "- [SC1] Fetch stops after three attempts",
+      "  - Satisfies: REQ-1",
+      "  - Changes: src/fetch.ts, tests/fetch.test.ts",
+      "  - Tests: tests/fetch.test.ts",
+      "  - Check: `node --test tests/fetch.test.ts`",
+      "  - Evidence: check",
+      "- [SC2] Whole suite stays green",
+      "  - Satisfies: REQ-1",
+      "  - Changes: src/fetch.ts",
+      "  - Check: `npm test`",
+      "  - Evidence: check",
+      "",
+    ].join("\n")
+  );
+
+  const unwrapped = parsePlan(unwrappedCriteria);
+  assert.ok(unwrapped.ok, JSON.stringify(unwrapped));
+  assert.equal(unfoldedWarnings(unwrappedCriteria).length, 1);
+  assert.deepEqual(
+    unwrapped.plan.criteria.map(({ id, changes, verify }) => [
+      id,
+      changes,
+      verify,
+    ]),
+    parsed(PLAN).criteria.map(({ id, changes, verify }) => [
+      id,
+      changes,
+      verify,
+    ])
+  );
+
+  const unwrappedAgent = PLAN.replace(
+    foldWrapper("Worker constraints, automated tests & design traceability"),
+    ""
+  ).replace(
+    "- Approved revision: none\n\n</details>\n",
+    "- Approved revision: none\n"
+  );
+
+  assert.ok(parsePlan(unwrappedAgent).ok);
+  assert.equal(unfoldedWarnings(unwrappedAgent).length, 1);
+
+  const unwrappedTask = PLAN.replace(
+    foldWrapper("Worker spec & file changes"),
+    ""
+  ).replace(
+    "- Inputs: src/fetch.ts\n\n</details>\n",
+    "- Inputs: src/fetch.ts\n"
+  );
+
+  assert.ok(parsePlan(unwrappedTask).ok);
+  assert.equal(unfoldedWarnings(unwrappedTask).length, 1);
 });

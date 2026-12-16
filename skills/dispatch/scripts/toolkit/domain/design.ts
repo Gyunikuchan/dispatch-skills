@@ -14,6 +14,7 @@ import {
 } from "./document-lint.ts";
 import { INCREMENT_ID_SOURCE, namesIncrement, REQ_ID_SOURCE } from "./ids.ts";
 import {
+  isDetailOpen,
   sectionRanges,
   splitRow,
   structuralLines,
@@ -44,6 +45,7 @@ const lint = linter({
   "missing-boundary-tokens": "defect",
   "increment-behaviour": "warning",
   "section-order": "warning",
+  "unfolded-section": "warning",
 });
 
 const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
@@ -77,6 +79,14 @@ const INCREMENT_FIELDS = [
   "Parallel with",
   "Conflicts with",
 ];
+
+/** Contract keys of an increment; `Grounding leads` is optional. */
+const CONTRACT_KEYS = new Set(
+  [...INCREMENT_FIELDS, "Grounding leads"].map((field) => field.toLowerCase())
+);
+
+const AD_HEADING = /^###\s+AD-\d+\b/u;
+const AD_VISIBLE_BULLET = /^[-*+]\s+(?:\*\*)?(?:Decision|Rationale)\b/iu;
 
 const sectionBody = (lines: readonly StructuralLine[], heading: string) => {
   const [range] = sectionRanges(lines, heading);
@@ -268,6 +278,8 @@ interface IncrementBlock {
   line: number;
   behaviour: string[];
   fields: StructuralLine[];
+  /** A contract field written outside the `<details>` fold. */
+  loose: boolean;
 }
 
 const incrementDetails = (lines: readonly StructuralLine[]) => {
@@ -279,7 +291,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
     const heading = DETAIL_HEADING.exec(entry.text)?.[1];
 
     if (heading !== undefined) {
-      current = { line: entry.line, behaviour: [], fields: [] };
+      current = { line: entry.line, behaviour: [], fields: [], loose: false };
       blocks.set(heading, current);
       afterDetails = false;
       continue;
@@ -293,7 +305,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
       continue;
     }
 
-    if (entry.text.trim() === "<details>") {
+    if (isDetailOpen(entry.text)) {
       afterDetails = true;
       continue;
     }
@@ -319,10 +331,55 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
       continue;
     }
 
+    if (
+      CONTRACT_KEYS.has(
+        /^(?<cap1>[^:]+):/u.exec(bullet)?.[1]?.trim().toLowerCase() ?? ""
+      )
+    ) {
+      current.fields.push(entry);
+      current.loose = true;
+      continue;
+    }
+
     current.behaviour.push(bullet);
   }
 
   return blocks;
+};
+
+/** Each `### AD-<n>` block folds its trade-offs and rejected alternatives; visible `Decision` and `Rationale` bullets alone need no fold. */
+const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
+  const warnings: LintDefect[] = [];
+  const body = sectionBody(lines, DESIGN_HEADINGS.decisions) ?? [];
+
+  for (const [index, entry] of body.entries()) {
+    if (!AD_HEADING.test(entry.text)) {
+      continue;
+    }
+
+    const next = body.findIndex(
+      (later, laterIndex) => laterIndex > index && /^###\s/u.test(later.text)
+    );
+
+    const block = body.slice(index + 1, next === -1 ? undefined : next);
+
+    if (
+      !block.some(({ text }) => isDetailOpen(text)) &&
+      block.some(
+        ({ text }) => text.trim() !== "" && !AD_VISIBLE_BULLET.test(text.trim())
+      )
+    ) {
+      warnings.push(
+        lint(
+          "unfolded-section",
+          entry.line,
+          `${entry.text.trim()} omits a <details> fold for its trade-offs and rejected alternatives.`
+        )
+      );
+    }
+  }
+
+  return warnings;
 };
 
 // SECTION: Public API
@@ -468,9 +525,21 @@ export const parseDesign = (source: string) => {
       }
     }
 
+    if (block.loose) {
+      defects.push(
+        lint(
+          "unfolded-section",
+          block.line,
+          `Increment ${id} contract fields sit outside a <details> fold.`
+        )
+      );
+    }
+
     defects.push(...boundaryTokenDefects(id, fields));
     details[id] = fields;
   }
+
+  defects.push(...unfoldedDecisions(lines));
 
   const count = graph.increments.length;
 

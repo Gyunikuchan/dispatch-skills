@@ -84,17 +84,83 @@ export const planSource = [
   "- Purpose: implements behavior.",
   "",
   "## Success Criteria",
+  "",
   "- [SC1] File works",
+  "",
+  "<details>",
+  "<summary>Verification fields (1)</summary>",
+  "",
+  "- [SC1]",
   "  - Satisfies: REQ-1",
   "  - Changes: src/file.ts",
   '  - Check: `node -e "process.exit(0)"`',
   "  - Evidence: check",
   "",
-  "## Verification Plan",
-  "### Automated Tests",
+  "</details>",
+  "",
+  "## Agent Details",
+  "",
+  "<details>",
+  "<summary>Worker constraints, automated tests & design traceability</summary>",
+  "",
+  "### Automated Tests & Seams",
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
+  "</details>",
+  "",
 ].join("\n");
+
+/** One plan criterion: its visible outcome and the field lines (`Changes: ...`) that sit in its Verification fields fold entry. */
+export interface PlanCriterion {
+  id: string;
+  title: string;
+  fields: readonly string[];
+}
+
+const foldEntry = ({ id, fields }: PlanCriterion) => [
+  `- [${id}]`,
+  ...fields.map((field) => `  - ${field}`),
+];
+
+/** Appends `criterion` to the visible outcome lines and the Verification fields fold of a plan that has both. */
+export const addCriterion = (plan: string, criterion: PlanCriterion) =>
+  plan
+    .replace(
+      /\n\n<details>\n<summary>Verification fields \((?<count>\d+)\)<\/summary>/u,
+      (_match, count: string) =>
+        `\n- [${criterion.id}] ${criterion.title}\n\n<details>\n<summary>Verification fields (${Number(count) + 1})</summary>`
+    )
+    .replace(
+      "\n\n</details>\n\n## Agent Details",
+      () =>
+        `\n${foldEntry(criterion).join("\n")}\n\n</details>\n\n## Agent Details`
+    );
+
+/** Replaces the criteria of a plan that has a folded `## Success Criteria` section with `criteria`. */
+export const withCriteria = (
+  plan: string,
+  criteria: readonly PlanCriterion[]
+) => {
+  const section = [
+    "## Success Criteria",
+    "",
+    ...criteria.map(({ id, title }) => `- [${id}] ${title}`),
+    "",
+    "<details>",
+    `<summary>Verification fields (${criteria.length})</summary>`,
+    "",
+    ...criteria.flatMap(foldEntry),
+    "",
+    "</details>",
+    "",
+    "",
+  ].join("\n");
+
+  return plan.replace(
+    /## Success Criteria\n[\s\S]*?## Agent Details/u,
+    () => `${section}## Agent Details`
+  );
+};
 
 // Plan and design lint require a sibling context map; Coverage stays empty so plan lint adds no coverage warnings.
 export const contextMapSource = [

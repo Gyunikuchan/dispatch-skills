@@ -15,12 +15,14 @@ export const PLAN_HEADINGS = {
   outOfScope: "## Out of Scope",
   rollback: "## Rollback & Blast Radius",
   criteria: "## Success Criteria",
-  constraints: "## Constraints",
   verification: "## Verification Plan",
-  traceability: "## Technical-Design Traceability",
+  agentDetails: "## Agent Details",
 } as const;
 
-export const AUTOMATED_TESTS_HEADING = "### Automated Tests";
+/** The `###` subsections of `## Agent Details`; `### Manual Verification` belongs to the optional `## Verification Plan`. */
+export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
+export const AUTOMATED_TESTS_HEADING = "### Automated Tests & Seams";
+export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
 export const MANUAL_VERIFICATION_HEADING = "### Manual Verification";
 
 /** A `Changes:` or `Purpose:` note bullet of a change entry. */
@@ -94,6 +96,7 @@ const PLAN_SEVERITIES = {
   "criterion-check-tests": "warning",
   "criterion-review": "warning",
   "missing-section": "warning",
+  "unfolded-section": "warning",
   "missing-prerequisite": "warning",
   cycle: "warning",
   "generated-inputs": "warning",

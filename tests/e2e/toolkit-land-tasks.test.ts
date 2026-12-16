@@ -23,13 +23,13 @@ const independentTasks = twoTasks
     "### T2 — Other\n#### [NEW] src/other.ts"
   )
   .replace(
-    "- [SC2] Other works\n  - Changes: src/file.ts",
-    "- [SC2] Other works\n  - Changes: src/other.ts"
+    "- [SC2]\n  - Changes: src/file.ts",
+    "- [SC2]\n  - Changes: src/other.ts"
   );
 
 const secondFails = independentTasks.replace(
-  '- [SC2] Other works\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(0)"`',
-  '- [SC2] Other works\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(1)"`'
+  '- [SC2]\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(0)"`',
+  '- [SC2]\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(1)"`'
 );
 
 const reviewOnly = planSource.replace(

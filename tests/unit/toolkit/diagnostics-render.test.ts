@@ -263,6 +263,13 @@ test("Copilot accounting detail folds before the report cap with closed markup a
     );
     assert.doesNotMatch(text, /Truncated at the report size limit/u);
     assert.equal(text.trim().endsWith("</details>"), true);
+
+    // Compaction keeps the glossary fold between Tier-1 and the Tier-2 folds.
+    assert.ok(
+      text.indexOf("<summary>Glossary & metric definitions</summary>") > 0 &&
+        text.indexOf("<summary>Glossary & metric definitions</summary>") <
+          text.indexOf("<summary>Cost & token breakdown")
+    );
     assert.match(text, /\| Subagents \|[^\n]*\| 1,800 \|/u);
 
     const note = defined(
@@ -524,14 +531,27 @@ const hostTest_planSource = () =>
     "",
     "## Success Criteria",
     "- [SC1] Criterion works",
+    "",
+    "<details>",
+    "<summary>Verification fields (1)</summary>",
+    "",
+    "- [SC1]",
     "  - Changes: src/task-1.ts",
     "  - Check: `node verify-1.js`",
     "  - Evidence: check",
     "",
-    "## Verification Plan",
-    "### Automated Tests",
+    "</details>",
+    "",
+    "## Agent Details",
+    "",
+    "<details>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Automated Tests & Seams",
     "- `node verify-1.js`",
     "- `node contract-check.js`",
+    "",
+    "</details>",
     "",
   ].join("\n");
 
@@ -1704,6 +1724,8 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
     assert.doesNotMatch(text, /### Grounding/u);
     assert.doesNotMatch(text, /Top findings:/u);
     assert.match(text, /## Findings\n\nNo findings\./u);
+    assert.match(text, /<summary>Glossary & metric definitions<\/summary>/u);
+    assert.doesNotMatch(text, /^Terms:$/mu);
 
     const overviewSection = defined(
       defined(text.split("### Phases")[1]).split("</details>")[0]

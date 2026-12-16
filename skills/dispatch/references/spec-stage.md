@@ -26,7 +26,7 @@ Use for a design or plan. Run `lint run` on it and resolve parse-critical defect
 
 Spec: intent, REQ acceptance, constraints, user DECs. Design (optional): strategy, ADs. Plan: tactics, tasks, interfaces, verification. Implementation: routine writer choices. Walkthrough: delivered behavior, evidence, deviations, findings. Cite upstream IDs instead of restating their layer.
 
-Authors and reviewers read the whole governing spec. Writers read a spec of at most 16,384 B whole and a larger one in the sections their brief names, plus the plan context, task, criteria and checks it names. Host rules govern first, then the quality bar.
+Authors and reviewers read the whole governing spec; writers read it whole up to 16,384 B, else the sections their brief names, plus the plan context, task, criteria and checks it names. Diagnostics (when enabled) is the fifth canonical document.
 
 ## Revision protocol
 

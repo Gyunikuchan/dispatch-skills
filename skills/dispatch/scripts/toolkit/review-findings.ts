@@ -14,16 +14,22 @@ import {
   reviewSubject,
   stepBackSubject,
 } from "./domain/ids.ts";
-import { sectionRanges, structuralLines } from "./domain/markdown-structure.ts";
+import {
+  foldDetails,
+  sectionRanges,
+  structuralLines,
+} from "./domain/markdown-structure.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { isFindingOrigin } from "./domain/report.ts";
-import { cell, line } from "./domain/sanitize.ts";
+import { cell, line, plural } from "./domain/sanitize.ts";
 import {
   currentSeverity,
   findingRulings,
   isRuling,
   isSeverity,
   RANK,
+  RULINGS,
+  SEVERITIES,
 } from "./domain/severity.ts";
 import type { FindingRuling } from "./domain/severity.ts";
 import type { Finding, StepBack } from "./domain/types.ts";
@@ -221,54 +227,96 @@ export const reviewRows = (
   return { rows, rounds };
 };
 
-// oxlint-disable-next-line eslint/complexity -- section branches per row/round presence and budget label.
+const findingRow = (row: ReviewRow) => {
+  const markers = [
+    row.recurrence !== undefined &&
+      row.recurrence !== "" &&
+      `(recurs ${line(row.recurrence)})`,
+    row.unresolved !== undefined &&
+      row.unresolved !== "" &&
+      `(unresolved ${line(row.unresolved)})`,
+    row.origin !== undefined &&
+      row.origin !== "" &&
+      `(origin ${line(row.origin)})`,
+  ].filter(Boolean);
+
+  const rulingStatus =
+    row.ruling === null
+      ? "Open"
+      : row.ruling.charAt(0).toUpperCase() + row.ruling.slice(1);
+
+  const status = [
+    rulingStatus,
+    ...(row.downgradedFrom !== undefined && row.downgradedFrom !== ""
+      ? [`(downgraded from ${line(row.downgradedFrom)})`]
+      : []),
+    ...markers,
+  ].join(" ");
+
+  return `| ${cell(row.id)} | ${cell(row.severity)} | ${cell(row.sources !== undefined && row.sources.length > 0 ? row.sources.join(", ") : "—")} | ${cell(status)} | ${cell(clip(row.rationale, 80))} |`;
+};
+
+const tally = (values: readonly string[], order: readonly string[]) => {
+  const counts = new Map<string, number>();
+
+  for (const value of values) {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+
+  return [...counts]
+    .toSorted(
+      ([a], [b]) =>
+        (order.includes(a) ? order.indexOf(a) : order.length) -
+        (order.includes(b) ? order.indexOf(b) : order.length)
+    )
+    .map(([value, count]) => `${count} ${value}`);
+};
+
+const roundSummary = (
+  round: RoundLink,
+  rows: readonly ReviewRow[],
+  link: string,
+  multiReview: boolean
+) => {
+  const breakdown = rows.length
+    ? ` (${[
+        tally(
+          rows.map((row) => row.severity),
+          SEVERITIES
+        ).join(", "),
+        tally(
+          rows.map((row) => row.ruling ?? "open"),
+          [...RULINGS, "open"]
+        ).join(", "),
+      ].join(" · ")})`
+    : "";
+
+  return `- **Round ${round.round}**${multiReview ? ` (\`${line(round.review)}\`)` : ""}: ${plural(round.findings, "finding")}${breakdown} — [full findings](${link})`;
+};
+
+/** The per-round findings summary: counts, then one line per round with its findings table folded, open only while a finding awaits a ruling. */
 export const renderFindingsSection = (
   rows: readonly ReviewRow[],
   rounds: readonly RoundLink[],
   fromDir: string,
-  budget?: string
+  budget?: string,
+  coverage?: readonly string[]
 ) => {
-  const out: string[] = [];
-
-  if (rows.length) {
-    out.push(
-      "| Review | ID | Round | Severity | Source | Status | Ruling |",
-      "| --- | --- | --- | --- | --- | --- | --- |"
-    );
-
-    for (const row of rows) {
-      const markers = [
-        row.recurrence !== undefined &&
-          row.recurrence !== "" &&
-          `(recurs ${line(row.recurrence)})`,
-        row.unresolved !== undefined &&
-          row.unresolved !== "" &&
-          `(unresolved ${line(row.unresolved)})`,
-        row.origin !== undefined &&
-          row.origin !== "" &&
-          `(origin ${line(row.origin)})`,
-      ].filter(Boolean);
-
-      const rulingStatus =
-        row.ruling === null
-          ? "Open"
-          : row.ruling.charAt(0).toUpperCase() + row.ruling.slice(1);
-
-      const status = [
-        rulingStatus,
-        ...(row.downgradedFrom !== undefined && row.downgradedFrom !== ""
-          ? [`(downgraded from ${line(row.downgradedFrom)})`]
-          : []),
-        ...markers,
-      ].join(" ");
-
-      out.push(
-        `| ${cell(row.review)} | ${cell(row.id)} | ${row.round} | ${cell(row.severity)} | ${cell(row.sources !== undefined && row.sources.length > 0 ? row.sources.join(", ") : "—")} | ${cell(status)} | ${cell(clip(row.rationale, 80))} |`
-      );
-    }
-  } else if (!rounds.length) {
-    out.push("*No reviews conducted yet.*");
+  if (!rounds.length) {
+    return "*No reviews conducted yet.*";
   }
+
+  const multiReview = new Set(rounds.map(({ review }) => review)).size > 1;
+
+  const out = [
+    `${plural(rows.length, "finding")} across ${plural(rounds.length, "round")} (${rows.filter((row) => row.ruling === null).length} open)${budget !== undefined && budget !== "" ? ` · ${budget}` : ""}`,
+  ];
+
+  if (coverage !== undefined && coverage.length > 0) {
+    out.push("", ...coverage);
+  }
+
+  out.push("");
 
   for (const round of rounds) {
     const target = path.isAbsolute(round.path)
@@ -282,17 +330,25 @@ export const renderFindingsSection = (
       .replaceAll("(", "%28")
       .replaceAll(")", "%29");
 
-    if (out.length) {
-      out.push("");
-    }
-
-    out.push(
-      `- Round ${round.round} (${line(round.review)}): ${round.findings} findings — [findings](${link})`
+    const roundRows = rows.filter(
+      (row) => row.review === round.review && row.round === round.round
     );
-  }
 
-  if (budget !== undefined && budget !== "") {
-    out.push("", budget);
+    out.push(roundSummary(round, roundRows, link, multiReview));
+
+    if (roundRows.length) {
+      const fold = foldDetails(
+        `Round ${round.round} details (${roundRows.length})`,
+        [
+          "| ID | Severity | Source | Status | Ruling |",
+          "| --- | --- | --- | --- | --- |",
+          ...roundRows.map(findingRow),
+        ],
+        roundRows.some((row) => row.ruling === null)
+      );
+
+      out.push(...fold.map((item) => (item === "" ? item : `  ${item}`)));
+    }
   }
 
   return out.join("\n");

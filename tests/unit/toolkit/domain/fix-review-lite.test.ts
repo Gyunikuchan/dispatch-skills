@@ -300,9 +300,10 @@ test("an external skipped lite note is a lite key with a mode=skipped field, wha
 const glance = (text: string) => `## At a Glance\n${text}\n`;
 
 const CRITERIA =
-  "## Success Criteria\n- [SC1] Works\n  - Check: `npm test`\n\n";
+  "## Success Criteria\n- [SC1] Works\n\n<details>\n<summary>Verification fields (1)</summary>\n\n- [SC1]\n  - Check: `npm test`\n\n</details>\n\n";
 
-const CONSTRAINTS = "## Constraints\n- Keep `Case`.\n\n";
+const CONSTRAINTS =
+  "## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Constraints\n- Keep `Case`.\n\n</details>\n\n";
 
 const TASKS = "## Proposed Changes\n### T1 — Work\n- Purpose: keep work.\n\n";
 
@@ -322,8 +323,8 @@ test("plan skip comparison allows At a Glance, Background and whitespace edits o
   assert.deepEqual(planChange("- [SC1] Works", "- [SC1] Works\n- [SC2] New"), [
     "## Success Criteria",
   ]);
-  assert.deepEqual(planChange("`Case`", "`case`"), ["## Constraints"]);
-  assert.deepEqual(planChange("`Case`", "Case"), ["## Constraints"]);
+  assert.deepEqual(planChange("`Case`", "`case`"), ["## Agent Details"]);
+  assert.deepEqual(planChange("`Case`", "Case"), ["## Agent Details"]);
   assert.deepEqual(planChange("# Work", "# Other"), ["(preamble)"]);
   assert.deepEqual(planChange("> **Risk:** low", "> **Risk:** high"), [
     "(preamble)",
@@ -333,7 +334,7 @@ test("plan skip comparison allows At a Glance, Background and whitespace edits o
     ["## Proposed Changes"]
   );
   assert.deepEqual(planChange("Keep `Case`.\n", "Keep `Case`.\n\n"), [
-    "## Constraints",
+    "## Agent Details",
   ]);
   assert.deepEqual(
     planChange("## Out of Scope", "## Extra\n- x\n\n## Out of Scope"),
@@ -350,7 +351,7 @@ test("plan skip comparison keeps every whitespace run but trailing, so a marker-
     ["## Success Criteria"]
   );
   assert.deepEqual(planChange("- Keep `Case`.", "-  Keep `Case`."), [
-    "## Constraints",
+    "## Agent Details",
   ]);
   assert.deepEqual(
     planChange("  - Check: `npm test`", "  - Check: `npm test`\t "),
@@ -366,7 +367,7 @@ test("plan skip comparison names both places of a moved section", () => {
 
   assert.deepEqual(skipBlockers("plan", PLAN, swapped), [
     "## Success Criteria",
-    "## Constraints",
+    "## Agent Details",
   ]);
 });
 

@@ -1098,6 +1098,24 @@ test("verification guide and manual name the report render call and artifacts", 
   }
 });
 
+test("toolkit and verify manual name the merged proof section and its failed-only Claims fold", () => {
+  const toolkit = read(`${root}references/toolkit.md`);
+  const manual = read(`${root}references/readme/verify.md`);
+
+  // NOTE: parity: renderWalkthrough titles the merged section with this heading; the old Runtime Proof heading is gone.
+  for (const [name, text] of [
+    ["toolkit.md", toolkit],
+    ["readme/verify.md", manual],
+  ] as const) {
+    assert.ok(text.includes("## Verification & Runtime Proof"), name);
+    assert.ok(!text.includes("`## Runtime Proof`"), name);
+  }
+
+  // NOTE: parity: the walkthrough opens Claims only for a failed claim and keeps screenshots in their own fold.
+  assert.match(manual, /opens only when a claim `failed`/u);
+  assert.ok(manual.includes("Evidence screenshots (N)"));
+});
+
 test("review fix procedure names its calls and the fix-review-lite brief keeps its input slots", () => {
   const rules = headingBody(referenceDoc("review-rules"), "Fix");
 

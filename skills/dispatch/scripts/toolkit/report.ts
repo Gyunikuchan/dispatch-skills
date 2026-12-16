@@ -57,7 +57,11 @@ import type { Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
-import type { ReviewFixReport, WalkthroughView } from "./walkthrough.ts";
+import type {
+  ReviewFixReport,
+  VerificationContext,
+  WalkthroughView,
+} from "./walkthrough.ts";
 import { deliveredSourceRef } from "./writers.ts";
 
 interface Current {
@@ -438,6 +442,47 @@ const focusBulletsOf = (record: LedgerRecord | undefined) => {
   return bullets;
 };
 
+const RISK_REASON = /^(?:low|med|high)\s+—\s+(?<reason>.+)$/u;
+
+/** Pairs each plan check with its criterion state; only a verified check counts as executed, and the rest never read as run. */
+const verificationContextOf = (
+  plan: ParsedPlan,
+  statuses: readonly CriterionStatus[]
+): VerificationContext => {
+  const states = new Map(statuses.map((row) => [row.criterion, row.state]));
+  const executed = new Set<string>();
+  const inspected = new Set<string>();
+  const unrun = new Set<string>();
+
+  for (const check of checks(plan)) {
+    const state = states.get(check.criterion);
+    const contract = check.criterion === "contract";
+
+    if (state === "inspected") {
+      inspected.add(check.criterion);
+    } else if (state === "verified") {
+      for (const command of check.commands) {
+        executed.add(contract ? command : `${check.criterion}: ${command}`);
+      }
+    } else if (check.commands.length) {
+      for (const command of check.commands) {
+        unrun.add(
+          `${contract ? "contract" : check.criterion} (${state ?? "missing"}): ${command}`
+        );
+      }
+    } else if (!contract) {
+      unrun.add(`${check.criterion} (${state ?? "missing"})`);
+    }
+  }
+
+  return {
+    seams: plan.seams,
+    executedChecks: [...executed],
+    inspectedChecks: [...inspected],
+    declaredUnrunChecks: [...unrun],
+  };
+};
+
 /** Joins captured facts with changes and review results to form a rendered report. */
 // oxlint-disable-next-line eslint/complexity -- materialization branches per command exit, name-status action, and ledger kind.
 const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
@@ -644,6 +689,10 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
   const source: unknown = snapshot.landed?.record.data["source"] ?? null;
 
+  const riskReason = RISK_REASON.exec(
+    snapshot.plan.box["Risk"]?.trim() ?? ""
+  )?.groups?.["reason"]?.trim();
+
   const view: WalkthroughView = {
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan title falls back to the plan stem.
     title: snapshot.plan.title || snapshot.planStem,
@@ -652,6 +701,11 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     planPath: snapshot.planPath,
     planHash: snapshot.planHash,
     risk: snapshot.risk,
+    ...(riskReason !== undefined && riskReason !== "" && { riskReason }),
+    verificationContext: verificationContextOf(
+      snapshot.plan,
+      snapshot.statuses
+    ),
     delivered: snapshot.integration
       ? {
           integrated: snapshot.integrated,

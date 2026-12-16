@@ -75,11 +75,19 @@ const planSource = (count = 4) => {
     );
   }
 
-  lines.push("## Success Criteria");
+  lines.push(
+    "## Success Criteria",
+    "",
+    ...ids.map((id, index) => `- [${id}] Criterion ${index + 1} works`),
+    "",
+    "<details>",
+    `<summary>Verification fields (${ids.length})</summary>`,
+    ""
+  );
 
   for (const [index, id] of ids.entries()) {
     lines.push(
-      `- [${id}] Criterion ${index + 1} works`,
+      `- [${id}]`,
       `  - Changes: src/task-${index + 1}.ts`,
       `  - Check: \`node verify-${index + 1}.js\``,
       "  - Evidence: check"
@@ -88,10 +96,19 @@ const planSource = (count = 4) => {
 
   lines.push(
     "",
-    "## Verification Plan",
-    "### Automated Tests",
+    "</details>",
+    "",
+    "## Agent Details",
+    "",
+    "<details>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Automated Tests & Seams",
+    "",
     ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
     "- `node contract-check.js`",
+    "",
+    "</details>",
     ""
   );
 
@@ -229,7 +246,7 @@ test("report render writes every missing criterion without Git and rewrites the 
     assert.equal(first.exit, 0);
     const walkthrough = path.join(f.session, "report.walkthrough.md");
     const initial = fs.readFileSync(walkthrough, "utf-8");
-    assert.match(initial, /## Runtime Proof\n\nNot recorded\./u);
+    assert.match(initial, /- \*\*Runtime proof:\*\* Not recorded\./u);
 
     const verification = initial.slice(
       initial.indexOf("## Verification"),
@@ -243,12 +260,19 @@ test("report render writes every missing criterion without Git and rewrites the 
       );
     }
 
-    assert.match(initial, /### Missing/u);
-    assert.match(initial, /## Behaviour Changes\n\n### T1 — Task 1/u);
+    assert.match(initial, /- \*\*Missing \(5\):\*\*/u);
+
+    // Nothing ran: every plan check is declared but unrun, and none reads as executed.
+    assert.match(initial, / {2}- Checks run \(0\): none\n/u);
     assert.match(
       initial,
-      /<details>\n<summary>Changed files \(0\)<\/summary>\n\nNone\.\n\n<\/details>/u
+      / {2}- Declared but not run \(5\): `SC1 \(missing\): node verify-1\.js` · .*`contract \(missing\): node contract-check\.js`\n/u
     );
+    assert.match(
+      initial,
+      /## Behaviour Changes\n\n\| Task \| Outcome \| Files \|\n\| --- \| --- \| --- \|\n\| \[T1 — Task 1\]\(.+#t1--task-1\) \| Works \| 0 \|/u
+    );
+    assert.doesNotMatch(initial, /Changed files/u);
     assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
     assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
     assert.equal(f.lines.length, 1);
@@ -299,7 +323,7 @@ test("report deferral renders only the latest ceiling deferrals as follow-ups", 
         "utf-8"
       );
 
-      assert.match(walkthrough, /; 1 deferred escalations;/u);
+      assert.match(walkthrough, /; 1 deferred escalation;/u);
       assert.deepEqual(
         walkthrough.match(/^- Follow-up: deferred escalation .*$/gmu),
         [
@@ -566,16 +590,19 @@ test("report render shows each completed review round link", async () => {
 
     assert.match(
       walkthrough,
-      /\| review-alpha \| F001 \| 1 \| SHOULD \| — \| Open \|/u
+      /^ {2}\| F001 \| SHOULD \| — \| Open \| {2}\|$/mu
     );
     assert.match(
       walkthrough,
-      /\| review-alpha \| F002 \| 2 \| SHOULD \| — \| Open \|/u
+      /^ {2}\| F002 \| SHOULD \| — \| Open \| {2}\|$/mu
     );
-    assert.deepEqual(walkthrough.match(/^- Round \d+.*$/gmu), [
-      "- Round 1 (review-alpha): 1 findings — [findings](.state/reviews/review-alpha/round-1/findings.json)",
-      "- Round 2 (review-alpha): 1 findings — [findings](.state/reviews/review-alpha/round-2/findings.json)",
+
+    // One review: no review label on the round lines; each open round opens its fold.
+    assert.deepEqual(walkthrough.match(/^- \*\*Round \d+\*\*.*$/gmu), [
+      "- **Round 1**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-1/findings.json)",
+      "- **Round 2**: 1 finding (1 SHOULD · 1 open) — [full findings](.state/reviews/review-alpha/round-2/findings.json)",
     ]);
+    assert.equal(walkthrough.match(/^ {2}<details open>$/gmu)?.length, 2);
     assert.doesNotMatch(walkthrough, /^Findings:/mu);
   } finally {
     f.cleanup();
@@ -1060,6 +1087,47 @@ test("review fix status: no current verification leaves the fix not verified", a
   }
 });
 
+test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
+  for (const [risk, expected] of [
+    ["high", /^- \*\*Merge risk:\*\* high$/mu],
+    [
+      "low — keeps old layout — and more",
+      /^- \*\*Merge risk:\*\* low — keeps old layout — and more$/mu,
+    ],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture(1);
+
+    try {
+      fs.writeFileSync(
+        path.join(f.root, "report.plan.md"),
+        planSource(1).replace(
+          "# Report fixture",
+          [
+            "# Report fixture",
+            "",
+            `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
+            "> **Decide:** none",
+            `> **Risk:** ${risk}`,
+            "> **Scope:** src",
+          ].join("\n")
+        )
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await invoke(f, "report", "render");
+      assert.equal(result.exit, 0, result.output.summary);
+
+      assert.match(
+        fs.readFileSync(path.join(f.session, "report.walkthrough.md"), "utf-8"),
+        expected
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("review fix status: completed re-review retains earlier fixes and their paths after cleanup", async () => {
   const f = await fixture(1);
 
@@ -1412,7 +1480,10 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       text.indexOf("## Behaviour Changes")
     );
 
-    assert.match(focus, /Risk: med/u);
+    assert.match(
+      focus,
+      /- \*\*Merge risk:\*\* med — inspect the delivered behavior/u
+    );
     assert.match(focus, /Rejected SHOULD finding review-alpha:R1-F001/u);
     assert.match(
       focus,
@@ -1881,9 +1952,10 @@ test("report render shows runtime proof", async () => {
     );
     assert.ok(
       first.includes(
-        "| C1 | REQ-1 | flow works | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+        "| C1 | REQ-1 | flow works | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
       )
     );
+    assert.ok(first.includes("- C1: ![proof.png](verification/proof.png)"));
     const cleanupCommit = "f".repeat(40);
     await add({
       phase: "test-cleanup",
@@ -1924,7 +1996,11 @@ test("report render shows runtime proof", async () => {
         "- **Report:** [verification/report.txt](verification/report.txt)"
       )
     );
-    assert.ok(text.includes(`- Fix \`${TREE}\`: repair — unaddressed`));
+    assert.ok(
+      text.indexOf(`- Fix \`${TREE}\`: repair — unaddressed`) >
+        text.indexOf("<summary>Fixes & no-ops</summary>")
+    );
+    assert.ok(!text.includes("Unproved claims"));
     assert.ok(!text.includes(cleanupCommit));
   } finally {
     f.cleanup();
@@ -2317,20 +2393,44 @@ const summaryAfterCleanSync = async (changed: boolean) => {
 
     assert.equal(rendered.exit, 0);
 
-    return rendered.output.summary;
+    return {
+      summary: rendered.output.summary,
+      walkthrough: fs.readFileSync(
+        path.join(f.session, "report.walkthrough.md"),
+        "utf-8"
+      ),
+    };
   } finally {
     f.cleanup();
   }
 };
 
 test("report render counts an inspection that a clean sync preserved and asks again after a changed path", async () => {
+  const preserved = await summaryAfterCleanSync(false);
+
   assert.match(
-    await summaryAfterCleanSync(false),
+    preserved.summary,
     /SC verified 0, inspected 1, manual 0, waived 0, missing 1;/u
   );
+
+  // The preserved inspection reads as inspected, never as a run command.
   assert.match(
-    await summaryAfterCleanSync(true),
+    preserved.walkthrough,
+    /^ {2}- Orchestrator inspection, no command run \(1\): `SC1`$/mu
+  );
+  assert.match(preserved.walkthrough, /^ {2}- Checks run \(0\): none$/mu);
+  assert.doesNotMatch(preserved.walkthrough, /SC1 \(missing\)/u);
+
+  const changed = await summaryAfterCleanSync(true);
+
+  assert.match(
+    changed.summary,
     /SC verified 0, manual 0, waived 0, missing 2;/u
+  );
+  assert.match(changed.walkthrough, /`SC1 \(missing\): node verify-1\.js`/u);
+  assert.doesNotMatch(
+    changed.walkthrough,
+    /Orchestrator inspection, no command run/u
   );
 });
 
@@ -2364,7 +2464,14 @@ const specSource = (count: number) =>
     "### DEC-1 — Choice",
     "- Choice: yes.",
     "## Constraints",
+    "",
+    "<details>",
+    "<summary>Constraints</summary>",
+    "",
     "- None.",
+    "",
+    "</details>",
+    "",
     "## Discussion Record",
     "- None.",
     "",
@@ -2556,7 +2663,7 @@ const runtimeProofOf = (walkthrough: string | undefined) => {
   const text = defined(walkthrough);
 
   return text.slice(
-    text.indexOf("## Runtime Proof"),
+    text.indexOf("## Verification & Runtime Proof"),
     text.indexOf("## Deviations & Follow-ups")
   );
 };
@@ -2567,21 +2674,11 @@ const renderedProof = async (f: Fixture) => {
   return runtimeProofOf(walkthrough);
 };
 
-const warningLines = (rendered: string) => {
-  const lines = rendered.split("\n");
-  const start = lines.indexOf("- **Warnings:**");
-
-  if (start === -1) {
-    return [];
-  }
-
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((entry) => !entry.startsWith("  - "));
-
-  return rest
-    .slice(0, end === -1 ? undefined : end)
-    .map((entry) => entry.slice(4));
-};
+const warningLines = (rendered: string) =>
+  rendered
+    .split("\n")
+    .filter((entry) => entry.startsWith("- Warning: "))
+    .map((entry) => entry.slice("- Warning: ".length));
 
 test("report render proof section shows the latest table past a later no-op record and an other-tree record", async () => {
   await withProof(async (f) => {
@@ -2600,7 +2697,7 @@ test("report render proof section shows the latest table past a later no-op reco
     assert.ok(!proof.includes("no-op (cycle"), proof);
     assert.ok(
       proof.includes(
-        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
       ),
       proof
     );
@@ -2616,11 +2713,9 @@ test("report render proof section shows the latest table past a later no-op reco
       ),
       proof
     );
-    assert.ok(proof.includes("- **Limits:**\n  - cycle 1: no browser"), proof);
+    assert.ok(proof.includes("- Limit, cycle 1: no browser"), proof);
     assert.ok(
-      proof.includes(
-        "- **Later no-op records:**\n  - cycle 3: no verifier at cycle 3"
-      ),
+      proof.includes("- No-op, cycle 3: no verifier at cycle 3"),
       proof
     );
 
@@ -2641,14 +2736,14 @@ test("report render proof section marks no-op only and rowless records", async (
 
     const noOp = await renderedProof(f);
     assert.ok(noOp.includes("- **Outcome:** no-op (cycle 1)"), noOp);
-    assert.ok(noOp.includes("\nNo claim rows recorded.\n"), noOp);
-    assert.ok(!noOp.includes("Later no-op records"), noOp);
+    assert.ok(noOp.includes("  - Runtime claims: none recorded\n"), noOp);
+    assert.ok(!noOp.includes("No-op, cycle"), noOp);
 
     await addVerification(f, 2, undefined, { open: ["2:V1"] });
 
     const rowless = await renderedProof(f);
     assert.ok(rowless.includes("- **Outcome:** partial (cycle 2)"), rowless);
-    assert.ok(rowless.includes("\nNo claim rows recorded.\n"), rowless);
+    assert.ok(rowless.includes("  - Runtime claims: none recorded\n"), rowless);
     assert.ok(
       warningLines(rowless).includes("cycle 2 holds no claim row of its own"),
       rowless
@@ -2726,9 +2821,7 @@ test("report render proof warnings list gaps, a reported concern and concern rul
       "claim A2 cannot fail. Evidence: check.json shows it passes. Alternative: grade A2 against the exit code.";
 
     assert.ok(
-      proof.includes(
-        `  - C1 (cycle 1): ${text} Disposition: accepted — agreed`
-      ),
+      proof.includes(`- C1 (cycle 1): ${text} Disposition: accepted — agreed`),
       proof
     );
     assert.ok(
@@ -2876,10 +2969,11 @@ test("report render late fix lines show re-checked, unaffected and unaddressed s
 
     const proof = await renderedProof(f);
 
+    // An unaddressed fix leads the Fixes & no-ops fold, ahead of the settled ones.
     assert.deepEqual(fixLines(proof), [
+      `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
       `- Fix \`${lateCommit("rechecked")}\`: repair a — re-checked in cycle 2`,
       `- Fix \`${lateCommit("unaffected")}\`: repair b — unaffected: docs only ${String.raw`\[x\]`}(https://example.com) | cell`,
-      `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
     ]);
     assert.ok(!proof.includes(lateCommit("before")), proof);
   });
@@ -3083,7 +3177,8 @@ test("cycle metrics: report render lists each cycle's wall clock, verifiers and 
       "cycle 2: 12m 4s · verifiers returned 1 · briefs rendered 2",
     ]);
     assert.ok(
-      proof.indexOf("- **Cycles:**") < proof.indexOf("| ID | REQ |"),
+      proof.indexOf("<summary>Run metadata</summary>") <
+        proof.indexOf("- **Cycles:**"),
       proof
     );
   });
@@ -3177,7 +3272,10 @@ test("cycle metrics: the only cycle pending renders Not recorded", async () => {
 
     const { walkthrough } = await renderReport(f);
 
-    assert.match(defined(walkthrough), /## Runtime Proof\n\nNot recorded\./u);
+    assert.match(
+      defined(walkthrough),
+      /- \*\*Runtime proof:\*\* Not recorded\./u
+    );
   });
 });
 
@@ -3287,10 +3385,16 @@ test("report render standalone summary writes only the summary without a bound p
     );
     assert.ok(
       summary.includes(
-        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
       ),
       summary
     );
+    assert.ok(
+      summary.includes("- A1: ![proof.png](verification/proof.png)"),
+      summary
+    );
+    // Another tree's record carries no plan checks, so the summary names no automated check.
+    assert.doesNotMatch(summary, /Checks run|Declared but not run/u);
     assert.ok(
       summary.includes(
         "- **Report:** [verification/report.txt](verification/report.txt)"
@@ -3318,8 +3422,8 @@ test("report render standalone summary lists later no-op records and shows a lon
 
     const only = defined(readOutput(f, "verification-summary.md"));
     assert.ok(only.includes("- **Outcome:** no-op (cycle 1)"), only);
-    assert.ok(only.includes("\nNo claim rows recorded.\n"), only);
-    assert.ok(!only.includes("Later no-op records"), only);
+    assert.ok(only.includes("  - Runtime claims: none recorded\n"), only);
+    assert.ok(!only.includes("No-op, cycle"), only);
 
     await addOther(f, 2, [inspectedRow("A1", "REQ-1")]);
     await addOther(f, 3, undefined, { reason: "skipped again" });
@@ -3328,10 +3432,7 @@ test("report render standalone summary lists later no-op records and shows a lon
     const later = defined(readOutput(f, "verification-summary.md"));
     assert.ok(later.includes("- **Outcome:** partial (cycle 2)"), later);
     assert.ok(later.includes("| A1 | REQ-1 | claim A1 |"), later);
-    assert.ok(
-      later.includes("- **Later no-op records:**\n  - cycle 3: skipped again"),
-      later
-    );
+    assert.ok(later.includes("- No-op, cycle 3: skipped again"), later);
   } finally {
     f.cleanup();
   }
@@ -3408,6 +3509,9 @@ test("report render standalone summary writes both outputs in a bound session an
     assert.ok(!defined(walkthrough).includes("| B1 |"));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
     assert.ok(!defined(summary).includes("| A1 |"));
+    // The plan's checks never leak into another tree's summary.
+    assert.doesNotMatch(defined(summary), /Checks run|Declared but not run/u);
+    assert.match(defined(walkthrough), /^ {2}- Checks run \(\d+\)/mu);
     assert.equal(
       readJson(
         defined(result.output.path),
@@ -3429,7 +3533,7 @@ test("report render standalone summary returns its write fault after the walkthr
     assert.notEqual(failed.exit, 0);
     assert.ok(
       defined(readOutput(f, "report.walkthrough.md")).includes(
-        "## Runtime Proof"
+        "## Verification & Runtime Proof"
       )
     );
 
@@ -3437,7 +3541,7 @@ test("report render standalone summary returns its write fault after the walkthr
     fs.rmSync(path.join(f.session, "report.walkthrough.md"));
 
     const { walkthrough, summary } = await renderReport(f);
-    assert.ok(defined(walkthrough).includes("## Runtime Proof"));
+    assert.ok(defined(walkthrough).includes("## Verification & Runtime Proof"));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
   });
 });

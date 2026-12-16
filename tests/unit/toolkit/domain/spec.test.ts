@@ -11,6 +11,9 @@ const REQS =
 
 const DECS = "### DEC-1 — Format (user)\n- Choice: hybrid\n";
 
+const folded = (body: string) =>
+  `<details>\n<summary>Constraints</summary>\n\n${body}\n\n</details>`;
+
 const spec = (
   parts: Partial<Record<string, string | null>> = {},
   order?: readonly string[]
@@ -24,7 +27,7 @@ const spec = (
       "Non-goals": "- none",
       "Open Questions": "- none",
       Decisions: DECS,
-      Constraints: "- portable",
+      Constraints: folded("- portable"),
       "Discussion Record": "- agreed",
       ...parts,
     })
@@ -79,12 +82,20 @@ test("spec lint requires the non-optional sections", () => {
 });
 
 test("spec lint requires Decisions once a DEC heading exists", () => {
-  const bare = { Decisions: null, Constraints: `- portable\n\n${DECS}` };
+  const bare = {
+    Decisions: null,
+    Constraints: folded(`- portable\n\n${DECS}`),
+  };
 
   assert.deepEqual(codes(spec(bare)), ["missing-section"]);
   assert.deepEqual(codes(spec({ ...bare, Decisions: DECS })), []);
   assert.deepEqual(
-    codes(spec({ Decisions: null, Constraints: "- cites DEC-1 in prose" })),
+    codes(
+      spec({
+        Decisions: null,
+        Constraints: folded("- cites DEC-1 in prose"),
+      })
+    ),
     []
   );
 });
@@ -280,13 +291,13 @@ test("spec parser enforces fresh-reader order, labeled details, and unsummarized
     "</details>",
   ].join("\n");
 
-  const folded = parseSpec(
+  const withLog = parseSpec(
     spec({ Decisions: decisions, "Discussion Record": discussion })
   );
 
-  assert.ok(folded.ok);
-  assert.deepEqual(folded.warnings, []);
-  assert.deepEqual(defined(folded.spec).decIds, ["DEC-1"]);
+  assert.ok(withLog.ok);
+  assert.deepEqual(withLog.warnings, []);
+  assert.deepEqual(defined(withLog.spec).decIds, ["DEC-1"]);
 
   const glance =
     "- **Outcome:** Specs explain the work.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
@@ -295,4 +306,25 @@ test("spec parser enforces fresh-reader order, labeled details, and unsummarized
 
   assert.ok(result.ok);
   assert.deepEqual(result.warnings, []);
+});
+
+test("spec Constraints warn unfolded without blocking and stay clean folded, open or empty", () => {
+  const unfolded = parseSpec(spec({ Constraints: "- portable" }));
+  assert.ok(unfolded.ok);
+  assert.deepEqual(
+    unfolded.warnings.map((item) => item.code),
+    ["unfolded-section"]
+  );
+
+  for (const constraints of [
+    folded("- portable"),
+    folded("- portable").replace("<details>", "<details open>"),
+    "",
+  ]) {
+    assert.deepEqual(
+      codes(spec({ Constraints: constraints })),
+      [],
+      constraints
+    );
+  }
 });

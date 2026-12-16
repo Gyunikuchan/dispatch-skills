@@ -82,14 +82,30 @@ describe("toolkit CLI contract", () => {
           "#### [MODIFY] tests/step.ts",
           "- Purpose: Tests behavior.",
           "## Success Criteria",
+          "",
           `- [${criterion}] Tests pass`,
+          "",
+          "<details>",
+          "<summary>Verification fields (1)</summary>",
+          "",
+          `- [${criterion}]`,
           "  - Changes: tests/step.ts",
           "  - Tests: tests/step.ts",
           "  - Check: `node --version`",
           "  - Evidence: check",
-          "## Verification Plan",
-          "### Automated Tests",
+          "",
+          "</details>",
+          "",
+          "## Agent Details",
+          "",
+          "<details>",
+          "<summary>Worker constraints, automated tests & design traceability</summary>",
+          "",
+          "### Automated Tests & Seams",
           "- `node --version`",
+          "",
+          "</details>",
+          "",
         ].join("\n")
       );
       await appendRecords(
@@ -1591,7 +1607,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
     );
     assert.match(
       fs.readFileSync(plan, "utf-8"),
-      /Round 1 \(plan-work\.plan\): 2 findings/u
+      /- \*\*Round 1\*\*: 2 findings/u
     );
 
     const retried = await append("rulings", rulings);
@@ -1652,7 +1668,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
     );
     assert.match(
       fs.readFileSync(plan, "utf-8"),
-      /F002 \| 1 \| SHOULD \|[^|]*\| Accepted \|/u
+      /R1-F002 \| SHOULD \|[^|]*\| Accepted \|/u
     );
 
     const single = await append("single", {
@@ -2857,17 +2873,32 @@ describe("refusals before any Git write", () => {
     "- Purpose: adds second.",
     "",
     "## Success Criteria",
+    "",
     "- [SC1] First works",
+    "- [SC2] Second works",
+    "",
+    "<details>",
+    "<summary>Verification fields (2)</summary>",
+    "",
+    "- [SC1]",
     "  - Changes: src/file.ts",
     '  - Check: `node -e "process.exit(0)"`',
     "  - Evidence: check",
-    "- [SC2] Second works",
+    "- [SC2]",
     "  - Changes: src/other.ts",
     "  - Evidence: check",
     "",
-    "## Verification Plan",
-    "### Automated Tests",
+    "</details>",
+    "",
+    "## Agent Details",
+    "",
+    "<details>",
+    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "",
+    "### Automated Tests & Seams",
     "- `node -e \"process.stdout.write('contract')\"`",
+    "",
+    "</details>",
     "",
   ].join("\n");
 

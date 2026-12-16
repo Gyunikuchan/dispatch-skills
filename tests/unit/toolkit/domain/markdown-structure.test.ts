@@ -4,7 +4,11 @@ import { test } from "node:test";
 import {
   headingSlug,
   helpSection,
+  isDetailOpen,
+  isDetailWrapper,
   sectionOf,
+  structuralLines,
+  subsectionRanges,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 
 test("headingSlug matches GitHub anchors: punctuation dropped, each space a hyphen", () => {
@@ -67,4 +71,70 @@ test("helpSection matches a ## or ### heading case-insensitively and keeps neste
   });
   assert.equal(helpSection(lines, "top"), null);
   assert.equal(helpSection(lines, ""), null);
+});
+
+test("isDetailWrapper accepts only whole-line detail tags and isDetailOpen only openers", () => {
+  for (const text of [
+    "<details>",
+    " <details open> ",
+    "</details>",
+    "<summary>Round 1 details (2)</summary>",
+  ]) {
+    assert.equal(isDetailWrapper(text), true, text);
+  }
+
+  for (const text of [
+    "<details open>x",
+    "<details closed>",
+    "text </details>",
+    "<summary>a</summary> tail",
+  ]) {
+    assert.equal(isDetailWrapper(text), false, text);
+  }
+
+  assert.equal(isDetailOpen("<details>"), true);
+  assert.equal(isDetailOpen("  <details open>"), true);
+  assert.equal(isDetailOpen("</details>"), false);
+  assert.equal(isDetailOpen("<summary>x</summary>"), false);
+});
+
+test("subsectionRanges stops at a sibling ###, a ##, or </details> and ignores other parents", () => {
+  const source = [
+    "## Other",
+    "### Constraints",
+    "outside",
+    "## Agent Details",
+    "<details>",
+    "### Constraints",
+    "- one",
+    "#### Deeper",
+    "### Automated Tests & Seams",
+    "- two",
+    "### Constraints",
+    "- three",
+    "</details>",
+    "### Constraints",
+    "- after fold",
+    "## Next",
+  ];
+
+  const ranges = subsectionRanges(
+    structuralLines(source.join("\n")),
+    "## Agent Details",
+    "### Constraints"
+  );
+
+  assert.deepEqual(ranges, [
+    { start: 5, end: 8 },
+    { start: 10, end: 12 },
+    { start: 13, end: 15 },
+  ]);
+  assert.deepEqual(
+    subsectionRanges(
+      structuralLines(source.join("\n")),
+      "## Agent Details",
+      "### Missing"
+    ),
+    []
+  );
 });

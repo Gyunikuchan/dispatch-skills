@@ -11,7 +11,11 @@ import {
   REQ_ID_SOURCE,
   TASK_ID_SOURCE,
 } from "./ids.ts";
-import { sectionRanges, structuralLines } from "./markdown-structure.ts";
+import {
+  isDetailOpen,
+  sectionRanges,
+  structuralLines,
+} from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 const SPEC_HEADINGS = {
@@ -35,6 +39,7 @@ const SPEC_SEVERITIES = {
   "id-sequence": "warning",
   "missing-acceptance": "warning",
   "duplicate-section": "warning",
+  "unfolded-section": "warning",
 } as const;
 
 type SpecCode = keyof typeof SPEC_SEVERITIES;
@@ -229,6 +234,23 @@ export const parseSpec = (source: string) => {
         "Requirements needs at least one ### REQ-<n> — <title> block."
       )
     );
+  }
+
+  for (const range of sectionRanges(lines, SPEC_HEADINGS.constraints)) {
+    const body = lines.slice(range.start + 1, range.end);
+
+    if (
+      body.some(({ text }) => text.trim()) &&
+      !body.some(({ text }) => isDetailOpen(text))
+    ) {
+      defects.push(
+        lint(
+          "unfolded-section",
+          defined(lines[range.start]).line,
+          "## Constraints omits its <details> fold."
+        )
+      );
+    }
   }
 
   for (const block of reqs) {

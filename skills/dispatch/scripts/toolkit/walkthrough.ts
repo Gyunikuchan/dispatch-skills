@@ -8,12 +8,13 @@ import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
-import { headingSlug } from "./domain/markdown-structure.ts";
+import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cell,
   line,
   neutralizeComments,
+  plural,
   stripControls,
 } from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
@@ -43,6 +44,16 @@ export interface ReviewFixReport {
   };
 }
 
+/** Plan checks paired with their criterion states, so an unrun suite never reads as executed. */
+export interface VerificationContext {
+  seams: readonly string[];
+  executedChecks: readonly string[];
+  inspectedChecks: readonly string[];
+  declaredUnrunChecks: readonly string[];
+}
+
+const VERIFICATION_TITLE = "Verification & Runtime Proof";
+
 export interface WalkthroughView {
   title: string;
   specPath: string;
@@ -53,6 +64,9 @@ export interface WalkthroughView {
   designPath?: string;
   designHash?: string;
   risk?: string;
+  /** The plan `Risk` text after the tier and an em dash. */
+  riskReason?: string;
+  verificationContext?: VerificationContext;
   delivered: {
     integrated: number;
     total: number;
@@ -211,11 +225,11 @@ const focusLink = (entry: string) => {
 const embedsImage = (entry: string) =>
   !HTTPS_ENTRY.test(entry) && IMAGE_EXTENSION.test(entry);
 
-const evidenceLink = (entry: string) =>
+const evidenceLink = (entry: string, embed = false) =>
   link(
     entry,
     HTTPS_ENTRY.test(entry) ? entry : (entry.split("/").at(-1) ?? entry),
-    embedsImage(entry)
+    embed && embedsImage(entry)
   );
 
 const claimDetail = (row: ClaimRow) => {
@@ -255,37 +269,22 @@ const claimTable = (rows: readonly ClaimRow[]) => [
   ),
 ];
 
-// Worst grade first, so failures and owed proof lead the count line.
-const GRADE_ORDER = GRADES.toReversed();
-
-// A native fold; blank lines around the body keep its Markdown rendering.
-const fold = (summary: string, body: readonly string[], open = false) => [
-  open ? "<details open>" : "<details>",
-  `<summary>${summary}</summary>`,
-  "",
-  ...body,
-  "",
-  "</details>",
-];
-
-// The count line stays visible; the table folds unless a failure or an embedded screenshot needs eyes.
-const claimBlock = (rows: readonly ClaimRow[]) => {
-  const counts = GRADE_ORDER.flatMap((grade) => {
+const gradeCounts = (rows: readonly ClaimRow[]) =>
+  GRADES.flatMap((grade) => {
     const count = rows.filter((row) => row.grade === grade).length;
 
-    return count ? [`${grade} ${count}`] : [];
-  });
+    // The count line always names the unproved and failed tallies, so a zero reads as a result.
+    return count || grade === "not proved" || grade === "failed"
+      ? [`${grade} ${count}`]
+      : [];
+  }).join(" · ");
 
-  const open = rows.some(
-    (row) => row.grade === "failed" || row.evidence.some(embedsImage)
+const claimBlock = (rows: readonly ClaimRow[]) =>
+  foldDetails(
+    `Claims (${rows.length})`,
+    claimTable(rows),
+    rows.some((row) => row.grade === "failed")
   );
-
-  return [
-    `- **Grades:** ${counts.join(" · ")}`,
-    "",
-    ...fold(`Claims (${rows.length})`, claimTable(rows), open),
-  ];
-};
 
 const bulletList = (label: string, items: readonly string[]) =>
   items.length
@@ -297,23 +296,131 @@ const fixState = (fix: ProofView["fixes"][number]) => {
     return `re-checked in cycle ${fix.cycle}`;
   }
 
-  return fix.state === "unaffected"
-    ? `unaffected: ${plain(fix.rationale)}`
-    : "unaddressed";
+  return fix.state === "unaddressed"
+    ? "unaddressed"
+    : `unaffected: ${plain(fix.rationale)}`;
 };
 
+// Record text often ends in a sentence mark; one is added only when missing.
+const sentence = (value: unknown) => plain(value).replace(/(?<![.!?])$/u, ".");
+
+const concernText = (concern: ProofView["concerns"][number]) =>
+  `${plain(concern.id)} (cycle ${concern.cycle}): ${sentence(concern.questions)} Evidence: ${sentence(concern.evidence)} Alternative: ${sentence(concern.alternative)} Disposition: ${
+    concern.disposition
+      ? `${plain(concern.disposition.ruling)} — ${plain(concern.disposition.rationale)}`
+      : "none"
+  }`;
+
+const claimIssue = (row: ClaimRow) =>
+  `${plain(row.id)} (${plain(row.req)}): ${plain(row.claim)} — ${plain(claimDetail(row))}`;
+
+// A fold with its leading blank line, or nothing when there is no body to fold.
+const fold = (summary: string, body: readonly string[]) =>
+  body.length ? ["", ...foldDetails(summary, body)] : [];
+
+/** True when the proof still holds a failed or unproved claim, an open re-check, an unresolved concern or an unaddressed fix. */
+const proofHasOpenItems = (proof: ProofView | undefined) =>
+  proof !== undefined &&
+  (proof.rows.some(
+    (row) => row.grade === "failed" || row.grade === "not proved"
+  ) ||
+    proof.rechecks.length > 0 ||
+    proof.concerns.some((concern) => !concern.disposition) ||
+    proof.fixes.some((fix) => fix.state === "unaddressed"));
+
+const codeList = (items: readonly string[]) => items.map(proofCode).join(" · ");
+
+// A plain-language account of the checks and claims behind the verdict, for a reader who ran none of them.
+const testedLines = (
+  proof: ProofView | undefined,
+  context: VerificationContext | undefined
+) => {
+  const lines: string[] = [];
+
+  if (context) {
+    lines.push(
+      `  - Checks run (${context.executedChecks.length}): ${context.executedChecks.length ? codeList(context.executedChecks) : "none"}`
+    );
+
+    if (context.inspectedChecks.length) {
+      lines.push(
+        `  - Orchestrator inspection, no command run (${context.inspectedChecks.length}): ${codeList(context.inspectedChecks)}`
+      );
+    }
+
+    if (context.declaredUnrunChecks.length) {
+      lines.push(
+        `  - Declared but not run (${context.declaredUnrunChecks.length}): ${codeList(context.declaredUnrunChecks)}`
+      );
+    }
+
+    if (context.seams.length) {
+      lines.push(`  - Test seams: ${context.seams.map(line).join("; ")}`);
+    }
+  }
+
+  if (proof) {
+    lines.push(
+      proof.rows.length
+        ? `  - Runtime claims (${proof.rows.length}): ${gradeCounts(proof.rows)}`
+        : "  - Runtime claims: none recorded",
+      `  - Coverage limits: ${proof.limits.length ? `${proof.limits.length} recorded, see Limits & warnings` : "none"}`
+    );
+  }
+
+  return lines.length ? ["- **How it was tested:**", ...lines] : [];
+};
+
+// SECTION: shared proof body
 /**
  * The section body of one proof view; the walkthrough and the summary file share it.
- * `foldMetadata` folds the raw record fields (HEAD, Spec, reports, Cycles); the summary file keeps them inline.
+ * Only exceptions stay visible; passing detail folds. `foldMetadata` folds the raw record fields (HEAD, Spec, reports, Cycles); the summary file keeps them inline.
+ * `verificationContext` adds the plan checks; without it the body claims no automated check.
  */
+// oxlint-disable-next-line eslint/complexity -- one branch per proof field that is visible or folded.
 const proofSection = (
   proof: ProofView,
-  { foldMetadata = false }: { foldMetadata?: boolean } = {}
+  {
+    foldMetadata = false,
+    verificationContext,
+  }: { foldMetadata?: boolean; verificationContext?: VerificationContext } = {}
 ) => {
   const folded: string[] = [];
 
   const meta = (lines: string[]) =>
     foldMetadata ? (folded.push(...lines), []) : lines;
+
+  const resolved = proof.concerns.filter((concern) => concern.disposition);
+  const open = proof.concerns.filter((concern) => !concern.disposition);
+
+  // Unaddressed fixes lead the fold, because a reader opening it is looking for what still lacks proof.
+  const fixes = [
+    ...proof.fixes
+      .toSorted(
+        (a, b) =>
+          Number(b.state === "unaddressed") - Number(a.state === "unaddressed")
+      )
+      .map(
+        (fix) =>
+          `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
+      ),
+    ...proof.laterNoOps.map(
+      (record) => `- No-op, cycle ${record.cycle}: ${plain(record.reason)}`
+    ),
+  ];
+
+  const screenshots = proof.rows.flatMap((row) =>
+    row.evidence
+      .filter(embedsImage)
+      .map((entry) => `- ${plain(row.id)}: ${evidenceLink(entry, true)}`)
+  );
+
+  const warnings = [
+    ...proof.limits.map(
+      (limit) => `- Limit, cycle ${limit.cycle}: ${plain(limit.text)}`
+    ),
+    ...proof.warnings.map((warning) => `- Warning: ${plain(warning)}`),
+  ];
 
   return [
     `- **Outcome:** ${plain(proof.outcome)} (cycle ${proof.cycle})`,
@@ -335,13 +442,6 @@ const proofSection = (
         proof.reports.map((report) => link(report, report))
       ),
     ]),
-    ...bulletList(
-      "Re-check open",
-      proof.rechecks.map(
-        ({ cycle, head, reason }) =>
-          `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
-      )
-    ),
     ...meta(
       proof.cycles.length
         ? [
@@ -353,61 +453,47 @@ const proofSection = (
           ]
         : []
     ),
-    ...(folded.length ? ["", ...fold("Run metadata", folded)] : []),
-    "",
-    ...(proof.rows.length
-      ? claimBlock(proof.rows)
-      : ["No claim rows recorded."]),
-    "",
-    ...(proof.limits.length
-      ? bulletList(
-          "Limits",
-          proof.limits.map(
-            (limit) => `cycle ${limit.cycle}: ${plain(limit.text)}`
-          )
-        )
-      : ["- **Limits:** none"]),
+    ...testedLines(proof, verificationContext),
     ...bulletList(
+      "Failed claims",
+      proof.rows.filter((row) => row.grade === "failed").map(claimIssue)
+    ),
+    ...bulletList(
+      "Re-check open",
+      proof.rechecks.map(
+        ({ cycle, head, reason }) =>
+          `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
+      )
+    ),
+    ...bulletList("Unresolved concerns", open.map(concernText)),
+    ...(proof.rows.length ? ["", ...claimBlock(proof.rows)] : []),
+    ...fold(`Evidence screenshots (${screenshots.length})`, screenshots),
+    ...fold("Limits & warnings", warnings),
+    ...fold(
       "Concerns",
-      proof.concerns.map(
-        (concern) =>
-          `${plain(concern.id)} (cycle ${concern.cycle}): ${plain(concern.questions)}. Evidence: ${plain(concern.evidence)}. Alternative: ${plain(concern.alternative)}. Disposition: ${
-            concern.disposition
-              ? `${plain(concern.disposition.ruling)} — ${plain(concern.disposition.rationale)}`
-              : "none"
-          }`
-      )
+      resolved.map((concern) => `- ${concernText(concern)}`)
     ),
-    ...bulletList("Warnings", proof.warnings.map(plain)),
-    ...bulletList(
-      "Later no-op records",
-      proof.laterNoOps.map(
-        (record) => `cycle ${record.cycle}: ${plain(record.reason)}`
-      )
+    ...fold("Fixes & no-ops", fixes),
+    ...fold("Run metadata", folded),
+    ...fold(
+      `Artifacts (${proof.artifacts.length})`,
+      proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`)
     ),
-    ...proof.fixes.map(
-      (fix) =>
-        `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
-    ),
-    ...(proof.artifacts.length
-      ? [
-          "",
-          ...fold(
-            `Artifacts (${proof.artifacts.length})`,
-            proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`)
-          ),
-        ]
-      : []),
   ];
 };
 
-/** The standalone file for records of another tree. */
-export const renderVerificationSummary = (proof: ProofView) =>
+/** The standalone file for records of another tree; it claims no automated check unless the caller passes the plan checks. */
+export const renderVerificationSummary = (
+  proof: ProofView,
+  verificationContext?: VerificationContext
+) =>
   `${[
     "# Verification summary",
     "",
     "- **Target:** other tree (working tree or named revision)",
-    ...proofSection(proof),
+    ...proofSection(proof, {
+      ...(verificationContext && { verificationContext }),
+    }),
   ].join("\n")}\n`;
 
 const reviewFixFindings = (fix: ReviewFixReport) =>
@@ -459,21 +545,21 @@ const exceptionSection = (
 
   const details = rows.map((row) => {
     if (row.state === "inspected") {
-      return `- ${cell(row.criterion)} · Orchestrator ruling: ${cell(row.evidence ?? "no rationale recorded")}`;
+      return `${cell(row.criterion)} · Orchestrator ruling: ${cell(row.evidence ?? "no rationale recorded")}`;
     }
 
     if (row.state === "manual") {
-      return `- ${cell(row.criterion)} · User evidence: ${cell(row.evidence ?? "not supplied")}; quote: ${cell(row.quote ?? "")}`;
+      return `${cell(row.criterion)} · User evidence: ${cell(row.evidence ?? "not supplied")}; quote: ${cell(row.quote ?? "")}`;
     }
 
     if (row.state === "waived") {
-      return `- ${cell(row.criterion)} · Reason: ${cell(row.reason ?? "")}; quote: ${cell(row.quote ?? "")}`;
+      return `${cell(row.criterion)} · Reason: ${cell(row.reason ?? "")}; quote: ${cell(row.quote ?? "")}`;
     }
 
-    return `- ${cell(row.criterion)} · ${cell(row.reason ?? "no eligible evidence")}`;
+    return `${cell(row.criterion)} · ${cell(row.reason ?? "no eligible evidence")}`;
   });
 
-  return [`### ${title}`, "", ...details, ""];
+  return bulletList(`${title} (${rows.length})`, details);
 };
 
 // oxlint-disable-next-line eslint/complexity -- focus branches per escalation bucket, review-row state, and fix presence.
@@ -517,15 +603,47 @@ const reviewFocus = (view: WalkthroughView) => {
 
     if (row.state === "inspected") {
       inspections.push(
-        `- Orchestrator inspection of criterion ${line(row.criterion)} — see Verification`
+        `- Orchestrator inspection of criterion ${line(row.criterion)} — see ${VERIFICATION_TITLE}`
       );
       continue;
     }
 
     const label = row.state.charAt(0).toUpperCase() + row.state.slice(1);
     attention.push(
-      `- ${label} criterion ${line(row.criterion)} — see Verification`
+      `- ${label} criterion ${line(row.criterion)} — see ${VERIFICATION_TITLE}`
     );
+  }
+
+  const proof = view.runtimeProof;
+  const see = ` — see ${VERIFICATION_TITLE}`;
+
+  for (const row of proof?.rows ?? []) {
+    if (row.grade === "failed" || row.grade === "not proved") {
+      const label = row.grade === "failed" ? "Failed" : "Unproved";
+      attention.push(`- ${label} claim ${line(row.id)}${see}`);
+    }
+  }
+
+  for (const concern of proof?.concerns ?? []) {
+    if (!concern.disposition) {
+      attention.push(`- Unresolved concern ${line(concern.id)}${see}`);
+    }
+  }
+
+  for (const recheck of proof?.rechecks ?? []) {
+    attention.push(`- Open re-check of cycle ${recheck.cycle}${see}`);
+  }
+
+  for (const fix of proof?.fixes ?? []) {
+    if (fix.state === "unaddressed") {
+      attention.push(
+        `- Unaddressed fix ${line(fix.commit).slice(0, 12)}${see}`
+      );
+    }
+  }
+
+  if (proof !== undefined && proof.limits.length > 0) {
+    attention.push(`- Runtime limits recorded (${proof.limits.length})${see}`);
   }
 
   for (const fix of view.reviewFixes ?? []) {
@@ -581,13 +699,16 @@ const reviewFocus = (view: WalkthroughView) => {
     );
   }
 
+  const reason = line(view.riskReason) ? ` — ${line(view.riskReason)}` : "";
+  const head = `- **Merge risk:** ${tier}${reason}`;
+
   const lines = attention.length
-    ? [`- Risk: ${tier}`, ...attention]
+    ? [head, ...attention.map((item) => `  ${item}`)]
     : [
-        `- Risk: ${tier} · Delivery matched the plan and all criteria are ${inspections.length ? "satisfied" : "verified"}.`,
+        `${head} · Delivery matched the plan and all criteria are ${inspections.length ? "satisfied" : "verified"}.`,
       ];
 
-  lines.push(...inspections);
+  lines.push(...inspections.map((item) => `  ${item}`));
 
   for (const bullet of view.focus?.bullets ?? []) {
     lines.push(
@@ -621,7 +742,7 @@ const coverageLines = (state: WalkthroughView["coverage"]) => {
             : []),
         ];
 
-  return lines.length ? ["", ...lines] : [];
+  return lines;
 };
 
 // oxlint-disable-next-line eslint/complexity -- walkthrough branches per delivered state, glance visuals, and criterion counts.
@@ -644,7 +765,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     (change) => change.action === "DELETE"
   ).length;
 
-  const changeSummary = `${view.changes.length} files (${added} new · ${modified} modified · ${deleted} deleted)`;
+  const changeSummary = `${plural(view.changes.length, "file")} (${added} new · ${modified} modified · ${deleted} deleted)`;
 
   const openReviews = view.reviewRows.filter(
     (row) => row.ruling === null
@@ -661,9 +782,10 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     delivery = `${line(view.delivered.branch)} · ${line(view.delivered.commit).slice(0, 12)}`;
   }
 
-  const exceptionCount = statuses.filter(
-    (row) => row.state !== "verified" && row.state !== "inspected"
-  ).length;
+  const exceptionCount =
+    statuses.filter(
+      (row) => row.state !== "verified" && row.state !== "inspected"
+    ).length + Number(proofHasOpenItems(view.runtimeProof));
 
   const href = (artifact: string) =>
     toPosixPath(
@@ -703,10 +825,10 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
       : []),
     `- **Delivery:** ${delivery}`,
     `- **Artifacts:** [spec](${href(view.specPath)}) · [plan](${planHref})${view.designPath !== undefined && view.designPath !== "" ? ` · [design](${href(view.designPath)})` : ""}`,
-    `- **Summary:** ${satisfied}/${criteria.length} criteria satisfied · ${view.changes.length} files changed · ${openReviews} open findings · ${deferredFollowUps} deferred follow-ups`,
+    `- **Summary:** ${satisfied}/${criteria.length} criteria satisfied · ${plural(view.changes.length, "file")} changed · ${plural(openReviews, "open finding")} · ${plural(deferredFollowUps, "deferred follow-up")}`,
     "",
-    ...fold("Detailed counts", [
-      `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${view.edits.length} recorded edits; ${view.unplannedPaths.length} unplanned paths; ${view.openEscalations.length} open escalations; ${view.deferredRulings.length} deferred rulings; ${view.deferredEscalations.length} deferred escalations; ${view.reviewRows.length} findings (${openReviews} open)`,
+    ...foldDetails("Detailed counts", [
+      `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${plural(view.edits.length, "recorded edit")}; ${plural(view.unplannedPaths.length, "unplanned path")}; ${plural(view.openEscalations.length, "open escalation")}; ${plural(view.deferredRulings.length, "deferred ruling")}; ${plural(view.deferredEscalations.length, "deferred escalation")}; ${plural(view.reviewRows.length, "finding")} (${openReviews} open)`,
     ]),
     "",
     "## Review Focus",
@@ -737,54 +859,58 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   };
 
   const changeLine = (change: WalkthroughView["changes"][number]) =>
-    `- ${code(change.path)} · ${actionLabel[change.action]}`;
-
-  const changesFold = (changes: typeof view.changes) => [
-    ...fold(
-      `Changed files (${changes.length})`,
-      changes.length ? changes.map(changeLine) : ["None."]
-    ),
-    "",
-  ];
-
-  if (!tasks.length && !view.changes.length) {
-    out.push("None.", "");
-  }
-
-  for (const task of tasks) {
-    out.push(`### ${line(task.id)} — ${line(task.title)}`, "");
-
-    const fragment = headingSlug(`${line(task.id)} — ${line(task.title)}`);
-
-    out.push(
-      `- ${line(task.outcome)} ([plan task](${planHref}#${fragment}))`,
-      "",
-      ...changesFold(
-        view.changes.filter((change) =>
-          change.owners.some((owner) => owner.id === task.id)
-        )
-      )
-    );
-  }
+    `  - ${code(change.path)} · ${actionLabel[change.action]}`;
 
   const taskIds = new Set(tasks.map((task) => task.id));
+
+  const ownedBy = (task: { id: string }) =>
+    view.changes.filter((change) =>
+      change.owners.some((owner) => owner.id === task.id)
+    );
 
   const unplannedChanges = view.changes.filter(
     (change) => !change.owners.some((owner) => taskIds.has(owner.id))
   );
 
-  if (unplannedChanges.length) {
+  const groups = [
+    ...tasks.map((task) => ({
+      label: `${line(task.id)} — ${line(task.title)}`,
+      changes: ownedBy(task),
+    })),
+    { label: "Unplanned changes", changes: unplannedChanges },
+  ].filter((group) => group.changes.length);
+
+  if (!tasks.length && !view.changes.length) {
+    out.push("None.", "");
+  }
+
+  if (tasks.length) {
     out.push(
-      "### Unplanned changes",
-      "",
-      "- No planned task owns these changed paths.",
-      "",
-      ...changesFold(unplannedChanges)
+      "| Task | Outcome | Files |",
+      "| --- | --- | --- |",
+      ...tasks.map(
+        (task) =>
+          `| [${cell(`${task.id} — ${task.title}`)}](${planHref}#${headingSlug(`${line(task.id)} — ${line(task.title)}`)}) | ${cell(task.outcome)} | ${ownedBy(task).length} |`
+      ),
+      ""
+    );
+  }
+
+  if (groups.length) {
+    out.push(
+      ...foldDetails(
+        `Changed files (${view.changes.length})`,
+        groups.flatMap((group) => [
+          `- **${group.label}**`,
+          ...group.changes.map(changeLine),
+        ])
+      ),
+      ""
     );
   }
 
   out.push(
-    "## Verification",
+    `## ${VERIFICATION_TITLE}`,
     "",
     `- **Status:** ${exceptionCount ? "exceptions recorded" : "complete"}`
   );
@@ -807,16 +933,21 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   }
 
   out.push(
-    "",
     ...exceptionSection(statuses, "inspected"),
     ...exceptionSection(statuses, "manual"),
     ...exceptionSection(statuses, "waived"),
     ...exceptionSection(statuses, "missing"),
-    "## Runtime Proof",
-    "",
     ...(view.runtimeProof
-      ? proofSection(view.runtimeProof, { foldMetadata: true })
-      : ["Not recorded."]),
+      ? proofSection(view.runtimeProof, {
+          foldMetadata: true,
+          ...(view.verificationContext && {
+            verificationContext: view.verificationContext,
+          }),
+        })
+      : [
+          ...testedLines(undefined, view.verificationContext),
+          "- **Runtime proof:** Not recorded.",
+        ]),
     ""
   );
 
@@ -867,42 +998,37 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   }
 
   if (deviations.length) {
-    out.push(...fold(`Deviations (${deviations.length})`, deviations), "");
+    out.push(
+      ...foldDetails(`Deviations (${deviations.length})`, deviations),
+      ""
+    );
   }
 
   if (!deviations.length && !followUps.length) {
     out.push("None.", "");
   }
 
-  const findingCount = view.reviewRows.length;
-
-  const findings = renderFindingsSection(
-    view.reviewRows,
-    view.reviewRounds,
-    fromDir
-  );
+  // The findings renderer owns the count line and per-round folds; coverage lines need a round to attach to.
+  const coverage = coverageLines(view.coverage);
 
   out.push(
     RESOLUTION_HEADING,
     "",
-    `${findingCount} findings across ${view.reviewRounds.length} rounds (${openReviews} open)`,
-    ...coverageLines(view.coverage),
+    renderFindingsSection(
+      view.reviewRows,
+      view.reviewRounds,
+      fromDir,
+      undefined,
+      coverage
+    ),
     ""
   );
 
-  if (findingCount) {
-    out.push(...fold(`Findings table (${findingCount})`, [findings]), "");
-  } else {
-    out.push(findings, "");
+  if (!view.reviewRounds.length && coverage.length) {
+    out.push(...coverage, "");
   }
 
-  out.push(
-    "## Appendix",
-    "",
-    "<details>",
-    "",
-    "<summary>Audit records</summary>",
-    "",
+  const appendix = [
     "### Provenance",
     "",
     `- Spec: [${line(view.specPath)}](${href(view.specPath)}) · ${hashPrefix(view.specHash)}`,
@@ -919,27 +1045,23 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     ...statusTable(statuses, "verified"),
     "",
     "### User-Attributed Records",
-    ""
+    "",
+  ];
+
+  appendix.push(
+    ...(view.userRecords.length
+      ? [
+          "| Seq | Kind | Record | User quote |",
+          "| --- | --- | --- | --- |",
+          ...view.userRecords.map(
+            (record) =>
+              `| ${record.seq} | ${cell(record.kind)} | ${cell(record.summary)} | ${cell(record.quote)} |`
+          ),
+        ]
+      : ["None."])
   );
 
-  if (view.userRecords.length) {
-    out.push(
-      "| Seq | Kind | Record | User quote |",
-      "| --- | --- | --- | --- |"
-    );
-
-    for (const record of view.userRecords) {
-      out.push(
-        `| ${record.seq} | ${cell(record.kind)} | ${cell(record.summary)} | ${cell(record.quote)} |`
-      );
-    }
-
-    out.push("");
-  } else {
-    out.push("None.", "");
-  }
-
-  out.push("</details>");
+  out.push("## Appendix", "", ...foldDetails("Audit records", appendix));
 
   return `${out.join("\n").replace(/\s+$/u, "")}\n`;
 };

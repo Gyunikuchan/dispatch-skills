@@ -16,7 +16,11 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
+import {
+  toolkitRepo,
+  planSource,
+  withCriteria,
+} from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
   // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real conflict is in toolkit-flow.test.ts.
@@ -73,21 +77,17 @@ describe("summary byte cap", () => {
   });
 
   test("preserves a large verify check and its command output through a real process", async () => {
-    const criteria = Array.from(
-      { length: 1 },
-      (_, i) =>
-        `- [SC${i + 1}] Works\n  - Changes: src/file.ts\n  - Check: \`node -e "process.stdout.write('x'.repeat(200000))"\`\n  - Evidence: check`
-    ).join("\n");
-
-    const source = planSource
-      .replace(
-        "| none | SC1 |",
-        `| none | ${Array.from({ length: 1 }, (_, i) => `SC${i + 1}`).join(", ")} |`
-      )
-      .replace(
-        /## Success Criteria[\s\S]*?## Verification Plan/u,
-        `## Success Criteria\n${criteria}\n\n## Verification Plan`
-      );
+    const source = withCriteria(planSource, [
+      {
+        id: "SC1",
+        title: "Works",
+        fields: [
+          "Changes: src/file.ts",
+          `Check: \`node -e "process.stdout.write('x'.repeat(200000))"\``,
+          "Evidence: check",
+        ],
+      },
+    ]);
 
     const f = await toolkitRepo(source);
 

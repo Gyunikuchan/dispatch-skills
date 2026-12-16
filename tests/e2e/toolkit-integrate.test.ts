@@ -17,21 +17,32 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import {
+  addCriterion,
+  planSource,
+  toolkitRepo,
+} from "./helpers/toolkit-repo.ts";
 
-const twoTasks = planSource
-  .replace(
-    "| T1 | File | Works | none | SC1 |",
-    "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
-  )
-  .replace(
-    "## Success Criteria",
-    "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
-  )
-  .replace(
-    "## Verification Plan",
-    '- [SC2] Other works\n  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
-  );
+const twoTasks = addCriterion(
+  planSource
+    .replace(
+      "| T1 | File | Works | none | SC1 |",
+      "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
+    )
+    .replace(
+      "## Success Criteria",
+      "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
+    ),
+  {
+    id: "SC2",
+    title: "Other works",
+    fields: [
+      "Changes: src/file.ts",
+      'Check: `node -e "process.exit(0)"`',
+      "Evidence: check",
+    ],
+  }
+);
 
 const SPECIAL = "src/fïle.ts";
 

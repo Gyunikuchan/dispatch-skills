@@ -8,6 +8,7 @@ import {
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   listOf,
@@ -50,14 +51,20 @@ const append = (target: string, token: string) =>
 
 // SC1 and SC2 name one command, so one tree runs it once.
 const sharedPlan = (target: string) =>
-  planSource
-    .replace("| SC1 |", "| SC1, SC2 |")
-    .replace('`node -e "process.exit(0)"`', `\`${append(target, "x")}\``)
-    .replace(
-      "\n## Verification Plan",
-      (match) =>
-        `- [SC2] File still works\n  - Changes: src/file.ts\n  - Check: \`${append(target, "x")}\`\n  - Evidence: check\n${match}`
-    );
+  addCriterion(
+    planSource
+      .replace("| SC1 |", "| SC1, SC2 |")
+      .replace('`node -e "process.exit(0)"`', `\`${append(target, "x")}\``),
+    {
+      id: "SC2",
+      title: "File still works",
+      fields: [
+        "Changes: src/file.ts",
+        `Check: \`${append(target, "x")}\``,
+        "Evidence: check",
+      ],
+    }
+  );
 
 const evidenceCriteria = (r: Pick<CheckRepo, "session">) =>
   rowsOf(r, "evidence").map((row) =>
@@ -483,24 +490,40 @@ describe("check run on the Git model", () => {
       "- Purpose: adds second.",
       "",
       "## Success Criteria",
+      "",
       "- [SC1] First works",
+      "- [SC2] First manual check",
+      "- [SC3] Second works",
+      "",
+      "<details>",
+      "<summary>Verification fields (3)</summary>",
+      "",
+      "- [SC1]",
       "  - Changes: src/file.ts",
       '  - Check: `node -e "process.exit(0)"`',
       "  - Evidence: check",
-      "- [SC2] First manual check",
+      "- [SC2]",
       "  - Changes: src/file.ts",
       '  - Check: `node -e "process.exit(0)"`',
       "  - Evidence: review",
       "  - Review: artifact: src/file.ts; scenario: inspect; pass: ok",
-      "- [SC3] Second works",
+      "- [SC3]",
       "  - Changes: src/other.ts",
       '  - Check: `node -e "process.exit(0)"`',
       "  - Evidence: check",
       "",
-      "## Verification Plan",
-      "### Automated Tests",
+      "</details>",
+      "",
+      "## Agent Details",
+      "",
+      "<details>",
+      "<summary>Worker constraints, automated tests & design traceability</summary>",
+      "",
+      "### Automated Tests & Seams",
       '- `node -e "process.exit(0)"`',
       "- `node -e \"process.stdout.write('contract')\"`",
+      "",
+      "</details>",
       "",
     ].join("\n");
 
@@ -537,14 +560,28 @@ describe("check run on the Git model", () => {
       "- Purpose: implements behavior.",
       "",
       "## Success Criteria",
+      "",
       "- [SC1] File works",
+      "",
+      "<details>",
+      "<summary>Verification fields (1)</summary>",
+      "",
+      "- [SC1]",
       "  - Changes: src/file.ts",
       "  - Evidence: review",
       "  - Review: artifact: src/file.ts; scenario: inspect; pass: ok",
       "",
-      "## Verification Plan",
-      "### Automated Tests",
+      "</details>",
+      "",
+      "## Agent Details",
+      "",
+      "<details>",
+      "<summary>Worker constraints, automated tests & design traceability</summary>",
+      "",
+      "### Automated Tests & Seams",
       "- None: manual review only.",
+      "",
+      "</details>",
       "",
     ].join("\n");
 
@@ -570,14 +607,21 @@ describe("check run on the Git model", () => {
 
     const distinctCmd = `node -e "require('fs').appendFileSync('ignored','2')"`;
 
-    const dedupPlan = planSource
-      .replace("| SC1 |", "| SC1, SC2 |")
-      .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``)
-      .replace(
-        "\n## Verification Plan",
-        (match) =>
-          `- [SC2] Second criterion shares command\n  - Changes: src/file.ts\n  - Check: \`${sharedCmd}\`\n  - Check: \`${distinctCmd}\`\n  - Evidence: check\n${match}`
-      );
+    const dedupPlan = addCriterion(
+      planSource
+        .replace("| SC1 |", "| SC1, SC2 |")
+        .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``),
+      {
+        id: "SC2",
+        title: "Second criterion shares command",
+        fields: [
+          "Changes: src/file.ts",
+          `Check: \`${sharedCmd}\``,
+          `Check: \`${distinctCmd}\``,
+          "Evidence: check",
+        ],
+      }
+    );
 
     const r = await checkRepo(dedupPlan);
 

@@ -722,3 +722,79 @@ test("literals inside comments and after a division are tokenised correctly", ()
     1
   );
 });
+
+// SECTION: Canonical document homes
+
+const CANONICAL_DOCUMENTS = [
+  "spec",
+  "design",
+  "plan",
+  "walkthrough",
+  "diagnostics",
+] as const;
+
+const reference = (file: string) =>
+  fs.readFileSync(
+    path.join(OVERLAY_ROOT, "skills/dispatch/references", file),
+    "utf-8"
+  );
+
+test("the five canonical documents keep one home each for the layout rules", () => {
+  const glossaryRow = reference("glossary.md")
+    .split("\n")
+    .find((line) => line.startsWith("| canonical document |"));
+
+  // NOTE: parity: the glossary row defines the canonical document set that the layout guides name.
+  assert.ok(glossaryRow !== undefined, "glossary defines canonical document");
+
+  for (const name of CANONICAL_DOCUMENTS) {
+    assert.ok(
+      glossaryRow.includes(`\`${name}\``),
+      `glossary row names ${name}`
+    );
+  }
+
+  const layout = reference("templates/quality-bar.md")
+    .split("\n")
+    .find((line) => line.startsWith("- Artifact layout:"));
+
+  // NOTE: parity: the author-only layout bullet states the principle and leaves method and examples to the guide.
+  assert.ok(layout !== undefined, "quality bar keeps the layout bullet");
+
+  for (const token of [
+    ...CANONICAL_DOCUMENTS.map((name) => `\`${name}\``),
+    "## Agent Details",
+    "artifact-readability.md",
+  ]) {
+    assert.ok(layout.includes(token), `layout bullet names ${token}`);
+  }
+
+  const guide = reference("artifact-readability.md");
+
+  // NOTE: anchor: the guide's progression table holds one row per canonical document.
+  assert.ok(guide.includes("## Disclose progressively"));
+
+  for (const name of CANONICAL_DOCUMENTS) {
+    assert.match(guide, new RegExp(`^\\| ${name} `, "imu"), name);
+  }
+
+  // NOTE: parity: the plan verb names the plan-template section that holds the fast checks.
+  assert.ok(
+    reference("verbs/plan.md").includes(
+      "Automated Tests & Seams under Agent Details"
+    )
+  );
+
+  const layers = reference("spec-stage.md")
+    .split("## Readers and document layers\n")[1]
+    ?.split("\n\n");
+
+  const paragraphOne = layers?.[0];
+  const paragraphTwo = layers?.[1];
+
+  // NOTE: parity: the layers paragraph feeds briefs unchanged, so the fifth document sits in the next paragraph.
+  assert.equal(paragraphTwo?.includes("Diagnostics (when enabled)"), true);
+  assert.ok(
+    paragraphOne !== undefined && !paragraphOne.includes("Diagnostics")
+  );
+});

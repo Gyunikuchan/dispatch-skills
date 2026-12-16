@@ -1,6 +1,10 @@
 // Derived views of a parsed plan for its consumers: task rows, a task writer slice and task Markdown.
-import { CRITERION_ID_SOURCE } from "./ids.ts";
-import { structuralLines } from "./markdown-structure.ts";
+import {
+  isDetailWrapper,
+  sectionRanges,
+  structuralLines,
+} from "./markdown-structure.ts";
+import type { StructuralLine } from "./markdown-structure.ts";
 import {
   planPathKey,
   splitTaskMapRow,
@@ -111,12 +115,30 @@ export const writerPlanContext = (plan: ParsedPlan, id: string) => {
 
 type SelectedTaskBrief = NonNullable<ReturnType<typeof selectTaskBrief>>;
 
-const CRITERION_LINE = new RegExp(
-  String.raw`^- \[${CRITERION_ID_SOURCE}\]`,
-  "u"
-);
+/** Lines after `index` while they are blank or indented: the verification fields of a criterion line or fold entry. */
+const fieldsAfter = (
+  structural: readonly StructuralLine[],
+  lines: readonly string[],
+  index: number
+) => {
+  const fields: string[] = [];
 
-/** The task section and its criterion blocks, as authored. */
+  for (let next = index + 1; next < structural.length; next += 1) {
+    const { text, fenced } = structural[next] ?? { text: "", fenced: false };
+
+    if (text.trim() && !/^ {2,}/u.test(text)) {
+      break;
+    }
+
+    if (fenced || (text.trim() && !isDetailWrapper(text))) {
+      fields.push(lines[next] ?? "");
+    }
+  }
+
+  return fields;
+};
+
+/** The task section and its criteria, as authored: each visible outcome line followed by the fields of its `Verification fields` fold entry (or the fields beneath it), without fold wrapper lines. */
 export const taskParts = (source: string, selected: SelectedTaskBrief) => {
   const lines = source.split(/\r?\n/u);
   const structural = structuralLines(source);
@@ -130,18 +152,32 @@ export const taskParts = (source: string, selected: SelectedTaskBrief) => {
     .join("\n")
     .trim();
 
+  const [range] = sectionRanges(structural, PLAN_HEADINGS.criteria);
+
   const criteria = selected.criteria
     .map((criterion) => {
-      const end = structural.findIndex(
-        (entry, i) =>
-          i >= criterion.line &&
-          (entry.text.startsWith("## ") || CRITERION_LINE.test(entry.text))
+      const header = new RegExp(
+        String.raw`^[-*+]\s+\[${criterion.id}\](?:\s|$)`,
+        "u"
       );
 
-      return lines
-        .slice(criterion.line - 1, end === -1 ? undefined : end)
-        .join("\n")
-        .trim();
+      const entries = range
+        ? structural
+            .slice(range.start, range.end)
+            .flatMap((entry, offset) =>
+              range.start + offset + 1 !== criterion.line &&
+              header.test(entry.text)
+                ? [range.start + offset]
+                : []
+            )
+        : [];
+
+      return [
+        lines[criterion.line - 1] ?? "",
+        ...[criterion.line - 1, ...entries].flatMap((i) =>
+          fieldsAfter(structural, lines, i)
+        ),
+      ].join("\n");
     })
     .join("\n\n");
 

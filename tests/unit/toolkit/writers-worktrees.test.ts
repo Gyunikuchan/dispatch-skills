@@ -9,6 +9,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   narrow,
@@ -55,19 +56,26 @@ const crash = (point: string) => (at: string) => {
 };
 
 const twoTaskPlan = (prerequisite: string) =>
-  planSource
-    .replace(
-      "| T1 | File | Works | none | SC1 |",
-      `| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | ${prerequisite} | SC2 |`
-    )
-    .replace(
-      "## Success Criteria",
-      "### T2 — Other\n#### [MODIFY] other\n- Purpose: other.\n\n## Success Criteria"
-    )
-    .replace(
-      "## Verification Plan",
-      '- [SC2] Other works\n  - Changes: other\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
-    );
+  addCriterion(
+    planSource
+      .replace(
+        "| T1 | File | Works | none | SC1 |",
+        `| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | ${prerequisite} | SC2 |`
+      )
+      .replace(
+        "## Success Criteria",
+        "### T2 — Other\n#### [MODIFY] other\n- Purpose: other.\n\n## Success Criteria"
+      ),
+    {
+      id: "SC2",
+      title: "Other works",
+      fields: [
+        "Changes: other",
+        'Check: `node -e "process.exit(0)"`',
+        "Evidence: check",
+      ],
+    }
+  );
 
 describe("writer worktrees on the Git model", () => {
   it("creates records, refuses duplicate work, restores missing paths and uses fresh abandoned paths", async (t) => {

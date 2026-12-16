@@ -8,6 +8,7 @@ import {
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { withCriteria } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   listOf,
@@ -57,22 +58,22 @@ describe("toolkit check parallel wave", () => {
   }
 
   const wavePlan = (specs: Spec[]) =>
-    planSource
-      .replace("| SC1 |", `| ${specs.map((spec) => spec.id).join(", ")} |`)
-      .replace(
-        /- \[SC1\][\s\S]*?(?=\n## Verification Plan)/u,
-        `${specs
-          .map((spec) =>
-            [
-              `- [${spec.id}] ${spec.id} works`,
-              "  - Changes: src/file.ts",
-              `  - Check: \`${spec.command}\``,
-              "  - Evidence: check",
-              ...(spec.parallel ? [`  - Parallel: ${spec.parallel}`] : []),
-            ].join("\n")
-          )
-          .join("\n")}\n`
-      );
+    withCriteria(
+      planSource.replace(
+        "| SC1 |",
+        `| ${specs.map((spec) => spec.id).join(", ")} |`
+      ),
+      specs.map((spec) => ({
+        id: spec.id,
+        title: `${spec.id} works`,
+        fields: [
+          "Changes: src/file.ts",
+          `Check: \`${spec.command}\``,
+          "Evidence: check",
+          ...(spec.parallel ? [`Parallel: ${spec.parallel}`] : []),
+        ],
+      }))
+    );
 
   const SC1_SC2 = ["check", "run", "--criteria", "SC1,SC2"];
 

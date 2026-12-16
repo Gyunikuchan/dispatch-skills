@@ -18,9 +18,11 @@ import {
   TASK_ID_SOURCE,
 } from "./ids.ts";
 import {
+  isDetailOpen,
   isDetailWrapper,
   sectionRanges,
   structuralLines,
+  subsectionRanges,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
@@ -46,6 +48,7 @@ import {
   taskStructuralView,
 } from "./plan-lint.ts";
 import {
+  AGENT_CONSTRAINTS_HEADING,
   AUTOMATED_TESTS_HEADING,
   CHANGE_NOTE,
   DESIGN_PIN_VALUE,
@@ -53,6 +56,7 @@ import {
   MANUAL_VERIFICATION_HEADING,
   PLAN_HEADINGS,
   PLAN_SCHEMA,
+  TRACEABILITY_HEADING,
 } from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
 import type {
@@ -137,7 +141,11 @@ export const parsePlan = (source: string): PlanResult => {
     !seams.length &&
     !seamDeclarations.some(({ value }) => /^none$/iu.test(value))
   ) {
-    const [range] = sectionRanges(lines, PLAN_HEADINGS.verification);
+    const [range] = [
+      ...agentSubsections(lines, AUTOMATED_TESTS_HEADING),
+      ...sectionRanges(lines, PLAN_HEADINGS.agentDetails),
+    ];
+
     out.push(
       lint(
         "missing-seams",
@@ -246,7 +254,10 @@ export const parsePlan = (source: string): PlanResult => {
     verification,
     seams,
     warnings: overlapWarnings,
-    traceability: keyValues(lines, PLAN_HEADINGS.traceability),
+    traceability: keyValues(
+      lines,
+      agentSubsections(lines, TRACEABILITY_HEADING)
+    ),
     governedText: governedText(source),
     planIds,
     sharedContext: "",
@@ -263,24 +274,55 @@ export const parsePlan = (source: string): PlanResult => {
 const SHARED_CONTEXT_HEADINGS = [
   PLAN_HEADINGS.glance,
   PLAN_HEADINGS.interfaces,
-  PLAN_HEADINGS.constraints,
 ];
 
-/** Shared writer context: the sections that bind every task, as authored (heading through the last non-blank line). */
+const agentSubsections = (lines: readonly StructuralLine[], heading: string) =>
+  subsectionRanges(lines, PLAN_HEADINGS.agentDetails, heading);
+
+/** Authored lines without `<details>` wrapper lines and without repeated blank lines outside fences, so a folded body costs a brief no wrapper bytes. */
+const unfoldedLines = (entries: readonly StructuralLine[]) => {
+  const kept: string[] = [];
+  let blank = true;
+
+  for (const entry of entries) {
+    if (isDetailWrapper(entry.text)) {
+      continue;
+    }
+
+    const empty = !entry.fenced && entry.original.trim() === "";
+
+    if (!empty || !blank) {
+      kept.push(entry.original);
+    }
+
+    blank = empty;
+  }
+
+  return kept.join("\n").trimEnd();
+};
+
+/** Shared writer context: the sections that bind every task plus `### Constraints` of `## Agent Details`, as authored without fold wrappers. */
 const sharedPlanContext = (text: string) => {
   const lines = structuralLines(text);
 
-  return SHARED_CONTEXT_HEADINGS.flatMap((heading) =>
-    sectionRanges(lines, heading).slice(0, 1)
-  )
-    .toSorted((left, right) => left.start - right.start)
-    .map(({ start, end }) =>
+  const constraints = agentSubsections(lines, AGENT_CONSTRAINTS_HEADING)
+    .slice(0, 1)
+    .filter(({ start, end }) =>
       lines
-        .slice(start, end)
-        .map((entry) => entry.original)
-        .join("\n")
-        .trimEnd()
-    )
+        .slice(start + 1, end)
+        .some(
+          (entry) => entry.text.trim() !== "" && !isDetailWrapper(entry.text)
+        )
+    );
+
+  return [
+    ...SHARED_CONTEXT_HEADINGS.flatMap((heading) =>
+      sectionRanges(lines, heading).slice(0, 1)
+    ),
+    ...constraints,
+  ]
+    .toSorted((left, right) => left.start - right.start)
+    .map(({ start, end }) => unfoldedLines(lines.slice(start, end)))
     .join("\n\n");
 };
 
@@ -362,9 +404,10 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
   return { ...values, visuals };
 };
 
-const keyValues = (lines: readonly StructuralLine[], heading: string) => {
-  const [range] = sectionRanges(lines, heading);
-
+const keyValues = (
+  lines: readonly StructuralLine[],
+  [range]: readonly { start: number; end: number }[]
+) => {
   if (!range) {
     return null;
   }
@@ -655,9 +698,11 @@ const parseChanges = (lines: readonly StructuralLine[], out: LintDefect[]) => {
   let malformed = false;
   let inHeader = false;
   let beforeDetails = true;
+  const folded = new Set<DraftTask>();
 
   for (const [offset, entry] of body.entries()) {
-    if (inHeader && task && entry.text.trim() === "<details>") {
+    if (task && isDetailOpen(entry.text)) {
+      folded.add(task);
       beforeDetails = false;
     }
 
@@ -735,6 +780,16 @@ const parseChanges = (lines: readonly StructuralLine[], out: LintDefect[]) => {
     }
 
     recordChange(current, action, paths, command, block, entry, out, changes);
+  }
+
+  for (const unfolded of tasks.filter((item) => !folded.has(item))) {
+    out.push(
+      lint(
+        "unfolded-section",
+        unfolded.line,
+        `Task ${unfolded.id} omits its <details> Worker spec & file changes fold.`
+      )
+    );
   }
 
   if (needsActionHeading(changes, out)) {
@@ -1206,6 +1261,54 @@ const automatedMarkers = (section: readonly StructuralLine[]) => {
   };
 };
 
+const SEAMS_FIELD = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu;
+
+/** Visible `- <step>` bullets of `### Manual Verification` inside an optional `## Verification Plan`; a `<details>` wrapper ends them. */
+const manualSteps = (lines: readonly StructuralLine[], out: LintDefect[]) => {
+  const ranges = sectionRanges(lines, PLAN_HEADINGS.verification);
+
+  if (ranges.length > 1) {
+    out.push(
+      lint(
+        "verification-plan",
+        null,
+        "Expected at most one ## Verification Plan section."
+      )
+    );
+  }
+
+  const [range] = ranges;
+
+  const start = range
+    ? lines.findIndex(
+        (entry, index) =>
+          index > range.start &&
+          index < range.end &&
+          entry.text.trimEnd() === MANUAL_VERIFICATION_HEADING
+      )
+    : -1;
+
+  const steps: string[] = [];
+
+  if (range === undefined || start === -1) {
+    return steps;
+  }
+
+  for (const { text } of lines.slice(start + 1, range.end)) {
+    if (/^#{2,3}\s+/u.test(text) || isDetailWrapper(text)) {
+      break;
+    }
+
+    const step = /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim();
+
+    if (step !== undefined) {
+      steps.push(step);
+    }
+  }
+
+  return steps;
+};
+
 const parseVerification = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
@@ -1214,76 +1317,81 @@ const parseVerification = (
     automated: [],
     automatedLines: [],
     none: null,
-    manual: [],
+    manual: manualSteps(lines, out),
     covered: null,
   };
 
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.verification);
-  const [range] = ranges;
+  const agent = sectionRanges(lines, PLAN_HEADINGS.agentDetails);
+  const [range] = agent;
 
-  if (ranges.length !== 1 || !range) {
+  if (agent.length !== 1 || !range) {
     out.push(
       lint(
         "verification-plan",
         null,
-        "Expected exactly one ## Verification Plan section."
+        "Expected exactly one ## Agent Details section."
       )
     );
 
     return empty;
+  }
+
+  if (
+    !lines
+      .slice(range.start + 1, range.end)
+      .some((entry) => isDetailOpen(entry.text))
+  ) {
+    out.push(
+      lint(
+        "unfolded-section",
+        lines[range.start]?.line ?? null,
+        "## Agent Details omits its <details> fold."
+      )
+    );
   }
 
   const headings = lines.flatMap((entry, index) =>
     entry.text.trimEnd() === AUTOMATED_TESTS_HEADING ? [index] : []
   );
 
-  const owned = headings.filter(
-    (index) => index > range.start && index < range.end
-  );
+  const owned = agentSubsections(lines, AUTOMATED_TESTS_HEADING);
 
   if (owned.length !== 1) {
     out.push(
       lint(
         "automated-tests",
         null,
-        "Expected exactly one ### Automated Tests under Verification Plan."
+        "Expected exactly one ### Automated Tests & Seams under Agent Details."
       )
     );
   }
 
-  if (headings.some((index) => !owned.includes(index))) {
+  if (headings.some((index) => !owned.some(({ start }) => start === index))) {
     out.push(
       lint(
         "automated-tests-owner",
         null,
-        "Automated Tests must belong to Verification Plan."
+        "Automated Tests & Seams must belong to Agent Details."
       )
     );
   }
 
-  const [start] = owned;
+  const [subsection] = owned;
 
-  if (owned.length !== 1 || start === undefined) {
+  if (owned.length !== 1 || subsection === undefined) {
     return empty;
   }
 
-  // `foldEnds`: a `<details>` wrapper closes the visible steps, so folded commands and seams stay out of them.
-  const subsection = (from: number, foldEnds = false) => {
-    let { end } = range;
+  return { ...empty, ...parseAutomated(lines, subsection, out) };
+};
 
-    for (let index = from + 1; index < end; index += 1) {
-      const text = lines[index]?.text ?? "";
-
-      if (/^#{2,3}\s+/u.test(text) || (foldEnds && isDetailWrapper(text))) {
-        end = index;
-        break;
-      }
-    }
-
-    return lines.slice(from + 1, end);
-  };
-
-  const section = subsection(start);
+/** The commands, `- None:` entry and `- Covered by criteria` marker of one `### Automated Tests & Seams` subsection. */
+const parseAutomated = (
+  lines: readonly StructuralLine[],
+  subsection: { start: number; end: number },
+  out: LintDefect[]
+) => {
+  const section = lines.slice(subsection.start + 1, subsection.end);
   const automated: string[] = [];
   const automatedLines: number[] = [];
 
@@ -1295,7 +1403,10 @@ const parseVerification = (
       automatedLines.push(entry.line);
     }
 
-    if (/^-\s+.*`[^`]+`.*`[^`]+`/u.test(entry.text)) {
+    if (
+      /^-\s+.*`[^`]+`.*`[^`]+`/u.test(entry.text) &&
+      !SEAMS_FIELD.test(entry.text)
+    ) {
       out.push(
         lint(
           "ambiguous-command",
@@ -1323,28 +1434,86 @@ const parseVerification = (
     out.push(
       lint(
         "automated-command",
-        lines[start]?.line ?? null,
-        "Automated Tests requires a command, - Covered by criteria, or - None: <reason>."
+        lines[subsection.start]?.line ?? null,
+        "Automated Tests & Seams requires a command, - Covered by criteria, or - None: <reason>."
       )
     );
   }
 
-  const manualIndex = lines.findIndex(
-    (entry, index) =>
-      index > range.start &&
-      index < range.end &&
-      entry.text.trimEnd() === MANUAL_VERIFICATION_HEADING
-  );
-
-  const manual =
-    manualIndex === -1
-      ? []
-      : subsection(manualIndex, true).flatMap(
-          ({ text }) => /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim() ?? []
-        );
-
-  return { automated, automatedLines, none, manual, covered };
+  return { automated, automatedLines, none, covered };
 };
+
+/** Reads the visible criteria, their fold entries and the field lines beneath each; `current` takes the fields that follow. */
+const readCriteria = (
+  section: readonly StructuralLine[],
+  changes: readonly PlanChange[],
+  out: LintDefect[]
+) => {
+  const approved = new Set(changes.map((change) => change.path));
+  const ids = new Set<string>();
+  const started: Criterion[] = [];
+  const byId = new Map<string, Criterion>();
+  const folded = new Set<string>();
+  const hasFold = section.some((entry) => isDetailOpen(entry.text));
+  let current: Criterion | null = null;
+  let inFold = false;
+
+  for (const entry of section) {
+    if (isDetailOpen(entry.text)) {
+      inFold = true;
+      current = null;
+      continue;
+    }
+
+    if (isDetailWrapper(entry.text)) {
+      if (entry.text.trim() === "</details>") {
+        inFold = false;
+        current = null;
+      }
+
+      continue;
+    }
+
+    if (entry.text.trim().startsWith("|")) {
+      out.push(
+        lint(
+          "criterion-format",
+          entry.line,
+          "Success Criteria requires detailed [SC#] entries."
+        )
+      );
+      continue;
+    }
+
+    const item = /^(?:[-*+]|\d+[.)])\s+(?<cap1>.+)$/u.exec(entry.text)?.[1];
+
+    if (item === undefined) {
+      if (current) {
+        readMapping(current, entry, approved, out);
+      }
+
+      continue;
+    }
+
+    // Without a fold, a bare `- [SC#]` is a field entry: only fields lack outcome text.
+    if (inFold || (!hasFold && BARE_ENTRY.test(item))) {
+      current = foldEntry(item, entry.line, byId, folded, out);
+      continue;
+    }
+
+    current = startCriterion(item, entry.line, ids, out);
+    started.push(current);
+
+    if (current.valid && !byId.has(current.id)) {
+      byId.set(current.id, current);
+    }
+  }
+
+  return { started, ids, folded, hasFold };
+};
+
+const FOLD_ENTRY = /^\[(?<id>[^\]]+)\](?:\s.*)?$/u;
+const BARE_ENTRY = /^\[[^\]]+\]\s*$/u;
 
 const parseCriteria = (
   lines: readonly StructuralLine[],
@@ -1379,51 +1548,42 @@ const parseCriteria = (
     return [];
   }
 
-  const approved = new Set(changes.map((change) => change.path));
-  const ids = new Set<string>();
+  const { started, ids, folded, hasFold } = readCriteria(
+    lines.slice(range.start + 1, range.end),
+    changes,
+    out
+  );
+
+  if (started.length && !hasFold) {
+    out.push(
+      lint(
+        "unfolded-section",
+        lines[range.start]?.line ?? null,
+        "Success Criteria omits its <details> Verification fields fold."
+      )
+    );
+  }
+
   const criteria: Criterion[] = [];
-  let current: Criterion | null = null;
+  const paired = hasFold || folded.size > 0;
 
-  const finish = () => {
-    if (current) {
-      finishCriterion(current, out);
-
-      if (current.valid) {
-        criteria.push(current);
-      }
-    }
-  };
-
-  for (const entry of lines.slice(range.start + 1, range.end)) {
-    if (isDetailWrapper(entry.text)) {
-      continue;
-    }
-
-    if (entry.text.trim().startsWith("|")) {
+  for (const criterion of started) {
+    if (paired && criterion.valid && !folded.has(criterion.id)) {
       out.push(
         lint(
           "criterion-format",
-          entry.line,
-          "Success Criteria requires detailed [SC#] entries."
+          criterion.line,
+          `Criterion ${criterion.id} has no entry in the Verification fields.`
         )
       );
-      continue;
     }
 
-    const item = /^(?:[-*+]|\d+[.)])\s+(?<cap1>.+)$/u.exec(entry.text)?.[1];
+    finishCriterion(criterion, out);
 
-    if (item !== undefined) {
-      finish();
-      current = startCriterion(item, entry.line, ids, out);
-      continue;
-    }
-
-    if (current) {
-      readMapping(current, entry, approved, out);
+    if (criterion.valid) {
+      criteria.push(criterion);
     }
   }
-
-  finish();
 
   if (!ids.size) {
     out.push(
@@ -1436,6 +1596,52 @@ const parseCriteria = (
   }
 
   return criteria;
+};
+
+/** Pairs a fold `- [SC<n>]` entry with its visible criterion by ID; null when the entry cannot take fields. */
+const foldEntry = (
+  item: string,
+  line: number,
+  visible: ReadonlyMap<string, Criterion>,
+  folded: Set<string>,
+  out: LintDefect[]
+) => {
+  const id = FOLD_ENTRY.exec(item)?.groups?.["id"];
+
+  if (id === undefined || !isCriterionId(id)) {
+    out.push(
+      lint(
+        "criterion-id",
+        line,
+        "Verification fields entry requires a stable [SC#] identifier."
+      )
+    );
+
+    return null;
+  }
+
+  if (folded.has(id)) {
+    out.push(
+      lint("duplicate-id", line, `Verification fields repeat criterion ${id}.`)
+    );
+
+    return null;
+  }
+
+  folded.add(id);
+  const criterion = visible.get(id);
+
+  if (!criterion) {
+    out.push(
+      lint(
+        "criterion-format",
+        line,
+        `Verification fields name ${id}, which has no visible outcome line.`
+      )
+    );
+  }
+
+  return criterion ?? null;
 };
 
 const startCriterion = (
@@ -1483,7 +1689,7 @@ const startCriterion = (
   }
 
   if (ids.has(id.id)) {
-    out.push(lint("criterion-id", line, `Duplicate criterion ${id.id}.`));
+    out.push(lint("duplicate-id", line, `Duplicate criterion ${id.id}.`));
   }
 
   ids.add(id.id);
@@ -1787,36 +1993,17 @@ const lintPlanIdNames = (
   }
 };
 
-/** `- Seams: <entry>[, <entry>...]` bullets under Verification Plan outside `### Manual Verification` (its visible steps end at `<details>`), up to the next other subsection. */
+/** `- Seams: <entry>[, <entry>...]` bullets of `### Automated Tests & Seams` under `## Agent Details`. */
 const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
-  const [range] = sectionRanges(lines, PLAN_HEADINGS.verification);
+  const [range] = agentSubsections(lines, AUTOMATED_TESTS_HEADING);
 
-  if (!range) {
-    return [];
-  }
+  return range
+    ? lines.slice(range.start + 1, range.end).flatMap(({ text }) => {
+        const value = SEAMS_FIELD.exec(text)?.[1];
 
-  const declarations: { value: string }[] = [];
-  let inManual = false;
-
-  for (const { text } of lines.slice(range.start + 1, range.end)) {
-    if (/^###\s/u.test(text)) {
-      if (text.trimEnd() !== MANUAL_VERIFICATION_HEADING) {
-        break;
-      }
-
-      inManual = true;
-    } else if (isDetailWrapper(text)) {
-      inManual = false;
-    } else if (!inManual) {
-      const value = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu.exec(text)?.[1];
-
-      if (value !== undefined) {
-        declarations.push({ value });
-      }
-    }
-  }
-
-  return declarations;
+        return value === undefined ? [] : [{ value }];
+      })
+    : [];
 };
 
 const seamsFromDeclarations = (declarations: readonly { value: string }[]) => {

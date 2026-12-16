@@ -3,7 +3,7 @@ import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { defined } from "./defined.ts";
 import { measured, opt } from "./diagnostics-gates.ts";
-import { num, pct, plural, sum } from "./diagnostics-heuristics.ts";
+import { num, pct, sum } from "./diagnostics-heuristics.ts";
 import {
   totals,
   hasText,
@@ -58,6 +58,8 @@ import type {
   SourceRef,
 } from "./diagnostics-types.ts";
 import { isArtifactReviewKind } from "./ids.ts";
+import { foldDetails } from "./markdown-structure.ts";
+import { plural } from "./sanitize.ts";
 
 const configuredModelOf = (model: string, configured: boolean | undefined) => {
   if (model === DASH) {
@@ -71,6 +73,13 @@ const configuredModelOf = (model: string, configured: boolean | undefined) => {
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
 const cell = (text: string) => md(text).replaceAll("|", String.raw`\|`);
 const row = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
+
+/** A collapsed block followed by one blank line; `foldDetails` adds the blank line before `</details>`, so trailing blanks of `body` are dropped. */
+const folded = (summary: string, body: readonly string[]) => {
+  const end = body.findLastIndex((line) => line !== "") + 1;
+
+  return [...foldDetails(summary, body.slice(0, end)), ""];
+};
 
 const tableHeader = (columns: readonly string[]) => [
   row(columns.map((column) => column.replace(/^:/u, ""))),
@@ -731,70 +740,60 @@ const sectionText = (
     ];
   };
 
-  const tier2Cost = (fold: Fold) => [
-    "<details>",
-    "",
-    "<summary>Cost & token breakdown (platform, stage, model, and metadata)</summary>",
-    "",
-    ...metadataLines,
-    "",
-    "### Tokens by platform",
-    "",
-    ...tableHeader(["Platform", ...tokenColumns]),
-    ...(s.platformRows.length
-      ? foldTable(s.platformRows, fold.platform, s.mergePlatforms).map((r) =>
-          row([
-            r.platform,
-            ...sampleCells(r.samples),
-            [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
-            [...r.costNotes, ...rateNotes(r.units)].join(", ") || DASH,
-            costText(r.units),
-          ])
-        )
-      : [row(new Array<string>(9).fill(DASH))]),
-    "",
-    "### Tokens by stage",
-    "",
-    "Host/subagent stages are time-derived; delegates recorded.",
-    "",
-    ...tableHeader([
-      "Stage",
-      "Platform",
-      "Role",
-      "Model",
-      "Effort",
-      ...tokenColumns,
-    ]),
-    ...(s.tokenRows.length
-      ? foldTable(s.tokenRows, fold.stage, s.mergeStages).map((entry) =>
-          row([
-            entry.stage,
-            entry.platform,
-            entry.role,
-            configuredModelOf(entry.model, entry.configured),
-            entry.effort,
-            ...sampleCells(entry.samples),
-            coverageRow(entry),
-            costNotesRow(entry),
-            costText(entry.units),
-          ])
-        )
-      : [row(new Array<string>(13).fill(DASH))]),
-    "",
-    "</details>",
-    "",
-  ];
+  const tier2Cost = (fold: Fold) =>
+    folded("Cost & token breakdown (platform, stage, model, and metadata)", [
+      ...metadataLines,
+      "",
+      "### Tokens by platform",
+      "",
+      ...tableHeader(["Platform", ...tokenColumns]),
+      ...(s.platformRows.length
+        ? foldTable(s.platformRows, fold.platform, s.mergePlatforms).map((r) =>
+            row([
+              r.platform,
+              ...sampleCells(r.samples),
+              [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
+              [...r.costNotes, ...rateNotes(r.units)].join(", ") || DASH,
+              costText(r.units),
+            ])
+          )
+        : [row(new Array<string>(9).fill(DASH))]),
+      "",
+      "### Tokens by stage",
+      "",
+      "Host/subagent stages are time-derived; delegates recorded.",
+      "",
+      ...tableHeader([
+        "Stage",
+        "Platform",
+        "Role",
+        "Model",
+        "Effort",
+        ...tokenColumns,
+      ]),
+      ...(s.tokenRows.length
+        ? foldTable(s.tokenRows, fold.stage, s.mergeStages).map((entry) =>
+            row([
+              entry.stage,
+              entry.platform,
+              entry.role,
+              configuredModelOf(entry.model, entry.configured),
+              entry.effort,
+              ...sampleCells(entry.samples),
+              coverageRow(entry),
+              costNotesRow(entry),
+              costText(entry.units),
+            ])
+          )
+        : [row(new Array<string>(13).fill(DASH))]),
+    ]);
 
   const tier2Efficiency = (fold: Fold) => {
     const { recovery } = efficiency;
     const kept = s.responseAgentRows.slice(0, fold.responses);
     const showRecovery = fold.responses === undefined || fold.responses > 0;
 
-    return [
-      "<details>",
-      "",
-      "<summary>Turn & context efficiency (by stage, role, and agent)</summary>",
-      "",
+    return folded("Turn & context efficiency (by stage, role, and agent)", [
       ...(showRecovery
         ? [
             `- CLI recovery: ${recovery.coverage}`,
@@ -839,20 +838,13 @@ const sectionText = (
         : []),
       "",
       `Agents with no label: ${countText(efficiency.agents.noLabel)}.`,
-      "",
-      "</details>",
-      "",
-    ];
+    ]);
   };
 
   const tier2Execution = (fold: Fold) => {
     const { timing, workload } = s;
 
     const out: string[] = [
-      "<details>",
-      "",
-      "<summary>Execution & review detail (phases, per-slot timing, and workload)</summary>",
-      "",
       "### Phases",
       "",
       "Host and subagent cost is attributed to a phase by time; delegate cost and every token column use the recorded delegate phase.",
@@ -965,7 +957,10 @@ const sectionText = (
       );
     }
 
-    return [...out, "</details>", ""];
+    return folded(
+      "Execution & review detail (phases, per-slot timing, and workload)",
+      out
+    );
   };
 
   return {
@@ -986,10 +981,6 @@ const appendix = (runs: readonly RunFacts[]) => {
   );
 
   const lines = [
-    "<details>",
-    "",
-    "<summary>Invocations, provenance, and configuration</summary>",
-    "",
     ...tableHeader([
       ...(singleRun ? [] : ["Run"]),
       "Phase",
@@ -1096,7 +1087,7 @@ const appendix = (runs: readonly RunFacts[]) => {
     }
   }
 
-  return [...lines, "</details>", ""];
+  return folded("Invocations, provenance, and configuration", lines);
 };
 
 const recoveryCount = (n: number | undefined) =>
@@ -1349,31 +1340,28 @@ export const renderDiagnostics = (
             .join("; ")}`,
         ];
 
-  const termsLines = [
-    "Terms:",
+  const glossaryLines = folded("Glossary & metric definitions", [
     "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache-read share: cache-read tokens ÷ Tokens (all classes) of the role. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
-    "- Tool calls: each tool invocation. Tool turns: LLM turns that called at least one tool.",
+    "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
     "- `none`: a notes cell with no source or rate note, or a finding whose Source line cites no row.",
-    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review subject key, on its round rows), `attempts` (attempt id, in the appendix), or a record kind. `omitted N`: cited rows this report does not print. `not recorded`: a retro finding, whose sources are not recorded.",
+    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review subject key, on its round rows), `attempts` (attempt id, in the appendix), or a record kind. `omitted N`: cited rows not printed. `not recorded`: a retro finding (no recorded sources).",
     "- `toolkit refusals`: H8 reads rejected toolkit operations; `writer launches`: H9 reads writer relaunches. Neither cites a row.",
     "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
     "- Review subject key: the `review-<16 hex>` key of a review; its round rows print it and findings cite it.",
     "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read counts in each row it can lower; a lower-bound capture span states no count.",
     "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `child-orchestrator`); `unknown` when no launch record matches, or the records of one agent disagree.",
-    "- Agents with no label: identities past the label cap of a run; a `≥` count has records that may hold more identities.",
-    "- `+N omitted at the list cap`: a list stops at its cap; N values are not printed.",
-  ];
+    "- Agents with no label: identities past the label cap of a run; `≥` marks records that may hold more.",
+    "- `+N omitted at the list cap`: a list stopped at its cap; N values not printed.",
+  ]);
 
   const leadTail = [
     ...recoveryLines(runs),
     `- Waste / recovery: ${wasteCostText} · share ${wasteShareText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}`,
     ...warnings,
-    "",
-    ...termsLines,
     "",
     "### Spend & Turns by Role",
     "",
@@ -1437,21 +1425,39 @@ export const renderDiagnostics = (
     }
 
     const lines = ["## Findings", ""];
+    const kept = findings.slice(0, keep);
 
-    for (const [i, f] of findings.slice(0, keep).entries()) {
-      const sources = sourcesTextOf(
-        printedSourcesOf(f.sources, appendixPrinted),
-        runs.length > 1
-      );
-
+    if (kept.length > 0) {
       lines.push(
-        `### ${i + 1}. ${CATEGORIES[f.category]} · \`${f.component}\``,
+        ...tableHeader(["#", "Category", "Component", "Impact"]),
+        ...kept.map((f, i) =>
+          row([
+            String(i + 1),
+            CATEGORIES[f.category],
+            `\`${f.component}\``,
+            f.impact,
+          ])
+        ),
         "",
-        `- Source: ${sourceOf(f)} · run ${f.run ?? DASH} · ${sources}`,
-        `- Evidence: ${md(f.evidence)}`,
-        `- Impact: ${md(f.impact)}`,
-        `- Proposed fix (unverified): ${md(f.proposedFix)}`,
-        ""
+        ...folded(
+          `Finding details (${kept.length})`,
+          kept.flatMap((f, i) => {
+            const sources = sourcesTextOf(
+              printedSourcesOf(f.sources, appendixPrinted),
+              runs.length > 1
+            );
+
+            return [
+              `### ${i + 1}. ${CATEGORIES[f.category]} · \`${f.component}\``,
+              "",
+              `- Source: ${sourceOf(f)} · run ${f.run ?? DASH} · ${sources}`,
+              `- Evidence: ${md(f.evidence)}`,
+              `- Impact: ${md(f.impact)}`,
+              `- Proposed fix (unverified): ${md(f.proposedFix)}`,
+              "",
+            ];
+          })
+        )
       );
     }
 
@@ -1476,22 +1482,16 @@ export const renderDiagnostics = (
       ...sections.reviewHealth(fold),
       ...sections.groundingLines(),
       ...findingLines(keep, withAppendix),
+      ...glossaryLines,
       ...sections.tier2Cost(fold),
       ...sections.tier2Efficiency(fold),
       ...sections.tier2Execution(fold),
       ...copilotLines(data.copilotRows, counts.copilot, fold.copilot),
       ...(withAppendix
         ? tail
-        : [
-            "<details>",
-            "",
-            "<summary>Invocations, provenance, and configuration</summary>",
-            "",
+        : folded("Invocations, provenance, and configuration", [
             "Omitted at the report size limit.",
-            "",
-            "</details>",
-            "",
-          ]),
+          ])),
     ].join("\n");
 
   // The printed state of the text: whether the appendix prints and how many findings it keeps; the model holds the same.
@@ -1580,11 +1580,7 @@ const copilotLines = (
       : []),
   ];
 
-  return [
-    "<details>",
-    "",
-    "<summary>Copilot accounting evidence</summary>",
-    "",
+  return folded("Copilot accounting evidence", [
     "Supported local records only; unknown formats and unresolved nesting limit coverage. Reported nano-AI units and premium-request multipliers are not USD or final charges. Token-priced costs are USD estimates.",
     "",
     ...tableHeader([
@@ -1625,8 +1621,5 @@ const copilotLines = (
           `Detail coverage partial: ${values.length - keep} accounting rows omitted (${reasons.join("; ")}); measured token and cost rollups retain all rows.`,
         ]
       : []),
-    "",
-    "</details>",
-    "",
-  ];
+  ]);
 };

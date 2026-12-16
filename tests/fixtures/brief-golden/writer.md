@@ -6,7 +6,7 @@ Write only in `<worktree>` under this task's paths, and to `<session>/.state/bri
 
 Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b); read it whole. These are canonical governed hashes; raw file SHA-256 values differ.
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:0d13be01f6b286bfdc95257a897815aa1a7410a6ea8e3ee60389147d2b04046a). Use the slice below (shared sections and the Task Map rows of this task, its prerequisites and its dependents); read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:856441fa280a30d0ba3d05cc9b739b094b0e07e9da4de93d755c46f8b804b22a). Use the slice below (shared sections and the Task Map rows of this task, its prerequisites and its dependents); read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
 Before writing a document that agents read, read the authoring references that Shared plan context or Task scope names, resolved from the repo, the worktree or the plan base; reply `NEEDS_CONTEXT` if one is missing or unreadable.
 

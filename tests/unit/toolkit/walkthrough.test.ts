@@ -97,8 +97,7 @@ test("walkthrough follows reviewer order and states counts once", () => {
     "## At a Glance",
     "## Review Focus",
     "## Behaviour Changes",
-    "## Verification",
-    "## Runtime Proof",
+    "## Verification & Runtime Proof",
     "## Deviations & Follow-ups",
     "## Review Findings & Resolutions",
     "## Appendix",
@@ -118,7 +117,7 @@ test("walkthrough follows reviewer order and states counts once", () => {
 
   for (const count of [
     "1/1 criteria",
-    "1 files",
+    "1 file",
     "0 recorded edits",
     "0 unplanned paths",
     "0 findings",
@@ -133,12 +132,12 @@ test("walkthrough follows reviewer order and states counts once", () => {
   assert.equal(
     section(rendered, "## Review Focus", "## Behaviour Changes"),
     // NOTE: parity: walkthrough.ts emits this low-risk focus line that the walkthrough template shows.
-    "## Review Focus\n\n- Risk: low · Delivery matched the plan and all criteria are verified.\n\n"
+    "## Review Focus\n\n- **Merge risk:** low · Delivery matched the plan and all criteria are verified.\n\n"
   );
 
   const verification = section(
     rendered,
-    "## Verification",
+    "## Verification & Runtime Proof",
     "## Deviations & Follow-ups"
   );
 
@@ -207,7 +206,7 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
     "## Behaviour Changes",
   ]);
 
-  // Every Behaviour Changes fold names its file count.
+  // One task table counts each task's files; one grouped fold lists every changed file, unplanned ones apart.
   const changed = renderWalkthrough(
     view({
       changes: [
@@ -226,19 +225,28 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
     })
   );
 
-  const behaviour = section(changed, "## Behaviour Changes", "## Verification");
-
-  assert.ok(
-    behaviour.includes(
-      "<details>\n<summary>Changed files (2)</summary>\n\n- `src/a.ts` · created\n- `src/b.ts` · modified\n\n</details>"
-    ),
-    behaviour
-  );
-  assert.ok(
-    behaviour.includes(
-      "<details>\n<summary>Changed files (1)</summary>\n\n- `src/c.ts` · deleted\n\n</details>"
-    ),
-    behaviour
+  assert.equal(
+    section(changed, "## Behaviour Changes", "## Verification"),
+    [
+      "## Behaviour Changes",
+      "",
+      "| Task | Outcome | Files |",
+      "| --- | --- | --- |",
+      "| [T1 — Render reports](plans/report.plan.md#t1--render-reports) | The report stays readable. | 2 |",
+      "",
+      "<details>",
+      "<summary>Changed files (3)</summary>",
+      "",
+      "- **T1 — Render reports**",
+      "  - `src/a.ts` · created",
+      "  - `src/b.ts` · modified",
+      "- **Unplanned changes**",
+      "  - `src/c.ts` · deleted",
+      "",
+      "</details>",
+      "",
+      "",
+    ].join("\n")
   );
 
   // Run metadata folds raw record fields; outcome, reason and open re-checks stay visible.
@@ -264,20 +272,25 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
     })
   );
 
-  const proofBody = section(folded, "## Runtime Proof", "## Deviations");
+  const proofBody = section(
+    folded,
+    "## Verification & Runtime Proof",
+    "## Deviations"
+  );
+
   const [visibleProof = "", rest = ""] = proofBody.split("<details>\n");
   const [metadata = "", afterMetadata = ""] = rest.split("</details>");
 
   assert.match(
     visibleProof,
-    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*Re-check open:\*\*\n/u
+    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*How it was tested:\*\*\n {2}- Runtime claims: none recorded\n {2}- Coverage limits: none\n- \*\*Re-check open:\*\*\n/u
   );
   assert.doesNotMatch(visibleProof, /HEAD|Report|Cycles/u);
   assert.match(
     metadata,
     /^<summary>Run metadata<\/summary>\n\n- \*\*HEAD:\*\* `0123abcd.+`\n- \*\*Report:\*\* \[verification\/report\.txt\].+\n- \*\*Cycles:\*\*\n {2}- cycle 1: pending .+\n\n$/u
   );
-  assert.match(afterMetadata, /^\n\nNo claim rows recorded\./u);
+  assert.match(afterMetadata, /^\n\n$/u);
 });
 
 test("renderWalkthrough keeps human summary and follow-ups visible while collapsing verbose audit details", () => {
@@ -298,7 +311,7 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
     );
 
     assert.doesNotMatch(focus, /Delivery matched the plan/u);
-    assert.ok(focus.includes(`- ${pointer} — see Deviations & Follow-ups`));
+    assert.ok(focus.includes(`  - ${pointer} — see Deviations & Follow-ups`));
   }
 
   const rendered = renderWalkthrough(
@@ -344,7 +357,7 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
   const glance = section(rendered, "## At a Glance", "## Review Focus");
   assert.match(
     glance,
-    /- \*\*Summary:\*\* 1\/1 criteria satisfied · 1 files changed · 0 open findings · 2 deferred follow-ups\n\n<details>/u
+    /- \*\*Summary:\*\* 1\/1 criteria satisfied · 1 file changed · 0 open findings · 2 deferred follow-ups\n\n<details>/u
   );
 
   const deviations = section(
@@ -366,12 +379,13 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
 
   assert.match(
     findings,
-    /1 findings across 1 rounds \(0 open\)\n\n- Coverage state unreadable\n\n<details>\n<summary>Findings table \(1\)<\/summary>\n\n\| Review \| ID \|/u
+    /^1 finding across 1 round \(0 open\)\n\n- Coverage state unreadable\n\n- \*\*Round 1\*\*: 1 finding .*\[full findings\]\(review\/findings\.json\)\n {2}<details>\n {2}<summary>Round 1 details \(1\)<\/summary>\n\n {2}\| ID \| Severity \|/mu
   );
   assert.match(
     findings,
-    /\| Deferred \| Confirm later\. \|\n\n- Round 1 .*\[findings\]\(review\/findings\.json\)\n\n<\/details>/u
+    /\| R1-F001 \| SHOULD \| — \| Deferred \| Confirm later\. \|\n\n {2}<\/details>/u
   );
+  assert.doesNotMatch(findings, /Findings table/u);
 });
 
 test("walkthrough review focus points to attention details in their owning sections", () => {
@@ -479,6 +493,14 @@ test("walkthrough review focus points to attention details in their owning secti
           rationale: "The rejected CONSIDER stays with findings.",
         },
       ],
+      reviewRounds: [
+        {
+          review: "review-alpha",
+          round: 1,
+          findings: 4,
+          path: "review/findings.json",
+        },
+      ],
       reviewFixes: [
         {
           commit: "d".repeat(40),
@@ -512,29 +534,29 @@ test("walkthrough review focus points to attention details in their owning secti
 
   const focus = section(rendered, "## Review Focus", "## Behaviour Changes");
   assert.deepEqual(
-    focus.split("\n").filter((line) => line.startsWith("- ")),
+    focus.split("\n").filter((line) => line.trimStart().startsWith("- ")),
     [
-      "- Risk: high",
-      "- Open escalation E-1 — see Deviations & Follow-ups",
-      "- Deferred finding review-alpha:R1-F011 — see Deviations & Follow-ups",
-      "- Open finding review-alpha:R1-F009 (MUST) — see Review Findings & Resolutions",
-      "- Manual criterion SC2 — see Verification",
-      "- Waived criterion SC3 — see Verification",
-      "- Missing criterion SC4 — see Verification",
-      "- Review fix R2-F001: verified but not re-reviewed — see Deviations & Follow-ups",
-      "- Review fix R2-F002: not verified — see Deviations & Follow-ups",
-      "- Unplanned path src/orphan.ts — see Deviations & Follow-ups",
-      "- Rejected SHOULD finding review-alpha:R1-F010 — see Review Findings & Resolutions",
-      "- Plan edit (intent) seq 2 — see Deviations & Follow-ups",
-      "- Design edit (dependency) seq 3 — see Deviations & Follow-ups",
-      "- Plan edit (discard) seq 4 — see Deviations & Follow-ups",
+      "- **Merge risk:** high",
+      "  - Open escalation E-1 — see Deviations & Follow-ups",
+      "  - Deferred finding review-alpha:R1-F011 — see Deviations & Follow-ups",
+      "  - Open finding review-alpha:R1-F009 (MUST) — see Review Findings & Resolutions",
+      "  - Manual criterion SC2 — see Verification & Runtime Proof",
+      "  - Waived criterion SC3 — see Verification & Runtime Proof",
+      "  - Missing criterion SC4 — see Verification & Runtime Proof",
+      "  - Review fix R2-F001: verified but not re-reviewed — see Deviations & Follow-ups",
+      "  - Review fix R2-F002: not verified — see Deviations & Follow-ups",
+      "  - Unplanned path src/orphan.ts — see Deviations & Follow-ups",
+      "  - Rejected SHOULD finding review-alpha:R1-F010 — see Review Findings & Resolutions",
+      "  - Plan edit (intent) seq 2 — see Deviations & Follow-ups",
+      "  - Design edit (dependency) seq 3 — see Deviations & Follow-ups",
+      "  - Plan edit (discard) seq 4 — see Deviations & Follow-ups",
       "- Inspect this&lt;!-- hidden --&gt; path. — Evidence: [notes/review-focus.md](notes/review-focus.md)",
     ]
   );
 
   const verification = section(
     rendered,
-    "## Verification",
+    "## Verification & Runtime Proof",
     "## Deviations & Follow-ups"
   );
 
@@ -753,7 +775,7 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
   const appendix = section(rendered, "## Appendix");
 
   for (const detail of [
-    "<details>\n\n<summary>Audit records</summary>",
+    "<details>\n<summary>Audit records</summary>\n\n",
     "### Provenance",
     `Spec: [spec/report.spec.md](spec/report.spec.md) · sha256:${"a".repeat(12)}`,
     `Plan: [plans/report.plan.md](plans/report.plan.md) · sha256:${"b".repeat(12)}`,
@@ -769,7 +791,11 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
   }
 
   assert.ok(
-    section(rendered, "## Verification", "## Deviations & Follow-ups").includes(
+    section(
+      rendered,
+      "## Verification & Runtime Proof",
+      "## Deviations & Follow-ups"
+    ).includes(
       "- **Test cleanup:** deleted 3 · merged 1 tests; criteria with tests removed: SC1 at fedcba654321"
     )
   );
@@ -780,11 +806,11 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
   );
   assert.match(
     section(rendered, "## At a Glance"),
-    /; 1 deferred rulings; 1 deferred escalations;/u
+    /; 1 deferred ruling; 1 deferred escalation;/u
   );
   assert.match(
     section(rendered, "## Review Focus", "## Behaviour Changes"),
-    /- Review fix R1-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
+    / {2}- Review fix R1-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
   );
   assert.match(
     deviations,
@@ -803,8 +829,8 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
   const findings = section(rendered, "## Review Findings & Resolutions");
 
   for (const detail of [
-    "| review-alpha | R1-F001 | 1 | SHOULD | — | Accepted (recurs R1-F001) |",
-    "[findings](.state/reviews/review-alpha/round-1/findings.json)",
+    "| R1-F001 | SHOULD | — | Accepted (recurs R1-F001) |",
+    "[full findings](.state/reviews/review-alpha/round-1/findings.json)",
   ]) {
     assert.ok(findings.includes(detail), detail);
   }
@@ -865,7 +891,12 @@ test("walkthrough names the evidence tree of removed criteria", () => {
     })
   );
 
-  const verification = section(rendered, "## Verification", "## Runtime Proof");
+  const verification = section(
+    rendered,
+    "## Verification & Runtime Proof",
+    "## Deviations & Follow-ups"
+  );
+
   assert.ok(
     verification.includes(
       "- **Test cleanup:** deleted 2 · merged 1 tests; criteria with tests removed: SC1 at aaaa11112222, SC2 at bbbb44445555"
@@ -930,13 +961,21 @@ test("downgraded finding: a downgraded row appears in attention and in the findi
             rationale: "Fixed",
           },
         ],
+        reviewRounds: [
+          {
+            review: "review-alpha",
+            round: 1,
+            findings: 2,
+            path: "review/findings.json",
+          },
+        ],
       })
     );
 
     const focus = section(rendered, "## Review Focus", "## Behaviour Changes");
     assert.match(
       focus,
-      /^- Downgraded finding review-alpha:R1-F001 \(MUST to SHOULD\) — see Review Findings & Resolutions$/mu
+      /^ {2}- Downgraded finding review-alpha:R1-F001 \(MUST to SHOULD\) — see Review Findings & Resolutions$/mu
     );
     assert.doesNotMatch(focus, /R1-F002/u);
 
@@ -952,7 +991,7 @@ test("downgraded finding: a downgraded row appears in attention and in the findi
       findings
     );
     assert.ok(
-      findings.includes("| R1-F002 | 1 | SHOULD | — | Accepted |"),
+      findings.includes("| R1-F002 | SHOULD | — | Accepted |"),
       findings
     );
   }
@@ -1008,7 +1047,7 @@ test("walkthrough reports coverage open slots, overrides, rounds, unreadable and
     );
     assert.match(
       majority,
-      /^- Round 1 \(code-integration\): 0 findings — \[findings\]\(.+\)$/mu
+      /^- \*\*Round 1\*\*: 0 findings — \[full findings\]\(.+\)$/mu
     );
     assert.doesNotMatch(majority, /<details>/u);
     assert.match(majority, /^- Coverage rounds: 2, 3$/mu);
@@ -1076,7 +1115,7 @@ test("walkthrough links governing artifacts instead of restating them", () => {
     "[plan](../../repo/plans/report.plan.md)",
     "[design](../../repo/designs/report.design.md)",
     "[plan visuals](../../repo/plans/report.plan.md#at-a-glance)",
-    "Outcome 1 ([plan task](../../repo/plans/report.plan.md#t1--path-bytes))",
+    "| [T1 — Path bytes](../../repo/plans/report.plan.md#t1--path-bytes) | Outcome 1 | 0 |",
     "[spec/report.spec.md](../../repo/spec/report.spec.md)",
     "[designs/report.design.md](../../repo/designs/report.design.md)",
   ]) {
@@ -1180,7 +1219,7 @@ const bareRow = (overrides: Partial<ClaimRow>): ClaimRow => ({
 const proofSection = (value: ProofView | undefined) =>
   section(
     renderWalkthrough(view(value ? { runtimeProof: value } : {})),
-    "## Runtime Proof",
+    "## Verification & Runtime Proof",
     "## Deviations & Follow-ups"
   );
 
@@ -1245,10 +1284,51 @@ test("proof section renders the header, claim table, limits and fix lines in ord
   assert.equal(
     rendered,
     [
-      "## Runtime Proof",
+      "## Verification & Runtime Proof",
       "",
+      "- **Status:** exceptions recorded",
       "- **Outcome:** partial (cycle 2)",
       "- **Reason:** exercised",
+      "- **How it was tested:**",
+      "  - Runtime claims (4): observed 1 · inspected 1 · not proved 1 · failed 1",
+      "  - Coverage limits: 1 recorded, see Limits & warnings",
+      "- **Failed claims:**",
+      "  - A3 (REQ-5): Export works — 2:V1",
+      "",
+      "<details open>",
+      "<summary>Claims (4)</summary>",
+      "",
+      "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| A1 | REQ-1 | Login reaches dashboard | observed | submit form → dashboard shown | 2 | [login.png](verification/2/login.png) [dash.png](verification/2/dash.png) |  |",
+      "| A2 | REQ-3 | Rule text present | inspected |  | 1 |  | `skills/x.md:41-41` |",
+      "| A2.1 (added) | REQ-4 | Paid call | not proved | declined by user | 2 |  |  |",
+      "| A3 | REQ-5 | Export works | failed | 2:V1 | 2 |  |  |",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Evidence screenshots (2)</summary>",
+      "",
+      "- A1: ![login.png](verification/2/login.png)",
+      "- A1: ![dash.png](verification/2/dash.png)",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Limits & warnings</summary>",
+      "",
+      "- Limit, cycle 1: no browser tooling for REQ-5",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Fixes & no-ops</summary>",
+      "",
+      `- Fix \`${"e".repeat(40)}\`: late — unaddressed`,
+      `- Fix \`${"f".repeat(40)}\`: repair — re-checked in cycle 2`,
+      "",
+      "</details>",
       "",
       "<details>",
       "<summary>Run metadata</summary>",
@@ -1258,25 +1338,6 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "- **Report:** [verification/report.txt](verification/report.txt)",
       "",
       "</details>",
-      "",
-      "- **Grades:** failed 1 · not proved 1 · inspected 1 · observed 1",
-      "",
-      "<details open>",
-      "<summary>Claims (4)</summary>",
-      "",
-      "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
-      "| --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| A1 | REQ-1 | Login reaches dashboard | observed | submit form → dashboard shown | 2 | ![login.png](verification/2/login.png) ![dash.png](verification/2/dash.png) |  |",
-      "| A2 | REQ-3 | Rule text present | inspected |  | 1 |  | `skills/x.md:41-41` |",
-      "| A2.1 (added) | REQ-4 | Paid call | not proved | declined by user | 2 |  |  |",
-      "| A3 | REQ-5 | Export works | failed | 2:V1 | 2 |  |  |",
-      "",
-      "</details>",
-      "",
-      "- **Limits:**",
-      "  - cycle 1: no browser tooling for REQ-5",
-      `- Fix \`${"f".repeat(40)}\`: repair — re-checked in cycle 2`,
-      `- Fix \`${"e".repeat(40)}\`: late — unaddressed`,
       "",
       "<details>",
       "<summary>Artifacts (1)</summary>",
@@ -1411,11 +1472,23 @@ test("proof section renders each late fix state and escapes its reason and ratio
 
   const lines = rendered.split("\n").filter((text) => text.startsWith("- Fix"));
 
-  assert.deepEqual(lines.slice(1), [
-    `- Fix \`${"b".repeat(40)}\`: repair — unaddressed`,
-    `- Fix \`${"c".repeat(40)}\`: repair — re-checked in cycle 3`,
-  ]);
-  assert.match(lines[0] ?? "", /^- Fix `a{40}`: .+ — unaffected: .+$/u);
+  // An unaddressed fix leads the fold ahead of the settled fixes, and none shows outside a fold.
+  const outside = rendered.slice(0, rendered.indexOf("<details"));
+
+  assert.doesNotMatch(outside, /Fix/u);
+  assert.ok(
+    rendered.indexOf(lines[0] ?? "") >
+      rendered.indexOf("<summary>Fixes & no-ops</summary>")
+  );
+  assert.deepEqual(
+    [lines[0], lines[2]],
+    [
+      `- Fix \`${"b".repeat(40)}\`: repair — unaddressed`,
+      `- Fix \`${"c".repeat(40)}\`: repair — re-checked in cycle 3`,
+    ]
+  );
+  assert.match(lines[1] ?? "", /^- Fix `a{40}`: .+ — unaffected: .+$/u);
+  assert.ok(rendered.includes("<summary>Fixes & no-ops</summary>"));
   assert.doesNotMatch(rendered, /(?<!\\)\]\(https:/u);
 });
 
@@ -1428,7 +1501,7 @@ const claimsTag = (rows: ClaimRow[]) => {
   ];
 };
 
-test("proof section counts every grade worst first, whatever the stored order", () => {
+test("proof section counts every grade, whatever the stored order", () => {
   const rendered = proofSection(
     proof({
       rows: [
@@ -1447,21 +1520,22 @@ test("proof section counts every grade worst first, whatever the stored order", 
   assert.ok(
     rendered.includes(
       [
-        "</details>",
-        "",
-        "- **Grades:** failed 1 · not proved 3 · inspected 1 · tested 2 · observed 1",
-        "",
-        "<details open>",
-        "<summary>Claims (8)</summary>",
-        "",
-        "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
+        "- **How it was tested:**",
+        "  - Runtime claims (8): observed 1 · tested 2 · inspected 1 · not proved 3 · failed 1",
+        "  - Coverage limits: none",
       ].join("\n")
     ),
     rendered
   );
+  assert.ok(
+    !rendered
+      .slice(0, rendered.indexOf("<details"))
+      .includes("Unproved claims"),
+    "the unproved rows stay in the grade line and the Claims fold"
+  );
 });
 
-test("proof section opens the claim block only for a failed row or an embedded image", () => {
+test("proof section opens the claim block only for a failed row and folds screenshots apart", () => {
   assert.equal(
     claimsTag([
       claimRow({ evidence: ["verification/2/log.txt"] }),
@@ -1473,20 +1547,32 @@ test("proof section opens the claim block only for a failed row or an embedded i
     claimsTag([bareRow({ grade: "failed", issue: "2:V1" })]),
     "<details open>"
   );
+
+  const passing = proofSection(
+    proof({ rows: [claimRow({ evidence: ["verification/2/shot.PNG"] })] })
+  );
+
   assert.equal(
     claimsTag([claimRow({ evidence: ["verification/2/shot.PNG"] })]),
-    "<details open>"
+    "<details>"
   );
+  assert.ok(passing.includes("<summary>Evidence screenshots (1)</summary>"));
+  assert.ok(passing.includes("- A1: ![shot.PNG](verification/2/shot.PNG)"));
+  assert.ok(passing.includes("| [shot.PNG](verification/2/shot.PNG) |"));
 });
 
-test("proof section shows none for empty limits, a no-rows line and Not recorded", () => {
+test("proof section states no claims or limits for an empty record and Not recorded without one", () => {
   assert.equal(
     proofSection(proof({ outcome: "no-op", cycle: 3 })),
     [
-      "## Runtime Proof",
+      "## Verification & Runtime Proof",
       "",
+      "- **Status:** complete",
       "- **Outcome:** no-op (cycle 3)",
       "- **Reason:** exercised",
+      "- **How it was tested:**",
+      "  - Runtime claims: none recorded",
+      "  - Coverage limits: none",
       "",
       "<details>",
       "<summary>Run metadata</summary>",
@@ -1495,16 +1581,12 @@ test("proof section shows none for empty limits, a no-rows line and Not recorded
       "",
       "</details>",
       "",
-      "No claim rows recorded.",
-      "",
-      "- **Limits:** none",
-      "",
       "",
     ].join("\n")
   );
   assert.equal(
     proofSection(undefined),
-    "## Runtime Proof\n\nNot recorded.\n\n"
+    "## Verification & Runtime Proof\n\n- **Status:** complete\n- **Runtime proof:** Not recorded.\n\n"
   );
 });
 
@@ -1542,22 +1624,25 @@ test("the verification summary file keeps raw run metadata inline instead of fol
         "- **Report:** [verification/report.txt](verification/report.txt)",
         "- **Reports:**",
         "  - [verification/1/report.txt](verification/1/report.txt)",
-        "- **Re-check open:**",
-        `  - cycle 3 at \`${HEAD}\`: repair`,
         "- **Cycles:**",
         "  - cycle 1: pending · verifiers returned 0 · briefs rendered 1",
-        "",
-        "No claim rows recorded.",
+        "- **How it was tested:**",
+        "  - Runtime claims: none recorded",
+        "  - Coverage limits: none",
+        "- **Re-check open:**",
+        `  - cycle 3 at \`${HEAD}\`: repair`,
       ].join("\n")
     ),
     rendered
   );
+  // Another tree's record carries no plan checks, so the summary names no automated check.
+  assert.doesNotMatch(rendered, /Checks run|Declared but not run/u);
   assert.doesNotMatch(rendered, /Run metadata/u);
 });
 
 // SECTION: proof images
-test("proof images embed the image extensions in any case and link every other entry", () => {
-  const [images, links] = proofRows(
+test("proof images embed the image extensions in any case in the screenshots fold and link every other entry", () => {
+  const rows = [
     claimRow({
       evidence: [
         "verification/2/a.png",
@@ -1571,11 +1656,21 @@ test("proof images embed the image extensions in any case and link every other e
     claimRow({
       id: "A2",
       evidence: ["verification/2/log.txt", "https://example.com/shot.png"],
-    })
-  );
+    }),
+  ];
 
-  assert.equal(defined(images).match(/!\[/gu)?.length, 6);
-  assert.ok(defined(images).includes("![B.JPEG](verification/2/B.JPEG)"));
+  const [images, links] = proofRows(...rows);
+
+  // The claim table links every entry; only the screenshots fold embeds a session image.
+  assert.ok(!defined(images).includes("!["));
+  assert.ok(defined(images).includes("[B.JPEG](verification/2/B.JPEG)"));
+
+  const fold = proofSection(proof({ rows }));
+
+  assert.ok(fold.includes("<summary>Evidence screenshots (6)</summary>"));
+  assert.equal(fold.match(/^- A1: !\[/gmu)?.length, 6);
+  assert.ok(fold.includes("- A1: ![B.JPEG](verification/2/B.JPEG)"));
+  assert.ok(!fold.includes("- A2:"));
   assert.ok(defined(links).includes("[log.txt](verification/2/log.txt)"));
   assert.ok(!defined(links).includes("!["));
   assert.ok(
@@ -1603,7 +1698,12 @@ test("proof images encode session paths per segment and HTTPS entries in place",
     defined(destination).split("/").map(decodeURIComponent).join("/"),
     stored
   );
-  assert.ok(defined(parens).includes(String.raw`![a(1)#x\[y\].png](`));
+  assert.ok(defined(parens).includes(String.raw`[a(1)#x\[y\].png](`));
+  assert.ok(
+    proofSection(proof({ rows: [claimRow({ evidence: [stored] })] })).includes(
+      String.raw`- A1: ![a(1)#x\[y\].png](`
+    )
+  );
   assert.ok(defined(closing).includes("(verification/2/a%29.png)"));
   assert.ok(defined(pipe).includes("(https://example.com/a%7Cb.png)"));
   assert.equal(cellCount(defined(pipe)), 8);
@@ -1701,16 +1801,16 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
           id: "C1",
           cycle: 2,
           questions: "claim A2 cannot fail",
-          evidence: "check.json",
+          evidence: "check.json.",
           alternative: "grade by exit code",
           disposition: { ruling: "accepted", rationale: "agreed" },
         },
         {
           id: "C2",
           cycle: 2,
-          questions: "lane overlap",
+          questions: "lane overlap?",
           evidence: "none",
-          alternative: "one lane",
+          alternative: "one lane...",
         },
       ],
       warnings: ["REQ-6 has no row (gap)", "spec my_spec.md cannot be read"],
@@ -1721,17 +1821,30 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
   assert.ok(
     rendered.includes(
       [
-        "- **Limits:**",
-        "  - cycle 1: no browser",
-        String.raw`  - cycle 2: \!\[x\](https://example.com/p.png) \<img src=x\> a|b`,
-        "- **Concerns:**",
-        "  - C1 (cycle 2): claim A2 cannot fail. Evidence: check.json. Alternative: grade by exit code. Disposition: accepted — agreed",
-        "  - C2 (cycle 2): lane overlap. Evidence: none. Alternative: one lane. Disposition: none",
-        "- **Warnings:**",
-        "  - REQ-6 has no row (gap)",
-        String.raw`  - spec my\_spec.md cannot be read`,
-        "- **Later no-op records:**",
-        "  - cycle 3: no verifier launched",
+        "- **Unresolved concerns:**",
+        "  - C2 (cycle 2): lane overlap? Evidence: none. Alternative: one lane... Disposition: none",
+        "",
+        "<details>",
+        "<summary>Limits & warnings</summary>",
+        "",
+        "- Limit, cycle 1: no browser",
+        String.raw`- Limit, cycle 2: \!\[x\](https://example.com/p.png) \<img src=x\> a|b`,
+        "- Warning: REQ-6 has no row (gap)",
+        String.raw`- Warning: spec my\_spec.md cannot be read`,
+        "",
+        "</details>",
+        "",
+        "<details>",
+        "<summary>Concerns</summary>",
+        "",
+        "- C1 (cycle 2): claim A2 cannot fail. Evidence: check.json. Alternative: grade by exit code. Disposition: accepted — agreed",
+        "",
+        "</details>",
+        "",
+        "<details>",
+        "<summary>Fixes & no-ops</summary>",
+        "",
+        "- No-op, cycle 3: no verifier launched",
       ].join("\n")
     ),
     rendered
@@ -1794,26 +1907,198 @@ test("walkthrough shows each orchestrator inspection with its ruling evidence an
   assert.match(rendered, /- \*\*Status:\*\* complete/u);
 
   assert.equal(
-    section(rendered, "### Inspected", "## Runtime Proof").trim(),
-    String.raw`### Inspected
-
-- SC2 · Orchestrator ruling: read evidence/sc2.md \| cell`
+    section(rendered, "- **Inspected (1):**", "- **Runtime proof:**").trim(),
+    String.raw`- **Inspected (1):**
+  - SC2 · Orchestrator ruling: read evidence/sc2.md \| cell`
   );
 
   const focus = section(rendered, "## Review Focus", "## Behaviour Changes")
     .trim()
     .split("\n")
-    .filter((row) => row.startsWith("- "));
+    .filter((row) => row.trimStart().startsWith("- "));
 
   assert.equal(focus.length, 2);
   assert.match(
     defined(focus[0]),
-    /^- Risk: med · .*all criteria are satisfied\.$/u
+    /^- \*\*Merge risk:\*\* med · .*all criteria are satisfied\.$/u
   );
   assert.equal(
     focus[1],
-    "- Orchestrator inspection of criterion SC2 — see Verification"
+    "  - Orchestrator inspection of criterion SC2 — see Verification & Runtime Proof"
   );
+});
+
+test("walkthrough opens review focus with the merge risk, its reason and the runtime signals", () => {
+  const clean = section(
+    renderWalkthrough(
+      view({ risk: "high", riskReason: "touches the report writer" })
+    ),
+    "## Review Focus",
+    "## Behaviour Changes"
+  );
+
+  assert.match(
+    clean,
+    /^- \*\*Merge risk:\*\* high — touches the report writer · Delivery matched the plan/mu
+  );
+
+  const focus = section(
+    renderWalkthrough(
+      view({
+        risk: "med",
+        riskReason: "new proof layout",
+        focus: {
+          bullets: [{ text: "Read the proof.", evidence: "notes/proof.md" }],
+        },
+        runtimeProof: proof({
+          rows: [
+            bareRow({ id: "A1", grade: "failed", issue: "2:V1" }),
+            bareRow({ id: "A2", grade: "not proved", reason: "owed" }),
+            claimRow({ id: "A3" }),
+          ],
+          limits: [{ cycle: 1, text: "no browser" }],
+          rechecks: [{ cycle: 3, head: HEAD, reason: "repair" }],
+          concerns: [
+            {
+              id: "C1",
+              cycle: 2,
+              questions: "q",
+              evidence: "e",
+              alternative: "a",
+            },
+            {
+              id: "C2",
+              cycle: 2,
+              questions: "q",
+              evidence: "e",
+              alternative: "a",
+              disposition: { ruling: "accepted", rationale: "ok" },
+            },
+          ],
+          fixes: [
+            { commit: "e".repeat(40), reason: "late", state: "unaddressed" },
+            { commit: "f".repeat(40), reason: "done", state: "re-checked" },
+          ],
+        }),
+      })
+    ),
+    "## Review Focus",
+    "## Behaviour Changes"
+  );
+
+  const tail = " — see Verification & Runtime Proof";
+
+  assert.deepEqual(
+    focus.split("\n").filter((row) => row.trimStart().startsWith("- ")),
+    [
+      "- **Merge risk:** med — new proof layout",
+      `  - Failed claim A1${tail}`,
+      `  - Unproved claim A2${tail}`,
+      `  - Unresolved concern C1${tail}`,
+      `  - Open re-check of cycle 3${tail}`,
+      `  - Unaddressed fix eeeeeeeeeeee${tail}`,
+      `  - Runtime limits recorded (1)${tail}`,
+      "- Read the proof. — Evidence: [notes/proof.md](notes/proof.md)",
+    ]
+  );
+});
+
+test("walkthrough states how it was tested from status-backed checks and keeps unrun checks out of the executed list", () => {
+  const rendered = renderWalkthrough(
+    view({
+      statuses: [
+        { criterion: "SC1", state: "verified", evidence: "e/sc1.json" },
+        { criterion: "SC2", state: "inspected", seq: 3, evidence: "read it" },
+        { criterion: "SC3", state: "waived", reason: "r", quote: "q" },
+        { criterion: "SC4", state: "missing" },
+      ],
+      verificationContext: {
+        seams: ["tests/unit/report.test.ts"],
+        executedChecks: ["SC1: node check-1.js", "node contract.js"],
+        inspectedChecks: ["SC2"],
+        declaredUnrunChecks: ["SC3 (waived): node check-3.js", "SC4 (missing)"],
+      },
+      testCleanup: {
+        from: "1111111111111111",
+        trees: {},
+        removed: [],
+        deleted: 1,
+        merged: 0,
+      },
+      runtimeProof: proof({ rows: [claimRow()] }),
+    })
+  );
+
+  const verification = section(
+    rendered,
+    "## Verification & Runtime Proof",
+    "## Deviations & Follow-ups"
+  );
+
+  const tested = section(
+    verification,
+    "- **How it was tested:**",
+    "\n<details"
+  );
+
+  assert.equal(
+    tested.trim(),
+    [
+      "- **How it was tested:**",
+      "  - Checks run (2): `SC1: node check-1.js` · `node contract.js`",
+      "  - Orchestrator inspection, no command run (1): `SC2`",
+      "  - Declared but not run (2): `SC3 (waived): node check-3.js` · `SC4 (missing)`",
+      "  - Test seams: tests/unit/report.test.ts",
+      "  - Runtime claims (1): observed 1 · not proved 0 · failed 0",
+      "  - Coverage limits: none",
+    ].join("\n")
+  );
+});
+
+test("walkthrough renders the findings summary and per-round folds at the section top level", () => {
+  const rendered = renderWalkthrough(
+    view({
+      reviewRows: [
+        {
+          review: "review-alpha",
+          id: "R1-F001",
+          round: 1,
+          severity: "SHOULD",
+          ruling: "accepted" as const,
+          rationale: "fixed",
+        },
+        {
+          review: "review-alpha",
+          id: "R2-F001",
+          round: 2,
+          severity: "MUST",
+          ruling: null,
+          rationale: "",
+        },
+      ],
+      reviewRounds: [1, 2].map((round) => ({
+        review: "review-alpha",
+        round,
+        findings: 1,
+        path: `review/round-${round}/findings.json`,
+      })),
+      coverage: "unreadable",
+    })
+  );
+
+  const body = findings(rendered);
+
+  assert.match(
+    body,
+    /^## Review Findings & Resolutions\n\n2 findings across 2 rounds \(1 open\)\n\n- Coverage state unreadable\n\n- \*\*Round 1\*\*: /u
+  );
+  assert.ok(
+    body.includes("  <details>\n  <summary>Round 1 details (1)</summary>")
+  );
+  assert.ok(
+    body.includes("  <details open>\n  <summary>Round 2 details (1)</summary>")
+  );
+  assert.doesNotMatch(body, /Findings table|^<details>/mu);
 });
 
 test("walkthrough keeps an open exception ahead of an inspection and drops the delivery-matched statement", () => {

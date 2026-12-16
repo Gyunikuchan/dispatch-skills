@@ -19,7 +19,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { planSource } from "./toolkit-repo.ts";
+import { addCriterion, planSource } from "./toolkit-repo.ts";
 import type { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -186,29 +186,42 @@ export const conflictInIntegration = async (r: Repo) => {
   assert.equal(prepared.exit, 0);
 };
 
-export const twoCriteria = planSource
-  .replace(
+export const twoCriteria = addCriterion(
+  planSource.replace(
     "| T1 | File | Works | none | SC1 |",
     "| T1 | File | Works | none | SC1, SC2 |"
-  )
-  .replace(
-    "## Verification Plan",
-    '- [SC2] File works again\n  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
-  );
+  ),
+  {
+    id: "SC2",
+    title: "File works again",
+    fields: [
+      "Changes: src/file.ts",
+      'Check: `node -e "process.exit(0)"`',
+      "Evidence: check",
+    ],
+  }
+);
 
-export const twoTasks = planSource
-  .replace(
-    "| T1 | File | Works | none | SC1 |",
-    "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
-  )
-  .replace(
-    "## Success Criteria",
-    "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
-  )
-  .replace(
-    "## Verification Plan",
-    '- [SC2] Other works\n  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
-  );
+export const twoTasks = addCriterion(
+  planSource
+    .replace(
+      "| T1 | File | Works | none | SC1 |",
+      "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
+    )
+    .replace(
+      "## Success Criteria",
+      "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
+    ),
+  {
+    id: "SC2",
+    title: "Other works",
+    fields: [
+      "Changes: src/file.ts",
+      'Check: `node -e "process.exit(0)"`',
+      "Evidence: check",
+    ],
+  }
+);
 
 export const failingCheck = planSource.replace(
   'Check: `node -e "process.exit(0)"`',

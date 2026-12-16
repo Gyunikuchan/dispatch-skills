@@ -24,6 +24,7 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -47,17 +48,34 @@ const PLAN = [
   "#### [NEW] src/file.ts",
   "- Purpose: behavior.",
   "## Success Criteria",
+  "",
   "- [SC1] Works",
+  "- [SC2] Also works",
+  "",
+  "<details>",
+  "<summary>Verification fields (2)</summary>",
+  "",
+  "- [SC1]",
   "  - Changes: src/file.ts",
   "  - Check: `node check`",
   "  - Evidence: check",
-  "- [SC2] Also works",
+  "- [SC2]",
   "  - Changes: src/file.ts",
   "  - Check: `node check2`",
   "  - Evidence: check",
-  "## Verification Plan",
-  "### Automated Tests",
+  "",
+  "</details>",
+  "",
+  "## Agent Details",
+  "",
+  "<details>",
+  "<summary>Worker constraints, automated tests & design traceability</summary>",
+  "",
+  "### Automated Tests & Seams",
   "- `node contract`",
+  "",
+  "</details>",
+  "",
 ].join("\n");
 
 const INSPECT_PLAN = PLAN.replace(
@@ -1981,24 +1999,24 @@ test("a covering verification record clears a late fix, and a later verification
 });
 
 // A review criterion owns the guide, so a late fix of that doc alone needs no re-check.
-const DOC_PLAN = PLAN.replace(
-  "| T1 | File | Works | none | SC1, SC2 |",
-  "| T1 | File | Works | none | SC1, SC2 |\n| T2 | Guide | Documented | none | SC3 |"
-)
-  .replace(
+const DOC_PLAN = addCriterion(
+  PLAN.replace(
+    "| T1 | File | Works | none | SC1, SC2 |",
+    "| T1 | File | Works | none | SC1, SC2 |\n| T2 | Guide | Documented | none | SC3 |"
+  ).replace(
     "## Success Criteria",
     "### T2 \u2014 Guide\n#### [NEW] docs/guide.md\n- Purpose: documents the behavior.\n## Success Criteria"
-  )
-  .replace(
-    "## Verification Plan",
-    [
-      "- [SC3] Guide documents it",
-      "  - Changes: docs/guide.md",
-      "  - Evidence: review",
-      "  - Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate",
-      "## Verification Plan",
-    ].join("\n")
-  );
+  ),
+  {
+    id: "SC3",
+    title: "Guide documents it",
+    fields: [
+      "Changes: docs/guide.md",
+      "Evidence: review",
+      "Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate",
+    ],
+  }
+);
 
 test("a late fix that changes only a declared doc passes, while an undeclared doc blocks until a ruling addresses it", async () => {
   await withGates(async (s) => {

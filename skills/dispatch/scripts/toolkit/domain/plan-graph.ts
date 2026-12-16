@@ -635,7 +635,7 @@ const approvedTraceDefects = (
 
     if (entry === undefined || entry === "") {
       defects.push(
-        traceDefect(`Technical-Design Traceability requires ${key}.`)
+        traceDefect(`### Technical-Design Traceability requires ${key}.`)
       );
     }
   }
@@ -653,7 +653,7 @@ export const validateDesignTraceability = (
   if (!trace) {
     return [
       traceDefect(
-        "Technical-Design Traceability is required for a design-bound plan."
+        "### Technical-Design Traceability under ## Agent Details is required for a design-bound plan."
       ),
     ];
   }
@@ -683,7 +683,9 @@ export const validateDesignTraceability = (
   if (value("Approved revision") === undefined) {
     return [
       ...defects,
-      traceDefect("Technical-Design Traceability requires Approved revision."),
+      traceDefect(
+        "### Technical-Design Traceability requires Approved revision."
+      ),
     ];
   }
 

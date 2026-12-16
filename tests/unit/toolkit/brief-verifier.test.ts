@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { withCriteria } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   flag,
@@ -45,7 +46,14 @@ const SPEC = [
   "### DEC-1 — Choice",
   "- Choice: yes.",
   "## Constraints",
+  "",
+  "<details>",
+  "<summary>Spec constraints</summary>",
+  "",
   "- None.",
+  "",
+  "</details>",
+  "",
   "## Discussion Record",
   "- None.",
   "",
@@ -277,17 +285,19 @@ const bindPlan = async (f: Fixture, plan: string) => {
 const criteriaPlan = (criteria: readonly (readonly [string, string])[]) => {
   const labels = criteria.map((_, index) => `SC${index + 1}`);
 
-  return planSource()
-    .replace("| none | SC1 |", `| none | ${labels.join(", ")} |`)
-    .replace(
-      /- \[SC1\][\s\S]*?(?=\n## Verification Plan)/u,
-      criteria
-        .map(
-          ([title, satisfies], index) =>
-            `- [SC${index + 1}] ${title}\n  - Satisfies: ${satisfies}\n  - Changes: src/work.ts\n  - Check: \`node --test tests/work.test.ts\`\n  - Evidence: check\n`
-        )
-        .join("\n")
-    );
+  return withCriteria(
+    planSource().replace("| none | SC1 |", `| none | ${labels.join(", ")} |`),
+    criteria.map(([title, satisfies], index) => ({
+      id: `SC${index + 1}`,
+      title,
+      fields: [
+        `Satisfies: ${satisfies}`,
+        "Changes: src/work.ts",
+        "Check: `node --test tests/work.test.ts`",
+        "Evidence: check",
+      ],
+    }))
+  );
 };
 
 /** The reply value that the output line points at. */

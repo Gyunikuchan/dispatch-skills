@@ -44,9 +44,9 @@ test("plan and design review rounds update the bound findings section", async ()
       design: "strategy.design.md",
     });
 
-    for (const [kind, target, review] of [
-      ["plan", f.plan, "plan-work.plan"],
-      ["design", design, "design-strategy.design"],
+    for (const [kind, target] of [
+      ["plan", f.plan],
+      ["design", design],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const first = await f.call(kind, target);
@@ -59,7 +59,7 @@ test("plan and design review rounds update the bound findings section", async ()
       );
       assert.match(
         fs.readFileSync(target, "utf-8"),
-        new RegExp(`Round 1 \\(${review}\\): 1 findings`, "u")
+        /- \*\*Round 1\*\*: 1 finding/u
       );
 
       fs.appendFileSync(target, "\n## Follow-up\nChanged for round two.\n");
@@ -72,14 +72,8 @@ test("plan and design review rounds update the bound findings section", async ()
         "updated"
       );
       const source = fs.readFileSync(target, "utf-8");
-      assert.match(
-        source,
-        new RegExp(`Round 1 \\(${review}\\): 1 findings`, "u")
-      );
-      assert.match(
-        source,
-        new RegExp(`Round 2 \\(${review}\\): 1 findings`, "u")
-      );
+      assert.match(source, /- \*\*Round 1\*\*: 1 finding/u);
+      assert.match(source, /- \*\*Round 2\*\*: 1 finding/u);
     }
   } finally {
     f.cleanup();

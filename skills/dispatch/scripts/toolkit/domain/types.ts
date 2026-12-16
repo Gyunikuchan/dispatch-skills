@@ -182,7 +182,7 @@ export interface ParsedPlan {
   governedText: string;
   /** Criterion IDs plus review finding IDs recorded in the plan, sorted and unique. */
   planIds: readonly string[];
-  /** The `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` ranges every task writer shares; `writerPlanContext` adds the task-map slice. */
+  /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
 }
 

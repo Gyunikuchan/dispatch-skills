@@ -9,6 +9,7 @@ import {
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   listOf,
@@ -57,14 +58,20 @@ describe("toolkit check reuse", () => {
   test("reuses cached command evidence only with --reuse and preserves immutable provenance", async () => {
     const sharedCmd = `node -e "require('fs').appendFileSync('ignored','x')"`;
 
-    const plan = planSource
-      .replace("| SC1 |", "| SC1, SC2 |")
-      .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``)
-      .replace(
-        "\n## Verification Plan",
-        (match) =>
-          `- [SC2] Second shares\n  - Changes: src/file.ts\n  - Check: \`${sharedCmd}\`\n  - Evidence: check\n${match}`
-      );
+    const plan = addCriterion(
+      planSource
+        .replace("| SC1 |", "| SC1, SC2 |")
+        .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``),
+      {
+        id: "SC2",
+        title: "Second shares",
+        fields: [
+          "Changes: src/file.ts",
+          `Check: \`${sharedCmd}\``,
+          "Evidence: check",
+        ],
+      }
+    );
 
     const f = await checkRepo(plan);
 

@@ -168,7 +168,27 @@ export const splitRow = (row: string) =>
   );
 
 export const isDetailWrapper = (text: string) =>
-  /^(?:<details>|<\/details>|<summary>.*<\/summary>)$/u.test(text.trim());
+  /^(?:<details(?: open)?>|<\/details>|<summary>.*<\/summary>)$/u.test(
+    text.trim()
+  );
+
+/** Whether `text` alone is a `<details>` or `<details open>` opener. */
+export const isDetailOpen = (text: string) =>
+  /^<details(?: open)?>$/u.test(text.trim());
+
+/** Portable GFM fold: the blank lines around the body keep Markdown inside `<details>` rendering on GitHub, VS Code, and Antigravity. */
+export const foldDetails = (
+  summary: string,
+  body: readonly string[],
+  open = false
+) => [
+  open ? "<details open>" : "<details>",
+  `<summary>${summary}</summary>`,
+  "",
+  ...body,
+  "",
+  "</details>",
+];
 
 /** Index ranges of each exact `heading` line up to the next `##` heading. */
 export const sectionRanges = (
@@ -186,6 +206,31 @@ export const sectionRanges = (
 
     return [{ start: index, end: next === -1 ? lines.length : next }];
   });
+
+/** Index ranges of each exact `subHeading` line inside `parentHeading`, up to the next `##`/`###` heading or `</details>` line. */
+export const subsectionRanges = (
+  lines: readonly StructuralLine[],
+  parentHeading: string,
+  subHeading: string
+) =>
+  sectionRanges(lines, parentHeading).flatMap((parent) =>
+    lines.slice(parent.start, parent.end).flatMap((entry, offset) => {
+      const start = parent.start + offset;
+
+      if (entry.text.trimEnd() !== subHeading) {
+        return [];
+      }
+
+      const next = lines.findIndex(
+        (later, index) =>
+          index > start &&
+          index < parent.end &&
+          (/^#{2,3}\s+/u.test(later.text) || later.text.trim() === "</details>")
+      );
+
+      return [{ start, end: next === -1 ? parent.end : next }];
+    })
+  );
 
 /** Source with each exact `## <heading>` section (heading through the next `##`) removed. */
 export const withoutSections = (

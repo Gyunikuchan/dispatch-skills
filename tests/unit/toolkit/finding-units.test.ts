@@ -245,7 +245,7 @@ test("finding units require the whole heading title", () => {
 });
 
 test("finding units accept heading markers on exact loci", () => {
-  const text = "## Key Interfaces & Data\n### Automated Tests\n";
+  const text = "## Key Interfaces & Data\n### Automated Tests & Seams\n";
 
   const findings = [
     {
@@ -253,9 +253,13 @@ test("finding units accept heading markers on exact loci", () => {
       locus: "unresolved-locus: ## Key Interfaces & Data",
       must: false,
     },
-    { id: "b", locus: "unresolved-locus: ### Automated Tests", must: false },
+    {
+      id: "b",
+      locus: "unresolved-locus: ### Automated Tests & Seams",
+      must: false,
+    },
     { id: "c", locus: "§ ## Key Interfaces & Data", must: false },
-    { id: "d", locus: "§ ### Automated Tests", must: false },
+    { id: "d", locus: "§ ### Automated Tests & Seams", must: false },
     {
       id: "e",
       locus: "unresolved-locus: ## Key Interfaces & Data extra",
@@ -274,7 +278,7 @@ test("finding units accept heading markers on exact loci", () => {
     units.map((u) => [u.unit, u.findings]),
     [
       ["§ Key Interfaces & Data", ["a", "c"]],
-      ["§ Automated Tests", ["b", "d"]],
+      ["§ Automated Tests & Seams", ["b", "d"]],
       ["artifact", ["e"]],
     ]
   );

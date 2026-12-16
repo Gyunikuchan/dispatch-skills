@@ -26,9 +26,10 @@
 | increment record | Ledger record (`increment`, phase `seeded`, `launched`, `completed` or `blocked`) in a design session that tracks one design increment session. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |
 | controller capture | Frozen copy of the committed `skills/dispatch/` tree that `session controller-capture` writes under the session for a self-build. |  |
+| canonical document | One of the session's five human-read documents: `spec`, `design`, `plan`, `walkthrough`, and `diagnostics` when enabled. |  |
 | criterion | Checkable governing outcome. |  |
 | check | Deterministic criterion or contract command executed by `check run`. |  |
-| contract command | `Automated Tests` command that no criterion lists, executed by `check run` on the `contract` row. |  |
+| contract command | `### Automated Tests & Seams` command (under `## Agent Details`) that no criterion lists, executed by `check run` on the `contract` row. |  |
 | verification stage | Two-layer stage that runs checks first and runtime verification second (run by `verify` and `implement`). |  |
 | runtime verification | Second layer of the verification stage where the verifier exercises delivered behaviour at runtime. |  |
 | verifier | Utility worker executing runtime verification (and baseline checks when `checks passed` is absent) from `brief verifier`. |  |

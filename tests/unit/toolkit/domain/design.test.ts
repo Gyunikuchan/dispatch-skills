@@ -1034,3 +1034,71 @@ test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected 
     ["missing-boundary-tokens"]
   );
 });
+
+// SECTION: Folds
+
+const unwrapped = (id: string) =>
+  detail(id)
+    .replace(/<details>\n<summary>.*<\/summary>\n\n/u, "")
+    .replace("</details>\n", "");
+
+test("increment contract parses folded, open and unwrapped, warning only when unwrapped", () => {
+  assert.deepEqual(codes(DESIGN), []);
+
+  for (const source of [
+    DESIGN.replace("<details>", "<details open>"),
+    DESIGN.replace(detail("I01"), unwrapped("I01")),
+  ]) {
+    const result = parseDesign(source);
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.equal(result.design.details["I01"]?.["Scope"], "src/I01.ts");
+    assert.deepEqual(result.design.increments[0]?.behaviour, [
+      "I01 behaviour is implemented.",
+    ]);
+  }
+
+  assert.deepEqual(codes(DESIGN.replace("<details>", "<details open>")), []);
+  assert.deepEqual(codes(DESIGN.replace(detail("I01"), unwrapped("I01"))), [
+    "unfolded-section",
+  ]);
+});
+
+test("Grounding leads parse as an optional contract field", () => {
+  const source = DESIGN.replace(
+    "- Conflicts with: none\n</details>\n",
+    "- Conflicts with: none\n- Grounding leads: check the loader\n</details>\n"
+  );
+
+  const result = parseDesign(source);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.equal(
+    result.design.details["I01"]?.["Grounding leads"],
+    "check the loader"
+  );
+  assert.deepEqual(codes(source), []);
+});
+
+const ad = (extra: string) =>
+  DESIGN.replace(
+    "## Alternatives & Decisions\nChosen.\n",
+    `## Alternatives & Decisions\n### AD-1 — Pick the loader\n- Decision: stream rows.\n- Rationale: bounded memory.\n${extra}`
+  );
+
+test("AD trade-offs and rejected alternatives warn unless folded, while visible Decision and Rationale alone stay clean", () => {
+  assert.deepEqual(codes(ad("")), []);
+  assert.deepEqual(codes(ad("- Rejected: batch load.\n")), [
+    "unfolded-section",
+  ]);
+
+  for (const open of ["<details>", "<details open>"]) {
+    assert.deepEqual(
+      codes(
+        ad(
+          `${open}\n<summary>Trade-offs & rejected alternatives</summary>\n\n- Rejected: batch load.\n\n</details>\n`
+        )
+      ),
+      [],
+      open
+    );
+  }
+});

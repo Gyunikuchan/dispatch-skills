@@ -76,6 +76,16 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
     assert.ok(format.includes(heading), heading);
   }
 
+  for (const token of [
+    "Glossary & metric definitions",
+    "Finding details",
+    "| # | Category | Component | Impact |",
+    "spec-stage.md#readers-and-document-layers",
+  ]) {
+    // NOTE: parity: diagnostics-render.ts emits each Tier-1 fold and table the format document describes.
+    assert.ok(format.includes(token), token);
+  }
+
   // NOTE: gate: privacy line; the report can hold session detail, so the user reviews it before sharing.
   assert.ok(
     read("references/readme/troubleshooting.md").includes(

@@ -89,21 +89,33 @@ Private open question.
 Private out-of-scope detail.
 ## Success Criteria
 - [SC1] First works
+- [SC2] Second works
+<details>
+<summary>Verification fields (2)</summary>
+
+- [SC1]
   - Changes: src/first.ts
   - Tests: src/first.ts
   - Check: \`node first-check\`
   - Evidence: check
-- [SC2] Second works
+- [SC2]
   - Changes: src/second.ts
   - Check: \`node second-check\`
   - Evidence: check
-## Constraints
+
+</details>
+## Agent Details
+<details>
+<summary>Worker constraints, automated tests & design traceability</summary>
+
+### Constraints
 Shared constraint detail.
-## Verification Plan
-### Automated Tests
+### Automated Tests & Seams
 - \`node first-check\`
 - \`node second-check\`
 - \`node contract-check\`
+
+</details>
 `;
 
 /** Rendered brief paths use `/` on every platform. */
@@ -718,8 +730,12 @@ describe("writer brief", () => {
         "### T3 — Third\n#### [NEW] src/third.ts\n- Purpose: Private third detail.\n### T4 — Fourth\n#### [NEW] src/fourth.ts\n- Purpose: Private fourth detail.\n## Key Decisions & Assumptions"
       )
       .replace(
-        "## Constraints",
-        "- [SC3] Third works\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4] Fourth works\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n## Constraints"
+        "- [SC2] Second works\n<details>",
+        "- [SC2] Second works\n- [SC3] Third works\n- [SC4] Fourth works\n<details>"
+      )
+      .replace(
+        "\n</details>\n## Agent Details",
+        "- [SC3]\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4]\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n\n</details>\n## Agent Details"
       );
 
     const f = await fixture(false, source);
@@ -748,7 +764,7 @@ describe("writer brief", () => {
         [
           "## At a Glance\nShared gated context 日本語.",
           "## Key Interfaces & Data\nShared interface detail.",
-          "## Constraints\nShared constraint detail.",
+          "### Constraints\nShared constraint detail.",
           [
             "## Task Map",
             "",
@@ -782,12 +798,7 @@ test("writer brief keeps the task behaviour and criterion fields of collapsed pl
       "#### [NEW] src/first.ts",
       "<details>\n<summary>First files</summary>\n\n#### [NEW] src/first.ts"
     )
-    .replace("### T2 — Second", "</details>\n\n### T2 — Second")
-    .replace(
-      "- [SC1] First works",
-      "- [SC1] First works\n  <details>\n  <summary>Checks</summary>\n"
-    )
-    .replace("- [SC2]", "  </details>\n\n- [SC2]");
+    .replace("### T2 — Second", "</details>\n\n### T2 — Second");
 
   const g = await fixture(false, collapsed);
 
