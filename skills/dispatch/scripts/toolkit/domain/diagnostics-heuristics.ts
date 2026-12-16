@@ -657,7 +657,8 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
     }
 
     const prefix = messagePrefix(first.message);
-    const stated = prefix === NO_MESSAGE ? prefix : `"${prefix}"`;
+    const unstored = prefix === NO_MESSAGE;
+    const stated = unstored ? "message not stored" : `"${prefix}"`;
     const operation = `${first.tool} ${first.action}`;
 
     add({
@@ -666,7 +667,10 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
       component: `scripts/toolkit/${TOOL_MODULES[operation] ?? "cli"}.ts`,
       evidence: `${plural(items.length, "toolkit operation")} rejected (${rejection(first)}, ${stated}).`,
       impact: "Each repeated refusal costs another host turn.",
-      proposedFix: `State the allowed input and next action in the \`${operation}\` refusal \`${first.cls}\` (${stated}).`,
+      // NOTE: an unstored message is not an unclear one, so the fix sends the reader to the host transcript instead of a rewrite.
+      proposedFix: unstored
+        ? `Read the \`${operation}\` refusal \`${first.cls}\` in the host transcript; its message was not stored.`
+        : `State the allowed input and next action in the \`${operation}\` refusal \`${first.cls}\` (${stated}).`,
       sources: { recordKind: "toolkit refusals" },
     });
   }

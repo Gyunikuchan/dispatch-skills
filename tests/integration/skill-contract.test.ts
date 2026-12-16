@@ -220,6 +220,11 @@ test("toolkit reference documents every tool action, ledger kind and session com
       assert.match(body, /user only with a nonblank quote/u);
     }
 
+    if (schema.keyed) {
+      // NOTE: parity: each keyed kind's help section states the key requirement.
+      assert.match(body, /Requires a key/u, `${schema.kind} requires a key`);
+    }
+
     // Each tool-only phase is marked as such beside its name, and no other phase is.
     const toolOnly = schema.phased
       ? schema.phases.filter(({ author }) => author === "tool-only")

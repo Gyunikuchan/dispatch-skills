@@ -5044,9 +5044,22 @@ test("H8 groups captured refusals by message prefix and quotes it in the class e
   assert.deepEqual(findings.map((f) => f.evidence).toSorted(), [
     '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
     '2 toolkit operations rejected (check run: invalid-input, "accepts only one input form").',
-    "2 toolkit operations rejected (check run: invalid-input, no message).",
+    "2 toolkit operations rejected (check run: invalid-input, message not stored).",
     '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts in").',
   ]);
+
+  const fixOf = (evidence: string) =>
+    defined(findings.find((item) => item.evidence.includes(evidence)))
+      .proposedFix;
+
+  const unstored = fixOf("message not stored");
+
+  assert.match(unstored, /host transcript/u);
+  assert.doesNotMatch(unstored, /State the allowed input/u);
+  assert.match(
+    fixOf('"Missing required key"'),
+    /State the allowed input and next action/u
+  );
 });
 
 test("keeps bounded recovery facts and strips raw text and locators", () => {

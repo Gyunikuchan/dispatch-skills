@@ -19,6 +19,7 @@ import {
   isGenerationId,
   isQuotaGeneration,
   isQuotaObservation,
+  isSlotSkipClass,
   keyTuple,
   RECORD_LIMIT,
   quotaKeyTuple,
@@ -490,9 +491,7 @@ const validDeadCli = (value: unknown, seq: number): value is DeadCliRecord =>
   (value["kind"] === "round-failure"
     ? typeof value["review"] === "string" &&
       safeInt(value["round"]) &&
-      (value["cls"] === "empty-output" ||
-        value["cls"] === "not-found" ||
-        value["cls"] === "timeout")
+      isSlotSkipClass(value["cls"])
     : value["kind"] === "round-reset" &&
       (value["reason"] === "settled" || value["reason"] === "reprobe") &&
       (value["review"] === undefined || typeof value["review"] === "string") &&

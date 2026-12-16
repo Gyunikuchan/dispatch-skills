@@ -20,4 +20,4 @@ Start grounding from the output of this command, where `<skill-dir>` is the dire
 node <skill-dir>/scripts/triage.ts [--dir <sessions>] [--json]
 ```
 
-It groups the findings of every `diagnostics.json` under `<sessions>` (default `.scratch/dispatch-skills`) by code and component, and flags components with Git commits after their newest run.
+It groups the findings of every `diagnostics.json` under `<sessions>` (default `.scratch/dispatch-skills`) by code and component (a design report's copy of an increment finding, marked with a run number above 1, is not counted when that increment's report is read), and flags components with Git commits after their newest run.

@@ -8,6 +8,8 @@ export interface TriageFinding {
   code: string;
   component: string;
   evidence: string;
+  /** The increment run that the report cites; a missing number is run 1. */
+  run?: number;
 }
 
 /** `spanMs` is the stored capture span when it is exact or a lower bound, else `null`. */
@@ -125,6 +127,10 @@ const parseFinding = (value: unknown, index: number) => {
     code: value["code"],
     component: value["component"],
     evidence: value["evidence"].replaceAll(SPACES_RE, " ").trim(),
+    run:
+      typeof value["run"] === "number" && Number.isFinite(value["run"])
+        ? value["run"]
+        : 1,
   } satisfies TriageFinding;
 };
 
@@ -213,13 +219,41 @@ interface Bucket {
   ends: Map<string, Date | null>;
 }
 
-/** Groups findings by code plus component and ranks the groups by run count, then finding count. */
+const findingKey = (item: TriageFinding) =>
+  JSON.stringify([item.code, item.component, item.evidence]);
+
+/** Maps each run-1 finding to the sessions that hold it; a design report's copy of an increment finding has `run` above 1. */
+const originalHolders = (sessions: Session[]) => {
+  const holders = new Map<string, Set<string>>();
+
+  for (const session of sessions) {
+    if ("skipped" in session) {
+      continue;
+    }
+
+    for (const item of session.findings) {
+      if ((item.run ?? 1) <= 1) {
+        const key = findingKey(item);
+
+        holders.set(
+          key,
+          (holders.get(key) ?? new Set<string>()).add(session.folder)
+        );
+      }
+    }
+  }
+
+  return holders;
+};
+
+/** Groups findings by code plus component and ranks the groups by run count, then finding count; a copy whose original sits in another read session is left out. */
 export const aggregate = (
   sessions: Session[],
   changedSince: ChangedSince
 ): Triage => {
   const buckets = new Map<string, Bucket>();
   const skipped: Triage["skipped"] = [];
+  const holders = originalHolders(sessions);
   let counted = 0;
 
   for (const session of sessions) {
@@ -233,6 +267,16 @@ export const aggregate = (
     const end = runEnd(session.folder, session.spanMs);
 
     for (const item of session.findings) {
+      const isCopy =
+        (item.run ?? 1) > 1 &&
+        [...(holders.get(findingKey(item)) ?? [])].some(
+          (folder) => folder !== session.folder
+        );
+
+      if (isCopy) {
+        continue;
+      }
+
       const key = JSON.stringify([item.code, item.component]);
 
       const bucket = buckets.get(key) ?? {

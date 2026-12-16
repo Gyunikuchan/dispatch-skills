@@ -608,7 +608,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
   assert.equal(verify.impact, "Each repeated refusal costs another host turn.");
   assert.match(
     verify.evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, no message\)/u
+    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
   );
 
   const pending = assertStructure(
@@ -618,7 +618,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
   assert.match(
     pending.evidence,
-    /2 toolkit operations rejected \(check run: prerequisite-pending, no message\)/u
+    /2 toolkit operations rejected \(check run: prerequisite-pending, message not stored\)/u
   );
 
   const unknown = assertStructure(
@@ -667,7 +667,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
   assert.match(
     defined(mixed).evidence,
-    /2 toolkit operations rejected \(check run: invalid-input, no message\)/u
+    /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
   );
 });
 
@@ -691,19 +691,20 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
   );
 
   assert.deepEqual(ledger.map((item) => item.evidence).toSorted(), [
-    "2 toolkit operations rejected (ledger append: approval-stale, no message).",
-    "2 toolkit operations rejected (ledger query: invalid-input, no message).",
+    "2 toolkit operations rejected (ledger append: approval-stale, message not stored).",
+    "2 toolkit operations rejected (ledger query: invalid-input, message not stored).",
   ]);
 
   for (const item of found) {
     assert.doesNotMatch(item.proposedFix, /refused precondition/u);
-    assert.match(item.proposedFix, /allowed input and next action/u);
+    assert.doesNotMatch(item.proposedFix, /allowed input and next action/u);
+    assert.match(item.proposedFix, /host transcript/u);
   }
 
   assert.match(
     defined(found.find((item) => item.evidence.includes("approval-stale")))
       .proposedFix,
-    /`ledger append` refusal `approval-stale`/u
+    /`ledger append` refusal `approval-stale` in the host transcript/u
   );
 
   // Messages split a tool, action and reason code into classes by their stable prefix.
@@ -717,7 +718,7 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
 
   assert.deepEqual(classes.map((item) => item.evidence).toSorted(), [
     '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
-    "2 toolkit operations rejected (check run: invalid-input, no message).",
+    "2 toolkit operations rejected (check run: invalid-input, message not stored).",
     '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts").',
   ]);
   assert.match(

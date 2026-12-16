@@ -45,6 +45,7 @@ const PROXY_KEYS = [
 ];
 
 const VARIANT_UNAVAILABLE = /Variant unavailable/iu;
+const MODEL_UNAVAILABLE = /Model unavailable/iu;
 
 /** OpenCode model value: `P/M#E` with effort, otherwise `P/M`. */
 const modelValue = (model: string, effort?: string | null) =>
@@ -88,6 +89,7 @@ const parseEvents = (raw: string) => {
   let previousTextPartId: string | undefined;
   let sessionId: string | null = null;
   let capacity = false;
+  let auth = false;
   let retryAfterMs: number | undefined;
 
   for (const line of raw.split(/\r?\n/u).filter((value) => value.trim())) {
@@ -138,6 +140,10 @@ const parseEvents = (raw: string) => {
           retryAfterMs = delay;
         }
       }
+
+      if (error?.["type"] === "provider.auth" || error?.["status"] === 401) {
+        auth = true;
+      }
     }
   }
 
@@ -146,8 +152,18 @@ const parseEvents = (raw: string) => {
     errors,
     sessionId,
     capacity,
+    auth,
     ...(!(retryAfterMs === undefined) && { retryAfterMs }),
   };
+};
+
+/** The class a failure event alone shows; a reply with no recognized diagnostic is `empty-output`. */
+const eventFailure = (events: { capacity: boolean; auth: boolean }) => {
+  if (events.capacity) {
+    return "capacity";
+  }
+
+  return events.auth ? "auth" : "empty-output";
 };
 
 /** Loopback hosts only: a LAN or remote host is not "local" for the WAN trap. */
@@ -473,9 +489,12 @@ export const opencode: SpecOf<"opencode"> = {
       };
     }
 
-    const cls =
-      classifyFailure(diagnostics) ??
-      (events.capacity ? "capacity" : "empty-output");
+    // The provider no longer offers the model: resuming the session cannot help, so the next configured model runs.
+    if (MODEL_UNAVAILABLE.test(diagnostics)) {
+      return failOutcome("model-not-found", detail);
+    }
+
+    const cls = classifyFailure(diagnostics) ?? eventFailure(events);
 
     if (cls === "capacity" && events.retryAfterMs !== undefined) {
       return { status: "fail", cls, detail, retryAfterMs: events.retryAfterMs };

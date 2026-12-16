@@ -584,10 +584,21 @@ export const parseSessionCommand = (
 
 const escapePipes = (text: string) => text.replaceAll("|", String.raw`\|`);
 
+// NOTE: hosts built a `focus` bullet from the field name alone, so its row states the item shape.
+const FIELD_SHAPES = new Map([["focus.bullets", "{text, evidence}[]"]]);
+
 const formatFields = (
+  kind: string,
   required: readonly string[],
   optional: readonly string[]
-) => [...required, ...optional.map((field) => `${field}?`)].join(", ");
+) =>
+  [...required, ...optional.map((field) => `${field}?`)]
+    .map((field) => {
+      const shape = FIELD_SHAPES.get(`${kind}.${field}`);
+
+      return shape === undefined ? field : `${field} ${shape}`;
+    })
+    .join(", ");
 
 /** Renders the bounded `### call table` help section from canonical action, record, and session contracts. */
 export const renderCallTable = () => {
@@ -607,12 +618,12 @@ export const renderCallTable = () => {
         ({ author }) => author === "agent"
       )) {
         rows.push(
-          `| record | ${schema.kind} (${phase.phase}) | ${formatFields(phase.required, phase.optional)} |`
+          `| record | ${schema.kind} (${phase.phase}) | ${formatFields(schema.kind, phase.required, phase.optional)} |`
         );
       }
     } else {
       rows.push(
-        `| record | ${schema.kind} | ${formatFields(schema.required, schema.optional)} |`
+        `| record | ${schema.kind} | ${formatFields(schema.kind, schema.required, schema.optional)} |`
       );
     }
   }

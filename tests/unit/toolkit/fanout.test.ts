@@ -10015,6 +10015,55 @@ test("dead-CLI breaker records a missing binary and opens on two rounds", async 
   }
 });
 
+const modelGone = {
+  status: "fail" as const,
+  cls: "model-not-found" as const,
+  detail: "Model unavailable",
+};
+
+test("dead-CLI breaker skips a slot whose every model was unavailable in two rounds, in round 3", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", modelGone);
+    f.script("codex", "b", modelGone);
+    const slots = [slot("codex", ["a", "b"])];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    f.launches.length = 0;
+    const [third] = await deadRound(f, "r3", slots, 3);
+
+    assert.ok(third?.state === "failed");
+    assert.equal(third.cls, "model-not-found");
+    assert.equal(third.reason, "dead-cli-breaker");
+    assert.deepEqual(f.launches, []);
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:model-not-found",
+      "round-failure:2:model-not-found",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an unavailable first model runs the next model of the slot and leaves no failure record", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", modelGone);
+    f.script("codex", "b", "answer");
+
+    const [outcome] = await deadRound(f, "r1", [slot("codex", ["a", "b"])], 1);
+
+    assert.equal(outcome?.state, "done");
+    assert.deepEqual(launched(f, "codex"), ["a", "b"]);
+    assert.deepEqual(deadRows(f, "codex[0]"), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("dead-CLI breaker records a timeout when the outer deadline ends the voice after an attempt", async () => {
   const f = sessionFixture();
 

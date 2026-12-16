@@ -548,6 +548,69 @@ test("opencode rate-limit event becomes capacity with its retry delay; quota wor
   );
 });
 
+// Recorded OpenCode error events: a provider that no longer offers the model, and a rejected login.
+const unavailableModel = errorEvent({
+  type: "provider.no-route",
+  message: "Model unavailable: lmstudio/qwen",
+});
+
+const rejectedLogin = errorEvent({
+  type: "provider.auth",
+  message: "Invalid credential",
+  status: 401,
+});
+
+const unknownFailure = errorEvent({
+  type: "provider.unknown",
+  message: "something else went wrong",
+});
+
+test("opencode unavailable model is model-not-found and a rejected login is auth; unrecognized failures stay empty-output", () => {
+  const cases: [string, string][] = [
+    [unavailableModel, "model-not-found"],
+    [rejectedLogin, "auth"],
+    [unknownFailure, "empty-output"],
+  ];
+
+  for (const [stream, cls] of cases) {
+    const outcome = opencode.parse(result(stream, 1), launchReq());
+    assert.equal(outcome.status === "fail" && outcome.cls, cls, stream);
+  }
+
+  const unavailable = opencode.parse(result(unavailableModel, 1), launchReq());
+  assert.match(
+    unavailable.status === "fail" ? unavailable.detail : "",
+    /Model unavailable: lmstudio\/qwen/u
+  );
+
+  // An effort variant that does not exist stays a config fault with its retry.
+  const variant = opencode.parse(
+    result(
+      errorEvent({ type: "provider.no-route", message: "Variant unavailable" })
+    ),
+    launchReq()
+  );
+
+  assert.equal(variant.status === "fail" && variant.cls, "config");
+  assert.equal(variant.status === "fail" && variant.retryWithoutEffort, true);
+});
+
+test("opencode unavailable model and rejected login launch once; an unrecognized failure resumes its session", async () => {
+  const cases: [string, number][] = [
+    [unavailableModel, 1],
+    [rejectedLogin, 1],
+    [unknownFailure, 2],
+  ];
+
+  for (const [stream, launches] of cases) {
+    const p = ports([result(stream, 1)]);
+    // eslint-disable-next-line no-await-in-loop
+    const run = await runDelegate(opencode, base, "cli", p);
+    assert.equal(run.outcome.status, "fail", stream);
+    assert.equal(p.launches.length, launches, stream);
+  }
+});
+
 test("opencode narration parses when the report starts its own line", () => {
   const stream = [
     jsonText("I'll read the plan.\n"),

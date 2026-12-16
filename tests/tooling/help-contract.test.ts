@@ -1514,6 +1514,7 @@ const CONTRACTS = {
       "{v:1, action:'quota-reprobe', key:{platform,model,mode}, appliesTo:'future-waves'}",
       "empty-output",
       "not-found",
+      "model-not-found",
       "timeout",
     ],
   }),

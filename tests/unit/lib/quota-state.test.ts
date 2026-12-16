@@ -944,6 +944,10 @@ test(
       ["wrong seq", (valid) => ({ ...valid, seq: 7 })],
       ["failure without review", (valid) => ({ ...valid, review: undefined })],
       ["failure without round", (valid) => ({ ...valid, round: undefined })],
+      [
+        "failure of a class outside the skip set",
+        (valid) => ({ ...valid, cls: "auth" }),
+      ],
     ];
 
     for (const [index, [label, corrupt]] of rows.entries()) {
@@ -965,19 +969,21 @@ test(
 );
 
 test(
-  "a timed-out round failure is stored and reads back",
+  "a timed-out or model-not-found round failure is stored and reads back",
   withFixture((f) => {
-    const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
+    for (const cls of ["timeout", "model-not-found"] as const) {
+      const target: DeadCliKey = { platform: "codex", slot: `codex-${cls}` };
 
-    const stored = publishDeadCli(
-      f.options,
-      target,
-      { ...deadFailure, cls: "timeout" },
-      now
-    );
+      const stored = publishDeadCli(
+        f.options,
+        target,
+        { ...deadFailure, cls },
+        now
+      );
 
-    assert.deepEqual(readDeadCliBreaker(f.options, target).records, [stored]);
-    assert.ok(stored.kind === "round-failure" && stored.cls === "timeout");
+      assert.deepEqual(readDeadCliBreaker(f.options, target).records, [stored]);
+      assert.ok(stored.kind === "round-failure" && stored.cls === cls);
+    }
   })
 );
 

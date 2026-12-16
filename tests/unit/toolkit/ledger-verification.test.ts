@@ -2030,16 +2030,17 @@ test("concern carry keeps earlier concerns unchanged before the record's own", a
   });
 });
 
-test("concern carry renumbers a repeated ID inside one record and across records of one cycle", async () => {
+test("concern carry stores an exact repeat once and renumbers a repeated ID with other text", async () => {
   await withFixture(async (f) => {
+    const reworded = { ...CONCERN, questions: "from the second file" };
+
     put(f, "verification/1/claims.json", {
       rows: [claim("A1", "REQ-1")],
-      concerns: [CONCERN],
+      concerns: [CONCERN, CONCERN],
     });
-    put(f, "verification/1/second.json", {
-      concerns: [{ ...CONCERN, questions: "from the second file" }],
-    });
+    put(f, "verification/1/second.json", { concerns: [reworded] });
 
+    // An identical repeat in one file and in a later file stores nothing; other text takes the next number.
     assert.deepEqual(
       await warned(f, {
         claims: ["verification/1/claims.json", "verification/1/second.json"],
@@ -2048,19 +2049,46 @@ test("concern carry renumbers a repeated ID inside one record and across records
     );
     assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1"]);
 
-    // A re-check record of the same cycle reports C1 again.
-    put(f, "verification/1/recheck.json", { concerns: [CONCERN] });
-    assert.deepEqual(
+    // A re-check record of the same cycle reports C1 again: the original and the renumbered text both match.
+    put(f, "verification/1/recheck.json", { concerns: [CONCERN, reworded] });
+    assert.equal(
       await warned(f, { claims: ["verification/1/recheck.json"] }),
+      undefined
+    );
+    assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1"]);
+
+    // A third text under C1 is a new concern.
+    put(f, "verification/1/third.json", {
+      concerns: [{ ...CONCERN, questions: "from the third file" }],
+    });
+    assert.deepEqual(
+      await warned(f, { claims: ["verification/1/third.json"] }),
       ["concern 1:C1 stored as 1:C3"]
     );
     assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1", "1:C3<C1"]);
 
-    // An ID above the safe integer range still renumbers exactly.
+    // The same text in another cycle is a concern of that cycle.
+    put(f, "verification/2/claims.json", {
+      rows: [claim("A2", "REQ-2")],
+      concerns: [CONCERN],
+    });
+    assert.equal(
+      await warned(f, { cycle: 2, claims: ["verification/2/claims.json"] }),
+      undefined
+    );
+    assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1", "1:C3<C1", "2:C1"]);
+
+    // An ID above the safe integer range still renumbers exactly and an identical repeat of it is dropped.
     const big = { ...CONCERN, id: "C9007199254740993" };
-    put(f, "verification/1/big.json", { concerns: [big, big] });
+    put(f, "verification/1/big.json", {
+      concerns: [big, big, { ...big, questions: "the big repeat" }],
+    });
     assert.deepEqual(await warned(f, { claims: ["verification/1/big.json"] }), [
       "concern 1:C9007199254740993 stored as 1:C9007199254740994",
+    ]);
+    assert.deepEqual(concernsOf(f).slice(4), [
+      "1:C9007199254740993",
+      "1:C9007199254740994<C9007199254740993",
     ]);
   });
 });
@@ -2076,7 +2104,7 @@ test("concern ruling appends silently for a stored ID and warns for an unmatched
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", {
       rows: [claim("A1", "REQ-1")],
-      concerns: [CONCERN, CONCERN],
+      concerns: [CONCERN, { ...CONCERN, questions: "a second question" }],
     });
     await append(f);
 

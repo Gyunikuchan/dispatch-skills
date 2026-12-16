@@ -345,6 +345,7 @@ export const SKILL_LINKS = {
 export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the approval-commit line in `decision-frame.md` (design, plan, verify), the worktree-setup note in the plan template (plan) and the setup and commit-consent steps in the implement guide (implement) move the figures, and each resets to its measured value; `SKILL.md` ends at its old size and the review figures stay.
   // NOTE: the I04 `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
+  // NOTE: the host-lint clause in the plan template's Automated Tests note moves the plan figures, and the review figures drop 10 bytes of slack; each resets to its measured value.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
     distinct: 56_035,
@@ -353,8 +354,8 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 44_941,
   },
   review: {
-    distinct: 34_147,
-    workload: 34_147,
+    distinct: 34_137,
+    workload: 34_137,
     editableDistinct: 24_447,
     editableWorkload: 24_447,
   },
@@ -365,10 +366,10 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 21_212,
   },
   plan: {
-    distinct: 64_183,
-    workload: 64_183,
-    editableDistinct: 48_678,
-    editableWorkload: 48_678,
+    distinct: 64_179,
+    workload: 64_179,
+    editableDistinct: 48_674,
+    editableWorkload: 48_674,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {

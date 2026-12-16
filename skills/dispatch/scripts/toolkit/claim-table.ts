@@ -524,13 +524,24 @@ export const readAssignment = (bytes: Buffer) => {
   };
 };
 
-/** Stores one reported concern after those stored before it; a repeated cycle and ID takes the next number of the cycle. */
+/** Stores one reported concern after those stored before it; a repeated cycle and ID takes the next number of the cycle, and an exact repeat of a stored concern is dropped so it needs no second ruling. */
 const storeConcern = (
   stored: Concern[],
   reported: ReportedConcern,
   cycle: number,
   warnings: string[]
 ) => {
+  if (
+    stored.some(
+      (entry) =>
+        entry.cycle === cycle &&
+        (entry.reported ?? entry.id) === reported.id &&
+        entry.questions === reported.questions
+    )
+  ) {
+    return;
+  }
+
   const repeated = stored.some(
     (entry) => entry.cycle === cycle && entry.id === reported.id
   );

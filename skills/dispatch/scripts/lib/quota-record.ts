@@ -1,6 +1,7 @@
 // Quota record guards and size limits. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
 
 import type {
+  FailureClass,
   QuotaGeneration,
   QuotaKey,
   QuotaObservation,
@@ -9,6 +10,19 @@ import { isRecord } from "./json.ts";
 
 export const GENERATION_LIMIT = 8192;
 export const RECORD_LIMIT = 4096;
+
+/** The classes that send a slot to its reserve after two rounds: it returns nothing, has no launchable binary or model, or stays silent until its window ends. `auth` stays out so a slot recovers once its login works. */
+export const SLOT_SKIP_CLASSES = [
+  "empty-output",
+  "not-found",
+  "model-not-found",
+  "timeout",
+] as const satisfies readonly FailureClass[];
+
+export type SlotSkipClass = (typeof SLOT_SKIP_CLASSES)[number];
+
+export const isSlotSkipClass = (value: unknown): value is SlotSkipClass =>
+  SLOT_SKIP_CLASSES.some((cls) => cls === value);
 
 const bounded = (value: unknown, limit: number) => {
   try {

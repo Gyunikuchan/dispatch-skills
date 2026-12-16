@@ -2527,6 +2527,9 @@ const CONCERN = {
   alternative: "grade A2 against the exit code",
 };
 
+// The same ID with other text is a second concern; an identical repeat would be stored once.
+const SECOND_CONCERN = { ...CONCERN, questions: "claim A3 cannot fail" };
+
 // The record names the claims document of its cycle when one is given.
 const addVerification = async (
   f: Fixture,
@@ -2795,7 +2798,10 @@ test("report render proof warnings list gaps, a reported concern and concern rul
     await addVerification(
       f,
       1,
-      { rows: [inspectedRow("A1", "REQ-1")], concerns: [CONCERN, CONCERN] },
+      {
+        rows: [inspectedRow("A1", "REQ-1")],
+        concerns: [CONCERN, SECOND_CONCERN],
+      },
       { spec: SPEC }
     );
     await addRuling(f, "concern:1:C1", "deferred", "later");
@@ -2824,8 +2830,12 @@ test("report render proof warnings list gaps, a reported concern and concern rul
       proof.includes(`- C1 (cycle 1): ${text} Disposition: accepted — agreed`),
       proof
     );
+
+    const second =
+      "claim A3 cannot fail. Evidence: check.json shows it passes. Alternative: grade A2 against the exit code.";
+
     assert.ok(
-      proof.includes(`  - C2 (cycle 1): ${text} Disposition: none`),
+      proof.includes(`  - C2 (cycle 1): ${second} Disposition: none`),
       proof
     );
   });
@@ -2895,7 +2905,10 @@ test("report render proof warnings judge concern rulings per output and join con
     await addVerification(
       f,
       3,
-      { rows: [inspectedRow("B2", "REQ-1")], concerns: [CONCERN, CONCERN] },
+      {
+        rows: [inspectedRow("B2", "REQ-1")],
+        concerns: [CONCERN, SECOND_CONCERN],
+      },
       { target: "other" }
     );
     await addOther(f, 4, [inspectedRow("B3", "REQ-1")]);

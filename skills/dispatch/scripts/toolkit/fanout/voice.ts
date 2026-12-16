@@ -5,6 +5,8 @@ import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
 import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
+import { isSlotSkipClass } from "../../lib/quota-record.ts";
+import type { SlotSkipClass } from "../../lib/quota-record.ts";
 import {
   readDeadCliBreaker,
   readEmptyOutputBreaker,
@@ -53,11 +55,8 @@ import type {
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
 
-// The classes a dead CLI shows: it returns nothing, is not launchable, or stays silent until its window ends.
-const dead = (
-  cls: FailureClass
-): cls is "empty-output" | "not-found" | "timeout" =>
-  cls === "empty-output" || cls === "not-found" || cls === "timeout";
+// The classes a dead CLI shows: it returns nothing, is not launchable, stays silent until its window ends, or offers none of its configured models.
+const dead = (cls: FailureClass): cls is SlotSkipClass => isSlotSkipClass(cls);
 
 const hasUsageCounters = (part: unknown) =>
   isRecord(part) &&

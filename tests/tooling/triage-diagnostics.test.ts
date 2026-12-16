@@ -28,8 +28,9 @@ const unchanged: ChangedSince = () => ({ state: "no" });
 const finding = (
   code: string,
   component: string,
-  evidence = `${code} evidence`
-) => ({ code, component, evidence });
+  evidence = `${code} evidence`,
+  run = 1
+) => ({ code, component, evidence, run });
 
 const ok = (
   folder: string,
@@ -133,6 +134,80 @@ test("triage caps each group at three distinct evidence strings", () => {
   ).groups;
 
   assert.deepEqual(group?.evidence, ["a", "b", "c"]);
+});
+
+const firstRow = (sessions: Session[]) => {
+  const [group] = aggregate(sessions, unchanged).groups;
+
+  return (
+    group && {
+      runs: group.runs,
+      findings: group.findings,
+      sessions: group.sessions,
+    }
+  );
+};
+
+test("triage counts a design report's copy of an increment finding once", () => {
+  const component = "scripts/toolkit/brief.ts";
+  const original = finding("H8", component, "refused once", 1);
+  const copy = finding("H8", component, "refused once", 2);
+
+  // A copy beside its original adds no run and no finding.
+  assert.deepEqual(
+    firstRow([
+      ok("20261201T0000Z-increment", [original]),
+      ok("20261201T0100Z-design", [copy]),
+    ]),
+    { runs: 1, findings: 1, sessions: ["20261201T0000Z-increment"] }
+  );
+
+  // Equal findings of two independent sessions with run 1 stay two runs.
+  assert.deepEqual(
+    firstRow([
+      ok("20261201T0000Z-first", [original]),
+      ok("20261201T0100Z-second", [original]),
+    ]),
+    {
+      runs: 2,
+      findings: 2,
+      sessions: ["20261201T0000Z-first", "20261201T0100Z-second"],
+    }
+  );
+
+  // A copy whose increment report is skipped still counts.
+  assert.deepEqual(
+    firstRow([
+      { folder: "20261201T0000Z-increment", skipped: "truncated" },
+      ok("20261201T0100Z-design", [copy]),
+    ]),
+    { runs: 1, findings: 1, sessions: ["20261201T0100Z-design"] }
+  );
+});
+
+test("triage reads a finding without a run number as run 1", () => {
+  const report = { schemaVersion: 1, truncated: false };
+  const base = { code: "H8", component: "a.ts", evidence: "refused once" };
+
+  const { ports } = fakePorts({
+    files: {
+      "root/20261201T0000Z-increment/diagnostics.json": JSON.stringify({
+        ...report,
+        findings: [base],
+      }),
+      "root/20261201T0100Z-design/diagnostics.json": JSON.stringify({
+        ...report,
+        findings: [{ ...base, run: 2 }],
+      }),
+    },
+  });
+
+  // Only a missing run read as run 1 makes the original hold the copy back.
+  assert.deepEqual(firstRow(loadSessions(ports, "root")), {
+    runs: 1,
+    findings: 1,
+    sessions: ["20261201T0000Z-increment"],
+  });
 });
 
 test("triage ranks groups by runs then findings", () => {

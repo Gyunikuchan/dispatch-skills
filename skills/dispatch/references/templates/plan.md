@@ -196,7 +196,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Seams: existing public test entry points that criteria check through; the orchestrator chooses them from current tests and checks each Check against them.
 
-- Automated Tests: list other fast affected-file commands (lint rejects an exact repeat of a Check). Each is a contract command: writers run it before they submit, and `check run` records it against the integrated tree. When criterion Checks already are the automated tests, write `- Covered by criteria`, which needs at least one criterion Check (`automated-tests-unavailable`).
+- Automated Tests: list other fast affected-file commands and the host repository's fast lint and type check, if any (lint rejects a repeated Check). Each is a contract command: writers run it before submitting; `check run` records it on the integrated tree. If criterion Checks suffice, write `- Covered by criteria` (needs a criterion Check; `automated-tests-unavailable`).
 
 - Technical-Design Traceability: increment plans only. `Increment ID and inherited contract` contains each backticked span of the increment's `Rollback boundary` and `Affected contracts`, case and backticks ignored; a missing span is a `design-traceability` defect.
 

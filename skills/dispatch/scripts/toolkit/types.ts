@@ -1,3 +1,5 @@
+import type { SlotSkipClass } from "../lib/quota-record.ts";
+
 export const FAILURE_CLASSES = [
   "quota",
   "context-overflow",
@@ -66,7 +68,7 @@ export type DeadCliEntry =
       kind: "round-failure";
       review: string;
       round: number;
-      cls: "empty-output" | "not-found" | "timeout";
+      cls: SlotSkipClass;
     }
   | {
       kind: "round-reset";

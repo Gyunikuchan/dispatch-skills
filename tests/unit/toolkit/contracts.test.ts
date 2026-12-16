@@ -254,6 +254,23 @@ describe("contracts and help call table", () => {
     );
   });
 
+  test("the focus call table row names the text and evidence fields of a bullet", () => {
+    const focus = recordSchemas().find((schema) => schema.kind === "focus");
+    assert.ok(focus && !focus.phased);
+    assert.ok(
+      focus.required.includes("bullets"),
+      "schema keeps the plain name"
+    );
+
+    assert.equal(
+      renderCallTable()
+        .split("\n")
+        .find((line) => line.startsWith("| record | focus |")),
+      // NOTE: parity: the call table renders the focus bullet shape into toolkit.md.
+      "| record | focus | bullets {text, evidence}[], visual? |"
+    );
+  });
+
   // oxlint-disable-next-line eslint/complexity -- schema matrix asserts every kind and phase; splitting would scatter the assertions
   test("recordSchemas covers every ledger kind and phase matching validateRecord", () => {
     const schemas = recordSchemas();
