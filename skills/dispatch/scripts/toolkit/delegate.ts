@@ -12,6 +12,8 @@ import { sanitizeText } from "./domain/sanitize.ts";
 import {
   assertHostNotSandboxed,
   fanOutComplete,
+  fallbackNote,
+  fallbacksOf,
   nativeSummaryItems,
   resolveLaunch,
   underfillNote,
@@ -186,18 +188,20 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     const wave = cliWaveState(dir);
 
+    const fallbacks = fallbacksOf(dir);
+    const notes = `${fallbackNote(fallbacks)}${underfillNote(slots)}`;
+
     const value = {
       answers,
       failed,
       native,
+      ...(fallbacks.length && { fallbacks }),
       ...(wave !== undefined && { cliWave: wave }),
       ...(ignoredFailureReports.length && { ignoredFailureReports }),
       ...(slots.underfill && { underfill: slots.underfill }),
     };
 
-    const summary = `delegate: ${answers.length} answers, ${failed.length} failed${underfillNote(
-      slots
-    )}`;
+    const summary = `delegate: ${answers.length} answers, ${failed.length} failed${notes}`;
 
     if (native.length) {
       return {
@@ -208,7 +212,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
           `delegate: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
             native.length,
             wave
-          )}${underfillNote(slots)}`,
+          )}${notes}`,
           nativeSummaryItems(native)
         ),
         value,

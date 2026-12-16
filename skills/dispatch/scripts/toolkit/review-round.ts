@@ -43,6 +43,8 @@ import {
   cliWaveState,
   fanOutComplete,
   nativePendingNote,
+  fallbackNote,
+  fallbacksOf,
   nativeSummaryItems,
   underfillNote,
 } from "./fanout.ts";
@@ -1659,6 +1661,7 @@ const fanOutRound = async (
     const notice = blockedNotice(state.blocked, state.blockers);
 
     const wave = cliWaveState(fanoutDir);
+    const fallbacks = fallbacksOf(fanoutDir);
 
     return {
       nativePending: {
@@ -1671,6 +1674,7 @@ const fanOutRound = async (
           pending: native,
           ...warningValue,
           ...(wave !== undefined && { cliWave: wave }),
+          ...(fallbacks.length && { fallbacks }),
           ...(ignoredFailureReports.length && { ignoredFailureReports }),
           ...(state.blocked.length && { blocked: publicBlocked(state) }),
           ...(state.blockers.length && { blockers: state.blockers }),
@@ -1680,7 +1684,7 @@ const fanOutRound = async (
           `${warningPrefix}review ${review}: ${nativePendingNote(
             native.length,
             wave
-          )}${notice ? `; ${notice}` : ""}${underfillNote(round)}`,
+          )}${notice ? `; ${notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
           nativeSummaryItems(native)
         ),
       },
@@ -1990,6 +1994,10 @@ const roundResult = (
   const state = blockedStateFor(directory, n);
   const blockedSummary = blockedNotice(state.blocked, state.blockers);
 
+  const fallbacks = fallbacksOf(
+    reviewGenerationDirectory(dir, round.generation)
+  );
+
   const bySeverity = SEVERITIES.flatMap((severity) =>
     pending.findings.filter((finding) => finding.severity === severity)
   );
@@ -2032,7 +2040,7 @@ const roundResult = (
 
   const countsHead = `${warningPrefix}review ${summaryReview}${
     countsAndFiles
-  }${blockedSummary ? `; ${blockedSummary}` : ""}${underfillNote(round)}${
+  }${blockedSummary ? `; ${blockedSummary}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
     replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
   }`;
 
@@ -2076,6 +2084,7 @@ const roundResult = (
         }),
       ...(state.blocked.length && { blocked: publicBlocked(state) }),
       ...(state.blockers.length && { blockers: state.blockers }),
+      ...(fallbacks.length && { fallbacks }),
       ...(round.underfill && { underfill: round.underfill }),
       // The summary is bounded, so only this list names every marked finding.
       ...(unresolved.length && {

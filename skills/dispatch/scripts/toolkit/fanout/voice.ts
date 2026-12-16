@@ -35,6 +35,7 @@ import {
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../policy/quota.ts";
+import { failureReasonDisplay } from "../domain/blocker.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
@@ -46,6 +47,7 @@ import type {
   FanOutInput,
   SlotOutcome,
   Validation,
+  VoiceFailure,
   slotFiles,
 } from "./state.ts";
 
@@ -166,6 +168,10 @@ export const cliVoice = (
     files: Pick<ReturnType<typeof slotFiles>, "name" | "readSaved">;
     emit: Emit;
     beginAttempt: (logical: string) => void;
+    setFailures: (
+      logical: string,
+      change: (failures: readonly VoiceFailure[]) => readonly VoiceFailure[]
+    ) => void;
   }
 ) => {
   const {
@@ -176,6 +182,7 @@ export const cliVoice = (
     files: { name, readSaved },
     emit,
     beginAttempt,
+    setFailures,
   } = ports;
 
   // Reused outcomes need no quota reads; each launched key keeps one frozen decision.
@@ -253,6 +260,37 @@ export const cliVoice = (
       models = physical.model;
     }
 
+    // The first failure of a model keeps its place, so the record holds the cascade order.
+    const noteFailure = (
+      model: string | null,
+      cls: FailureClass,
+      reason: string
+    ) => {
+      setFailures(logicalSlot, (failures) =>
+        failures.some(
+          (entry) => entry.platform === platform && entry.model === model
+        )
+          ? failures
+          : [
+              ...failures,
+              { platform, model, cls, reason: failureReasonDisplay(reason) },
+            ]
+      );
+    };
+
+    // The voice ends before any of its models launches.
+    const unlaunched = (
+      cls: FailureClass,
+      reason: string,
+      failing: typeof models = models
+    ) => {
+      for (const model of failing) {
+        noteFailure(model, cls, reason);
+      }
+
+      return failed(cls, reason);
+    };
+
     // Review rounds trade the attempt-level breaker for one round-level record per physical slot, kept apart from a reserve substitute; a native slot's CLI fallback stays outside it.
     const round = nativeFallback ? undefined : input.round;
     const deadKey = { platform, slot: physical.slot };
@@ -302,7 +340,7 @@ export const cliVoice = (
       input.pinsBypass !== true &&
       deadCliBreakerOpen({ records: deadRecords }, round)
     ) {
-      return failed(
+      return unlaunched(
         deadRecords.findLast((row) => row.kind === "round-failure")?.cls ??
           "empty-output",
         "dead-cli-breaker"
@@ -312,7 +350,7 @@ export const cliVoice = (
     if (!modes.length) {
       settleRound("not-found");
 
-      return failed("not-found", `No launchable ${platform} binary`);
+      return unlaunched("not-found", `No launchable ${platform} binary`);
     }
 
     let blocked: BlockedAttempt[] = [];
@@ -548,17 +586,26 @@ export const cliVoice = (
       }
     };
 
+    // A slot that starts its own cascade again drops the failures of the earlier one.
+    if (
+      physical.slot === logicalSlot &&
+      position.model === 0 &&
+      position.mode === 0
+    ) {
+      setFailures(logicalSlot, () => []);
+    }
+
     // Any open (platform, model) breaker ends the voice before an alias launches, so the wave reserves directly.
-    const breakerOpen =
-      round === undefined &&
-      models.some((model) =>
+    const tripped = models.filter(
+      (model) =>
+        round === undefined &&
         emptyOutputBreakerOpen(
           readEmptyOutputBreaker(store, { platform, model })
         )
-      );
+    );
 
-    if (breakerOpen) {
-      return failed("empty-output", "empty-output-breaker");
+    if (tripped.length) {
+      return unlaunched("empty-output", "empty-output-breaker", tripped);
     }
 
     // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it. Store faults fail open.
@@ -909,6 +956,7 @@ export const cliVoice = (
 
       settleAttempt(model, failure.cls === "empty-output");
       allDead &&= dead(failure.cls);
+      noteFailure(model, failure.cls, failure.reason);
 
       const cascade = nextCascade(failure.cls, position, config);
       emit(targetForEmit, {

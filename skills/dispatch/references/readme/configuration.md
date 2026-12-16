@@ -66,7 +66,7 @@ Pins affect one invocation:
 | `(3)`          | Select three eligible targets             |
 | `(all)`        | Select every eligible configured target   |
 
-Each entry in a platform's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers.
+Each entry in a platform's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers. When a model fails, the next one in the array starts at once while the other voices keep running. A reserve on your host platform starts only after the running platform delegates finish, so give a model that may disappear, such as a free one, a fallback in its array. The run summary names each model that failed, the reason and what took over.
 
 ## Set review breadth
 

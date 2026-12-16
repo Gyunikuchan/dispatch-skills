@@ -45,15 +45,17 @@ import type {
   FanOutInput,
   FanoutState,
   SlotOutcome,
+  fallbacksOf,
 } from "./fanout/state.ts";
 import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { runNativeWave } from "./fanout/wave.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { isPhaseTable, isReasoningTable, present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
+import { clipBytes, ToolError } from "./output.ts";
 
 export {
   cliWaveState,
+  fallbacksOf,
   nativeSummaryItems,
   type BlockedAttempt,
   type SlotOutcome,
@@ -282,6 +284,31 @@ export const underfillNote = (roster: { underfill?: Underfill }) => {
   return `; underfill ${u.resolved}/${u.configured} targets, host ${u.host ?? "undetected"}, excluded native-only: ${u.excluded.join(", ") || "none"}${u.sandboxUnsupported !== undefined && u.sandboxUnsupported.length > 0 ? `, sandbox unsupported: ${u.sandboxUnsupported.join(", ")}` : ""}`;
 };
 
+const FALLBACKS_SHOWN = 3;
+
+const voiceLabel = (voice: { platform: string; model: string | null }) =>
+  voice.model ?? voice.platform;
+
+/** Names the voice that took over before the failed models, so a clipped reason never hides it. */
+export const fallbackNote = (fallbacks: ReturnType<typeof fallbacksOf>) => {
+  const omitted = fallbacks.length - FALLBACKS_SHOWN;
+
+  return (
+    fallbacks
+      .slice(0, FALLBACKS_SHOWN)
+      .map(
+        ({ slot, failed, by }) =>
+          `; ${clipBytes(
+            `fallback ${slot}: ${voiceLabel(by)} took over from ${failed
+              .map((entry) => `${voiceLabel(entry)} (${entry.reason})`)
+              .join(", ")}`,
+            160
+          )}`
+      )
+      .join("") + (omitted > 0 ? `; +${omitted} more fallbacks in result` : "")
+  );
+};
+
 export const nativePendingNote = (
   count: number,
   wave: "pending" | "done" | undefined
@@ -369,6 +396,21 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     emit,
     beginAttempt: (logical) => {
       ordinals.set(logical, (ordinals.get(logical) ?? 0) + 1);
+    },
+    setFailures: (logical, change) => {
+      const before = state.failures?.[logical] ?? [];
+      const after = change(before);
+
+      if (!before.length && !after.length) {
+        return;
+      }
+
+      try {
+        patchState({ failures: { ...state.failures, [logical]: after } });
+      } catch {
+        void 0;
+        // Fail open: the record is advisory, so a write fault never fails a voice.
+      }
     },
   });
 

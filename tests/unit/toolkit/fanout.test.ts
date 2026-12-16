@@ -19,6 +19,7 @@ import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/rep
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   cliWaveState,
+  fallbackNote,
   fanOut,
   fanOutComplete,
   parsePinsFlag,
@@ -29,7 +30,10 @@ import type {
   SlotOutcome,
   Validation,
 } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import { sessionOf } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
+import {
+  fallbacksOf,
+  sessionOf,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
@@ -548,6 +552,277 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
     const modeOutcome = defined(modes[0]);
 
     assert.equal(modeOutcome.state === "done" && modeOutcome.text, "desktop");
+  } finally {
+    f.cleanup();
+  }
+});
+
+const unavailable = (platform: string) => ({
+  platform,
+  model: "bad",
+  cls: "empty-output",
+  reason: "Model unavailable",
+});
+
+test("fallbacks name each failed CLI model and the voice that took its slot", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const missing = {
+      status: "fail" as const,
+      cls: "empty-output" as const,
+      detail: "Model unavailable",
+    };
+
+    f.deps.orchestrator = { platform: "copilot", model: null };
+    f.script("claude", "bad", missing);
+    f.script("claude", "good", "fallback answer");
+    f.script("agy", "bad", missing);
+    f.script("opencode", "good", "first answer");
+    f.script("codex", "bad", missing);
+
+    const dir = path.join(f.session, "fallbacks");
+
+    const call = async () =>
+      await fanOut(
+        {
+          dir,
+          slots: [
+            slot("claude", ["bad", "good"]),
+            slot("agy", "bad"),
+            slot("opencode"),
+            slot("codex", "bad"),
+            slot("copilot", "host", true),
+          ],
+          prompt: "question",
+          validate,
+          quota,
+          nativeFirstPlatforms: ["copilot"],
+        },
+        f.deps
+      );
+
+    const taken = [
+      {
+        slot: "claude[0]",
+        failed: [unavailable("claude")],
+        by: { platform: "claude", model: "good" },
+      },
+      {
+        slot: "agy[0]",
+        failed: [unavailable("agy")],
+        by: { platform: "copilot", model: "host" },
+      },
+    ];
+
+    const bySlot = () =>
+      fallbacksOf(dir).toSorted((a, b) => b.slot.localeCompare(a.slot));
+
+    const first = await call();
+    const reserve = nativeOf(first[1]);
+    assert.equal(first[3]?.state, "failed");
+    assert.deepEqual(bySlot(), taken, "a slot with no answer is no fallback");
+
+    fs.writeFileSync(reserve.replyPath, "reserve answer");
+    // A retry that answers on its own model drops the earlier failure.
+    f.script("codex", "bad", "recovered");
+    const second = await call();
+    assert.deepEqual(
+      second.map((outcome) => outcome.state),
+      ["done", "done", "done", "done"]
+    );
+    assert.deepEqual(bySlot(), taken, "the record survives the consume call");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fallbacks name only the models that failed before the answering one", async () => {
+  const f = sessionFixture({ memory: true });
+  const failure = { status: "fail", cls: "quota", detail: "quota" } as const;
+  let now = 0;
+  f.deps.clock = () => now;
+  f.deps.modes = () => ["cli", "desktop"];
+
+  const reportOf = async (
+    name: string,
+    slots: FanOutInput["slots"],
+    answers: (platform: string, model: unknown, mode: string) => boolean
+  ) => {
+    const dir = path.join(f.session, name);
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+
+      return {
+        outcome: answers(platform, request.model, mode)
+          ? { status: "ok", text: "answer", sessionId: null }
+          : failure,
+        invocations: [],
+      };
+    };
+
+    const [outcome] = await fanOut(
+      { dir, slots, prompt: "question", validate, quota },
+      f.deps
+    );
+
+    assert.equal(outcome?.state, "done", name);
+
+    return fallbacksOf(dir).map(({ failed, by }) => ({
+      failed: failed.map((entry) => entry.model),
+      by: by.model,
+    }));
+  };
+
+  try {
+    const pair = [slot("agy", ["a", "b"])];
+
+    assert.deepEqual(
+      await reportOf(
+        "first-model",
+        pair,
+        (_platform, _model, mode) => mode === "desktop"
+      ),
+      [],
+      "the first model answers in a later mode"
+    );
+    assert.deepEqual(
+      await reportOf(
+        "second-model",
+        pair,
+        (_platform, model, mode) => mode === "desktop" && model === "b"
+      ),
+      [{ failed: ["a"], by: "b" }]
+    );
+    assert.deepEqual(
+      await reportOf(
+        "deadline",
+        [slot("claude", ["slow", "unstarted"]), slot("copilot", "good", true)],
+        (platform) => {
+          now += platform === "claude" ? 31 * 60 * 1000 : 0;
+
+          return platform === "copilot";
+        }
+      ),
+      [{ failed: ["slow"], by: "good" }],
+      "a model that the deadline kept from starting did not fail"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an open empty-output breaker reports only the model that tripped it", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "dead", "");
+    f.script("copilot", "good", "reserve answer");
+    const reserve = slot("copilot", "good", true);
+
+    const run = async (name: string, models: string[]) => {
+      const dir = path.join(f.session, name);
+      await fanOut(
+        {
+          dir,
+          slots: [slot("codex", models), reserve],
+          prompt: "q",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+
+      return fallbacksOf(dir);
+    };
+
+    await run("trip-1", ["dead"]);
+    await run("trip-2", ["dead"]);
+
+    assert.deepEqual(await run("tripped", ["healthy", "dead"]), [
+      {
+        slot: "codex[0]",
+        failed: [
+          {
+            platform: "codex",
+            model: "dead",
+            cls: "empty-output",
+            reason: "empty-output-breaker",
+          },
+        ],
+        by: { platform: "copilot", model: "good" },
+      },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the fallback note shows three bounded entries and counts the rest", () => {
+  const note = fallbackNote(
+    [0, 1, 2, 3].map((index) => ({
+      slot: `claude[${index}]`,
+      failed: [
+        {
+          platform: "claude",
+          model: "bad",
+          cls: "empty-output",
+          reason: "é".repeat(200),
+        },
+      ],
+      by: { platform: "claude", model: "good" },
+    }))
+  );
+
+  const [lead, ...entries] = note.split("; ");
+  const rest = entries.pop();
+  assert.equal(lead, "");
+  assert.equal(rest, "+1 more fallbacks in result");
+  assert.equal(entries.length, 3);
+
+  for (const [index, entry] of entries.entries()) {
+    assert.ok(
+      entry.startsWith(`fallback claude[${index}]: good took over from bad (é`)
+    );
+    assert.ok(Buffer.byteLength(entry, "utf-8") <= 160);
+  }
+});
+
+test("a fault in the fallback record never fails the voice or the report", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.script("claude", "bad", {
+      status: "fail",
+      cls: "empty-output",
+      detail: "Model unavailable",
+    });
+    f.script("claude", "good", "fallback answer");
+    const dir = path.join(f.session, "faulted");
+    const rename = fs.renameSync;
+
+    t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      if (path.basename(to) === "fanout.json") {
+        throw new Error("state write faulted");
+      }
+
+      rename(from, to);
+    });
+
+    const [outcome] = await fanOut(
+      {
+        dir,
+        slots: [slot("claude", ["bad", "good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.equal(outcome?.state, "done");
+    fs.writeFileSync(path.join(dir, "fanout.json"), "{ torn");
+    assert.deepEqual(fallbacksOf(dir), []);
   } finally {
     f.cleanup();
   }
@@ -1659,6 +1934,21 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
         model: "bad",
         reason: "Artifact denied",
         reasonHash: "hash-1",
+      },
+    ]);
+
+    assert.deepEqual(fallbacksOf(path.join(f.session, "alias")), [
+      {
+        slot: "claude[0]",
+        failed: [
+          {
+            platform: "claude",
+            model: "bad",
+            cls: "blocked",
+            reason: "blocked: Artifact denied",
+          },
+        ],
+        by: { platform: "claude", model: "good" },
       },
     ]);
 

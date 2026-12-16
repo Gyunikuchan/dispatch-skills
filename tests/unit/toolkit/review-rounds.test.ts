@@ -3671,6 +3671,13 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
       const providers = await deadRound(f);
       claudeLaunches.push(count(providers, "claude"));
       reserveLaunches.push(count(providers, "copilot"));
+      // The routed round launches no claude, so only the summary shows why the reserve answers.
+      assert.match(
+        f.output().summary,
+        step < 3
+          ? /; fallback claude\[0\]: \S+ took over from \S+ \(/u
+          : /; fallback claude\[0\]: \S+ took over from \S+ \(dead-cli-breaker\)/u
+      );
 
       if (step < 3) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -3682,6 +3689,73 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
     assert.deepEqual(reserveLaunches, [1, 1, 1]);
     // Only the two full-cascade rounds write verdicts; the routed round writes none.
     assert.equal(deadCliVerdicts(f), 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a host reserve reports the failed CLI model while it is pending and after it answers", async () => {
+  const f = await fixture();
+  deadClaude(f, () => 1, ["claude", "agy", "codex"]);
+
+  const call = async () => {
+    f.lines.length = 0;
+
+    const exit = await main(
+      [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "medium",
+        "--session",
+        f.session,
+        "--host",
+        "codex",
+      ],
+      f.deps
+    );
+
+    const output = f.output();
+
+    return {
+      exit,
+      output,
+      value: readJson(
+        defined(output.path),
+        withFields({
+          pending: optional(listOf(withFields({ replyPath: text }))),
+          fallbacks: listOf(withFields({ slot: text, by: jsonObject })),
+        })
+      ),
+    };
+  };
+
+  const note = /; fallback claude\[0\]: fake took over from fake \(/u;
+
+  const taken = [
+    { slot: "claude[0]", by: { platform: "codex", model: "fake" } },
+  ];
+
+  const reported = ({ value }: Awaited<ReturnType<typeof call>>) =>
+    value.fallbacks.map(({ slot, by }) => ({ slot, by }));
+
+  try {
+    const launched = await call();
+    assert.equal(launched.output.reason, "native-pending");
+    assert.match(launched.output.summary, note);
+    assert.deepEqual(reported(launched), taken);
+
+    fs.writeFileSync(
+      defined(launched.value.pending?.[0]).replyPath,
+      report("§ Work", "Reserve defect", "SHOULD")
+    );
+    const settled = await call();
+    assert.equal(settled.exit, 0, JSON.stringify(settled.output));
+    assert.match(settled.output.summary, note);
+    assert.deepEqual(reported(settled), taken);
   } finally {
     f.cleanup();
   }

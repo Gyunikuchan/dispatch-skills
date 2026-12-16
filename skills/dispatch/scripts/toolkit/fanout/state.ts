@@ -21,6 +21,14 @@ export interface BlockedAttempt {
   reasonHash: string;
 }
 
+/** A CLI model that failed in a slot's cascade. */
+export interface VoiceFailure {
+  platform: string;
+  model: string | null;
+  cls: FailureClass;
+  reason: string;
+}
+
 export type Validation =
   | { ok: true; text?: string }
   | {
@@ -102,6 +110,7 @@ const isFanoutState = (value: unknown): value is FanoutState =>
   isRecord(value) &&
   (value["reserveUsedBy"] === undefined ||
     typeof value["reserveUsedBy"] === "string") &&
+  (value["failures"] === undefined || isRecord(value["failures"])) &&
   ["nativeFirst", "cliWaveDone", "nativeLaunched"].every(
     (flag) => value[flag] === undefined || value[flag] === true
   );
@@ -221,6 +230,8 @@ export interface FanoutState {
   cliWaveDone?: true;
   reserveUsedBy?: string;
   nativeLaunched?: true;
+  /** Failed CLI models by logical slot, in cascade order. */
+  failures?: Readonly<Record<string, readonly VoiceFailure[]>>;
 }
 
 export const cliWaveState = (dir: string) => {
@@ -309,6 +320,46 @@ export const readState = (dir: string): FanoutState => {
   }
 
   return read.state === "ok" ? read.value : {};
+};
+
+const answeringVoice = (dir: string, slot: string) => {
+  const saved = parseSavedOutcome(
+    fs.readFileSync(slotFile(dir, slot), "utf-8")
+  );
+
+  if (saved.state === "native") {
+    return {
+      platform: saved.platform,
+      model: nativeModels(saved.model)[0] ?? null,
+    };
+  }
+
+  return saved.state === "done" && saved.responder
+    ? { platform: saved.responder.platform, model: saved.responder.model }
+    : null;
+};
+
+/** Slots where another voice took over from a failed CLI model; a slot without an answer reports its own failure. */
+export const fallbacksOf = (dir: string) => {
+  try {
+    const { failures = {} } = readState(dir);
+
+    return Object.entries(failures).flatMap(([slot, all]) => {
+      const by = answeringVoice(dir, slot);
+
+      // A model that answers in a later mode took over only from the models before it.
+      const own = all.findIndex(
+        (entry) => entry.platform === by?.platform && entry.model === by.model
+      );
+
+      const failed = own === -1 ? all : all.slice(0, own);
+
+      return by && failed.length ? [{ slot, failed, by }] : [];
+    });
+  } catch {
+    // Fail open: the report is advisory, so a file fault never fails a finished round.
+    return [];
+  }
 };
 
 export const writeState = (dir: string, state: FanoutState) => {

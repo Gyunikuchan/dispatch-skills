@@ -53,6 +53,7 @@ const delegateValueCheck = withFields({
     )
   ),
   underfill: optional(anything),
+  fallbacks: optional(anything),
   ignoredFailureReports: optional(anything),
 });
 
@@ -634,8 +635,12 @@ test("delegate run attributes reserve and cross-platform native answers to their
       let result = await f.call();
       let directory: string;
 
+      const note =
+        /; fallback claude\[0\]: reserve took over from target \(unavailable\)/u;
+
       if (native) {
         assert.equal(result.output.reason, "native-pending");
+        assert.match(result.output.summary, note);
         const pending = result.value.native?.[0];
         assert.ok(pending);
         directory = path.dirname(path.dirname(pending.promptPath));
@@ -651,6 +656,21 @@ test("delegate run attributes reserve and cross-platform native answers to their
 
       assert.equal(result.exit, 0);
       const platform = native ? "codex" : "copilot";
+      assert.match(result.output.summary, note);
+      assert.deepEqual(result.value.fallbacks, [
+        {
+          slot: "claude[0]",
+          failed: [
+            {
+              platform: "claude",
+              model: "target",
+              cls: "not-found",
+              reason: "unavailable",
+            },
+          ],
+          by: { platform, model: "reserve" },
+        },
+      ]);
       assert.deepEqual(result.value.answers, [
         {
           slot: "claude[0]",

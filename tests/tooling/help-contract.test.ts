@@ -201,6 +201,8 @@ const CONTRACTS = {
       "{slot, reason, rounds}",
       "blocked <slot>: <reason>",
       "orchestrator blocker <slot>: <reason> (rounds <a>-<b>)",
+      "fallbacks",
+      "{slot, failed, by}",
       "underfill",
       "excluded",
       "sandboxUnsupported",

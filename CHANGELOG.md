@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- `review run` and `delegate run` name each configured CLI model that failed, the reason and the model that took over, in the summary and in `fallbacks`. Before, only logs and diagnostics showed the failure ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md)).
 - A review or delegate round that mixes a `nativeSubagentsOnly` slot with a CLI slot returns the native slot to the host before any CLI starts, so both run at the same time. The first call returns `native-pending` with `cliWave: "pending"`; the next runs the CLI slots. A failed native-only slot is still retried on the call after the one that reports it ([ADR 0005](docs/decisions/0005-review-rounds-policy.md)).
 - Plans can name a repo setup command under `### Constraints`. Writers run it in each worktree, and the orchestrator in the integration worktree, before the first command that needs it, so checks in a monorepo load the worktree's own packages instead of the parent checkout's ([ADR 0008](docs/decisions/0008-task-based-plans-and-bounded-parallel-writers.md), [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#common-problems)).
 - Plan, design and `implement` spec approval prompts state the delivery: one local commit (one per increment for a design) and no push. The recorded approval is the instruction to commit ([ADR 0013](docs/decisions/0013-toolkit-and-ledger.md)).
