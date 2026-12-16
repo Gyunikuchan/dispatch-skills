@@ -63,7 +63,12 @@ const IDEMPOTENT_READS = new Set([
 ]);
 
 // Idempotent only against a temporary index, never the repository index.
-const TEMPORARY_INDEX_READS = new Set(["read-tree", "add", "write-tree"]);
+const TEMPORARY_INDEX_READS = new Set([
+  "read-tree",
+  "add",
+  "write-tree",
+  "update-index",
+]);
 
 // The first argument that is no option; `-c` and `-C` take a value.
 const subcommandOf = (args: string[]) => {

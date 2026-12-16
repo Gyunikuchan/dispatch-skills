@@ -115,23 +115,23 @@ describe("silent Git exit on Windows", () => {
     assert.equal(f.calls.length, 3);
   });
 
-  test("a write-tree against a temporary index retries, one against the repository index does not", async () => {
-    const temporary = scripted("win32", [silent]);
+  for (const args of [["write-tree"], ["update-index", "-z", "--index-info"]]) {
+    test(`${args[0]} against a temporary index retries, one against the repository index does not`, async () => {
+      const temporary = scripted("win32", [silent]);
 
-    const message = await fault(
-      gitRaw(temporary.deps, CWD, ["write-tree"], {
-        GIT_INDEX_FILE: "/tmp/x.index",
-      })
-    );
+      const message = await fault(
+        gitRaw(temporary.deps, CWD, args, { GIT_INDEX_FILE: "/tmp/x.index" })
+      );
 
-    assert.equal(temporary.calls.length, 3);
-    assert.match(message, /git write-tree in \/work\/tree/u);
+      assert.equal(temporary.calls.length, 3);
+      assert.ok(message.includes(`git ${args[0]} in /work/tree`));
 
-    const shared = scripted("win32", [silent]);
-    await fault(gitRaw(shared.deps, CWD, ["write-tree"]));
+      const shared = scripted("win32", [silent]);
+      await fault(gitRaw(shared.deps, CWD, args));
 
-    assert.equal(shared.calls.length, 1);
-  });
+      assert.equal(shared.calls.length, 1);
+    });
+  }
 
   test("testedTree retries its temporary-index steps", async () => {
     const results = [silent, ok(""), silent, ok(""), silent, ok("tree1\n")];

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- On Windows, `worktree deliver` retries `git update-index` on its temporary index when `git.exe` exits -1 with no output. Before, the delivery stopped with `fault` and needed a rerun.
 - An OpenCode model that its provider no longer offers fails as `model-not-found`, and a rejected OpenCode login fails as `auth`. Before, both read `empty-output` and each started a resume of the dead session. A slot whose models are all unavailable is still skipped in later rounds ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md)).
 - `help` states `Requires a key` for every keyed ledger record, and the call table shows a `focus` bullet as `{text, evidence}`. A verifier concern that repeats a stored concern (same cycle, ID and `questions` text) is stored once, so it needs one ruling. Diagnostics report an unstored refusal message as not stored and point to the host transcript. The plan template asks for the host repository's fast lint and type check among the automated tests.
 - `review run` and `delegate run` name each configured CLI model that failed, the reason and the model that took over, in the summary and in `fallbacks`. Before, only logs and diagnostics showed the failure ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md)).
