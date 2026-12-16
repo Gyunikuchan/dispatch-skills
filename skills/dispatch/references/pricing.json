@@ -16,6 +16,27 @@
         "cacheWrite1h": 16
       }
     },
+    "claude-haiku-5-5": {
+      "rates": {
+        "input": 0.1,
+        "output": 0.5,
+        "cacheRead": 0.01,
+        "cacheWrite5m": 0.125,
+        "cacheWrite1h": 0.2
+      },
+      "tiers": [
+        {
+          "abovePromptTokens": 100000,
+          "rates": {
+            "input": 0.5,
+            "output": 2.5,
+            "cacheRead": 0.05,
+            "cacheWrite5m": 0.625,
+            "cacheWrite1h": 1
+          }
+        }
+      ]
+    },
     "claude-mythos-5-2": {
       "rates": {
         "input": 8,
@@ -43,26 +64,35 @@
         "cacheWrite1h": 4
       }
     },
-    "claude-haiku-5-5": {
-      "rates": {
-        "input": 0.1,
-        "output": 0.5,
-        "cacheRead": 0.01,
-        "cacheWrite5m": 0.125,
-        "cacheWrite1h": 0.2
-      },
-      "tiers": [
+    "deepseek-v4.1-flash": {
+      "rates": { "input": 0.15, "output": 0.6, "cacheRead": 0.003 }
+    },
+    "deepseek-v4.1-flash-1017": {
+      "rates": { "input": 0.045, "output": 0.25, "cacheRead": 0.0025 }
+    },
+    "deepseek-v4.1-flash-1214": {
+      "rates": { "input": 0.15, "output": 0.6, "cacheRead": 0.003 }
+    },
+    "gemini-4-carbon": {
+      "rates": { "input": 2, "output": 10, "cacheRead": 0.1 },
+      "periods": [
         {
-          "abovePromptTokens": 100000,
-          "rates": {
-            "input": 0.5,
-            "output": 2.5,
-            "cacheRead": 0.05,
-            "cacheWrite5m": 0.625,
-            "cacheWrite1h": 1
-          }
+          "from": "2026-12-01",
+          "rates": { "input": 4, "output": 20, "cacheRead": 0.2 }
         }
       ]
+    },
+    "gemini-4-hydrogen": {
+      "rates": { "input": 1.5, "output": 7.5, "cacheRead": 0.075 }
+    },
+    "gemini-4-neon": {
+      "rates": { "input": 3, "output": 15, "cacheRead": 0.15 }
+    },
+    "glm-5.3": {
+      "rates": { "input": 1.4, "output": 4.4, "cacheRead": 0.26 }
+    },
+    "glm-5.3-flash": {
+      "rates": { "input": 0.15, "output": 0.5, "cacheRead": 0.03 }
     },
     "gpt-6-astra": {
       "rates": { "input": 10, "output": 50, "cacheRead": 1 },
@@ -70,6 +100,15 @@
         {
           "abovePromptTokens": 272000,
           "rates": { "input": 20, "output": 75, "cacheRead": 2 }
+        }
+      ]
+    },
+    "gpt-6-luna": {
+      "rates": { "input": 0.1, "output": 0.5, "cacheRead": 0.01 },
+      "tiers": [
+        {
+          "abovePromptTokens": 272000,
+          "rates": { "input": 0.2, "output": 0.75, "cacheRead": 0.02 }
         }
       ]
     },
@@ -91,12 +130,12 @@
         }
       ]
     },
-    "gpt-6-luna": {
-      "rates": { "input": 0.1, "output": 0.5, "cacheRead": 0.01 },
+    "gpt-6.2-astra": {
+      "rates": { "input": 8, "output": 40, "cacheRead": 0.4 },
       "tiers": [
         {
           "abovePromptTokens": 272000,
-          "rates": { "input": 0.2, "output": 0.75, "cacheRead": 0.02 }
+          "rates": { "input": 16, "output": 60, "cacheRead": 0.8 }
         }
       ]
     },
@@ -109,15 +148,6 @@
         }
       ]
     },
-    "gpt-6.2-astra": {
-      "rates": { "input": 8, "output": 40, "cacheRead": 0.4 },
-      "tiers": [
-        {
-          "abovePromptTokens": 272000,
-          "rates": { "input": 16, "output": 60, "cacheRead": 0.8 }
-        }
-      ]
-    },
     "gpt-6.3-astra": {
       "rates": { "input": 8, "output": 40, "cacheRead": 0.4 },
       "tiers": [
@@ -127,80 +157,26 @@
         }
       ]
     },
-    "gemini-3.6-flash": {
-      "rates": { "input": 0.75, "output": 3.75, "cacheRead": 0.075 },
-      "periods": [
-        {
-          "from": "2027-01-01",
-          "rates": { "input": 1.5, "output": 7.5, "cacheRead": 0.15 }
-        }
-      ]
-    },
-    "gemini-3.8-flash": {
-      "rates": { "input": 0.75, "output": 3.75, "cacheRead": 0.075 },
-      "periods": [
-        {
-          "from": "2027-01-01",
-          "rates": { "input": 1.5, "output": 7.5, "cacheRead": 0.15 }
-        }
-      ]
-    },
-    "gemini-4-hydrogen": {
-      "rates": { "input": 1.5, "output": 7.5, "cacheRead": 0.075 }
-    },
-    "gemini-4-carbon": {
-      "rates": { "input": 2, "output": 10, "cacheRead": 0.1 },
-      "periods": [
-        {
-          "from": "2026-12-01",
-          "rates": { "input": 4, "output": 20, "cacheRead": 0.2 }
-        }
-      ]
-    },
-    "gemini-4-argon": {
-      "rates": { "input": 2, "output": 10, "cacheRead": 0.1 },
-      "periods": [
-        {
-          "from": "2026-12-01",
-          "rates": { "input": 4, "output": 20, "cacheRead": 0.2 }
-        }
-      ]
-    },
-    "gemini-4-neon": {
-      "rates": { "input": 3, "output": 15, "cacheRead": 0.15 }
-    },
-    "muse-spark-1.3-contributor": {
-      "rates": { "input": 0.1, "output": 0.2, "cacheRead": 0.002 }
-    },
-    "deepseek-v4.1-flash": {
-      "rates": { "input": 0.15, "output": 0.6, "cacheRead": 0.003 }
-    },
-    "deepseek-v4.1-flash-1214": {
-      "rates": { "input": 0.15, "output": 0.6, "cacheRead": 0.003 }
-    },
-    "deepseek-v4.1-flash-1017": {
-      "rates": { "input": 0.045, "output": 0.25, "cacheRead": 0.0025 }
-    },
-    "glm-5.3": {
-      "rates": { "input": 1.4, "output": 4.4, "cacheRead": 0.26 }
-    },
-    "glm-5.3-flash": {
-      "rates": { "input": 0.15, "output": 0.5, "cacheRead": 0.03 }
-    },
     "hy4": {
       "rates": { "input": 0.417, "output": 1.2505, "cacheRead": 0.021 }
     },
     "hy4-flash": {
       "rates": { "input": 0.07, "output": 0.281, "cacheRead": 0.003 }
     },
-    "hy4-flash-free": {
-      "rates": { "input": 0.035, "output": 0.1405, "cacheRead": 0.0015 }
+    "mimo-v2.6-flash": {
+      "rates": { "input": 0.14, "output": 0.28, "cacheRead": 0.0028 }
     },
     "mimo-v2.6-pro": {
       "rates": { "input": 0.435, "output": 0.87, "cacheRead": 0.0036 }
     },
     "minimax-m3.1-flash": {
       "rates": { "input": 0.15, "output": 0.6, "cacheRead": 0.015 }
+    },
+    "muse-ember-1.1": {
+      "rates": { "input": 0.07, "output": 0.35, "cacheRead": 0.002 }
+    },
+    "muse-spark-1.3-contributor": {
+      "rates": { "input": 0.1, "output": 0.2, "cacheRead": 0.002 }
     }
   }
 }

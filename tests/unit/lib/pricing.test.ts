@@ -698,20 +698,8 @@ const EXPECTED = {
     rates: rates(8, 40, 0.4),
     ...tier(272_000, rates(16, 60, 0.8)),
   },
-  "gemini-3.6-flash": {
-    rates: rates(0.75, 3.75, 0.075),
-    periods: [{ from: "2027-01-01", rates: rates(1.5, 7.5, 0.15) }],
-  },
-  "gemini-3.8-flash": {
-    rates: rates(0.75, 3.75, 0.075),
-    periods: [{ from: "2027-01-01", rates: rates(1.5, 7.5, 0.15) }],
-  },
   "gemini-4-hydrogen": { rates: rates(1.5, 7.5, 0.075) },
   "gemini-4-carbon": {
-    rates: rates(2, 10, 0.1),
-    periods: [{ from: "2026-12-01", rates: rates(4, 20, 0.2) }],
-  },
-  "gemini-4-argon": {
     rates: rates(2, 10, 0.1),
     periods: [{ from: "2026-12-01", rates: rates(4, 20, 0.2) }],
   },
@@ -724,9 +712,10 @@ const EXPECTED = {
   "glm-5.3-flash": { rates: rates(0.15, 0.5, 0.03) },
   hy4: { rates: rates(0.417, 1.2505, 0.021) },
   "hy4-flash": { rates: rates(0.07, 0.281, 0.003) },
-  "hy4-flash-free": { rates: rates(0.035, 0.1405, 0.0015) },
+  "mimo-v2.6-flash": { rates: rates(0.14, 0.28, 0.0028) },
   "mimo-v2.6-pro": { rates: rates(0.435, 0.87, 0.0036) },
   "minimax-m3.1-flash": { rates: rates(0.15, 0.6, 0.015) },
+  "muse-ember-1.1": { rates: rates(0.07, 0.35, 0.002) },
 };
 
 test("shipped rate table holds the recorded official rates per model and no unconfirmed model", () => {
@@ -747,16 +736,7 @@ test("shipped rate table holds the recorded official rates per model and no unco
   const usage = { input: 1_000_000, output: 0 };
   near(pricer.price("gemini-4-carbon", usage, undefined, "2026-11-30").low, 2);
   near(pricer.price("gemini-4-carbon", usage, undefined, "2026-12-01").low, 4);
-  near(pricer.price("gemini-4-argon", usage, undefined, "2026-12-01").low, 4);
   near(pricer.price("gemini-4-neon", usage, undefined, "2026-11-19").low, 3);
-  near(
-    pricer.price("gemini-3.8-flash", usage, undefined, "2026-12-31").low,
-    0.75
-  );
-  near(
-    pricer.price("gemini-3.8-flash", usage, undefined, "2027-01-01").low,
-    1.5
-  );
 });
 
 test("shipped rate table prices every confirmed model in the sample config", () => {
