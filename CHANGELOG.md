@@ -6,17 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- On Windows, `worktree deliver` retries `git update-index` on its temporary index when `git.exe` exits -1 with no output. Before, the delivery stopped with `fault` and needed a rerun.
-- An OpenCode model that its provider no longer offers fails as `model-not-found`, and a rejected OpenCode login fails as `auth`. Before, both read `empty-output` and each started a resume of the dead session. A slot whose models are all unavailable is still skipped in later rounds ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md)).
-- `help` states `Requires a key` for every keyed ledger record, and the call table shows a `focus` bullet as `{text, evidence}`. A verifier concern that repeats a stored concern (same cycle, ID and `questions` text) is stored once, so it needs one ruling. Diagnostics report an unstored refusal message as not stored and point to the host transcript. The plan template asks for the host repository's fast lint and type check among the automated tests.
-- `review run` and `delegate run` name each configured CLI model that failed, the reason and the model that took over, in the summary and in `fallbacks`. Before, only logs and diagnostics showed the failure ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md)).
-- A review or delegate round that mixes a `nativeSubagentsOnly` slot with a CLI slot returns the native slot to the host before any CLI starts, so both run at the same time. The first call returns `native-pending` with `cliWave: "pending"`; the next runs the CLI slots. A failed native-only slot is still retried on the call after the one that reports it ([ADR 0005](docs/decisions/0005-review-rounds-policy.md)).
-- Plans can name a repo setup command under `### Constraints`. Writers run it in each worktree, and the orchestrator in the integration worktree, before the first command that needs it, so checks in a monorepo load the worktree's own packages instead of the parent checkout's ([ADR 0008](docs/decisions/0008-task-based-plans-and-bounded-parallel-writers.md), [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#common-problems)).
-- Plan, design and `implement` spec approval prompts state the delivery: one local commit (one per increment for a design) and no push. The recorded approval is the instruction to commit ([ADR 0013](docs/decisions/0013-toolkit-and-ledger.md)).
-- Each `dispatch-*` alias skill says to reread `dispatch` and its verb guide, run `session reactivate` and follow `status show --resume` after context compaction; `dispatch` treats compaction as a resume.
-- The child orchestrator brief is the one home for the child-side contract: the child runs no `session init` or `session reactivate`, the host rules defer the child write boundary to the brief, and `implement.md` and `platforms.md` point to the brief instead of restating it.
-- Test cleanup keeps only tests that earn their place under a shorter [testing bar](skills/dispatch/references/templates/quality-bar.md#testing), criterion tests included: a criterion whose tests all go counts as `removed` and keeps its earlier passing evidence. Code review names the cleanup commit in its task summary so reviewers judge each removed test. Cleanup judges tests the diff changed first and ends an oversized reach `DONE` with each unjudged file as a concern; the bar defines a duplicate by the same defect and the same entry point.
-- **Maintainers:** `npm run test:e2e` runs in about half the time (316 s to 157 s on a 16-core Windows host): logic tests moved to the unit tier on stateful fakes whose contract tests prove them against real Git and processes, long e2e files are split, and the reporter warns past a 180 s wall or 60 s per-file budget ([ADR 0026](docs/decisions/0026-e2e-budget-and-verified-fakes.md)).
+## [0.9.1] - 2026-12-16
+
+- **Breaking:** The five canonical documents are redesigned for a first-time reader: the result comes first and detail sits in folds. Plans in the old layout no longer parse, so write them again.
+- **Breaking:** Design lint checks structure instead of prose: it requires `Parallel with` / `Conflicts with` fields and backticked boundary terms, and fails an increment with no requirement or a legacy `Priority` graph header.
+- Lower token and tool-call cost: shorter agent guides and quality rules, smaller briefs for each mode, and one-call forms for common toolkit steps.
+- Approval and code-review gates follow the configured review levels, resume and delivery use the same gate order, and an invalid `config.jsonc` is refused with its error.
+- Plan, design and `implement` spec approval prompts state the delivery: one local commit (one per increment for a design) and no push.
+- A review or delegate round with both a `nativeSubagentsOnly` slot and a CLI slot runs both at the same time.
+- `review run` and `delegate run` name each CLI model that failed, the reason and the model that took over.
+- Plans can name a repo setup command under `### Constraints`, so checks in a monorepo load the worktree's own packages ([Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#common-problems)).
+- Test cleanup removes tests that do not earn their place, and skips changes that touch no test.
+- A run continues after context compaction through any `dispatch-*` alias.
+- Fixes: an unavailable OpenCode model or a rejected login no longer reads as empty output, duplicate verifier concerns are stored once, and `worktree deliver` on Windows retries a silent Git exit.
+- **Maintainers:** `npm run test:e2e` runs in about half the time.
 
 ## [0.9.0] - 2026-12-12
 
