@@ -8,7 +8,7 @@ Governing spec: `{{specPath}}` (governed hash {{specHash}}); {{specScope}}. Thes
 {{design}}
 Governing plan: `{{planPath}}` (governed hash {{planHash}}). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
-Before writing a document that agents read, read the authoring references that Shared plan context or Task scope names (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
+Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
 
 1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there, never in Key Decisions); decide routine choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks and owns plan edits, so report out-of-scope paths and wrong or infeasible plan details to it.
 2. Apply Quality below; local coverage is optional feedback. Run full modified test files and impacted consumers, then pass every Check and contract command. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.

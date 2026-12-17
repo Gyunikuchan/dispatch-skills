@@ -1703,11 +1703,24 @@ test("declared test paths and check cross-references share one grammar", () => {
     "tests/x.rs",
     "tests/test_x_unit.py",
     "src/x.unit.test.ts",
+    "src/__tests__/x.ts",
+    "spec/x_spec.rb",
+    "Cart.Tests/Setup.cs",
+    "src/CartTests.cs",
+    "AppTests/Cart.swift",
   ]) {
     assert.ok(isTestPath(path), path);
   }
 
-  for (const path of ["src/testing.ts", "src/contest.ts"]) {
+  for (const path of [
+    "src/testing.ts",
+    "src/contest.ts",
+    "src/latest/x.ts",
+    "src/PodSpec.java",
+    "docs/spec.md",
+    ".github/workflows/test.yml",
+    "tools/optimise-tests/run.ts",
+  ]) {
     assert.ok(!isTestPath(path), path);
   }
 

@@ -241,9 +241,9 @@ export const lintCoveredByCriteria = (
 
 // SECTION: Test paths
 
-// Common test-path conventions; a hint only. Declared `Tests:` drive decisions.
+// A hint from the naming style, not a list of languages; declared `Tests:` drive decisions. Camel-case "Spec" and bare "test.*" or "spec.*" files do not count, because `PodSpec`, `spec.md` and a CI `test.yml` are not tests.
 const TEST_PATH =
-  /(?:^|\/)(?:tests?|__tests__|specs?)\/|[._-](?:test|spec)s?\.[^/]+$|(?:^|\/)test_[^/]+\.[^/]+$/iu;
+  /(?:(?:^|\/)_*[Tt]|\.[Tt]|[A-Za-z0-9]T)ests?_*\/|(?:^|\/)[Ss]pecs?\/|(?:^|\/)[Tt]est_[^/]+\.[^/]+$|(?:[._-][Tt]|[A-Za-z0-9]T)ests?\.[^/]+$|[._-][Ss]pecs?\.[^/]+$/u;
 
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 

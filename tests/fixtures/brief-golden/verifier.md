@@ -1,6 +1,6 @@
 # Runtime verification brief
 
-Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: `<session>/verification/1/assignment.json`. Your write scope is evidence under `<session>/verification`, never the read-only assignment. Edit no tests and add no checks; this overrides any focus text. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning. Disposable repositories you create and remove are excepted for records of any authority: run candidate checkout code against them, never the real session.
+Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: `<session>/verification/1/assignment.json`. Your write scope is evidence under `<session>/verification`, never the read-only assignment. Edit no tests and add no checks; this overrides any focus text. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 
 ## Objective
 

@@ -150,7 +150,7 @@ test("markdown links resolve to files and headings and carry no machine-local pa
   }
 });
 
-test("SKILL.md or a verb guide routes to every reference", () => {
+test("SKILL.md or a verb guide routes to every reference that host runs read", () => {
   const skill = read(`${root}SKILL.md`);
 
   const routed = new Set(
@@ -166,7 +166,7 @@ test("SKILL.md or a verb guide routes to every reference", () => {
   }
 
   for (const file of refs.filter(
-    (v) => v !== "glossary" && v !== "diagnostics"
+    (v) => !["glossary", "diagnostics", "self-build"].includes(v)
   )) {
     assert.ok(routed.has(`references/${file}.md`), file);
   }

@@ -250,13 +250,6 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/self-build.md": {
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
   "references/spec-stage.md#approval": {
     design: true,
     plan: true,
@@ -352,35 +345,35 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   // NOTE: the principled quality bar and the review-prompt rules that moved into it shrink the design, review, plan and implement figures; each resets to its measured value.
   design: {
-    distinct: 55_385,
-    workload: 55_385,
-    editableDistinct: 44_185,
-    editableWorkload: 44_185,
+    distinct: 55_357,
+    workload: 55_357,
+    editableDistinct: 44_144,
+    editableWorkload: 44_144,
   },
   review: {
-    distinct: 37_685,
-    workload: 37_685,
-    editableDistinct: 27_943,
-    editableWorkload: 27_943,
+    distinct: 37_672,
+    workload: 37_672,
+    editableDistinct: 27_917,
+    editableWorkload: 27_917,
   },
   verify: {
-    distinct: 26_307,
-    workload: 26_307,
-    editableDistinct: 24_840,
-    editableWorkload: 24_840,
+    distinct: 26_240,
+    workload: 26_240,
+    editableDistinct: 24_773,
+    editableWorkload: 24_773,
   },
   plan: {
-    distinct: 63_462,
-    workload: 63_462,
-    editableDistinct: 48_312,
-    editableWorkload: 48_312,
+    distinct: 63_456,
+    workload: 63_456,
+    editableDistinct: 48_293,
+    editableWorkload: 48_293,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 68_541,
-    workload: 68_541,
-    editableDistinct: 55_089,
-    editableWorkload: 55_089,
+    distinct: 68_493,
+    workload: 68_493,
+    editableDistinct: 55_028,
+    editableWorkload: 55_028,
   },
 };
 
@@ -984,27 +977,28 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines.
   { label: "host brief", portable: 4782 },
   // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; the bar states each rule as a principle with its reason and defines the simplicity floor once, so the pack drops from 8,954 B while it still carries every hard rule.
-  { label: "writer brief", portable: 8934 },
+  { label: "writer brief", portable: 8912 },
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line.
   { label: "increment orchestrator brief", portable: 6079 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
-  { label: "explorer brief (pre-spec map)", portable: 8149 },
-  { label: "explorer brief (scope map)", portable: 8975 },
+  { label: "explorer brief (pre-spec map)", portable: 8059 },
+  { label: "explorer brief (scope map)", portable: 8885 },
   { label: "explorer brief (research)", portable: 3524 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the lead research brief.
   { label: "explorer brief (solo research)", portable: 1447 },
-  { label: "test-cleanup brief", portable: 5664 },
-  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before; the brief states only its mode's test-command or evidence clause and no `none` assignment clause.
-  { label: "verifier brief", portable: 5518 },
+  // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses.
+  { label: "test-cleanup brief", portable: 5701 },
+  // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before; the brief states only its mode's test-command or evidence clause and no `none` assignment clause.
+  { label: "verifier brief", portable: 5363 },
   { label: "fix-review-lite brief", portable: 3738 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_324 },
+  { label: "review prompt (code)", portable: 13_337 },
   // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include.
-  { label: "review prompt (plan)", portable: 15_132 },
+  { label: "review prompt (plan)", portable: 15_145 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 14_984 },
-  // NOTE: the raise carries the limits on `Form` (form only, never over correctness or security) and on the live-disable check (risky live changes only), which the design prompt has no other cut to offset.
-  { label: "review prompt (design)", portable: 11_277 },
+  { label: "review prompt (plan, native slot)", portable: 14_997 },
+  // NOTE: the raise carries the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which the design prompt has no other cut to offset.
+  { label: "review prompt (design)", portable: 11_290 },
 ];
 
 export interface ReportOptions {

@@ -195,7 +195,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
   assert.ok(skillText.includes("## Routing\n"));
   const missing = "references/absent.md";
   const staleGuide = "references/decision-frame.md";
-  const staleSkill = "references/self-build.md";
+  const staleSkill = "references/toolkit.md";
 
   const edited = new Map([
     [guide, guideText.replaceAll("](../decision-frame.md)", "](../absent.md)")],

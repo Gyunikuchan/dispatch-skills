@@ -752,7 +752,7 @@ test("the lint command has no placeholder, quotes its paths and passes as writte
   });
 });
 
-test("the brief permits candidate code against disposable repositories and keeps the real-session ban", async () => {
+test("the brief bans Git writes and the toolkit in the checkout and session", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -763,12 +763,7 @@ test("the brief permits candidate code against disposable repositories and keeps
 
     const [brief = ""] = briefs;
 
-    assert.match(
-      brief,
-      // NOTE: anchor: the verifier brief exception that lets candidate code run against disposable repositories only.
-      /Disposable repositories you create and remove are excepted for records of any authority: run candidate checkout code against them, never the real session\./u
-    );
-    // NOTE: anchor: the verifier brief ban that the exception above narrows.
+    // NOTE: anchor: the verifier brief ban that keeps checkouts and session records intact.
     assert.match(brief, /Run no Git write commands or Dispatch toolkit/u);
   } finally {
     f.cleanup();

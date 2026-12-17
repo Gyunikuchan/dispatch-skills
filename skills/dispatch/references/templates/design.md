@@ -95,7 +95,7 @@ _No reviews conducted yet._
 - Layout and orientation: follow the [authoring rules](quality-bar.md#spec) and [visual-aid guide](../artifact-readability.md); show existing structure and proposed boundaries.
 - Risks and rollback: when material, explain reversibility, affected consumers and effects that persist.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
-- Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`skills/dispatch/references/`), not file lists.
+- Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
 - Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets with only a file count or placeholder. Keep contract fields in the `Increment contract` block. A child plan must restate every backticked contract of `Rollback boundary` and `Affected contracts`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
 - Grounding leads are optional: record user preferences in the spec (REQ, DEC or Constraint) and architectural choices as ADs. Phrase tentative hints as questions or leads; omit unverified `path:line` citations.
 - Alternatives & Decisions: keep each AD's **Decision** and **Rationale** visible; fold trade-offs and rejected alternatives. A missing AD fold, or contract fields outside theirs, is `unfolded-section`.

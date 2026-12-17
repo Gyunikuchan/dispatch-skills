@@ -29,7 +29,7 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 - **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency and races.
 - **security** — Attackers exploit what goes unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
 - **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index filter or sort columns if that load needs it.
-- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across OS, shell, path and encoding.
+- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across supported OS, shells, paths and encodings.
 - **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration, and a way to disable a risky live change without a redeploy.
 - **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
 

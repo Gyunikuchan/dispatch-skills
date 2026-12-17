@@ -68,5 +68,3 @@ Follow `hostRules` for every launch, continuation, reply and write boundary.
 ## Invariants and recovery
 
 Every agent keeps its [role write scope](references/templates/dispatch-rules.md#write-boundaries) and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
-
-For Dispatch changes, use [self-build](references/self-build.md).

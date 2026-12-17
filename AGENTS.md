@@ -51,7 +51,7 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 - **Test layers:** Test each behaviour at the cheapest layer that can observe it, because every layer up costs on every run: in memory by default, physical FS only for byte/storage checks, `tests/e2e/` only when the oracle needs real Git, process, or OS semantics. Keep `npm run test:e2e` within 180s wall and each e2e file within 60s (the reporter warns): test logic through fakes in the unit tier, and keep in `tests/e2e/` the contract tests that prove each fake matches its real dependency. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
 - **Pack ceilings:** Keep text rendered into actor packs within `PACK_CEILINGS`, which `npm test` enforces through `tests/integration/path-bytes.test.ts`; `node scripts/path-bytes.ts --report` prints them.
 - **Pinned files in plans:** The task whose change can exceed a size ceiling or alter a golden owns that file as `[MODIFY]` or `[GENERATED]`, because an unowned one fails only at final integration.
-- **Toolkit changes:** Test every caller family, including failures after each durable boundary.
+- **Toolkit changes:** Test every caller family, including failures after each durable boundary. Run candidate toolkit code only against disposable repositories that you create and remove, never the real session, because a candidate defect can corrupt its records.
 - **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan.
 
 ## Long-Running Work and Handoff

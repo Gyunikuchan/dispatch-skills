@@ -65,8 +65,6 @@ Cover each surface the request can reach and no other. Coverage sets completenes
 - docs, references, generated artifacts and string-keyed sites
 - platform branches
 
-For a template or prompt edit, trace its renderer and generated consumers into Coverage.
-
 For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
 
 ## Map, budget and output

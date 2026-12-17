@@ -8,7 +8,7 @@ Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
 Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:856441fa280a30d0ba3d05cc9b739b094b0e07e9da4de93d755c46f8b804b22a). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
-Before writing a document that agents read, read the authoring references that Shared plan context or Task scope names (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
+Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
 
 1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there, never in Key Decisions); decide routine choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks and owns plan edits, so report out-of-scope paths and wrong or infeasible plan details to it.
 2. Apply Quality below; local coverage is optional feedback. Run full modified test files and impacted consumers, then pass every Check and contract command. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
@@ -71,7 +71,7 @@ For a review fix, leave the original `<session>/.state/briefs/T1-1.report.md` un
 - **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency and races.
 - **security** — Attackers exploit what goes unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
 - **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index filter or sort columns if that load needs it.
-- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across OS, shell, path and encoding.
+- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across supported OS, shells, paths and encodings.
 - **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 

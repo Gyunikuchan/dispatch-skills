@@ -66,7 +66,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across OS, shell, path and encoding.
+- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across supported OS, shells, paths and encodings.
 
 <!-- for: code,plan,design -->
 
