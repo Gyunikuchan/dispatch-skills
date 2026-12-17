@@ -614,7 +614,7 @@ const hostBriefFile = (session: string) =>
   path.join(session, ".state", "briefs", "host.md");
 
 const recoveryInstructions = (session: string) =>
-  `Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
+  `Ground first unless earlier grounding still holds. Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
 
 /** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (

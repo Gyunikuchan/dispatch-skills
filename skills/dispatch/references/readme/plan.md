@@ -2,7 +2,7 @@
 
 Use `plan` when the change can be delivered and verified as one coherent unit.
 
-Dispatch first settles a governing spec and asks you to confirm its exact contents before plan authoring at every level. You also approve the resulting plan before implementation, unless your `plan-review` target for the level is `0` (the sample sets `low` to `0`); then Dispatch proceeds after spec confirmation and shows the plan at handoff. A standalone plan pins that spec version; an increment plan names its governing design increment, and the design pins the spec. Each success criterion names the spec requirements it proves. See [document layers](concepts.md#spec-design-and-plan).
+Dispatch first grounds the request, settles a governing spec and asks you to confirm its exact contents before plan authoring at every level. You also approve the resulting plan before implementation, unless your `plan-review` target for the level is `0` (the sample sets `low` to `0`); then Dispatch proceeds after spec confirmation and shows the plan at handoff. A standalone plan pins that spec version; an increment plan names its governing design increment, and the design pins the spec. Each success criterion names the spec requirements it proves. See [document layers](concepts.md#spec-design-and-plan).
 
 If intent changes during standalone planning, the host updates the spec and returns to plan authoring. A stale increment plan needs design revision first. Approve the new spec contents where required before authoring continues; older approval does not cover a changed version.
 

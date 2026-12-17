@@ -86,7 +86,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
     links: {
       "references/spec-authoring.md#resolve-and-author":
         conditional("No current spec"),
-      "references/grounding.md#scope-round": unconditional,
+      "references/grounding.md#phases": unconditional,
       [`${BAR}#shared`]: unconditional,
       [`${BAR}#spec`]: unconditional,
       [`${BAR}#design`]: unconditional,
@@ -97,7 +97,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
       "references/platforms.md#child-orchestrators": conditional("brief"),
-      "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
       "references/spec-stage.md#approval": conditional("otherwise"),
@@ -153,9 +152,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
     links: {
       "references/spec-authoring.md#resolve-and-author":
         conditional("No current spec"),
-      "references/grounding.md#scope-round": unconditional,
-      "references/grounding.md#design-increments":
-        conditional("increment plan"),
+      "references/grounding.md#phases": unconditional,
       [`${BAR}#shared`]: unconditional,
       [`${BAR}#spec`]: unconditional,
       [`${BAR}#plan`]: unconditional,
@@ -178,9 +175,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/verbs/design.md": conditional("authoring a design"),
       "references/verbs/design.md#implement-an-approved-design":
         conditional("supplied design"),
-      "references/grounding.md#scope-round": unconditional,
-      "references/grounding.md#design-increments":
-        conditional("design increment"),
+      "references/grounding.md#phases": conditional("authors"),
       "references/spec-stage.md#run-level": conditional("authors the plan"),
       "references/review-coverage.md#failed-slot-coverage": conditional("slot"),
       "references/review-coverage.md#repository-changes-from-native-voices":
@@ -220,6 +215,13 @@ export const MANIFEST: Record<PathName, PathManifest> = {
 
 /** Every relative link in SKILL.md; true marks a read that the path makes on every normal run. */
 export const SKILL_LINKS = {
+  "references/grounding.md": {
+    design: true,
+    plan: true,
+    implement: true,
+    review: true,
+    verify: true,
+  },
   "references/decision-frame.md#user-gate-boundaries": {
     design: false,
     plan: false,
@@ -346,37 +348,38 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the approval-commit line in `decision-frame.md` (design, plan, verify), the worktree-setup note in the plan template (plan) and the setup and commit-consent steps in the implement guide (implement) move the figures, and each resets to its measured value; `SKILL.md` ends at its old size and the review figures stay.
   // NOTE: the I04 `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
   // NOTE: the host-lint clause in the plan template's Automated Tests note moves the plan figures, and the review figures drop 10 bytes of slack; each resets to its measured value.
+  // NOTE: the ground-first rule in `SKILL.md` makes the whole of `grounding.md` a read of every path, so the implement, review and verify figures rise; the design and plan figures drop because the shorter guide replaces three grounding sections.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
-    distinct: 56_035,
-    workload: 56_035,
-    editableDistinct: 44_941,
-    editableWorkload: 44_941,
+    distinct: 55_411,
+    workload: 55_411,
+    editableDistinct: 44_317,
+    editableWorkload: 44_317,
   },
   review: {
-    distinct: 34_137,
-    workload: 34_137,
-    editableDistinct: 24_447,
-    editableWorkload: 24_447,
+    distinct: 37_765,
+    workload: 37_765,
+    editableDistinct: 28_075,
+    editableWorkload: 28_075,
   },
   verify: {
-    distinct: 22_679,
-    workload: 22_679,
-    editableDistinct: 21_212,
-    editableWorkload: 21_212,
+    distinct: 26_307,
+    workload: 26_307,
+    editableDistinct: 24_840,
+    editableWorkload: 24_840,
   },
   plan: {
-    distinct: 64_179,
-    workload: 64_179,
-    editableDistinct: 48_674,
-    editableWorkload: 48_674,
+    distinct: 63_978,
+    workload: 63_978,
+    editableDistinct: 48_473,
+    editableWorkload: 48_473,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 66_891,
-    workload: 66_891,
-    editableDistinct: 53_167,
-    editableWorkload: 53_167,
+    distinct: 69_054,
+    workload: 69_054,
+    editableDistinct: 55_330,
+    editableWorkload: 55_330,
   },
 };
 
@@ -984,8 +987,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line.
   { label: "increment orchestrator brief", portable: 6079 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
-  { label: "explorer brief (pre-spec map)", portable: 8238 },
-  { label: "explorer brief (scope map)", portable: 9064 },
+  { label: "explorer brief (pre-spec map)", portable: 8207 },
+  { label: "explorer brief (scope map)", portable: 9033 },
   { label: "explorer brief (research)", portable: 3556 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the lead research brief.
   { label: "explorer brief (solo research)", portable: 1479 },

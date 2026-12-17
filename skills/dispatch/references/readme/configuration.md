@@ -84,7 +84,7 @@ From the Dispatch skill folder, run:
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call prints the session `path`, the `hostRules` (your host's launch, continuation, reply and write-boundary rules, plus its OS rules), the `instructions` (follow `hostRules`; `<session>/.state/briefs/host.md` keeps a copy for recovery after compaction) and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
+One `session init` call prints the session `path`, the `hostRules` (your host's launch, continuation, reply and write-boundary rules, plus its OS rules), the `instructions` (start with grounding, reusing earlier grounding that still holds, then follow `hostRules`; `<session>/.state/briefs/host.md` keeps a copy for recovery after compaction) and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
 
 | `doctor` field | What it shows |
 | --- | --- |

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Every run grounds first with explorers, or with earlier grounding that still holds, before it answers or proposes, standalone review included.
+
 ## [0.9.1] - 2026-12-16
 
 - **Breaking:** The five canonical documents are redesigned for a first-time reader: the result comes first and detail sits in folds. Plans in the old layout no longer parse, so write them again.

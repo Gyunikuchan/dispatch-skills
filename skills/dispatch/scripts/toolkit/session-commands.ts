@@ -827,7 +827,7 @@ export const hostSession = ({
     path: session.path,
     reused: session.reused,
     hostRules,
-    instructions: `Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
+    instructions: `Ground first unless earlier grounding still holds. Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
     doctor,
     hint: sessionInitHint(session.reused),
     ...(init && {

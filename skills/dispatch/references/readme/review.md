@@ -2,7 +2,7 @@
 
 Use `review` when a design, plan, working tree, or Git range already exists and you want evidence-backed findings.
 
-Every review has a governing spec. Dispatch follows an artifact's governing references or reuses the session spec. If none exists, your host writes it from the full discussion and the diff, labels inferred requirements, and records your decisions only with evidence. Standalone code review adds no authoring approval gate. Reviewers read the whole spec; supply intended outcomes there instead of the removed `--context` option. See [document layers](concepts.md#spec-design-and-plan).
+Dispatch grounds the review target with explorers before it authors a spec or routes reviewers. Every review has a governing spec. Dispatch follows an artifact's governing references or reuses the session spec. If none exists, your host writes it from the full discussion, the diff and the map, labels inferred requirements, and records your decisions only with evidence. Standalone code review adds no authoring approval gate. Reviewers read the whole spec; supply intended outcomes there instead of the removed `--context` option. See [document layers](concepts.md#spec-design-and-plan).
 
 Design and plan reviews assess intent first: missing requirements, contradicted decisions and flawed assumptions. Your host settles findings from the spec and recorded decisions where possible, and asks you when evidence leaves intent unresolved. An answer that changes intent updates the spec and can require re-planning or design revision before review resumes. Completed work and review history are preserved; [recovery guidance](troubleshooting.md#resolve-spec-and-intent-changes) explains each case.
 
@@ -33,7 +33,8 @@ Your host decides `patch`, `rewrite` and `re-author` of a plan or design without
 
 ```mermaid
 flowchart TD
-    User(["👤 Design, plan,<br/>working tree, or Git range"]) --> Spec["📄 Reuse or author<br/>governing spec"]
+    User(["👤 Design, plan,<br/>working tree, or Git range"]) --> Ground["🔍 Ground the target<br/>(explorers)"]
+    Ground --> Spec["📄 Reuse or author<br/>governing spec"]
     Spec --> Route["🧭 Infer kind; route reviewers"]
     Route --> Review["⚡ Independent reviews"]
     Review --> Rule{"⚖️ Finding backed by<br/>evidence and intent?"}

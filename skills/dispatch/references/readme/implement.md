@@ -2,7 +2,7 @@
 
 Use `implement` to deliver a requirement or continue from a settled plan or approved design.
 
-An objective first settles the spec, and you confirm its exact contents before plan authoring at every level. You also approve the plan or design before implementation, unless the level's `plan-review` target is `0` (the sample sets `low`); then Dispatch proceeds after spec confirmation and shows the plan at handoff. A supplied plan or design reuses its governing spec directly or through the design's Parent pin. Approving the plan or design also approves the one local commit that delivery makes (one per increment for a design), never a push; the prompt says so. Existing approvals are reused only for the versions they cover. See [document layers](concepts.md#spec-design-and-plan).
+Dispatch first grounds the objective, settles the spec, and you confirm its exact contents before plan authoring at every level. You also approve the plan or design before implementation, unless the level's `plan-review` target is `0` (the sample sets `low`); then Dispatch proceeds after spec confirmation and shows the plan at handoff. A supplied plan or design reuses its governing spec directly or through the design's Parent pin. Approving the plan or design also approves the one local commit that delivery makes (one per increment for a design), never a push; the prompt says so. Existing approvals are reused only for the versions they cover. See [document layers](concepts.md#spec-design-and-plan).
 
 ## What happens
 

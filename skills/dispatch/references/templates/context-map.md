@@ -20,7 +20,7 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ## Coverage
 
-- <surface the change can reach>: `path:line`[, …] | not covered — <reason>
+- <surface the request can reach>: `path:line`[, …] | not covered — <reason>
 
 ## Precedent
 

@@ -5,7 +5,7 @@
 {{objective}}
 
 <!-- kind: map -->
-Map the landscape around the planned decision (constraints, consumers, reuse candidates, conventions and precedent) so grilling, design and planning miss no load-bearing detail.
+Map the landscape around the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
 
 <!-- /kind: map -->
 ## Questions
@@ -56,7 +56,7 @@ List unresolved dynamic dispatch under `Not covered`.
 
 ## Coverage
 
-Cover each surface the change can break, with no entry for one it cannot reach. Coverage sets completeness, not search order. Give each surface's refs, or `Not covered — <reason>`. High-miss surfaces:
+Cover each surface the request can reach and no other. Coverage sets completeness, not search order. Give each surface's refs, or `Not covered — <reason>`. High-miss surfaces:
 
 - entry points and the validation gates each new or changed input crosses
 - callers of each symbol to change, and tests and fixtures that call each changed shared helper or symbol
@@ -74,7 +74,7 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file.<!-- nesting --> A nested explorer writes its assigned partial map in `{{session}}`.<!-- /nesting -->
 
 
-Keep this map within {{mapBudget}} UTF-8 bytes: `lint run` warns above it and fails above 32,768. Compress wording while retaining every entry and `Not covered` item.
+Size this map to the request: {{mapBudget}} UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
 
 Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. <!-- nesting -->The lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
 <!-- /nesting --><!-- solo -->Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.

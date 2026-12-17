@@ -8,7 +8,7 @@ Follow a supplied plan or design's Parent pins to the governing spec; an increme
 
 When a verb needs a new spec, including `review` when no spec exists, use this sequence:
 
-1. **Ground.** Ground the domain under [grounding guidance](grounding.md) before intent refinement, deriving explorer questions from the request. Propose no solution, scope or option before grounding completes, since options built before the facts rest on guesses.
+1. **Ground.** Ground under the [base-layer rule](../SKILL.md#base-orchestrator-layer) before intent refinement, deriving explorer questions from the request.
 2. **Critique and refine.** For `plan`, `design`, or an `implement` that authors its plan or design, test the request against grounded facts before detailed questions, because a wrong premise costs the user more attention once detailed questions rest on it. Skip it for `review` without a spec.
    - **Open.** Start the first user exchange (grilling round 1, or Confirm) with a short restatement of the request and the grounded facts that bear on it: current behavior, what the change touches and verified Surprises.
    - **Lenses.** Check **problem** (the right problem or a symptom), **approach** (a simpler path or an existing mechanism), **scope** (trim or split independent subsystems) and **cost and risk** (dependencies, compatibility and user-gate effects). On problem, scope and cost-and-risk, present an alternative only when it is materially better on the lens and not worse on intent; otherwise state in one line that the premise holds, with the reason.

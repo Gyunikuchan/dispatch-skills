@@ -4,7 +4,7 @@
 
 Map the fixture area before planning.
 
-Map the landscape around the planned decision (constraints, consumers, reuse candidates, conventions and precedent) so grilling, design and planning miss no load-bearing detail.
+Map the landscape around the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
 
 ## Questions
 
@@ -67,7 +67,7 @@ List unresolved dynamic dispatch under `Not covered`.
 
 ## Coverage
 
-Cover each surface the change can break, with no entry for one it cannot reach. Coverage sets completeness, not search order. Give each surface's refs, or `Not covered — <reason>`. High-miss surfaces:
+Cover each surface the request can reach and no other. Coverage sets completeness, not search order. Give each surface's refs, or `Not covered — <reason>`. High-miss surfaces:
 
 - entry points and the validation gates each new or changed input crosses
 - callers of each symbol to change, and tests and fixtures that call each changed shared helper or symbol
@@ -84,7 +84,7 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. A nested explorer writes its assigned partial map in `<session>`.
 
-Keep this map within 16,384 UTF-8 bytes: `lint run` warns above it and fails above 32,768. Compress wording while retaining every entry and `Not covered` item.
+Size this map to the request: 16,384 UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
 
 Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. The lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
 
@@ -121,7 +121,7 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ## Coverage
 
-- <surface the change can reach>: `path:line`[, …] | not covered — <reason>
+- <surface the request can reach>: `path:line`[, …] | not covered — <reason>
 
 ## Precedent
 

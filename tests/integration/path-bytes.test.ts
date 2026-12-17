@@ -990,8 +990,8 @@ const showIncompleteCommit = (args: string[]) => {
 
   const text = readFile(rel);
 
-  return rel === "references/grounding.md"
-    ? text.replace("## Check and recover", "## Removed section")
+  return rel === "references/templates/quality-bar.md"
+    ? text.replace("\n## plan\n", "\n## removed\n")
     : text;
 };
 
