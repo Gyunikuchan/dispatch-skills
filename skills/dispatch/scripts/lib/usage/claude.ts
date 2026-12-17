@@ -34,30 +34,45 @@ import type {
 } from "./rows.ts";
 import { addCounters } from "./rows.ts";
 
-// The launch prompt of a subagent is the first record of its transcript, when that record is a user message.
+// The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
 const launchPromptOf = (text: string): string | undefined => {
-  const first = text.trimStart().split("\n", 1)[0] ?? "";
-  let prompt: string | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) {
+      continue;
+    }
 
-  try {
-    const entry = row(JSON.parse(first));
-    const content = row(entry?.["message"])?.["content"];
+    let entry: ReturnType<typeof row>;
 
-    if (entry?.["type"] === "user") {
-      if (typeof content === "string") {
-        prompt = content;
-      } else if (Array.isArray(content)) {
-        prompt = content
+    try {
+      entry = row(JSON.parse(line));
+    } catch {
+      // NOTE: An unparsable record leaves the prompt unknown.
+      return undefined;
+    }
+
+    if (entry?.["type"] === "assistant") {
+      return undefined;
+    }
+
+    if (entry?.["type"] !== "user") {
+      continue;
+    }
+
+    const content = row(entry["message"])?.["content"];
+
+    if (typeof content === "string") {
+      return content;
+    }
+
+    return Array.isArray(content)
+      ? content
           .map((block: unknown) => row(block)?.["text"])
           .filter((value): value is string => typeof value === "string")
-          .join("\n");
-      }
-    }
-  } catch {
-    // NOTE: An unparsable first record leaves the prompt unknown.
+          .join("\n")
+      : undefined;
   }
 
-  return prompt;
+  return undefined;
 };
 
 const claudeStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
@@ -169,7 +184,7 @@ export const collectClaudeUsage = (
           firstAt: number;
           model: string;
           effort: string | null;
-          usage: Counters;
+          calls: ClaudeCalls;
         }
       >();
 
@@ -304,12 +319,18 @@ export const collectClaudeUsage = (
           continue;
         }
 
+        const calls = claudeCalls(message["usage"], usage);
+
+        if (calls.malformed > 0) {
+          note(notes, role, "unparsed lines", calls.malformed);
+        }
+
         messages.set(message["id"], {
           at,
           firstAt: messages.get(message["id"])?.firstAt ?? at,
           model: message["model"],
           effort: typeof entry["effort"] === "string" ? entry["effort"] : null,
-          usage,
+          calls,
         });
       }
 
@@ -323,43 +344,68 @@ export const collectClaudeUsage = (
           continue;
         }
 
-        const { input, output, ...cache } = entry.usage;
         hits += 1;
         const tracker = toolUseById.get(id);
         const toolCalls = tracker ? tracker.ids.size + tracker.unnamed : 0;
+        const stage = stageAt(query.stages, entry.at);
 
-        const hostRow: UsageRow & { stage: HostStage } = {
-          stage: stageAt(query.stages, entry.at),
-          role: role === "host" ? rootRole : role,
-          model: entry.model,
-          effort: entry.effort,
-          depth,
-          atMs: entry.at,
-          reasoningInOutput: true,
-          turns: 1,
-          toolCalls,
-          toolTurns: toolCalls > 0 ? 1 : 0,
-          input,
-          output,
-          ...(dispatchRole !== undefined && { dispatchRole }),
-          ...cache,
-        };
+        // A streaming update can cross the boundary of the launch that owns the message.
+        const start = options?.responseStartMs;
 
-        if (result.response) {
-          hostRow.responseActor = file;
+        const crossing =
+          result.response !== undefined &&
+          start !== undefined &&
+          (entry.firstAt < start || entry.firstAt > query.endMs);
 
-          // A streaming update can cross the boundary of the launch that owns the message.
-          const start = options?.responseStartMs;
+        const modelCalls = [
+          ...entry.calls.main.map((usage, index) => ({
+            usage,
+            model: entry.model,
+            effort: entry.effort,
+            advisor: false,
+            first: index === 0,
+          })),
+          ...entry.calls.advisors.map(({ model, usage }) => ({
+            usage,
+            model,
+            effort: null,
+            advisor: true,
+            first: false,
+          })),
+        ];
 
-          if (
-            start !== undefined &&
-            (entry.firstAt < start || entry.firstAt > query.endMs)
-          ) {
+        for (const call of modelCalls) {
+          const { input, output, ...cache } = call.usage;
+          const tools = call.first ? toolCalls : 0;
+
+          const hostRow: UsageRow & { stage: HostStage } = {
+            stage,
+            role: role === "host" ? rootRole : role,
+            model: call.model,
+            effort: call.effort,
+            depth,
+            atMs: entry.at,
+            reasoningInOutput: true,
+            turns: call.first ? 1 : 0,
+            toolCalls: tools,
+            toolTurns: tools > 0 ? 1 : 0,
+            input,
+            output,
+            ...(dispatchRole !== undefined && { dispatchRole }),
+            ...cache,
+          };
+
+          if (result.response) {
+            hostRow.responseActor = file;
+          }
+
+          // An advisor call is another context, so it is no response of the agent.
+          if (call.advisor || crossing) {
             hostRow.skipResponse = true;
           }
-        }
 
-        result.rows.push(hostRow);
+          result.rows.push(hostRow);
+        }
       }
 
       if (role === "host" && !hits && !result.unavailable) {
@@ -488,6 +534,82 @@ const claudeCounters = (usage: unknown, valid: (v: unknown) => v is number) => {
   }
 
   return out;
+};
+
+/** The model calls of one Claude message: the main calls, and each advisor call as a call of its own model. */
+interface ClaudeCalls {
+  main: Counters[];
+  advisors: { model: string; usage: Counters }[];
+  /** Advisor entries that lack a model or valid counters. */
+  malformed: number;
+}
+
+/** One `usage.iterations` entry: its counters and its own cache-write split, which `usage` holds for all main calls together. */
+const iterationCounters = (entry: unknown) => {
+  const part = mapCounters(entry, CLAUDE_FIELDS, counter);
+
+  if (part) {
+    ownCacheSplit(part, entry);
+  }
+
+  return part;
+};
+
+/** Whether the calls add up to `top`; an absent optional counter counts as 0. */
+const sumsTo = (parts: readonly Counters[], top: Counters) => {
+  const sum: Counters = { input: 0, output: 0 };
+
+  for (const part of parts) {
+    addCounters(sum, part);
+  }
+
+  return (
+    parts.length > 0 &&
+    sum.input === top.input &&
+    sum.output === top.output &&
+    (sum.cacheRead ?? 0) === (top.cacheRead ?? 0) &&
+    (sum.cacheWrite ?? 0) === (top.cacheWrite ?? 0)
+  );
+};
+
+/** Uses the main calls only when they add up to the top-level `usage`, so a call list that is absent or disagrees leaves the one top-level call. The advisor is never in the top level, so every valid advisor entry counts either way. */
+const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
+  const iterations = row(usage)?.["iterations"];
+  const entries: unknown[] = Array.isArray(iterations) ? iterations : [];
+  const main: Counters[] = [];
+  const advisors: ClaudeCalls["advisors"] = [];
+  let mainValid = true;
+  let malformed = 0;
+
+  for (const raw of entries) {
+    const entry = row(raw);
+    const type = entry?.["type"];
+
+    if (type === "message") {
+      const part = iterationCounters(entry);
+
+      if (part) {
+        main.push(part);
+      } else {
+        mainValid = false;
+      }
+    } else if (type === "advisor_message") {
+      const part = iterationCounters(entry);
+      const model = entry?.["model"];
+
+      if (part && typeof model === "string" && model) {
+        advisors.push({ model, usage: part });
+      } else {
+        malformed += 1;
+      }
+    }
+  }
+
+  return {
+    main: mainValid && sumsTo(main, top) ? main : [top],
+    advisors,
+    malformed,
+  };
 };
 
 export const claudeCode: HostUsageAdapter = {

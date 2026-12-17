@@ -344,6 +344,53 @@ test("opencode host usage reports no records only when no valid message remains"
   ]);
 });
 
+test("opencode compaction record adds tokens to its model with no turn or tool call", () => {
+  const result = readHostUsage(
+    "opencode",
+    input,
+    port(() => ({
+      messages: [
+        message(0, 3000, "opencode-go/m", "high", 10, 2, { toolCalls: 1 }),
+        message(0, 3500, "opencode-go/m", "high", 400, 30, {
+          cacheRead: 20,
+          compaction: true,
+        }),
+      ],
+      skipped: 0,
+      truncated: null,
+    }))
+  );
+
+  assert.equal(result.rows.length, 1);
+
+  const [folded] = result.rows;
+
+  assert.equal(folded?.turns, 1);
+  assert.equal(folded?.toolCalls, 1);
+  assert.equal(folded?.input, 410);
+  assert.equal(folded?.output, 32);
+  assert.equal(folded?.cacheRead, 20);
+  assert.deepEqual(folded?.bands?.le100k, {
+    input: 410,
+    output: 32,
+    cacheRead: 20,
+  });
+  assert.equal(result.responses?.length, 1);
+
+  const [response] = result.responses ?? [];
+
+  assert.equal(response?.observed, 1);
+  assert.equal(response?.uncachedInput, 10);
+  assert.equal(response?.toolCalls, 1);
+
+  assert.deepEqual(response?.models?.["opencode-go/m#high"], {
+    input: 410,
+    output: 32,
+    cacheRead: 20,
+    bands: { le100k: { input: 410, output: 32, cacheRead: 20 } },
+  });
+});
+
 test("opencode usage row fields carry time, depth and reasoning semantics", async () => {
   await Promise.resolve();
 

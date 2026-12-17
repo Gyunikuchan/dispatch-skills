@@ -1596,3 +1596,83 @@ test("child session ids stay on the raw read and never reach folded facts", () =
     unavailable: "no adapter",
   });
 });
+
+const tokens = (inputTokens: number, outputTokens: number) => ({
+  input_tokens: inputTokens,
+  output_tokens: outputTokens,
+});
+
+const advisorMessage = (id: string, at: number) => ({
+  type: "assistant",
+  timestamp: new Date(at).toISOString(),
+  effort: "high",
+  message: {
+    id,
+    model: "claude-haiku-5-5",
+    content: [{ type: "tool_use", id: `${id}-t`, name: "Read", input: {} }],
+    usage: {
+      ...tokens(30, 6),
+      iterations: [
+        { type: "message", ...tokens(10, 2) },
+        { type: "message", ...tokens(20, 4) },
+        {
+          type: "advisor_message",
+          model: "claude-opus-5-5",
+          ...tokens(7, 3),
+        },
+      ],
+    },
+  },
+});
+
+test("a host read with an advisor call keeps the agent's turns, tool counts and per-turn input", () => {
+  const facts = readHostUsage(
+    "claude",
+    {
+      ...query,
+      env: (name) =>
+        name === "CLAUDE_CODE_SESSION_ID" ? query.sessionId : undefined,
+    },
+    usageFs({
+      "/home/.claude/projects/p/host.jsonl": lines(
+        advisorMessage("m1", 3000),
+        advisorMessage("m2", 3100)
+      ),
+    })
+  );
+
+  assert.deepEqual(
+    facts.rows.map((r) => [
+      r.model,
+      r.effort,
+      r.turns,
+      r.toolCalls,
+      r.toolTurns,
+      r.input,
+      r.output,
+    ]),
+    [
+      ["claude-haiku-5-5", "high", 2, 2, 2, 60, 12],
+      ["claude-opus-5-5", null, 0, 0, 0, 14, 6],
+    ]
+  );
+
+  const [response] = facts.responses ?? [];
+
+  assert.equal(facts.responses?.length, 1);
+  assert.equal(response?.observed, 2);
+  assert.equal(response?.uncachedInput, 60);
+  assert.equal(response?.toolCalls, 2);
+  assert.equal(response?.toolTurns, 2);
+  assert.deepEqual(
+    Object.entries(response?.models ?? {}).map(([key, m]) => [
+      key,
+      m.input,
+      m.output,
+    ]),
+    [
+      ["claude-haiku-5-5#high", 60, 12],
+      ["claude-opus-5-5#", 14, 6],
+    ]
+  );
+});

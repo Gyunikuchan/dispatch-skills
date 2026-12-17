@@ -16,6 +16,8 @@ export interface OpencodeMessage {
   cacheRead?: number;
   cacheWrite?: number;
   toolCalls?: number;
+  // A compaction call: spend of the session, no turn of its agent.
+  compaction?: true;
 }
 
 export interface OpencodeRead {
@@ -250,6 +252,12 @@ const readUserTexts = (
   return texts;
 };
 
+// Tool counts belong to assistant messages; the part tables hold none for a compaction call.
+const toolCallsOf = (msgId: SqlCell, toolCounts: Map<string, number> | null) =>
+  toolCounts !== null && typeof msgId === "string"
+    ? { toolCalls: toolCounts.get(msgId) ?? 0 }
+    : {};
+
 const buildMessage = (
   row: OpencodeRow,
   depths: Map<string, number>,
@@ -288,6 +296,7 @@ const buildMessage = (
   const modelId = row["model_id"];
   const { variant } = row;
   const msgId = row["id"];
+  const compaction = row["type"] === "compaction";
 
   return {
     depth: messageDepth,
@@ -303,10 +312,9 @@ const buildMessage = (
     ...(reasoning !== undefined && { reasoning }),
     ...(cacheRead !== undefined && { cacheRead }),
     ...(cacheWrite !== undefined && { cacheWrite }),
-    ...(toolCounts !== null &&
-      typeof msgId === "string" && {
-        toolCalls: toolCounts.get(msgId) ?? 0,
-      }),
+    ...(compaction
+      ? { compaction: true as const }
+      : toolCallsOf(msgId, toolCounts)),
   };
 };
 
@@ -330,7 +338,7 @@ export const readOpencodeMessages: (
 
     const rows = db
       .prepare(`
-      SELECT id, session_id, time_created,
+      SELECT id, session_id, type, time_created,
         json_extract(data, '$.tokens.input') AS input,
         json_extract(data, '$.tokens.output') AS output,
         json_extract(data, '$.tokens.reasoning') AS reasoning,
@@ -340,7 +348,9 @@ export const readOpencodeMessages: (
         json_extract(data, '$.model.id') AS model_id,
         json_extract(data, '$.model.variant') AS variant
       FROM session_message
-      WHERE type = 'assistant' AND session_id IN (${placeholders})
+      WHERE (type = 'assistant'
+          OR (type = 'compaction' AND json_extract(data, '$.tokens') IS NOT NULL))
+        AND session_id IN (${placeholders})
         AND time_created >= ? AND time_created <= ?
       ORDER BY time_created, id
       LIMIT ?

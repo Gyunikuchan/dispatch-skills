@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-17
+- **Updated**: 2026-12-18
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -16,11 +16,11 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 ### Unified usage layer with banded storage
 
-One per-platform usage layer parses session transcripts and CLI stdout into per-request usage across host, platform delegates and nested subagents without persisting raw requests. Capture folds each request into counters per `model#effort`, split into prompt-size bands at known tier thresholds (up to 32 keys, `MAX_MODEL_KEYS`, plus an unpriced `other` bucket), with CLI stdout totals as a labelled fallback. Token counters stored by band, not capture-time dollar amounts, keep historical runs repriceable when rate tables change.
+One per-platform usage layer parses session transcripts and CLI stdout into per-request usage across host, platform delegates and nested subagents without persisting raw requests. Capture folds each request into counters per `model#effort`, split into prompt-size bands at known tier thresholds (up to 32 keys, `MAX_MODEL_KEYS`, plus an unpriced `other` bucket), with CLI stdout totals as a labelled fallback. Token counters stored by band, not capture-time dollar amounts, keep historical runs repriceable when rate tables change. The usage layer reads one row per model call: a Claude advisor call and an OpenCode compaction call are spend without a turn, so they add tokens and cost to their model and no turn, tool call or per-turn input to the agent.
 
 ### Shipped rate table with config override
 
-A hash-tracked JSON rate table stores USD rates per million tokens, prompt-size tiers, dated `periods` and sources. An optional config `pricing` table adds or overrides entries (including `route/model` and `route/*` wildcards); override issues warn in `doctor` without blocking launches. Pricing runs only at render time, on the run's UTC start date, so historical sessions keep the rates in effect when they ran. Aggregator routes (`opencode-go`) use unsubsidized OpenRouter list prices so cross-route comparisons stay fair.
+A hash-tracked JSON rate table stores USD rates per million tokens, prompt-size tiers, dated `periods` and sources. An optional config `pricing` table adds or overrides entries (including `route/model` and `route/*` wildcards); override issues warn in `doctor` without blocking launches. Pricing runs only at render time, on the run's UTC start date, so historical sessions keep the rates in effect when they ran. Aggregator routes (`opencode-go`) use the model maker's own endpoint price, and OpenRouter's list price only for a model whose maker has no endpoint, because OpenRouter's featured list price changes with whichever provider it features.
 
 ### Banded tier pricing and model ID matching
 
@@ -64,4 +64,11 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
 - Roles on Codex, and roles of agents that a child orchestrator launched in its own session, show `unknown` in the parent report; the increment session's report shows the role it recorded. Older captures hold no launch records, so their agents show `unknown` and their no-label count is a lower bound.
 - `diagnostics.json` is at most 1,048,576 bytes, eight times the report limit; no run-time cap is added.
 - Residual: a secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.
+- Limits of the cost report, each with its effect:
+  - Work before the session starts and after the last toolkit call is outside the capture window, so the report omits its cost.
+  - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
+  - Fast mode, regional processing, web search fees and OpenAI cache writes are not priced, so a run that uses them reads low.
+  - A failed OpenCode launch can leave no token record, so its cost is unknown and absent from the total.
+  - Claude CLI output gives an incomplete cache-lifetime split when the advisor ran, so a launch that falls back to it can show a cost range.
+  - A transcript gives no effort for an advisor call, so its effort shows as not reported.
 - The shipped rate table needs periodic refresh. The [toolkit reference](../../skills/dispatch/references/toolkit.md#diagnostics-render) documents the JSON contract, the reader rule and the host limits.

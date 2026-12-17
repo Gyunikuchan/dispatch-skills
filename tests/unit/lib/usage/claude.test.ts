@@ -1119,7 +1119,7 @@ test("dispatch role: a prompt that names briefs of two roles gives unknown", () 
   );
 });
 
-test("dispatch role: only the first record is the launch prompt, so a later brief path gives unknown", () => {
+test("dispatch role: a transcript that starts with an assistant record is a fork, so a later brief path gives unknown", () => {
   assert.deepEqual(
     subagentRoles(
       lines(
@@ -1150,4 +1150,277 @@ test("dispatch role: an unreadable first record and an empty launch list give un
     ),
     ["unknown"]
   );
+});
+
+test("dispatch role: the first user record is the launch prompt when queued-command attachments precede it", () => {
+  const queued = {
+    type: "attachment",
+    attachment: { type: "queued_command", prompt: "invented queued text" },
+  };
+
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        queued,
+        queued,
+        launchPrompt("design-session/.state/briefs/explorer-2.md"),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["explorer"]
+  );
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        queued,
+        launchPrompt("no brief here"),
+        launchPrompt("design-session/.state/briefs/explorer-2.md"),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["unknown"]
+  );
+});
+
+// SECTION: advisor calls and per-call rows
+
+const callUsage = (
+  input: number,
+  output: number,
+  cacheRead: number,
+  cacheWrite: number,
+  split?: [number, number]
+) => ({
+  input_tokens: input,
+  output_tokens: output,
+  cache_read_input_tokens: cacheRead,
+  cache_creation_input_tokens: cacheWrite,
+  ...(split && {
+    cache_creation: {
+      ephemeral_5m_input_tokens: split[0],
+      ephemeral_1h_input_tokens: split[1],
+    },
+  }),
+});
+
+type CallUsage = ReturnType<typeof callUsage>;
+
+const callMessage = (
+  id: string,
+  at: number,
+  usage: CallUsage,
+  iterations?: unknown[],
+  tools = 0
+) => ({
+  type: "assistant",
+  timestamp: new Date(at).toISOString(),
+  effort: "high",
+  message: {
+    id,
+    model: "claude-haiku-5-5",
+    content: Array.from({ length: tools }, (_, i) => ({
+      type: "tool_use",
+      id: `${id}-t${i}`,
+      name: "Read",
+      input: {},
+    })),
+    usage: { ...usage, ...(iterations && { iterations }) },
+  },
+});
+
+const mainCall = (usage: CallUsage) => ({
+  type: "message",
+  ...usage,
+});
+
+const advisorCall = (usage: CallUsage) => ({
+  type: "advisor_message",
+  model: "claude-opus-5-5",
+  ...usage,
+});
+
+const readCalls = (...records: unknown[]) =>
+  claudeCode.read(
+    { ...query, budget: { remaining: 100_000 } },
+    usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) })
+  );
+
+const project = (rows: ReturnType<typeof claudeCode.read>["rows"]) =>
+  rows.map((r) => ({
+    role: r.role,
+    model: r.model,
+    effort: r.effort,
+    turns: r.turns,
+    toolCalls: r.toolCalls,
+    toolTurns: r.toolTurns,
+    skipResponse: r.skipResponse,
+    input: r.input,
+    output: r.output,
+    cacheRead: r.cacheRead,
+    cacheWrite: r.cacheWrite,
+    cacheWrite5m: r.cacheWrite5m,
+    cacheWrite1h: r.cacheWrite1h,
+  }));
+
+const expected = (role: "host" | "subagent" | "delegate") => [
+  {
+    role,
+    model: "claude-haiku-5-5",
+    effort: "high",
+    turns: 1,
+    toolCalls: 2,
+    toolTurns: 1,
+    skipResponse: undefined,
+    input: 10,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 15,
+    cacheWrite5m: 5,
+    cacheWrite1h: 10,
+  },
+  {
+    role,
+    model: "claude-haiku-5-5",
+    effort: "high",
+    turns: 0,
+    toolCalls: 0,
+    toolTurns: 0,
+    skipResponse: undefined,
+    input: 20,
+    output: 4,
+    cacheRead: 1,
+    cacheWrite: 8,
+    cacheWrite5m: 8,
+    cacheWrite1h: 0,
+  },
+  {
+    role,
+    model: "claude-opus-5-5",
+    effort: null,
+    turns: 0,
+    toolCalls: 0,
+    toolTurns: 0,
+    skipResponse: true,
+    input: 7,
+    output: 3,
+    cacheRead: 1,
+    cacheWrite: 2,
+    cacheWrite5m: 2,
+    cacheWrite1h: 0,
+  },
+];
+
+test("claude counts an advisor call at its own model and each main call by its own counters in host, subagent and delegate reads", () => {
+  const message = callMessage(
+    "m1",
+    3000,
+    callUsage(30, 6, 4, 23, [13, 10]),
+    [
+      mainCall(callUsage(10, 2, 3, 15, [5, 10])),
+      mainCall(callUsage(20, 4, 1, 8, [8, 0])),
+      advisorCall(callUsage(7, 3, 1, 2, [2, 0])),
+    ],
+    2
+  );
+
+  const files = {
+    "/home/.claude/projects/p/host.jsonl": lines(message),
+    "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(message),
+  };
+
+  const host = claudeCode.read(
+    { ...query, collectResponses: true, budget: { remaining: 100_000 } },
+    usageFs(files)
+  );
+
+  assert.deepEqual(project(host.rows.slice(0, 3)), expected("host"));
+  assert.deepEqual(project(host.rows.slice(3)), expected("subagent"));
+
+  assert.ok(
+    host.rows.every(
+      (r) =>
+        r.responseActor !== undefined &&
+        r.atMs === 3000 &&
+        r.depth !== undefined
+    )
+  );
+  assert.deepEqual(
+    host.rows.slice(3).map((r) => [r.depth, r.dispatchRole]),
+    [
+      [1, "unknown"],
+      [1, "unknown"],
+      [1, "unknown"],
+    ]
+  );
+
+  const delegate = claudeCode.read(
+    { ...query, budget: { remaining: 100_000 } },
+    usageFs(files),
+    { cwd: "p", startMs: 0 }
+  );
+
+  assert.deepEqual(project(delegate.rows.slice(0, 3)), expected("delegate"));
+});
+
+test("claude keeps the top-level call when the call list is absent, invalid or disagrees, and still counts a valid advisor call", () => {
+  const top = callUsage(30, 6, 4, 23, [13, 10]);
+  const advisor = advisorCall(callUsage(7, 3, 1, 2));
+
+  const result = readCalls(
+    callMessage("absent", 3001, top),
+    callMessage("disagree", 3002, top, [
+      mainCall(callUsage(10, 2, 3, 15)),
+      mainCall(callUsage(19, 4, 1, 8)),
+      advisor,
+    ]),
+    callMessage("invalid", 3003, top, [
+      mainCall(callUsage(10, 2, 3, 15)),
+      mainCall({ ...callUsage(20, 4, 1, 8), output_tokens: -4 }),
+      advisor,
+    ]),
+    callMessage("advisor only", 3004, top, [advisor]),
+    callMessage("unknown type", 3005, top, [
+      { type: "mystery", ...callUsage(1, 1, 1, 1) },
+      mainCall(callUsage(10, 2, 3, 15, [5, 10])),
+      mainCall(callUsage(20, 4, 1, 8, [8, 0])),
+    ])
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.atMs, r.model, r.turns, r.input, r.cacheWrite5m]),
+    [
+      [3001, "claude-haiku-5-5", 1, 30, 13],
+      [3002, "claude-haiku-5-5", 1, 30, 13],
+      [3002, "claude-opus-5-5", 0, 7, undefined],
+      [3003, "claude-haiku-5-5", 1, 30, 13],
+      [3003, "claude-opus-5-5", 0, 7, undefined],
+      [3004, "claude-haiku-5-5", 1, 30, 13],
+      [3004, "claude-opus-5-5", 0, 7, undefined],
+      [3005, "claude-haiku-5-5", 1, 10, 5],
+      [3005, "claude-haiku-5-5", 0, 20, 8],
+    ]
+  );
+  assert.deepEqual(result.notes, {});
+});
+
+test("claude drops only a malformed advisor entry and notes it as an unparsed line", () => {
+  const result = readCalls(
+    callMessage("m1", 3000, callUsage(10, 2, 3, 15), [
+      mainCall(callUsage(10, 2, 3, 15)),
+      { type: "advisor_message", ...callUsage(7, 3, 1, 2) },
+      advisorCall({ ...callUsage(7, 3, 1, 2), output_tokens: -3 }),
+      advisorCall(callUsage(5, 1, 0, 0)),
+    ])
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.model, r.input]),
+    [
+      ["claude-haiku-5-5", 10],
+      ["claude-opus-5-5", 5],
+    ]
+  );
+  assert.deepEqual(result.notes, { host: { "unparsed lines": 2 } });
 });

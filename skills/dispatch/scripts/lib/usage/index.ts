@@ -173,6 +173,11 @@ const foldHostRows = (
 
       const active = inputs.filter((r) => !r.skipResponse);
 
+      // A model that only other contexts called (an advisor) made no tool call, which is a measured zero.
+      const callsOnly =
+        inputs.length > 0 &&
+        inputs.every((r) => r.skipResponse === true && r.turns === 0);
+
       const turns =
         roleComplete && active.every((r) => r.turns !== undefined)
           ? active.reduce((total, r) => total + (r.turns ?? 0), 0)
@@ -180,14 +185,14 @@ const foldHostRows = (
 
       const toolCalls =
         roleComplete &&
-        active.length > 0 &&
+        (active.length > 0 || callsOnly) &&
         active.every((r) => r.toolCalls !== undefined)
           ? active.reduce((total, r) => total + (r.toolCalls ?? 0), 0)
           : undefined;
 
       const toolTurns =
         roleComplete &&
-        active.length > 0 &&
+        (active.length > 0 || callsOnly) &&
         active.every((r) => r.toolTurns !== undefined)
           ? active.reduce((total, r) => total + (r.toolTurns ?? 0), 0)
           : undefined;
@@ -314,7 +319,8 @@ const foldHostResponses = (
   >();
 
   for (const row of result.rows) {
-    if (row.role === "delegate" || row.skipResponse) {
+    // A skipped row of turns 0 is a call of another context: its tokens count, and it is no response.
+    if (row.role === "delegate" || (row.skipResponse && row.turns !== 0)) {
       continue;
     }
 
@@ -364,7 +370,10 @@ const foldHostResponses = (
     }
 
     entry.members.push(row);
-    tallyRow(entry.aggregate, entry.tools, row);
+
+    if (!row.skipResponse) {
+      tallyRow(entry.aggregate, entry.tools, row);
+    }
   }
 
   const aggregates = [...groups.values()].map(

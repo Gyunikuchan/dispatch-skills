@@ -826,3 +826,89 @@ test("agents dropped: a delegate read whose root and 32 subagents exceed the lab
     false
   );
 });
+
+const tokens = (input: number, output: number) => ({
+  input_tokens: input,
+  output_tokens: output,
+});
+
+const advisorMessage = (id: string, atMs: number, withAdvisor: boolean) => ({
+  type: "assistant",
+  timestamp: new Date(atMs).toISOString(),
+  effort: "high",
+  message: {
+    id,
+    model: "claude-haiku-5-5",
+    content: [{ type: "tool_use", id: `${id}-t`, name: "Read", input: {} }],
+    usage: {
+      ...tokens(30, 6),
+      iterations: [
+        { type: "message", ...tokens(10, 2) },
+        { type: "message", ...tokens(20, 4) },
+        ...(withAdvisor
+          ? [
+              {
+                type: "advisor_message",
+                model: "claude-opus-5-5",
+                ...tokens(7, 3),
+              },
+            ]
+          : []),
+      ],
+    },
+  },
+});
+
+test("readDelegateSession counts a Claude advisor call as its own model without a turn, an effort or a response", () => {
+  const sessionFile = "/home/.claude/projects/-repo-my-app/sess-1.jsonl";
+
+  const result = readDelegateSession(
+    baseQuery({
+      fs: usageFs({
+        [sessionFile]: lines(
+          advisorMessage("d1", 12_000, true),
+          advisorMessage("d2", 14_000, false)
+        ),
+      }),
+    })
+  );
+
+  const delegate = usageOf(result);
+
+  assert.equal(result.complete, true);
+  assert.deepEqual(
+    [delegate?.input, delegate?.output, delegate?.turns],
+    [67, 15, 2]
+  );
+  assert.deepEqual(delegate?.actualModels, [
+    "claude-haiku-5-5",
+    "claude-opus-5-5",
+  ]);
+  assert.equal(delegate?.actualEffort, "high");
+  assert.deepEqual(
+    Object.entries(delegate?.models ?? {}).map(([key, m]) => [
+      key,
+      m.input,
+      m.output,
+      m.turns,
+      m.toolCalls,
+      m.toolTurns,
+    ]),
+    [
+      ["claude-haiku-5-5#high", 60, 12, 2, 2, 2],
+      ["claude-opus-5-5#", 7, 3, 0, 0, 0],
+    ]
+  );
+
+  assert.deepEqual(result.responses, [
+    {
+      role: "delegate",
+      basis: "claude-assistant-message",
+      coverage: "complete",
+      observed: 2,
+      uncachedInput: 60,
+      toolCalls: 2,
+      toolTurns: 2,
+    },
+  ]);
+});

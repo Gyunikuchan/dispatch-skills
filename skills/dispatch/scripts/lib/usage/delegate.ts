@@ -318,7 +318,11 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     }
   }
 
-  const efforts = new Set(rows.map((r) => r.effort));
+  // A row of another context (an advisor call) has no effort of the agent.
+  const efforts = new Set(
+    rows.filter((r) => r.turns !== 0).map((r) => r.effort)
+  );
+
   const [onlyEffort] = efforts;
   const actualEffort = efforts.size === 1 ? (onlyEffort ?? null) : null;
 

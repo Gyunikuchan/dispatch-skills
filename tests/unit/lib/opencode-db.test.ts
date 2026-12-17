@@ -307,6 +307,66 @@ test("readOpencodeMessages filters to the window and counts rows without valid c
   );
 });
 
+test("readOpencodeMessages returns a compaction record with tokens as compaction and passes over one without tokens", (t) => {
+  const dbPath = databasePath(t);
+  const model = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
+
+  seedDatabase(
+    dbPath,
+    [{ id: "root" }],
+    [
+      {
+        id: "a1",
+        sessionId: "root",
+        seq: 1,
+        createdMs: 1000,
+        data: assistant({ input: 10, output: 2 }, model),
+      },
+      {
+        id: "c1",
+        sessionId: "root",
+        seq: 2,
+        createdMs: 2000,
+        type: "compaction",
+        data: assistant({ input: 40, output: 8, cache: { read: 5 } }, model),
+      },
+      {
+        id: "c2",
+        sessionId: "root",
+        seq: 3,
+        createdMs: 3000,
+        type: "compaction",
+        data: assistant(undefined, model),
+      },
+    ]
+  );
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, [
+    {
+      depth: 0,
+      createdMs: 1000,
+      model: "opencode-go/deepseek-v4.1-flash",
+      effort: null,
+      input: 10,
+      output: 2,
+    },
+    {
+      depth: 0,
+      createdMs: 2000,
+      model: "opencode-go/deepseek-v4.1-flash",
+      effort: null,
+      input: 40,
+      output: 8,
+      cacheRead: 5,
+      compaction: true,
+    },
+  ]);
+  assert.equal(read.skipped, 0);
+  assert.equal(read.truncated, null);
+});
+
 test("readOpencodeMessages returns descendant messages when the root has none", (t) => {
   const dbPath = databasePath(t);
   seedDatabase(

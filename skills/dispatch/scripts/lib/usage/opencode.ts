@@ -41,7 +41,12 @@ const buildRow = (
     depth: message.depth,
     atMs: message.createdMs,
     reasoningInOutput: REASONING_IN_OUTPUT,
-    turns: 1,
+    turns: message.compaction ? 0 : 1,
+    ...(message.compaction && {
+      toolCalls: 0,
+      toolTurns: 0,
+      skipResponse: true as const,
+    }),
     ...(message.toolCalls !== undefined && {
       toolCalls: message.toolCalls,
       toolTurns: message.toolCalls > 0 ? 1 : 0,

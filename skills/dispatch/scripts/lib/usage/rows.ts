@@ -474,13 +474,16 @@ export const toolTally = (): ToolTally => ({
   allToolTurns: true,
 });
 
-/** Counts one row into a response group: one more observed row, the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
+/** Counts one row into a response group: its turns as observed (an absent count is one turn), the uncached input and cache-write sums (both dropped once either is not a safe integer) and the tool totals. */
 export const tallyRow = (
   group: { observed?: number; uncachedInput?: number; cacheWrite?: number },
   tally: ToolTally,
-  row: Pick<UsageRow, "input" | "cacheWrite" | "toolCalls" | "toolTurns">
+  row: Pick<
+    UsageRow,
+    "input" | "cacheWrite" | "turns" | "toolCalls" | "toolTurns"
+  >
 ) => {
-  group.observed = (group.observed ?? 0) + 1;
+  group.observed = (group.observed ?? 0) + (row.turns ?? 1);
   const input = (group.uncachedInput ?? Number.NaN) + row.input;
 
   const written =
