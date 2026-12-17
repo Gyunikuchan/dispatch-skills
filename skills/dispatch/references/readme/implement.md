@@ -49,7 +49,7 @@ Describe the change you want, or pass the path to a settled plan or approved des
 /dispatch implement: <approved design path>
 ```
 
-Implementation follows the artifact's prerequisites and recorded decisions. Independent tasks may run concurrently when `write-concurrency` is above one. The writer runs one focused self-clean check on its own production diff before checks and reporting; no separate refactor stage is required. Runtime verification adds tests the writers missed and proposes static checks they missed. If the host platform has no configured writer, see [Configure Dispatch](configuration.md).
+Implementation follows the artifact's prerequisites and recorded decisions. Independent tasks may run concurrently when `write-concurrency` is above one. After its checks pass, the writer cleans up its own production diff once and reruns the checks if that changed anything; no separate refactor stage is required. Runtime verification adds tests the writers missed and proposes static checks they missed. If the host platform has no configured writer, see [Configure Dispatch](configuration.md).
 
 Session ids: `session init` prints `sessionIdSource`. `env` means your host or `--session-id` supplied the id, so a later `init` in the same chat reuses the session. `generated` means Dispatch had no id and drew a random one; the result carries a warning, and you reactivate that session by its folder instead.
 

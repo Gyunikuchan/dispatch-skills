@@ -1793,7 +1793,7 @@ test("security rule: every author and reviewer slice holds one bullet naming STR
   }
 });
 
-test("proportionality and conflicts rules: author and reviewer slices hold proportionality once and utility actors and explorers none, while every consumer but the explorer holds the conflicts rule", () => {
+test("proportionality and conflicts rules: author and reviewer slices hold proportionality once and utility actors and explorers none, while only the writer and utility actors hold the conflicts rule", () => {
   const bar = read(templates, "quality-bar.md");
 
   const count = (consumer: QualityConsumer, label: string) =>
@@ -1812,7 +1812,7 @@ test("proportionality and conflicts rules: author and reviewer slices hold propo
 
     assert.equal(
       count(consumer, "- Conflicts:"),
-      consumer === "explorer" ? 0 : 1,
+      ["writer", "cleanup", "verifier"].includes(consumer) ? 1 : 0,
       consumer
     );
   }
@@ -1987,7 +1987,7 @@ test("quality bullets reach only their audience: labels sliced per consumer on t
     "- Altitude:": ["code", "plan", "design", "writer"],
     "- Precedence:": [...qualityConsumers],
     "- Form": ["code", "plan", "design", "writer"],
-    "- Conflicts:": qualityConsumers.filter((name) => name !== "explorer"),
+    "- Conflicts:": ["writer", "cleanup", "verifier"],
     "- Fix bar:": ["code", "plan", "design", "writer"],
     // NOTE: removed labels stay unread, which pins their absence.
     "- Host rule files:": [],

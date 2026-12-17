@@ -10,7 +10,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: writer,code,plan,design -->
 
-- Form: consistency cuts reading cost: follow host rules, then nearby code, then this bar; local convention is no defect. Follow a defective in-scope convention, reporting it once with other instances.
+- Form (naming, structure, idioms, error style): consistency cuts reading cost: follow host rules, then nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, but never over correctness, security or the simplicity floor.
 
 <!-- for: writer,cleanup,verifier -->
 
@@ -18,7 +18,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design -->
 
-- Conflicts: exclude host-rule/brief conflicts from findings. Skip what a tool already checks: reruns add no signal.
+- Skip what a tool already checks: reruns add no signal.
 
 <!-- for: all -->
 
@@ -34,7 +34,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its cost in code, tests and reading. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Unreachable states (excluded by callers, types or validation) fail loudly without handling; never swallow a reachable failure.
+- Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its cost in code, tests and reading. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.
 
 <!-- for: code,plan,design,writer -->
 
@@ -62,7 +62,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index new filter or sort columns.
+- **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index filter or sort columns if that load needs it.
 
 <!-- for: code,plan,design,writer -->
 
@@ -70,7 +70,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design -->
 
-- **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration and a kill switch.
+- **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration, and a way to disable a risky live change without a redeploy.
 
 <!-- for: code,plan,design,writer -->
 
@@ -126,7 +126,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - Prune: the burden is on the test: without one line of gate evidence, delete, merge or downgrade it. Failure classes: tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect, same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, auth, persistence or protocol boundaries. A test a criterion's `Check:` selects meets the same bar. Strengthen weak oracles; flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 
-<!-- for: code,plan,writer,cleanup -->
+<!-- for: cleanup -->
 
 - Naming: behaviour outlives code, so name tests, describe blocks, files, comments, headers and fixtures for it.
 
@@ -134,7 +134,6 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - Shared criteria: a defect costs least to fix in the plan, so apply the shared section to proposed changes and touched interfaces at planning altitude, without requiring written implementation.
 - Plan standard: authors and reviewers share it. Writers see code a plan cannot, so it states observable outcomes, binding interfaces and invariants, ownership, dependencies, failure behavior and verification. Specify an exact algorithm only when correctness or a binding constraint depends on that choice; routine implementation choices stay with the writer.
-- Pins: each task names the tests, golden fixtures and byte or line ceilings that pin its touched files, with current headroom, and owns as [MODIFY] or [GENERATED] each golden, generated output or ceiling its change can exceed, since an unowned pin fails only at final integration; a missing pin or headroom is a defect.
 - **architecture** — A plan that contradicts its inputs misleads every task: preserve the increment's inherited contract and acceptance criteria. Check producer/consumer mismatches, step order, self-contradiction, boundary leaks and consistency with host rules and specs. Treat the governed design as settled; raise a design-changing proposal through the orchestrator's amendment path.
 - **decomposition** — Tasks must land independently: check the prerequisite DAG, ownership boundaries, producer/consumer contracts and claimed independence. A task that consumes another's output without a prerequisite is a defect. Contention on a shared write path is a defect only when neither a Task Map `Prerequisites` ordering nor a justified `Overlap:` line covers it; shared port, cache or output contention needs a prerequisite. Keep tasks meaningful, neither fragmented nor oversized: vertical slices with INVEST task sizing, safe parallel work, final integration, and no risk concentrated in one increment.
 - Test planning: an unobservable criterion proves nothing, so make each criterion observable through a named behavior test or exact verification step, its `Seams:` entry, pass/fail outcomes and edge cases; `<skills-dir>/dispatch/references/templates/plan.md#field-notes` governs test selectors and named-test matching; any violation is a defect.

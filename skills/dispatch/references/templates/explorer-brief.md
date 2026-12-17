@@ -61,7 +61,7 @@ Cover each surface the request can reach and no other. Coverage sets completenes
 - entry points and the validation gates each new or changed input crosses
 - callers of each symbol to change, and tests and fixtures that call each changed shared helper or symbol
 - saved states, resume paths, configs and schemas that read a changed value
-- tests, size ceilings, pin tests and generators that pin or rewrite a changed file
+- tests and generators that pin or rewrite a changed file
 - docs, references, generated artifacts and string-keyed sites
 - platform branches
 

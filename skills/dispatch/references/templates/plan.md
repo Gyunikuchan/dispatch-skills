@@ -169,7 +169,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Overlap: a write path repeated by tasks with no transitive prerequisite path is `overlap` (case variants count as one path; references never count). Order the tasks, or justify each shared path with `Overlap:`. A repeat inside one task is a `duplicate-change-path` defect.
 
-- File headings: `[DELETE]` may group comma-separated paths with one shared reason (`#### [DELETE] a.ts, b.ts`); the others use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet.
+- File headings: `[DELETE]` may group comma-separated paths with one shared reason (`#### [DELETE] a.ts, b.ts`); the others use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. A task owns each generated output its change alters.
 
 - Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record only the names searched and why none was reused, or `none found`; a binding decision goes in `Changes:` or `Purpose:`.
 

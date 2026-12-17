@@ -1090,9 +1090,7 @@ test("explorer brief names each high-miss coverage surface and the context map k
     // NOTE: anchor: the surface that asks for test callers; the plan guide links it.
     /tests and fixtures that call each changed shared helper or symbol/u,
     /saved states/u,
-    /pin tests/u,
-    /size ceilings/u,
-    /generators/u,
+    /tests and generators/u,
     /string-keyed sites/u,
     /platform branches/u,
   ];
