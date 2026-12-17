@@ -289,7 +289,12 @@ export const cleanupEvidence = (
   return stale.length ? { ok: false, stale } : { ok: true, trees };
 };
 
-const eligibleEvidence = (fold: Fold, check: Check, current: CurrentTree) => {
+/** The strict evidence row of `check` that is eligible on `current`: a clean tree, and a pass whose tree equals it. */
+export const eligibleEvidence = (
+  fold: Fold,
+  check: Check,
+  current: CurrentTree
+) => {
   if (skipsCheckEvidence(check)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the review-class and row branches.
     return undefined;

@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
@@ -7,9 +6,7 @@ import { readSpec } from "./artifacts.ts";
 import {
   assembleTable,
   deriveOutcome,
-  nextClaimNumber,
   parseClaimDocument,
-  readAssignment,
   storedTable,
   tableData,
   uncoveredReqs,
@@ -17,39 +14,15 @@ import {
 import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
-import {
-  HTTPS_LINK,
-  isEvidencePath,
-  toPosixPath,
-} from "./domain/relative-path.ts";
+import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { openingSeq } from "./integration-state.ts";
 import { present, strings } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { assertVerificationClosure, isPhase, latest } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
-import {
-  assignmentRel,
-  cycleRel as cycleRelOf,
-  laneRel,
-  parseLanes,
-} from "./verifier-lanes.ts";
-import type { Lane } from "./verifier-lanes.ts";
 
 const refuseRecord = (message: string): never => {
   throw new ToolError(1, "invalid-record", message);
-};
-
-/** The assignment file read once: its parse problem, or its claims, uncovered entries, REQs, claim IDs and raw `lanes` value. */
-export const loadAssignment = (file: string) => {
-  let bytes: Buffer;
-
-  try {
-    bytes = fs.readFileSync(file);
-  } catch {
-    return { problem: "cannot be read" };
-  }
-
-  return readAssignment(bytes);
 };
 
 /** The real path of a session-contained regular file; the refusal names the field and the path. */
@@ -128,32 +101,31 @@ const openInScope = (
     return naming.length === 0 || naming.some((row) => gradesScope(reqs, row));
   });
 
-/** The stored spec identity: `specHash` when the spec reads, `gaps` when it lists REQs and the record is not no-op; gaps count only in-scope REQs and rows. */
+interface SpecIdentity {
+  specHash?: string;
+  /** The in-scope REQs that no in-scope row names; absent when the spec gives none. */
+  gaps?: string[];
+  /** The warnings of a spec that cannot give its gaps. */
+  notes: string[];
+}
+
+/** The spec's hash and its REQ gaps. */
 const specIdentity = (
   session: string,
   spec: string,
-  computeGaps: boolean,
-  scoped: ScopedRows,
-  warnings: string[]
-) => {
+  scoped: ScopedRows
+): SpecIdentity => {
   const read = readSpec(readManifest(session).repositoryRoot, spec);
 
   if (read === null) {
-    warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
-
-    return {};
+    return { notes: [`spec ${spec} cannot be read; REQ gaps not computed`] };
   }
 
   if (read.reqIds === undefined) {
-    warnings.push(
-      `spec ${spec} has no readable REQ list; REQ gaps not computed`
-    );
-
-    return { specHash: read.hash };
-  }
-
-  if (!computeGaps) {
-    return { specHash: read.hash };
+    return {
+      specHash: read.hash,
+      notes: [`spec ${spec} has no readable REQ list; REQ gaps not computed`],
+    };
   }
 
   const { reqs } = scoped;
@@ -165,11 +137,7 @@ const specIdentity = (
     scoped.rows.map(({ req }) => req)
   );
 
-  if (gaps.length > 0) {
-    warnings.push(`REQ gaps: ${gaps.join(", ")}`);
-  }
-
-  return { specHash: read.hash, gaps };
+  return { specHash: read.hash, gaps, notes: [] };
 };
 
 // HTTPS links pass unchanged; nothing is fetched.
@@ -204,60 +172,13 @@ const rawEvidence = (bytes: Uint8Array) => {
   });
 };
 
-/** The rows that disagree with the cycle's assignment: an assigned ID with another `req` or `claim`, or an unassigned ID without `added: true`. An absent assignment checks nothing; an unparsable one is itself a mismatch, because it cannot vouch for any row. */
-const assignmentGaps = (
-  session: string,
-  cycle: number,
-  relative: string,
-  rows: readonly ClaimRow[]
-) => {
-  const assignmentFile = sessionRegularFile(
-    session,
-    assignmentRel(cycleRelOf(cycle))
-  );
-
-  if (assignmentFile === undefined) {
-    return [];
-  }
-
-  const { claims, problem } = readAssignment(fs.readFileSync(assignmentFile));
-
-  if (claims === undefined) {
-    return [
-      `${relative} assignment-mismatch: ${assignmentRel(cycleRelOf(cycle))} ${problem ?? "is unusable"}`,
-    ];
-  }
-
-  const assigned = new Map(claims.map((claim) => [claim.id, claim]));
-
-  return rows.flatMap((row) => {
-    const given = assigned.get(row.id);
-
-    if (given === undefined) {
-      return row.added === true
-        ? []
-        : [
-            `${relative} id ${row.id} assignment-mismatch: the assignment does not assign it; add "added": true`,
-          ];
-    }
-
-    return given.req === row.req && given.claim === row.claim
-      ? []
-      : [
-          `${relative} id ${row.id} assignment-mismatch: req and claim must match the assignment (${given.req}: ${given.claim})`,
-        ];
-  });
-};
-
-/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session, and the rows that contradict the cycle's assignment. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped from `rows`, and its evidence files still need naming. */
+/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped, and its evidence files still need naming. */
 export const claimsFileGaps = (
   session: string,
-  cycle: number,
   relative: string,
-  bytes: Uint8Array,
-  rows: readonly ClaimRow[]
-) => [
-  ...rawEvidence(bytes).flatMap(({ index, id, evidence }) =>
+  bytes: Uint8Array
+) =>
+  rawEvidence(bytes).flatMap(({ index, id, evidence }) =>
     evidence
       .filter(
         (item) =>
@@ -268,9 +189,7 @@ export const claimsFileGaps = (
         (item) =>
           `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
       )
-  ),
-  ...assignmentGaps(session, cycle, relative, rows),
-];
+  );
 
 const claimDocument = (
   session: string,
@@ -279,7 +198,6 @@ const claimDocument = (
   relative: string,
   file: string,
   cycle: number,
-  seen: Map<string, string>,
   gaps: string[]
 ) => {
   let bytes: Buffer;
@@ -300,15 +218,11 @@ const claimDocument = (
     relative,
     bytes,
     cycle,
-    seen,
     gaps
   );
 
-  // A lane claims file compares against the cycle's assignment like a single-brief one.
   if (kind === "claims") {
-    gaps.push(
-      ...claimsFileGaps(session, cycle, relative, bytes, document.rows)
-    );
+    gaps.push(...claimsFileGaps(session, relative, bytes));
   }
 
   return document;
@@ -341,7 +255,6 @@ const readVerificationFiles = (
       ? sessionFile(session, "data.corrections", corrections)
       : undefined;
 
-  const seen = new Map<string, string>();
   const gaps: string[] = [];
 
   const documents: ClaimDocument[] = claimPaths.map((relative, index) =>
@@ -352,7 +265,6 @@ const readVerificationFiles = (
       relative,
       present(claimFiles[index], "a claims file"),
       cycle,
-      seen,
       gaps
     )
   );
@@ -366,7 +278,6 @@ const readVerificationFiles = (
           corrections,
           correctionsFile,
           cycle,
-          new Map<string, string>(),
           gaps
         )
       : undefined;
@@ -378,137 +289,12 @@ const readVerificationFiles = (
   return { documents, correctionsDocument };
 };
 
-// SECTION: Owed not proved rows
-
-/** The assigned claims of launched lanes that returned no claims file, with the lane number of each. */
-const silentLaneClaims = (
-  session: string,
-  cycleRel: string,
-  lanes: readonly Lane[],
-  claimPaths: readonly string[]
-) => {
-  const silent = new Map<string, number>();
-
-  // One lane is the single-brief case: its claims file sits in the cycle directory.
-  if (lanes.length < 2) {
-    return silent;
-  }
-
-  for (const [index, lane] of lanes.entries()) {
-    const laneDir = laneRel(cycleRel, index + 1);
-
-    const returned = claimPaths.some((claim) =>
-      toPosixPath(claim).startsWith(`${laneDir}/`)
-    );
-
-    // `brief verifier` creates the lane directory, so an absent one marks a lane that never launched.
-    if (!returned && fs.existsSync(path.join(session, laneDir))) {
-      for (const id of lane.claims) {
-        silent.set(id, index + 1);
-      }
-    }
-  }
-
-  return silent;
-};
-
-const notProved = (
-  cycle: number,
-  [id, req, claim, reason]: readonly [string, string, string, string]
-): ClaimRow => ({
-  id,
-  req,
-  claim,
-  grade: "not proved",
-  reason,
-  cycle,
-  evidence: [],
-  source: [],
-});
-
-/** The `not proved` rows that the cycle assignment owes the table: each assigned claim and each uncovered REQ that no row grades. */
-const owedRows = (
-  session: string,
-  cycle: number,
-  claimPaths: readonly string[],
-  table: ClaimTable,
-  warnings: string[]
-) => {
-  const cycleRel = cycleRelOf(cycle);
-  const file = sessionRegularFile(session, assignmentRel(cycleRel));
-
-  // An absent assignment owes nothing: it is optional input of `brief verifier`.
-  if (file === undefined) {
-    return [];
-  }
-
-  const assignment = loadAssignment(file);
-
-  if (assignment.claims === undefined) {
-    warnings.push(
-      `${assignmentRel(cycleRel)} cannot be parsed: ${assignment.problem}; owed not proved rows not assembled`
-    );
-
-    return [];
-  }
-
-  const silent = silentLaneClaims(
-    session,
-    cycleRel,
-    parseLanes(assignment.lanes).lanes ?? [],
-    claimPaths
-  );
-
-  // NOTE: a silent lane demotes a carried row of an earlier cycle; only a row of this cycle grades its claim.
-  const graded = (id: string) =>
-    table.rows.some(
-      (row) => row.id === id && (row.cycle === cycle || !silent.has(id))
-    );
-
-  // A retired claim is closed, so the assignment owes no row for it.
-  const rows = assignment.claims
-    .filter(({ id }) => !graded(id) && !table.retired.includes(id))
-    .map(({ id, req, claim }) =>
-      notProved(cycle, [
-        id,
-        req,
-        claim,
-        silent.has(id)
-          ? `lane ${silent.get(id)} returned no claims file`
-          : "no claims or corrections row grades this assigned claim",
-      ])
-    );
-
-  const covering = [...table.rows, ...rows].map(({ req }) => req);
-
-  // A retired ID stays used: a new row under it would be retired again.
-  let next = nextClaimNumber([
-    ...[...table.rows, ...assignment.claims].map((row) => row.id),
-    ...table.retired,
-  ]);
-
-  for (const { req, reason } of assignment.uncovered) {
-    if (uncoveredReqs([req], covering).length > 0) {
-      rows.push(
-        notProved(cycle, [`A${next}`, req, `${req} is not proved`, reason])
-      );
-      covering.push(req);
-      next += 1n;
-    }
-  }
-
-  return rows;
-};
-
-/** The fields the append adds: the table when the record stores one, and the spec identity. */
+/** The fields the append adds: the table when the record stores one, the spec hash, and the REQ gaps of a record that is not no-op. */
 const appendedFields = (
-  session: string,
-  data: RecordInput["data"],
   derived: string,
   named: boolean,
   table: ClaimTable,
-  scoped: ScopedRows,
-  warnings: string[]
+  { specHash, gaps }: SpecIdentity
 ) => {
   const stores =
     derived !== "no-op" &&
@@ -518,12 +304,10 @@ const appendedFields = (
       table.concerns.length > 0 ||
       table.retired.length > 0);
 
-  const { spec } = data;
-
   return {
     ...(stores && tableData(table)),
-    ...(typeof spec === "string" &&
-      specIdentity(session, spec, derived !== "no-op", scoped, warnings)),
+    ...(specHash !== undefined && { specHash }),
+    ...(derived !== "no-op" && gaps !== undefined && { gaps }),
   };
 };
 
@@ -545,7 +329,7 @@ export const verificationCarrySource = (
   );
 };
 
-/** Carries the prior table, merges the named files and the owed assignment rows, and refuses a reused claim ID. */
+/** Carries the prior table, merges the named files, and refuses a reused claim ID. */
 const carryAndMerge = (
   session: string,
   fold: Fold,
@@ -568,40 +352,23 @@ const carryAndMerge = (
     ? storedTable(source.data)
     : { rows: [], limits: [], concerns: [], retired: [] };
 
-  let assembled = assembleTable(carried, documents, correctionsDocument, cycle);
+  const assembled = assembleTable(
+    carried,
+    documents,
+    correctionsDocument,
+    cycle
+  );
 
-  // Only a named file makes the record a verification, so only then does the assignment owe rows.
-  const owed = named
-    ? owedRows(
-        session,
-        cycle,
-        strings(data, "claims"),
-        assembled.table,
-        assembled.warnings
-      ).filter((row) => gradesScope(scope.reqs, row))
-    : [];
-
-  // The owed rows join before the corrections file, so its rows and `retire` win.
-  if (owed.length > 0) {
-    assembled = assembleTable(
-      carried,
-      [...documents, { rows: owed, limits: [], retire: [], concerns: [] }],
-      correctionsDocument,
-      cycle
-    );
-  }
-
-  // The owed-row pass holds every row of the first pass, so its list is the whole one.
   if (assembled.reused.length > 0) {
     refuseRecord(
       `${assembled.reused.join("; ")}; give the new claim a new row ID or keep the carried REQ and claim`
     );
   }
 
-  return { assembled, scope, owed };
+  return { assembled, scope };
 };
 
-// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, the open and report rules, then the spec.
+// The append order is the contract: paths, files and rows, carry and merge, evidence, spec gaps, derived outcome, then the open and report rules.
 export const prepareVerification = (
   session: string,
   fold: Fold,
@@ -624,7 +391,7 @@ export const prepareVerification = (
   }
 
   // SECTION: carry and merge
-  const { assembled, scope, owed } = carryAndMerge(
+  const { assembled, scope } = carryAndMerge(
     session,
     fold,
     data,
@@ -633,13 +400,6 @@ export const prepareVerification = (
   );
 
   const { table, warnings } = assembled;
-  const stored = owed.filter((row) => table.rows.includes(row));
-
-  if (stored.length > 0) {
-    warnings.push(
-      `assembled not proved rows ${stored.map(({ id }) => id).join(", ")}; stored in the record`
-    );
-  }
 
   for (const row of table.rows) {
     for (const [index, evidence] of row.evidence.entries()) {
@@ -671,11 +431,19 @@ export const prepareVerification = (
     );
   }
 
-  const derived = deriveOutcome(scopedOpen, named, scoped.rows);
+  const { spec } = data;
+
+  const identity: SpecIdentity =
+    typeof spec === "string"
+      ? specIdentity(session, spec, scoped)
+      : { notes: [] };
+
+  const gaps = identity.gaps ?? [];
+  const derived = deriveOutcome(scopedOpen, named, scoped.rows, gaps);
 
   if (data["outcome"] !== undefined && data["outcome"] !== derived) {
     refuseRecord(
-      `data.outcome is invalid; expected "${derived}" (derived from the open issues and the claim grades)`
+      `data.outcome is invalid; expected "${derived}" (derived from the open issues, the claim grades and the REQ gaps)`
     );
   }
 
@@ -685,12 +453,18 @@ export const prepareVerification = (
     warnings.push(`cycle ${cycle} holds no claim row of its own`);
   }
 
+  warnings.push(...identity.notes);
+
+  if (derived !== "no-op" && gaps.length > 0) {
+    warnings.push(`REQ gaps: ${gaps.join(", ")}`);
+  }
+
   return {
     data: {
       ...data,
       ...(dropped.length > 0 && { open: scopedOpen }),
       outcome: derived,
-      ...appendedFields(session, data, derived, named, table, scoped, warnings),
+      ...appendedFields(derived, named, table, identity),
     },
     warnings,
   };

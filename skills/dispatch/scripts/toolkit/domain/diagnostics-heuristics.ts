@@ -752,6 +752,7 @@ const midOf = (cost: { low: number; high: number }) =>
 const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
   explorer: "references/grounding.md",
   writer: "references/verbs/implement.md",
+  "verifier-lead": "references/verbs/verify.md",
   reviewer: "references/review-rules.md",
 };
 

@@ -743,7 +743,7 @@ test("implement and verify guides keep the check-run calls and the approval gate
   for (const [step, term] of [
     [2, "status show"],
     [2, "check run"],
-    [3, "testEdits"],
+    [3, "`no-op`"],
     // The approval step batches the request, records the user's quote through the Decision Frame gate and grades a declined check.
     [4, "NEEDS_APPROVAL"],
     [4, "decision-frame.md#user-gate-boundaries"],
@@ -756,24 +756,61 @@ test("implement and verify guides keep the check-run calls and the approval gate
     );
   }
 
-  // A declined check is `not proved`.
-  assert.match(
-    guideStep(verifyGuide, 4),
-    /\bdeclined check\b[^.;]*`not proved`/u
-  );
-
   const verifyManual = read(`${root}references/readme/verify.md`);
   assert.match(verifyManual, /verification\/<cycle>\/report\.txt/u);
-  assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.txt/u);
+  assert.ok(!verifyManual.includes("lane-<n>"));
+});
+
+test("verify guide states the skip, rejection, approval, re-check and record rules in the guides' size budget", () => {
+  const verify = read(`${root}references/verbs/verify.md`);
+  const implement = read(`${root}references/verbs/implement.md`);
+  const brief = read(`${root}references/templates/verifier-brief.md`);
+
+  // Skip only a change without effect, with the reason in the record and the report.
+  assert.match(
+    guideStep(verify, 3),
+    /neither runtime behaviour nor instructions/u
+  );
+  assert.match(guideStep(verify, 3), /`no-op`[^.;]*reason[^.;]*final report/u);
+
+  // One batch of rejections to the retained lead, one reply, then the user.
+  assert.match(guideStep(verify, 5), /all rejections[^.;]*one message/u);
+  assert.match(guideStep(verify, 5), /user decides[^\n]*before delivery/u);
+
+  // A re-check continues the retained lead on a newly rendered brief and covers only the touched claims.
+  assert.match(
+    guideStep(verify, 5),
+    /continuing the retained lead[^.;]*newly rendered brief/u
+  );
+  assert.match(guideStep(verify, 5), /only the claims that the fix touched/u);
+  assert.match(guideStep(verify, 5), /fresh lead only when/u);
+  assert.ok(guideStep(implement, 9).includes("retained verifier lead"));
+
+  // A writer adds an accepted missing test, committed before the record; a post-review re-check adds none.
+  assert.match(
+    guideStep(verify, 5),
+    /writer adds[^.;]*missing test or static check/u
+  );
+  assert.match(guideStep(verify, 5), /before the cycle's record/u);
+  assert.match(guideStep(verify, 6), /`REQ gaps`/u);
+
+  // The nesting fallback lives in SKILL.md only.
+  assert.doesNotMatch(verify, /launch tool|inline under/u);
+
+  // The user gate for an upheld rejection.
+  assert.match(
+    referenceDoc("decision-frame"),
+    /rejects and the verifier lead upholds/u
+  );
+
+  assert.ok(
+    Buffer.byteLength(verify) + Buffer.byteLength(brief) < 11_000,
+    "verify guide and verifier brief template stay under 11,000 bytes"
+  );
 });
 
 test("verification record guidance names the claims path, record fields, grades and states", () => {
   const verify = read(`${root}references/verbs/verify.md`);
-
-  assert.match(
-    guideStep(verify, 5),
-    /<session>\/verification\/<n>\/claims\.json/u
-  );
 
   for (const term of ["`claims`", "`corrections`", "`target`", "`other`"]) {
     assert.ok(guideStep(verify, 6).includes(term), term);
@@ -781,7 +818,7 @@ test("verification record guidance names the claims path, record fields, grades 
 
   const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
 
-  assert.match(brief, /session-relative `\.state\/evidence`/u);
+  assert.match(brief, /Credited checks: .*session-relative path/u);
   assert.match(brief, /claims\.json/u);
 
   for (const file of [
@@ -824,7 +861,6 @@ test("late fix guide rules", () => {
 
 test("re-check, code-review target and child-routing steps name their required fields", () => {
   const implement = read(`${root}references/verbs/implement.md`);
-  const verify = read(`${root}references/verbs/verify.md`);
   const verifier = read(`${root}references/templates/verifier-brief.md`);
 
   const increment = read(
@@ -849,52 +885,33 @@ test("re-check, code-review target and child-routing steps name their required f
     /`review run integration --kind code --host <platform>`/u
   );
 
-  // One claims file per verification record keeps a continuation's rows out of the first record.
-  assert.ok(guideStep(verify, 5).includes("`A<cycle>.<k>`"));
-
   // Row `source` is an array of citations; a `tested` row also needs written `evidence`.
   assert.match(verifier, /"source":\["<path>:<n>-<m>"\]/u);
   assert.ok(verifier.includes("A{{cycle}}.<k>"));
-  assert.ok(verifier.includes("`added`"));
 
   // A child requests a user record; it never writes one.
   assert.ok(increment.includes("`manual-complete`"));
   assert.ok(increment.includes("`gate-request`"));
 });
 
-test("static-check concerns route through the verify ruling and the re-check adds no tests or checks", () => {
+test("static-check concerns reach a writer through the verify ruling and the re-check adds no tests or checks", () => {
   const verify = read(`${root}references/verbs/verify.md`);
   const implement = read(`${root}references/verbs/implement.md`);
-  const toolkit = read(`${root}references/toolkit.md`);
-  const lanes = read(`${root}references/verifier-lanes.md`);
-  const concernStep = guideStep(verify, 6);
+  const ruleStep = guideStep(verify, 5);
 
   for (const term of [
     "`alternative`",
-    "`testEdits: true`",
-    "`late-fix:",
-    "`unaffected`",
-    "`covers`",
+    "`dirty: true`",
+    "post-review re-check",
   ]) {
-    assert.ok(concernStep.includes(term), `verify step 6: ${term}`);
+    assert.ok(ruleStep.includes(term), `verify step 5: ${term}`);
   }
 
-  // The static-check concern is one bullet: it needs a `testEdits: true` cycle and keeps its edit uncommitted on target `other`.
-  assert.ok(
-    lineWith(concernStep, [
-      "static-check",
-      "`testEdits: true`",
-      "`other`",
-      "uncommitted",
-    ]),
-    "static-check concern bullet"
-  );
+  assert.ok(guideStep(verify, 6).includes("`covers`"));
 
   // The re-check adds no tests or checks and reports a test gap as a limit.
   assert.match(guideStep(implement, 9), /\bnever\b[^.;]*\badd tests\b/iu);
   assert.match(guideStep(implement, 9), /\btest gap\b[^.;]*\blimit\b/u);
-  assert.ok(toolkit.includes("report missed static checks as concerns"));
-  assert.ok(!lanes.includes("tests or checks"));
 });
 
 test("late fix toolkit reference", () => {
@@ -919,59 +936,6 @@ test("late fix toolkit reference", () => {
       assert.ok(text.includes(term), `### ${heading}: ${term}`);
     }
   }
-});
-
-test("verify guide names the assignment file, row IDs, concern keys and warnings the toolkit emits", () => {
-  const verify = read(`${root}references/verbs/verify.md`);
-  const step3 = guideStep(verify, 3);
-  assert.match(step3, /<session>\/verification\/<n>\/assignment\.json/u);
-
-  // The assignment line names the claim fields and the uncovered entry; the warning line names the specPath case.
-  assert.ok(
-    lineWith(step3, [
-      "assignment.json",
-      "`id`",
-      "`req`",
-      "`claim`",
-      "`uncovered`",
-      "`reason`",
-    ]),
-    "step 3 assignment line"
-  );
-
-  for (const term of [
-    "`assignmentPath`",
-    "`A<cycle>.<k>`",
-    "`specPath`",
-    "`assignment REQ coverage not checked`",
-  ]) {
-    assert.ok(step3.includes(term), `step 3: ${term}`);
-  }
-
-  const step5 = guideStep(verify, 5);
-
-  for (const term of ["`concerns: <n>`", "`added: true`"]) {
-    assert.ok(step5.includes(term), `step 5: ${term}`);
-  }
-
-  const step6 = guideStep(verify, 6);
-
-  for (const term of [
-    "`spec`",
-    "`concern:<cycle>:C<n>`",
-    "`ruling:concern:<cycle>:C<n>`",
-  ]) {
-    assert.ok(step6.includes(term), `step 6: ${term}`);
-  }
-
-  // The integrate record contract assembles the gap rows and warns with their IDs.
-  const integrate = section(read(`${root}references/toolkit.md`), "integrate");
-  assert.ok(
-    integrate.includes(
-      // NOTE: parity: the integrate section documents the warning text toolkit/verification-record.ts emits for assembled gap rows.
-      "`assembled not proved rows <ids>; stored in the record`"
-    )
-  );
 });
 
 const firstSpan = (text: string) => /`(?<g1>[^`]+)`/u.exec(text)?.[1] ?? "-";
@@ -1083,14 +1047,6 @@ test("call table lists every tool action, record kind and session command with i
   assert.match(section(toolkit, "delegate run"), /stdin \(`-`/u);
 });
 
-test("verifier lanes guide names the verdict tokens", () => {
-  const lanes = read(`${root}references/verifier-lanes.md`);
-
-  for (const phrase of [/`unknown`/u, /`not proved`/u, /`NEEDS_APPROVAL`/u]) {
-    assert.match(lanes, phrase);
-  }
-});
-
 test("verification guide and manual name the report render call and artifacts", () => {
   const verify = read(`${root}references/verbs/verify.md`);
 
@@ -1098,7 +1054,10 @@ test("verification guide and manual name the report render call and artifacts", 
 
   const manual = read(`${root}references/readme/verify.md`);
 
-  for (const term of ["`verification-summary.md`", "`report.txt`"]) {
+  for (const term of [
+    "`verification-summary.md`",
+    "verification/<cycle>/report.txt",
+  ]) {
     assert.ok(manual.includes(term), term);
   }
 });
@@ -1434,9 +1393,23 @@ test("verifier brief classifies approval-needing proof calls", () => {
     "persistent or shared state",
     "external messages",
     "paid calls",
-    "non-local actions",
+    "outside the machine",
+    "one batch with `NEEDS_APPROVAL`",
+    "declined check is `not proved`",
   ]) {
     assert.ok(proof.includes(term), term);
+  }
+});
+
+test("verifier brief states the headline principle, the touched-claims limit and the run-once baseline", () => {
+  const brief = templateDoc("verifier-brief");
+
+  for (const term of [
+    "Give the strongest proof that the change",
+    "re-grade only the rows that",
+    "Run the repository's own checks once",
+  ]) {
+    assert.ok(brief.includes(term), term);
   }
 });
 

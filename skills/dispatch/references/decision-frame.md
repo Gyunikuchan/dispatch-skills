@@ -6,7 +6,7 @@ Investigate before consulting the user: verified facts leave the user only the d
 
 Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval`); waivers, manual completion and xhigh/max selection need a user quote.
 
-Other user gates are choices only the user can make: what they asked for, the risk they carry, the work they accepted. They are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
+Other user gates are choices only the user can make: what they asked for, the risk they carry, the work they accepted. They are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and a verification issue that the orchestrator rejects and the verifier lead upholds, since the orchestrator cannot judge its own build alone. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
 A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 

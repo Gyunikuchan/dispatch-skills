@@ -3240,7 +3240,6 @@ describe("structured summary framing", () => {
         warning: "owed lite review",
         hash: ["sha256:x"],
         rulingsFile: { path: "rulings.json" },
-        assignmentPath: null,
         extra: "stays in the file",
       };
 
@@ -3255,7 +3254,7 @@ describe("structured summary framing", () => {
         ["briefs/T1.md", 3, "owed lite review"]
       );
 
-      for (const key of ["hash", "rulingsFile", "assignmentPath", "extra"]) {
+      for (const key of ["hash", "rulingsFile", "extra"]) {
         assert.ok(!Object.hasOwn(narrow(line, jsonObject), key), key);
       }
 

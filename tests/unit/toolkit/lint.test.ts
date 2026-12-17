@@ -14,7 +14,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { reportRel } from "../../../skills/dispatch/scripts/toolkit/verifier-lanes.ts";
+import { reportRel } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
 import {
   defined,
   listOf,
@@ -1209,16 +1209,16 @@ describe("lint run claims files", () => {
 
   test("lint run warns report-missing for a claims file without its report and still passes", async (t) => {
     const { f, write, run } = claimsFixture(t);
-    const lane = { rows: [INSPECTED] };
+    const body = { rows: [INSPECTED] };
 
     // The cycle holds report.txt; claims-2.json has no report-2.txt beside it.
-    write("verification/1/claims.json", lane);
+    write("verification/1/claims.json", body);
 
-    const continued = write("verification/1/claims-2.json", lane, {
+    const continued = write("verification/1/claims-2.json", body, {
       report: false,
     });
 
-    const lonely = write("verification/2/lane-1/claims.json", lane, {
+    const lonely = write("verification/2/claims.json", body, {
       report: false,
     });
 
@@ -1246,89 +1246,34 @@ describe("lint run claims files", () => {
     assert.equal(alone.exit, 0, alone.summary);
     assert.ok(alone.summary.includes("1 warnings"), alone.summary);
     assert.equal(
-      fs.existsSync(path.join(f.session, "verification/2/lane-1/report.txt")),
+      fs.existsSync(path.join(f.session, "verification/2/report.txt")),
       false
     );
   });
 
-  test("lint run refuses assignment-mismatch for a changed assigned row or an unassigned row without added", async (t) => {
+  test("lint run ignores an assignment file and refuses the retired added key", async (t) => {
     const { write, run } = claimsFixture(t);
 
     write("verification/1/assignment.json", {
-      claims: [
-        { id: "A1", req: "REQ-1", claim: "REQ-1 holds" },
-        { id: "A2", req: "REQ-2", claim: "REQ-2 holds" },
-      ],
+      claims: [{ id: "A1", req: "REQ-2", claim: "another claim" }],
     });
 
-    write("verification/1/test.log", "ok\n");
-
-    const matching = write("verification/1/claims.json", {
-      rows: [INSPECTED, { ...TESTED, id: "A2" }],
+    const unassigned = write("verification/1/claims.json", {
+      rows: [INSPECTED, { ...INSPECTED, id: "A1.1" }],
     });
 
-    const accepted = await run(matching);
+    const accepted = await run(unassigned);
     assert.equal(accepted.exit, 0, accepted.summary);
 
-    const changedReq = write("verification/1/claims-2.json", {
-      rows: [{ ...INSPECTED, req: "REQ-2" }],
+    const added = write("verification/1/claims-2.json", {
+      rows: [{ ...INSPECTED, id: "A1.2", added: true }],
     });
 
-    const changedClaim = write("verification/1/claims-3.json", {
-      rows: [{ ...INSPECTED, claim: "REQ-1 holds differently" }],
-    });
+    const refused = await run(added);
 
-    const unassigned = write("verification/1/claims-4.json", {
-      rows: [{ ...INSPECTED, id: "A1.1" }],
-    });
-
-    for (const [file, id] of [
-      [changedReq, "A1"],
-      [changedClaim, "A1"],
-      [unassigned, "A1.1"],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
-      const refused = await run(file);
-
-      assert.equal(refused.exit, 1, file);
-      assert.equal(refused.reason, "invalid-input", file);
-      assert.match(refused.summary, /assignment-mismatch/u, file);
-      assert.ok(refused.summary.includes(`id ${id} `), refused.summary);
-    }
-
-    const added = write("verification/1/claims-5.json", {
-      rows: [{ ...INSPECTED, id: "A1.1", added: true }],
-    });
-
-    const addedRun = await run(added);
-    assert.equal(addedRun.exit, 0, addedRun.summary);
-  });
-
-  test("lint run checks a lane claims file against its cycle assignment, skips the check without one and refuses an unparsable one", async (t) => {
-    const { write, run } = claimsFixture(t);
-
-    const lane = write("verification/3/lane-2/claims.json", {
-      rows: [{ ...INSPECTED, id: "A9" }],
-    });
-
-    const none = await run(lane);
-    assert.equal(none.exit, 0, none.summary);
-
-    write("verification/3/assignment.json", {
-      claims: [{ id: "A1", req: "REQ-1", claim: "REQ-1 holds" }],
-    });
-
-    const refused = await run(lane);
-    assert.equal(refused.exit, 1);
-    assert.match(refused.summary, /assignment-mismatch/u);
-
-    write("verification/3/assignment.json", "{nope");
-
-    const unparsable = await run(lane);
-    assert.equal(unparsable.exit, 1);
-    assert.equal(unparsable.reason, "invalid-input");
-    assert.match(unparsable.summary, /assignment-mismatch/u);
-    assert.match(unparsable.summary, /is not UTF-8 JSON/u);
+    assert.equal(refused.exit, 1, refused.summary);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /id A1\.2 field added/u);
   });
 
   test("lint run validates a claims file and names every row gap", async (t) => {
@@ -1432,9 +1377,9 @@ describe("lint run claims files", () => {
   test("lint run validates a claims file and takes the cycle from the path or the flag", async (t) => {
     const { write, run } = claimsFixture(t);
     const failed = { ...INSPECTED, grade: "failed", issue: "2:V1" };
-    const bare = write("claims-lane.json", { rows: [failed] });
+    const bare = write("claims-bare.json", { rows: [failed] });
 
-    const second = write("verification/2/lane-1/claims.json", {
+    const second = write("verification/2/claims.json", {
       rows: [failed],
     });
 

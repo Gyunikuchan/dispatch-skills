@@ -779,7 +779,7 @@ describe("contracts and help call table", () => {
 
     const keyFields =
       // NOTE: parity: the call table intro renders the stdout key fields into toolkit.md.
-      "plus the string or number value of `briefPath`, `assignmentPath`, `findingsCount`, `rulingsFile`, `hash` or `warning` when the handler returns it";
+      "plus the string or number value of `briefPath`, `findingsCount`, `rulingsFile`, `hash` or `warning` when the handler returns it";
 
     assert.ok(intro.includes(keyFields));
   });

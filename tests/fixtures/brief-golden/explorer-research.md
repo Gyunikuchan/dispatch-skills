@@ -17,11 +17,11 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon). Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
-Add the per-nested-explorer model and token report (or `unavailable`) to your reply.
+Add the per-explorer model and token report (or `unavailable`) to your reply.
 
 ## Launch
 
@@ -31,7 +31,7 @@ Launch each subagent as its `launchAs` line states, taking the tool's model and 
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch each nested map explorer as write-capable, because it writes its partial map, and each nested research explorer read-only, because it replies inline.
+Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
 
 ## Await and continue
 
@@ -41,11 +41,11 @@ Await completion notices; never poll status, reread outputs or sleep-loop while 
 
 Treat replies as claims and verify load-bearing claims at source.
 
-Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
+If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
-## Lead explorers
+## Explorer leads
 
-An explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing.
+An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
 
 ## Host rules and tools
 
@@ -65,7 +65,7 @@ Mark consumers found only by text search as `(text-only)`.
 
 Write no files. Reply inline with a distilled answer and cited sources within 8,192 UTF-8 bytes; use no prescribed format. List any unread remainder and unresolved dynamic dispatch as open items.
 
-When nesting: each nested explorer replies inline to the lead within 8,192 UTF-8 bytes. The lead consolidates the nested replies into its one reply within the 8,192 UTF-8 byte limit and preserves their citations.
+When nesting: each explorer replies inline to the explorer lead within 8,192 UTF-8 bytes. The explorer lead consolidates their replies into its one reply within the 8,192 UTF-8 byte limit and preserves their citations.
 
 ## Quality
 

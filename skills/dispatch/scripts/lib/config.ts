@@ -655,7 +655,7 @@ export const validateConfig = (config: unknown) => {
 
 // SECTION: Write concurrency
 
-/** Active task writers and verifier lanes in one wave when `write-concurrency` is omitted or unusable. */
+/** Active task writers, and verifiers that a verifier lead runs at once, when `write-concurrency` is omitted or unusable. */
 export const DEFAULT_WRITE_CONCURRENCY = 5;
 
 /** A valid config's `write-concurrency`, else the default. */

@@ -5668,6 +5668,10 @@ test("verification stage names a brief verifier capture and collects nothing whe
           recursive: true,
         }
       );
+      fs.copyFileSync(
+        path.join(f.deps.skillRoot, "SKILL.md"),
+        path.join(skill, "SKILL.md")
+      );
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
         JSON.stringify({ ...HOSTED_CONFIG, diagnostics: enabled })
@@ -6173,6 +6177,10 @@ const skillWithConfig = (
       recursive: true,
     }
   );
+  fs.copyFileSync(
+    path.join(sourceRoot, "SKILL.md"),
+    path.join(skill, "SKILL.md")
+  );
   writeJson(path.join(skill, "config.jsonc"), {
     ...HOSTED_CONFIG,
     diagnostics: enabled,
@@ -6229,7 +6237,7 @@ test("launch record: brief explorer and brief orchestrator each record the brief
   }
 });
 
-test("launch record: brief verifier records the utility brief it wrote", async () => {
+test("launch record: brief verifier records the verifier lead brief it wrote as a verifier-lead launch", async () => {
   const f = sessionFixture();
 
   try {
@@ -6258,7 +6266,10 @@ test("launch record: brief verifier records the utility brief it wrote", async (
 
     assert.equal(exit, 0, f.lines.join(" | "));
     assert.deepEqual(launchesOfSession(f.session), [
-      { role: "utility", file: launchDigest(".state/briefs/verifier-1.md") },
+      {
+        role: "verifier-lead",
+        file: launchDigest(".state/briefs/verifier-1.md"),
+      },
     ]);
   } finally {
     f.cleanup();

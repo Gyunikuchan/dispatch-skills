@@ -645,9 +645,9 @@ test("templates: every kept template exists and none are extra", () => {
 const EXPLORER_MARKER =
   /<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope|nesting|solo)\s*-->/gu;
 
-// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules, `retired` keeps or drops the retired-claims sentence, `checks-passed` and `no-checks-passed` pick the clause of the focus; each marker may sit inside a line.
+// Verifier selectors: `revision` and `no-revision` pick the revision clause, `scope` keeps or drops the scope clause, `credited` and `no-credited` pick the credit paragraph, `carried`, `retired`, `recheckTests` and `recheckLimit` keep or drop the continuation paragraphs, `dispatch-rules` keeps or drops the shell rules; each marker may sit inside a line.
 const VERIFIER_MARKER =
-  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired|checks-passed|no-checks-passed|recheckTests|recheckLimit)\s*-->/gu;
+  /<!--\s*\/?(?:revision|no-revision|scope|credited|no-credited|carried|retired|recheckTests|recheckLimit|dispatch-rules)\s*-->/gu;
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
@@ -655,17 +655,45 @@ const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 // Test-cleanup mode blocks: `mode: single|diff|sweep|lane` opens and `/mode: ...` closes, each marker on its own line.
 const CLEANUP_MARKER = /^<!-- \/?mode: (?:single|diff|sweep|lane) -->$/u;
 
-test("templates: the verifier brief's no-testEdits branch forbids test and check edits", () => {
+test("templates: the verifier brief states its principles first, offers verify types as examples and gives its verifiers the limits", () => {
   const text = readFileSync(new URL("verifier-brief.md", root), "utf-8");
 
-  const branch = defined(
-    /<!--\s*no-testEdits\s*-->(?<body>.*?)<!--\s*\/no-testEdits\s*-->/u.exec(
+  // NOTE: gate: the principles come before any verify type, so a type never reads as a step.
+  const principle = text.indexOf("## Principles");
+
+  const types = text.indexOf("## Verify types");
+
+  assert.ok(principle !== -1 && principle < types, "principles precede types");
+  assert.match(text, /Verify types are examples of proof/u);
+
+  // Each credit branch names its check source, so a credited check is never rerun and an uncredited tree gets one baseline.
+  const credited = defined(
+    /<!--\s*credited\s*-->(?<body>.*?)<!--\s*\/credited\s*-->/su.exec(text)
+      ?.groups?.["body"]
+  );
+
+  const none = defined(
+    /<!--\s*no-credited\s*-->(?<body>.*?)<!--\s*\/no-credited\s*-->/su.exec(
       text
     )?.groups?.["body"]
   );
 
-  assert.match(branch, /Edit no tests and add no checks/u);
-  assert.ok(!/<!--\s*testEdits\s*-->/u.test(branch));
+  assert.match(credited, /rerun none/u);
+  assert.match(none, /Run the repository's own checks once[^.]*baseline row/u);
+
+  // The lead gives verifiers a concurrency limit and a write scope.
+  assert.match(text, /at most \{\{concurrency\}\} at once/u);
+  assert.match(text, /You write only under `\{\{evidenceDir\}\}`/u);
+
+  // The lead names what could break before probing, the type list is open, a baseline is credited, and a rejection batch is answered once.
+  assert.match(text, /name for each claim what could break/u);
+  assert.match(text, /rules may add types/u);
+  assert.match(text, /usually credited already/u);
+  assert.match(text, /credit that run like a recorded pass/u);
+  assert.match(text, /withdraw each, or uphold/u);
+  assert.match(text, /uphold it with evidence/u);
+  assert.match(text, /Run no Git write commands/u);
+  assert.doesNotMatch(text, /testEdits|assignment file|\blane brief\b/u);
 });
 
 test("templates: kept templates hold only audience, selector and role comment markers", () => {
@@ -729,7 +757,7 @@ const DISPATCH_RULES_ROLES = new Set([
   "child-orchestrator",
   "writer",
   "explorer",
-  "verifier",
+  "verifier-lead",
 ]);
 
 /** Problems in one file's role blocks: unpaired or nested markers, unknown roles, and text outside a block. */

@@ -1254,7 +1254,6 @@ test("proof section renders the header, claim table, limits and fix lines in ord
         }),
         bareRow({
           id: "A2.1",
-          added: true,
           req: "REQ-4",
           claim: "Paid call",
           grade: "not proved",
@@ -1302,7 +1301,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
       "| A1 | REQ-1 | Login reaches dashboard | observed | submit form → dashboard shown | 2 | [login.png](verification/2/login.png) [dash.png](verification/2/dash.png) |  |",
       "| A2 | REQ-3 | Rule text present | inspected |  | 1 |  | `skills/x.md:41-41` |",
-      "| A2.1 (added) | REQ-4 | Paid call | not proved | declined by user | 2 |  |  |",
+      "| A2.1 | REQ-4 | Paid call | not proved | declined by user | 2 |  |  |",
       "| A3 | REQ-5 | Export works | failed | 2:V1 | 2 |  |  |",
       "",
       "</details>",
@@ -1369,10 +1368,10 @@ test("cycle metrics: proof section renders one line per cycle after the header a
       [
         "- **Report:** [verification/report.txt](verification/report.txt)",
         "- **Cycles:**",
-        "  - cycle 1: 12m 4s · verifiers returned 1 · briefs rendered 2",
-        "  - cycle 2: no verifier launched · verifiers returned 0 · briefs rendered 0",
-        "  - cycle 3: start not recorded · verifiers returned 1 · briefs rendered 0",
-        "  - cycle 4: pending · verifiers returned 0 · briefs rendered 1",
+        "  - cycle 1: 12m 4s · reports returned 1 · briefs rendered 2",
+        "  - cycle 2: no verifier launched · reports returned 0 · briefs rendered 0",
+        "  - cycle 3: start not recorded · reports returned 1 · briefs rendered 0",
+        "  - cycle 4: pending · reports returned 0 · briefs rendered 1",
         "",
       ].join("\n")
     ),
@@ -1381,15 +1380,11 @@ test("cycle metrics: proof section renders one line per cycle after the header a
   assert.ok(!proofSection(proof()).includes("- **Cycles:**"));
 });
 
-test("proof section links every cycle and lane report besides the proof report", () => {
+test("proof section links every report besides the proof report", () => {
   const rendered = proofSection(
     proof({
       report: "verification/2/report.txt",
-      reports: [
-        "verification/1/report.txt",
-        "verification/2/lane-1/report.txt",
-        "verification/2/lane-2/report.txt",
-      ],
+      reports: ["verification/1/report.txt", "verification/3/report.txt"],
     })
   );
 
@@ -1399,8 +1394,7 @@ test("proof section links every cycle and lane report besides the proof report",
         "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
         "- **Reports:**",
         "  - [verification/1/report.txt](verification/1/report.txt)",
-        "  - [verification/2/lane-1/report.txt](verification/2/lane-1/report.txt)",
-        "  - [verification/2/lane-2/report.txt](verification/2/lane-2/report.txt)",
+        "  - [verification/3/report.txt](verification/3/report.txt)",
       ].join("\n")
     ),
     rendered
@@ -1625,7 +1619,7 @@ test("the verification summary file keeps raw run metadata inline instead of fol
         "- **Reports:**",
         "  - [verification/1/report.txt](verification/1/report.txt)",
         "- **Cycles:**",
-        "  - cycle 1: pending · verifiers returned 0 · briefs rendered 1",
+        "  - cycle 1: pending · reports returned 0 · briefs rendered 1",
         "- **How it was tested:**",
         "  - Runtime claims: none recorded",
         "  - Coverage limits: none",

@@ -15,7 +15,7 @@
 {
   // Optional; true writes a session diagnostics.md retrospective but incurs some token costs.
   "diagnostics": false,
-  // Optional; max active task writers and lane verifiers in one wave (default 5).
+  // Optional; max active task writers, and verifiers that a verifier lead runs at once (default 5).
   "write-concurrency": 5,
   // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "route/*").
   "pricing": {
@@ -160,7 +160,7 @@
   },
   // Utility tier: cheap, diligent native agents for exploration, research, verification,
   // test cleanup and low-risk mechanical edits. Required per host platform; ignores level.
-  // The context-limit (in tokens) is a soft limit that encourages nested explorers for larger explorations.
+  // The context-limit (in tokens) is a soft limit that encourages an explorer lead to launch explorers for larger explorations.
   // Hint: pick a fast, cheap model with at least medium effort.
   "utility": {
     "claude": {

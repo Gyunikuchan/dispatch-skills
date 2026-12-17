@@ -6,7 +6,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
-import { statePath, stateRel } from "../lib/session-paths.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { settleBounded } from "../lib/settle-bounded.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -58,21 +58,18 @@ const toRelPath = (base: string, target: string) =>
   toPosixPath(path.relative(base, target));
 
 // SECTION: Evidence layout
-// The check run stores its evidence here; the verifier brief names the same folder.
+// The check run stores its evidence here.
 
 const CHECK_EVIDENCE = "evidence";
 
 const checkEvidenceDir = (session: string) =>
   statePath(session, CHECK_EVIDENCE);
 
-/** Session-relative folder of check evidence, as briefs name it. */
-export const CHECK_EVIDENCE_REL = stateRel(CHECK_EVIDENCE);
-
 const evidenceIndexFile = (session: string) =>
   path.join(checkEvidenceDir(session), "index.json");
 
 /** The session-relative evidence path of each criterion's latest run, sorted by criterion; a criterion whose latest run failed, ran dirty or changed the tree has no entry, so only a run that can prove a pass is indexed. */
-export const evidenceIndex = (fold: Fold) => {
+const evidenceIndex = (fold: Fold) => {
   const latestRun = new Map<string, Fold["records"][number]>();
 
   for (const row of fold.records) {

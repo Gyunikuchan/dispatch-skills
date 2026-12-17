@@ -110,7 +110,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **testing** — A durable test costs upkeep on every change, so keep one only for behaviour a REQ, DEC, doc or past defect requires, with an oracle from the requirement (exact, else a property or tolerance) that fails on broken behaviour and survives refactors, a positive case for each never-happens assertion and the error type callers branch on, not wording. Write exploratory tests freely; leave pruning, merging and downgrades to post-integration test cleanup.
 
-<!-- for: code,plan,cleanup,verifier -->
+<!-- for: code,plan,cleanup -->
 
 - **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only through four gates:
   1. Contract: it observes behaviour (returns, errors, persisted state, effects) some consumer, internal included, relies on, traced to a REQ, DEC, doc or past defect.

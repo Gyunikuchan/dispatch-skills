@@ -103,8 +103,7 @@ const joinNegativeSince = (argv: readonly string[]) =>
     return [arg];
   });
 
-const KEY_FIELD =
-  /^(?:briefPath|assignmentPath|findingsCount|rulingsFile|hash|warning)$/u;
+const KEY_FIELD = /^(?:briefPath|findingsCount|rulingsFile|hash|warning)$/u;
 
 /** The next-action fields a routine step reads from stdout instead of the result file; a non-scalar stays in the file. */
 const keyFields = (value: unknown) =>

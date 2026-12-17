@@ -121,7 +121,7 @@ See [plan visuals](<relative href>#at-a-glance).
 - **Reports:**
   - [<report>](<relative href>)
 - **Cycles:**
-  - cycle <n>: <span> · verifiers returned <v> · briefs rendered <b>
+  - cycle <n>: <span> · reports returned <v> · briefs rendered <b>
 
 </details>
 

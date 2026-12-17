@@ -1213,7 +1213,7 @@ test("report renders every actor pack through its renderer", async () => {
     ["explorer brief (research)", ["# Explorer brief"]],
     ["explorer brief (solo research)", ["# Explorer brief"]],
     ["test-cleanup brief", ["# Test cleanup brief"]],
-    ["verifier brief", ["# Runtime verification brief"]],
+    ["verifier brief", ["# Verifier lead brief"]],
     ["fix-review-lite brief", ["# Fix-review-lite brief"]],
     [
       "review prompt (code)",

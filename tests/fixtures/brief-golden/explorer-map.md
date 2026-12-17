@@ -19,11 +19,11 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon). Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
-Add the per-nested-explorer model and token report (or `unavailable`) to your reply.
+Add the per-explorer model and token report (or `unavailable`) to your reply.
 
 ## Launch
 
@@ -33,7 +33,7 @@ Launch each subagent as its `launchAs` line states, taking the tool's model and 
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch each nested map explorer as write-capable, because it writes its partial map, and each nested research explorer read-only, because it replies inline.
+Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
 
 ## Await and continue
 
@@ -43,11 +43,11 @@ Await completion notices; never poll status, reread outputs or sleep-loop while 
 
 Treat replies as claims and verify load-bearing claims at source.
 
-Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
+If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
-## Lead explorers
+## Explorer leads
 
-An explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing.
+An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
 
 ## Host rules and tools
 
@@ -80,19 +80,19 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 ## Map, budget and output
 
-Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. A nested explorer writes its assigned partial map in `<session>`.
+Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
 
 Size this map to the request: 16,384 UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
 
-Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. The lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
+Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. The explorer lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
 
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
-When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
+When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
-Assign each nested explorer a partial map path in the session directory `<session>`. Consolidate the partial maps into the one phase map at `<repo>/fixture.context.md`; keep partial maps as evidence.
+Assign each explorer a partial map path in the session directory `<session>`. Consolidate the partial maps into the one phase map at `<repo>/fixture.context.md`; keep partial maps as evidence.
 
-After the lead writes the consolidated map at `<repo>/fixture.context.md`, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
+After the explorer lead writes the consolidated map at `<repo>/fixture.context.md`, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Each explorer you launch replies only with its assigned partial-map path and counts, and runs no map lint.
 When the spec-phase map exists, also add to the reply the entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
 
 ## Context map template

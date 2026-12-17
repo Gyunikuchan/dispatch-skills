@@ -26,11 +26,9 @@ Retain handles until run end or host drop. Continue a retained agent with a targ
 
 Treat replies as claims and verify load-bearing claims at source.
 
-Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
+## Explorer leads
 
-## Lead explorers
-
-An explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing.
+An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
 
 ## Two writers
 
@@ -41,9 +39,10 @@ Two writers never share a worktree: each lands as one task's change.
 Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
-- Writer (Coding): writes assigned task paths, or the integration worktree for a review fix.
+- Writer (Coding): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
-- Explorer, map or research (Utility): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
+- Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).
+- Verifier lead (Coding): may launch verifiers; writes only under the session verification directory.
 - Child orchestrator (inherited tier): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
 ## Claude Code

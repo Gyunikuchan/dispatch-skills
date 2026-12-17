@@ -1124,7 +1124,7 @@ const verificationLine = (runs: readonly RunFacts[]) => {
       "cycle"
     )} · ${formatDuration(total((part) => part.durationMs))} · ${plural(
       total((part) => part.verifiers),
-      "verifier"
+      "report"
     )} returned${untimed ? ` (${untimed} without a recorded start)` : ""}`,
     "",
   ];
@@ -1270,7 +1270,7 @@ export const renderDiagnostics = (
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
     "- Review subject key: the `review-<16 hex>` key of a review; its round rows print it and findings cite it.",
     "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read counts in each row it can lower; a lower-bound capture span states no count.",
-    "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `child-orchestrator`); `unknown` when no launch record matches, or the records of one agent disagree.",
+    "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `child-orchestrator`, `verifier-lead`); `unknown` when no launch record matches, or the records of one agent disagree.",
     "- Agents with no label: identities past the label cap of a run; `≥` marks records that may hold more.",
     "- `+N omitted at the list cap`: a list stopped at its cap; N values not printed.",
   ]);

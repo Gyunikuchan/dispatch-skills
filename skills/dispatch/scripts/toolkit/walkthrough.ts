@@ -257,7 +257,7 @@ const claimTable = (rows: readonly ClaimRow[]) => [
   ...rows.map(
     (row) =>
       `| ${[
-        cellText(plain(row.id)) + (row.added === true ? " (added)" : ""),
+        cellText(plain(row.id)),
         cellText(plain(row.req)),
         cellText(plain(row.claim)),
         cellText(plain(row.grade)),
@@ -448,7 +448,7 @@ const proofSection = (
             "- **Cycles:**",
             ...proof.cycles.map(
               ({ cycle, span, verifiers, briefs }) =>
-                `  - cycle ${cycle}: ${typeof span === "string" ? span : formatDuration(span.ms)} · verifiers returned ${verifiers} · briefs rendered ${briefs}`
+                `  - cycle ${cycle}: ${typeof span === "string" ? span : formatDuration(span.ms)} · reports returned ${verifiers} · briefs rendered ${briefs}`
             ),
           ]
         : []

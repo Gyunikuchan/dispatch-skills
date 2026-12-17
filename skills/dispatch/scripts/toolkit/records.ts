@@ -349,9 +349,8 @@ const storedRows = listOf(
       observed: text,
       reason: text,
       issue: text,
-      added: bool,
     },
-    ["action", "observed", "reason", "issue", "added"]
+    ["action", "observed", "reason", "issue"]
   ),
   "an array of claim rows"
 );

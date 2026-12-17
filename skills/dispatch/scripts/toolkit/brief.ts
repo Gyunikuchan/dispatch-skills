@@ -2,15 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
-import type { Level } from "../lib/level.ts";
 import { DEFAULT_LEVEL, isLevel } from "../lib/level.ts";
-import { normalizePlatform } from "../lib/platform-registry.ts";
 import { statePath } from "../lib/session-paths.ts";
-import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
 import {
   briefQuality,
   briefSummary,
-  launchValues,
+  codingLaunchValues,
   prepareBriefDirectory,
   resolveHost,
   warningCount,
@@ -24,44 +21,14 @@ import {
   writerPlanContext,
 } from "./domain/plan.ts";
 import type { HandlerContext } from "./handler.ts";
-import type { readHostConfig } from "./host-config.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
-import { isCodingTable, present, textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import { checks } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 import { latest } from "./records.ts";
 import { fillSlots } from "./template-blocks.ts";
 import { create, launches, writerBriefFile } from "./writers.ts";
-
-/** Writer launch values from `coding` at the ledger level; null when the host or config does not resolve. */
-const writerLaunchValues = (
-  config: ReturnType<typeof readHostConfig>["config"],
-  host: string | undefined,
-  level: Level
-) => {
-  if (config === null || host === undefined || host === "") {
-    return launchValues(undefined);
-  }
-
-  const normalized = normalizePlatform(host);
-  const section = config["coding"];
-  const codingTable = isCodingTable(section) ? section : undefined;
-
-  const key =
-    codingTable === undefined
-      ? undefined
-      : Object.keys(codingTable).find(
-          (candidate) => normalizePlatform(candidate) === normalized
-        );
-
-  const entry =
-    key !== undefined && codingTable !== undefined
-      ? resolveLevel(codingTable[key], level)
-      : undefined;
-
-  return launchValues(entry ? resolveSubagent(entry) : undefined);
-};
 
 /** One writer launch's report file, which `brief render` names for the writer. */
 const writerReportFile = (
@@ -225,7 +192,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
   const file = writerBriefFile(ctx.session, task, launch.launch);
   writeBrief(ctx, file, "writer", text);
 
-  const writerValues = writerLaunchValues(
+  const writerValues = codingLaunchValues(
     resolved.config,
     resolved.host,
     level

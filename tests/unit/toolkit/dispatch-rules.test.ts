@@ -18,6 +18,7 @@ const ROLES: readonly DispatchRulesRole[] = [
   "host",
   "child-orchestrator",
   "explorer",
+  "verifier-lead",
 ];
 
 const UTILITY = {
@@ -46,6 +47,7 @@ const skillCopy = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-rules-"));
 
   for (const rel of [
+    "SKILL.md",
     "references/templates/dispatch-rules.md",
     "references/diagnostics.md",
     "references/hosts/claude.md",
@@ -109,13 +111,21 @@ test("only the host role is told to pass pins", () => {
   // NOTE: anchor: the role-block marker selects the `--pins` block, and `--pins` is the flag `delegate run` and `review run` parse.
   assert.match(render("host"), /--pins/u);
 
-  for (const role of ["child-orchestrator", "explorer"] as const) {
+  for (const role of [
+    "child-orchestrator",
+    "explorer",
+    "verifier-lead",
+  ] as const) {
     assert.doesNotMatch(render(role), /--pins/u, role);
   }
 });
 
 test("non-host roles state the utility launch line from the host entry", () => {
-  for (const role of ["child-orchestrator", "explorer"] as const) {
+  for (const role of [
+    "child-orchestrator",
+    "explorer",
+    "verifier-lead",
+  ] as const) {
     assert.match(
       render(role),
       /Utility tier for this host — launch: model util-a, effort medium, else util-b\./u,
@@ -125,7 +135,11 @@ test("non-host roles state the utility launch line from the host entry", () => {
 });
 
 test("a missing utility entry renders the blocker sentence for each non-host role", () => {
-  for (const role of ["child-orchestrator", "explorer"] as const) {
+  for (const role of [
+    "child-orchestrator",
+    "explorer",
+    "verifier-lead",
+  ] as const) {
     const text = render(role, { utility: null });
 
     assert.ok(text.includes(BLOCKER), role);
@@ -158,21 +172,21 @@ test("each role keeps only the rule blocks tagged for it, on every platform", ()
   }
 });
 
-test("every role states the write-capable and read-only launch split on every platform and only the orchestrators continue retained agents", () => {
+test("every role states the launch rule, the launchers state the write-capable and read-only split, and only the orchestrators continue retained agents", () => {
   for (const platform of [null, ...PLATFORMS]) {
     for (const role of ROLES) {
       const where = `${String(platform)} ${role}`;
       const launch = renderedSection(render(role, { platform }), "Launch");
 
-      // A launch that writes a file is write-capable; a research explorer is read-only.
-      assert.match(
-        launch,
-        /\b(?:writes|map explorer)\b[^.:;]*\bwrite-capable\b/u,
+      // A launch that writes a file is write-capable; a research explorer is read-only. The verifier lead launches no research explorer, so its brief states the write-capable launch itself.
+      assert.equal(
+        /\b(?:writes|map explorer)\b[^.:;]*\bwrite-capable\b/u.test(launch),
+        role !== "verifier-lead",
         `${where}: write-capable`
       );
-      assert.match(
-        launch,
-        /\bresearch explorer\b[^.:;]*\bread-only\b/u,
+      assert.equal(
+        /\bresearch explorer\b[^.:;]*\bread-only\b/u.test(launch),
+        role !== "verifier-lead",
         `${where}: read-only`
       );
 
@@ -185,7 +199,7 @@ test("every role states the write-capable and read-only launch split on every pl
         /\bretained\b[\s\S]*\blaunch fresh\b/iu.test(
           renderedSection(render(role, { platform }), "Await and continue")
         ),
-        role !== "explorer",
+        role === "host" || role === "child-orchestrator",
         where
       );
     }
@@ -219,22 +233,23 @@ test("the template keeps each rule under the roles that get it", () => {
     sorted(rolesByHeading),
     sorted({
       Launch: [
-        "child-orchestrator,explorer",
-        "explorer",
+        "child-orchestrator,explorer,verifier-lead",
+        "explorer,verifier-lead",
         "host",
         "child-orchestrator,host",
         "child-orchestrator,explorer,host",
+        "child-orchestrator,explorer,host,verifier-lead",
       ],
       "Await and continue": [
         "child-orchestrator,host",
-        "child-orchestrator,explorer,host",
+        "child-orchestrator,explorer,host,verifier-lead",
       ],
       "Replies and fallback": [
         "child-orchestrator",
-        "child-orchestrator,explorer,host",
-        "explorer,host",
+        "child-orchestrator,explorer,host,verifier-lead",
+        "explorer,verifier-lead",
       ],
-      "Lead explorers": ["child-orchestrator,explorer,host"],
+      "Explorer leads": ["child-orchestrator,explorer,host"],
       "Two writers": ["child-orchestrator,host"],
       "Write boundaries": ["host", "child-orchestrator,host"],
     })
@@ -245,7 +260,13 @@ test("the write-boundaries section lists the role bullets, and only the host see
   for (const role of ["host", "child-orchestrator"] as const) {
     const boundaries = renderedSection(render(role), "Write boundaries");
 
-    for (const label of ["Utility worker", "Writer", "Reviewer", "Explorer"]) {
+    for (const label of [
+      "Utility worker",
+      "Writer",
+      "Reviewer",
+      "Explorer",
+      "Verifier lead",
+    ]) {
       assert.ok(boundaries.includes(label), `${role}: ${label}`);
     }
 
@@ -257,7 +278,9 @@ test("the write-boundaries section lists the role bullets, and only the host see
     assert.ok(boundaries.includes("](<"), `${role}: Git boundary link`);
   }
 
-  assert.equal(renderedSection(render("explorer"), "Write boundaries"), "");
+  for (const role of ["explorer", "verifier-lead"] as const) {
+    assert.equal(renderedSection(render(role), "Write boundaries"), "", role);
+  }
 });
 
 test("the explorer render holds no writer, verifier or reviewer launch text on any platform", () => {
@@ -297,21 +320,83 @@ test("Antigravity maps research explorers to the research type and write-capable
 const fallback = (role: DispatchRulesRole) =>
   renderedSection(render(role), "Replies and fallback");
 
-test("only the child orchestrator is told to return blocked when it cannot launch", () => {
-  // NOTE: parity: the child orchestrator returns the `blocked` status that the increment routes on; the host and explorer fall back to doing the work.
+/** The fallback sentence that `SKILL.md` marks for the explorer and verifier lead roles. */
+const SKILL_FALLBACK = (
+  /<!-- role: explorer, verifier-lead -->\n(?<body>[^<]+)<!-- \/role: explorer, verifier-lead -->/u.exec(
+    fs
+      .readFileSync(path.join(skillRoot, "SKILL.md"), "utf-8")
+      .replaceAll("\r\n", "\n")
+  )?.groups?.["body"] ?? ""
+).trim();
+
+test("the explorer and verifier lead copy the fallback from SKILL.md; the host render holds no copy and the child orchestrator returns blocked", () => {
+  assert.match(
+    SKILL_FALLBACK,
+    /\bcannot launch subagents\b[^.;]*\bdo the work yourself\b/u
+  );
+  assert.ok(fallback("explorer").includes(SKILL_FALLBACK));
+  assert.ok(fallback("verifier-lead").includes(SKILL_FALLBACK));
+  assert.ok(!render("host").includes(SKILL_FALLBACK));
+
+  // NOTE: parity: the child orchestrator returns the `blocked` status that the increment routes on, so its parent can run the increment with independent agents.
   assert.match(
     fallback("child-orchestrator"),
     /`blocked`[^.;]*\bcannot launch\b/u
   );
-  assert.doesNotMatch(fallback("child-orchestrator"), /do the work yourself/u);
 
-  for (const role of ["host", "explorer"] as const) {
-    assert.match(
-      fallback(role),
-      /\bno tool to launch\b[^.;]*\bdo the work yourself\b/u,
-      role
-    );
+  for (const role of ["host", "child-orchestrator"] as const) {
+    assert.doesNotMatch(render(role), /do the work yourself/u, role);
+  }
+
+  for (const role of ["explorer", "verifier-lead"] as const) {
     assert.ok(!fallback(role).includes("`blocked`"), role);
+  }
+});
+
+test("the copied fallback is the marked block of SKILL.md only, never the text around it", () => {
+  const root = skillCopy();
+
+  try {
+    fs.writeFileSync(
+      path.join(root, "SKILL.md"),
+      "Unmarked text.\n\n<!-- role: explorer, verifier-lead -->\nOnly this.\n<!-- /role: explorer, verifier-lead -->\n\n<!-- role: child-orchestrator -->\nNot for the explorer.\n<!-- /role: child-orchestrator -->\n"
+    );
+
+    for (const role of ["explorer", "verifier-lead"] as const) {
+      const text = render(role, { skillRoot: root });
+
+      assert.ok(text.includes("Only this."), role);
+      assert.doesNotMatch(text, /Unmarked text|Not for the explorer/u, role);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a missing SKILL.md refuses a non-host render and leaves the host render alone", () => {
+  const root = skillCopy();
+
+  try {
+    fs.rmSync(path.join(root, "SKILL.md"));
+
+    assert.ok(render("host", { skillRoot: root }).length > 0);
+
+    for (const role of [
+      "child-orchestrator",
+      "explorer",
+      "verifier-lead",
+    ] as const) {
+      assert.throws(
+        () => render(role, { skillRoot: root }),
+        (error: unknown) =>
+          error instanceof ToolError &&
+          error.message.includes("Dispatch rules source") &&
+          error.message.includes(path.join(root, "SKILL.md")),
+        role
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -326,9 +411,9 @@ const PLATFORMS: readonly PlatformId[] = [
 /** The roles whose render a platform file adds text to; a file that names no block for a role leaves that render equal to the null-platform render. */
 const HOST_FILE_ROLES: Record<PlatformId, readonly DispatchRulesRole[]> = {
   claude: ["host", "child-orchestrator"],
-  opencode: ["host", "child-orchestrator", "explorer"],
+  opencode: ["host", "child-orchestrator", "explorer", "verifier-lead"],
   codex: ["host"],
-  agy: ["host", "child-orchestrator", "explorer"],
+  agy: ["host", "child-orchestrator", "explorer", "verifier-lead"],
   copilot: ["host"],
 };
 
@@ -383,7 +468,7 @@ test("the pins rule renders for the host role on every platform, OS and diagnost
         for (const role of [
           "child-orchestrator",
           "explorer",
-          "verifier",
+          "verifier-lead",
         ] as const) {
           assert.doesNotMatch(render(role, options), /--pins/u, role + where);
         }
@@ -405,11 +490,6 @@ test("the generic launch rule states the no-effort rule once for each launching 
     }
   }
 
-  assert.doesNotMatch(
-    render("verifier", { hostOs: "win32" }),
-    /no effort set/u
-  );
-
   for (const role of ROLES) {
     const text = render(role, { platform: "agy" });
 
@@ -425,7 +505,11 @@ test("host files add child orchestrator rules for the host role only", () => {
 
   assert.match(render("host", { platform: "codex" }), rule);
 
-  for (const role of ["child-orchestrator", "explorer"] as const) {
+  for (const role of [
+    "child-orchestrator",
+    "explorer",
+    "verifier-lead",
+  ] as const) {
     assert.doesNotMatch(render(role, { platform: "codex" }), rule, role);
   }
 });
@@ -433,7 +517,7 @@ test("host files add child orchestrator rules for the host role only", () => {
 test("Windows rules render for win32 and the roles that pipe toolkit stdin or run its commands", () => {
   const stdin = /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u;
 
-  for (const role of ["host", "child-orchestrator", "verifier"] as const) {
+  for (const role of ["host", "child-orchestrator", "verifier-lead"] as const) {
     assert.match(render(role, { hostOs: "win32" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "linux" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "darwin" }), stdin, role);
@@ -451,15 +535,28 @@ test("sandbox recovery renders for the host and child orchestrator only", () => 
   assert.doesNotMatch(render("host", { platform: "codex" }), recovery);
 });
 
-test("the verifier role renders nothing outside the Windows block", () => {
-  // NOTE: anchor: no dispatch-rules template block and no host-file block names the verifier role; only the `hosts/windows.md` encoding block does.
-  assert.equal(render("verifier", { hostOs: "linux" }), "");
-  assert.equal(render("verifier", { hostOs: "darwin", platform: null }), "");
+test("the verifier lead render names its launch, await, fallback and write rules and holds no host-only text", () => {
+  const text = render("verifier-lead", { platform: null });
 
-  const windows = render("verifier", { hostOs: "win32" });
+  // NOTE: anchor: the role-block markers select the launch line, the `{{utilityLaunch}}` slot and the `SKILL.md` fallback for the verifier lead.
+  assert.match(text, /`launchAs` line/u);
+  assert.match(text, /Utility tier for this host/u);
+  assert.match(text, /\bnever poll status\b/u);
+  assert.ok(text.includes(SKILL_FALLBACK));
+  assert.doesNotMatch(
+    text,
+    /--pins|retro\.json|host-sandboxed|Child orchestrator|retained agent/u
+  );
+});
 
-  assert.match(windows, /^## Windows\n\nIn Windows PowerShell 5\.1/u);
-  assert.doesNotMatch(windows, /## Launch|## Claude Code/u);
+test("the host and child orchestrator write boundaries name the verifier lead as a Coding role that writes only in the verification directory", () => {
+  for (const role of ["host", "child-orchestrator"] as const) {
+    assert.match(
+      render(role),
+      /Verifier lead \(Coding\): may launch verifiers/u,
+      role
+    );
+  }
 });
 
 test("diagnostics rules render only for the host and child orchestrator when on", () => {
@@ -468,7 +565,7 @@ test("diagnostics rules render only for the host and child orchestrator when on"
     assert.doesNotMatch(render(role, { diagnostics: false }), /retro\.json/u);
   }
 
-  for (const role of ["explorer", "verifier"] as const) {
+  for (const role of ["explorer", "verifier-lead"] as const) {
     for (const hostOs of ["win32", "linux"] as const) {
       assert.doesNotMatch(
         render(role, { diagnostics: true, hostOs }),
@@ -521,7 +618,7 @@ test("a section that keeps no block for the role drops its heading", () => {
     "Launch",
     "Await and continue",
     "Replies and fallback",
-    "Lead explorers",
+    "Explorer leads",
     "Two writers",
     "Write boundaries",
   ];
@@ -531,6 +628,7 @@ test("a section that keeps no block for the role drops its heading", () => {
   }
 
   assert.deepEqual(headings("explorer"), launchers.slice(0, 4));
+  assert.deepEqual(headings("verifier-lead"), launchers.slice(0, 3));
 });
 
 test("host files render under their own heading with nested headings demoted", () => {

@@ -2690,7 +2690,7 @@ test("report render proof section shows the latest table past a later no-op reco
       limits: ["no browser"],
     });
     await addVerification(f, 2, {
-      rows: [notProvedRow("A2.1", "REQ-4", { added: true })],
+      rows: [notProvedRow("A2.1", "REQ-4")],
     });
     await addNoOp(f, 3);
 
@@ -2712,7 +2712,7 @@ test("report render proof section shows the latest table past a later no-op reco
     );
     assert.ok(
       proof.includes(
-        "| A2.1 (added) | REQ-4 | claim A2.1 | not proved | declined by user | 2 |  |  |"
+        "| A2.1 | REQ-4 | claim A2.1 | not proved | declined by user | 2 |  |  |"
       ),
       proof
     );
@@ -2992,16 +2992,10 @@ test("report render late fix lines show re-checked, unaffected and unaddressed s
   });
 });
 
-test("report render proof links the per-cycle report and each lane report", async () => {
+test("report render proof links the report that each record names", async () => {
   await withProof(async (f) => {
     putSession(f, "verification/1/report.txt", "# Cycle 1\n");
     putSession(f, "verification/2/report.txt", "# Cycle 2\n");
-
-    for (const lane of [1, 2]) {
-      putSession(f, `verification/2/lane-${lane}/claims.json`, {
-        rows: [inspectedRow(`B${lane}`, "REQ-1")],
-      });
-    }
 
     await addVerification(
       f,
@@ -3009,18 +3003,18 @@ test("report render proof links the per-cycle report and each lane report", asyn
       { rows: [inspectedRow("A1", "REQ-1")] },
       { report: "verification/1/report.txt" }
     );
-    await addVerification(f, 2, undefined, {
-      report: "verification/2/report.txt",
-      claims: [1, 2].map((lane) => `verification/2/lane-${lane}/claims.json`),
-    });
+    await addVerification(
+      f,
+      2,
+      { rows: [inspectedRow("A2", "REQ-1")] },
+      { report: "verification/2/report.txt" }
+    );
 
     const proof = await renderedProof(f);
 
     for (const entry of [
       "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
       "  - [verification/1/report.txt](verification/1/report.txt)",
-      "  - [verification/2/lane-1/report.txt](verification/2/lane-1/report.txt)",
-      "  - [verification/2/lane-2/report.txt](verification/2/lane-2/report.txt)",
     ]) {
       assert.ok(proof.includes(entry), `${entry}\n${proof}`);
     }
@@ -3130,16 +3124,16 @@ const atSecond = (f: Fixture, seconds: number) => {
   f.deps.clock = () => CLOCK_ORIGIN + seconds * 1000;
 };
 
-// One record lists every brief rendered by one call (`lanes` briefs).
+// One record lists every brief rendered by one call (`count` briefs).
 const addBrief = async (
   f: Fixture,
   cycle: number,
   seconds: number,
-  lanes = 1
+  count = 1
 ) => {
   atSecond(f, seconds);
 
-  const briefs = Array.from({ length: lanes }, () => {
+  const briefs = Array.from({ length: count }, () => {
     briefCount += 1;
 
     return `.state/briefs/verifier-${briefCount}.md`;
@@ -3186,8 +3180,8 @@ test("cycle metrics: report render lists each cycle's wall clock, verifiers and 
     const proof = await renderedProof(f);
 
     assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 1m 5s · verifiers returned 1 · briefs rendered 1",
-      "cycle 2: 12m 4s · verifiers returned 1 · briefs rendered 2",
+      "cycle 1: 1m 5s · reports returned 1 · briefs rendered 1",
+      "cycle 2: 12m 4s · reports returned 1 · briefs rendered 2",
     ]);
     assert.ok(
       proof.indexOf("<summary>Run metadata</summary>") <
@@ -3197,27 +3191,27 @@ test("cycle metrics: report render lists each cycle's wall clock, verifiers and 
   });
 });
 
-test("cycle metrics: lane cycle counts one verifier per returned claims file and one brief per lane", async () => {
+test("cycle metrics: a cycle counts one report per returned claims file and one brief per rendered brief", async () => {
   await withProof(async (f) => {
     await addBrief(f, 1, 0, 3);
     atSecond(f, 90);
 
-    for (const lane of [1, 2, 3]) {
-      putSession(f, `verification/1/lane-${lane}/claims.json`, {
-        rows: [inspectedRow(`A${lane}`, "REQ-1")],
+    const files = ["claims.json", "claims-2.json", "claims-3.json"].map(
+      (name) => `verification/1/${name}`
+    );
+
+    for (const [index, file] of files.entries()) {
+      putSession(f, file, {
+        rows: [inspectedRow(`A${index + 1}`, "REQ-1")],
       });
     }
 
-    await addVerification(f, 1, undefined, {
-      claims: [1, 2, 3].map(
-        (lane) => `verification/1/lane-${lane}/claims.json`
-      ),
-    });
+    await addVerification(f, 1, undefined, { claims: files });
 
     const proof = await renderedProof(f);
 
     assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 1m 30s · verifiers returned 3 · briefs rendered 3",
+      "cycle 1: 1m 30s · reports returned 3 · briefs rendered 3",
     ]);
   });
 });
@@ -3249,9 +3243,9 @@ test("cycle metrics: report render names a no-op cycle, a claims file without a 
     const proof = await renderedProof(f);
 
     assert.deepEqual(cycleLines(proof), [
-      "cycle 1: no verifier launched · verifiers returned 0 · briefs rendered 0",
-      "cycle 2: start not recorded · verifiers returned 1 · briefs rendered 0",
-      "cycle 3: pending · verifiers returned 0 · briefs rendered 1",
+      "cycle 1: no verifier launched · reports returned 0 · briefs rendered 0",
+      "cycle 2: start not recorded · reports returned 1 · briefs rendered 0",
+      "cycle 3: pending · reports returned 0 · briefs rendered 1",
     ]);
     assert.ok(
       !warningLines(proof).some((entry) => entry.includes("brief cycle")),
@@ -3270,7 +3264,7 @@ test("cycle metrics: a brief cycle with no verification record warns without a C
     const proof = await renderedProof(f);
 
     assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 30s · verifiers returned 1 · briefs rendered 1",
+      "cycle 1: 30s · reports returned 1 · briefs rendered 1",
     ]);
     assert.ok(
       warningLines(proof).includes("brief cycle 2 has no verification record"),
@@ -3304,10 +3298,10 @@ test("cycle metrics: the summary of records of another tree lists only its own c
     const { summary, walkthrough } = await renderReport(f);
 
     assert.deepEqual(cycleLines(defined(summary)), [
-      "cycle 2: 1m 0s · verifiers returned 1 · briefs rendered 1",
+      "cycle 2: 1m 0s · reports returned 1 · briefs rendered 1",
     ]);
     assert.deepEqual(cycleLines(runtimeProofOf(walkthrough)), [
-      "cycle 1: 20s · verifiers returned 1 · briefs rendered 1",
+      "cycle 1: 20s · reports returned 1 · briefs rendered 1",
     ]);
   });
 });

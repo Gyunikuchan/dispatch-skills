@@ -3486,7 +3486,8 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
 });
 
-const BASELINE_MULTI_ROUND_BYTES = 14_074;
+// NOTE: 17 bytes above the former 14_074 for `verifier-lead` in the coding-tier legend line.
+const BASELINE_MULTI_ROUND_BYTES = 14_091;
 
 test("multi-round report stays within its byte ceiling", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());

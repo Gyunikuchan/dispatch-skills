@@ -1147,6 +1147,11 @@ describe("CLI payload forms", () => {
         }
       }
 
+      fs.copyFileSync(
+        path.join(repoSkill, "SKILL.md"),
+        path.join(configured, "SKILL.md")
+      );
+
       fs.writeFileSync(
         path.join(configured, "config.jsonc"),
         JSON.stringify({

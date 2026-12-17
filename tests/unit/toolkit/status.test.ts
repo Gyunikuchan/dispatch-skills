@@ -3410,10 +3410,10 @@ const lateFixStatus = async (steps: LateStep[]) => {
             ...step.document,
           })
         );
+        // The append derives the outcome: the spec has REQ gaps, so it is not `proved`.
         data = {
           phase: "verification",
           cycle: step.verify,
-          outcome: "proved",
           head: LATE_HEAD,
           reason: "verified",
           open: [],

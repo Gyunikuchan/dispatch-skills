@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 - Every run grounds first with explorers, or with earlier grounding that still holds, before it answers or proposes, standalone review included.
+- Verification is led by one fresh verifier lead that works out from the spec and the diff what could still break, picks the proof that fits (live use, edge cases, permissions, compatibility and more), and returns one report. It reruns no check that already passed on the tested code, and it brings in cheaper helpers only when a job is worth sharing out. The stage is skipped only for a change that affects neither runtime behaviour nor instructions that agents or users follow.
+- Your agent sends every issue it rejects back to the verifier lead in one message. If the lead still disagrees after one reply, you decide before delivery. After a fix, the same lead re-checks only what the fix touched.
+- **Breaking:** The verifier no longer adds tests. It reports a missing test or static check, and a writer adds it once your agent accepts it. `brief verifier` no longer takes `testEdits`, and the `assignment.json` file, its lanes and the lane guide are gone; the verifier lead plans its own claims. The words `checks passed` in the focus no longer do anything: the brief lists the checks that passed on the tested tree.
+- `write-concurrency` now bounds active writers and the verifiers that a verifier lead runs at once.
 
 ## [0.9.1] - 2026-12-16
 

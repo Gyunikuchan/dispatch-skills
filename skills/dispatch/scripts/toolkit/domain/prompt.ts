@@ -338,7 +338,7 @@ export const qualitySections = {
   plan: ["shared", "spec", "plan", "testing"],
   design: ["shared", "spec", "design"],
   cleanup: ["shared", "testing"],
-  verifier: ["shared", "testing"],
+  verifier: ["shared"],
   explorer: ["shared"],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
@@ -387,7 +387,7 @@ export const REQUIRED_RULES_BY_CONSUMER = {
     "decomposition",
   ],
   cleanup: ["testing"],
-  verifier: ["correctness", "testing"],
+  verifier: ["correctness"],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
@@ -464,13 +464,12 @@ const rotateLines = (
   return lines.join("\n");
 };
 
-/** Joined bodies of the consumer's selected quality sections; a verifier with `testEdits: false` keeps the shared slice only. */
+/** Joined bodies of the consumer's selected quality sections. */
 export const qualityCriteria = (
   markdown: string,
   consumer: QualityConsumer,
   rotation: number,
-  specStageMarkdown: string,
-  options: { testEdits?: boolean } = {}
+  specStageMarkdown: string
 ) => {
   if (!Object.hasOwn(qualitySections, consumer)) {
     throw new Error(`Unknown quality consumer: ${consumer}`);
@@ -479,9 +478,7 @@ export const qualityCriteria = (
   const { sections } = parseKindBlock(markdown);
   const layers = extractDocumentLayers(specStageMarkdown);
 
-  const readOnly = consumer === "verifier" && options.testEdits === false;
-
-  const rendered = (readOnly ? ["shared"] : qualitySections[consumer])
+  const rendered = qualitySections[consumer]
     .map((section) => {
       const raw = sections.get(section);
 
@@ -524,9 +521,7 @@ export const qualityCriteria = (
 
   const families = familiesIn(rendered);
 
-  const expected: readonly string[] = readOnly
-    ? ["correctness"]
-    : REQUIRED_RULES_BY_CONSUMER[consumer];
+  const expected: readonly string[] = REQUIRED_RULES_BY_CONSUMER[consumer];
 
   if (
     [...families].toSorted().join(",") !== [...expected].toSorted().join(",")

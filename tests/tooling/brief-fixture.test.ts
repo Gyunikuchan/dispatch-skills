@@ -95,6 +95,10 @@ describe("brief fixture renders", () => {
       path.join(source, "references"),
       "junction"
     );
+    fs.copyFileSync(
+      path.join(SKILL_ROOT, "SKILL.md"),
+      path.join(source, "SKILL.md")
+    );
 
     // Both candidates name other models and limits than the fixed config does.
     const other = JSON.stringify({

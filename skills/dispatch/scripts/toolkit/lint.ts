@@ -49,8 +49,8 @@ import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
+import { reportRel } from "./verification-layout.ts";
 import { claimsFileGaps } from "./verification-record.ts";
-import { reportRel } from "./verifier-lanes.ts";
 
 interface BindRecord {
   readonly data: JsonObject;
@@ -559,7 +559,7 @@ const claimsCycle = (relative: string, flag: string | undefined) => {
   return Number(cycle);
 };
 
-/** Read-only claims-file check: the parse gaps, the missing or escaping evidence files and the rows that contradict the cycle's assignment, all named in one refusal, and a warning for a report that is absent. */
+/** Read-only claims-file check: the parse gaps, the missing or escaping evidence files, all named in one refusal, and a warning for a report that is absent. */
 export const lintClaims = (
   session: string,
   target: string,
@@ -596,11 +596,10 @@ export const lintClaims = (
     relative,
     bytes,
     cycle,
-    new Map<string, string>(),
     gaps
   );
 
-  gaps.push(...claimsFileGaps(realSession, cycle, relative, bytes, rows));
+  gaps.push(...claimsFileGaps(realSession, relative, bytes));
 
   if (gaps.length > 0) {
     refuse(gaps.join("; "));

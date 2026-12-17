@@ -120,7 +120,7 @@ function sharedBarLines() {
 function testingBarLines() {
   return [
     "## testing",
-    "<!-- for: code,plan,writer,cleanup,verifier -->",
+    "<!-- for: code,plan,writer,cleanup -->",
     "- **testing** — Testing gates.",
     "  1. Gate one.",
     "<!-- for: code,plan,writer,cleanup -->",
@@ -1209,7 +1209,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     plan: ["shared", "spec", "plan", "testing"],
     design: ["shared", "spec", "design"],
     cleanup: ["shared", "testing"],
-    verifier: ["shared", "testing"],
+    verifier: ["shared"],
     explorer: ["shared"],
   };
 
@@ -1413,10 +1413,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   assert.doesNotMatch(verifier, /Git rule/u, "verifier no git rule");
   assert.doesNotMatch(verifier, /Scoped marker/u, "verifier no scoped marker");
   assert.doesNotMatch(verifier, /^- Prune:/mu, "verifier no prune");
-  assert.ok(
-    verifier.includes("**testing** — Testing gates."),
-    "verifier testing"
-  );
+  assert.doesNotMatch(verifier, /testing/u, "verifier no testing");
   const explorer = qualityCriteria(bar, "explorer", 0, specStage);
   assert.ok(explorer.includes("- Precedence:"), "explorer precedence");
   assert.ok(explorer.includes("Evidence"), "explorer evidence");
@@ -1519,7 +1516,7 @@ const REAL_BAR_FAMILIES = {
     "decomposition",
   ],
   cleanup: ["testing"],
-  verifier: ["correctness", "testing"],
+  verifier: ["correctness"],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
@@ -1544,7 +1541,7 @@ const RULE_READERS: readonly (readonly [
   [
     "retention gates",
     /1\. Contract:[\s\S]*4\. Unique kill:/u,
-    ["code", "plan", "cleanup", "verifier"],
+    ["code", "plan", "cleanup"],
   ],
   ["shape", /^- Shape:/mu, ["code", "plan", "writer", "cleanup"]],
   ["writer exploratory tests", /exploratory tests freely/u, ["writer"]],
@@ -1581,29 +1578,14 @@ test("each moved quality rule renders for exactly the readers that act on it", (
   }
 });
 
-test("verifier quality without test edits renders the shared slice only and requires correctness alone", () => {
+test("verifier quality renders the shared slice only and requires correctness alone", () => {
   const bar = read(templates, "quality-bar.md");
-  const noEdits = { testEdits: false };
+  const verifier = qualityCriteria(bar, "verifier", 0, specStage);
 
-  const withTesting = qualityCriteria(bar, "verifier", 0, specStage);
+  assert.deepEqual(bareFamilies(verifier), ["correctness"]);
+  assert.ok(verifier.includes("- Precedence:"));
 
-  const withoutTesting = qualityCriteria(
-    bar,
-    "verifier",
-    0,
-    specStage,
-    noEdits
-  );
-
-  assert.deepEqual(bareFamilies(withTesting), ["correctness", "testing"]);
-  assert.deepEqual(bareFamilies(withoutTesting), ["correctness"]);
-
-  assert.deepEqual(
-    qualityCriteria(bar, "verifier", 0, specStage, { testEdits: true }),
-    withTesting
-  );
-
-  // NOTE: gate: the test-authoring rules (durable-test gates, test naming) leave a verifier that may not edit tests.
+  // NOTE: gate: a verifier writes no test, so the test-authoring rules never reach it.
   for (const rule of [
     "**testing**",
     "1. Contract:",
@@ -1611,28 +1593,12 @@ test("verifier quality without test edits renders the shared slice only and requ
     "3. Oracle:",
     "4. Unique kill:",
   ]) {
-    assert.ok(withTesting.includes(rule), `verifier with testing has ${rule}`);
-    assert.ok(!withoutTesting.includes(rule), `no ${rule}`);
-  }
-
-  assert.ok(withoutTesting.includes("- Precedence:"));
-  assert.ok(withoutTesting.includes("**correctness**"));
-  assert.ok(withTesting.startsWith(withoutTesting), "testing follows shared");
-
-  for (const consumer of qualityConsumers.filter(
-    (name) => name !== "verifier"
-  )) {
-    assert.equal(
-      qualityCriteria(bar, consumer, 0, specStage, noEdits),
-      qualityCriteria(bar, consumer, 0, specStage),
-      `${consumer} ignores the verifier flag`
-    );
+    assert.ok(!verifier.includes(rule), `verifier has no ${rule}`);
   }
 });
 
-test("verifier quality without test edits still throws when the shared slice leaks or drops a family", () => {
+test("verifier quality throws when the shared slice leaks or drops a family", () => {
   const bar = compliantBar();
-  const noEdits = { testEdits: false };
 
   const leaked = bar.replace(
     "<!-- for: code,plan,design,writer -->\n- **intent**",
@@ -1641,7 +1607,7 @@ test("verifier quality without test edits still throws when the shared slice lea
 
   assert.notEqual(leaked, bar);
   assert.throws(
-    () => qualityCriteria(leaked, "verifier", 0, specStage, noEdits),
+    () => qualityCriteria(leaked, "verifier", 0, specStage),
     /Quality families mismatch for consumer "verifier": expected correctness, got intent, correctness/u
   );
 
@@ -1652,7 +1618,7 @@ test("verifier quality without test edits still throws when the shared slice lea
 
   assert.notEqual(dropped, bar);
   assert.throws(
-    () => qualityCriteria(dropped, "verifier", 0, specStage, noEdits),
+    () => qualityCriteria(dropped, "verifier", 0, specStage),
     /Quality families mismatch for consumer "verifier"/u
   );
 });
@@ -1682,7 +1648,7 @@ test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a requ
   assert.notEqual(leakedIntoVerifier, bar);
   assert.throws(
     () => qualityCriteria(leakedIntoVerifier, "verifier", 0, specStage),
-    /Quality families mismatch for consumer "verifier".*got intent, correctness, testing/u
+    /Quality families mismatch for consumer "verifier".*got intent, correctness/u
   );
 
   const doubledSecurity = bar.replace(
@@ -1705,7 +1671,7 @@ test("untagged bullets in shared, spec and testing throw for every reading consu
     ["<!-- for: plan,design -->\n- **spec** — Spec rule.", "spec"],
     ["<!-- for: code,plan,design,cleanup -->\n- Prune: prune.", "testing"],
     [
-      "<!-- for: code,plan,writer,cleanup,verifier -->\n- **testing** — Testing gates.",
+      "<!-- for: code,plan,writer,cleanup -->\n- **testing** — Testing gates.",
       "testing",
     ],
   ] as const) {
@@ -1769,8 +1735,7 @@ test("quality bar: a bullet's wrapped continuation lines are hidden with the bul
   }
 
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
-  assert.doesNotMatch(verifier, /wrapped shape tail|Shape:/u);
-  assert.ok(verifier.includes("  1. Gate one."), "verifier keeps the gates");
+  assert.doesNotMatch(verifier, /wrapped shape tail|Shape:|Gate one/u);
 });
 
 test("security rule: every author and reviewer slice holds one bullet naming STRIDE and OWASP/CWE, and utility actors and explorers hold none", () => {
@@ -1824,14 +1789,14 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
   const slice = (consumer: QualityConsumer) =>
     qualityCriteria(bar, consumer, 0, specStage);
 
-  const keptByBoth = [
-    "- Precedence:",
-    "- Conflicts:",
-    "- Evidence:",
+  const keptByBoth = ["- Precedence:", "- Conflicts:", "- Evidence:"];
+
+  const keptByCleanupOnly = [
+    "- Shape:",
+    "- Prune:",
+    "- Naming:",
     "- **testing** —",
   ];
-
-  const keptByCleanupOnly = ["- Shape:", "- Prune:", "- Naming:"];
 
   const keptByNeither = [
     "- Altitude:",
@@ -1850,11 +1815,11 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
   for (const consumer of ["cleanup", "verifier"] as const) {
     const rendered = slice(consumer);
 
-    // The four retention gates stay numbered under the testing bullet.
+    // The four retention gates stay numbered under the testing bullet, for the cleanup worker only.
     assert.equal(
       rendered.split("\n").filter((line) => /^\s+[1-4]\. /u.test(line)).length,
-      4,
-      `${consumer} keeps the four numbered gates`
+      consumer === "cleanup" ? 4 : 0,
+      `${consumer} numbered gates`
     );
     assert.equal(
       lineWithAll(rendered, GIT_WRITE),

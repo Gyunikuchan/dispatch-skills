@@ -2357,9 +2357,8 @@ test("verification stage renders its stage row between implementation and code r
     order.toSorted((a, b) => a - b)
   );
   assert.ok(
-    report.indexOf(
-      "- Verification: 2 cycles · 14m 9s · 2 verifiers returned\n"
-    ) > report.indexOf("### Spend & Turns by Stage")
+    report.indexOf("- Verification: 2 cycles · 14m 9s · 2 reports returned\n") >
+      report.indexOf("### Spend & Turns by Stage")
   );
 });
 
@@ -2376,7 +2375,7 @@ test("verification stage aggregate line renders without host usage, sums runs an
 
   assert.ok(
     report.includes(
-      "- Verification: 3 cycles · 3m 0s · 2 verifiers returned (1 without a recorded start)\n"
+      "- Verification: 3 cycles · 3m 0s · 2 reports returned (1 without a recorded start)\n"
     ),
     report
   );

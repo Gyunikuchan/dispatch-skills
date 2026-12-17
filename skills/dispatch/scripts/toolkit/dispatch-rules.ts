@@ -6,7 +6,12 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "./output.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
-const ROLES = ["host", "child-orchestrator", "explorer", "verifier"] as const;
+const ROLES = [
+  "host",
+  "child-orchestrator",
+  "explorer",
+  "verifier-lead",
+] as const;
 
 export type DispatchRulesRole = (typeof ROLES)[number];
 
@@ -31,11 +36,24 @@ const ROLE_BLOCK =
 const isRole = (value: string): value is DispatchRulesRole =>
   ROLES.some((role) => role === value);
 
+const listsRole = (roles: string, role: DispatchRulesRole) =>
+  roles.split(",").some((listed) => listed.trim() === role);
+
 /** Keeps the body of each block whose role list holds `role` and drops every other block. */
 const selectRoleBlocks = (text: string, role: DispatchRulesRole) =>
   text.replaceAll(ROLE_BLOCK, (_, roles: string, body: string) =>
-    roles.split(",").some((listed) => listed.trim() === role) ? body : ""
+    listsRole(roles, role) ? body : ""
   );
+
+/** The bodies of the blocks marked for `role`, never the unmarked text around them. */
+const markedBlocks = (text: string, role: DispatchRulesRole) =>
+  [...text.matchAll(ROLE_BLOCK)]
+    .flatMap(({ groups }) =>
+      listsRole(groups?.["roles"] ?? "", role)
+        ? [(groups?.["body"] ?? "").trim()]
+        : []
+    )
+    .join("\n\n");
 
 const readSource = (file: string) => {
   try {
@@ -118,11 +136,21 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     role
   ).body;
 
+  // NOTE: the host reads `SKILL.md` itself, so only a lead brief copies its marked fallback.
+  const fallback =
+    role === "host"
+      ? ""
+      : absoluteLinks(
+          markedBlocks(readSource(path.join(skillRoot, "SKILL.md")), role),
+          skillRoot
+        );
+
   const dispatchRules = renderTemplate(
     "dispatch-rules",
     absoluteLinks(template, templates),
     {
       slots: {
+        fallback,
         utilityLaunch: entry
           ? `Utility tier for this host — ${entry.launchAs}.`
           : UNCONFIGURED,

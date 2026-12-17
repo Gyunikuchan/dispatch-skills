@@ -45,16 +45,16 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 
 | Tier | Cost | Work |
 | --- | --- | --- |
-| Utility | $ | Grunt work: grounding, heavy reading, triage, verification, test cleanup, mechanical edits |
-| Coding | $$ | Plan tasks, substantive code or prose edits, non-mechanical fixes |
+| Utility | $ | Grunt work: grounding, heavy reading, triage, verifiers, test cleanup, mechanical edits |
+| Coding | $$ | Plan tasks, substantive code or prose edits, non-mechanical fixes, the verifier lead |
 | Reasoning | $$$ | Independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 | Role | Tier |
 | --- | --- |
 | Child orchestrator | Inherited |
-| Explorer (map / research) | Utility |
+| Explorer lead / explorer / verifier | Utility |
 | Utility worker | Utility |
-| Writer | Coding |
+| Writer / verifier lead | Coding |
 | Reviewer / voice | Reasoning |
 
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading, expected or done, reaches about 5 files or 20 KB: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state.
@@ -64,6 +64,10 @@ At any step, launch a research explorer with `brief explorer` and no output path
 ## Launch and continue
 
 Follow `hostRules` for every launch, continuation, reply and write boundary.
+
+<!-- role: explorer, verifier-lead -->
+If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+<!-- /role: explorer, verifier-lead -->
 
 ## Invariants and recovery
 

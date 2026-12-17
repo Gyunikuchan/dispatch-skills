@@ -37,7 +37,7 @@ The orchestrator runs steps 1–3, 7 and 8; each fixer runs steps 4–6.
 5. Fix at the artifact's [document layer](spec-stage.md#readers-and-document-layers). Answer a request for design mechanism with a contract and route the tactics to the plan.
 6. Before writing a claim about existing code or docs, confirm at source ([map checks](grounding.md#check-and-recover)); for a data claim, find which code writes or reads it. Write each verified fact the fix depends on into the artifact.
 7. Rewrite a hot unit in `findings.json` `units`, or step back when the summary states `step-back due`, under the [step-back procedure](#step-back-procedure).
-8. After each accepted plan or design fix batch, run a lightweight fix review before the next round or report; a batch that round `n+1` re-reviews needs none. Without a launch tool, run the brief inline and report that.
+8. After each accepted plan or design fix batch, run a lightweight fix review before the next round or report; a batch that round `n+1` re-reviews needs none.
    - Record the edit and render the brief via `lint run --edit --fix-review-lite`; launch it on its `launchAs`. A code or sync review renders per `help brief fix-review-lite`, which holds the skip allowlist: inside it, `lint run --edit` plus `--skip --reason <text>` replaces the launch.
    - Rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed claim with the [severity rubric](templates/review-severity.md) and name the requirement or contract that a refusal protects.
    - Repeat at most once per batch, only after an accepted MUST fix or a contract fix (a claim fix that changes a REQ, interface, ownership or task boundary), through the same call.

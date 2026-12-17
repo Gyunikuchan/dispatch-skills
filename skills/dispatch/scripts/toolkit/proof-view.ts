@@ -3,7 +3,6 @@
 import { storedTable } from "./claim-table.ts";
 import type { ClaimRow, LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { isRuling, RULINGS } from "./domain/severity.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -14,11 +13,10 @@ import {
   verificationCycles,
 } from "./integration-state.ts";
 import type { LateFix, VerificationCycle } from "./integration-state.ts";
-import { stringList, strings, textValue } from "./narrow.ts";
+import { stringList, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { laneGroup, reportRel } from "./verifier-lanes.ts";
 
 // SECTION: Proof view shape
 
@@ -215,14 +213,6 @@ export const pendingBriefWarnings = (
     .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
 };
 
-/** The report paths beside the lane claims files of a record, one per claims file. */
-const laneReports = (record: LedgerRecord) =>
-  strings(record.data, "claims").flatMap((file) => {
-    const normal = toPosixPath(file);
-
-    return laneGroup(normal) === "" ? [] : [reportRel(normal)];
-  });
-
 /** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
 export const proofView = (
   fold: Fold,
@@ -252,18 +242,14 @@ export const proofView = (
 
   const late = lateFixes(fold);
 
-  // Every cycle and lane report of the view, in record order, besides the one the proof names.
+  // Every report that a record of the view names, in record order, besides the one the proof names.
   const reports = [
     ...new Set(
       records.flatMap((record) =>
-        record.data["outcome"] === "no-op"
-          ? []
-          : [
-              ...(typeof record.data["report"] === "string"
-                ? [record.data["report"]]
-                : []),
-              ...laneReports(record),
-            ]
+        record.data["outcome"] !== "no-op" &&
+        typeof record.data["report"] === "string"
+          ? [record.data["report"]]
+          : []
       )
     ),
   ].filter((entry) => entry !== report);

@@ -8,6 +8,7 @@ export const LAUNCH_ROLES = [
   "utility",
   "reviewer",
   "child-orchestrator",
+  "verifier-lead",
 ] as const;
 
 export type LaunchRole = (typeof LAUNCH_ROLES)[number];

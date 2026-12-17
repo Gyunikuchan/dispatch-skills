@@ -130,7 +130,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
     links: {
       [`${TOOLKIT}#brief-verifier`]: unconditional,
       [`${TOOLKIT}#check-run`]: unconditional,
-      "SKILL.md#routing": conditional("If `check run` fails"),
+      "SKILL.md#routing": conditional("On failure"),
       "references/decision-frame.md": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("approval quote"),
@@ -140,9 +140,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
         conditional("If absent"),
       [`${TOOLKIT}#ledger-append`]: unconditional,
       [`${TOOLKIT}#integrate`]: unconditional,
-      "references/verifier-lanes.md": conditional(
-        "two or more independent lanes"
-      ),
       "references/templates/verifier-brief.md#proof-standards":
         conditional("approval"),
     },
@@ -183,7 +180,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${TOOLKIT}#worktree-create`]: unconditional,
       [`${TOOLKIT}#worktree-land`]: unconditional,
       [`${TOOLKIT}#check-run`]: unconditional,
-      [`${TOOLKIT}#brief-verifier`]: unconditional,
       "references/verbs/verify.md": unconditional,
       [`${BAR}#shared`]: unconditional,
       [`${BAR}#testing`]: unconditional,
@@ -344,36 +340,39 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the ground-first rule in `SKILL.md` makes the whole of `grounding.md` a read of every path, so the implement, review and verify figures rise; the design and plan figures drop because the shorter guide replaces three grounding sections.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   // NOTE: the principled quality bar and the review-prompt rules that moved into it shrink the design, review, plan and implement figures; each resets to its measured value.
+  // NOTE: the fallback sentence in `SKILL.md` and the explorer lead naming raise the figures of every verb, net of the guide trims; each resets to its measured value.
+  // NOTE: the verifier lead role rows in `SKILL.md` and the verifier lead dispatch-rules entries raise every figure; each resets to its measured value.
+  // NOTE: the shorter verify guide, the removed lane guide and the rejection gate in `decision-frame.md` move the figures; each resets to its measured value.
   design: {
-    distinct: 55_357,
-    workload: 55_357,
-    editableDistinct: 44_144,
-    editableWorkload: 44_144,
+    distinct: 55_656,
+    workload: 55_656,
+    editableDistinct: 44_443,
+    editableWorkload: 44_443,
   },
   review: {
-    distinct: 37_672,
-    workload: 37_672,
-    editableDistinct: 27_917,
-    editableWorkload: 27_917,
+    distinct: 37_823,
+    workload: 37_823,
+    editableDistinct: 28_077,
+    editableWorkload: 28_077,
   },
   verify: {
-    distinct: 26_240,
-    workload: 26_240,
-    editableDistinct: 24_773,
-    editableWorkload: 24_773,
+    distinct: 23_001,
+    workload: 23_001,
+    editableDistinct: 21_534,
+    editableWorkload: 21_534,
   },
   plan: {
-    distinct: 63_456,
-    workload: 63_456,
-    editableDistinct: 48_293,
-    editableWorkload: 48_293,
+    distinct: 63_746,
+    workload: 63_746,
+    editableDistinct: 48_592,
+    editableWorkload: 48_592,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 68_493,
-    workload: 68_493,
-    editableDistinct: 55_028,
-    editableWorkload: 55_028,
+    distinct: 65_170,
+    workload: 65_170,
+    editableDistinct: 51_714,
+    editableWorkload: 51_714,
   },
 };
 
@@ -974,22 +973,23 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines.
-  { label: "host brief", portable: 4782 },
+  // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines; the host render holds no fallback copy, because the host reads `SKILL.md`. The verifier lead bullet in the role list adds 118 bytes.
+  { label: "host brief", portable: 4806 },
   // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; the bar states each rule as a principle with its reason and defines the simplicity floor once, so the pack drops from 8,954 B while it still carries every hard rule.
   { label: "writer brief", portable: 8912 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line.
-  { label: "increment orchestrator brief", portable: 6079 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line. The verifier lead bullet adds 118 bytes.
+  { label: "increment orchestrator brief", portable: 6200 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
-  { label: "explorer brief (pre-spec map)", portable: 8059 },
-  { label: "explorer brief (scope map)", portable: 8885 },
-  { label: "explorer brief (research)", portable: 3524 },
-  // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the lead research brief.
+  // NOTE: the explorer lead copies the one fallback from `SKILL.md`, and one launch rule replaced the separate explorer line.
+  { label: "explorer brief (pre-spec map)", portable: 8109 },
+  { label: "explorer brief (scope map)", portable: 8935 },
+  { label: "explorer brief (research)", portable: 3565 },
+  // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the explorer lead research brief.
   { label: "explorer brief (solo research)", portable: 1447 },
   // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses.
   { label: "test-cleanup brief", portable: 5701 },
-  // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before; the brief states only its mode's test-command or evidence clause and no `none` assignment clause.
-  { label: "verifier brief", portable: 5363 },
+  // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the brief is one verifier lead brief with principles first and verify types as examples, so it holds no lane, assignment or test-edit text.
+  { label: "verifier brief", portable: 6992 },
   { label: "fix-review-lite brief", portable: 3738 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 13_337 },

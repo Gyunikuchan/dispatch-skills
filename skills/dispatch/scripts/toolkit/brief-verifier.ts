@@ -2,33 +2,28 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveWriteConcurrency } from "../lib/config.ts";
-import { readSpec } from "./artifacts.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { DEFAULT_LEVEL, isLevel } from "../lib/level.ts";
 import {
   briefQuality,
   briefShortPath,
+  codingLaunchValues,
   dispatchRulesFor,
   prepareBriefDirectory,
   publishUtilityBrief,
   resolveHost,
   validateValues,
   valueForm,
-  writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
 import { cliPathFor } from "./brief-utility.ts";
-import { CHECK_EVIDENCE_REL, evidenceIndex } from "./check.ts";
-import {
-  nextClaimNumber,
-  readAssignment,
-  storedTable,
-  uncoveredReqs,
-} from "./claim-table.ts";
-import type { ClaimRow, ClaimTable } from "./claim-table.ts";
+import { storedTable } from "./claim-table.ts";
+import type { ClaimRow } from "./claim-table.ts";
 import { isCleanupOwned } from "./cleanup-lanes.ts";
-import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
+import { containedSessionPath } from "./contained-path.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import type { ParsedPlan } from "./domain/types.ts";
-import { gitPaths, readOnlyEnv } from "./git.ts";
+import { eligibleEvidence } from "./evidence.ts";
+import { gitOk, gitPaths, headTree, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -40,32 +35,23 @@ import {
   openingSeq,
   verificationCycles,
 } from "./integration-state.ts";
-import { appendRecords, foldLedger } from "./ledger.ts";
+import { appendRecords, foldLedger, selectedLevel } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { boundPlan } from "./plan-view.ts";
+import { boundPlan, checks } from "./plan-view.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+import { renderTemplate } from "./template-blocks.ts";
 import {
-  loadAssignment,
+  claimsName,
+  cycleRel as cycleRelOf,
+  reportName,
+  VERIFICATION_DIR,
+} from "./verification-layout.ts";
+import {
   verificationCarrySource,
   verifiedReqScope,
 } from "./verification-record.ts";
-import {
-  assignmentRel,
-  claimsName,
-  cycleRel as cycleRelOf,
-  laneFocus,
-  laneRel,
-  laneWarnings,
-  laneWaves,
-  parseLanes,
-  reportName,
-  sharedResource,
-  VERIFICATION_DIR,
-} from "./verifier-lanes.ts";
-import type { Lane } from "./verifier-lanes.ts";
 
 const VERIFIER_REQUIRED_VALUES = ["focus"] as const;
 
@@ -74,174 +60,11 @@ const VERIFIER_OPTIONAL_VALUES = [
   "base",
   "specPath",
   "cycle",
-  "assignmentPath",
-  "testEdits",
 ] as const;
-
-// SECTION: Assignment file
-
-/** The governing REQ IDs of the bound spec; a spec that cannot be read or parsed refuses, so no brief or scaffold rests on an unchecked spec. */
-const specReqIds = (repositoryRoot: string, specPath: string) => {
-  const { reqIds } = readSpec(repositoryRoot, specPath) ?? {};
-
-  if (reqIds === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `specPath ${specPath} cannot be read or has blocking defects`
-    );
-  }
-
-  return reqIds;
-};
-
-/** The warning for one loaded assignment: its parse problem, or the scoped REQs that neither it nor a stored row names. */
-const assignmentWarnings = (
-  assignment: ReturnType<typeof loadAssignment>,
-  assignmentPath: string,
-  scoped: readonly string[],
-  stored: readonly ClaimRow[]
-) => {
-  if (assignment.reqs === undefined) {
-    return [
-      `assignmentPath ${assignmentPath} cannot be parsed: ${assignment.problem}`,
-    ];
-  }
-
-  const omitted = uncoveredReqs(scoped, [
-    ...assignment.reqs,
-    ...stored.map(({ req }) => req),
-  ]);
-
-  return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
-};
-
-const namesReq = (row: ClaimRow, id: string) =>
-  uncoveredReqs([id], [row.req]).length === 0;
-
-/** The claims to seed: one per plan criterion that names a scoped REQ, then one per scoped REQ that no criterion names; without a plan, one per scoped REQ. */
-const claimSeeds = (
-  scoped: readonly string[],
-  plan: ParsedPlan | undefined
-) => {
-  const criteria = (plan?.criteria ?? []).flatMap(
-    ({ id, title, satisfies = [] }) =>
-      scoped.some((req) => satisfies.includes(req))
-        ? [{ ids: satisfies, claim: `${id} ${title}` }]
-        : []
-  );
-
-  const named = criteria.flatMap(({ ids }) => ids);
-
-  return [
-    ...criteria,
-    ...uncoveredReqs(scoped, named).map((id) => ({
-      ids: [id],
-      claim: `${id} holds as the bound spec states`,
-    })),
-  ];
-};
-
-/** The assignment that a verifier call scaffolds: each stored row of the carry source keeps its ID and claim under its REQ, each seed that no single stored row covers gets a fresh claim numbered above every stored and retired ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
-const scaffoldAssignment = (
-  reqIds: readonly string[],
-  seeds: ReturnType<typeof claimSeeds>,
-  { rows: stored, retired }: ClaimTable
-) => {
-  let next = nextClaimNumber([...stored.map(({ id }) => id), ...retired]);
-
-  const claims = [
-    ...new Set(
-      reqIds.flatMap((id) => stored.filter((row) => namesReq(row, id)))
-    ),
-  ].map(({ id, req, claim }) => ({ id, req, claim }));
-
-  for (const { ids, claim } of seeds) {
-    if (!stored.some((row) => uncoveredReqs(ids, [row.req]).length === 0)) {
-      claims.push({ id: `A${next}`, req: ids.join(", "), claim });
-      next += 1n;
-    }
-  }
-
-  const uncovered = stored.flatMap((row) =>
-    reqIds.some((id) => namesReq(row, id))
-      ? []
-      : [
-          {
-            req: row.req,
-            reason: `carried row ${row.id}${row.issue === undefined ? "" : ` (${row.issue})`} names a REQ the bound spec no longer holds`,
-          },
-        ]
-  );
-
-  return { claims, ...(uncovered.length > 0 && { uncovered }) };
-};
-
-// SECTION: Verifier lanes
-
-interface LanePlan {
-  lanes: readonly Lane[];
-  waves: number[][];
-  warnings: string[];
-}
-
-/** The lanes to render (none for a single brief), their launch waves and warnings; a shared resource refuses. */
-const planLanes = (
-  assignment: ReturnType<typeof loadAssignment> | undefined,
-  limit: number
-): LanePlan => {
-  const single: LanePlan = { lanes: [], waves: [], warnings: [] };
-
-  if (assignment?.reqs === undefined) {
-    return single;
-  }
-
-  const parsed = parseLanes(assignment.lanes);
-
-  if (parsed.lanes === undefined) {
-    return {
-      ...single,
-      warnings: [
-        `assignment lanes cannot be parsed: ${parsed.problem}; one brief rendered`,
-      ],
-    };
-  }
-
-  const { lanes } = parsed;
-
-  if (lanes.length < 2) {
-    return single;
-  }
-
-  const shared = sharedResource(lanes);
-
-  if (shared !== null) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `lanes ${shared.first} and ${shared.second} both name resource ${shared.name}`
-    );
-  }
-
-  const warnings = laneWarnings(assignment.claimIds, lanes);
-
-  // Serial lanes add orientation cost without parallelism, so a limit of 1 renders one brief.
-  if (limit === 1) {
-    return {
-      ...single,
-      warnings: [
-        ...warnings,
-        "write-concurrency is 1; lanes ignored; one brief rendered",
-      ],
-    };
-  }
-
-  return { lanes, waves: laneWaves(lanes, limit), warnings };
-};
 
 // SECTION: Continuation files
 
-/** The run a new verifier takes in a cycle or lane directory: 1 for an unused one, else the first run (from 2) whose report and claims files both are absent, so a continuation leaves every earlier file unchanged and a render that no verifier answered yet repeats its names. */
+/** The run a new lead takes in a cycle directory: 1 for an unused one, else the first run (from 2) whose report and claims files both are absent, so a continuation leaves every earlier file unchanged and a render that no lead answered yet repeats its names. */
 const nextRun = (dir: string) => {
   let run = 1;
 
@@ -430,10 +253,8 @@ const verifierValues = (
   };
 };
 
-/** The real path where a scaffold is written; it refuses when the file exists or a directory on the way resolves outside the session. */
-const scaffoldTarget = (session: string, cycle: string) => {
-  const cycleRel = cycleRelOf(cycle);
-
+/** Refuses when `verification` or the cycle directory exists and resolves outside the session, so no write follows a symlink out of it. */
+const assertCycleContained = (session: string, cycleRel: string) => {
   for (const directory of [VERIFICATION_DIR, cycleRel]) {
     if (fs.existsSync(path.join(session, directory))) {
       try {
@@ -442,26 +263,11 @@ const scaffoldTarget = (session: string, cycle: string) => {
         throw new ToolError(
           1,
           "invalid-input",
-          `${directory} resolves outside the session; no assignment scaffolded`
+          `${directory} resolves outside the session; no brief written`
         );
       }
     }
   }
-
-  const file = path.join(
-    fs.realpathSync(session),
-    ...assignmentRel(cycleRel).split("/")
-  );
-
-  if (fs.existsSync(file)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `${assignmentRel(cycleRel)} already exists but is not a readable file`
-    );
-  }
-
-  return file;
 };
 
 /** The table of the carry source for the bound spec: its rows and retired claim IDs, empty when no earlier verification carries. */
@@ -473,88 +279,81 @@ const carriedTable = (fold: Fold, specPath: string) =>
     })?.data ?? {}
   );
 
-/** The REQs a verification owes: the spec REQs in the verified scope, and the scope's fallback warning. */
-const verifiedCoverage = (
-  ctx: HandlerContext,
-  fold: Fold,
-  reqIds: readonly string[]
-) => {
-  const { reqs, warning } = verifiedReqScope(ctx.session, fold);
+// SECTION: Revision and credited checks
 
-  return {
-    scoped:
-      reqs === undefined ? reqIds : reqIds.filter((id) => reqs.includes(id)),
-    warnings: warning === undefined ? [] : [warning],
-  };
-};
+/** The full commit of `cwd`'s HEAD, or undefined when Git cannot read it. */
+const revisionOf = async (ctx: HandlerContext, cwd: string) => {
+  let revision: string | undefined;
 
-/** The session-relative assignment file of a cycle; a given `assignmentPath` must name exactly it. */
-const boundAssignment = (cycle: string, assignmentPath: string | undefined) => {
-  const bound = assignmentRel(cycleRelOf(cycle));
-
-  if (assignmentPath !== undefined && assignmentPath !== bound) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `assignmentPath must be ${bound} for cycle ${cycle}: ${assignmentPath}`
-    );
+  try {
+    revision = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+  } catch {
+    // An unreadable HEAD leaves the revision unnamed.
   }
 
-  return bound;
+  return revision;
 };
 
-/** The scaffold text for a cycle with no assignment file, and the warnings of its seed source. The bound spec is read first and a bound plan seeds one claim per criterion; a plan that cannot be read or parsed falls back to spec seeds with a warning. */
-const newScaffold = (
+/** The checks with a recorded pass on the exact clean tree of `cwd`, each as `<criterion> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. */
+const creditedChecks = async (
   ctx: HandlerContext,
   fold: Fold,
-  values: { specPath: string },
-  carried: ClaimTable
-) => {
-  const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
-  const { scoped } = verifiedCoverage(ctx, fold, reqIds);
+  cwd: string
+): Promise<{ credited: string[]; warnings: string[] }> => {
   const read = boundPlan(fold, ctx.manifest.repositoryRoot);
 
-  const scaffold = scaffoldAssignment(
-    reqIds,
-    claimSeeds(scoped, read.state === "ok" ? read.plan : undefined),
-    carried
-  );
-
-  return {
-    text: `${JSON.stringify(scaffold, null, 2)}\n`,
-    warnings:
-      read.state === "ok" || read.state === "unbound"
-        ? []
-        : [`bound plan cannot seed claims: ${read.reason}; spec seeds used`],
-  };
-};
-
-/** The warnings of one loaded assignment: its parse problem, or its REQ coverage of the bound spec; the spec is read whenever the assignment parses, so an unreadable spec refuses here. */
-const assignmentCoverage = (
-  ctx: HandlerContext,
-  fold: Fold,
-  values: { specPath: string },
-  assignment: ReturnType<typeof loadAssignment>,
-  { rows, bound }: { rows: readonly ClaimRow[]; bound: string }
-) => {
-  // NOTE: the spec is unread only when no file parsed, so a loaded assignment here reports its parse problem.
-  if (assignment.reqs === undefined) {
-    return assignmentWarnings(assignment, bound, [], []);
+  if (read.state === "unbound") {
+    return { credited: [], warnings: [] };
   }
 
-  const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
-  const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
+  if (read.state !== "ok") {
+    return {
+      credited: [],
+      warnings: [`checks not credited: ${read.reason}`],
+    };
+  }
 
-  return [...warnings, ...assignmentWarnings(assignment, bound, scoped, rows)];
+  try {
+    const current = {
+      headTree: await headTree(ctx.deps, cwd),
+      testedTree: await testedTree(ctx.deps, ctx.session, cwd),
+    };
+
+    return {
+      credited: checks(read.plan).flatMap((check) => {
+        const row = eligibleEvidence(fold, check, current);
+
+        return row ? [`${check.criterion} ${textValue(row.data["path"])}`] : [];
+      }),
+      warnings: [],
+    };
+  } catch (error) {
+    return {
+      credited: [],
+      warnings: [`checks not credited: ${errorMessage(error)}`],
+    };
+  }
+};
+
+/** The carried rows as list lines. A claim that holds link syntax shows `] (` for `](`, which a brief must not carry as a relative link; a note says so, so the lead restores the stored text when it re-emits the claim. */
+const carriedList = (rows: readonly ClaimRow[]) => {
+  const shown = rows.map(
+    ({ id, req, claim, grade }) =>
+      `- ${id} ${req} ${grade}: ${claim.replaceAll("](", "] (")}`
+  );
+
+  const changed = rows.some(({ claim }) => claim.includes("]("));
+
+  return [
+    ...shown,
+    ...(changed
+      ? ["A space in `] (` stands for link syntax; write the claim without it."]
+      : []),
+  ].join("\n");
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const {
-    assignmentPath,
-    testEdits = false,
-    focus,
-    ...given
-  } = validateValues(
+  const { focus, ...given } = validateValues(
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
@@ -565,210 +364,113 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   );
 
   const fold = foldLedger(ctx.session);
-
-  const values = {
-    ...verifierValues(given, verifierDefaults(ctx, fold)),
-    focus,
-  };
-
+  const values = verifierValues(given, verifierDefaults(ctx, fold));
   const cycle = parseCycle(values.cycle);
-  const carried = carriedTable(fold, values.specPath);
-  const templates = templatesDir(ctx.deps.skillRoot);
   const evidenceDir = path.join(ctx.session, VERIFICATION_DIR);
   const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = cycleRelOf(values.cycle);
 
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
-  const bound = boundAssignment(values.cycle, assignmentPath);
-  const found = sessionRegularFile(ctx.session, bound);
-  const assignmentFile = found ?? scaffoldTarget(ctx.session, values.cycle);
+  assertCycleContained(ctx.session, cycleRel);
 
-  // An invalid config refuses here, before the scaffold, lane directories, briefs and launches.
+  // An invalid config refuses here, before the Git reads, the brief and the launch.
   const resolved = resolveHost(ctx);
+  const carried = carriedTable(fold, values.specPath);
+  const scope = verifiedReqScope(ctx.session, fold);
+  const revision = await revisionOf(ctx, values.checkoutPath);
+  const credit = await creditedChecks(ctx, fold, values.checkoutPath);
+  const recheck = await recheckTestFiles(ctx, fold, cycle);
+  const run = nextRun(cycleDir);
+  const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
+  const recorded = selectedLevel(fold);
 
-  const scaffold =
-    found === undefined ? newScaffold(ctx, fold, values, carried) : undefined;
-
-  const assignment = scaffold
-    ? readAssignment(Buffer.from(scaffold.text))
-    : loadAssignment(assignmentFile);
-
-  const assignmentNotes = [
-    ...(scaffold?.warnings ?? []),
-    ...assignmentCoverage(ctx, fold, values, assignment, {
-      rows: carried.rows,
-      bound,
-    }),
-  ];
-
-  const limit = resolveWriteConcurrency(ctx.deps.skillRoot);
-  const { lanes, waves, warnings: planWarnings } = planLanes(assignment, limit);
-
-  // One slot set per brief: a lane owns its own directory, ID base and focus.
-  const briefSlots =
-    lanes.length === 0
-      ? [
-          {
-            evidenceDir,
-            cycleDir,
-            cycleRel,
-            idBase: "1",
-            run: nextRun(cycleDir),
-            focus: values.focus,
-            testEdits,
-          },
-        ]
-      : lanes.map((lane, index) => {
-          const number = index + 1;
-          const laneCycleRel = laneRel(cycleRel, number);
-          const laneDir = path.join(ctx.session, ...laneCycleRel.split("/"));
-
-          return {
-            evidenceDir: laneDir,
-            cycleDir: laneDir,
-            cycleRel: laneCycleRel,
-            idBase: `${number}01`,
-            run: nextRun(laneDir),
-            focus: laneFocus(values.focus, number, lanes.length, lane),
-            // NOTE: the call value is a ceiling; a lane edits tests only when the call and the lane both allow it.
-            testEdits: testEdits && lane.testEdits,
-          };
-        });
+  const launch = codingLaunchValues(
+    resolved.config,
+    resolved.host,
+    isLevel(recorded) ? recorded : DEFAULT_LEVEL
+  );
 
   const template = fs.readFileSync(
-    path.join(templates, "verifier-brief.md"),
+    path.join(templatesDir(ctx.deps.skillRoot), "verifier-brief.md"),
     "utf-8"
   );
 
-  const dispatchRules = dispatchRulesFor(ctx, "verifier", resolved);
-
-  // NOTE: read from the fold, never from `index.json`, so a stale file cannot reach the brief.
-  const checksPassed = /checks passed/iu.test(values.focus);
-
-  const checkEvidence = checksPassed
-    ? Object.entries(evidenceIndex(fold))
-        .map(([criterion, file]) => `${criterion} ${file}`)
-        .join("; ")
-    : "";
-
-  const recheck = await recheckTestFiles(ctx, fold, cycle);
-
-  const texts = briefSlots.map((slot) => {
-    const blocks = [
+  const text = renderTemplate("verifier", template, {
+    blocks: [
       ["dispatch-rules", dispatchRules !== ""],
+      ["revision", revision !== undefined],
+      ["no-revision", revision === undefined],
+      ["scope", scope.reqs !== undefined],
+      ["credited", credit.credited.length > 0],
+      ["no-credited", credit.credited.length === 0],
+      ["carried", carried.rows.length > 0],
       ["retired", carried.retired.length > 0],
-      ["testEdits", slot.testEdits],
-      ["no-testEdits", !slot.testEdits],
-      ["checks-passed", checksPassed],
-      ["no-checks-passed", !checksPassed],
       ["recheckTests", recheck.files.length > 0],
       ["recheckLimit", recheck.limited],
-    ] as const;
-
-    return renderTemplate("verifier", template, {
-      blocks,
-      slots: {
-        ...values,
-        focus: slot.focus,
-        assignment: `\`${toPosixPath(assignmentFile)}\``,
-        retired: carried.retired.map((id) => `\`${id}\``).join(", "),
-        evidenceDir: toPosixPath(slot.evidenceDir),
-        cycleDir: toPosixPath(slot.cycleDir),
-        cycleRel: slot.cycleRel,
-        reportFile: reportName(slot.run),
-        claimsFile: claimsName(slot.run),
-        idBase: slot.idBase,
-        // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
-        checkEvidenceDir: CHECK_EVIDENCE_REL,
-        checkEvidence: checkEvidence === "" ? "" : `: ${checkEvidence}`,
-        cliPath: cliPathFor(ctx.deps.skillRoot),
-        claimsPath: toPosixPath(path.join(slot.cycleDir, claimsName(slot.run))),
-        session: toPosixPath(ctx.session),
-        recheckTests: recheck.files.map((file) => `\`${file}\``).join(", "),
-        dispatchRules,
-        quality: briefQuality(ctx.deps.skillRoot, "verifier", {
-          testEdits: slot.testEdits,
-        }),
-      },
-    });
+    ],
+    verbatimSlots: ["carried"],
+    slots: {
+      ...values,
+      focus,
+      revision: revision ?? "",
+      scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
+      credited: credit.credited.join("; "),
+      carried: carriedList(carried.rows),
+      retired: carried.retired.map((id) => `\`${id}\``).join(", "),
+      concurrency: String(resolveWriteConcurrency(ctx.deps.skillRoot)),
+      evidenceDir: toPosixPath(evidenceDir),
+      cycleDir: toPosixPath(cycleDir),
+      cycleRel,
+      reportFile: reportName(run),
+      claimsFile: claimsName(run),
+      idBase: run === 1 ? "1" : `${run}01`,
+      cliPath: cliPathFor(ctx.deps.skillRoot),
+      claimsPath: toPosixPath(path.join(cycleDir, claimsName(run))),
+      session: toPosixPath(ctx.session),
+      recheckTests: recheck.files.map((file) => `\`${file}\``).join(", "),
+      dispatchRules,
+      quality: briefQuality(ctx.deps.skillRoot, "verifier"),
+    },
   });
 
   const warnings = [
-    ...assignmentNotes,
-    ...planWarnings,
+    ...(scope.warning === undefined ? [] : [scope.warning]),
+    ...(revision === undefined
+      ? [`HEAD of ${values.checkoutPath} cannot be read; revision not named`]
+      : []),
+    ...credit.warnings,
     ...cycleWarnings(fold, cycle),
   ];
 
-  if (scaffold) {
-    fs.mkdirSync(path.dirname(assignmentFile), { recursive: true });
-
-    // NOTE: `wx` keeps a file that appeared since the check.
-    fs.writeFileSync(assignmentFile, scaffold.text, { flag: "wx" });
-  }
-
+  fs.mkdirSync(cycleDir, { recursive: true });
   const directory = prepareBriefDirectory(ctx.session);
-
-  for (const slot of briefSlots) {
-    fs.mkdirSync(slot.cycleDir, { recursive: true });
-  }
-
-  const [firstText = "", ...laterTexts] = texts;
 
   const published = publishUtilityBrief(
     ctx,
     directory,
     "verifier",
-    "utility",
-    firstText,
+    "verifier-lead",
+    text,
     { evidenceDir },
-    resolved,
-    warnings,
-    lanes.length > 0
-      ? `; ${lanes.length} lane briefs in ${waves.length} wave${waves.length === 1 ? "" : "s"}`
-      : ""
+    { ...resolved, launch },
+    warnings
   );
 
-  const files = [published.value.briefPath];
-
-  for (const text of laterTexts) {
-    const file = nextBriefPath(directory, "verifier");
-    writeBrief(ctx, file, "utility", text);
-    files.push(file);
-  }
-
-  // The record follows the writes: a failed append keeps the briefs, which then miss the cycle metrics.
-  const briefs = files.map(briefShortPath);
-
+  // The record follows the write: a failed append keeps the brief, which then misses the cycle metrics.
   await appendRecords(
     ctx.session,
     {
       kind: "integrate",
       by: "tool",
-      key: `verification-brief:${cycle}:${path.basename(files[0] ?? "")}`,
+      key: `verification-brief:${cycle}:${path.basename(published.value.briefPath)}`,
       data: {
         phase: "verification-brief",
         cycle,
-        briefs,
+        briefs: [briefShortPath(published.value.briefPath)],
       },
     },
     ctx.deps
   );
 
-  return {
-    ...published,
-    value: {
-      ...published.value,
-      assignmentPath: bound,
-      scaffolded: scaffold !== undefined,
-      ...(lanes.length > 0 && {
-        lanes: briefSlots.map((slot, index) => ({
-          lane: index + 1,
-          briefPath: files[index],
-          bytes: Buffer.byteLength(texts[index] ?? ""),
-          evidenceDir: slot.evidenceDir,
-        })),
-        waves,
-      }),
-    },
-  };
+  return published;
 };

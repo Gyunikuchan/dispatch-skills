@@ -5,7 +5,6 @@ import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { isIssueId } from "./domain/ids.ts";
 import { isEvidencePath, isPlainPath } from "./domain/relative-path.ts";
 import { ToolError } from "./output.ts";
-import { laneGroup } from "./verifier-lanes.ts";
 
 export const GRADES = [
   "observed",
@@ -29,7 +28,6 @@ export interface ClaimRow {
   observed?: string;
   reason?: string;
   issue?: string;
-  added?: true;
 }
 
 export interface LimitEntry {
@@ -181,17 +179,10 @@ const isComplete = (parts: RowParts): parts is RowCore =>
   Object.values(parts).every((part) => part !== undefined);
 
 /** The unknown keys and the wrongly typed optional fields of a row. */
-const refuseStrayFields = (
-  given: JsonObject,
-  correction: boolean,
-  refuse: Refuse
-) => {
-  // Only a verifier adds a row beyond the assigned list, so a corrections row never holds `added`.
-  const allowed = correction ? ROW_KEYS : [...ROW_KEYS, "added"];
-
+const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
   for (const key of Object.keys(given)) {
-    if (!allowed.includes(key)) {
-      refuse(key, `no such field; allowed: ${allowed.join(", ")}`);
+    if (!ROW_KEYS.includes(key)) {
+      refuse(key, `no such field; allowed: ${ROW_KEYS.join(", ")}`);
     }
   }
 
@@ -200,19 +191,15 @@ const refuseStrayFields = (
       refuse(key, "a non-blank string");
     }
   }
-
-  if (given["added"] !== undefined && typeof given["added"] !== "boolean") {
-    refuse("added", "a boolean");
-  }
 };
 
-/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` maps each row id to the file of its latest use; a row id may repeat across the sequential files of one lane group but never within a file or across groups. */
+/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` holds the row ids of the file; a row id never repeats within a file. */
 const parseRow = (
   file: string,
   index: number,
   raw: unknown,
   cycle: number,
-  seen: Map<string, string>,
+  seen: Set<string>,
   gaps: string[],
   correction: boolean
 ): ClaimRow | undefined => {
@@ -253,15 +240,10 @@ const parseRow = (
     "a non-blank string without whitespace"
   );
 
-  const first = id === undefined ? undefined : seen.get(id);
-
-  if (
-    first !== undefined &&
-    (first === file || laneGroup(first) !== laneGroup(file))
-  ) {
-    refuse("id", `an id not used by another row; first used in ${first}`);
+  if (id !== undefined && seen.has(id)) {
+    refuse("id", "an id not used by another row of the file");
   } else if (id !== undefined) {
-    seen.set(id, file);
+    seen.add(id);
   }
 
   const { evidence = [], source = [] } = given;
@@ -291,7 +273,7 @@ const parseRow = (
     ),
   };
 
-  refuseStrayFields(given, correction, refuse);
+  refuseStrayFields(given, refuse);
 
   if (parts.grade !== undefined) {
     refuseGradeGaps(
@@ -317,7 +299,6 @@ const parseRow = (
     ...(isNonBlank(observed) && { observed }),
     ...(isNonBlank(reason) && { reason }),
     ...(isNonBlank(issue) && { issue }),
-    ...(given["added"] === true && { added: true as const }),
   };
 };
 
@@ -377,7 +358,6 @@ export const parseClaimDocument = (
   file: string,
   bytes: Uint8Array,
   cycle: number,
-  seen: Map<string, string>,
   gaps: string[]
 ): ClaimDocument => {
   const refuse: (problem: string) => never = (problem) => {
@@ -426,6 +406,8 @@ export const parseClaimDocument = (
     return list;
   };
 
+  const seen = new Set<string>();
+
   return {
     rows: rows.flatMap(
       (row, index) =>
@@ -438,89 +420,6 @@ export const parseClaimDocument = (
       Object.hasOwn(parsed, "concerns") ? parsed["concerns"] : [],
       refuse
     ),
-  };
-};
-
-// SECTION: Assignment file
-
-/** The number of the next new claim, `A<n>` above every `A<n>` in `used`; BigInt keeps it exact for any accepted digit count. */
-export const nextClaimNumber = (used: Iterable<string>) => {
-  let next = 1n;
-
-  for (const id of used) {
-    const n = /^A(?<n>\d+)$/u.exec(id)?.groups?.["n"];
-
-    if (n !== undefined && BigInt(n) >= next) {
-      next = BigInt(n) + 1n;
-    }
-  }
-
-  return next;
-};
-
-const textFields =
-  <const Key extends string>(keys: readonly Key[]) =>
-  (entry: unknown): entry is Record<Key, string> =>
-    isRecord(entry) &&
-    keys.every((key) => {
-      const value = entry[key];
-
-      return isNonBlank(value);
-    });
-
-const isClaim = textFields(["id", "req", "claim"]);
-const isUncovered = textFields(["req", "reason"]);
-
-/** The first reason an assignment is unusable, else its claims, uncovered entries, claim IDs, the `req` fields of both and the raw `lanes` value. */
-export const readAssignment = (bytes: Buffer) => {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-    );
-  } catch {
-    return { problem: "is not UTF-8 JSON" };
-  }
-
-  if (!isRecord(parsed)) {
-    return { problem: "top level is not an object" };
-  }
-
-  const { claims, uncovered = [], lanes } = parsed;
-
-  if (!Array.isArray(claims) || !claims.every(isClaim)) {
-    return {
-      problem: "claims is not an array of objects with id, req and claim",
-    };
-  }
-
-  const ids = new Set<string>();
-
-  for (const { id } of claims) {
-    if (/\s/u.test(id)) {
-      return { problem: `claim id ${id} holds whitespace` };
-    }
-
-    if (ids.has(id)) {
-      return { problem: `claim id ${id} is not unique` };
-    }
-
-    ids.add(id);
-  }
-
-  if (!Array.isArray(uncovered) || !uncovered.every(isUncovered)) {
-    return {
-      problem: "uncovered is not an array of objects with req and reason",
-    };
-  }
-
-  return {
-    claims,
-    uncovered,
-    reqs: [...claims, ...uncovered].map(({ req }) => req),
-    claimIds: [...ids],
-    lanes,
   };
 };
 
@@ -608,7 +507,7 @@ export const assembleTable = (
 
       const held = rows.get(row.id);
 
-      // NOTE: a lane continuation may re-report a held pass as `tested`; only the stronger grade stands, and every other re-report replaces so a regression stays visible.
+      // NOTE: a continuation run may re-report a held pass as `tested`; only the stronger grade stands, and every other re-report replaces so a regression stays visible.
       if (
         held?.cycle === cycle &&
         held.grade === "observed" &&
@@ -661,11 +560,12 @@ const isPassing = (row: ClaimRow) =>
   row.grade === "observed" ||
   (row.grade === "tested" && row.evidence.length > 0);
 
-/** The one total function from open issues, named files and rows to the outcome. */
+/** The one total function from open issues, named files, rows and REQ gaps to the outcome; a gap keeps a record that names files from `proved`. */
 export const deriveOutcome = (
   open: readonly string[],
   named: boolean,
-  rows: readonly ClaimRow[]
+  rows: readonly ClaimRow[],
+  gaps: readonly string[]
 ) => {
   if (open.length > 0) {
     return "partial";
@@ -675,7 +575,9 @@ export const deriveOutcome = (
     return "no-op";
   }
 
-  return rows.length > 0 && rows.every(isPassing) ? "proved" : "partial";
+  return rows.length > 0 && gaps.length === 0 && rows.every(isPassing)
+    ? "proved"
+    : "partial";
 };
 
 const storedRow = (item: Json): ClaimRow[] => {
@@ -684,7 +586,7 @@ const storedRow = (item: Json): ClaimRow[] => {
   }
 
   const { id, req, claim, grade, cycle, evidence, source } = item;
-  const { action, observed, reason, issue, added } = item;
+  const { action, observed, reason, issue } = item;
 
   return isNonBlank(id) &&
     isNonBlank(req) &&
@@ -706,7 +608,6 @@ const storedRow = (item: Json): ClaimRow[] => {
           ...(isNonBlank(observed) && { observed }),
           ...(isNonBlank(reason) && { reason }),
           ...(isNonBlank(issue) && { issue }),
-          ...(added === true && { added }),
         },
       ]
     : [];

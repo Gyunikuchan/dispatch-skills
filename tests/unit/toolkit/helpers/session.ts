@@ -95,6 +95,10 @@ export const captureRuns = (session: string, invocations: unknown[]) => {
 /** Copies the files a dispatch-rules render reads, and the files its links name, into a test skill root. */
 export const copyDispatchRulesSources = (skill: string, skillRoot: string) => {
   const references = path.join(skill, "references");
+  fs.copyFileSync(
+    path.join(skillRoot, "SKILL.md"),
+    path.join(skill, "SKILL.md")
+  );
   fs.mkdirSync(path.join(references, "hosts"), { recursive: true });
   fs.mkdirSync(path.join(references, "templates"), { recursive: true });
 

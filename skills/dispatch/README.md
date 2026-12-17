@@ -42,7 +42,7 @@ Typical runs:
 # Build a change: the full workflow, ending in one local commit
 /dispatch implement: Add CSV export to the reports page
 
-# Prove behaviour by running it: a verifier exercises the feature and reports graded evidence and its limits
+# Prove behaviour by running it: a verifier lead exercises the feature and reports graded evidence and its limits
 /dispatch verify: CSV export includes every row the reports page shows
 
 # Review your branch's commits: your agent rules on each finding and fixes the accepted ones
@@ -81,7 +81,7 @@ flowchart TD
     Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
-    Checks --> Verify["🧪 Runtime verification<br/>(verifier adds missed tests)"]
+    Checks --> Verify["🧪 Runtime verification<br/>(verifier lead proves behaviour)"]
     Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
     Cleanup --> Review["⚡ Multi-platform code review + fixes"]
     Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]

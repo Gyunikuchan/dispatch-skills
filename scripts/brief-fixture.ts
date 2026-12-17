@@ -101,7 +101,7 @@ const loadToolkit = async () => {
 
 export type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
 
-/** Git answers for the test-cleanup and fix-review-lite renders: a HEAD past the opening base, a clean working tree, one changed test path and the fixed plan diff. */
+/** Git answers for the test-cleanup, fix-review-lite and verifier renders: a HEAD past the opening base, a clean working tree, one changed test path and the fixed plan diff. */
 const fixtureGit: GitDeps["run"] = async (argv) => {
   await Promise.resolve();
 
@@ -110,6 +110,15 @@ const fixtureGit: GitDeps["run"] = async (argv) => {
   }
 
   if (argv[1] === "rev-parse") {
+    return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
+  }
+
+  // The verifier brief's credit check reads the tested tree through a temporary index: clean, and equal to HEAD's tree.
+  if (argv[1] === "read-tree" || argv[1] === "add") {
+    return { exit: 0, stdout: "", stderr: "" };
+  }
+
+  if (argv[1] === "write-tree") {
     return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
   }
 

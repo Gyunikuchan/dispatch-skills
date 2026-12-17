@@ -2,9 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
+import type { Level } from "../lib/level.ts";
+import { normalizePlatform } from "../lib/platform-registry.ts";
 import { hostOsOf, launchLine, summaryLaunch } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
+import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
 import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
@@ -13,6 +16,7 @@ import { qualityCriteria } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readHostConfig, utilityEntry } from "./host-config.ts";
+import { isCodingTable } from "./narrow.ts";
 import {
   capSummary,
   clipBytes,
@@ -83,6 +87,35 @@ export const briefSummary = (
   return heading + launch + ending;
 };
 
+/** Launch values from the `coding` table at the ledger level for a lead or writer; null values when the host or config does not resolve. */
+export const codingLaunchValues = (
+  config: ReturnType<typeof readHostConfig>["config"],
+  host: string | undefined,
+  level: Level
+) => {
+  if (config === null || host === undefined || host === "") {
+    return launchValues(undefined);
+  }
+
+  const normalized = normalizePlatform(host);
+  const section = config["coding"];
+  const codingTable = isCodingTable(section) ? section : undefined;
+
+  const key =
+    codingTable === undefined
+      ? undefined
+      : Object.keys(codingTable).find(
+          (candidate) => normalizePlatform(candidate) === normalized
+        );
+
+  const entry =
+    key !== undefined && codingTable !== undefined
+      ? resolveLevel(codingTable[key], level)
+      : undefined;
+
+  return launchValues(entry ? resolveSubagent(entry) : undefined);
+};
+
 /** The host config, utility entry and launch values of one worker render; an invalid config refuses here, so call it before the render's first write or launch. */
 export const resolveHost = (ctx: HandlerContext) => {
   const host = ctx.deps.orchestrator?.platform;
@@ -120,11 +153,7 @@ export const dispatchRulesFor = (
 export const templatesDir = (skillRoot: string) =>
   path.join(skillRoot, "references", "templates");
 
-export const briefQuality = (
-  skillRoot: string,
-  consumer: QualityConsumer,
-  options?: { testEdits?: boolean }
-) => {
+export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
   const bar = fs.readFileSync(
     path.join(templatesDir(skillRoot), "quality-bar.md"),
     "utf-8"
@@ -135,7 +164,7 @@ export const briefQuality = (
     "utf-8"
   );
 
-  return qualityCriteria(bar, consumer, 0, specStage, options);
+  return qualityCriteria(bar, consumer, 0, specStage);
 };
 
 export const prepareBriefDirectory = (session: string) => {
@@ -200,10 +229,6 @@ export const valueForm = (key: string) => {
     return "a non-blank string or a non-empty array of non-blank strings is required";
   }
 
-  if (key === "testEdits") {
-    return "a boolean (true or false) is required";
-  }
-
   if (key === "cycle") {
     return "a positive integer or a digit string without leading zeros is required";
   }
@@ -255,7 +280,7 @@ export const validateValues = <
     }
   }
 
-  const out: Record<string, string | boolean> = {};
+  const out: Record<string, string> = {};
 
   for (const key of [...required, ...optional]) {
     const value = key === "cycle" ? cycleText(parsed[key]) : parsed[key];
@@ -273,14 +298,7 @@ export const validateValues = <
       continue;
     }
 
-    if (key === "testEdits") {
-      // NOTE: a string such as "false" is truthy to a careless caller; only a JSON boolean grants or denies test scope.
-      if (typeof value !== "boolean") {
-        throw malformed(key);
-      }
-
-      out[key] = value;
-    } else if (key === "questions" && Array.isArray(value)) {
+    if (key === "questions" && Array.isArray(value)) {
       if (value.length === 0 || !value.every(isNonBlank)) {
         throw malformed(key);
       }
@@ -297,10 +315,8 @@ export const validateValues = <
   // The loop above refused every missing or malformed value; this only carries that proof into the type.
   const isComplete = (
     values: typeof out
-  ): values is typeof out &
-    Record<Req, string> & {
-      [K in Opt]?: K extends "testEdits" ? boolean : string;
-    } => required.every((key) => key in values);
+  ): values is typeof out & Record<Req, string> & { [K in Opt]?: string } =>
+    required.every((key) => key in values);
 
   if (!isComplete(out)) {
     throw new ToolError(1, "invalid-input", "Missing value");

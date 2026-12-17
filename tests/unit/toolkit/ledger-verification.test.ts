@@ -348,7 +348,7 @@ test("row contract refuses each broken row naming file, index, id and field", as
   }
 });
 
-test("row contract refuses repeated ids in one file and across lane groups but not inside one group", async () => {
+test("row contract refuses repeated ids in one file but lets a later file of the record replace the row", async () => {
   await withFixture(async (f) => {
     put(
       f,
@@ -358,46 +358,7 @@ test("row contract refuses repeated ids in one file and across lane groups but n
     await refused(f, {}, "invalid-record", "row 1", "id C4", "field id");
   });
 
-  // two lanes never share a row id
-  await withFixture(async (f) => {
-    put(f, "verification/1/lane-1/claims.json", claims(SAMPLE.notProved));
-    put(f, "verification/1/lane-2/claims.json", claims(SAMPLE.notProved));
-    await refused(
-      f,
-      {
-        claims: [
-          "verification/1/lane-1/claims.json",
-          "verification/1/lane-2/claims.json",
-        ],
-      },
-      "invalid-record",
-      "verification/1/lane-2/claims.json",
-      "row 0",
-      "id C4",
-      "field id",
-      "verification/1/lane-1/claims.json"
-    );
-  });
-
-  // a lane file and a file of the single brief group are different groups
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    put(f, "verification/1/lane-1/claims.json", claims(SAMPLE.notProved));
-    await refused(
-      f,
-      {
-        claims: [
-          "verification/1/claims.json",
-          "verification/1/lane-1/claims.json",
-        ],
-      },
-      "invalid-record",
-      "id C4",
-      "field id"
-    );
-  });
-
-  // sequential files of one group re-report a row; the later report holds
+  // a later file of the record re-reports a row; the later report holds
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
 
@@ -419,7 +380,7 @@ test("row contract refuses repeated ids in one file and across lane groups but n
   });
 });
 
-test("lane continuation: sequential files of one lane keep observed over tested, let a non-passing re-report win and retain omitted rows", async () => {
+test("continuation run: a later claims file keeps observed over tested, let a non-passing re-report win and retain omitted rows", async () => {
   await withFixture(async (f) => {
     const observed = (id: string) => ({
       ...SAMPLE.observed,
@@ -431,12 +392,12 @@ test("lane continuation: sequential files of one lane keep observed over tested,
 
     put(
       f,
-      "verification/2/lane-1/first.json",
+      "verification/2/claims.json",
       claims(observed("A1"), observed("A2"), observed("A3"))
     );
     put(
       f,
-      "verification/2/lane-1/second.json",
+      "verification/2/claims-2.json",
       claims(
         tested("A1"),
         { ...SAMPLE.inspected, id: "A2" },
@@ -448,10 +409,7 @@ test("lane continuation: sequential files of one lane keep observed over tested,
       f.session,
       verification({
         cycle: 2,
-        claims: [
-          "verification/2/lane-1/first.json",
-          "verification/2/lane-1/second.json",
-        ],
+        claims: ["verification/2/claims.json", "verification/2/claims-2.json"],
       }),
       f.deps
     );
@@ -700,36 +658,36 @@ test("session path accepts HTTPS links and source citations without a file read"
   });
 });
 
-test("lane cycle stores the rows of three lane claims files in one table", async () => {
+test("a cycle stores the rows of three claims files in one table", async () => {
   await withFixture(async (f) => {
-    const lanes = [1, 2, 3].map((lane) => `verification/3/lane-${lane}`);
+    const parts = [1, 2, 3].map((part) => `verification/3/part-${part}`);
 
     for (const [index, id] of ["A1", "A2", "A3.201"].entries()) {
-      const dir = `verification/3/lane-${index + 1}`;
+      const dir = `verification/3/part-${index + 1}`;
       const row = { ...SAMPLE.observed, id, evidence: [`${dir}/shot.png`] };
 
       put(f, `${dir}/claims.json`, claims(row));
-      put(f, `${dir}/report.txt`, "# Lane report\n");
+      put(f, `${dir}/report.txt`, "# Report\n");
       put(f, `${dir}/shot.png`);
     }
 
     await append(f, {
       cycle: 3,
       outcome: "proved",
-      report: "verification/3/lane-1/report.txt",
-      claims: lanes.map((dir) => `${dir}/claims.json`),
+      report: "verification/3/part-1/report.txt",
+      claims: parts.map((dir) => `${dir}/claims.json`),
       artifacts: [
-        "verification/3/lane-2/report.txt",
-        "verification/3/lane-3/report.txt",
+        "verification/3/part-2/report.txt",
+        "verification/3/part-3/report.txt",
       ],
     });
 
     const { data } = lastRecord(f);
     assert.equal(data["outcome"], "proved");
-    assert.equal(data["report"], "verification/3/lane-1/report.txt");
+    assert.equal(data["report"], "verification/3/part-1/report.txt");
     assert.deepEqual(data["artifacts"], [
-      "verification/3/lane-2/report.txt",
-      "verification/3/lane-3/report.txt",
+      "verification/3/part-2/report.txt",
+      "verification/3/part-3/report.txt",
     ]);
     assert.deepEqual(
       storedTable(data).rows.map(({ id, cycle }) => `${id}:${cycle}`),
@@ -1466,7 +1424,7 @@ test("REQ gaps close with a not proved corrections row", async () => {
       claims(claim("F1", FILLER), claim("A1", "REQ-1 REQ-12"))
     );
     put(f, "verification/1/corrections.json", {
-      rows: [notProved("A9", "REQ-3", "lanes arrive later")],
+      rows: [notProved("A9", "REQ-3", "browser flow arrives later")],
     });
 
     assert.equal(
@@ -1480,7 +1438,7 @@ test("REQ gaps close with a not proved corrections row", async () => {
   });
 });
 
-test("REQ gaps close with a verifier-added observed row and keep the proved outcome", async () => {
+test("REQ gaps close with observed rows and keep the proved outcome", async () => {
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, specSource(12));
 
@@ -1489,8 +1447,8 @@ test("REQ gaps close with a verifier-added observed row and keep the proved outc
       "verification/1/claims.json",
       claims(
         observedRow("A1", "REQ-1 REQ-2 REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9"),
-        observedRow("A1.1", "REQ-10 REQ-11 REQ-12", { added: true }),
-        observedRow("A1.2", "REQ-3", { added: true })
+        observedRow("A1.1", "REQ-10 REQ-11 REQ-12"),
+        observedRow("A1.2", "REQ-3")
       )
     );
     await append(f, { spec: SPEC_PATH, outcome: "proved" });
@@ -1538,11 +1496,7 @@ test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", 
     put(
       f,
       "verification/1/claims.json",
-      claims(
-        claim("A1", "REQ-1"),
-        claim("A2", "REQ-2"),
-        claim("A1.1", "REQ-1", { added: true })
-      )
+      claims(claim("A1", "REQ-1"), claim("A2", "REQ-2"), claim("A1.1", "REQ-1"))
     );
     await append(f);
 
@@ -1556,7 +1510,7 @@ test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", 
           evidence: ["verification/1/check.json"],
         }),
         claim("A3", "REQ-3"),
-        claim("A2.1", "REQ-2", { added: true })
+        claim("A2.1", "REQ-2")
       )
     );
     assert.equal(
@@ -1571,16 +1525,12 @@ test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", 
 
     assert.deepEqual(ids(), ["A1@2", "A2@1", "A1.1@1", "A3@2", "A2.1@2"]);
 
-    // A re-check in the same cycle continues the added-row numbering.
-    put(
-      f,
-      "verification/2/recheck.json",
-      claims(claim("A2.2", "REQ-2", { added: true }))
-    );
+    // A re-check in the same cycle continues the row numbering.
+    put(f, "verification/2/recheck.json", claims(claim("A2.2", "REQ-2")));
     await append(f, { cycle: 2, claims: ["verification/2/recheck.json"] });
     assert.deepEqual(ids().slice(3), ["A3@2", "A2.1@2", "A2.2@2"]);
 
-    // Without an assignment every verifier row takes the cycle form and no flag.
+    // A later cycle numbers its rows by cycle.
     put(
       f,
       "verification/3/claims.json",
@@ -1856,7 +1806,11 @@ test("derived outcome refuses a stated outcome after an append that omitted it",
 
 test("concern contract stores concerns with the record cycle in file order", async () => {
   await withFixture(async (f) => {
-    const second = { ...CONCERN, id: "C2", questions: "lane shares a port" };
+    const second = {
+      ...CONCERN,
+      id: "C2",
+      questions: "two probes share a port",
+    };
 
     put(f, "verification/1/claims.json", {
       rows: [claim("A1", "REQ-1")],
@@ -1928,7 +1882,7 @@ test("concern contract refuses a malformed concern naming the file, index and ke
   }
 });
 
-test("concern contract refuses concerns and added rows in a corrections file", async () => {
+test("concern contract refuses concerns in a corrections file", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
     put(f, "verification/1/corrections.json", { concerns: [CONCERN] });
@@ -1939,55 +1893,6 @@ test("concern contract refuses concerns and added rows in a corrections file", a
       "data.corrections",
       "verification/1/corrections.json",
       "unknown key concerns"
-    );
-
-    put(f, "verification/1/corrections.json", {
-      rows: [{ ...SAMPLE.notProved, id: "A9", added: true }],
-    });
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-record",
-      "verification/1/corrections.json",
-      "id A9",
-      "field added",
-      "no such field"
-    );
-  });
-});
-
-test("concern contract stores an added row and carries it, and refuses a non-boolean flag", async () => {
-  await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(claim("A1.1", "REQ-1", { added: true }), claim("A1.2", "REQ-2"))
-    );
-    await append(f);
-
-    const rowsOf = () => storedTable(lastRecord(f).data).rows;
-    assert.equal(rowsOf()[0]?.added, true);
-    assert.equal(rowsOf()[1]?.added, undefined);
-
-    put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
-    await append(f, { cycle: 2, claims: ["verification/2/claims.json"] });
-    assert.deepEqual(
-      rowsOf().map(({ id, added }) => `${id}:${String(added)}`),
-      ["A1.1:true", "A1.2:undefined", "A3:undefined"]
-    );
-
-    put(
-      f,
-      "verification/3/claims.json",
-      claims(claim("A3.1", "REQ-3", { added: "yes" }))
-    );
-    await refused(
-      f,
-      { cycle: 3, claims: ["verification/3/claims.json"] },
-      "invalid-record",
-      "id A3.1",
-      "field added",
-      "a boolean"
     );
   });
 });
@@ -2463,194 +2368,45 @@ test("late-fix ruling warns for an unknown commit or a value other than unaffect
   });
 });
 
-// SECTION: owed not proved rows assembled from the assignment
-const putAssignment = (f: Fixture, cycle: number, body: unknown) => {
-  put(f, `verification/${cycle}/assignment.json`, body);
-};
-
-const assigned = (id: string, req: string) => ({
-  id,
-  req,
-  claim: `claim ${id}`,
-});
-
-// Text of `observedRow`, so a carried observed row still matches its assignment.
-const assignedRow = (id: string, req: string) => ({
-  ...assigned(id, req),
-  claim: SAMPLE.observed.claim,
-});
-
+// SECTION: records read claims only
 const storedRows = (f: Fixture) =>
   storedTable(lastRecord(f).data).rows.map(
     ({ id, req, grade, cycle, reason }) => ({ id, req, grade, cycle, reason })
   );
 
-test("owed rows: a missing claim and an uncovered REQ are stored in the record with one warning", async () => {
+test("an assignment file in the cycle directory changes nothing", async () => {
   await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, specSource(3));
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
-    });
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-
-    // The derived outcome reads the full table, so the owed rows refuse `proved`.
-    await refused(
-      f,
-      { outcome: "proved", spec: SPEC_PATH },
-      "invalid-record",
-      'expected "partial"'
-    );
-
-    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
-      "assembled not proved rows A2, A3; stored in the record",
-    ]);
-    assert.deepEqual(storedRows(f), [
-      {
-        id: "A1",
-        req: "REQ-1",
-        grade: "inspected",
-        cycle: 1,
-        reason: undefined,
-      },
-      {
-        id: "A2",
-        req: "REQ-2",
-        grade: "not proved",
-        cycle: 1,
-        reason: "no claims or corrections row grades this assigned claim",
-      },
-      {
-        id: "A3",
-        req: "REQ-3",
-        grade: "not proved",
-        cycle: 1,
-        reason: "needs a browser",
-      },
-    ]);
-    assert.deepEqual(lastRecord(f).data["gaps"], []);
-    assert.equal(lastRecord(f).data["corrections"], undefined);
-    assert.equal(
-      fs.existsSync(path.join(f.session, "verification/1/corrections.json")),
-      false
-    );
-
-    // An exact retry dedupes instead of conflicting on the stored rows.
-    const before = foldLedger(f.session).lastSeq;
-    await append(f, { spec: SPEC_PATH });
-    assert.equal(foldLedger(f.session).lastSeq, before);
-  });
-});
-
-test("owed rows: a named corrections file stays byte-identical and the additions live in the record", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
-    });
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/1/corrections.json", {
-      rows: [notProved("A2", "REQ-2", "own reason")],
-    });
-
-    const read = () =>
-      fs.readFileSync(
-        path.join(f.session, "verification/1/corrections.json"),
-        "utf-8"
-      );
-
-    const before = read();
-
-    assert.deepEqual(
-      await warned(f, { corrections: "verification/1/corrections.json" }),
-      ["assembled not proved rows A3; stored in the record"]
-    );
-    assert.deepEqual(
-      storedRows(f).map(({ id, reason }) => [id, reason]),
-      [
-        ["A1", undefined],
-        ["A3", "needs a browser"],
-        ["A2", "own reason"],
-      ]
-    );
-    assert.equal(read(), before);
-  });
-});
-
-test("owed rows: nothing missing, no assignment or a no-op record adds no row", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1")],
-      uncovered: [{ req: "REQ-2", reason: "later" }],
+    put(f, "verification/1/assignment.json", {
+      claims: [
+        { id: "A1", req: "REQ-9", claim: "another claim" },
+        { id: "A2", req: "REQ-2", claim: "claim A2" },
+      ],
+      uncovered: [{ req: "REQ-3", reason: "later" }],
+      lanes: [{ claims: ["A1"], resources: [] }],
     });
     put(
       f,
       "verification/1/claims.json",
-      claims(
-        claim("A1", "REQ-1"),
-        notProved("A2", "REQ-2", "later", { added: true })
-      )
+      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4"))
     );
 
     assert.equal(await warned(f), undefined);
-    assert.equal(storedRows(f).length, 2);
-  });
-
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-
-    assert.equal(await warned(f), undefined);
-    assert.equal(storedRows(f).length, 1);
-  });
-
-  // No file is named: the record stays a no-op and the assignment owes nothing.
-  await withFixture(async (f) => {
-    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")] });
-
-    const warnings = await warned(f, {
-      outcome: "no-op",
-      claims: undefined,
-      report: undefined,
-    });
-
-    assert.equal(warnings, undefined);
-    assert.equal(lastRecord(f).data["rows"], undefined);
-  });
-});
-
-test("owed rows: an unparsable assignment refuses a claims file and warns on a corrections-only record", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/assignment.json", "{broken");
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-
-    await refused(
-      f,
-      {},
-      "invalid-record",
-      "verification/1/claims.json assignment-mismatch: verification/1/assignment.json is not UTF-8 JSON"
-    );
-  });
-
-  await withFixture(async (f) => {
-    put(f, "verification/1/assignment.json", "{broken");
-    put(f, "verification/1/corrections.json", { retire: [] });
-
     assert.deepEqual(
-      await warned(f, {
-        claims: [],
-        corrections: "verification/1/corrections.json",
-      }),
-      [
-        "verification/1/assignment.json cannot be parsed: is not UTF-8 JSON; owed not proved rows not assembled",
-        "cycle 1 holds no claim row of its own",
-      ]
+      storedRows(f).map(({ id, req }) => `${id}:${req}`),
+      ["A1:REQ-1", "A7:REQ-4"]
     );
+  });
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/assignment.json", "{broken");
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    assert.equal(await warned(f), undefined);
   });
 });
 
-test("claims checks run inline: one refusal joins an assignment mismatch and a missing evidence file", async () => {
+test("claims checks run inline: one refusal names a missing evidence file", async () => {
   await withFixture(async (f) => {
-    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")] });
     put(
       f,
       "verification/1/claims.json",
@@ -2663,277 +2419,50 @@ test("claims checks run inline: one refusal joins an assignment mismatch and a m
       f,
       {},
       "invalid-record",
-      /claims\.json row 0 id A1 field evidence: verification\/1\/gone\.png/u,
-      "verification/1/claims.json id A1 assignment-mismatch: req and claim must match the assignment (REQ-1: claim A1)"
+      /claims\.json row 0 id A1 field evidence: verification\/1\/gone\.png/u
     );
   });
 });
 
-test("claims checks run inline: a lane claims file is compared to the cycle assignment and an added row passes", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-      lanes: [
-        { claims: ["A1"], resources: [] },
-        { claims: ["A2"], resources: [] },
-      ],
-    });
-    put(f, "verification/1/lane-1/claims.json", claims(claim("A1", "REQ-9")));
-
-    await refused(
-      f,
-      { claims: ["verification/1/lane-1/claims.json"] },
-      "invalid-record",
-      "verification/1/lane-1/claims.json id A1 assignment-mismatch: req and claim must match the assignment (REQ-1: claim A1)"
-    );
-
-    put(
-      f,
-      "verification/1/lane-1/claims.json",
-      claims(claim("A1", "REQ-1"), claim("A3", "REQ-3", { added: true }))
-    );
-    await append(f, { claims: ["verification/1/lane-1/claims.json"] });
-    assert.deepEqual(
-      storedRows(f).map(({ id }) => id),
-      ["A1", "A3", "A2"]
-    );
+const tested = (id: string, req: string) =>
+  claim(id, req, {
+    grade: "tested",
+    source: undefined,
+    evidence: ["verification/1/check.json"],
   });
-});
 
-test("owed rows: an empty claims file leaves every assigned claim to the owed rows", async () => {
+test("REQ gaps keep tested rows partial until a later cycle names the REQ", async () => {
   await withFixture(async (f) => {
-    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")], uncovered: [] });
-    put(f, "verification/1/claims.json", claims());
+    putRoot(f, SPEC_PATH, specSource(3));
 
-    assert.deepEqual(await warned(f), [
-      "assembled not proved rows A1; stored in the record",
-    ]);
-    assert.deepEqual(
-      storedRows(f).map(({ id, grade }) => [id, grade]),
-      [["A1", "not proved"]]
-    );
-  });
-});
-
-test("owed rows: the next A<n> skips assigned, carried and added IDs and a repeat REQ is added once", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A4", "REQ-4")],
-      uncovered: [
-        { req: "REQ-5", reason: "r5" },
-        { req: "REQ-5", reason: "r5 again" },
-        { req: "REQ-6", reason: "r6" },
-      ],
-    });
     put(
       f,
       "verification/1/claims.json",
-      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4", { added: true }))
+      claims(tested("A1", "REQ-1"), tested("A2", "REQ-2"))
     );
 
-    await append(f);
-    assert.deepEqual(
-      storedRows(f).map(({ id, req }) => `${id}:${req}`),
-      ["A1:REQ-1", "A7:REQ-4", "A4:REQ-4", "A8:REQ-5", "A9:REQ-6"]
+    await refused(
+      f,
+      { spec: SPEC_PATH, outcome: "proved" },
+      "invalid-record",
+      'expected "partial"'
     );
-  });
-});
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), ["REQ gaps: REQ-3"]);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
 
-test("owed rows: a carried row grades an omitted claim of a single brief", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(claim("A2", "REQ-2")));
-    await append(f);
-
-    putAssignment(f, 2, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-    });
-    put(f, "verification/2/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/2/report.txt", "# Report\n");
-
+    put(f, "verification/2/claims.json", claims(tested("A3", "REQ-3")));
     assert.equal(
       await warned(f, {
         cycle: 2,
+        spec: SPEC_PATH,
+        outcome: undefined,
         claims: ["verification/2/claims.json"],
-        report: "verification/2/report.txt",
       }),
       undefined
     );
-    assert.deepEqual(
-      storedRows(f).map(({ id, cycle }) => `${id}:${cycle}`),
-      ["A2:1", "A1:2"]
-    );
-  });
-});
-
-test("owed rows: a launched lane without a claims file demotes its carried rows and an unlaunched lane does not", async () => {
-  await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(claim("A2", "REQ-2"), claim("A3", "REQ-3"))
-    );
-    await append(f);
-
-    putAssignment(f, 2, {
-      claims: [
-        assigned("A1", "REQ-1"),
-        assigned("A2", "REQ-2"),
-        assigned("A3", "REQ-3"),
-      ],
-      lanes: [
-        { claims: ["A1"], resources: [] },
-        { claims: ["A2"], resources: [] },
-        { claims: ["A3"], resources: [] },
-      ],
-    });
-    // Lane 1 returned, lane 2 started and returned nothing, lane 3 never started.
-    put(f, "verification/2/lane-1/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/2/lane-1/report.txt", "# Lane report\n");
-    put(f, "verification/2/lane-2/report.txt", "# Lane report\n");
-
-    const warnings = await warned(f, {
-      cycle: 2,
-      claims: ["verification/2/lane-1/claims.json"],
-      report: "verification/2/lane-1/report.txt",
-    });
-
-    assert.deepEqual(warnings, [
-      "assembled not proved rows A2; stored in the record",
-    ]);
-    // The replaced carried row keeps its place in the table.
-    assert.deepEqual(
-      storedRows(f).map(({ id, grade, cycle, reason }) => [
-        id,
-        grade,
-        cycle,
-        reason,
-      ]),
-      [
-        ["A2", "not proved", 2, "lane 2 returned no claims file"],
-        ["A3", "inspected", 1, undefined],
-        ["A1", "inspected", 2, undefined],
-      ]
-    );
-  });
-});
-
-test("owed rows: a row that reuses a carried ID with another REQ refuses and writes nothing", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(claim("A2", "REQ-2")));
-    await append(f);
-
-    // Lane 2 started and returned nothing, so its carried row is owed again under the assignment's REQ.
-    putAssignment(f, 2, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-3")],
-      lanes: [
-        { claims: ["A1"], resources: [] },
-        { claims: ["A2"], resources: [] },
-      ],
-    });
-    put(f, "verification/2/lane-1/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/2/lane-1/report.txt", "# Lane report\n");
-    put(f, "verification/2/lane-2/report.txt", "# Lane report\n");
-
-    await refused(
-      f,
-      {
-        cycle: 2,
-        claims: ["verification/2/lane-1/claims.json"],
-        report: "verification/2/lane-1/report.txt",
-      },
-      "invalid-record",
-      "row A2 replaces a carried row of REQ-2: claim A2"
-    );
-  });
-});
-
-test("owed rows: no returned lane with an empty corrections file owes every assigned claim", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-      lanes: [
-        { claims: ["A1"], resources: [] },
-        { claims: ["A2"], resources: [] },
-      ],
-    });
-    put(f, "verification/1/lane-1/report.txt", "# Lane report\n");
-    put(f, "verification/1/lane-2/notes.txt", "started\n");
-    put(f, "verification/1/corrections.json", {});
-
-    const warnings = await warned(f, {
-      claims: undefined,
-      corrections: "verification/1/corrections.json",
-      report: "verification/1/corrections.json",
-    });
-
-    assert.equal(lastRecord(f).data["outcome"], "partial");
-    assert.deepEqual(
-      storedRows(f).map(({ id, reason }) => [id, reason]),
-      [
-        ["A1", "lane 1 returned no claims file"],
-        ["A2", "lane 2 returned no claims file"],
-      ]
-    );
-    assert.deepEqual(warnings, [
-      "assembled not proved rows A1, A2; stored in the record",
-    ]);
-  });
-});
-
-test("owed rows: a corrections retire of an assigned claim wins over the owed row", async () => {
-  await withFixture(async (f) => {
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
-    });
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/1/corrections.json", { retire: ["A2"] });
-
-    const warnings = await warned(f, {
-      corrections: "verification/1/corrections.json",
-    });
-
-    assert.deepEqual(
-      storedRows(f).map(({ id }) => id),
-      ["A1"]
-    );
-    assert.ok(
-      !(warnings ?? []).some((warning) => warning.startsWith("assembled")),
-      String(warnings)
-    );
-  });
-});
-
-test("owed rows: an uncovered REQ never takes an ID that a corrections retire removes", async () => {
-  await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(claim("A1", "REQ-1"), claim("A2", "REQ-2"))
-    );
-    await append(f);
-
-    putAssignment(f, 2, {
-      claims: [assigned("A1", "REQ-1")],
-      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
-    });
-    put(f, "verification/2/claims.json", claims(claim("A1", "REQ-1")));
-    put(f, "verification/2/corrections.json", { retire: ["A2"] });
-    put(f, "verification/2/report.txt", "# Report\n");
-
-    const warnings = await warned(f, {
-      cycle: 2,
-      claims: ["verification/2/claims.json"],
-      corrections: "verification/2/corrections.json",
-      report: "verification/2/report.txt",
-    });
-
-    assert.deepEqual(warnings, [
-      "assembled not proved rows A3; stored in the record",
-    ]);
-    assert.deepEqual(
-      storedRows(f).map(({ id, req }) => `${id}:${req}`),
-      ["A1:REQ-1", "A3:REQ-3"]
-    );
+    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
   });
 });
 
@@ -2941,12 +2470,6 @@ test("a retired claim stays retired across later cycles", async () => {
   await withFixture(async (f) => {
     const observed = (...ids: string[]) =>
       claims(...ids.map((id, index) => observedRow(id, `REQ-${index + 1}`)));
-
-    const assignAll = (cycle: number, ids: string[]) => {
-      putAssignment(f, cycle, {
-        claims: ids.map((id, index) => assignedRow(id, `REQ-${index + 1}`)),
-      });
-    };
 
     const retiring = (cycle: number) => {
       put(f, `verification/${cycle}/corrections.json`, { retire: ["A3"] });
@@ -3001,31 +2524,6 @@ test("a retired claim stays retired across later cycles", async () => {
       ["row A3 is retired; its row is dropped"]
     );
     assert.equal(lastRecord(f).data["outcome"], "proved");
-    assert.deepEqual(retired(), ["A3"]);
-
-    // an assignment that still lists A3 owes no row for it
-    assignAll(5, ["A1", "A2", "A3"]);
-    put(f, "verification/5/claims.json", observed("A1", "A2"));
-    assert.equal(
-      await warned(f, {
-        cycle: 5,
-        outcome: "proved",
-        claims: ["verification/5/claims.json"],
-      }),
-      undefined
-    );
-
-    // a fresh uncovered REQ numbers above the retired ID
-    putAssignment(f, 6, {
-      claims: [assignedRow("A1", "REQ-1"), assignedRow("A2", "REQ-2")],
-      uncovered: [{ req: "REQ-9", reason: "needs a browser" }],
-    });
-    put(f, "verification/6/claims.json", observed("A1", "A2"));
-    await append(f, { cycle: 6, claims: ["verification/6/claims.json"] });
-    assert.deepEqual(
-      storedRows(f).map(({ id }) => id),
-      ["A1", "A2", "A4"]
-    );
     assert.deepEqual(retired(), ["A3"]);
   });
 });
@@ -3196,19 +2694,15 @@ test("increment scope: an inspected in-scope row still derives partial", async (
   });
 });
 
-test("increment scope: an out-of-increment REQ without a row or an owed row raises no gap and adds no row", async () => {
+test("increment scope: an out-of-increment REQ without a row raises no gap and adds no row", async () => {
   await withFixture(async (f) => {
     await bindIncrement(f, "I02");
-    putAssignment(f, 1, {
-      claims: [assigned("A1", "REQ-1"), assigned("A3", "REQ-3")],
-      uncovered: [],
-    });
     put(
       f,
       "verification/1/claims.json",
       claims(
         observedRow("A1", "REQ-1", { claim: "claim A1" }),
-        observedRow("A2", "REQ-2", { added: true })
+        observedRow("A2", "REQ-2")
       )
     );
 
@@ -3406,36 +2900,49 @@ const gradedRow = (grade: ClaimRow["grade"], evidence: string[]): ClaimRow => ({
 
 test("derived outcome proves tested rows only with evidence and leaves other grades partial", () => {
   assert.equal(
-    deriveOutcome([], true, [gradedRow("tested", ["a/b.txt"])]),
+    deriveOutcome([], true, [gradedRow("tested", ["a/b.txt"])], []),
     "proved"
   );
   assert.equal(
-    deriveOutcome([], true, [
-      gradedRow("observed", ["a/b.txt"]),
-      gradedRow("tested", ["c.json"]),
-    ]),
+    deriveOutcome(
+      [],
+      true,
+      [gradedRow("observed", ["a/b.txt"]), gradedRow("tested", ["c.json"])],
+      []
+    ),
     "proved"
   );
   // a stored source-only tested row proves nothing
-  assert.equal(deriveOutcome([], true, [gradedRow("tested", [])]), "partial");
+  assert.equal(
+    deriveOutcome([], true, [gradedRow("tested", [])], []),
+    "partial"
+  );
 
   for (const grade of ["inspected", "not proved", "failed"] as const) {
     assert.equal(
-      deriveOutcome([], true, [
-        gradedRow("observed", ["a/b.txt"]),
-        gradedRow(grade, []),
-      ]),
+      deriveOutcome(
+        [],
+        true,
+        [gradedRow("observed", ["a/b.txt"]), gradedRow(grade, [])],
+        []
+      ),
       "partial",
       grade
     );
   }
 
-  assert.equal(deriveOutcome([], true, []), "partial");
+  assert.equal(deriveOutcome([], true, [], []), "partial");
   assert.equal(
-    deriveOutcome(["1:V1"], true, [gradedRow("observed", ["x"])]),
+    deriveOutcome(["1:V1"], true, [gradedRow("observed", ["x"])], []),
     "partial"
   );
-  assert.equal(deriveOutcome([], false, []), "no-op");
+  assert.equal(deriveOutcome([], false, [], []), "no-op");
+
+  // a REQ gap keeps a record that names files from proved
+  assert.equal(
+    deriveOutcome([], true, [gradedRow("tested", ["a/b.txt"])], ["REQ-3"]),
+    "partial"
+  );
 });
 
 const tableRow = (
