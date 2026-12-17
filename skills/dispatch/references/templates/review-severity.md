@@ -1,13 +1,13 @@
 # Review severity rubric
 
-Shared block for `review-prompt.md` (slots `rubric`, `grounding`) and the orchestrator's severity rulings.
+Shared by `review-prompt.md` (slots `rubric`, `grounding`) and orchestrator rulings.
 
 ## rubric
 
-Rate each finding on `impact` and `trigger`; the toolkit derives severity, so never report `severity`.
+Rate each finding on `impact` and `trigger`; never report `severity`, which the toolkit derives.
 
-- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or the data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — a real defect that lowers the outcome without blocking; `minor` — negligible effect or an optional improvement.
-- `trigger`: `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or a host-rule, convention, maintainability or simplicity defect is present in the artifact; `contrived` — it needs several independent faults or contrived input.
+- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — lowers the outcome without blocking; `minor` — negligible effect or optional improvement.
+- `trigger`: `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or a host-rule, convention, maintainability or simplicity defect exists in the artifact; `contrived` — needs several independent faults, contrived input, a breached internal contract or a speculative hypothetical.
 
 | `impact` | `trigger: realistic` | `trigger: contrived` |
 |---|---|---|
@@ -16,10 +16,10 @@ Rate each finding on `impact` and `trigger`; the toolkit derives severity, so ne
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`, except a `standards` or `maintainability` one: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
+Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
 
 ## grounding
 
-- Ground each finding in a concrete failure and its trigger path (a caller, input or fault), a host rule, a measurable cost or a known vulnerability class. Report one finding per defective predicate, listing every reachable failing state.
-- Preference is not a finding: between equivalent approaches the author's choice stands. A simplicity finding names the cost removed: concepts, files or code paths.
-- The spec's Decisions and Non-goals, approved governing decisions other than the artifact's own, and earlier rulings are closed: contest one only by naming it and citing evidence it did not weigh. An accepted `MUST` stays open while its defect is present: re-verify it at source.
+- Ground each finding in a failure and its trigger path (caller, input, fault), a host rule, a measurable cost or a known vulnerability class; one per defective predicate, listing every reachable state.
+- A coupling or simplicity finding names the concepts, files or code paths removed. Outside the simplicity floor, harm must exceed the fix's code and reading cost; host-rule and reachable intent or correctness defects do, preference never.
+- Spec Decisions and Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest one by name with unweighed evidence. Re-verify an accepted `MUST` at source: it stays open while its defect does.

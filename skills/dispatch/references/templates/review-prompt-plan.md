@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review the implementation plan adversarially: challenge the requirement, its premise, and the plan. Judge whether this unimplemented plan delivers the requested features or technical-design increment: concrete files and symbols, step order, error behavior, prerequisite evidence, exact verification, and bounded blast radius. Inspect critically.
+Review this unimplemented plan rigorously and in proportion: verify its premise and that it delivers the user's intent and requested features or design increment through concrete files and symbols, step order, error behavior, prerequisite evidence, exact checks and bounded blast radius. Over-specification and speculative guards are defects.
 
 ## context
 

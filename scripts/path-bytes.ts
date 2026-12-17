@@ -350,17 +350,18 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the host-lint clause in the plan template's Automated Tests note moves the plan figures, and the review figures drop 10 bytes of slack; each resets to its measured value.
   // NOTE: the ground-first rule in `SKILL.md` makes the whole of `grounding.md` a read of every path, so the implement, review and verify figures rise; the design and plan figures drop because the shorter guide replaces three grounding sections.
   // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
+  // NOTE: the principled quality bar and the review-prompt rules that moved into it shrink the design, review, plan and implement figures; each resets to its measured value.
   design: {
-    distinct: 55_411,
-    workload: 55_411,
-    editableDistinct: 44_317,
-    editableWorkload: 44_317,
+    distinct: 55_404,
+    workload: 55_404,
+    editableDistinct: 44_291,
+    editableWorkload: 44_291,
   },
   review: {
-    distinct: 37_765,
-    workload: 37_765,
-    editableDistinct: 28_075,
-    editableWorkload: 28_075,
+    distinct: 37_721,
+    workload: 37_721,
+    editableDistinct: 28_049,
+    editableWorkload: 28_049,
   },
   verify: {
     distinct: 26_307,
@@ -369,17 +370,17 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 24_840,
   },
   plan: {
-    distinct: 63_978,
-    workload: 63_978,
-    editableDistinct: 48_473,
-    editableWorkload: 48_473,
+    distinct: 63_848,
+    workload: 63_848,
+    editableDistinct: 48_447,
+    editableWorkload: 48_447,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   implement: {
-    distinct: 69_054,
-    workload: 69_054,
-    editableDistinct: 55_330,
-    editableWorkload: 55_330,
+    distinct: 68_577,
+    workload: 68_577,
+    editableDistinct: 55_195,
+    editableWorkload: 55_195,
   },
 };
 
@@ -982,27 +983,27 @@ export interface PackCeiling {
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines.
   { label: "host brief", portable: 4782 },
-  // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; user ruling A keeps every writer rule, so the pack is 8,954 B, 2,454 B above the 6,500 B target, because the independent comparison restored rules that the shorter text had weakened.
-  { label: "writer brief", portable: 8954 },
+  // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; the bar states each rule as a principle with its reason and defines the simplicity floor once, so the pack drops from 8,954 B while it still carries every hard rule.
+  { label: "writer brief", portable: 8943 },
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line.
   { label: "increment orchestrator brief", portable: 6079 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
-  { label: "explorer brief (pre-spec map)", portable: 8207 },
-  { label: "explorer brief (scope map)", portable: 9033 },
-  { label: "explorer brief (research)", portable: 3556 },
+  { label: "explorer brief (pre-spec map)", portable: 8175 },
+  { label: "explorer brief (scope map)", portable: 9001 },
+  { label: "explorer brief (research)", portable: 3524 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the lead research brief.
-  { label: "explorer brief (solo research)", portable: 1479 },
-  { label: "test-cleanup brief", portable: 5874 },
+  { label: "explorer brief (solo research)", portable: 1447 },
+  { label: "test-cleanup brief", portable: 5664 },
   // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule; the one-call scaffold renders the 38-byte assignment path that the brief named `none` before; the brief states only its mode's test-command or evidence clause and no `none` assignment clause.
-  { label: "verifier brief", portable: 5519 },
-  { label: "fix-review-lite brief", portable: 3775 },
+  { label: "verifier brief", portable: 5518 },
+  { label: "fix-review-lite brief", portable: 3748 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_562 },
-  // NOTE: round-1 prompts keep the `Pre-registration` line, which holds plan at 15,577 bytes and design at 11,223.
-  { label: "review prompt (plan)", portable: 15_577 },
+  { label: "review prompt (code)", portable: 13_350 },
+  // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include.
+  { label: "review prompt (plan)", portable: 15_479 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 15_429 },
-  { label: "review prompt (design)", portable: 11_223 },
+  { label: "review prompt (plan, native slot)", portable: 15_331 },
+  { label: "review prompt (design)", portable: 11_190 },
 ];
 
 export interface ReportOptions {

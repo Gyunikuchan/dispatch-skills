@@ -392,7 +392,7 @@ export const REQUIRED_RULES_BY_CONSUMER = {
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
 // NOTE: the audience tag of these sections' bullets is mandatory; other sections default to every reader.
-const TAGGED_SECTIONS: ReadonlySet<string> = new Set(["shared", "testing"]);
+const TAGGED_SECTIONS = new Set(["shared", "spec", "testing"]);
 
 const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
 

@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review the technical design adversarially: challenge the requirement, its premise, and the design. Review the proposed architecture and its increments.
+Review the design rigorously and in proportion: verify its premise and that its architecture and increments feasibly serve intent; bloat is a defect.
 
 ## context
 

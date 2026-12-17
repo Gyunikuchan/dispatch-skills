@@ -136,6 +136,7 @@ function compliantBar() {
   return [
     ...sharedBarLines(),
     "## spec",
+    "<!-- for: plan,design -->",
     "- **spec** — Spec rule.",
     "## code",
     "- **spec** — Code rule.",
@@ -1696,11 +1697,12 @@ test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a requ
   );
 });
 
-test("untagged bullets in shared and testing throw for every reading consumer, while other sections stay open to all readers", () => {
+test("untagged bullets in shared, spec and testing throw for every reading consumer, while other sections stay open to all readers", () => {
   const bar = compliantBar();
 
   for (const [tagged, section] of [
     ["<!-- for: all -->\n- Host rule files: host rules.", "shared"],
+    ["<!-- for: plan,design -->\n- **spec** — Spec rule.", "spec"],
     ["<!-- for: code,plan,design,cleanup -->\n- Prune: prune.", "testing"],
     [
       "<!-- for: code,plan,writer,cleanup,verifier -->\n- **testing** — Testing gates.",
@@ -1734,6 +1736,20 @@ test("untagged bullets in shared and testing throw for every reading consumer, w
       ),
       consumer
     );
+  }
+});
+
+test("spec bullets reach only their tagged readers: an author-only bullet stays hidden while plan and design bullets reach both reviewers", () => {
+  const bar = compliantBar().replace(
+    "## spec\n",
+    "## spec\n<!-- for: author -->\n- Authoring layout rule.\n"
+  );
+
+  for (const consumer of ["plan", "design"] as const) {
+    const rendered = qualityCriteria(bar, consumer, 0, specStage);
+
+    assert.ok(rendered.includes("- **spec** — Spec rule."), consumer);
+    assert.doesNotMatch(rendered, /Authoring layout rule/u, consumer);
   }
 });
 
