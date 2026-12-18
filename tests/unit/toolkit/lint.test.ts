@@ -703,7 +703,7 @@ describe("governing traceability", () => {
     assert.deepEqual(codesOf(missing.errors), ["design-traceability"]);
   });
 
-  test("a bound increment plan must carry each backticked rollback and affected contract span in natural wording", (t) => {
+  test("a bound increment plan needs the increment ID and a summary, not the design's contract spans", (t) => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
@@ -715,43 +715,21 @@ describe("governing traceability", () => {
         bound
       );
 
-    const messages = (name: string, inherited: string) =>
-      lintInheriting(name, inherited).errors.map((item) => [
-        item.code,
-        item.message,
-      ]);
-
     assert.deepEqual(
-      lintInheriting(
-        "ok.plan.md",
-        "Gate output changes; the LANDED COMMIT and Lint Output come back on revert."
-      ).errors,
+      lintInheriting("ok.plan.md", "Gate output changes on revert.").errors,
       []
     );
 
-    assert.deepEqual(messages("rollback.plan.md", "Lint output only."), [
-      [
-        "design-traceability",
-        "Inherited contract must cover Rollback boundary: `landed commit`.",
-      ],
-    ]);
-
     assert.deepEqual(
-      messages("affected.plan.md", "Restores the landed commit."),
+      lintInheriting("summary.plan.md", "").errors.map((item) => [
+        item.code,
+        item.message,
+      ]),
       [
         [
           "design-traceability",
-          "Inherited contract must cover Affected contracts: `lint output`.",
+          "Increment ID and inherited contract must summarize I01 after its ID.",
         ],
-      ]
-    );
-
-    assert.deepEqual(
-      messages("summary.plan.md", "").map(([, message]) => message),
-      [
-        "Increment ID and inherited contract must summarize I01 after its ID.",
-        "Inherited contract must cover Rollback boundary: `landed commit`.",
-        "Inherited contract must cover Affected contracts: `lint output`.",
       ]
     );
   });

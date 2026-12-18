@@ -15,6 +15,7 @@ import {
   foldLedger,
   gate,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
@@ -1315,13 +1316,28 @@ test("a delegated approval is stored only after every DEC-4 check holds", async 
 
     restoreDesign();
 
-    const restorePlan = d.edit("work.plan.md", (text) =>
+    const planFile = path.join(d.root, "work.plan.md");
+
+    // The plan keeps its warning to the end: a warning alone does not refuse, one error does.
+    d.edit("work.plan.md", (text) =>
       text.replace("- Captured work stays recoverable after a crash.\n", "")
     );
+    const warned = lintArtifact(planFile, { repositoryRoot: d.root });
 
-    await assert.rejects(d.delegate(), refused(/lints with/u));
+    assert.deepEqual(warned.errors, []);
+    assert.notEqual(warned.warnings.length, 0);
 
-    restorePlan();
+    const restoreError = d.edit("work.plan.md", (text) =>
+      text.replace("- Prerequisite evidence: none\n", "")
+    );
+
+    assert.notEqual(
+      lintArtifact(planFile, { repositoryRoot: d.root }).errors.length,
+      0
+    );
+    await assert.rejects(d.delegate(), refused(/lints with \d+ errors/u));
+
+    restoreError();
 
     await d.append(d.child, {
       kind: "escalation",

@@ -120,14 +120,14 @@ function sharedBarLines() {
 function testingBarLines() {
   return [
     "## testing",
-    "<!-- for: code,plan,writer,cleanup -->",
+    "<!-- for: code,writer,cleanup -->",
     "- **testing** — Testing gates.",
     "  1. Gate one.",
-    "<!-- for: code,plan,writer,cleanup -->",
+    "<!-- for: code,writer,cleanup -->",
     "- Shape: shape.",
     "<!-- for: writer -->",
     "- Scoped marker.",
-    "<!-- for: code,plan,design,cleanup -->",
+    "<!-- for: code,design,cleanup -->",
     "- Prune: prune.",
   ];
 }
@@ -144,6 +144,7 @@ function compliantBar() {
     "## plan",
     "- **architecture** — Plan rule.",
     "- **decomposition** — Plan decomposition.",
+    "- **testing** — Plan testing.",
     "## design",
     "- **architecture** — Design rule.",
     "- **testing** — Design testing.",
@@ -892,7 +893,7 @@ const familyOrder = {
   spec: ["spec"],
   code: ["spec"],
   testing: ["testing"],
-  plan: ["architecture", "decomposition"],
+  plan: ["architecture", "decomposition", "testing"],
   design: ["architecture", "testing", "decomposition"],
 } as const;
 
@@ -1197,7 +1198,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   const expected = {
     code: ["shared", "code", "testing"],
     writer: ["shared", "code", "testing"],
-    plan: ["shared", "spec", "plan", "testing"],
+    plan: ["shared", "spec", "plan"],
     design: ["shared", "spec", "design"],
     cleanup: ["shared", "testing"],
     verifier: ["shared"],
@@ -1327,7 +1328,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     () =>
       qualityCriteria(
         criteriaBar.replace(
-          "<!-- for: code,plan,design,cleanup -->\n- Prune: prune.",
+          "<!-- for: code,design,cleanup -->\n- Prune: prune.",
           "- Prune: prune."
         ),
         "code",
@@ -1492,9 +1493,9 @@ const RULE_READERS: readonly (readonly [
   [
     "retention gates",
     /1\. Contract:[\s\S]*4\. Unique kill:/u,
-    ["code", "plan", "cleanup"],
+    ["code", "cleanup"],
   ],
-  ["shape", /^- Shape:/mu, ["code", "plan", "writer", "cleanup"]],
+  ["shape", /^- Shape:/mu, ["code", "writer", "cleanup"]],
   ["writer exploratory tests", /exploratory tests freely/u, ["writer"]],
   ["writer leaves pruning", /\bpruning\b[^.]*\btest cleanup\b/u, ["writer"]],
   [
@@ -1529,6 +1530,21 @@ test("each moved quality rule renders for exactly the readers that act on it", (
   }
 });
 
+test("the plan slice holds one testing family bullet and no test-pruning rule", () => {
+  const plan = qualityCriteria(
+    read(templates, "quality-bar.md"),
+    "plan",
+    0,
+    specStage
+  );
+
+  assert.equal(
+    bareFamilies(plan).filter((name) => name === "testing").length,
+    1
+  );
+  assert.doesNotMatch(plan, /^\s+[1-4]\. |^- (?:Prune|Shape):|\bprun/mu);
+});
+
 test("verifier quality renders the shared slice only and requires correctness alone", () => {
   const bar = read(templates, "quality-bar.md");
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
@@ -1554,9 +1570,9 @@ test("untagged bullets in shared, spec and testing throw for every reading consu
   for (const [tagged, section] of [
     ["<!-- for: all -->\n- Host rule files: host rules.", "shared"],
     ["<!-- for: plan,design -->\n- **spec** — Spec rule.", "spec"],
-    ["<!-- for: code,plan,design,cleanup -->\n- Prune: prune.", "testing"],
+    ["<!-- for: code,design,cleanup -->\n- Prune: prune.", "testing"],
     [
-      "<!-- for: code,plan,writer,cleanup -->\n- **testing** — Testing gates.",
+      "<!-- for: code,writer,cleanup -->\n- **testing** — Testing gates.",
       "testing",
     ],
   ] as const) {
@@ -1606,11 +1622,11 @@ test("spec bullets reach only their tagged readers: an author-only bullet stays 
 
 test("quality bar: a bullet's wrapped continuation lines are hidden with the bullet", () => {
   const bar = compliantBar().replace(
-    "<!-- for: code,plan,writer,cleanup -->\n- Shape: shape.",
-    "<!-- for: code,plan,writer,cleanup -->\n- Shape: shape.\n  wrapped shape tail."
+    "<!-- for: code,writer,cleanup -->\n- Shape: shape.",
+    "<!-- for: code,writer,cleanup -->\n- Shape: shape.\n  wrapped shape tail."
   );
 
-  for (const consumer of ["code", "plan", "writer", "cleanup"] as const) {
+  for (const consumer of ["code", "writer", "cleanup"] as const) {
     assert.ok(
       qualityCriteria(bar, consumer, 0, specStage).includes(
         "- Shape: shape.\n  wrapped shape tail."
@@ -1830,8 +1846,8 @@ test("quality bullets reach only their audience: labels sliced per consumer on t
   const bar = read(templates, "quality-bar.md");
 
   const audience = {
-    "- Prune:": ["code", "plan", "cleanup"],
-    "- Shape:": ["code", "plan", "writer", "cleanup"],
+    "- Prune:": ["code", "cleanup"],
+    "- Shape:": ["code", "writer", "cleanup"],
     "- Naming & comments:": ["code", "writer"],
     "- Safe DRY:": ["code", "writer"],
     "- Altitude:": ["code", "plan", "design", "writer"],
@@ -2678,8 +2694,49 @@ test("design context lists the pinned increment's contract and is empty without 
   assert.match(section, /Increment I01 of `strategy\.design\.md`/u);
   assert.match(section, /- Behaviour: I01 keeps work recoverable\.\n/u);
   assert.match(section, /- Validation: node --test\n/u);
+  assert.match(section, /- Affected contracts: none\n/u);
   assert.match(section, /- Rollback boundary: Revert the `commit`/u);
   assert.doesNotMatch(section, /- Outcome:|Observable behavior/u);
+
+  // Contract fields clip at 2,400 bytes; the other rows clip at 600.
+  const row = (field: string, value: string) =>
+    defined(
+      designContextSection(
+        PINNED_PLAN,
+        (relativePath) =>
+          relativePath === "strategy.design.md"
+            ? designSource()
+                .replace(
+                  "- Affected contracts: none",
+                  `- Affected contracts: \`${value}\``
+                )
+                .replace(
+                  "- Rollback boundary: Revert the `commit`",
+                  `- Rollback boundary: \`${value}\``
+                )
+                .replace("- Validation: node --test", `- Validation: ${value}`)
+            : null,
+        undefined
+      )
+        .split("\n")
+        .find((line) => line.startsWith(`- ${field}: `))
+    );
+
+  const fits = "x".repeat(2398);
+
+  for (const field of ["Affected contracts", "Rollback boundary"]) {
+    assert.equal(row(field, fits), `- ${field}: \`${fits}\``, field);
+
+    const clipped = row(field, `${fits}yy`).slice(`- ${field}: `.length);
+
+    assert.equal(Buffer.byteLength(clipped), 2400, field);
+    assert.ok(clipped.endsWith("…"), field);
+  }
+
+  assert.equal(
+    Buffer.byteLength(row("Validation", fits).slice("- Validation: ".length)),
+    600
+  );
 
   // Several visible bullets join into one Behaviour row.
   const several = designContextSection(

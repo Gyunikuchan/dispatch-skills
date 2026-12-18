@@ -114,7 +114,6 @@ test("presentation and traceability findings are warnings while structural findi
     "summary-label",
     "section-order",
     "missing-satisfies",
-    "unknown-requirement",
     "plan-id-in-test-name",
     "task-summary",
     "task-overlap",
@@ -122,6 +121,14 @@ test("presentation and traceability findings are warnings while structural findi
     "criterion-critical-review",
   ] as const) {
     assert.equal(lint(code, null, "finding").severity, "warning", code);
+  }
+
+  for (const code of [
+    "agent-details",
+    "unknown-requirement",
+    "unsatisfied-requirement",
+  ] as const) {
+    assert.equal(lint(code, null, "finding").severity, "defect", code);
   }
 
   const result = parsePlan(
@@ -457,7 +464,6 @@ test("a design-bound plan with legacy Design, Revision and Increment fields but 
     path: "docs/x.design.md",
     revision,
     increment: "I01",
-    contract: {},
   });
 
   assert.deepEqual(
@@ -475,7 +481,6 @@ test("design traceability returns structured blocking defects with the offending
     path: "docs/x.design.md",
     revision: `sha256:${"b".repeat(64)}`,
     increment: "I01",
-    contract: { "Rollback boundary": ["Revert the helper"] },
     paths: ["src/fetch.ts"],
   });
 
@@ -724,6 +729,39 @@ test("every Review line of a criterion is kept in order while review keeps the l
   assert.deepEqual(criterion?.reviews, [first, second]);
   assert.equal(criterion?.review, second);
   assert.deepEqual(parsed(PLAN).criteria[0]?.reviews, []);
+});
+
+const lineOf = (source: string, text: string) =>
+  source.split("\n").findIndex((line) => line.includes(text)) + 1;
+
+const reviewReports = (source: string) =>
+  defectsOf(source, "criterion-review").map((item) => item.line);
+
+test("each faulty Review line is reported at its own line wherever it stands", () => {
+  const sound = "artifact: src/a.ts; scenario: read it; pass: it matches";
+  const faulty = "artifact: src/a.ts; scenario: ; pass: it matches";
+
+  const reviewed = (...reviews: string[]) =>
+    withClass(
+      "inspect",
+      reviews.map((review) => `  - Review: ${review}\n`).join("")
+    );
+
+  const early = reviewed(faulty, sound);
+
+  assert.deepEqual(reviewReports(early), [lineOf(early, faulty)]);
+  assert.deepEqual(reviewReports(reviewed(sound, sound)), []);
+
+  const both = reviewed(faulty, sound, "artifact: ; scenario: ; pass:");
+
+  assert.deepEqual(reviewReports(both), [
+    lineOf(both, faulty),
+    ...[1, 2, 3].map(() => lineOf(both, "artifact: ; scenario")),
+  ]);
+
+  const missing = withClass("inspect");
+
+  assert.deepEqual(reviewReports(missing), [lineOf(missing, "[SC2]")]);
 });
 
 // SECTION: Task graph and ownership
@@ -3058,7 +3096,7 @@ test("Verification Plan is optional, while one Automated Tests & Seams under one
 
   assert.ok(
     !noAgentDetails.ok &&
-      noAgentDetails.defects.some((item) => item.code === "verification-plan")
+      noAgentDetails.defects.some((item) => item.code === "agent-details")
   );
 
   const outside = parsePlan(

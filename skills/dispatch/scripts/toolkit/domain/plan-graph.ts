@@ -57,9 +57,9 @@ export const joinTaskMap = (
       task.summary = row.outcome;
       task.prerequisites = row.prerequisites;
       task.criteria = row.criteria;
-      task.prerequisitesLine = row.line;
-      task.criteriaLine = row.line;
-      task.summaryLine = row.line;
+      task.draft.prerequisitesLine = row.line;
+      task.draft.criteriaLine = row.line;
+      task.draft.summaryLine = row.line;
     }
 
     if (!joined.has(row.id)) {
@@ -127,7 +127,7 @@ export const lintTasks = (
       out.push(
         lint(
           "task-summary",
-          task.summaryLine,
+          task.draft.summaryLine,
           `Task ${task.id} requires a meaningful plain-language Outcome in its Task Map row.`
         )
       );
@@ -143,7 +143,7 @@ export const lintTasks = (
       );
     }
 
-    if (task.prerequisitesLine === null) {
+    if (task.draft.prerequisitesLine === null) {
       out.push(
         lint(
           "missing-prerequisite",
@@ -158,7 +158,7 @@ export const lintTasks = (
         out.push(
           lint(
             "missing-prerequisite",
-            task.prerequisitesLine,
+            task.draft.prerequisitesLine,
             `Task ${task.id} lists ${id === task.id ? "itself" : `unknown task ${id}`} in its Task Map Prerequisites cell.`
           )
         );
@@ -226,7 +226,7 @@ const lintUnjustifiedOverlaps = (
         out.push(
           lint(
             "task-overlap",
-            task.overlapLines[entry] ?? task.line,
+            task.draft.overlapLines[entry] ?? task.line,
             `Task ${task.id} justifies an overlap on "${path}", which it does not write.`
           )
         );
@@ -367,7 +367,7 @@ const lintTaskCriteria = (
   const owner = new Map<string, string>();
 
   for (const task of tasks) {
-    const line = task.criteriaLine ?? task.line;
+    const line = task.draft.criteriaLine ?? task.line;
 
     if (!task.criteria.length) {
       out.push(
@@ -421,7 +421,7 @@ const lintTaskCriteria = (
 
       owner.set(id, task.id);
 
-      if (criterion.integration !== null) {
+      if (criterion.draft.integration !== null) {
         out.push(
           lint(
             "task-criteria",
@@ -467,7 +467,7 @@ const lintTaskCriteria = (
       continue;
     }
 
-    if (criterion.integration === null) {
+    if (criterion.draft.integration === null) {
       out.push(
         lint(
           "task-criteria",
@@ -476,7 +476,7 @@ const lintTaskCriteria = (
         )
       );
     } else if (
-      !criterion.integration.trim() ||
+      !criterion.draft.integration.trim() ||
       (!criterion.verify.length && !skipsToolEvidence(criterion.evidence))
     ) {
       out.push(
@@ -572,8 +572,6 @@ export interface DesignBinding {
   path: string;
   revision: string;
   increment: string;
-  /** Backticked contract spans per design field that the plan's inherited contract must carry. */
-  contract: Readonly<Record<string, readonly string[]>>;
   paths?: readonly string[];
 }
 
@@ -616,18 +614,6 @@ const approvedTraceDefects = (
         `Increment ID and inherited contract must summarize ${binding.increment} after its ID.`
       )
     );
-  }
-
-  const lowered = inherited.toLowerCase();
-
-  for (const [key, spans] of Object.entries(binding.contract)) {
-    for (const span of spans) {
-      if (!lowered.includes(span.toLowerCase())) {
-        defects.push(
-          traceDefect(`Inherited contract must cover ${key}: \`${span}\`.`)
-        );
-      }
-    }
   }
 
   for (const key of ["Prerequisite evidence", "Acceptance mapping"]) {

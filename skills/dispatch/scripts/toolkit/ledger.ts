@@ -185,7 +185,7 @@ const walkEdits = (start: string, rows: readonly LedgerRecord[]) => {
   return { allowed: true as const, hash };
 };
 
-const approvalChain = (
+export const approvalChain = (
   fold: Fold,
   artifact: string,
   approved: string,
@@ -252,7 +252,7 @@ const storedValue = (file: string): unknown => {
   return read.state === "ok" ? read.value : undefined;
 };
 
-const refuseCorrection = (why: string): never => {
+const refuseCorrection: (why: string) => never = (why) => {
   throw new ToolError(
     1,
     "invalid-record",
@@ -278,8 +278,6 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
     refuseCorrection(
       "data.subject must be review:<review>:<finding> with a finding ID such as R1-F001"
     );
-
-    return;
   }
 
   const { review, finding: id, round } = parsed;
@@ -303,8 +301,6 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
         id
       } is absent or unreadable. Use a finding listed in that round's findings.json.`
     );
-
-    return;
   }
 
   const impact = IMPACTS.find((value) => value === finding["impact"]);
@@ -314,8 +310,6 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
     refuseCorrection(
       `finding ${id} has no stored impact and trigger to correct`
     );
-
-    return;
   }
 
   const current = currentRating(
@@ -648,7 +642,7 @@ const planReviewGap = (
     : `MUST finding ${open.id} of plan review round ${round.number} is not settled`;
 };
 
-/** Refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints clean, no escalation is open and a settled plan review covers the plan. */
+/** Refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints without errors, no escalation is open and a settled plan review covers the plan. */
 const checkDelegatedApproval = (
   session: string,
   root: string,
@@ -702,9 +696,9 @@ const checkDelegatedApproval = (
 
   const lint = lintArtifact(plan, { repositoryRoot: root, fold, bind });
 
-  if (lint.errors.length > 0 || lint.warnings.length > 0) {
+  if (lint.errors.length > 0) {
     throw delegationRefusal(
-      `the bound plan lints with ${lint.errors.length} errors and ${lint.warnings.length} warnings; it needs none`
+      `the bound plan lints with ${lint.errors.length} errors; it needs none`
     );
   }
 
@@ -1104,21 +1098,14 @@ export const queryLedger = (
   let since = 0;
 
   if (filter.since !== undefined) {
-    if (typeof filter.since !== "string" && typeof filter.since !== "number") {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        "filter.since must be a nonnegative safe integer."
-      );
-    }
+    const text =
+      typeof filter.since === "string" || typeof filter.since === "number"
+        ? String(filter.since).trim()
+        : "";
 
-    since = Number(filter.since);
+    since = Number(text);
 
-    if (
-      String(filter.since).trim() === "" ||
-      !Number.isSafeInteger(since) ||
-      since < 0
-    ) {
+    if (text === "" || !Number.isSafeInteger(since) || since < 0) {
       throw new ToolError(
         1,
         "invalid-input",

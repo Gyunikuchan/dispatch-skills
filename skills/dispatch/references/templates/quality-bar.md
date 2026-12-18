@@ -110,7 +110,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **testing** — A durable test costs upkeep on every change, so keep one only for behaviour a REQ, DEC, doc or past defect requires, with an oracle from the requirement (exact, else a property or tolerance) that fails on broken behaviour and survives refactors, a positive case for each never-happens assertion and the error type callers branch on, not wording. Write exploratory tests freely; leave pruning, merging and downgrades to post-integration test cleanup.
 
-<!-- for: code,plan,cleanup -->
+<!-- for: code,cleanup -->
 
 - **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only through four gates:
   1. Contract: it observes behaviour (returns, errors, persisted state, effects) some consumer, internal included, relies on, traced to a REQ, DEC, doc or past defect.
@@ -118,11 +118,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
   3. Oracle: requirement-derived (exact, else a property or tolerance); fails on broken behaviour, survives refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
   4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or transitions.
 
-<!-- for: code,plan,writer,cleanup -->
+<!-- for: code,writer,cleanup -->
 
 - Shape: each layer up costs more on every run, so test one case per equivalence class and boundary at the cheapest layer that observes it (logic > unit > integration > end-to-end); merge only within one consumer scenario. Prefer typed boundary fakes proved by shared contract checks, and state over call counts; amortize setup at the highest level. Add no browser/E2E harness to a repository lacking one; if setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
 
-<!-- for: code,plan,cleanup -->
+<!-- for: code,cleanup -->
 
 - Prune: the burden is on the test: without one line of gate evidence, delete, merge or downgrade it. Failure classes: tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect, same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, auth, persistence or protocol boundaries. A test a criterion's `Check:` selects meets the same bar. Strengthen weak oracles; flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 
@@ -136,7 +136,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 - Plan standard: authors and reviewers share it. Writers see code a plan cannot, so it states observable outcomes, binding interfaces and invariants, ownership, dependencies, failure behavior and verification. Specify an exact algorithm only when correctness or a binding constraint depends on that choice; routine implementation choices stay with the writer.
 - **architecture** — A plan that contradicts its inputs misleads every task: preserve the increment's inherited contract and acceptance criteria. Check producer/consumer mismatches, step order, self-contradiction, boundary leaks and consistency with host rules and specs. Treat the governed design as settled; raise a design-changing proposal through the orchestrator's amendment path.
 - **decomposition** — Tasks must land independently: check the prerequisite DAG, ownership boundaries, producer/consumer contracts and claimed independence. A task that consumes another's output without a prerequisite is a defect. Contention on a shared write path is a defect only when neither a Task Map `Prerequisites` ordering nor a justified `Overlap:` line covers it; shared port, cache or output contention needs a prerequisite. Keep tasks meaningful, neither fragmented nor oversized: vertical slices with INVEST task sizing, safe parallel work, final integration, and no risk concentrated in one increment.
-- Test planning: an unobservable criterion proves nothing, so make each criterion observable through a named behavior test or exact verification step, its `Seams:` entry, pass/fail outcomes and edge cases; `<skills-dir>/dispatch/references/templates/plan.md#field-notes` governs test selectors and named-test matching; any violation is a defect.
+- **testing** — An unobservable criterion proves nothing, so each criterion names its behaviour, seam, pass and fail outcomes and edge cases. Planned tests check behaviour that a consumer relies on against a result taken from the requirement, at the cheapest layer that observes it. A check that can select no test proves nothing.
 
 ## design
 

@@ -99,7 +99,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/platforms.md#child-orchestrators": conditional("brief"),
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
-      "references/spec-stage.md#approval": conditional("otherwise"),
+      "references/spec-stage.md#approval": conditional("plan approval"),
     },
     oneHop: LIFECYCLE_HOPS,
   },
@@ -153,7 +153,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#shared`]: unconditional,
       [`${BAR}#spec`]: unconditional,
       [`${BAR}#plan`]: unconditional,
-      [`${BAR}#testing`]: unconditional,
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       "references/templates/plan.md": unconditional,
       "references/grounding.md#check-and-recover": unconditional,
@@ -342,35 +341,36 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings.
   design: {
-    distinct: 55_254,
-    workload: 55_254,
-    editableDistinct: 44_066,
-    editableWorkload: 44_066,
+    distinct: 55_134,
+    workload: 55_134,
+    editableDistinct: 43_948,
+    editableWorkload: 43_948,
   },
   review: {
-    distinct: 33_925,
-    workload: 33_925,
-    editableDistinct: 23_983,
-    editableWorkload: 23_983,
+    distinct: 33_832,
+    workload: 33_832,
+    editableDistinct: 23_935,
+    editableWorkload: 23_935,
   },
   verify: {
-    distinct: 19_180,
-    workload: 19_180,
+    distinct: 19_150,
+    workload: 19_150,
     editableDistinct: 17_653,
     editableWorkload: 17_653,
   },
+  // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only.
   plan: {
-    distinct: 63_344,
-    workload: 63_344,
-    editableDistinct: 48_215,
-    editableWorkload: 48_215,
+    distinct: 59_957,
+    workload: 59_957,
+    editableDistinct: 47_773,
+    editableWorkload: 47_773,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_201,
-    workload: 61_201,
+    distinct: 61_191,
+    workload: 61_191,
     editableDistinct: 47_758,
     editableWorkload: 47_758,
   },
@@ -977,8 +977,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4665 },
   // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words, so the pack shrinks while it keeps every hard rule.
   { label: "writer brief", portable: 8858 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter.
-  { label: "increment orchestrator brief", portable: 5943 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once.
+  { label: "increment orchestrator brief", portable: 5939 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
   { label: "explorer brief (pre-spec map)", portable: 8086 },
   { label: "explorer brief (scope map)", portable: 8895 },
@@ -994,10 +994,10 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "fix-review-lite brief", portable: 3734 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 13_267 },
-  // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include.
-  { label: "review prompt (plan)", portable: 15_075 },
+  // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
+  { label: "review prompt (plan)", portable: 12_878 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 14_927 },
+  { label: "review prompt (plan, native slot)", portable: 12_730 },
   // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset.
   { label: "review prompt (design)", portable: 11_220 },
 ];

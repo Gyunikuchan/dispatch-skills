@@ -1112,7 +1112,7 @@ test("lint run summary lists first defects with remaining count", async () => {
     assert.equal(f.output().reason, "lint-errors");
     assert.match(
       f.output().summary,
-      /^plan: 4 errors, 2 warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; L- verification-plan: .*; L5 success-criteria: .*; L- missing-section: .*; \+1 more in result$/u
+      /^plan: 4 errors, 2 warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; L- agent-details: .*; L5 success-criteria: .*; L- missing-section: .*; \+1 more in result$/u
     );
   } finally {
     f.cleanup();

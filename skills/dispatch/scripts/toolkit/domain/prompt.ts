@@ -307,7 +307,7 @@ export type QualityConsumer =
 export const qualitySections = {
   code: ["shared", "code", "testing"],
   writer: ["shared", "code", "testing"],
-  plan: ["shared", "spec", "plan", "testing"],
+  plan: ["shared", "spec", "plan"],
   design: ["shared", "spec", "design"],
   cleanup: ["shared", "testing"],
   verifier: ["shared"],
@@ -370,37 +370,19 @@ const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
 
 const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
 
-const parseAudienceTag = (line: string) => {
-  const match = FOR_TAG_PATTERN.exec(line);
-
-  if (!match) {
-    return [];
-  }
-
-  return defined(match[1])
+const parseAudienceTag = (line: string) =>
+  defined(FOR_TAG_PATTERN.exec(line)?.[1])
     .split(",")
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
-};
 
 const audienceAllows = (
   tags: readonly string[] | null,
   consumer: QualityConsumer
-) => {
-  if (tags === null) {
-    return true;
-  }
-
-  if (tags.includes("author")) {
-    return false;
-  }
-
-  if (tags.includes("all") || tags.includes(consumer)) {
-    return true;
-  }
-
-  return false;
-};
+) =>
+  tags === null ||
+  (!tags.includes("author") &&
+    (tags.includes("all") || tags.includes(consumer)));
 
 const rotate = <T>(items: readonly T[], by: number) => {
   if (!items.length) {
@@ -455,10 +437,6 @@ export const qualityCriteria = (
 
       if (raw === undefined) {
         throw new Error(`Missing quality section: ${section}`);
-      }
-
-      if (!raw.trim()) {
-        throw new Error(`Empty quality section: ${section}`);
       }
 
       let out = filterSection(raw, consumer, section);
@@ -540,12 +518,8 @@ const filterSection = (
     const subheading = /^###\s/u.test(line);
 
     if (subheading) {
-      if (pending) {
-        active = pending;
-        pending = null;
-      } else {
-        active = null;
-      }
+      active = pending;
+      pending = null;
 
       bullet = null;
 

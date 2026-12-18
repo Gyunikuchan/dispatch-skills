@@ -367,7 +367,6 @@ const binding = {
   path: "importer.design.md",
   revision: hash,
   increment: "I01",
-  contract: { "Rollback boundary": ["Revert the first increment"] },
   paths: ["src/a.ts"],
 };
 
@@ -448,7 +447,7 @@ test("traceability scope admits directory and glob forms while rejecting escapes
   }
 });
 
-test("template traceability binds Parent path, revision, increment, contract and owned changes", () => {
+test("template traceability binds Parent path, revision, increment and owned changes", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const plan = makePlan({
     box: { Parent: `\`${binding.path}\` · I01` },
@@ -467,7 +466,6 @@ test("template traceability binds Parent path, revision, increment, contract and
     { ...binding, path: "other.design.md" },
     { ...binding, revision: `sha256:${"b".repeat(64)}` },
     { ...binding, increment: "I02" },
-    { ...binding, contract: { "Rollback boundary": ["Revert everything"] } },
     { ...binding, paths: ["src/b.ts"] },
   ]) {
     const found = validateDesignTraceability(plan, other);
@@ -507,15 +505,15 @@ test("requirement references reject unknown requirements and report unsatisfied 
     unknown
       .filter((item) => item.code === "unknown-requirement")
       .map((item) => item.severity),
-    ["warning"]
+    ["defect"]
   );
   assert.match(defined(unknown[0]).message, /REQ-9/u);
   const uncited = validateSpecTraceability(tracedPlan(["REQ-1"]), requirements);
   assert.deepEqual(
     uncited.map((item) => [item.code, item.severity]),
     [
-      ["unsatisfied-requirement", "warning"],
-      ["unsatisfied-requirement", "warning"],
+      ["unsatisfied-requirement", "defect"],
+      ["unsatisfied-requirement", "defect"],
     ]
   );
   assert.match(defined(uncited[0]).message, /REQ-2/u);
@@ -696,7 +694,7 @@ test("a design omitting a governing requirement from Approach is unsatisfied", (
   );
 });
 
-test("design parser validates the seven-field increment contract and reordered sections, and ignores diagram summaries", () => {
+test("design parser validates the five required increment fields and reordered sections, and ignores diagram summaries", () => {
   assert.ok(parseDesign(DESIGN).ok);
   assert.deepEqual(designResult.warnings, []);
 
@@ -721,8 +719,6 @@ test("design parser validates the seven-field increment contract and reordered s
     "Affected contracts",
     "Validation",
     "Rollback boundary",
-    "Parallel with",
-    "Conflicts with",
   ]) {
     const source = DESIGN.replace(new RegExp(`^- ${field}: .*\n`, "mu"), "");
     const result = parseDesign(source);
@@ -756,8 +752,8 @@ test("design parser validates the seven-field increment contract and reordered s
   assert.deepEqual(codes(unsummarized), []);
 });
 
-test("design traceability needs every backticked contract span and a summary after the increment ID, in any wording and case", () => {
-  const traced = (inherited: string) =>
+const traceMessages = (inherited: string) =>
+  validateDesignTraceability(
     makePlan({
       box: { Parent: `\`${binding.path}\` · I01` },
       traceability: {
@@ -767,52 +763,26 @@ test("design traceability needs every backticked contract span and a summary aft
         "Acceptance mapping": "src/a.ts → first behavior",
       },
       changes: [change("src/a.ts")],
-    });
+    }),
+    binding
+  ).map((item) => item.message);
 
-  const bound = {
-    ...binding,
-    contract: {
-      "Rollback boundary": ["compareFiles", "Delivery.commit"],
-      "Affected contracts": ["lint run"],
-    },
-  };
-
-  const found = (inherited: string) =>
-    validateDesignTraceability(traced(inherited), bound);
-
-  const messages = (inherited: string) =>
-    found(inherited).map((item) => item.message);
-
+test("design traceability needs the increment ID and a summary, not a copy of the design's contract", () => {
   assert.deepEqual(
-    messages(
-      "I01 — Reverting restores COMPAREFILES and delivery.COMMIT; the lint run output stays."
-    ),
+    traceMessages("I01 — reverting restores the first step."),
     []
   );
 
-  assert.deepEqual(
-    found("I01 — Reverting restores compareFiles and the lint run output.").map(
-      ({ code, severity, message }) => ({ code, severity, message })
-    ),
-    [
-      {
-        code: "design-traceability",
-        severity: "defect",
-        message:
-          "Inherited contract must cover Rollback boundary: `Delivery.commit`.",
-      },
-    ]
-  );
-
-  assert.deepEqual(messages("I01 — compareFiles and Delivery.commit return."), [
-    "Inherited contract must cover Affected contracts: `lint run`.",
+  assert.deepEqual(traceMessages("I01"), [
+    "Increment ID and inherited contract must summarize I01 after its ID.",
   ]);
 
-  assert.deepEqual(messages("I01"), [
+  assert.deepEqual(traceMessages("I01 — "), [
     "Increment ID and inherited contract must summarize I01 after its ID.",
-    "Inherited contract must cover Rollback boundary: `compareFiles`.",
-    "Inherited contract must cover Rollback boundary: `Delivery.commit`.",
-    "Inherited contract must cover Affected contracts: `lint run`.",
+  ]);
+
+  assert.deepEqual(traceMessages("I02 — reverting restores the first step."), [
+    "Increment ID and inherited contract must name I01.",
   ]);
 });
 
@@ -983,7 +953,35 @@ test("parallel-contract rejects malformed, unknown, self, contradictory and asym
   }
 });
 
-test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected contracts but not Affected contracts none", () => {
+test("an omitted relation field reads as none and still disagrees with a one-sided partner", () => {
+  const omitted = DESIGN.replaceAll(
+    /^- (?:Parallel|Conflicts) with: .*\n/gmu,
+    ""
+  );
+
+  assert.deepEqual(designDefects(omitted), []);
+  assert.ok(parseDesign(omitted).ok);
+
+  const oneSided = (field: string, partner: readonly [string, string]) =>
+    designDefects(
+      DESIGN.replace(
+        detail("I01"),
+        detail("I01").replace(`- ${field}: none\n`, "")
+      ).replace(detail("I02"), detail("I02", ...partner))
+    );
+
+  assert.match(
+    defined(oneSided("Parallel with", ["I01", "none"])[0]).message,
+    /disagree: only one lists the other in "Parallel with"/u
+  );
+
+  assert.match(
+    defined(oneSided("Conflicts with", ["none", "I01"])[0]).message,
+    /disagree: only one lists the other in "Conflicts with"/u
+  );
+});
+
+test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected contracts but not `none`", () => {
   assert.deepEqual(
     designDefects(
       DESIGN.replace(
@@ -1030,8 +1028,8 @@ test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected 
         "- Rollback boundary: revert `I01 contract`",
         "- Rollback boundary: none"
       )
-    ).map((item) => item.code),
-    ["missing-boundary-tokens"]
+    ),
+    []
   );
 });
 

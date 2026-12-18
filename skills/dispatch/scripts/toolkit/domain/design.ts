@@ -76,13 +76,16 @@ const INCREMENT_FIELDS = [
   "Affected contracts",
   "Validation",
   "Rollback boundary",
-  "Parallel with",
-  "Conflicts with",
 ];
 
-/** Contract keys of an increment; `Grounding leads` is optional. */
+/** Contract keys of an increment; the relation fields and `Grounding leads` are optional, and an omitted relation reads as `none`. */
 const CONTRACT_KEYS = new Set(
-  [...INCREMENT_FIELDS, "Grounding leads"].map((field) => field.toLowerCase())
+  [
+    ...INCREMENT_FIELDS,
+    "Parallel with",
+    "Conflicts with",
+    "Grounding leads",
+  ].map((field) => field.toLowerCase())
 );
 
 const AD_HEADING = /^###\s+AD-\d+\b/u;
@@ -297,11 +300,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
       continue;
     }
 
-    if (!current) {
-      continue;
-    }
-
-    if (entry.fenced) {
+    if (!current || entry.fenced) {
       continue;
     }
 
@@ -392,17 +391,6 @@ export const detailField = (
     ([k]) => k.toLowerCase() === field.toLowerCase()
   )?.[1] ?? "";
 
-/** Backticked spans of a detail field, trimmed: the contract tokens a design-bound plan must restate. */
-export const detailSpans = (
-  details: Record<string, string> | undefined,
-  field: string
-) =>
-  [...detailField(details, field).matchAll(CODE_SPAN)].flatMap((match) => {
-    const span = (match[2] ?? "").trim();
-
-    return span === "" ? [] : [span];
-  });
-
 const incrementCountNote = (value: string, count: number) => {
   if (!/^[1-9]\d*$/u.test(value)) {
     return `Summary Increments value "${value}" must be a positive integer.`;
@@ -429,14 +417,16 @@ const detailFields = (block: IncrementBlock) => {
   return fields;
 };
 
-/** A restored or changed contract is a backticked token, so a plan can match it structurally; `Affected contracts: none` needs none. */
+/** A restored or changed contract is a backticked token, so reviewers see it exactly; `none` needs none. */
 const boundaryTokenDefects = (id: string, fields: Record<string, string>) =>
   ["Rollback boundary", "Affected contracts"].flatMap((field) => {
     const value = detailField(fields, field);
 
     return value === "" ||
-      (field === "Affected contracts" && /^none\.?$/iu.test(value)) ||
-      detailSpans(fields, field).length > 0
+      /^none\.?$/iu.test(value) ||
+      [...value.matchAll(CODE_SPAN)].some(
+        (match) => (match[2] ?? "").trim() !== ""
+      )
       ? []
       : [
           lint(
@@ -718,9 +708,9 @@ interface Relation {
   ids: readonly string[];
 }
 
-/** `all` (only where `allowAll`), `none` or bare comma-separated IDs; anything else is null. */
+/** `all` (only where `allowAll`), `none` or bare comma-separated IDs; an empty value reads as `none` and anything else is null. */
 const parseRelation = (value: string, allowAll: boolean): Relation | null => {
-  const text = value.trim();
+  const text = value.trim() || "none";
 
   if (text === "none" || (allowAll && text === "all")) {
     return { all: text === "all", ids: [] };
@@ -736,7 +726,7 @@ interface Relations {
   conflicts: Relation;
 }
 
-/** An increment's two relations; null while either field is missing or unreadable. */
+/** An increment's two relations; null while either field is unreadable. */
 const relationsOf = (fields: Record<string, string> | undefined) => {
   const joins = parseRelation(detailField(fields, "Parallel with"), true);
   const conflicts = parseRelation(detailField(fields, "Conflicts with"), false);
@@ -808,7 +798,7 @@ const pairMessages = (
   );
 };
 
-/** Whole-design check of the `Parallel with` and `Conflicts with` fields; a missing field already reports `missing-increment-field`. */
+/** Whole-design check of the `Parallel with` and `Conflicts with` fields; an omitted one reads as `none`. */
 const parallelDefects = (
   ids: readonly string[],
   details: Readonly<Record<string, Record<string, string>>>
@@ -825,7 +815,7 @@ const parallelDefects = (
     ] as const) {
       const value = detailField(fields, field);
 
-      if (value !== "" && parseRelation(value, allowAll) === null) {
+      if (parseRelation(value, allowAll) === null) {
         messages.push(
           `Increment ${id} "${field}" must be ${allowAll ? "all, none" : "none"} or bare comma-separated increment IDs, found "${value}".`
         );
@@ -845,7 +835,7 @@ const parallelDefects = (
   );
 };
 
-/** The `others` that cannot run beside `id`: the pair is compatible only when each side admits the other through `Parallel with` (or `all`) and neither lists the other in `Conflicts with`. A field that cannot be read makes the pair incompatible; an increment is never incompatible with itself. */
+/** The `others` that cannot run beside `id`: the pair is compatible only when each side admits the other through `Parallel with` (or `all`) and neither lists the other in `Conflicts with`. An omitted field reads as `none`; one that cannot be read makes the pair incompatible; an increment is never incompatible with itself. */
 export const incompatibleIncrements = (
   design: Pick<ParsedDesign, "increments" | "details">,
   id: string,

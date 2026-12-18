@@ -74,7 +74,7 @@ _Failure modes, security, observability, migration, rollout, rollback._
 - Non-scope: <excluded>
 - Affected contracts: <each changed interface or schema in backticks, or none>
 - Validation: <completion proof>
-- Rollback boundary: <each contract that reverting restores, in backticks>
+- Rollback boundary: <each contract that reverting restores, in backticks, or none>
 - Parallel with: <all, none, or bare increment IDs such as I02, I03>
 - Conflicts with: <none, or bare increment IDs such as I02, I03>
 - Grounding leads: <leads or questions for increment grounding; omit when none>
@@ -96,8 +96,8 @@ _No reviews conducted yet._
 - Risks and rollback: when material, explain reversibility, affected consumers and effects that persist.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
-- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets with only a file count or placeholder. Keep contract fields in the `Increment contract` block. A child plan must restate every backticked contract of `Rollback boundary` and `Affected contracts`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
-- Grounding leads are optional: record user preferences in the spec (REQ, DEC or Constraint) and architectural choices as ADs. Phrase tentative hints as questions or leads; omit unverified `path:line` citations.
-- Alternatives & Decisions: keep each AD's **Decision** and **Rationale** visible; fold trade-offs and rejected alternatives. A missing AD fold, or contract fields outside theirs, is `unfolded-section`.
+- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets with only a file count or placeholder. Keep contract fields in the `Increment contract` block. Reviewers of the increment plan see `Affected contracts` and `Rollback boundary` as written, so name each contract in backticks and let the plan summarize it. `Rollback boundary` may be `none`, and an omitted relation reads as `none`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
+- Grounding leads: phrase tentative hints as questions or leads; omit unverified `path:line` citations.
+- Alternatives & Decisions: a missing AD trade-offs fold, or contract fields outside their fold, is `unfolded-section`.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.
-- Judge design quality against the [quality bar](quality-bar.md#design). A present section out of the template order is a `section-order` defect. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.
+- Judge design quality against the [quality bar](quality-bar.md#design). A present section out of the template order is a `section-order` warning. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.

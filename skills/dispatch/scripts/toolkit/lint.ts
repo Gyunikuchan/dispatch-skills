@@ -21,7 +21,6 @@ import {
 } from "./domain/context.ts";
 import type { ContextPathStatus } from "./domain/context.ts";
 import {
-  detailSpans,
   resolveIncrement,
   parseDesign,
   parseIncrementGraph,
@@ -45,7 +44,7 @@ import {
 } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
-import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
+import type { LintDefect, ParsedPlan } from "./domain/types.ts";
 import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
@@ -130,13 +129,6 @@ interface GoverningContext {
   found: Findings;
 }
 
-/** The one severity raise: traceability findings block once a usable governing artifact backs them, whatever their schema severity. */
-const block = (found: Findings, items: readonly LintDefect[]) => {
-  found.errors.push(
-    ...items.map((item) => ({ ...item, severity: "defect" as const }))
-  );
-};
-
 /** An unreadable or unparseable governing artifact fails closed when bound; a pin only warns. */
 const unusable = (
   found: Findings,
@@ -216,25 +208,7 @@ const specRequirementIds = (governing: Governing, found: Findings) => {
   return null;
 };
 
-/** Rebuilds the plan binding from the governing design; `contract` holds the backticked spans of `Rollback boundary` and `Affected contracts`. */
-const designBinding = (
-  designPath: string,
-  designSource: string,
-  design: ParsedDesign,
-  increment: string
-): DesignBinding => ({
-  path: designPath,
-  revision: artifactHash("design", designSource),
-  increment,
-  contract: Object.fromEntries(
-    ["Rollback boundary", "Affected contracts"].map((field) => [
-      field,
-      detailSpans(design.details[increment], field),
-    ])
-  ),
-});
-
-/** Checks an increment plan against the REQs its governing design scopes to it and the design's inherited contract. */
+/** Checks an increment plan against the REQs its governing design scopes to it and the increment's identity and paths. */
 const incrementPlanFindings = (
   plan: ParsedPlan,
   pin: { path: string; increment: string },
@@ -255,11 +229,10 @@ const incrementPlanFindings = (
     return;
   }
 
-  const { design, row, reqs: scoped } = resolved;
+  const { row, reqs: scoped } = resolved;
 
-  block(
-    found,
-    scoped.length
+  found.errors.push(
+    ...(scoped.length
       ? validateSpecTraceability(plan, scoped)
       : [
           lintDefect(
@@ -267,22 +240,21 @@ const incrementPlanFindings = (
             null,
             `Increment ${pin.increment} has no REQ in ${designPath} ## Approach or its Scope line; traceability cannot pass vacuously.`
           ),
-        ]
+        ])
   );
 
-  const binding = designBinding(
-    designPath,
-    governing.text,
-    design,
-    pin.increment
-  );
+  const binding: DesignBinding = {
+    path: designPath,
+    revision: artifactHash("design", governing.text),
+    increment: pin.increment,
+  };
 
   // NOTE: a bound design blocks out-of-scope paths; a pin alone keeps the outside-increment warning.
   if (governing.bound) {
     binding.paths = row.paths;
   }
 
-  block(found, validateDesignTraceability(plan, binding));
+  found.errors.push(...validateDesignTraceability(plan, binding));
 };
 
 const planFindings = (
@@ -311,7 +283,7 @@ const planFindings = (
     const reqIds = specRequirementIds(spec, found);
 
     if (reqIds) {
-      block(found, validateSpecTraceability(plan, reqIds));
+      found.errors.push(...validateSpecTraceability(plan, reqIds));
     }
 
     // NOTE: a warning, not a defect: spec-only pins stay legal for bound designs.
@@ -353,12 +325,12 @@ const governingFindings = (
   };
 
   if ("design" in result) {
-    block(found, validateIncrementRequirements(result.design));
+    found.errors.push(...validateIncrementRequirements(result.design));
 
     const reqIds = specRequirementIds(resolveGoverning("spec", context), found);
 
     if (reqIds) {
-      block(found, validateApproachRequirements(result.design, reqIds));
+      found.errors.push(...validateApproachRequirements(result.design, reqIds));
     }
   } else if ("plan" in result) {
     planFindings(result.plan, source, repositoryRoot, context);
@@ -376,6 +348,10 @@ const readCallerFile = (file: string) => {
   }
 };
 
+const refuse = (message: string): never => {
+  throw new ToolError(1, "invalid-input", message);
+};
+
 const PARSERS = { plan: parsePlan, design: parseDesign, spec: parseSpec };
 
 export const lintArtifact = (
@@ -385,9 +361,7 @@ export const lintArtifact = (
   const kind = artifactKind(file);
 
   if (!kind) {
-    throw new ToolError(
-      1,
-      "invalid-input",
+    return refuse(
       "artifact must end in .spec.md, .plan.md, .design.md or .context.md"
     );
   }
@@ -395,22 +369,14 @@ export const lintArtifact = (
   const source = readCallerFile(file);
 
   if (source === null) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `artifact is missing or unreadable: ${file}`
-    );
+    return refuse(`artifact is missing or unreadable: ${file}`);
   }
 
   const hash = artifactHash(kind, source);
 
   if (kind === "context") {
     if (options.repositoryRoot === undefined || options.repositoryRoot === "") {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        "context lint requires the session repository root"
-      );
+      return refuse("context lint requires the session repository root");
     }
 
     const { contextPathStatus = new Map() } = options;
@@ -523,10 +489,6 @@ export const lintContextMapFile = async (
 };
 
 // SECTION: Claims files
-
-const refuse = (message: string): never => {
-  throw new ToolError(1, "invalid-input", message);
-};
 
 /** A `claims*.json` basename selects the claims branch; artifacts keep their own suffixes. */
 export const isClaimsTarget = (file: string) => {

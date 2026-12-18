@@ -5061,7 +5061,7 @@ const relations = (joins: string, conflicts: string) => ({
   "Conflicts with": conflicts,
 });
 
-test("a field that is missing, malformed or a legacy Parallel safety line makes the pair incompatible", () => {
+test("a Parallel with that is omitted or malformed makes the pair incompatible, and an omitted Conflicts with reads as none", () => {
   const design = {
     increments: [],
     details: {
@@ -5078,13 +5078,8 @@ test("a field that is missing, malformed or a legacy Parallel safety line makes 
   const incompatible = incompatibleIncrements;
   const others = ["I02", "I03", "I04", "I05", "I06", "I07"];
 
-  assert.deepEqual(incompatible(design, "I01", others), [
-    "I03",
-    "I04",
-    "I05",
-    "I06",
-  ]);
-  assert.deepEqual(incompatible(design, "I03", ["I01"]), ["I01"]);
+  assert.deepEqual(incompatible(design, "I01", others), ["I04", "I05", "I06"]);
+  assert.deepEqual(incompatible(design, "I03", ["I01"]), []);
   assert.deepEqual(incompatible(design, "I09", ["I01"]), ["I01"]);
 });
 
@@ -5809,6 +5804,327 @@ test("a design session at medium skips approval only for a zero plan-review targ
   }
 });
 
+// SECTION: design review resume
+
+const DESIGN_ROWS: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
+const DESIGN_REVIEW = "design-work.design";
+const REVIEW_ROOT = `.state/reviews/${DESIGN_REVIEW}`;
+const OLD_TARGET = "sha256:old";
+
+const REVIEW_STEPS = {
+  "state-unreadable": ["inspect", "status show"],
+  "gate-blocked": ["inspect", "status show"],
+  "target-moved": ["review", "review run"],
+  "native-pending": ["inspect", "review run"],
+  "round-pending": ["review", "review run"],
+  "findings-pending": ["adjudicate", "adjudicate"],
+  "review-required": ["review", "review run"],
+  "design-approval-pending": ["inspect", "approval"],
+} as const;
+
+const reviewStep = (
+  reason: keyof typeof REVIEW_STEPS,
+  fields: JsonObject = {}
+) => {
+  const [next, action] = REVIEW_STEPS[reason];
+
+  return { next, reason, action, increments: [], ...fields };
+};
+
+const mustFinding = (fields: JsonObject = {}) => ({
+  id: "R1-F001",
+  severity: "MUST",
+  category: "correctness",
+  locus: "§ Work",
+  defect: "Defect",
+  proposedFix: "Fix",
+  sources: ["claude[0]"],
+  scope: "in",
+  ...fields,
+});
+
+/** Saves round `number` of the design review; `findings` marks it finished. */
+const seedDesignRound = (
+  d: DesignFixture,
+  number: number,
+  {
+    target = d.hashes().design,
+    findings,
+  }: { target?: string | null | undefined; findings?: JsonObject[] } = {}
+) => {
+  const dir = path.join(
+    d.f.session,
+    ...REVIEW_ROOT.split("/"),
+    `round-${number}`
+  );
+
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "round.json"),
+    JSON.stringify({
+      round: number,
+      generation: 1,
+      cap: 3,
+      startSeq: 0,
+      target,
+      roster: [
+        {
+          slot: "claude[0]",
+          platform: "claude",
+          index: 0,
+          native: true,
+          reserve: false,
+        },
+      ],
+      spec: {
+        path: fs.realpathSync.native(path.join(d.f.root, "mission.spec.md")),
+        hash: d.hashes().spec,
+      },
+      artifactPath: fs.realpathSync.native(
+        path.join(d.f.root, "work.design.md")
+      ),
+    })
+  );
+
+  if (findings !== undefined) {
+    fs.writeFileSync(
+      path.join(dir, "findings.json"),
+      JSON.stringify({
+        review: DESIGN_REVIEW,
+        round: number,
+        findings,
+        failed: [],
+      })
+    );
+  }
+
+  return dir;
+};
+
+const ruleFinding = async (
+  d: DesignFixture,
+  ruling: "accepted" | "rejected"
+) => {
+  await d.append({
+    kind: "ruling",
+    key: `ruling:${ruling}`,
+    by: "orchestrator",
+    data: {
+      subject: `review:${DESIGN_REVIEW}:R1-F001`,
+      ruling,
+      rationale: "Reason",
+      ...(ruling === "accepted" && { fix: "proposed" }),
+    },
+  });
+};
+
+const openEscalation = async (d: DesignFixture, id: string) => {
+  await d.append({
+    kind: "escalation",
+    key: `escalation:${id}`,
+    by: "tool",
+    data: { id, state: "open", summary: "Needs the user" },
+  });
+};
+
+const rejectMustFinding = async (d: DesignFixture) => {
+  seedDesignRound(d, 1, { findings: [mustFinding()] });
+  await ruleFinding(d, "rejected");
+};
+
+const ROUND_FILE = `${REVIEW_ROOT}/round-1/round.json`;
+
+const DESIGN_REVIEW_CASES: readonly {
+  name: string;
+  seed: (d: DesignFixture) => Promise<void> | void;
+  expected: JsonObject;
+}[] = [
+  {
+    name: "a rejection state that cannot be read, beside an earlier round, is state-unreadable",
+    seed: async (d) => {
+      seedDesignRound(d, 1, {
+        findings: [{ id: "R1-F001", severity: "MUST" }],
+      });
+      seedDesignRound(d, 2, { findings: [] });
+      await ruleFinding(d, "rejected");
+    },
+    expected: reviewStep("state-unreadable", {
+      evidence: `Cannot establish rejection confirmation for ${DESIGN_REVIEW}/round-1`,
+    }),
+  },
+  {
+    name: "an escalated rejection is a blocked gate",
+    seed: async (d) => {
+      await rejectMustFinding(d);
+      await openEscalation(d, `rejection:${DESIGN_REVIEW}:R1-F001`);
+    },
+    expected: reviewStep("gate-blocked", { evidence: "escalated-rejection" }),
+  },
+  {
+    name: "an open ceiling escalation is a blocked gate",
+    seed: async (d) => {
+      seedDesignRound(d, 1, { findings: [] });
+      await openEscalation(d, `ceiling:${DESIGN_REVIEW}:5`);
+    },
+    expected: reviewStep("gate-blocked", { evidence: "escalation-open" }),
+  },
+  {
+    name: "an unfinished round of an older design is target-moved",
+    seed: (d) => {
+      seedDesignRound(d, 1, { target: OLD_TARGET });
+    },
+    expected: reviewStep("target-moved", { round: ROUND_FILE }),
+  },
+  {
+    name: "an unfinished round with an open native slot is native-pending",
+    seed: (d) => {
+      const dir = seedDesignRound(d, 1);
+      const slot = path.join(dir, "gen-1", "slots", "claude[0].json");
+      const reply = path.join(dir, "gen-1", "replies", "claude[0].abcdef.md");
+
+      fs.mkdirSync(path.dirname(slot), { recursive: true });
+      fs.mkdirSync(path.dirname(reply), { recursive: true });
+      fs.writeFileSync(
+        slot,
+        JSON.stringify({
+          slot: "claude[0]",
+          state: "native",
+          platform: "claude",
+          attempt: "claude[0]#abcdef",
+          replyPath: reply,
+        })
+      );
+    },
+    expected: reviewStep("native-pending", {
+      round: ROUND_FILE,
+      evidence: `${REVIEW_ROOT}/round-1/gen-1/slots/claude[0].json`,
+    }),
+  },
+  {
+    name: "an unfinished round without a native slot is round-pending",
+    seed: (d) => {
+      seedDesignRound(d, 1);
+    },
+    expected: reviewStep("round-pending", { round: ROUND_FILE }),
+  },
+  {
+    name: "an unruled finding of an earlier round is findings-pending",
+    seed: (d) => {
+      seedDesignRound(d, 1, { findings: [mustFinding()] });
+      seedDesignRound(d, 2, { findings: [] });
+    },
+    expected: reviewStep("findings-pending", {
+      evidence: `${REVIEW_ROOT}/round-1/findings.json`,
+    }),
+  },
+  {
+    name: "an accepted SHOULD finding of the unmoved round is findings-pending once its fix review is noted",
+    seed: async (d) => {
+      seedDesignRound(d, 1, {
+        findings: [mustFinding({ severity: "SHOULD" })],
+      });
+      await ruleFinding(d, "accepted");
+      await noteLite(d.f, DESIGN_REVIEW, "work.design.md");
+    },
+    expected: reviewStep("findings-pending", {
+      evidence: `${REVIEW_ROOT}/round-1/findings.json`,
+    }),
+  },
+  {
+    name: "a rejected MUST that awaits confirmation is review-required",
+    seed: rejectMustFinding,
+    expected: reviewStep("review-required"),
+  },
+  {
+    name: "a settled round of an older design with no recorded edit is target-moved",
+    seed: (d) => {
+      seedDesignRound(d, 1, { target: OLD_TARGET, findings: [] });
+    },
+    expected: reviewStep("target-moved", { round: ROUND_FILE }),
+  },
+  {
+    name: "a settled round at the current design keeps design-approval-pending",
+    seed: async (d) => {
+      seedDesignRound(d, 1, {
+        findings: [mustFinding({ severity: "SHOULD" })],
+      });
+      await ruleFinding(d, "rejected");
+    },
+    expected: reviewStep("design-approval-pending"),
+  },
+  {
+    name: "a recorded non-intent edit after a settled round keeps design-approval-pending",
+    seed: async (d) => {
+      seedDesignRound(d, 1, { findings: [] });
+
+      const before = d.hashes().design;
+      const source = designSource(DESIGN_ROWS, "REQ-1 revised strategy");
+
+      d.f.artifact("work.design.md", source);
+      await d.append({
+        kind: "edit",
+        key: "design-revision",
+        by: "orchestrator",
+        data: {
+          artifact: "design",
+          before,
+          after: artifactHash("design", source),
+          class: "non-intent",
+          affects: [],
+          rationale: "Clarify strategy",
+          diffRef: "design diff",
+        },
+      });
+    },
+    expected: reviewStep("design-approval-pending"),
+  },
+];
+
+for (const { name, seed, expected } of DESIGN_REVIEW_CASES) {
+  test(`an unapproved design resumes at its open review step: ${name}`, async () => {
+    const d = await designFixture(DESIGN_ROWS, { approve: false });
+
+    try {
+      await seed(d);
+      assert.deepEqual(await designResume(d), expected);
+    } finally {
+      d.f.cleanup();
+    }
+  });
+}
+
+test("a malformed design review round is state-unreadable with its file as evidence", async () => {
+  const d = await designFixture(DESIGN_ROWS, { approve: false });
+
+  try {
+    const dir = seedDesignRound(d, 1);
+
+    fs.writeFileSync(path.join(dir, "round.json"), "{");
+
+    const view = await designResume(d);
+
+    assert.equal(view["reason"], "state-unreadable");
+    assert.match(textValue(view["evidence"]), /Malformed review JSON/u);
+  } finally {
+    d.f.cleanup();
+  }
+});
+
+test("an approved design ignores an open review round of an older design", async () => {
+  const d = await designFixture(DESIGN_ROWS);
+
+  try {
+    seedDesignRound(d, 1, { target: OLD_TARGET });
+
+    assert.deepEqual(await designResume(d), {
+      ...READY,
+      increments: [seedEntry("I01")],
+    });
+  } finally {
+    d.f.cleanup();
+  }
+});
+
 test("an increment session bound to a design without a plan still routes to plan-pending", async () => {
   const d = await designFixture([["I01", "none", "all", "none"]]);
 
@@ -6446,6 +6762,41 @@ test("checkout reports gate sequences on content and order generations numerical
     assert.equal(open.length, 1, JSON.stringify(open));
     assert.deepEqual(s.paths(defined(open[0])), ["late-path", "new-path"]);
     assert.equal(defined(open[0]).reportSeq, 1001);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("open repository changes list reviews by code unit and rounds by number", async () => {
+  const s = await reportSession();
+
+  try {
+    for (const [review, round] of [
+      ["plan-a_b", 1],
+      ["plan-a-b", 10],
+      ["plan-a-b", 2],
+      ["plan-Work", 1],
+    ] as const) {
+      s.put(
+        path.join(s.roundDir(review, round), "gen-1/checkout-report.json"),
+        {
+          repositoryChanges: [{ cwd: "c", paths: ["p"] }],
+          asOfSeq: 1,
+        }
+      );
+    }
+
+    const open = await s.open();
+
+    assert.deepEqual(
+      open.map(({ review, round }) => [review, round]),
+      [
+        ["plan-Work", 1],
+        ["plan-a-b", 2],
+        ["plan-a-b", 10],
+        ["plan-a_b", 1],
+      ]
+    );
   } finally {
     s.f.cleanup();
   }

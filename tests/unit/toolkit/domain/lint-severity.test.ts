@@ -58,6 +58,7 @@ type PlanCode = Parameters<typeof lint>[0];
 
 const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "ambiguous-command": "warning",
+  "agent-details": "defect",
   "automated-command": "defect",
   "automated-test-duplicates-check": "warning",
   "automated-tests": "defect",
@@ -110,9 +111,8 @@ const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "task-summary": "warning",
   "unknown-change-marker": "defect",
   "unfolded-section": "warning",
-  "unknown-requirement": "warning",
-  "unsatisfied-requirement": "warning",
-  "verification-plan": "defect",
+  "unknown-requirement": "defect",
+  "unsatisfied-requirement": "defect",
 };
 
 const isPlanCode = (code: string): code is PlanCode =>
@@ -438,8 +438,8 @@ test("traceability codes keep their emitter severity before lint blocks them", (
 
   const planFindings = validateSpecTraceability(plan, ["REQ-1"]);
 
-  assertSeverity("plan", planFindings, "unknown-requirement", "warning");
-  assertSeverity("plan", planFindings, "unsatisfied-requirement", "warning");
+  assertSeverity("plan", planFindings, "unknown-requirement", "defect");
+  assertSeverity("plan", planFindings, "unsatisfied-requirement", "defect");
 
   const parsed = parseDesign(DESIGN);
 

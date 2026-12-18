@@ -2,7 +2,6 @@ import { formatCost } from "../../lib/pricing.ts";
 import type { Cost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
-import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
@@ -40,10 +39,6 @@ export const DIAGNOSTIC_THRESHOLDS = {
   churnShare: 0.2,
   hotspotMinUsd: 1,
 } as const;
-
-export const NON_REVIEW_STAGES = new Set<string>(
-  STAGE_ORDER.filter((stage) => !stage.endsWith(" review"))
-);
 
 // NOTE: the total matches the report's `Cache hit` denominator: input, cache reads and cache writes.
 const cacheReadMetrics = (

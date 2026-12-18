@@ -594,6 +594,18 @@ test("quality lists: each guide links the qualitySections of its kind", () => {
   ]);
 });
 
+test("reviewer-facing templates print no unresolved skills-dir path", () => {
+  for (const name of [
+    "quality-bar",
+    "review-prompt",
+    "review-prompt-code",
+    "review-prompt-design",
+    "review-prompt-plan",
+  ]) {
+    assert.doesNotMatch(templateDoc(name), /<skills-dir>/u, name);
+  }
+});
+
 test("guides name toolkit sections through resolving help pointers, never through toolkit anchors", () => {
   const toolkitLines = read(`${root}references/toolkit.md`).split(/\r?\n/u);
 
@@ -1539,6 +1551,30 @@ test("every resume route except the terminal ones has an action, the recovery se
   const designReasons = designRows.map((cells) =>
     defined(cells[1]).replaceAll("`", "")
   );
+
+  // Each reason that the design resume can return has its row: the review rows name the open review work before approval.
+  for (const reason of [
+    "spec-confirm-pending",
+    "state-unreadable",
+    "fix-review-lite-pending",
+    "review-required",
+    "gate-blocked",
+    "target-moved",
+    "native-pending",
+    "round-pending",
+    "findings-pending",
+    "design-approval-pending",
+    "increment-missing",
+    "increment-ready",
+    "increment-active",
+    "increment-blocked",
+    "final-integration-pending",
+    "design-complete",
+  ]) {
+    if (!designReasons.includes(reason)) {
+      errors.push(`${reason}: no design route row`);
+    }
+  }
 
   for (const reason of designReasons) {
     if (!Object.hasOwn(RESUME_ROUTES, reason)) {

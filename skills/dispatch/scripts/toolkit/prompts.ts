@@ -81,7 +81,12 @@ export const changedHeadings = (before: string, after: string) => {
   );
 };
 
-const DESIGN_CONTEXT_FIELDS = ["Validation", "Rollback boundary"] as const;
+// NOTE: contract fields clip wide because reviewers judge the plan against the design's own contract text.
+const DESIGN_CONTEXT_FIELDS = [
+  ["Affected contracts", 2400],
+  ["Validation", 600],
+  ["Rollback boundary", 2400],
+] as const;
 
 /** The design increment a plan pins, as a prompt section; empty when the plan pins no increment of a readable design. */
 export const designContextSection = (
@@ -116,10 +121,10 @@ export const designContextSection = (
 
   const rows = [
     ...(behaviour === "" ? [] : [`- Behaviour: ${clipBytes(behaviour, 600)}`]),
-    ...DESIGN_CONTEXT_FIELDS.flatMap((field) => {
+    ...DESIGN_CONTEXT_FIELDS.flatMap(([field, limit]) => {
       const value = detailField(details, field).trim();
 
-      return value === "" ? [] : [`- ${field}: ${clipBytes(value, 600)}`];
+      return value === "" ? [] : [`- ${field}: ${clipBytes(value, limit)}`];
     }),
   ];
 

@@ -216,7 +216,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
             return line;
           }
 
-          // NOTE: relation fields take `none` and boundary fields a backticked contract, as the design contract requires.
+          // NOTE: relation fields take `none` and boundary fields a backticked contract, which keeps the skeleton clear of `missing-boundary-tokens`.
           const field =
             /^- (?<cap1>Parallel with|Conflicts with|Rollback boundary|Affected contracts):/u.exec(
               line
@@ -457,7 +457,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
     () => {
       const template = readFileSync(new URL("plan.md", root), "utf-8");
 
-      // NOTE: parity: plan-graph.ts and plan-parse.ts parse these criterion and verification field labels.
+      // NOTE: parity: plan-changes.ts, plan-criteria.ts, plan-verification.ts and plan-graph.ts parse these task, criterion and verification field labels.
       for (const label of [
         "Enforcement infeasibility:",
         "Integration:",
@@ -885,7 +885,7 @@ test("templates: dispatch-rules.md keeps the sections other files link to", () =
 test("templates: plan.md owns task metadata in its map and keeps generated inputs under task details", () => {
   const plan = readFileSync(new URL("plan.md", root), "utf-8");
 
-  // NOTE: parity: plan-parse.ts and plan-graph.ts parse these skeleton rows and field labels.
+  // NOTE: parity: plan-task-map.ts, plan-changes.ts, plan-criteria.ts and plan-graph.ts parse these skeleton rows and field labels.
   for (const line of [
     "| ID | Title | Outcome | Prerequisites | Criteria |",
     "| T<n> | <Task title> | <One-line deliverable> | none | SC<n>[, SC<n>...] |",

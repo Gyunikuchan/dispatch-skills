@@ -60,6 +60,15 @@ export const normalizePlanPath = (raw: string) => {
 // NOTE: case-insensitive filesystems make case variants one file, so path ownership and overlap checks compare this key.
 export const planPathKey = (planPath: string) => planPath.toLowerCase();
 
+export const EXCLUDED_CHANGE_PATH = /^(?:\.git|\.scratch)(?:\/|$)/u;
+
+export const excluded = (line: number, value: string) =>
+  lint(
+    "change-path-excluded",
+    line,
+    `Change path "${value}" is under .git/ or .scratch/; implementation never writes there.`
+  );
+
 const LISTED_PATH = /^(?<cap1>`[^`]+`|[^\s,`]+)\s*,\s*/u;
 
 /** Paths named by a change heading; only [DELETE] may group comma-separated paths, each bare or backticked. */
