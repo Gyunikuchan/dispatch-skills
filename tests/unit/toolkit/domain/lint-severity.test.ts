@@ -375,6 +375,12 @@ const SPEC_CASES: readonly [string, string, string, Severity][] = [
     "defect",
   ],
   [
+    "no Status line",
+    "missing-status",
+    spec().replace("> **Status:** draft\n\n", ""),
+    "defect",
+  ],
+  [
     "no acceptance",
     "missing-acceptance",
     spec({ Requirements: "### REQ-1 — Lint specs\n- Note: none.\n" }),

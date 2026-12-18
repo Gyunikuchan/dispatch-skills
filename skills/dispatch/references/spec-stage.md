@@ -4,32 +4,30 @@
 
 Use for design, plan, implement and every review kind. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#adjudicate) owns intent adjudication.
 
-## Resolve and author
-
-Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-author).
-
 ## Approval
 
-Confirm new-spec intent under [Resolve and author](#resolve-and-author) first. The [approval tuple](decision-frame.md#user-gate-boundaries) gates implementation unless the level's `plan-review` targets are `0`; then the report shows governing artifacts. Design approval precedes increment planning and is recorded with the first plan's tuple. The user may approve all increments at design approval with `approval.data.allIncrements: true` and their quote; the orchestrator then appends each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote once the plan lints clean, no escalation is open and plan review is settled. Otherwise the user supplies each. For standalone review gating, see [review](verbs/review.md). `help approval` gives the record fields.
+Confirm new-spec intent first ([spec authoring](spec-authoring.md#resolve-and-author)). The [approval tuple](decision-frame.md#user-gate-boundaries) gates implementation unless the level's `plan-review` targets are `0`; then the report shows governing artifacts. Record design approval as a design-only approval before any increment session is seeded, never inside a plan's tuple, so increment plans start from an approved design. The user may approve all increments at design approval with `approval.data.allIncrements: true` and their quote; the orchestrator then appends each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote once the plan lints clean, no escalation is open and plan review is settled. Otherwise the user supplies each. `help approval` gives the record fields.
 
 ## Run level
 
-Preserve an explicit level. Otherwise, after authoring and linting the plan or design, propose a level with a reason from the [level rubric](readme/configuration.md#understand-levels-and-pins) and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it; the user confirms or overrides it once, in the plan or design approval Decision Frame.
+Keep an explicit level. Otherwise propose one with a reason ([level rubric](readme/configuration.md#understand-levels-and-pins)) after linting, and record it as an orchestrator `level` ledger entry before the first review, so `review run` uses it. The user confirms or overrides it once: in the approval Decision Frame or, with `plan-review` targets `0` (no approval frame), in the report's Decision Frame, stating the level and reason.
 
-Re-assess the level after grounding, raising it in the ledger up to `high` when grounding, review or implementation finds more complexity. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`.
+Raise the ledger level, up to `high`, when grounding, review or implementation finds more complexity; never lower it mid-run. `xhigh` and `max` need user selection. `delegate run` and standalone review use the explicit level, else the ledger, else `medium`.
 
 ## Artifact lifecycle
 
-Use for a design or plan. Run `lint run` on it and resolve parse-critical defects. Before its review, append a `bind` record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
+Use for a design or plan. Run `lint run` on it and resolve parse-critical defects. Before its review, append a `bind` record and set the [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), resolving findings and revising under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
 
 ## Readers and document layers
 
+<!-- slot:document-layers -->
 Spec: intent, REQ acceptance, constraints, user DECs. Design (optional): strategy, ADs. Plan: tactics, tasks, interfaces, verification. Implementation: routine writer choices. Walkthrough: delivered behavior, evidence, deviations, findings. Cite upstream IDs instead of restating their layer.
+<!-- /slot:document-layers -->
 
 Authors and reviewers read the whole governing spec; writers read it whole up to 16,384 B, else the sections their brief names, plus the plan context, task, criteria and checks it names. Diagnostics (when enabled) is the fifth canonical document.
 
 ## Revision protocol
 
-Record an intent edit ([user gate](decision-frame.md#user-gate-boundaries)) with the user's quote in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent are orchestrator `non-intent` edits under that rule. `help edit` gives hashes, diffs, rationale and pre-bind revision order.
+Record an intent edit ([user gate](decision-frame.md#user-gate-boundaries)) with the user's quote in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. `help edit` gives hashes, diffs, rationale and pre-bind revision order.
 
-Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the fallback of `help note`, which grants no edit or approval authority. Continue with unaffected writers and notify the rest under the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use; report changes in walkthrough deviations.
+Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the fallback of `help note`, which grants no edit or approval authority. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use.

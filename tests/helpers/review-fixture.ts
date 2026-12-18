@@ -437,7 +437,7 @@ export const fixture = async (bound = true, confirmed = true) => {
 
   const spec = f.artifact(
     "mission.spec.md",
-    "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n"
+    "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n"
   );
 
   const plan = f.artifact("work.plan.md", planSource());

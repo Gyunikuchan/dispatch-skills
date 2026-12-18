@@ -6,44 +6,16 @@
 import { defined } from "./defined.ts";
 import { FINDING_ID_SOURCE } from "./ids.ts";
 
-const extractDocumentLayers = (specStageMarkdown: string) => {
-  const lines = specStageMarkdown.replaceAll("\r\n", "\n").split("\n");
+/** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
+export const slotText = (markdown: string, name: string) => {
+  const opened = markdown.split(`<!-- slot:${name} -->`);
+  const closed = opened[1]?.split(`<!-- /slot:${name} -->`);
 
-  const headingIndex = lines.findIndex((line) =>
-    /^##\s+Readers and document layers\s*$/u.test(line)
-  );
-
-  if (headingIndex === -1) {
-    throw new Error('Section "Readers and document layers" not found');
+  if (opened.length !== 2 || closed?.length !== 2) {
+    throw new Error(`Missing slot anchor: ${name}`);
   }
 
-  const paragraph: string[] = [];
-  let started = false;
-
-  for (let index = headingIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-
-    if (/^#{1,6}\s/u.test(line)) {
-      break;
-    }
-
-    if (!line.trim()) {
-      if (started) {
-        break;
-      }
-
-      continue;
-    }
-
-    started = true;
-    paragraph.push(line.trim());
-  }
-
-  if (!paragraph.length) {
-    throw new Error('Section "Readers and document layers" has no paragraph');
-  }
-
-  return paragraph.join(" ");
+  return defined(closed[0]).trim();
 };
 
 export interface Settled {
@@ -363,7 +335,7 @@ export const familiesIn = (text: string) =>
     .split("\n")
     .flatMap((line) => FAMILY_LINE.exec(line)?.groups?.["family"] ?? []);
 
-/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a tag edit that moves one throws. Review tags derive from it. */
+/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a test, not a render, checks the shipped bar against it. Review tags derive from it. */
 export const REQUIRED_RULES_BY_CONSUMER = {
   code: [...SHARED_FAMILIES, "spec", "testing"],
   // NOTE: a writer owns no runtime surface; review slices hold operability.
@@ -396,8 +368,7 @@ const TAGGED_SECTIONS = new Set(["shared", "spec", "testing"]);
 
 const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
 
-const DOCUMENT_LAYERS_LINK =
-  "[document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.";
+const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
 
 const parseAudienceTag = (line: string) => {
   const match = FOR_TAG_PATTERN.exec(line);
@@ -476,9 +447,9 @@ export const qualityCriteria = (
   }
 
   const { sections } = parseKindBlock(markdown);
-  const layers = extractDocumentLayers(specStageMarkdown);
+  const layers = slotText(specStageMarkdown, "document-layers");
 
-  const rendered = qualitySections[consumer]
+  return qualitySections[consumer]
     .map((section) => {
       const raw = sections.get(section);
 
@@ -503,35 +474,19 @@ export const qualityCriteria = (
         consumer !== "verifier" &&
         consumer !== "cleanup"
       ) {
-        if (!out.includes(DOCUMENT_LAYERS_LINK)) {
-          throw new Error(`Missing document layers link in shared section`);
-        }
-
         out = out.replace(
-          DOCUMENT_LAYERS_LINK,
+          slotText(out, "document-layers"),
           () => `document layers (${layers})`
         );
       }
 
-      return rotateLines(out.trim(), rotation, (line) =>
-        FAMILY_LINE.test(line)
+      return rotateLines(
+        out.replaceAll(SLOT_MARKER, "").trim(),
+        rotation,
+        (line) => FAMILY_LINE.test(line)
       );
     })
     .join("\n\n");
-
-  const families = familiesIn(rendered);
-
-  const expected: readonly string[] = REQUIRED_RULES_BY_CONSUMER[consumer];
-
-  if (
-    [...families].toSorted().join(",") !== [...expected].toSorted().join(",")
-  ) {
-    throw new Error(
-      `Quality families mismatch for consumer "${consumer}": expected ${expected.join(", ")}, got ${families.join(", ")}`
-    );
-  }
-
-  return rendered;
 };
 
 const validateAudienceTags = (line: string) => {

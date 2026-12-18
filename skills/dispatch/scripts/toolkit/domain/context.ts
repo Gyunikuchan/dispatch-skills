@@ -24,8 +24,9 @@ const CONTEXT_SECTIONS = [
 
 type ContextSection = (typeof CONTEXT_SECTIONS)[number];
 
-/** Map byte budget rendered into the explorer brief; the warning threshold for context maps. */
+/** Map byte budget rendered into the explorer brief; the warning threshold for context maps, below the failure threshold `MAP_HARD_LIMIT`. */
 export const DEFAULT_MAP_BUDGET = 16_384;
+export const MAP_HARD_LIMIT = 2 * DEFAULT_MAP_BUDGET;
 
 /** Research explorer inline reply size limit rendered into the explorer brief. */
 export const DEFAULT_RESEARCH_REPLY_LIMIT = 8192;
@@ -377,13 +378,12 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
   }
 
   const bytes = Buffer.byteLength(source, "utf-8");
-  const hardLimit = 2 * DEFAULT_MAP_BUDGET;
 
-  if (bytes > hardLimit) {
+  if (bytes > MAP_HARD_LIMIT) {
     add(
       "context-size",
       null,
-      `Context map is ${bytes} UTF-8 bytes; the hard limit is ${hardLimit}.`
+      `Context map is ${bytes} UTF-8 bytes; the hard limit is ${MAP_HARD_LIMIT}.`
     );
   } else if (bytes > DEFAULT_MAP_BUDGET) {
     add(

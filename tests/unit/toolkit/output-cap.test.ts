@@ -237,7 +237,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
       f.artifact(
         "mission.spec.md",
-        "# Mission\n## Intent & Problem\nPreserve results.\n## Requirements\n### REQ-1 — Works\n- Acceptance: results are preserved.\n"
+        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nPreserve results.\n## Requirements\n### REQ-1 — Works\n- Acceptance: results are preserved.\n"
       );
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await appendRecords(

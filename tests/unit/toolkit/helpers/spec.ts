@@ -2,6 +2,9 @@
 export const specSource = (count = 1) =>
   [
     "# Spec",
+    "",
+    "> **Status:** draft",
+    "",
     "## At a Glance",
     "- What: it works.",
     "## Intent & Problem",

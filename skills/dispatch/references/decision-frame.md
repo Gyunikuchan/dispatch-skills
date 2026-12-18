@@ -1,14 +1,14 @@
 # Decision Frame
 
-Investigate before consulting the user: verified facts leave the user only the decision. A user question or a [ruling report](#ruling-report) presents four parts: the **conflict or blocker** (the pending or ruled decision), **verified facts** (inspected code, tests or artifacts), a **recommendation** or ruling with technical rationale, and **consequences** (trade-offs and the effect of alternatives).
+Investigate before consulting the user: verified facts leave the user only the decision. A user question or [ruling report](#ruling-report) has four parts: the **conflict or blocker** (the pending or ruled decision), **verified facts** (inspected code, tests or artifacts), a **recommendation** or ruling with technical rationale, and **consequences** (trade-offs, effect of alternatives).
 
 ## User Gate Boundaries
 
 Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval`); waivers, manual completion and xhigh/max selection need a user quote.
 
-Other user gates are choices only the user can make: what they asked for, the risk they carry, the work they accepted. They are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and a verification issue that the orchestrator rejects and the verifier lead upholds, since the orchestrator cannot judge its own build alone. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
+Other user gates are choices only the user can make, about what they asked for, the risk they carry or the work they accepted: changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and a verification issue that the orchestrator rejects and the verifier lead upholds, since the orchestrator cannot judge its own build alone. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
-A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
+A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text.
 
 - A gate that implies a spec or plan edit shows its summary and new hash, so one quote covers the decision, `confirm` and `approval`.
 - An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it.
@@ -16,12 +16,14 @@ A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's s
 
 ## Templates by trigger
 
-### Spec approval
+`Delivery` states the commit approval leads to: a design always shows it, a plan or spec only when the run's verb is `implement` (a level can skip plan approval; a standalone `plan` delivers nothing). `Approve all increments?` is for a design only: a plan has no increments. [Run level](spec-stage.md#run-level) gives the level reason.
 
-Use the scope check for the next-stage recommendation; follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval). Omit the `Delivery` line unless the run's verb is `implement`, because a level can skip plan approval.
+### Spec confirmation
+
+Follow [spec authoring](spec-authoring.md#resolve-and-author).
 
 ```markdown
-Approve the spec?
+Confirm the spec?
 
 - Stated intent: <user-stated intent>
 - Assumed intent: <assumptions>
@@ -43,10 +45,8 @@ SHA-256: <spec hash>
 
 ### Plan or design approval
 
-Omit offer for plans.
-
 ```markdown
-Approve <path> at <level>? <reason> ([run level](spec-stage.md#run-level))
+Approve <path> at <level>? <reason>
 Risk/options: <risk and alternatives>
 Recommend <bounded unit> (<why>)
 Strategy: <strategy>
@@ -60,7 +60,7 @@ Approve all increments?
 SHA-256: spec <hash>; plan <hash>; design <hash>
 Sequence: <tasks/increments>
 Verification: <commands>
-Record: <tuple> (`help approval`)
+Record: <tuple>
 
 </details>
 ```
@@ -75,10 +75,11 @@ Record: <tuple> (`help approval`)
 | Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use `manual-complete` only with criterion evidence |
 | Optional findings | Bounded options, paths, benefits | Which to select, with cost or risk; record the rest as follow-up; user selection authorizes adjacent work |
 | Concerns | Evidence and impact; limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
+| Verify: `NEEDS_APPROVAL` batch, or accepted issue open after three fix rounds | The risky actions, or the issue with its evidence and tried fixes | Approval limits, a bounded alternative or stop |
 
 ### Ruling report
 
-Send it in the next user update, not after a reply.
+Send it in the next user update, not after a reply. `focus` is replace-only (`help focus`, 0-5 bullets): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
 ```markdown
 Ruled: <decision>
@@ -89,19 +90,17 @@ Consequences: <trade-offs, how to reverse>
 
 ### Review escalation
 
-Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives. Intent changes follow [spec operation](spec-stage.md#revision-protocol).
+Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives.
 
-For a step-back outcome `user`, present the [step-back](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave the shared cause in place, and one recommended option.
+For a step-back outcome `user`, present the [step-back](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave it in place, and one recommended option.
 
-For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence:
+For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence; the first four each grant 2 more rounds, the last two none:
 
-- `re-author:` Re-author from current knowledge under a different approach, for 2 more rounds.
-- `upgrade-review:` Raise the level, model or effort for 2 more rounds.
-- `extend:` Grant 2 more rounds at the same level, model and effort; fits a converging review (fewer new MUST findings each round, no finding recurring after its fix).
-- `relax-split:` Relax or split the failing requirement for 2 more rounds.
+- `re-author:` Re-author from current knowledge under a different approach.
+- `upgrade-review:` Raise the level, model or effort.
+- `extend:` Keep the same level, model and effort; fits a converging review (fewer new MUST findings per round, none recurring after its fix).
+- `relax-split:` Relax or split the failing requirement.
 - `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
 - `defer:` Defer remaining accepted MUST findings as follow-ups.
 
-Offer `close:` and `defer:` only for plan and design reviews; they grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form `review run` sets.
-
-Fill the refusal `skeleton` with their option, evidence and actual quote and record it (`help escalation`).
+Offer `close:` and `defer:` only for plan and design reviews. A pending MUST rejection still triggers a round, whose form `review run` sets.

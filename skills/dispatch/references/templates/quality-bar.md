@@ -10,7 +10,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: writer,code,plan,design -->
 
-- Form (naming, structure, idioms, error style): consistency cuts reading cost: follow host rules, then nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, but never over correctness, security or the simplicity floor.
+- Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
 
 <!-- for: writer,cleanup,verifier -->
 
@@ -22,31 +22,31 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: all -->
 
-- Evidence: false claims mislead, so limit external-format claims to the inspected sample, stating limits. Absence needs direct evidence (index query, listing) covering blind spots (ignored paths, dynamic dispatch), else mark unverified.
+- <!-- slot:evidence -->Evidence: false claims mislead, so limit external-format claims to the inspected sample, stating limits. Absence needs direct evidence (index query, listing) covering blind spots (ignored paths, dynamic dispatch), else mark unverified.<!-- /slot:evidence -->
 
 <!-- for: code,plan,design,writer -->
 
-- Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. Name code, tests, docs and commits by behaviour, not by an ID or path that dies with its artifact.
+- Altitude: check <!-- slot:document-layers -->[document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.<!-- /slot:document-layers --> Name code, tests, docs and commits by behaviour, never an ID or path that dies with its artifact.
 
 <!-- for: code,plan,design,writer -->
 
-- Fix bar: remove the cause for every reachable trigger with the smallest change, deletion first, at the right layer, since a patched symptom returns; keep consumers working.
+- <!-- slot:fix-bar -->Fix bar: remove the cause for every reachable trigger with the smallest change, deletion first, at the right layer, since a patched symptom returns; keep consumers working.<!-- /slot:fix-bar -->
 
 <!-- for: code,plan,design,writer -->
 
-- Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its cost in code, tests and reading. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.
+- <!-- slot:proportionality -->Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its code, test and reading cost. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.<!-- /slot:proportionality -->
 
 <!-- for: code,plan,design,writer -->
 
-- **intent** — The ask, functional correctness and the simplicity floor are never traded for brevity: dropped or broken behaviour ships a defect. Verify each applicable REQ and DEC is served; state non-goals. Flag gold-plating (consumer-boundary behaviour no REQ asks for, never internal helpers or refactors). Report a misread ask, unmet need, XY problem or intent change.
+- **intent** — Never trade the ask, functional correctness or the simplicity floor for brevity: dropped or broken behaviour ships a defect. Verify each applicable REQ and DEC is served; state non-goals. Flag gold-plating (consumer-boundary behaviour no REQ asks for, never internal helpers or refactors). Report a misread ask, unmet need, XY problem or intent change.
 
 <!-- for: code,plan,design,writer -->
 
-- **maintainability** — Agents and developers read and change code more than they write it, so favour fewer moving parts, clean code and clear names. Simplicity order: delete › reuse (search by name and behaviour) › stdlib or platform › installed dependency › new; extract on third use. A new requirement first deletes verified dead code, then reshapes only what it needs within owned paths, updating every reference. Learn why code exists before removing it; split by responsibility, not length.
+- **maintainability** — Code is read and changed more than written, so favour fewer moving parts, clean code and clear names. Simplicity order: delete › reuse (search by name and behaviour) › stdlib or platform › installed dependency › new; extract on third use. A new requirement first deletes verified dead code, then reshapes only what it needs within owned paths, updating every reference. Learn why code exists before removing it; split by responsibility, not length.
 
 <!-- for: code,plan,design -->
 
-- Structure findings: report coupling only when the fix simplifies structure, never as `blocks` or `critical` alone (coupling breaks no user); a wider reshape is optional.
+- Structure findings: report coupling only when the fix simplifies structure, never `blocks` or `critical` alone (it breaks no user); a wider reshape is optional.
 
 <!-- for: code,plan,design,writer,verifier -->
 
@@ -54,11 +54,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency and races.
+- **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency, races.
 
 <!-- for: code,plan,design,writer -->
 
-- **security** — Attackers exploit what goes unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
+- **security** — Attackers exploit the unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
 
 <!-- for: code,plan,design,writer -->
 
@@ -66,11 +66,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law), persisted and rendered formats working through migrations with rollback and version skew, and portable across supported OS, shells, paths and encodings.
+- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law) and persisted and rendered formats working through migrations, rollback and version skew, and portable across supported OS, shells, paths, encodings.
 
 <!-- for: code,plan,design -->
 
-- **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration, and a way to disable a risky live change without a redeploy.
+- **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration and a no-redeploy kill switch for a risky live change.
 
 <!-- for: code,plan,design,writer -->
 

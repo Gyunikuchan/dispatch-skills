@@ -27,7 +27,7 @@ describe("toolkit CLI rulings contract", () => {
     try {
       const spec = f.artifact(
         "mission.spec.md",
-        "# Mission\n## Intent & Problem\nKeep work recoverable.\n"
+        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
       );
 
       const plan = f.artifact(
@@ -158,7 +158,7 @@ describe("toolkit CLI rulings contract", () => {
     try {
       const spec = f.artifact(
         "mission.spec.md",
-        "# Mission\n## Intent & Problem\nKeep work recoverable.\n"
+        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
       );
 
       const plan = f.artifact(
@@ -358,7 +358,7 @@ describe("toolkit CLI rulings contract", () => {
 });
 
 const REQ_SPEC =
-  "# Spec\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
+  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
 
 const INSPECT_PLAN = [
   "# Inspect fixture",

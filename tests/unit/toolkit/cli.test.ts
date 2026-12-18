@@ -1125,7 +1125,7 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
   try {
     f.artifact(
       "mission.spec.md",
-      "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n### REQ-2 — Survives\n- Acceptance: work survives restarts.\n"
+      "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n### REQ-2 — Survives\n- Acceptance: work survives restarts.\n"
     );
 
     const plan = f.artifact("work.plan.md", planSource());
@@ -1496,7 +1496,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
   try {
     const spec = f.artifact(
       "mission.spec.md",
-      "# Mission\n## Intent & Problem\nKeep work recoverable.\n"
+      "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
     );
 
     const plan = f.artifact(

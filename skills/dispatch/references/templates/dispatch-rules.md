@@ -2,13 +2,9 @@
 
 ## Launch
 
-<!-- role: host, child-orchestrator -->
-Give each subagent, which starts without your context, a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
-<!-- /role: host, child-orchestrator -->
-
-<!-- role: explorer, verifier-lead -->
-Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
-<!-- /role: explorer, verifier-lead -->
+<!-- role: host, child-orchestrator, explorer, verifier-lead -->
+Give each subagent a self-contained brief, as it starts without your context (objective, decisions, constraints, state, next action, evidence, resolved paths, owned paths); omit workspace rules, which it reads.
+<!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
 Request fresh context (no parent history) via the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
@@ -19,11 +15,11 @@ When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review
 <!-- /role: host -->
 
 <!-- role: host, child-orchestrator, explorer, verifier-lead -->
-Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host -->
-Only a child orchestrator inherits its tier.
+Only a child orchestrator takes the parent's tier: set the parent's model and any effort control explicitly, unless the host section says that it inherits them.
 <!-- /role: host -->
 
 <!-- role: child-orchestrator, explorer, verifier-lead -->
@@ -31,7 +27,7 @@ Only a child orchestrator inherits its tier.
 <!-- /role: child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, child-orchestrator, explorer -->
-Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
+Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
@@ -41,17 +37,21 @@ If the host cannot apply the launch or configured models run out, report a block
 ## Await and continue
 
 <!-- role: host, child-orchestrator, explorer, verifier-lead -->
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
+Await completion notices: polling, rereading or sleep loops only cost.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
+<!-- role: host, child-orchestrator, verifier-lead -->
+Continue a retained agent when a follow-up reuses its paid-for reading; it keeps its model, write boundary and reply rules.
+<!-- /role: host, child-orchestrator, verifier-lead -->
+
 <!-- role: host, child-orchestrator -->
-Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading, already paid for; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; never replace or duplicate work just for fresh context.
+Retain handles until run end or host drop. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; keep paid-for work over redoing it for fresh context.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
 
 <!-- role: host, child-orchestrator, explorer, verifier-lead -->
-Treat replies as claims and verify load-bearing claims at source.
+Treat replies as claims; verify load-bearing ones at source.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: explorer, verifier-lead -->

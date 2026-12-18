@@ -283,7 +283,10 @@ describe("worktree create --brief gates", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact(
+        "work.spec.md",
+        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
+      );
       f.artifact("work.plan.md", PLAN);
       await appendRecords(
         f.session,
@@ -366,7 +369,10 @@ describe("worktree create --brief gates", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact(
+        "work.spec.md",
+        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
+      );
       f.artifact("work.plan.md", PLAN);
 
       for (const [kind, by, data] of [
@@ -482,7 +488,7 @@ describe("worktree create --relaunch", () => {
       try {
         f.artifact(
           "work.spec.md",
-          "# Spec\n## Requirements\n### REQ-1 — Work\n"
+          "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
         );
         f.artifact("work.plan.md", PLAN);
 
@@ -532,7 +538,10 @@ describe("writer commands without an open launch", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact(
+        "work.spec.md",
+        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
+      );
       f.artifact("work.plan.md", PLAN);
       await appendRecords(
         f.session,

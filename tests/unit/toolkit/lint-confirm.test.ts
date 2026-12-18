@@ -286,7 +286,7 @@ test("lint run --confirm refuses with no record and no write", async (t) => {
   }
 });
 
-test("lint run --confirm refuses lint errors and a spec with no Status line", async (t) => {
+test("lint run --confirm refuses lint errors, including a spec with no header Status line", async (t) => {
   const broken = await fixture(t, "# Spec\n\n> **Status:** draft\n");
   const result = await broken.confirm();
   assert.equal(result.exit, 4);
@@ -300,9 +300,16 @@ test("lint run --confirm refuses lint errors and a spec with no Status line", as
   const bare = SPEC.replace("> **Status:** draft\n\n", "");
   const noStatus = await fixture(t, bare);
   const refused = await noStatus.confirm();
-  assert.equal(refused.exit, 1);
-  assert.equal(refused.reason, "invalid-input");
-  assert.match(refused.summary, /needs a header/u);
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.reason, "lint-errors");
+
+  assert.deepEqual(
+    readJson(
+      defined(refused.path),
+      withFields({ errors: listOf(withFields({ code: text })) })
+    ).errors.map((item) => item.code),
+    ["missing-status"]
+  );
   assert.equal(noStatus.confirms().length, 0);
   assert.equal(fs.readFileSync(noStatus.file, "utf-8"), bare);
 });

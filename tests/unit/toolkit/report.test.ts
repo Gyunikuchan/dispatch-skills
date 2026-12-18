@@ -2445,6 +2445,9 @@ const SPEC = "docs/verified.spec.md";
 const specSource = (count: number) =>
   [
     "# Spec",
+    "",
+    "> **Status:** draft",
+    "",
     "## At a Glance",
     "- What: it works.",
     "## Intent & Problem",

@@ -14,8 +14,6 @@ Add no fixed count. Any document may hold zero, one or several visuals when each
 - **Section or task-local:** a view beside the prose it explains, such as a design component's boundary, a plan task's flow or a walkthrough's before/after.
 - **Repeat:** a second view of the same content must reveal new structure, such as parallel lanes or a critical path. Otherwise cut it.
 
-Reject decorative, stale and duplicate visuals. A visual that repeats visible prose, a table or another visual is duplicate; one that disagrees with governed or collapsed content is stale.
-
 ## Choose the form
 
 | Content                      | Form                          |
@@ -50,7 +48,7 @@ Readers skip `<details>`, so a visible visual may summarize collapsed content, s
 
 ## Disclose progressively
 
-Every canonical document runs one progression: visible orientation and verdict, visible substance, then collapsed agent or audit detail. Open a fold only for what needs a human decision (a round with an open finding, a `failed` claim) and fold passing detail. Write `<details>`, `<summary>` and `</details>` each on its own line with a blank line before and after the body; the parsers read whole lines. In a plan, put one `- [SC<n>]` entry per criterion in the `Verification fields` fold and indent its fields two spaces.
+Every canonical document runs one progression: visible orientation and verdict, visible substance, then collapsed agent or audit detail. Open a fold only for what needs a human decision (a round with an open finding, a `failed` claim) and fold passing detail. Write `<details>`, `<summary>` and `</details>` each on its own line with a blank line before and after the body; the parsers read whole lines.
 
 | Document    | Visible first                                                                 | Collapsed behind it                                                          |
 | ----------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |

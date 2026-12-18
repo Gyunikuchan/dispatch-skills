@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. 79,327 to 80,985 (+1,658): subagent-host session deduplication, per-round host counters, tier rollup, review churn, the v2 JSON model and the H11/H12 heuristics. 80,985 to 81,008 (+23): the dispatch-rules renderer copies the role's marked fallback from `SKILL.md`.
-  const driverLocBudget = 81_008;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise and reset. The figure equals the measured line count: the prompt slicer reads comment anchors, so its per-rule lookups are gone.
+  const driverLocBudget = 80_315;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -68,24 +68,24 @@ test("toolkit stays within the structural size budgets", () => {
     KINDS.length <= 15,
     `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
   );
-  // NOTE: the raise of 100 bytes (6,683 to 6,783) carries the one fallback for an agent that cannot launch subagents, which every branch needs and an explorer brief copies; the host render dropped its own copy (4,756 to 4,662). The raise of 57 bytes (6,783 to 6,840) names the verifier and the verifier lead in the role table, which every launch reads to pick a tier. The raise of 16 bytes (6,840 to 6,856) puts them in the tier table's Work column too.
+  // NOTE: a raise needs a reason in the handoff. `SKILL.md` carries the one fallback for an agent that cannot launch subagents, which every branch needs and an explorer brief copies, and the role and tier tables name the verifier and the verifier lead; the grounding and native-slot text sits in gated links.
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 6856,
-    `SKILL.md bytes ${bytes} exceeds 6856 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 6851,
+    `SKILL.md bytes ${bytes} exceeds 6851 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
-  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The raise of 118 bytes (4,662 to 4,780) adds the verifier lead bullet to the write-boundary list, which every host must know to bound the lead.
+  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The figure holds the verifier lead bullet in the write-boundary list, which every host must know to bound the lead, and one shared subagent-brief rule.
   assert.ok(
-    hostRulesBytes <= 4780,
-    `hostRules ${hostRulesBytes} bytes exceed the 4780 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+    hostRulesBytes <= 4639,
+    `hostRules ${hostRulesBytes} bytes exceed the 4639 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
-// NOTE: the raise of 485 bytes (30,320 to 30,805) covers the plan-constraint worktree setup in implement steps 2 and 3 and the approval-as-commit-instruction sentence in step 11, net of the step 7 cut; `SKILL.md` ends at its old size. The raise of 51 bytes (30,805 to 30,856) follows the role-table edit in `SKILL.md`, which every step reads. The raise of 2 bytes (30,856 to 30,858) follows the tier table edit in `SKILL.md`.
-const STEP_BUDGET = 30_858;
+// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence.
+const STEP_BUDGET = 30_853;
 
-const PLAN_AUTHORING_BUDGET = 24_364;
+const PLAN_AUTHORING_BUDGET = 24_283;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {

@@ -6,7 +6,7 @@ import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
-  briefQuality,
+  briefBarBullet,
   briefSummary,
   prepareBriefDirectory,
   resolveHost,
@@ -959,18 +959,6 @@ const codeCollector = (
 
 /** The quality-bar lines and grounding rules every lite brief carries, as template slots. */
 const barSlots = (ctx: HandlerContext) => {
-  const criteria = briefQuality(ctx.deps.skillRoot, "code").split("\n");
-
-  const barLine = (label: string) => {
-    const text = criteria.find((c) => c.startsWith(`- ${label}:`));
-
-    if (text === undefined) {
-      throw new ToolError(2, "fault", `Quality bar has no ${label} line`);
-    }
-
-    return text;
-  };
-
   const grounding = artifactSections(
     fs.readFileSync(
       path.join(templatesDir(ctx.deps.skillRoot), "review-severity.md"),
@@ -983,10 +971,10 @@ const barSlots = (ctx: HandlerContext) => {
   }
 
   return {
-    fixBar: barLine("Fix bar"),
-    proportionality: barLine("Proportionality"),
+    fixBar: briefBarBullet(ctx.deps.skillRoot, "fix-bar"),
+    proportionality: briefBarBullet(ctx.deps.skillRoot, "proportionality"),
     grounding,
-    evidence: barLine("Evidence"),
+    evidence: briefBarBullet(ctx.deps.skillRoot, "evidence"),
   };
 };
 

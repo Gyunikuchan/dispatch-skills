@@ -26,27 +26,29 @@
 
 ## Launch
 
-Give each subagent, which starts without your context, a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent a self-contained brief, as it starts without your context (objective, decisions, constraints, state, next action, evidence, resolved paths, owned paths); omit workspace rules, which it reads.
 
 Request fresh context (no parent history) via the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 
-Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
+Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
 If the host cannot apply the launch or configured models run out, report a blocker with retained evidence and launch nothing.
 
 ## Await and continue
 
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
+Await completion notices: polling, rereading or sleep loops only cost.
 
-Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading, already paid for; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; never replace or duplicate work just for fresh context.
+Continue a retained agent when a follow-up reuses its paid-for reading; it keeps its model, write boundary and reply rules.
+
+Retain handles until run end or host drop. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; keep paid-for work over redoing it for fresh context.
 
 ## Replies and fallback
 
-Treat replies as claims and verify load-bearing claims at source.
+Treat replies as claims; verify load-bearing ones at source.
 
 Return `blocked` when you cannot launch native subagents in your own context; the parent then runs this increment itself.
 

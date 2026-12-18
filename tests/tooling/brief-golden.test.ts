@@ -41,7 +41,7 @@ describe("brief golden renders", () => {
     assert.match(host, /\$OutputEncoding/u, "Windows rules");
     assert.match(
       golden("explorer-map.md"),
-      /After the explorer lead writes the consolidated map/u,
+      /For a scope round/u,
       "scope-round map"
     );
     assert.doesNotMatch(golden("explorer-research.md"), /Coverage/u);

@@ -387,10 +387,6 @@ const confirmSpec = async (
     const source = fs.readFileSync(file, "utf-8");
     const status = specStatusLine(source);
 
-    if (status === undefined) {
-      throw refuse('needs a header "> **Status:**" line');
-    }
-
     const stamped = withSpecApproval(
       source,
       quote,

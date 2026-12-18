@@ -41,7 +41,7 @@ import { seedRows } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const SPEC_SOURCE =
-  "# Spec\n## Requirements\n### REQ-1 — Behavior\n- Acceptance: works\n";
+  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Behavior\n- Acceptance: works\n";
 
 const PLAN_SOURCE = [
   "# Plan",

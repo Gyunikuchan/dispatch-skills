@@ -678,7 +678,11 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
 
   assert.ok(explorer.includes("{{quality}}"));
 
-  // Every map render keeps the lead's lint run.
+  // The linter's hard limit comes from code, so the template types no figure.
+  assert.ok(explorer.includes("{{mapHardLimit}}"));
+  assert.doesNotMatch(explorer, /32,768/u);
+
+  // Every map render keeps the lint run.
   assert.ok(
     kept("phase: scope").includes(
       'lint run "{{outputPath}}" --session "{{session}}"'
@@ -1266,6 +1270,47 @@ test("SKILL.md keeps help on demand and after a refusal", () => {
   );
 });
 
+test("SKILL.md gates grounding by section and platform text by native-pending, and states no routing number", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  // NOTE: gate: a run that a covering artifact settles reads no grounding; the sections that a launch needs are linked, never the whole file.
+  assert.doesNotMatch(
+    skill,
+    /grounding\.md[)#](?!launch\)|check-and-recover\))/u
+  );
+  assert.ok(
+    skill.includes("(references/grounding.md#launch)"),
+    "launch section"
+  );
+  assert.ok(
+    skill.includes("(references/grounding.md#check-and-recover)"),
+    "check-and-recover section"
+  );
+
+  // The native-slot pointer and both platform links share the sentence that applies on `native-pending`.
+  const sentence = skill
+    .split(/(?<=\.)\s/u)
+    .find((part) => part.includes("`native-pending`"));
+
+  for (const term of [
+    "`help native-slot replies`",
+    "(references/platforms.md#native-slots)",
+    "(references/platforms.md)",
+  ]) {
+    assert.equal(sentence?.includes(term), true, term);
+  }
+
+  // The routing principle weighs context against a launch's startup, so it holds no file count or size.
+  assert.doesNotMatch(skill, /\b\d+\s*(?:files?|KB)\b/iu);
+});
+
+test("grounding names a config change as the only doctor trigger and no scope delta", () => {
+  const grounding = referenceDoc("grounding");
+
+  assert.match(grounding, /\bdoctor run\b[^.]*\bonly after a config change\b/u);
+  assert.doesNotMatch(grounding, /scope delta/iu);
+});
+
 test("SKILL.md resume wording keeps the ask-which-first and explicit-selection-wins rules and names hostRules", () => {
   const invocation = headingBody(read(`${root}SKILL.md`), "Invocation");
 
@@ -1579,16 +1624,19 @@ test("platforms and review run docs name the runner constants and tokens the cod
   }
 });
 
-test("decision frame keeps the deviation and replace-only gate terms", () => {
-  const gates = headingBody(
-    referenceDoc("decision-frame"),
-    "User Gate Boundaries"
-  );
+test("decision frame keeps the deviation gate term and states the replace-only focus rule under the ruling report", () => {
+  const frame = referenceDoc("decision-frame");
+  const gates = headingBody(frame, "User Gate Boundaries");
 
   assert.match(gates, /`deviation:REQ-<n>`/u);
-  // `focus` re-records its full set: the gate section points to its help section.
+  // `focus` is no gate: a deviation reports it, and `focus` re-records its full set (see `help focus`).
+  assert.doesNotMatch(gates, /`focus`/u);
   assert.ok(
-    lineWith(gates, ["`focus`", "replace-only", "`help focus`"]),
+    lineWith(section(frame, "Ruling report"), [
+      "`focus`",
+      "replace-only",
+      "`help focus`",
+    ]),
     "focus line"
   );
 });
@@ -2713,4 +2761,61 @@ test("approval docs state the delegated child approval and key the tuple to plan
   assert.match(approval, /`delegatedFrom`/u);
   assert.match(approval, /user only with a nonblank quote/u);
   assert.doesNotMatch(approval, /At medium and above/u);
+});
+
+test("spec docs state the design-only approval, the level confirmation without plan review and the verify route", () => {
+  const specStage = referenceDoc("spec-stage");
+  const authoring = referenceDoc("spec-authoring");
+  const frame = referenceDoc("decision-frame");
+
+  // Design approval stands alone: increments are seeded from it, never from a plan's tuple.
+  assert.ok(
+    lineWith(headingBody(specStage, "Approval"), [
+      "design-only approval",
+      "before any increment session is seeded",
+      "never inside a plan's tuple",
+    ]),
+    "design-only approval line"
+  );
+  assert.doesNotMatch(specStage, /first plan's tuple/u);
+
+  // With no plan review the report is the only place to override the level.
+  assert.ok(
+    lineWith(headingBody(specStage, "Run level"), [
+      "`plan-review` targets `0`",
+      "no approval frame",
+      "Decision Frame",
+    ]),
+    "level confirmation line"
+  );
+
+  // The stub heading is gone and nothing links it.
+  assert.doesNotMatch(
+    specStage,
+    /## Resolve and author|\(#resolve-and-author\)/u
+  );
+
+  for (const file of markdown("skills")) {
+    assert.doesNotMatch(read(file), /spec-stage\.md#resolve-and-author/u, file);
+  }
+
+  assert.ok(
+    lineWith(authoring, [
+      "`review` and `verify`",
+      "no critique",
+      "no authoring gate",
+    ]),
+    "verify beside review"
+  );
+  assert.ok(authoring.includes("](decision-frame.md#spec-confirmation)"));
+  assert.ok(frame.includes("\n### Spec confirmation\n"), "link target exists");
+
+  assert.ok(
+    lineWith(section(frame, "Other triggers"), [
+      "| Verify: `NEEDS_APPROVAL` batch",
+      "`NEEDS_APPROVAL`",
+      "three fix rounds",
+    ]),
+    "verify trigger row"
+  );
 });

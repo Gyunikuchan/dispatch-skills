@@ -22,7 +22,7 @@ Answer the questions, not a general survey.
 <!-- /solo -->
 
 Token limit for this host: {{limit}}.<!-- nesting --> Split threshold: {{splitAt}}.
-<!-- /nesting --><!-- solo --> Finish the topic whole in this explorer, launch no subagent, and report any expected overrun (tokens above the limit) in your reply.
+<!-- /nesting --><!-- solo --> Finish the topic whole in this explorer and launch no subagent.
 <!-- /solo -->
 
 <!-- nesting -->
@@ -30,9 +30,7 @@ Work solo by default. Split only when expected reading exceeds the split thresho
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
-
-Add the per-explorer model and token report (or `unavailable`) to your reply.
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
 
 {{dispatchRules}}
 
@@ -67,16 +65,13 @@ Cover each surface the request can reach and no other. Coverage sets completenes
 
 For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
 
-## Map, budget and output
+## Map and budget
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file.<!-- nesting --> An explorer you launch writes its assigned partial map in `{{session}}`.<!-- /nesting -->
 
+Size this map to the request: {{mapBudget}} UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above {{mapHardLimit}}). Compress wording, never entries or `Not covered` items.
 
-Size this map to the request: {{mapBudget}} UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
-
-Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. <!-- nesting -->The explorer lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
-<!-- /nesting --><!-- solo -->Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
-<!-- /solo -->
+Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
 
 <!-- phase: scope -->
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
@@ -88,23 +83,42 @@ When you nest and the change touches a shared contract, schema or predicate with
 Assign each explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}`; keep partial maps as evidence.
 
 <!-- /nesting -->
-After <!-- nesting -->the explorer lead writes the consolidated map<!-- /nesting --><!-- solo -->you write the map<!-- /solo --> at `{{outputPath}}`, run `node "{{cliPath}}" lint run "{{outputPath}}" --session "{{session}}"` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun.<!-- nesting --> Each explorer you launch replies only with its assigned partial-map path and counts, and runs no map lint.<!-- /nesting -->
+## Reply
 
+After you write the map, run `node "{{cliPath}}" lint run "{{outputPath}}" --session "{{session}}"` and fix every reported defect before returning. Reply with only these fields, in this order, because the caller reads nothing else:
+
+- the map path
+- the lint status
+- the counts of `Surprises` and `Not covered` entries
+- the expected overrun (tokens above the limit), when you read past it
+<!-- nesting -->
+- the model and tokens of each explorer you launched, or `unavailable`
+<!-- /nesting -->
 <!-- phase: scope -->
-When the spec-phase map exists, also add to the reply the entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
+- for a scope round with a spec-phase map: the entries added, corrected and removed and new `Surprises`, or "no material delta"
 <!-- /phase: scope -->
+<!-- nesting -->
+
+Each explorer you launch replies with its partial-map path and the same counts, and runs no map lint, because you lint the consolidated map once.
+<!-- /nesting -->
 
 ## Context map template
 
 {{contextMapTemplate}}
 <!-- /kind: map -->
 <!-- kind: research -->
-## Research output and budget
+## Reply
 
-Write no files. Reply inline with a distilled answer and cited sources within {{replyLimit}} UTF-8 bytes; use no prescribed format. List any unread remainder and unresolved dynamic dispatch as open items.
+Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the caller reads nothing else. Include:
+
+- the distilled answer
+- the cited sources
+- open items: any unread remainder and unresolved dynamic dispatch
+- the expected overrun, when you read past the limit
 <!-- nesting -->
+- the model and tokens of each explorer you launched, or `unavailable`
 
-When nesting: each explorer replies inline to the explorer lead within {{replyLimit}} UTF-8 bytes. The explorer lead consolidates their replies into its one reply within the {{replyLimit}} UTF-8 byte limit and preserves their citations.
+Each explorer you launch replies inline to you within the same limit. Consolidate their replies into your one reply and preserve their citations.
 <!-- /nesting -->
 <!-- /kind: research -->
 

@@ -786,7 +786,7 @@ const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
       "--objective",
       "hb",
       "--host",
-      "codex",
+      "claude",
     ]);
 
     const file = hostBriefFile(created.path);
@@ -796,18 +796,18 @@ const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
     fs.rmSync(path.dirname(file), { recursive: true });
     h.setDiagnostics(true);
 
-    const active = await h.reply([...reactivate, "--host", "codex"]);
+    const active = await h.reply([...reactivate, "--host", "claude"]);
 
     assert.equal(active.instructions, recoveryInstructions(active.path));
 
     const rules = active.hostRules;
 
-    assert.ok(rules.includes("## Codex"), "host file section");
+    assert.ok(rules.includes("## Claude Code"), "host file section");
     assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
     assertHostRulesCopy(rules, file, true);
 
     fs.writeFileSync(file, "stale");
-    const rewritten = await h.reply([...reactivate, "--host", "codex"]);
+    const rewritten = await h.reply([...reactivate, "--host", "claude"]);
 
     assert.equal(rewritten.hostRules, rules);
     assertHostRulesCopy(rules, file, true);

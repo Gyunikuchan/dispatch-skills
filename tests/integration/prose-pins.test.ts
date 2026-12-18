@@ -11,6 +11,7 @@ import {
   closesFence,
   openingFence,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { slotText } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import { OVERLAY_ROOT } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
@@ -785,16 +786,16 @@ test("the five canonical documents keep one home each for the layout rules", () 
     )
   );
 
-  const layers = reference("spec-stage.md")
-    .split("## Readers and document layers\n")[1]
-    ?.split("\n\n");
+  const stage = reference("spec-stage.md");
+  const paragraphOne = slotText(stage, "document-layers");
 
-  const paragraphOne = layers?.[0];
-  const paragraphTwo = layers?.[1];
-
-  // NOTE: parity: the layers paragraph feeds briefs unchanged, so the fifth document sits in the next paragraph.
-  assert.equal(paragraphTwo?.includes("Diagnostics (when enabled)"), true);
-  assert.ok(
-    paragraphOne !== undefined && !paragraphOne.includes("Diagnostics")
+  // NOTE: parity: the anchored layers paragraph feeds briefs, so the fifth document sits in the next paragraph.
+  assert.ok(!paragraphOne.includes("Diagnostics"));
+  assert.equal(
+    stage
+      .split("<!-- /slot:document-layers -->\n\n")[1]
+      ?.split("\n\n")[0]
+      ?.includes("Diagnostics (when enabled)"),
+    true
   );
 });

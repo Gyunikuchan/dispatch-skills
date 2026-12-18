@@ -100,7 +100,6 @@ _Optional when empty._
 - Discussion Record: fold only dated, intent-settling exchanges that produced no DEC under `Discussion log`. Omit the section when no qualifying exchange exists.
 - Constraints: fold the body under `Spec constraints`; omitting the fold is an `unfolded-section` warning.
 - Decisions: keep Choice and Rationale visible; fold Context, Options and User quote under `Options & audit`. Record each rejected option's reason inline as `(rejected: <why>)`, with no separate list. Present options as bullets or one table, never both. Keep a verbatim user quote in the DEC beside a `(user)` choice.
-- Before `AUTHORED`, assess behavior, interfaces and data, failure and recovery, quality requirements, assumptions, and dependencies. Include only applicable content in existing sections; do not add headings or applicability tables.
+- Before `AUTHORED`, check completeness as the [quality bar's spec section](quality-bar.md#spec) lists it. Include only applicable content in existing sections; do not add headings or applicability tables.
 - Record spec-level assumptions under Constraints with the `(assumption)` tag. List a material unconfirmed assumption under Open Questions, adding the section if absent.
 - Acceptance bullets may use EARS form (`WHEN <trigger>, the system SHALL <response>`) where it improves verifiability. EARS is optional and unlinted.
-- Judge the draft with the [quality bar's spec section](quality-bar.md#spec).

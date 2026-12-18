@@ -21,6 +21,7 @@ import {
   WHOLE_SPEC_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { MAP_HARD_LIMIT } from "../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   parsePlan,
@@ -124,7 +125,7 @@ const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
 sharedFixture.artifact(
   "mission.spec.md",
-  "# Mission\n## Requirements\n### REQ-1 — Works\n"
+  "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
 );
 
 let cachedQuality: string | null = null;
@@ -1345,14 +1346,17 @@ const renderExplorer = async (
   return await runExplorer(f, [valuesPath, ...flags]);
 };
 
-// The explorer lead sentence carries the interpolated lint command, map path and session path.
+const occurrences = (source: string, pattern: RegExp) =>
+  source.match(new RegExp(pattern, "gu"))?.length ?? 0;
+
+// The lint sentence carries the interpolated lint command, map path and session path.
 const LEAD_SENTENCE = /`node [^`]+ lint run [^`\s]+ --session [^`]+`/u;
 
 // Text only a non-solo render holds: the split rule, the hand-off cost, consolidation, partial maps, the explorer lead and the launch rules.
 const NESTING_TEXT = [
   /Split threshold/u,
   /startup cost/u,
-  /Consolidate the partial maps|consolidates their replies|consolidated map/u,
+  /Consolidate the partial maps|Consolidate their replies/u,
   /Launch each subagent as its `launchAs`/u,
   /explorer lead/u,
 ];
@@ -1378,9 +1382,89 @@ describe("explorer map brief selection", () => {
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
       assert.match(brief, /16,384/u);
-      // NOTE: gate: context.ts warns above the map budget and fails above twice the default.
-      assert.match(brief, /warns above it and fails above 32,768/u);
+      assert.match(
+        brief,
+        new RegExp(
+          `warns above it and fails above ${MAP_HARD_LIMIT.toLocaleString("en-US")}`,
+          "u"
+        )
+      );
       assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("each map brief holds one reply section that names every field it needs once and addresses you", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      // A field reads once in the whole brief and once in the reply section, or in neither.
+      const fields = {
+        path: /the map path/u,
+        lint: /the lint status/u,
+        counts: /counts of `Surprises` and `Not covered`/u,
+        overrun: /expected overrun/u,
+        explorers: /the model and tokens of each explorer/u,
+        delta: /no material delta/u,
+      };
+
+      for (const { phase, solo } of [
+        { phase: "spec", solo: false },
+        { phase: "spec", solo: true },
+        { phase: "plan", solo: false },
+        { phase: "plan", solo: true },
+      ]) {
+        const label = `${phase}${solo ? " solo" : " nesting"}`;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { exit, brief } = await renderExplorer(
+          f,
+          `explorer-reply-${phase}-${solo ? "solo" : "nesting"}`,
+          {
+            objective: "Map.",
+            questions: "- Q?",
+            outputPath: `.scratch/session/work.${phase}.context.md`,
+          },
+          solo ? ["--solo"] : []
+        );
+
+        assert.equal(exit, 0, label);
+
+        const headings = brief.match(/^## Reply$/gmu) ?? [];
+        assert.equal(headings.length, 1, label);
+
+        const reply = defined(
+          defined(brief.split(/^## Reply$/mu)[1]).split(/^## /mu)[0]
+        );
+
+        // Only a nesting render lists explorers, and only a scope round lists its delta.
+        const absent = new Set([
+          ...(solo ? ["explorers"] : []),
+          ...(phase === "spec" ? ["delta"] : []),
+        ]);
+
+        for (const [name, pattern] of Object.entries(fields)) {
+          const count = absent.has(name) ? 0 : 1;
+
+          assert.equal(occurrences(brief, pattern), count, `${label}: ${name}`);
+
+          assert.equal(
+            occurrences(reply, pattern),
+            count,
+            `${label}: ${name} in reply`
+          );
+        }
+
+        assert.doesNotMatch(brief, /the explorer lead/iu, label);
+        assert.doesNotMatch(
+          brief.replace(`## Reply${reply}`, ""),
+          /Reply only|your reply|replies only/u,
+          label
+        );
+      }
     } finally {
       f.cleanup();
     }
@@ -1478,6 +1562,8 @@ describe("explorer map brief selection", () => {
           name
         );
         assert.match(solo.brief, /launch no subagent/u, name);
+        assert.match(full.brief, /expected overrun/u, name);
+        assert.match(solo.brief, /expected overrun/u, name);
         assert.ok(solo.brief.length < full.brief.length, name);
       }
 
@@ -1487,7 +1573,6 @@ describe("explorer map brief selection", () => {
 
       assert.match(map.brief, LEAD_SENTENCE);
       assert.match(map.brief, /Append `\(uncommitted\)` to each entry/u);
-      assert.match(map.brief, /Reply only with its path, lint status/u);
       assert.match(map.brief, /16,384/u);
       assert.match(map.brief, /## Tool order/u);
       assert.match(map.brief, /## Coverage/u);
@@ -3555,6 +3640,9 @@ test("test-cleanup brief forbids production mutation", async () => {
 const specWithCriteria = (count: number) =>
   [
     "# Spec",
+    "",
+    "> **Status:** draft",
+    "",
     "## At a Glance",
     "- What: it works.",
     "## Intent & Problem",
@@ -4190,7 +4278,7 @@ const designFixture = async (
   const f = sessionFixture({ memory: true });
   f.artifact(
     "mission.spec.md",
-    "# Mission\n## Requirements\n### REQ-1 — Works\n"
+    "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
   );
   const design = await seedDesignSession(f, f.session, rows, options);
 

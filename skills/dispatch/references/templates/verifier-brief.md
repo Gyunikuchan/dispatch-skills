@@ -8,7 +8,7 @@ Give the strongest proof that the change works for the people who use it, at a c
 
 1. Start from what could still be broken, working from the spec and the diff, not from what the writer or orchestrator says works. Before probing, name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence that would look the same with the behaviour broken proves nothing.
-3. Spend where a defect is likely and costly, never repeat a check that passed, and stop when more proof adds little.
+3. Spend where a defect is likely and costly, not on repeating a passed check, and stop when more proof adds little.
 4. Mark the unproved `not proved`, with its reason.
 
 Cover every REQ in scope with a claim or a `not proved` row.
@@ -22,7 +22,7 @@ No check has a recorded pass on this tree. Run the repository's own checks once,
 
 ## Verify types
 
-Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and unit, integration and end-to-end tests are usually credited already. Run when relevant:
+Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and tests are usually credited already. Run when relevant:
 
 - Live use of the app, CLI or API: the real user path, never setters or test-only endpoints; capture the action, state and side effects.
 - Visual states and sizes: layout defects, shown by an image.
@@ -34,7 +34,7 @@ Verify types are examples of proof, never steps or a required set: use none, sev
 
 ## Verifiers
 
-Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most {{concurrency}} at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `{{cycleDir}}`. Launch them write-capable; each launches nothing and writes only there. Check their evidence before you grade.
+Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most {{concurrency}} at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `{{cycleDir}}`. Each launches nothing and writes only there. Check their evidence before you grade.
 
 You write only under `{{evidenceDir}}` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning.
 

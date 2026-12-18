@@ -14,6 +14,7 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
   owedLite,
   owedLiteRound,
@@ -298,13 +299,8 @@ test("fix-review-lite brief: renders the fix bar, then proportionality, then the
 
     const templates = path.resolve("skills/dispatch/references/templates");
 
-    const barLine = (label: string) =>
-      defined(
-        fs
-          .readFileSync(path.join(templates, "quality-bar.md"), "utf-8")
-          .split("\n")
-          .find((line) => line.startsWith(`- ${label}:`))
-      );
+    const barLine = (name: string) =>
+      `- ${slotText(fs.readFileSync(path.join(templates, "quality-bar.md"), "utf-8"), name)}`;
 
     const severity = fs.readFileSync(
       path.join(templates, "review-severity.md"),
@@ -315,7 +311,7 @@ test("fix-review-lite brief: renders the fix bar, then proportionality, then the
 
     assert.ok(
       text.includes(
-        [barLine("Fix bar"), barLine("Proportionality"), grounding].join("\n")
+        [barLine("fix-bar"), barLine("proportionality"), grounding].join("\n")
       ),
       "bars and grounding render in order"
     );
@@ -1865,10 +1861,8 @@ test("shared bar: the brief carries the fix bar and proportionality lines byte-i
 
     assert.equal(exit, 0);
 
-    for (const prefix of ["- Fix bar:", "- Proportionality:"]) {
-      const source = defined(
-        bar.split("\n").find((line) => line.startsWith(prefix))
-      );
+    for (const name of ["fix-bar", "proportionality", "evidence"]) {
+      const source = `- ${slotText(bar, name)}`;
 
       assert.equal(
         text.split("\n").filter((line) => line === source).length,
@@ -1880,41 +1874,52 @@ test("shared bar: the brief carries the fix bar and proportionality lines byte-i
   }
 });
 
-for (const [label, line] of [
-  ["Fix bar", "- Fix bar:"],
-  ["Proportionality", "- Proportionality:"],
-] as const) {
-  test(`shared bar: a quality bar without the ${label} line faults and names it`, async () => {
-    const f = await fixture();
+const editBar = (f: Fixture, edit: (bar: string) => string) => {
+  const bar = path.join(
+    f.deps.skillRoot,
+    "references",
+    "templates",
+    "quality-bar.md"
+  );
 
-    try {
-      await reviewed(f);
-      put(f, "skills/writer.ts");
-      gitStub(f, ["skills/writer.ts"]);
+  fs.writeFileSync(bar, edit(fs.readFileSync(bar, "utf-8")));
+};
 
-      const bar = path.join(
-        f.deps.skillRoot,
-        "references",
-        "templates",
-        "quality-bar.md"
-      );
+test("shared bar: a reworded bullet label still renders through its anchor", async () => {
+  const f = await fixture();
 
-      fs.writeFileSync(
-        bar,
-        fs
-          .readFileSync(bar, "utf-8")
-          .replace(line, `${line.slice(0, -1)} rule:`)
-      );
-      const { exit, output } = await brief(f);
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    editBar(f, (bar) =>
+      bar.replace("Fix bar: remove the cause", "Repair rule: remove the cause")
+    );
+    const { exit, text } = await brief(f);
 
-      assert.equal(exit, 2);
-      assert.equal(output.reason, "fault");
-      assert.ok(output.summary.includes(label), output.summary);
-    } finally {
-      f.cleanup();
-    }
-  });
-}
+    assert.equal(exit, 0);
+    assert.ok(text.includes("\n- Repair rule: remove the cause"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("shared bar: a quality bar without an anchor faults and names it", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    editBar(f, (bar) => bar.replace("<!-- slot:proportionality -->", ""));
+    const { exit, output } = await brief(f);
+
+    assert.notEqual(exit, 0);
+    assert.ok(output.summary.includes("proportionality"), output.summary);
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("fix-review-lite repeat: a repeat after a further edit diffs from the same round input with the same note key", async () => {
   const f = await fixture();

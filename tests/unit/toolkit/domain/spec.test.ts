@@ -81,6 +81,36 @@ test("spec lint requires the non-optional sections", () => {
   assert.deepEqual(codes(spec({ Requirements: null })), ["missing-section"]);
 });
 
+test("spec lint requires a header Status line of any value", () => {
+  const header = "> **Status:** draft\n\n";
+  const source = spec();
+
+  assert.ok(source.includes(header));
+  assert.deepEqual(codes(source.replace(header, "")), ["missing-status"]);
+
+  // A Status line after the first `##` heading is not a header line.
+  assert.deepEqual(
+    codes(
+      source
+        .replace(header, "")
+        .replace("## Background", `> **Status:** draft\n\n## Background`)
+    ),
+    ["missing-status"]
+  );
+
+  for (const status of [
+    "approved",
+    'approved by user — "go" (2026-12-18)',
+    "",
+  ]) {
+    assert.deepEqual(
+      codes(source.replace("> **Status:** draft", `> **Status:** ${status}`)),
+      [],
+      status
+    );
+  }
+});
+
 test("spec lint requires Decisions once a DEC heading exists", () => {
   const bare = {
     Decisions: null,

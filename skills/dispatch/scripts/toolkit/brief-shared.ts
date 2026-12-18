@@ -12,7 +12,7 @@ import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
-import { qualityCriteria } from "./domain/prompt.ts";
+import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readHostConfig, utilityEntry } from "./host-config.ts";
@@ -153,11 +153,18 @@ export const dispatchRulesFor = (
 export const templatesDir = (skillRoot: string) =>
   path.join(skillRoot, "references", "templates");
 
-export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
-  const bar = fs.readFileSync(
+const readQualityBar = (skillRoot: string) =>
+  fs.readFileSync(
     path.join(templatesDir(skillRoot), "quality-bar.md"),
     "utf-8"
   );
+
+/** The quality-bar bullet that the named anchor holds, for the lite brief. */
+export const briefBarBullet = (skillRoot: string, name: string) =>
+  `- ${slotText(readQualityBar(skillRoot), name)}`;
+
+export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
+  const bar = readQualityBar(skillRoot);
 
   const specStage = fs.readFileSync(
     path.join(skillRoot, "references", "spec-stage.md"),

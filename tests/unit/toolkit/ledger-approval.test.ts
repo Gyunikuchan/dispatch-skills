@@ -247,6 +247,8 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
       spec: [
         "# Formatter Spec",
         "",
+        "> **Status:** draft",
+        "",
         "## Intent & Problem",
         "",
         "Keep _approved_ artifacts stable while **formatters** run.",
@@ -297,6 +299,8 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
     const formatted = {
       spec: [
         "# Formatter Spec",
+        "",
+        "> **Status:** draft",
         "",
         "",
         "## Intent & Problem ##",
@@ -925,7 +929,7 @@ test("a delegated approval refuses every record that is not the orchestrator car
 });
 
 const DELEGATION_SPEC =
-  "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
+  "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
 
 const DELEGATION_QUOTE = "Approve the design and every increment";
 const DELEGATION_REVIEW = "plan-work.plan";

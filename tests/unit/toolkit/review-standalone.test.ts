@@ -424,7 +424,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
     const override = f.artifact(
       "override.spec.md",
-      "# Override\n## Requirements\n### REQ-1 — Override\n"
+      "# Override\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Override\n"
     );
 
     await f.confirm(override);

@@ -264,7 +264,7 @@ const getBaseTemplate = () => {
         "work.plan.md": planSource,
         "work.plan.context.md": contextMapSource,
         "work.spec.md":
-          "# Spec\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+          "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
       },
       "base"
     );

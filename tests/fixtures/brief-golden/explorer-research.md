@@ -19,27 +19,25 @@ Work solo by default. Split only when expected reading exceeds the split thresho
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
-
-Add the per-explorer model and token report (or `unavailable`) to your reply.
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
 
 ## Launch
 
-Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent a self-contained brief, as it starts without your context (objective, decisions, constraints, state, next action, evidence, resolved paths, owned paths); omit workspace rules, which it reads.
 
-Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
+Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
 ## Await and continue
 
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
+Await completion notices: polling, rereading or sleep loops only cost.
 
 ## Replies and fallback
 
-Treat replies as claims and verify load-bearing claims at source.
+Treat replies as claims; verify load-bearing ones at source.
 
 If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
@@ -61,11 +59,17 @@ For callers and references, use the first available tool in this order, moving o
 
 Mark consumers found only by text search as `(text-only)`.
 
-## Research output and budget
+## Reply
 
-Write no files. Reply inline with a distilled answer and cited sources within 8,192 UTF-8 bytes; use no prescribed format. List any unread remainder and unresolved dynamic dispatch as open items.
+Write no files. Reply inline within 8,192 UTF-8 bytes, because the caller reads nothing else. Include:
 
-When nesting: each explorer replies inline to the explorer lead within 8,192 UTF-8 bytes. The explorer lead consolidates their replies into its one reply within the 8,192 UTF-8 byte limit and preserves their citations.
+- the distilled answer
+- the cited sources
+- open items: any unread remainder and unresolved dynamic dispatch
+- the expected overrun, when you read past the limit
+- the model and tokens of each explorer you launched, or `unavailable`
+
+Each explorer you launch replies inline to you within the same limit. Consolidate their replies into your one reply and preserve their citations.
 
 ## Quality
 

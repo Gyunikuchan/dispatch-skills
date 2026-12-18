@@ -4,14 +4,17 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { lintContextMap } from "../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import {
   parsePlan,
   selectTaskBrief,
 } from "../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import {
+  familiesIn,
   qualityBar,
   qualityCriteria,
+  REQUIRED_RULES_BY_CONSUMER,
 } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import { REVIEW_TAGS_BY_KIND } from "../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
@@ -585,24 +588,28 @@ test("templates: skeletons parse under layered lint", async (t) => {
   });
 });
 
-test("decision-frame collapses spec-approval metadata below the visible approval labels", () => {
+test("decision-frame collapses spec-confirmation metadata below the visible confirmation labels", () => {
   const frame = readFileSync(
     new URL("../decision-frame.md", root),
     "utf-8"
   ).replaceAll("\r\n", "\n");
 
-  const approval = defined(
-    defined(frame.split("### Spec approval\n")[1]).split("\n### ")[0]
+  const confirmation = defined(
+    defined(frame.split("### Spec confirmation\n")[1]).split("\n### ")[0]
   );
 
-  const [visible, metadata] = (approval.split("```markdown\n")[1] ?? "").split(
-    "<details>\n<summary>Metadata</summary>\n\n"
+  const [visible, metadata] = (
+    confirmation.split("```markdown\n")[1] ?? ""
+  ).split("<details>\n<summary>Metadata</summary>\n\n");
+
+  assert.ok(
+    // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
+    metadata,
+    "spec confirmation collapses path and SHA-256 in Metadata"
   );
+  assert.match(defined(visible), /^Confirm the spec\?$/mu);
 
-  // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-  assert.ok(metadata, "spec approval collapses path and SHA-256 in Metadata");
-
-  // NOTE: gate: the spec approval frame shows the user these labels before the approval quote.
+  // NOTE: gate: the spec confirmation frame shows the user these labels before the confirmation quote.
   for (const label of [
     "Stated intent",
     "Assumed intent",
@@ -617,16 +624,19 @@ test("decision-frame collapses spec-approval metadata below the visible approval
 
   assert.doesNotMatch(defined(visible), /Canonical path|SHA-256/u);
 
-  // NOTE: gate: an `implement` run can skip plan approval, so the spec approval shows the delivery commit.
+  // NOTE: gate: an `implement` run can skip plan approval, so the spec confirmation keeps the delivery commit.
   assert.match(
     defined(visible),
     /^- Delivery: one local commit \(one per increment for a design\) on <branch>, never pushed$/mu
   );
-  assert.match(
-    defined(frame.split("### Spec approval\n")[1]),
-    // NOTE: gate: a run of another verb reaches plan approval, which shows the commit, so only `implement` shows it here.
-    /Omit the `Delivery` line unless the run's verb is `implement`/u
+
+  // NOTE: gate: the shared line rules decide when a frame shows `Delivery`; a design always does, because its approval leads to increment commits.
+  const rules = defined(
+    defined(frame.split("## Templates by trigger\n")[1]).split("\n### ")[0]
   );
+
+  assert.match(rules, /`Delivery`[^.]*a design always shows it/u);
+  assert.match(rules, /only when the run's verb is `implement`/u);
 });
 
 test("templates: every kept template exists and none are extra", () => {
@@ -640,6 +650,9 @@ test("templates: every kept template exists and none are extra", () => {
 
   assert.deepEqual(files.toSorted(), [...KEPT].toSorted());
 });
+
+// Quality-bar anchors: `<!-- slot:<name> -->` text `<!-- /slot:<name> -->`, read by name and never rendered.
+const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
 
 // Explorer selectors: `kind: map|research` and `phase: scope` pick the render kind, `nesting` and `solo` pick the nesting rules; each marker may sit inside a line.
 const EXPLORER_MARKER =
@@ -701,7 +714,18 @@ test("templates: kept templates hold only audience, selector and role comment ma
     let text = readFileSync(new URL(name, root), "utf-8");
 
     if (name === "quality-bar.md") {
-      const stripped = text
+      // Each anchor name appears once as an open marker and once as its close marker.
+      const names = (close: string) =>
+        [...text.matchAll(new RegExp(`<!-- ${close}slot:([a-z-]+) -->`, "gu"))]
+          .map((match) => defined(match[1]))
+          .toSorted();
+
+      assert.deepEqual(names(""), names("/"));
+      assert.equal(new Set(names("")).size, names("").length);
+
+      const unslotted = text.replaceAll(SLOT_MARKER, "");
+
+      const stripped = unslotted
         .split("\n")
         .filter((line) => !/^\s*<!--\s*for:\s*[^>]+?-->\s*$/u.test(line))
         .join("\n");
@@ -711,7 +735,7 @@ test("templates: kept templates hold only audience, selector and role comment ma
         `${name} contains non-audience <!--`
       );
 
-      for (const line of text
+      for (const line of unslotted
         .split("\n")
         // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
         .filter((line) => line.includes("<!--"))) {
@@ -826,6 +850,9 @@ test("templates: dispatch-rules.md and host files hold only paired role blocks a
   assert.deepEqual(roleBlockProblems("text\n"), [
     "line 1: text outside a role block",
   ]);
+
+  // A host file that adds no rule keeps its title only.
+  assert.deepEqual(roleBlockProblems("# Codex\n"), []);
   assert.deepEqual(
     roleBlockProblems("<!-- role: host -->\nx\n<!-- /role: writer -->\n"),
     ['line 3: close "writer" does not repeat open "host"']
@@ -840,6 +867,9 @@ test("templates: dispatch-rules.md keeps the sections other files link to", () =
       (match) => match.groups?.["title"]
     )
   );
+
+  // NOTE: parity: one block states the self-contained brief rule for all four launching roles.
+  assert.equal(text.match(/self-contained brief/gu)?.length, 1);
 
   // NOTE: anchor: other references link to these sections as dispatch-rules.md#<slug>.
   for (const title of [
@@ -927,6 +957,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
       cliPath: "skills/dispatch/scripts/dispatch.ts",
       session: ".scratch/session",
       mapBudget: "16,384",
+      mapHardLimit: "32,768",
       contextMapTemplate: readFileSync(
         new URL("context-map.md", root),
         "utf-8"
@@ -987,6 +1018,22 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     [...quality.matchAll(/^## (.+)$/gmu)].map((match) => match[1]),
     ["shared", "spec", "code", "testing", "plan", "design"]
   );
+
+  for (const consumer of [
+    "code",
+    "writer",
+    "plan",
+    "design",
+    "cleanup",
+    "verifier",
+    "explorer",
+  ] as const) {
+    assert.deepEqual(
+      familiesIn(qualityCriteria(quality, consumer, 0, specStage)).toSorted(),
+      [...REQUIRED_RULES_BY_CONSUMER[consumer]].toSorted(),
+      `${consumer}: rendered quality bar holds exactly its required families`
+    );
+  }
 
   const frame = readFileSync(new URL("review-prompt.md", root), "utf-8");
 
@@ -1101,6 +1148,28 @@ test("review prompt docs state the scope strings the toolkit fills", () => {
       assert.ok(doc.includes(scope), `${name}: ${scope}`);
     }
   }
+});
+
+const refCodes = (token: string) =>
+  lintContextMap(
+    `# Context map: t\n\n> **Commit:** abcdef0\n\n## Not covered\n\n- ${token}\n`,
+    { readRepoFile: () => null, pathStatus: new Map() }
+  )
+    .defects.map((defect) => defect.code)
+    .filter((code) => code.startsWith("context-ref"));
+
+test("context map field notes predict which backticked tokens the parser reads as paths", () => {
+  const contextMap = readFileSync(new URL("context-map.md", root), "utf-8");
+  const notes = defined(contextMap.split("### Field notes")[1]);
+
+  for (const section of ["Invariants", "Surprises", "Not covered"]) {
+    assert.ok(notes.includes(`\`${section}\``), section);
+  }
+
+  assert.deepEqual(refCodes("`Parser.parse` is dynamic"), [
+    "context-ref-missing",
+  ]);
+  assert.deepEqual(refCodes("Parser.parse is dynamic"), []);
 });
 
 test("explorer brief names each high-miss coverage surface and the context map keeps no fixed Coverage keys", () => {

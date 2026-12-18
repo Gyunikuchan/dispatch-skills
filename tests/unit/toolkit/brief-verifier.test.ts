@@ -36,6 +36,9 @@ const TREE = "b".repeat(40);
 
 const SPEC = [
   "# Spec",
+  "",
+  "> **Status:** draft",
+  "",
   "## At a Glance",
   "- What: it works.",
   "## Intent & Problem",

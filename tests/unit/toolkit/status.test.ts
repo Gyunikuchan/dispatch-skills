@@ -3319,6 +3319,9 @@ const LATE_SPEC = "docs/verified.spec.md";
 
 const lateSpecSource = [
   "# Spec",
+  "",
+  "> **Status:** draft",
+  "",
   "## At a Glance",
   "- What: it works.",
   "## Intent & Problem",

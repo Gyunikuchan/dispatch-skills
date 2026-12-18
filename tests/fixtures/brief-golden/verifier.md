@@ -7,7 +7,7 @@ Give the strongest proof that the change works for the people who use it, at a c
 
 1. Start from what could still be broken, working from the spec and the diff, not from what the writer or orchestrator says works. Before probing, name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence that would look the same with the behaviour broken proves nothing.
-3. Spend where a defect is likely and costly, never repeat a check that passed, and stop when more proof adds little.
+3. Spend where a defect is likely and costly, not on repeating a passed check, and stop when more proof adds little.
 4. Mark the unproved `not proved`, with its reason.
 
 Cover every REQ in scope with a claim or a `not proved` row.
@@ -16,7 +16,7 @@ No check has a recorded pass on this tree. Run the repository's own checks once,
 
 ## Verify types
 
-Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and unit, integration and end-to-end tests are usually credited already. Run when relevant:
+Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and tests are usually credited already. Run when relevant:
 
 - Live use of the app, CLI or API: the real user path, never setters or test-only endpoints; capture the action, state and side effects.
 - Visual states and sizes: layout defects, shown by an image.
@@ -28,7 +28,7 @@ Verify types are examples of proof, never steps or a required set: use none, sev
 
 ## Verifiers
 
-Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most 5 at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `<session>/verification/1`. Launch them write-capable; each launches nothing and writes only there. Check their evidence before you grade.
+Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most 5 at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `<session>/verification/1`. Each launches nothing and writes only there. Check their evidence before you grade.
 
 You write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 
@@ -49,19 +49,21 @@ No agent changes persistent or shared state or acts outside the machine (databas
 
 ## Launch
 
-Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent a self-contained brief, as it starts without your context (objective, decisions, constraints, state, next action, evidence, resolved paths, owned paths); omit workspace rules, which it reads.
 
-Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
 ## Await and continue
 
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
+Await completion notices: polling, rereading or sleep loops only cost.
+
+Continue a retained agent when a follow-up reuses its paid-for reading; it keeps its model, write boundary and reply rules.
 
 ## Replies and fallback
 
-Treat replies as claims and verify load-bearing claims at source.
+Treat replies as claims; verify load-bearing ones at source.
 
 If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
 

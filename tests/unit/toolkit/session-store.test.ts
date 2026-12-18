@@ -292,7 +292,7 @@ test("a child seeded from a design session resumes from its own session database
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
   f.artifact(
     "mission.spec.md",
-    "# Mission\n## Requirements\n### REQ-1 — Works\n"
+    "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
   );
 
   f.artifact(

@@ -7,6 +7,8 @@ const COMMIT = "a".repeat(40);
 const SPEC = [
   "# Fixture mission",
   "",
+  "> **Status:** draft",
+  "",
   "## Requirements",
   "",
   "### REQ-1 — Fixture behaviour",

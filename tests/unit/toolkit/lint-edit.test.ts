@@ -69,7 +69,7 @@ const PLAN = [
 ].join("\n");
 
 const SPEC =
-  "# Spec\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
+  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
 
 // A structurally valid design that no `bind` record names.
 const DESIGN = [

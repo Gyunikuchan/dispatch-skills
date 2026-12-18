@@ -211,12 +211,20 @@ export const MANIFEST: Record<PathName, PathManifest> = {
 
 /** Every relative link in SKILL.md; true marks a read that the path makes on every normal run. */
 export const SKILL_LINKS = {
-  "references/grounding.md": {
+  // NOTE: `SKILL.md` sends a run to these two sections only when no covering artifact settles the request, which design and plan never have.
+  "references/grounding.md#launch": {
     design: true,
     plan: true,
-    implement: true,
-    review: true,
-    verify: true,
+    implement: false,
+    review: false,
+    verify: false,
+  },
+  "references/grounding.md#check-and-recover": {
+    design: true,
+    plan: true,
+    implement: false,
+    review: false,
+    verify: false,
   },
   "references/decision-frame.md#user-gate-boundaries": {
     design: false,
@@ -275,11 +283,11 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [`${TOOLKIT}#native-slot-replies`]: {
-    design: true,
-    plan: true,
-    implement: true,
-    review: true,
-    verify: true,
+    design: false,
+    plan: false,
+    implement: false,
+    review: false,
+    verify: false,
   },
   [`${TOOLKIT}#session-commands`]: {
     design: false,
@@ -334,47 +342,37 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: the approval-commit line in `decision-frame.md` (design, plan, verify), the worktree-setup note in the plan template (plan) and the setup and commit-consent steps in the implement guide (implement) move the figures, and each resets to its measured value; `SKILL.md` ends at its old size and the review figures stay.
-  // NOTE: the `SKILL.md` routing edit cuts 7 bytes from the design, review, verify and plan readings, and each figure resets to its measured value, which also drops the slack the earlier figure kept above it.
-  // NOTE: the host-lint clause in the plan template's Automated Tests note moves the plan figures, and the review figures drop 10 bytes of slack; each resets to its measured value.
-  // NOTE: the ground-first rule in `SKILL.md` makes the whole of `grounding.md` a read of every path, so the implement, review and verify figures rise; the design and plan figures drop because the shorter guide replaces three grounding sections.
-  // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
-  // NOTE: the principled quality bar and the review-prompt rules that moved into it shrink the design, review, plan and implement figures; each resets to its measured value.
-  // NOTE: the fallback sentence in `SKILL.md` and the explorer lead naming raise the figures of every verb, net of the guide trims; each resets to its measured value.
-  // NOTE: the verifier lead role rows in `SKILL.md` and the verifier lead dispatch-rules entries raise every figure; each resets to its measured value.
-  // NOTE: the shorter verify guide, the removed lane guide and the rejection gate in `decision-frame.md` move the figures; each resets to its measured value.
-  // NOTE: the review-escalation option prefixes in `decision-frame.md` and the renamed ceiling grants in `review-rules.md` raise the figures; each resets to its measured value.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less.
   design: {
-    distinct: 55_919,
-    workload: 55_919,
-    editableDistinct: 44_706,
-    editableWorkload: 44_706,
+    distinct: 55_254,
+    workload: 55_254,
+    editableDistinct: 44_066,
+    editableWorkload: 44_066,
   },
   review: {
-    distinct: 37_836,
-    workload: 37_836,
-    editableDistinct: 28_090,
-    editableWorkload: 28_090,
+    distinct: 33_925,
+    workload: 33_925,
+    editableDistinct: 23_983,
+    editableWorkload: 23_983,
   },
   verify: {
-    distinct: 23_248,
-    workload: 23_248,
-    editableDistinct: 21_781,
-    editableWorkload: 21_781,
+    distinct: 19_180,
+    workload: 19_180,
+    editableDistinct: 17_653,
+    editableWorkload: 17_653,
   },
   plan: {
-    distinct: 64_009,
-    workload: 64_009,
-    editableDistinct: 48_855,
-    editableWorkload: 48_855,
+    distinct: 63_344,
+    workload: 63_344,
+    editableDistinct: 48_215,
+    editableWorkload: 48_215,
   },
-  // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
-  // NOTE: the caller-working-directory rule in `worktree-cleanup.md` raises the implement figures; each resets to its measured value.
+  // NOTE: the implement reading drops with the same gated grounding and native-slot text; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 65_470,
-    workload: 65_470,
-    editableDistinct: 52_014,
-    editableWorkload: 52_014,
+    distinct: 61_201,
+    workload: 61_201,
+    editableDistinct: 47_758,
+    editableWorkload: 47_758,
   },
 };
 
@@ -975,32 +973,33 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: one generic launch rule in `dispatch-rules.md` replaced the identical per-host launch lines; the host render holds no fallback copy, because the host reads `SKILL.md`. The verifier lead bullet in the role list adds 118 bytes.
-  { label: "host brief", portable: 4806 },
-  // NOTE: the brief embeds the rendered `writer` quality slice instead of a static checklist and a pointer; the bar states each rule as a principle with its reason and defines the simplicity floor once, so the pack drops from 8,954 B while it still carries every hard rule.
-  { label: "writer brief", portable: 8912 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the generic launch rule trimmed the host launch line. The verifier lead bullet adds 118 bytes.
-  { label: "increment orchestrator brief", portable: 6200 },
-  // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands; the generic launch rule trimmed the host launch line of all three lead renders.
-  // NOTE: the explorer lead copies the one fallback from `SKILL.md`, and one launch rule replaced the separate explorer line.
-  { label: "explorer brief (pre-spec map)", portable: 8109 },
-  { label: "explorer brief (scope map)", portable: 8935 },
-  { label: "explorer brief (research)", portable: 3565 },
+  // NOTE: one generic subagent-brief rule, a shorter launch rule and a one-line research-explorer rule in `dispatch-rules.md` shrink the host and orchestrator renders; the verifier lead bullet in the role list stays.
+  { label: "host brief", portable: 4665 },
+  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words, so the pack shrinks while it keeps every hard rule.
+  { label: "writer brief", portable: 8858 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter.
+  { label: "increment orchestrator brief", portable: 5943 },
+  // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
+  { label: "explorer brief (pre-spec map)", portable: 8086 },
+  { label: "explorer brief (scope map)", portable: 8895 },
+  // NOTE: the research explorer brief keeps one `Reply` section with the inline limit, the list of fields (the expected overrun among them) and the nesting rule, so no reply rule repeats elsewhere in the brief.
+  { label: "explorer brief (research)", portable: 3287 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the explorer lead research brief.
-  { label: "explorer brief (solo research)", portable: 1447 },
+  { label: "explorer brief (solo research)", portable: 1428 },
   // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses.
   { label: "test-cleanup brief", portable: 5701 },
   // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the brief is one verifier lead brief with principles first and verify types as examples, so it holds no lane, assignment or test-edit text.
-  { label: "verifier brief", portable: 6992 },
-  { label: "fix-review-lite brief", portable: 3738 },
+  { label: "verifier brief", portable: 6989 },
+  // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar.
+  { label: "fix-review-lite brief", portable: 3734 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_337 },
+  { label: "review prompt (code)", portable: 13_267 },
   // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include.
-  { label: "review prompt (plan)", portable: 15_145 },
+  { label: "review prompt (plan)", portable: 15_075 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 14_997 },
-  // NOTE: the raise carries the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which the design prompt has no other cut to offset.
-  { label: "review prompt (design)", portable: 11_290 },
+  { label: "review prompt (plan, native slot)", portable: 14_927 },
+  // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset.
+  { label: "review prompt (design)", portable: 11_220 },
 ];
 
 export interface ReportOptions {

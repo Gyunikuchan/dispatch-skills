@@ -34,6 +34,7 @@ const SPEC_SEVERITIES = {
   "missing-section": "warning",
   "section-order": "warning",
   "missing-requirement": "defect",
+  "missing-status": "defect",
   "malformed-id": "warning",
   "colliding-id": "warning",
   "id-sequence": "warning",
@@ -221,6 +222,16 @@ export const parseSpec = (source: string) => {
         missing("missing-section", null, `Spec requires ${heading}.`)
       );
     }
+  }
+
+  if (specStatusLine(source) === undefined) {
+    defects.push(
+      lint(
+        "missing-status",
+        null,
+        'Spec requires a header "> **Status:**" line before the first ## heading.'
+      )
+    );
   }
 
   const reqs = lintIds(lines, SPEC_HEADINGS.requirements, "REQ", defects);

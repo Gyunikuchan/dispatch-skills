@@ -78,7 +78,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
     fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMapSource);
     fs.writeFileSync(
       path.join(root, "work.spec.md"),
-      "# Spec\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n"
+      "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n"
     );
   }
 

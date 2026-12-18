@@ -21,6 +21,7 @@ import {
   qualityCriteria,
   qualitySections,
   settledSection,
+  slotText,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type {
   QualityConsumer,
@@ -106,8 +107,7 @@ function sharedBarLines() {
     "<!-- for: code,plan,design,writer -->",
     "- Reviewer and writer shared.",
     "<!-- for: code,plan,design,writer -->",
-    // NOTE: parity: qualityCriteria swaps this exact link text (DOCUMENT_LAYERS_LINK in prompt.ts) for the inlined layers.
-    "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
+    "- Altitude shared. Check <!-- slot:document-layers -->the layers link<!-- /slot:document-layers --> tail.",
     "<!-- for: author -->",
     "- Author-only: never rendered.",
     ...SHARED_FAMILY_AUDIENCE.flatMap(([family, audience]) => [
@@ -845,27 +845,18 @@ test("prompt: declared variables and body are extracted from the Markdown templa
 
 test("fix bar: code, plan, design and writer quality text carries it once, and cleanup, verifier and explorer text carries none", () => {
   const bar = read(templates, "quality-bar.md");
-
-  const barLines = bar
-    .split("\n")
-    .filter((line) => line.startsWith("- Fix bar:"));
-
-  assert.equal(barLines.length, 1);
+  const fixBar = slotText(bar, "fix-bar");
 
   for (const consumer of ["code", "plan", "design", "writer"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage).split("\n");
+    const criteria = qualityCriteria(bar, consumer, 0, specStage);
 
-    for (const line of barLines) {
-      assert.ok(criteria.includes(line), `${consumer} carries ${line}`);
-    }
+    assert.equal(criteria.split(fixBar).length, 2, `${consumer} carries it`);
   }
 
   for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);
 
-    for (const line of barLines) {
-      assert.ok(!criteria.includes(line), `${consumer} omits ${line}`);
-    }
+    assert.ok(!criteria.includes(fixBar), `${consumer} omits it`);
   }
 });
 
@@ -1306,14 +1297,13 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
 
   const noLayers = criteriaBar.replace(
-    // NOTE: parity: qualityCriteria swaps this exact link text (DOCUMENT_LAYERS_LINK in prompt.ts) for the inlined layers.
-    "[document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.",
+    "<!-- slot:document-layers -->the layers link<!-- /slot:document-layers -->",
     "document layers missing."
   );
 
   assert.throws(
     () => qualityCriteria(noLayers, "code", 0, specStage),
-    /document layers/u
+    /Missing slot anchor: document-layers/u
   );
 
   // The cleanup, verifier and explorer slices hold no layers bullet, so the link guard exempts them.
@@ -1493,45 +1483,6 @@ const bareFamilies = (criteria: string) =>
     defined(match[1])
   );
 
-const REAL_BAR_FAMILIES = {
-  code: [...familyOrder.shared, "spec", "testing"],
-  // NOTE: the writer slice drops the review-time `operability` axis; intent, performance and usability stay.
-  writer: [
-    ...familyOrder.shared.filter((family) => family !== "operability"),
-    "spec",
-    "testing",
-  ],
-  plan: [
-    ...familyOrder.shared,
-    "spec",
-    "architecture",
-    "decomposition",
-    "testing",
-  ],
-  design: [
-    ...familyOrder.shared,
-    "spec",
-    "architecture",
-    "testing",
-    "decomposition",
-  ],
-  cleanup: ["testing"],
-  verifier: ["correctness"],
-  explorer: [],
-} as const satisfies Record<QualityConsumer, readonly string[]>;
-
-test("REQUIRED_RULES_BY_CONSUMER: every consumer slice of the real bar holds exactly its bold families once", () => {
-  const bar = read(templates, "quality-bar.md");
-
-  for (const consumer of qualityConsumers) {
-    assert.deepEqual(
-      bareFamilies(qualityCriteria(bar, consumer, 0, specStage)).toSorted(),
-      [...REAL_BAR_FAMILIES[consumer]].toSorted(),
-      consumer
-    );
-  }
-});
-
 // A moved rule renders only for the readers that act on it, so each row names its domain term and its readers.
 const RULE_READERS: readonly (readonly [
   string,
@@ -1595,72 +1546,6 @@ test("verifier quality renders the shared slice only and requires correctness al
   ]) {
     assert.ok(!verifier.includes(rule), `verifier has no ${rule}`);
   }
-});
-
-test("verifier quality throws when the shared slice leaks or drops a family", () => {
-  const bar = compliantBar();
-
-  const leaked = bar.replace(
-    "<!-- for: code,plan,design,writer -->\n- **intent**",
-    "<!-- for: code,plan,design,writer,verifier -->\n- **intent**"
-  );
-
-  assert.notEqual(leaked, bar);
-  assert.throws(
-    () => qualityCriteria(leaked, "verifier", 0, specStage),
-    /Quality families mismatch for consumer "verifier": expected correctness, got intent, correctness/u
-  );
-
-  const dropped = bar.replace(
-    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**",
-    "<!-- for: code,plan,design,writer -->\n- **correctness**"
-  );
-
-  assert.notEqual(dropped, bar);
-  assert.throws(
-    () => qualityCriteria(dropped, "verifier", 0, specStage),
-    /Quality families mismatch for consumer "verifier"/u
-  );
-});
-
-test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a required family throws for the consumer", () => {
-  const bar = compliantBar();
-
-  const leakedIntoCleanup = bar.replace(
-    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**",
-    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**"
-  );
-
-  assert.notEqual(leakedIntoCleanup, bar);
-  assert.throws(
-    () => qualityCriteria(leakedIntoCleanup, "cleanup", 0, specStage),
-    /Quality families mismatch for consumer "cleanup": expected testing, got correctness, testing/u
-  );
-  assert.doesNotThrow(() =>
-    qualityCriteria(leakedIntoCleanup, "verifier", 0, specStage)
-  );
-
-  const leakedIntoVerifier = bar.replace(
-    "<!-- for: code,plan,design,writer -->\n- **intent**",
-    "<!-- for: code,plan,design,writer,verifier -->\n- **intent**"
-  );
-
-  assert.notEqual(leakedIntoVerifier, bar);
-  assert.throws(
-    () => qualityCriteria(leakedIntoVerifier, "verifier", 0, specStage),
-    /Quality families mismatch for consumer "verifier".*got intent, correctness/u
-  );
-
-  const doubledSecurity = bar.replace(
-    "<!-- for: code,writer -->",
-    "<!-- for: code,plan,writer -->"
-  );
-
-  assert.notEqual(doubledSecurity, bar);
-  assert.throws(
-    () => qualityCriteria(doubledSecurity, "plan", 0, specStage),
-    /Quality families mismatch for consumer "plan"/u
-  );
 });
 
 test("untagged bullets in shared, spec and testing throw for every reading consumer, while other sections stay open to all readers", () => {
@@ -2095,7 +1980,7 @@ test("qualityCriteria inlines spec-stage layers and filters reviewer rules", () 
   );
   assert.throws(
     () => qualityCriteria(bar, "code", 0, "no heading here"),
-    /Readers and document layers|heading/iu
+    /Missing slot anchor: document-layers/u
   );
   assert.match(
     qualityCriteria(bar, "code", 0, specStage),
@@ -2196,6 +2081,71 @@ test("qualityCriteria inlines spec-stage layers and filters reviewer rules", () 
   }
 });
 
+test("slot anchors: reworded anchored text renders with no code change, and a missing, unclosed or repeated anchor throws its name", () => {
+  const bar = read(templates, "quality-bar.md");
+  const fixBar = slotText(bar, "fix-bar");
+
+  const reworded = bar.replace(
+    fixBar,
+    "Repair rule: fix the cause, not the symptom."
+  );
+
+  assert.notEqual(reworded, bar);
+
+  for (const consumer of ["code", "plan", "design", "writer"] as const) {
+    assert.ok(
+      qualityCriteria(reworded, consumer, 0, specStage).includes(
+        "- Repair rule: fix the cause, not the symptom."
+      ),
+      consumer
+    );
+  }
+
+  assert.equal(
+    slotText("a <!-- slot:x --> \n body \n <!-- /slot:x --> b", "x"),
+    "body"
+  );
+
+  for (const broken of [
+    "no markers",
+    "<!-- slot:x -->unclosed",
+    "<!-- /slot:x --><!-- slot:x -->reversed",
+    "<!-- slot:x -->a<!-- /slot:x --><!-- slot:x -->b<!-- /slot:x -->",
+    "<!-- slot:x -->a<!-- /slot:x -->b<!-- /slot:x -->",
+  ]) {
+    assert.throws(
+      () => slotText(broken, "x"),
+      /Missing slot anchor: x$/u,
+      broken
+    );
+  }
+
+  const stage = read(templates, "../spec-stage.md");
+
+  assert.throws(
+    () =>
+      qualityCriteria(
+        bar,
+        "code",
+        0,
+        stage.replaceAll("slot:document-layers", "slot:other")
+      ),
+    /Missing slot anchor: document-layers/u
+  );
+});
+
+test("slot anchors: no consumer's quality render holds a slot marker", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  for (const consumer of qualityConsumers) {
+    assert.doesNotMatch(
+      qualityCriteria(bar, consumer, 0, specStage),
+      /slot:/u,
+      consumer
+    );
+  }
+});
+
 const frameMarkdown = read(templates, "review-prompt.md");
 
 const REREVIEW_BLOCK = extractTemplate(
@@ -2214,7 +2164,9 @@ const occurrences = (haystack: string, part: string) =>
 const stageWith = (body: string) =>
   `## Readers and document layers
 
+<!-- slot:document-layers -->
 ${body}
+<!-- /slot:document-layers -->
 
 ## Next
 `;

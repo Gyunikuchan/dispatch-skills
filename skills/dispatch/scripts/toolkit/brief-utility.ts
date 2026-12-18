@@ -20,6 +20,7 @@ import { launchNextLane } from "./cleanup-lanes.ts";
 import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
+  MAP_HARD_LIMIT,
 } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
@@ -122,6 +123,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
           cliPath: cliPathFor(ctx.deps.skillRoot),
           session: ctx.session,
           mapBudget: DEFAULT_MAP_BUDGET.toLocaleString("en-US"),
+          mapHardLimit: MAP_HARD_LIMIT.toLocaleString("en-US"),
           contextMapTemplate: fs.readFileSync(
             path.join(templates, "context-map.md"),
             "utf-8"

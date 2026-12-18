@@ -129,3 +129,40 @@ test("plan or design approval section stays within its byte limit", () => {
     `approval section is ${Buffer.byteLength(sectionText, "utf-8")} bytes; limit is 546`
   );
 });
+
+test("approval template holds no link or help pointer and the line rules omit Delivery and the offer for a standalone plan", () => {
+  const decisionFrame = fs.readFileSync(
+    path.join(OVERLAY_ROOT, "skills/dispatch/references/decision-frame.md"),
+    "utf-8"
+  );
+
+  const [, fenced] = frame().split("```markdown\n");
+
+  // The user cannot follow a link or run `help` in a copied frame.
+  assert.doesNotMatch(
+    defined(fenced).split("```")[0] ?? "",
+    /\]\(|`help |help approval/u
+  );
+
+  const rules = defined(
+    defined(decisionFrame.split("## Templates by trigger\n")[1]).split(
+      "\n### "
+    )[0]
+  );
+
+  // NOTE: gate: the frame shows Delivery only when the run delivers a commit, and offers all increments only for a design.
+  const [deliveryRule = "", offerRule = ""] = rules.split(". ");
+
+  for (const token of [
+    "`Delivery`",
+    "design",
+    "`implement`",
+    "standalone `plan`",
+  ]) {
+    assert.ok(deliveryRule.includes(token), token);
+  }
+
+  for (const token of ["`Approve all increments?`", "design only", "plan"]) {
+    assert.ok(offerRule.includes(token), token);
+  }
+});

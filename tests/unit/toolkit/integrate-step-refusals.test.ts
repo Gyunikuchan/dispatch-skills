@@ -84,7 +84,10 @@ const PLAN = [
 const bound = async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+  f.artifact(
+    "work.spec.md",
+    "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
+  );
   f.artifact("work.plan.md", PLAN);
   await appendRecords(
     f.session,

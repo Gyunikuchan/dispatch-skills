@@ -21,27 +21,25 @@ Work solo by default. Split only when expected reading exceeds the split thresho
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
-
-Add the per-explorer model and token report (or `unavailable`) to your reply.
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
 
 ## Launch
 
-Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent a self-contained brief, as it starts without your context (objective, decisions, constraints, state, next action, evidence, resolved paths, owned paths); omit workspace rules, which it reads.
 
-Launch each subagent as its `launchAs` line states, taking the tool's model and any effort control from it (omit effort when it says `no effort set`); if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch each agent that writes a file write-capable and each research explorer read-only: a read-only launch cannot write its output, and a write-capable research explorer can edit unreviewed files.
+Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
 ## Await and continue
 
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
+Await completion notices: polling, rereading or sleep loops only cost.
 
 ## Replies and fallback
 
-Treat replies as claims and verify load-bearing claims at source.
+Treat replies as claims; verify load-bearing ones at source.
 
 If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
@@ -78,13 +76,12 @@ Cover each surface the request can reach and no other. Coverage sets completenes
 
 For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
 
-## Map, budget and output
+## Map and budget
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
-
 Size this map to the request: 16,384 UTF-8 bytes is a limit, not a target (`lint run` warns above it and fails above 32,768). Compress wording, never entries or `Not covered` items.
 
-Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. The explorer lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
+Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. Append `(uncommitted)` to each entry that `lint run` reports as `context-uncommitted`, then rerun it.
 
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
@@ -92,8 +89,18 @@ When you nest and the change touches a shared contract, schema or predicate with
 
 Assign each explorer a partial map path in the session directory `<session>`. Consolidate the partial maps into the one phase map at `<repo>/fixture.context.md`; keep partial maps as evidence.
 
-After the explorer lead writes the consolidated map at `<repo>/fixture.context.md`, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Each explorer you launch replies only with its assigned partial-map path and counts, and runs no map lint.
-When the spec-phase map exists, also add to the reply the entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
+## Reply
+
+After you write the map, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply with only these fields, in this order, because the caller reads nothing else:
+
+- the map path
+- the lint status
+- the counts of `Surprises` and `Not covered` entries
+- the expected overrun (tokens above the limit), when you read past it
+- the model and tokens of each explorer you launched, or `unavailable`
+- for a scope round with a spec-phase map: the entries added, corrected and removed and new `Surprises`, or "no material delta"
+
+Each explorer you launch replies with its partial-map path and the same counts, and runs no map lint, because you lint the consolidated map once.
 
 ## Context map template
 
@@ -141,11 +148,11 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ### Field notes
 
-- Every backticked ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
+- Backticks mark repository refs only. In every section, including `Invariants`, `Surprises` and `Not covered`, the linter reads a backticked token as a repository path when it holds a slash, a dot, a backslash or a line ref; in `Coverage` and `Precedent` it reads every backticked token as one. Write symbols, dotted names and commands as plain text.
+- A ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
 - Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
 - Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it.
 - Append `(uncommitted)` to an entry citing a path not committed and clean at Commit; it stops only `context-uncommitted`, not `context-ref-missing`.
-- Use plain text before the — separator in Precedent and Conventions entries, including symbol names and dotted helpers; reserve backticks for repository refs.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.
 

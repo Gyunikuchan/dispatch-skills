@@ -172,16 +172,16 @@ test("each role keeps only the rule blocks tagged for it, on every platform", ()
   }
 });
 
-test("every role states the launch rule, the launchers state the write-capable and read-only split, and only the orchestrators continue retained agents", () => {
+test("every role states the launch rule, every launcher states the write-capable rule, the explorer launchers add the read-only rule, and the verifier lead continues retained agents beside the orchestrators", () => {
   for (const platform of [null, ...PLATFORMS]) {
     for (const role of ROLES) {
       const where = `${String(platform)} ${role}`;
       const launch = renderedSection(render(role, { platform }), "Launch");
 
-      // A launch that writes a file is write-capable; a research explorer is read-only. The verifier lead launches no research explorer, so its brief states the write-capable launch itself.
-      assert.equal(
-        /\b(?:writes|map explorer)\b[^.:;]*\bwrite-capable\b/u.test(launch),
-        role !== "verifier-lead",
+      // A launch that writes is write-capable; a research explorer is read-only, and the verifier lead launches none.
+      assert.match(
+        launch,
+        /\bwrite-capable\b[^.:;]*\bwrites\b/u,
         `${where}: write-capable`
       );
       assert.equal(
@@ -195,10 +195,21 @@ test("every role states the launch rule, the launchers state the write-capable a
         `${where}: launchAs line and effort control`
       );
 
+      const continuing = renderedSection(
+        render(role, { platform }),
+        "Await and continue"
+      );
+
+      // The shared rule continues a retained agent when its reading is reused; only the orchestrators also retain handles and launch fresh.
       assert.equal(
-        /\bretained\b[\s\S]*\blaunch fresh\b/iu.test(
-          renderedSection(render(role, { platform }), "Await and continue")
+        /\bContinue a retained agent\b[^.]*\bwrite boundary\b/u.test(
+          continuing
         ),
+        role !== "explorer",
+        `${where}: continuation`
+      );
+      assert.equal(
+        /\bRetain handles\b[\s\S]*\blaunch fresh\b/iu.test(continuing),
         role === "host" || role === "child-orchestrator",
         where
       );
@@ -234,7 +245,6 @@ test("the template keeps each rule under the roles that get it", () => {
     sorted({
       Launch: [
         "child-orchestrator,explorer,verifier-lead",
-        "explorer,verifier-lead",
         "host",
         "child-orchestrator,host",
         "child-orchestrator,explorer,host",
@@ -242,6 +252,7 @@ test("the template keeps each rule under the roles that get it", () => {
       ],
       "Await and continue": [
         "child-orchestrator,host",
+        "child-orchestrator,host,verifier-lead",
         "child-orchestrator,explorer,host,verifier-lead",
       ],
       "Replies and fallback": [
@@ -412,9 +423,9 @@ const PLATFORMS: readonly PlatformId[] = [
 const HOST_FILE_ROLES: Record<PlatformId, readonly DispatchRulesRole[]> = {
   claude: ["host", "child-orchestrator"],
   opencode: ["host", "child-orchestrator", "explorer", "verifier-lead"],
-  codex: ["host"],
+  codex: [],
   agy: ["host", "child-orchestrator", "explorer", "verifier-lead"],
-  copilot: ["host"],
+  copilot: [],
 };
 
 test("a platform adds its host file after the template blocks only for the roles its file names", () => {
@@ -499,18 +510,44 @@ test("the generic launch rule states the no-effort rule once for each launching 
   }
 });
 
-test("host files add child orchestrator rules for the host role only", () => {
-  // NOTE: anchor: role-block markers in the host file keep the child-orchestrator block for the host role only.
-  const rule = /child orchestrator has no documented model inheritance/iu;
+test("the host render states the child orchestrator model rule once, and only the claude host file declares inheritance", () => {
+  // NOTE: anchor: the template's host-role block states the rule; only a host file that declares inheritance adds text about it.
+  const rule = /set the parent's model and any effort control explicitly/gu;
+  const inherits = /child orchestrator inherits the parent's/gu;
 
-  assert.match(render("host", { platform: "codex" }), rule);
+  for (const platform of PLATFORMS) {
+    const text = render("host", { platform });
+
+    assert.equal(text.match(rule)?.length, 1, `${platform}: model rule`);
+    assert.equal(
+      text.match(inherits)?.length ?? 0,
+      platform === "claude" ? 1 : 0,
+      `${platform}: inheritance`
+    );
+    assert.doesNotMatch(text, /no documented model inheritance/u, platform);
+  }
 
   for (const role of [
     "child-orchestrator",
     "explorer",
     "verifier-lead",
   ] as const) {
-    assert.doesNotMatch(render(role, { platform: "codex" }), rule, role);
+    assert.doesNotMatch(render(role), rule, role);
+  }
+});
+
+test("a host file with only a title renders no section", () => {
+  for (const platform of ["codex", "copilot"] as const) {
+    for (const role of ROLES) {
+      const text = render(role, { platform });
+
+      assert.equal(
+        text,
+        render(role, { platform: null }),
+        `${platform} ${role}`
+      );
+      assert.doesNotMatch(text, /^## (?:Codex|GitHub Copilot)$/mu, platform);
+    }
   }
 });
 
@@ -541,11 +578,11 @@ test("the verifier lead render names its launch, await, fallback and write rules
   // NOTE: anchor: the role-block markers select the launch line, the `{{utilityLaunch}}` slot and the `SKILL.md` fallback for the verifier lead.
   assert.match(text, /`launchAs` line/u);
   assert.match(text, /Utility tier for this host/u);
-  assert.match(text, /\bnever poll status\b/u);
+  assert.match(text, /Await completion notices: polling\b/u);
   assert.ok(text.includes(SKILL_FALLBACK));
   assert.doesNotMatch(
     text,
-    /--pins|retro\.json|host-sandboxed|Child orchestrator|retained agent/u
+    /--pins|retro\.json|host-sandboxed|Child orchestrator|Retain handles/u
   );
 });
 

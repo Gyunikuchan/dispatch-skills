@@ -916,27 +916,51 @@ test("a read that SKILL.md mandates counts once on each path that makes it", () 
 
   const base = measure(readFile);
 
-  const native = measure(
-    grow("references/toolkit.md", "## Native-slot replies\n")
+  // Design and plan mandate both grounding sections; the manifest links the second one as well, so it counts once.
+  const launch = measure(grow("references/grounding.md", "## Launch\n"));
+  assert.equal(launch.plan.workload - base.plan.workload, 10);
+  assert.equal(launch.design.workload - base.design.workload, 10);
+  assert.equal(launch.implement.workload - base.implement.workload, 0);
+
+  const recover = measure(
+    grow("references/grounding.md", "## Check and recover\n")
   );
 
-  assert.equal(native.plan.workload - base.plan.workload, 10);
-  assert.equal(native.implement.workload - base.implement.workload, 10);
+  assert.equal(recover.plan.workload - base.plan.workload, 10);
+  assert.equal(recover.implement.workload - base.implement.workload, 0);
+
+  // A mandated toolkit section has no call heading, so it is a direct read; no link mandates one now, so the test marks one.
   const onDiskMarker = "<!-- GENERATED: direct-read -->\n";
+  const replies = SKILL_LINKS["references/toolkit.md#native-slot-replies"];
+  const flags = { ...replies };
 
-  const direct = measure((rel) =>
-    rel === "references/toolkit.md"
-      ? readFile(rel).replace(
-          "## Native-slot replies\n",
-          `## Native-slot replies\n${onDiskMarker}`
-        )
-      : readFile(rel)
-  );
+  try {
+    Object.assign(replies, { plan: true, implement: true });
+    const mandated = measure(readFile);
 
-  assert.equal(
-    direct.plan.workload - base.plan.workload,
-    Buffer.byteLength(onDiskMarker)
-  );
+    const native = measure(
+      grow("references/toolkit.md", "## Native-slot replies\n")
+    );
+
+    assert.equal(native.plan.workload - mandated.plan.workload, 10);
+    assert.equal(native.implement.workload - mandated.implement.workload, 10);
+
+    const direct = measure((rel) =>
+      rel === "references/toolkit.md"
+        ? readFile(rel).replace(
+            "## Native-slot replies\n",
+            `## Native-slot replies\n${onDiskMarker}`
+          )
+        : readFile(rel)
+    );
+
+    assert.equal(
+      direct.plan.workload - mandated.plan.workload,
+      Buffer.byteLength(onDiskMarker)
+    );
+  } finally {
+    Object.assign(replies, flags);
+  }
 
   const cleanup = measure(grow("references/worktree-cleanup.md", "# "));
 

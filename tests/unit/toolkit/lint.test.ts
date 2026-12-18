@@ -73,7 +73,7 @@ const PLAN = [
 ].join("\n");
 
 const SPEC =
-  "# Spec\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n## Decisions\n### DEC-1 — Use it\n";
+  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n## Decisions\n### DEC-1 — Use it\n";
 
 const CONTEXT_MAP = [
   "# Context map: file",
@@ -257,6 +257,21 @@ describe("lint severity", () => {
       );
     }
 
+    // a spec without a header Status line fails lint
+    {
+      const bare = await lint(
+        "bare.spec.md",
+        SPEC.replace("> **Status:** draft\n\n", "")
+      );
+
+      assert.equal(bare.exit, 4);
+      assert.equal(bare.output.reason, "lint-errors");
+      assert.deepEqual(
+        bare.result.errors.map((item) => item.code),
+        ["missing-status"]
+      );
+    }
+
     // design graph defects block lint and withhold the design
     {
       const graph = "# Design\n## Increment Dependency Graph\n";
@@ -341,6 +356,9 @@ const reqId = (n: number) => `REQ-${n}`;
 const specOf = (count: number) =>
   [
     "# Spec",
+    "",
+    "> **Status:** draft",
+    "",
     "## Requirements",
     ...Array.from({ length: count }, (_, index) => [
       `### REQ-${index + 1} — Requirement ${index + 1}`,
@@ -886,6 +904,33 @@ describe("governing traceability", () => {
 
     assert.deepEqual(codesOf(noDesign.errors), ["governing-missing"]);
     assert.match(defined(noDesign.errors[0]).message, /gone\.design\.md/u);
+  });
+
+  test("a plan bound to a spec without a header Status line blocks as governing-missing", (t) => {
+    const f = traceFixture(t);
+
+    f.artifact("s.spec.md", specOf(13).replace("> **Status:** draft\n\n", ""));
+
+    f.artifact("x.design.md", designOf({ approach: APPROACH }));
+
+    const plan = f.artifact(
+      "spec-pinned.plan.md",
+      planOf({ satisfies: [reqId(1)], design: "" }).replace(
+        /> \*\*Parent:\*\*.*\n/u,
+        `> **Parent:** \`s.spec.md\` · ${SPEC_PIN}\n`
+      )
+    );
+
+    const result = lintArtifact(plan, {
+      repositoryRoot: f.root,
+      bind: BOUND,
+    });
+
+    assert.deepEqual(
+      result.errors.map((item) => [item.code, item.severity]),
+      [["governing-missing", "defect"]]
+    );
+    assert.match(defined(result.errors[0]).message, /s\.spec\.md/u);
   });
 
   test("a Parent pin blocks traceability defects and keeps out-of-scope paths advisory", (t) => {
