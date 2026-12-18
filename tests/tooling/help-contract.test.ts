@@ -185,7 +185,8 @@ const CONTRACTS = {
       "escalation-open",
       "requires-coverage-decision",
       "re-author:",
-      "model-effort:",
+      "upgrade-review:",
+      "extend:",
       "relax-split:",
       "close:",
       "defer:",
@@ -1868,6 +1869,10 @@ test("the keys equal the toolkit headings and cover every action, kind and sessi
 
 test("every inventory token appears in the section that help serves", () => {
   assert.deepEqual(missing(CONTRACTS, sectionOf), []);
+});
+
+test("the review run help names no retired ceiling grant", () => {
+  assert.ok(!sectionOf("review run").includes("model-effort:"));
 });
 
 test("every refusal code is a string literal in a toolkit script", () => {

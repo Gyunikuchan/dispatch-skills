@@ -305,7 +305,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       data: {
         id: `ceiling:${review}:3`,
         state: "resolved",
-        summary: "<re-author|model-effort|relax-split>: <evidence>",
+        summary: "<re-author|upgrade-review|extend|relax-split>: <evidence>",
       },
     });
 

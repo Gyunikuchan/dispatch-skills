@@ -486,7 +486,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
         f,
         PLAN_REVIEW,
         ceiling,
-        "model-effort: retry the missing source"
+        "upgrade-review: retry the missing source"
       );
     }
 

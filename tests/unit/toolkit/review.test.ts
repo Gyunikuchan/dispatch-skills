@@ -870,8 +870,10 @@ const assertOpenCeiling = (
   });
 };
 
-const PLAN_CEILING_OPTIONS = "re-author|model-effort|relax-split|close|defer";
-const CODE_CEILING_OPTIONS = "re-author|model-effort|relax-split";
+const PLAN_CEILING_OPTIONS =
+  "re-author|upgrade-review|extend|relax-split|close|defer";
+
+const CODE_CEILING_OPTIONS = "re-author|upgrade-review|extend|relax-split";
 
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
   await appendRecords(f.session, record, f.deps);
@@ -1140,14 +1142,13 @@ const seedAcceptedRound = async (
   );
 };
 
-const grantCeiling = async (f: ReviewFixture, ceiling = 4) => {
+const grantCeiling = async (
+  f: ReviewFixture,
+  ceiling = 4,
+  summary = "re-author: rewrite the plan under current evidence"
+) => {
   await openCeiling(f, PLAN_REVIEW, ceiling);
-  await resolveCeiling(
-    f,
-    PLAN_REVIEW,
-    ceiling,
-    "re-author: rewrite the plan under current evidence"
-  );
+  await resolveCeiling(f, PLAN_REVIEW, ceiling, summary);
 };
 
 const deferCeiling = async (f: ReviewFixture, ceiling = 4) => {
@@ -1965,6 +1966,26 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
+      name: "extend ceiling grants two rounds",
+      seed: async (f) => {
+        await seedAcceptedCeiling(f);
+        await grantCeiling(f, 4, "extend: converging review needs rounds");
+      },
+      run: async (f) => {
+        await planAccepted(f, 5);
+        const sixth = await planAccepted(f, 6);
+        assert.match(sixth.output.summary, /round 6\/2/u);
+
+        return { exit: sixth.exit };
+      },
+      exit: 0,
+      check: (f) => {
+        assert.ok(
+          fs.existsSync(path.join(f.directory, "round-6/findings.json"))
+        );
+      },
+    },
+    {
       name: "deferred ceiling grants no rounds",
       seed: async (f) => {
         await seedAcceptedCeiling(f);
@@ -2099,6 +2120,40 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
           ceilingRefusal(review, 3, CODE_CEILING_OPTIONS)
         );
         assertCeilingValue(f, review, 3, CODE_CEILING_OPTIONS);
+      },
+    },
+    {
+      name: "code review extend raises the ceiling by two rounds",
+      seed: async (f) => {
+        lowCodeCap(f);
+        const first = await codeAccepted(f, 1);
+        const { review } = narrow(first.value, withFields({ review: text }));
+
+        await codeAccepted(f, 2, review);
+        await codeAccepted(f, 3, review);
+        await openCeiling(f, review, 3);
+        await resolveCeiling(f, review, 3, "extend: converging review");
+
+        return { review };
+      },
+      run: async (f, ctx) => {
+        const { review } = narrow(ctx, withFields({ review: text }));
+
+        await codeAccepted(f, 4, review);
+        await codeAccepted(f, 5, review);
+        const blocked = await f.call("code", "worktree");
+
+        return { exit: blocked.exit, reason: blocked.output.reason ?? "" };
+      },
+      exit: 4,
+      reason: "review-ceiling",
+      check: (f, ctx) => {
+        const { review } = narrow(ctx, withFields({ review: text }));
+
+        assert.equal(
+          f.output().summary,
+          ceilingRefusal(review, 5, CODE_CEILING_OPTIONS)
+        );
       },
     },
     {

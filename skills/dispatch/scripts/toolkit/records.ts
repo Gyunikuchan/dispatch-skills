@@ -429,7 +429,13 @@ export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
 // Summary options of a user ceiling resolution: a grant adds rounds; close and defer grant none.
-export const CEILING_GRANTS = ["re-author", "model-effort", "relax-split"];
+export const CEILING_GRANTS = [
+  "re-author",
+  "upgrade-review",
+  "extend",
+  "relax-split",
+];
+
 const CEILING_CLOSINGS = ["close", "defer"];
 
 /** The ceiling resolution options of a review; only a plan or design review may close or defer. */

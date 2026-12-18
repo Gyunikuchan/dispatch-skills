@@ -95,9 +95,10 @@ For a step-back outcome `user`, present the [step-back](review-rules.md#step-bac
 
 For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence:
 
-- Re-author from current knowledge under a different approach.
-- Raise the level, model or effort for one more round.
-- Relax or split the failing requirement.
+- `re-author:` Re-author from current knowledge under a different approach, for 2 more rounds.
+- `upgrade-review:` Raise the level, model or effort for 2 more rounds.
+- `extend:` Grant 2 more rounds at the same level, model and effort; fits a converging review (fewer new MUST findings each round, no finding recurring after its fix).
+- `relax-split:` Relax or split the failing requirement for 2 more rounds.
 - `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
 - `defer:` Defer remaining accepted MUST findings as follow-ups.
 

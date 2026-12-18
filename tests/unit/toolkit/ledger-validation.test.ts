@@ -1153,6 +1153,7 @@ test("ceiling resolution requires user quote", () => {
     " re-author: rewrite",
     "Re-author: rewrite",
     "defer",
+    "model-effort: raise effort",
   ]) {
     assert.throws(
       () => validateRecord(recordWithSummary(summary)),
@@ -1169,7 +1170,8 @@ test("ceiling resolution requires user quote", () => {
 
   for (const summary of [
     "re-author: rewrite",
-    "model-effort: raise effort",
+    "upgrade-review: raise effort",
+    "extend: converging review needs rounds",
     "relax-split: narrow scope",
     "close: proceed with fixes",
     "defer: rule remaining MUST deferred",

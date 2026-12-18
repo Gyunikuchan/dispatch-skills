@@ -343,37 +343,38 @@ export const BASELINE: Record<PathName, Figures> = {
   // NOTE: the fallback sentence in `SKILL.md` and the explorer lead naming raise the figures of every verb, net of the guide trims; each resets to its measured value.
   // NOTE: the verifier lead role rows in `SKILL.md` and the verifier lead dispatch-rules entries raise every figure; each resets to its measured value.
   // NOTE: the shorter verify guide, the removed lane guide and the rejection gate in `decision-frame.md` move the figures; each resets to its measured value.
+  // NOTE: the review-escalation option prefixes in `decision-frame.md` and the renamed ceiling grants in `review-rules.md` raise the figures; each resets to its measured value.
   design: {
-    distinct: 55_656,
-    workload: 55_656,
-    editableDistinct: 44_443,
-    editableWorkload: 44_443,
+    distinct: 55_919,
+    workload: 55_919,
+    editableDistinct: 44_706,
+    editableWorkload: 44_706,
   },
   review: {
-    distinct: 37_823,
-    workload: 37_823,
-    editableDistinct: 28_077,
-    editableWorkload: 28_077,
+    distinct: 37_836,
+    workload: 37_836,
+    editableDistinct: 28_090,
+    editableWorkload: 28_090,
   },
   verify: {
-    distinct: 23_001,
-    workload: 23_001,
-    editableDistinct: 21_534,
-    editableWorkload: 21_534,
+    distinct: 23_248,
+    workload: 23_248,
+    editableDistinct: 21_781,
+    editableWorkload: 21_781,
   },
   plan: {
-    distinct: 63_746,
-    workload: 63_746,
-    editableDistinct: 48_592,
-    editableWorkload: 48_592,
+    distinct: 64_009,
+    workload: 64_009,
+    editableDistinct: 48_855,
+    editableWorkload: 48_855,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
   // NOTE: the caller-working-directory rule in `worktree-cleanup.md` raises the implement figures; each resets to its measured value.
   implement: {
-    distinct: 65_457,
-    workload: 65_457,
-    editableDistinct: 52_001,
-    editableWorkload: 52_001,
+    distinct: 65_470,
+    workload: 65_470,
+    editableDistinct: 52_014,
+    editableWorkload: 52_014,
   },
 };
 
