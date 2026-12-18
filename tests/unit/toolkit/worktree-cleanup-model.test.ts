@@ -17,6 +17,21 @@ import {
   world,
 } from "./helpers/delivery-world.ts";
 
+const copy = (from: string, to: string) => {
+  fs.mkdirSync(to, { recursive: true });
+
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+
+    if (entry.isDirectory()) {
+      copy(source, target);
+    } else {
+      fs.writeFileSync(target, fs.readFileSync(source));
+    }
+  }
+};
+
 describe("worktree cleanup on the Git model", () => {
   it("removes a landed writer, releases its candidate ref and keeps the open integration", async () => {
     const { w, writer } = await landed();
@@ -467,6 +482,191 @@ describe("worktree cleanup on the Git model", () => {
       w.f.cleanup();
     }
   });
+  it("keeps a worktree that holds the caller working directory and removes the rest", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      await w.deliver();
+
+      w.f.deps.cwd = () => path.join(w.integration, "src");
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+      assert.equal(partial.reason, "cleanup-incomplete");
+
+      const held = row(partial.value, INTEGRATION);
+
+      assert.equal(held.reason, "caller-cwd");
+      assert.equal(held.code, "WORKTREE_HOLDS_CALLER_CWD");
+      assert.ok(
+        defined(held.message, "message")
+          .replaceAll("\\", "/")
+          .toLowerCase()
+          .includes(w.root.replaceAll("\\", "/").toLowerCase())
+      );
+      assert.ok(!defined(held.message, "message").includes("Close processes"));
+      assert.ok(fs.existsSync(path.join(w.integration, "src/file.ts")));
+      assert.ok(await w.isRegistered(w.integration));
+      assert.deepEqual(partial.value.removed, [writer.relative]);
+      assert.ok(!fs.existsSync(writer.dir));
+
+      w.f.deps.cwd = () => w.root;
+
+      const retry = await w.cleanup();
+
+      assert.equal(retry.exit, 0, JSON.stringify(retry));
+      assert.ok(!fs.existsSync(w.integration));
+      assert.ok(!(await w.isRegistered(w.integration)));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("keeps a worktree whose recovery sibling holds the caller working directory", async (t) => {
+    const { w } = await landed();
+
+    try {
+      await w.deliver();
+
+      const recovery = path.join(
+        path.dirname(w.integration),
+        `.${path.basename(w.integration)}.cleanup-recovery`
+      );
+
+      copy(w.integration, recovery);
+      fs.rmSync(w.integration, { recursive: true, force: true });
+      w.f.deps.cwd = () => path.join(recovery, "src");
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+
+      const held = row(partial.value, INTEGRATION);
+
+      assert.equal(held.reason, "caller-cwd");
+      assert.equal(held.recoveryPath, w.relative(recovery));
+      assert.ok(fs.existsSync(recovery));
+      assert.ok(!fs.existsSync(w.integration));
+
+      // Git follows the `.git` link file of the moved checkout back to its registration.
+      const { run } = w.f.deps;
+
+      w.f.deps.run = async (argv, options) =>
+        await run(
+          argv,
+          same(options.cwd, recovery)
+            ? { ...options, cwd: w.integration }
+            : options
+        );
+
+      // The memory FS cannot rename a directory, so the mock moves it entry by entry.
+      const original = fs.renameSync;
+
+      const rename = t.mock.method(
+        fs,
+        "renameSync",
+        (from: fs.PathLike, to: fs.PathLike) => {
+          if (!fs.statSync(from).isDirectory()) {
+            original(from, to);
+
+            return;
+          }
+
+          copy(from.toString(), path.resolve(to.toString()));
+          fs.rmSync(from.toString(), { recursive: true, force: true });
+        }
+      );
+
+      try {
+        w.f.deps.cwd = () => w.root;
+
+        const retry = await w.cleanup();
+
+        assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.ok(!fs.existsSync(w.integration));
+        assert.ok(!fs.existsSync(recovery));
+      } finally {
+        rename.mock.restore();
+      }
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("names the session working directory when Git refuses a removal of a present registered path", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      w.model.fail(
+        (args) =>
+          args[0] === "worktree" &&
+          args[1] === "remove" &&
+          same(defined(args[3], "argument"), writer.dir),
+        { exit: 1, stderr: "fatal: simulated refusal" },
+        1
+      );
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+
+      const blocked = row(partial.value, writer.relative);
+
+      assert.equal(blocked.reason, "removal-failed");
+      assert.match(
+        defined(blocked.message, "message"),
+        /^Close processes using this path, including this session's own working directory,/u
+      );
+      assert.ok(fs.existsSync(writer.dir));
+      assert.ok(await w.isRegistered(writer.dir));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("names the session working directory when a sharing error blocks removal", async (t) => {
+    const { w, writer } = await landed();
+
+    try {
+      w.f.deps.sleep = async () => {};
+
+      const original = fs.rmSync;
+
+      const rm = t.mock.method(
+        fs,
+        "rmSync",
+        (target: fs.PathLike, options?: fs.RmOptions) => {
+          if (same(target.toString(), writer.dir)) {
+            throw Object.assign(new Error("simulated busy directory"), {
+              code: "EBUSY",
+            });
+          }
+
+          original(target, options);
+        }
+      );
+
+      try {
+        const partial = await w.cleanup();
+
+        assert.equal(partial.exit, 2, JSON.stringify(partial));
+
+        const blocked = row(partial.value, writer.relative);
+
+        assert.equal(blocked.reason, "removal-failed");
+        assert.match(
+          defined(blocked.message, "message"),
+          /^Close processes using this path, including this session's own working directory,/u
+        );
+      } finally {
+        rm.mock.restore();
+      }
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("reports and recovers a stranded cleanup preflight path", async (t) => {
     const w = await world();
 
@@ -496,21 +696,6 @@ describe("worktree cleanup on the Git model", () => {
             ? { ...options, cwd: writer.dir }
             : options
         );
-
-      const copy = (from: string, to: string) => {
-        fs.mkdirSync(to, { recursive: true });
-
-        for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-          const source = path.join(from, entry.name);
-          const target = path.join(to, entry.name);
-
-          if (entry.isDirectory()) {
-            copy(source, target);
-          } else {
-            fs.writeFileSync(target, fs.readFileSync(source));
-          }
-        }
-      };
 
       let restoreFailures = 0;
       const original = fs.renameSync;
@@ -556,6 +741,10 @@ describe("worktree cleanup on the Git model", () => {
 
         assert.equal(blocked.reason, "removal-failed");
         assert.equal(blocked.code, "WORKTREE_RESTORE_FAILED");
+        assert.match(
+          defined(blocked.message, "message"),
+          /^Close processes using this path or fix its permissions,/u
+        );
         assert.equal(blocked.recoveryPath, w.relative(recovery));
         assert.ok(fs.existsSync(recovery));
         assert.ok(!fs.existsSync(writer.dir));

@@ -94,6 +94,8 @@ export interface CliDeps {
   configRoot?: string;
   /** OS that brief renders and Windows-only retries target; defaults to the running OS (`hostOsOf` in `lib/platform.ts`). */
   hostOs?: NodeJS.Platform;
+  /** The caller's working directory; defaults to `process.cwd()`. */
+  cwd?: () => string;
   handler?: Handler;
   writeResult?: typeof writeResult;
 }

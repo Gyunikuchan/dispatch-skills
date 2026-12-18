@@ -9,7 +9,13 @@ import {
   abandonedRef,
   candidateRef,
 } from "../../skills/dispatch/scripts/toolkit/writers.ts";
-import { defined, narrow } from "../helpers/guards.ts";
+import {
+  defined,
+  narrow,
+  parseJson,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import {
   cleanupGuard,
   createdGuard,
@@ -478,6 +484,46 @@ describe("toolkit delivery cleanup against OS semantics", () => {
           path.basename(writer)
         )
       );
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("keeps the worktree that holds the working directory of the spawned CLI", async () => {
+    const { r, writer } = await prepared();
+
+    try {
+      const spawned = spawnSync(
+        process.execPath,
+        [
+          path.resolve("skills/dispatch/scripts/dispatch.ts"),
+          "worktree",
+          "cleanup",
+          "--session",
+          r.session,
+        ],
+        { cwd: path.join(writer, "src"), encoding: "utf-8", windowsHide: true }
+      );
+
+      const envelope = parseJson(
+        spawned.stdout.trim(),
+        withFields({ summary: text, reason: text })
+      );
+
+      const value = parseJson(envelope.summary, cleanupGuard);
+      const relative = path.relative(r.session, writer).replaceAll("\\", "/");
+
+      assert.equal(spawned.status, 2, spawned.stderr);
+      assert.equal(envelope.reason, "cleanup-incomplete");
+      assert.equal(
+        defined(
+          value.kept.find((row) => row.path === relative),
+          "kept row"
+        ).reason,
+        "caller-cwd"
+      );
+      assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
+      assert.ok(registered(r, writer));
     } finally {
       r.cleanup();
     }

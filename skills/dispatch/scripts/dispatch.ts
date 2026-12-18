@@ -18,7 +18,7 @@ import { nodeDeps } from "./toolkit/node-deps.ts";
 import { printReply, ToolError, toolFailure } from "./toolkit/output.ts";
 
 // SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
-const printHelp = (heading: string, deps: EntryDeps) => {
+const printHelp = (heading: string, deps: CliDeps) => {
   const fail = (summary: string, reason: string, exit: number) => {
     printReply(deps.stdout, { ok: false, summary, path: null, reason });
 
@@ -64,8 +64,6 @@ const printHelp = (heading: string, deps: EntryDeps) => {
 
   return 0;
 };
-
-type EntryDeps = CliDeps & { cwd?: () => string };
 
 // The ambiguity refusal lists at most this many candidates within this many JSON bytes.
 const CANDIDATE_LIMIT = 5;
@@ -122,7 +120,7 @@ const sessionFailure = (error: unknown, argv: readonly string[]) => {
 
 export const main = async (
   argv: readonly string[] = process.argv.slice(2),
-  deps: EntryDeps = nodeDeps()
+  deps: CliDeps = nodeDeps()
 ) => {
   if (argv[0] === "help") {
     // NOTE: a `--flag` token and the token after it are options, not heading text.

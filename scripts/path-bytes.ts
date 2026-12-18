@@ -368,11 +368,12 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 48_592,
   },
   // NOTE: `writer-brief.md` drops the static checklist and the quality-bar pointer for one slice slot, so the implement reading drops 1,948 bytes with the routing edit; the rendered slice lands in the writer pack ceiling instead.
+  // NOTE: the caller-working-directory rule in `worktree-cleanup.md` raises the implement figures; each resets to its measured value.
   implement: {
-    distinct: 65_170,
-    workload: 65_170,
-    editableDistinct: 51_714,
-    editableWorkload: 51_714,
+    distinct: 65_457,
+    workload: 65_457,
+    editableDistinct: 52_001,
+    editableWorkload: 52_001,
   },
 };
 

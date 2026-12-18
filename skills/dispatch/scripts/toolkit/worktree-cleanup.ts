@@ -388,7 +388,12 @@ export const cleanup = async (ctx: HandlerContext) => {
 
       const failed = new Set<string>();
 
-      const fail = (relative: string, reason: string, error: unknown) => {
+      const fail = (
+        relative: string,
+        reason: string,
+        error: unknown,
+        advice?: string
+      ) => {
         const row = errorFields(error);
 
         const { code: rowCode, gitExit } = row;
@@ -410,10 +415,18 @@ export const cleanup = async (ctx: HandlerContext) => {
             ? toPosixPath(path.relative(ctx.session, row.recoveryPath))
             : undefined;
 
+        const sharing =
+          reason === "removal-failed" &&
+          (isSharingCode(error) || typeof row.gitExit === "number");
+
+        const lead =
+          advice ??
+          (sharing
+            ? "Close processes using this path, including this session's own working directory, or fix its permissions, then retry cleanup. "
+            : "Close processes using this path or fix its permissions, then retry cleanup. ");
+
         const message = capSummary(
-          `Close processes using this path or fix its permissions, then retry cleanup. ${
-            detail ?? String(error)
-          }${
+          `${lead}${detail ?? String(error)}${
             recoveryPath !== undefined && recoveryPath !== ""
               ? ` Recovery path: ${recoveryPath}.`
               : ""
@@ -429,6 +442,25 @@ export const cleanup = async (ctx: HandlerContext) => {
             recoveryPath !== "" && { recoveryPath }),
         });
         failed.add(relative);
+      };
+
+      const callerLogical = path.resolve((ctx.deps.cwd ?? process.cwd)());
+      const callerPhysical = fs.realpathSync(callerLogical);
+
+      // Compares like with like, so a symlinked or junction parent still matches.
+      const holdsCallerCwd = (target: string) => {
+        let physical: string | undefined;
+
+        try {
+          physical = fs.realpathSync(target);
+        } catch {
+          // A missing or unresolvable target keeps only its logical form.
+        }
+
+        return (
+          within(target, callerLogical) ||
+          (physical !== undefined && within(physical, callerPhysical))
+        );
       };
 
       const observed: Record<string, { head: string }> = {};
@@ -588,6 +620,20 @@ export const cleanup = async (ctx: HandlerContext) => {
               code: "WORKTREE_RECOVERY_UNVERIFIABLE",
               recoveryPath: recovery,
             })
+          );
+          continue;
+        }
+
+        if (holdsCallerCwd(cwd) || holdsCallerCwd(recovery)) {
+          fail(
+            relative,
+            "caller-cwd",
+            {
+              code: "WORKTREE_HOLDS_CALLER_CWD",
+              message: `This command's working directory is inside this worktree, so cleanup left it in place. Change the session's working directory to ${root} in its own command, then rerun cleanup.`,
+              ...(recoveryExists && { recoveryPath: recovery }),
+            },
+            ""
           );
           continue;
         }
