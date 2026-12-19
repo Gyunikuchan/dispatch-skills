@@ -938,7 +938,13 @@ const designResume = (
       ctx.phases["plan-review"]
     )
   ) {
-    return designReview(ctx, fold, hashes.design);
+    return designReview(
+      ctx,
+      fold,
+      "design",
+      hashes.design,
+      "design-approval-pending"
+    );
   }
 
   const { design } = parsed;
@@ -1191,15 +1197,19 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
   return null;
 };
 
-/** The first open step of the bound design's review, else `design-approval-pending`. A round that holds an accepted finding stays out of `target-moved`: the fix rows of `resumeStatus` judge it. */
+/** The first open step of the bound `kind` artifact's review, else `done`. A round that holds an accepted finding stays out of `target-moved`: the fix rows of `resumeStatus` judge it. A round without a spec path stays out of every step: its status warning reports it. */
 const designReview = (
   { session, manifest }: SessionScope,
   fold: Fold,
-  design: string | null | undefined
+  kind: "design" | "plan",
+  artifact: string | null | undefined,
+  done: ResumeReason
 ): DesignView => {
   const [review, applies] = present(
-    [...applicableReviewIds(manifest, fold)][0],
-    "design review"
+    [...applicableReviewIds(manifest, fold)].find(([id]) =>
+      id.startsWith(`${kind}-`)
+    ),
+    `${kind} review`
   );
 
   const directory = reviewDirectory(session, review);
@@ -1209,7 +1219,7 @@ const designReview = (
       const roundDir = reviewRoundDirectory(directory, number);
       const metadata = readRound(roundDir);
 
-      return metadata !== null && applies(metadata)
+      return metadata !== null && isRecord(metadata.spec) && applies(metadata)
         ? [
             {
               roundDir,
@@ -1227,7 +1237,7 @@ const designReview = (
     const last = rounds.at(-1);
 
     if (!last) {
-      return designBlock("design-approval-pending");
+      return designBlock(done);
     }
 
     const { roundDir, metadata, findings } = last;
@@ -1246,7 +1256,7 @@ const designReview = (
       return designBlock("gate-blocked", "escalation-open");
     }
 
-    const moved = metadata.target !== design;
+    const moved = metadata.target !== artifact;
 
     if (!findings) {
       if (moved) {
@@ -1291,9 +1301,9 @@ const designReview = (
 
     return moved &&
       !accepted &&
-      !approvalChain(fold, "design", textValue(metadata.target), design).allowed
+      !approvalChain(fold, kind, textValue(metadata.target), artifact).allowed
       ? designBlock("target-moved", undefined, round)
-      : designBlock("design-approval-pending");
+      : designBlock(done);
   } catch (error) {
     return designBlock(
       "state-unreadable",
@@ -1517,11 +1527,22 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
       const current = currentHashes(manifest.repositoryRoot, bind);
 
-      return result(
-        gate(fold, current, ctx.phases["plan-review"]).allowed
-          ? "baseline-pending"
-          : "approval-pending"
+      if (gate(fold, current, ctx.phases["plan-review"]).allowed) {
+        return result("baseline-pending");
+      }
+
+      const { reason, evidence, round } = designReview(
+        ctx,
+        fold,
+        "plan",
+        current.plan,
+        "approval-pending"
       );
+
+      return result(reason, {
+        ...(evidence !== undefined && { evidence }),
+        ...(round !== undefined && { round }),
+      });
     }
 
     cleanup = "unbound";

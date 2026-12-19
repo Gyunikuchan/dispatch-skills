@@ -97,11 +97,7 @@ const CONTRACTS = {
       "native-pending",
       "delegate-failed",
     ],
-    recovery: [
-      "background command",
-      "rerun at once",
-      "launch every native slot",
-    ],
+    recovery: ["background command", "platforms.md#native-slots"],
   }),
   "review run": contract({
     inputs: [
@@ -706,7 +702,7 @@ const CONTRACTS = {
       "checks-failed",
       "0 checks (0 executed)",
     ],
-    refusals: ["invalid-input"],
+    refusals: ["invalid-input", "integration-dirty"],
     recovery: ["check run"],
   }),
   "brief verifier": contract({

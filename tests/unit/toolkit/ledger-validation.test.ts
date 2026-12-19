@@ -1893,6 +1893,36 @@ test("a stored accepted review ruling without a fix choice is invalid", () => {
   );
 });
 
+test("a review ruling subject that the grammar cannot parse refuses on append and validates when stored", () => {
+  for (const subject of ["review:finding", "review:", "review:plan:F001"]) {
+    const data = { subject, fix: "proposed" };
+
+    assert.throws(
+      () => validateRecord(fixChoice(data)),
+      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+      (error) => {
+        const failure = narrow(error, toolFailure);
+        assert.equal(failure.reason, "invalid-record");
+        assert.match(
+          failure.message,
+          /data\.subject.*review:<review>:R<n>-F<nnn>/u
+        );
+
+        return true;
+      },
+      subject
+    );
+    assert.doesNotThrow(
+      () =>
+        validateRecord(
+          { ...fixChoice(data), seq: 1, at: "2026-01-01T00:00:00.000Z" },
+          true
+        ),
+      subject
+    );
+  }
+});
+
 const concern = (ruling: string) => ({
   kind: "ruling",
   by: "orchestrator",
@@ -2443,6 +2473,64 @@ test("a manual-complete refuses a checkout that holds uncommitted work and store
     // The same decision stands once the checkout is clean again.
     scripted.dirty = false;
     assert.equal(await deduped("SC1", "decision"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an inspection ruling refuses a checkout that holds uncommitted work and stores nothing, then appends on a clean one", async () => {
+  const { f, scripted } = await manualCompleteSession();
+
+  try {
+    f.artifact("work.spec.md", "mission");
+    f.artifact("work.plan.md", WAIVER_PLAN);
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "work.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
+    const inspect = async () =>
+      await appendRecords(
+        f.session,
+        {
+          kind: "ruling",
+          by: "orchestrator",
+          key: "inspect-sc2",
+          data: {
+            subject: "inspection:SC2",
+            ruling: "met",
+            rationale: "read it",
+          },
+        },
+        f.deps
+      );
+
+    const rulings = () =>
+      foldLedger(f.session).records.filter((row) => row.kind === "ruling");
+
+    scripted.dirty = true;
+
+    await assert.rejects(inspect(), {
+      reason: "integration-dirty",
+      message: /^inspection ruling refused/u,
+    });
+    assert.equal(rulings().length, 0);
+
+    scripted.dirty = false;
+
+    const appended = await inspect();
+
+    assert.equal(appended.deduped, false);
+    assert.deepEqual(
+      rulings().map((row) => row.data["tree"]),
+      [HEAD_TREE]
+    );
   } finally {
     f.cleanup();
   }

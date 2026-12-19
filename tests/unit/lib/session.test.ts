@@ -12,6 +12,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
+  canonicalRepositoryRoot,
   createSession,
   findRepoRoot,
   folderName,
@@ -244,12 +245,18 @@ test("session reactivate validates repository and rejects external locations", (
 
   assert.equal(reactivateSession(dir, root), dir);
 
-  // Different repository root is rejected.
+  // A different root, such as a worktree of the repository, is rejected with the folder that owns the session.
   const otherRepo = path.join(root, "other-repo");
   fs.mkdirSync(path.join(otherRepo, ".git"), { recursive: true });
   assert.throws(
     () => reactivateSession(dir, otherRepo),
-    /different repository/u
+    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+    (error) =>
+      error instanceof Error &&
+      /different repository/u.test(error.message) &&
+      error.message.includes(
+        `run the command from ${canonicalRepositoryRoot(root)}`
+      )
   );
 
   // External location with valid repo in manifest is rejected.

@@ -103,6 +103,26 @@ const rmWorktreeDir = async (
   }
 };
 
+/** The ignored files of `cwd`, each folder that Git lists whole as one path. */
+const ignoredPaths = async (deps: CliDeps, cwd: string) => {
+  const args = ["ls-files", "--others", "--ignored", "--exclude-standard"];
+  const files = await gitPaths(deps, cwd, [...args, "-z"]);
+
+  if (files.length === 0) {
+    return files;
+  }
+
+  // NOTE: `--no-empty-directory` would hide a folder beside an untracked file, so only this plain listing decides what is kept, and `--directory` only names folders for it.
+  const listed = await gitPaths(deps, cwd, [...args, "--directory", "-z"]);
+  const folders = listed.filter((entry) => entry.endsWith("/"));
+
+  return [
+    ...new Set(
+      files.map((file) => folders.find((dir) => file.startsWith(dir)) ?? file)
+    ),
+  ];
+};
+
 const recoverySibling = (cwd: string) =>
   path.join(path.dirname(cwd), `.${path.basename(cwd)}.cleanup-recovery`);
 
@@ -816,13 +836,7 @@ export const cleanup = async (ctx: HandlerContext) => {
 
         try {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          const ignored = await gitPaths(ctx.deps, cwd, [
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "-z",
-          ]);
+          const ignored = await ignoredPaths(ctx.deps, cwd);
 
           let snapshot = observed[relative].head;
 

@@ -146,7 +146,6 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   const text = renderTemplate("explorer", templateText, {
     blocks: explorerBlocks(render, solo),
     slots,
-    verbatimSlots: ["objective", "questions"],
   });
 
   const directory = prepareBriefDirectory(ctx.session);

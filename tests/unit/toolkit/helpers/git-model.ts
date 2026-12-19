@@ -374,6 +374,50 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return files;
   };
 
+  // `ls-files --others --ignored --directory`: a folder whose files are all listed shows once, with its entries after it unless the folder is itself ignored; an empty ignored folder shows too.
+  const ignoredFolders = (
+    cwd: string,
+    files: readonly string[],
+    listed: (name: string) => boolean
+  ) => {
+    const shown: string[] = [];
+
+    const visit = (dir: string, prefix: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const name = `${prefix}${entry.name}`;
+        const full = path.join(dir, entry.name);
+
+        if (entry.name === ".git" || checkouts.has(keyOf(full))) {
+          continue;
+        }
+
+        if (!entry.isDirectory()) {
+          if (listed(name)) {
+            shown.push(name);
+          }
+
+          continue;
+        }
+
+        const below = files.filter((file) => file.startsWith(`${name}/`));
+        const whole = below.every(listed);
+        const ignoredFolder = isIgnored(name);
+
+        if (whole && (below.length > 0 || ignoredFolder)) {
+          shown.push(`${name}/`);
+        }
+
+        if (!(whole && ignoredFolder)) {
+          visit(full, `${name}/`);
+        }
+      }
+    };
+
+    visit(cwd, "");
+
+    return shown;
+  };
+
   const blobsOf = (files: ReadonlyMap<string, Buffer>) =>
     new Map(
       [...files].map(([name, bytes]) => {
@@ -1473,6 +1517,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     "-z",
     "--exclude-standard",
     "--ignored",
+    "--directory",
   ]);
 
   const lsFiles = (
@@ -1511,10 +1556,12 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     const standard = args.includes("--exclude-standard");
     const only = args.includes("--ignored");
+    const folders = args.includes("--directory");
 
     if (
       !(args.includes("--others") || args.includes("-o")) ||
       (only && !standard) ||
+      (folders && !only) ||
       args.some((arg) => !LS_OTHERS.has(arg))
     ) {
       return unmodelled(["ls-files", ...args]);
@@ -1533,9 +1580,15 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return only ? !kept.has(name) : kept.has(name);
     };
 
+    const listed = (name: string) =>
+      tracked?.has(name) !== true && wanted(name);
+
+    const names = folders
+      ? ignoredFolders(cwd, [...all.keys()], listed)
+      : [...all.keys()].filter(listed);
+
     return ok(
-      [...all.keys()]
-        .filter((name) => tracked?.has(name) !== true && wanted(name))
+      names
         .toSorted()
         .map((name) => `${name}${end}`)
         .join("")

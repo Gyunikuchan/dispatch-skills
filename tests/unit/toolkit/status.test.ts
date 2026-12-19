@@ -1089,15 +1089,19 @@ test("compact status reports plan-pending before binding, including an empty led
       ),
       0
     );
-    assert.deepEqual(
+
+    const { evidence, ...unreadable } = narrow(
       JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
-      {
-        next: "inspect",
-        reason: "state-unreadable",
-        action: "status show",
-        evidence: "invalid record at seq 99",
-      }
+      withFields({ evidence: text })
     );
+
+    // The cause that follows the sequence is the JSON parser's own text.
+    assert.match(evidence, /^invalid record at seq 99: ./u);
+    assert.deepEqual(unreadable, {
+      next: "inspect",
+      reason: "state-unreadable",
+      action: "status show",
+    });
   } finally {
     f.cleanup();
   }
@@ -6045,18 +6049,27 @@ const mustFinding = (fields: JsonObject = {}) => ({
   ...fields,
 });
 
-/** Saves round `number` of the design review; `findings` marks it finished. */
-const seedDesignRound = (
-  d: DesignFixture,
+interface RoundSeed {
+  review: string;
+  artifact: string;
+  target: string | null | undefined;
+  specHash?: string | null | undefined;
+  findings?: JsonObject[] | undefined;
+  /** Drops the spec entry that every applicable round records. */
+  noSpec?: boolean | undefined;
+}
+
+/** Saves round `number` of `review`; `findings` marks it finished. */
+const seedRound = (
+  f: ReturnType<typeof sessionFixture>,
   number: number,
-  {
-    target = d.hashes().design,
-    findings,
-  }: { target?: string | null | undefined; findings?: JsonObject[] } = {}
+  { review, artifact, target, specHash, findings, noSpec }: RoundSeed
 ) => {
   const dir = path.join(
-    d.f.session,
-    ...REVIEW_ROOT.split("/"),
+    f.session,
+    ".state",
+    "reviews",
+    review,
     `round-${number}`
   );
 
@@ -6078,30 +6091,48 @@ const seedDesignRound = (
           reserve: false,
         },
       ],
-      spec: {
-        path: fs.realpathSync.native(path.join(d.f.root, "mission.spec.md")),
-        hash: d.hashes().spec,
-      },
-      artifactPath: fs.realpathSync.native(
-        path.join(d.f.root, "work.design.md")
-      ),
+      ...(noSpec !== true && {
+        spec: {
+          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+          hash: specHash,
+        },
+      }),
+      artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
     })
   );
 
   if (findings !== undefined) {
     fs.writeFileSync(
       path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: DESIGN_REVIEW,
-        round: number,
-        findings,
-        failed: [],
-      })
+      JSON.stringify({ review, round: number, findings, failed: [] })
     );
   }
 
   return dir;
 };
+
+/** Saves round `number` of the design review; `findings` marks it finished. */
+const seedDesignRound = (
+  d: DesignFixture,
+  number: number,
+  {
+    target = d.hashes().design,
+    findings,
+    noSpec,
+  }: {
+    target?: string | null | undefined;
+    findings?: JsonObject[];
+    noSpec?: boolean;
+  } = {}
+) =>
+  seedRound(d.f, number, {
+    review: DESIGN_REVIEW,
+    artifact: "work.design.md",
+    target,
+    specHash: d.hashes().spec,
+    findings,
+    noSpec,
+  });
 
 const ruleFinding = async (
   d: DesignFixture,
@@ -6135,6 +6166,25 @@ const rejectMustFinding = async (d: DesignFixture) => {
 };
 
 const ROUND_FILE = `${REVIEW_ROOT}/round-1/round.json`;
+
+/** Opens the native slot of a saved round, so the round awaits its reply. */
+const openNativeSlot = (dir: string) => {
+  const slot = path.join(dir, "gen-1", "slots", "claude[0].json");
+  const reply = path.join(dir, "gen-1", "replies", "claude[0].abcdef.md");
+
+  fs.mkdirSync(path.dirname(slot), { recursive: true });
+  fs.mkdirSync(path.dirname(reply), { recursive: true });
+  fs.writeFileSync(
+    slot,
+    JSON.stringify({
+      slot: "claude[0]",
+      state: "native",
+      platform: "claude",
+      attempt: "claude[0]#abcdef",
+      replyPath: reply,
+    })
+  );
+};
 
 const DESIGN_REVIEW_CASES: readonly {
   name: string;
@@ -6180,22 +6230,7 @@ const DESIGN_REVIEW_CASES: readonly {
   {
     name: "an unfinished round with an open native slot is native-pending",
     seed: (d) => {
-      const dir = seedDesignRound(d, 1);
-      const slot = path.join(dir, "gen-1", "slots", "claude[0].json");
-      const reply = path.join(dir, "gen-1", "replies", "claude[0].abcdef.md");
-
-      fs.mkdirSync(path.dirname(slot), { recursive: true });
-      fs.mkdirSync(path.dirname(reply), { recursive: true });
-      fs.writeFileSync(
-        slot,
-        JSON.stringify({
-          slot: "claude[0]",
-          state: "native",
-          platform: "claude",
-          attempt: "claude[0]#abcdef",
-          replyPath: reply,
-        })
-      );
+      openNativeSlot(seedDesignRound(d, 1));
     },
     expected: reviewStep("native-pending", {
       round: ROUND_FILE,
@@ -6243,6 +6278,13 @@ const DESIGN_REVIEW_CASES: readonly {
       seedDesignRound(d, 1, { target: OLD_TARGET, findings: [] });
     },
     expected: reviewStep("target-moved", { round: ROUND_FILE }),
+  },
+  {
+    name: "a round without a spec path is skipped, so design-approval-pending stays",
+    seed: (d) => {
+      seedDesignRound(d, 1, { findings: [], noSpec: true });
+    },
+    expected: reviewStep("design-approval-pending"),
   },
   {
     name: "a settled round at the current design keeps design-approval-pending",
@@ -6556,6 +6598,160 @@ test("a plan round the brief cannot render routes approval-pending and the statu
     f.cleanup();
   }
 });
+
+// SECTION: plan review resume
+
+const PLAN_REVIEW = "plan-work.plan";
+const PLAN_ROUND_FILE = `.state/reviews/${PLAN_REVIEW}/round-1/round.json`;
+
+const seedPlanRound = (
+  f: ReturnType<typeof sessionFixture>,
+  number: number,
+  {
+    target = artifactHash("plan", PLAN),
+    findings,
+  }: { target?: string; findings?: JsonObject[] } = {}
+) =>
+  seedRound(f, number, {
+    review: PLAN_REVIEW,
+    artifact: "work.plan.md",
+    target,
+    specHash: artifactHash("spec", "mission"),
+    findings,
+  });
+
+const PLAN_REVIEW_CASES: readonly {
+  name: string;
+  seed: (f: ReturnType<typeof sessionFixture>) => Promise<void> | void;
+  expected: JsonObject;
+}[] = [
+  {
+    name: "no round keeps approval-pending",
+    seed: () => {},
+    expected: {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    },
+  },
+  {
+    name: "an unfinished round is round-pending",
+    seed: (f) => {
+      seedPlanRound(f, 1);
+    },
+    expected: {
+      next: "review",
+      reason: "round-pending",
+      action: "review run",
+      round: PLAN_ROUND_FILE,
+    },
+  },
+  {
+    name: "an unfinished round with an open native slot is native-pending",
+    seed: (f) => {
+      openNativeSlot(seedPlanRound(f, 1));
+    },
+    expected: {
+      next: "inspect",
+      reason: "native-pending",
+      action: "review run",
+      round: PLAN_ROUND_FILE,
+      evidence: `.state/reviews/${PLAN_REVIEW}/round-1/gen-1/slots/claude[0].json`,
+    },
+  },
+  {
+    name: "an unruled finding of an earlier round is findings-pending",
+    seed: (f) => {
+      seedPlanRound(f, 1, { findings: [mustFinding()] });
+      seedPlanRound(f, 2, { findings: [] });
+    },
+    expected: {
+      next: "adjudicate",
+      reason: "findings-pending",
+      action: "adjudicate",
+      evidence: `.state/reviews/${PLAN_REVIEW}/round-1/findings.json`,
+    },
+  },
+  {
+    name: "an unfinished round of an older plan is target-moved",
+    seed: (f) => {
+      seedPlanRound(f, 1, { target: OLD_TARGET });
+    },
+    expected: {
+      next: "review",
+      reason: "target-moved",
+      action: "review run",
+      round: PLAN_ROUND_FILE,
+    },
+  },
+  {
+    name: "a rejected MUST that awaits confirmation is review-required",
+    seed: async (f) => {
+      seedPlanRound(f, 1, { findings: [mustFinding()] });
+      await appendRecords(
+        f.session,
+        {
+          kind: "ruling",
+          key: "ruling:rejected",
+          by: "orchestrator",
+          data: {
+            subject: `review:${PLAN_REVIEW}:R1-F001`,
+            ruling: "rejected",
+            rationale: "Reason",
+          },
+        },
+        f.deps
+      );
+    },
+    expected: {
+      next: "review",
+      reason: "review-required",
+      action: "review run",
+    },
+  },
+  {
+    name: "a finished review keeps approval-pending",
+    seed: (f) => {
+      seedPlanRound(f, 1, { findings: [] });
+    },
+    expected: {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    },
+  },
+  {
+    name: "a round without a spec path is skipped, so approval-pending stays",
+    seed: (f) => {
+      seedRound(f, 1, {
+        review: PLAN_REVIEW,
+        artifact: "work.plan.md",
+        target: artifactHash("plan", PLAN),
+        findings: [],
+        noSpec: true,
+      });
+    },
+    expected: {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    },
+  },
+];
+
+for (const { name, seed, expected } of PLAN_REVIEW_CASES) {
+  test(`an unapproved plan resumes at its open review step: ${name}`, async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      await bindPlan(f);
+      await seed(f);
+      assert.deepEqual(await resumeCompact(f), expected);
+    } finally {
+      f.cleanup();
+    }
+  });
+}
 
 test("status show reports the owed lite round", async () => {
   const f = sessionFixture({ memory: true });

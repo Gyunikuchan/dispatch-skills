@@ -23,6 +23,7 @@ import type {
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
+import { pause, removeReleasedTree } from "./helpers/released-tree.ts";
 
 type Scenario =
   | "inspect"
@@ -36,10 +37,6 @@ type Scenario =
   | "closed-stdio-success"
   | "closed-stdio-failure";
 
-const pause = (ms: number) => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
 // Deadline of a fixture whose timeout is the stimulus; it counts only once the fixture has started (see `held` and `untilStarted`).
 const FIXTURE_TIMEOUT_MS = 1500;
 
@@ -50,14 +47,6 @@ const SETTLE_CEILING_MS = 30_000;
 const TEARDOWN_SLACK_MS = 2100;
 
 const PID_FILE_WAIT_MS = 5000;
-
-// Windows releases a killed tree's directory handles after it reports exit, and load stretches that gap past a second; removal retries for about 20 s, which a leaked live process still never passes.
-const RELEASED_TREE_RM = {
-  recursive: true,
-  force: true,
-  maxRetries: 20,
-  retryDelay: 100,
-};
 
 const pidWritten = (pidPath: string) =>
   fs.existsSync(pidPath) && fs.readFileSync(pidPath, "utf-8") !== "";
@@ -310,7 +299,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   const cleanup = async () => {
     await stopDescendant();
 
-    fs.rmSync(root, RELEASED_TREE_RM);
+    removeReleasedTree(root);
   };
 
   return {
@@ -460,7 +449,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
         fs.existsSync(`${fixture.request.logPath}.introspect-config`),
         false
       );
-      fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
+      removeReleasedTree(fixture.worktree);
       assert.equal(fs.existsSync(fixture.worktree), false);
     } finally {
       await fixture.cleanup();
@@ -608,7 +597,7 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
           }
 
           try {
-            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
+            removeReleasedTree(fixture.worktree);
           } catch (error) {
             assert.fail(
               `${scenario} worktree removal failed after the run settled: ${String(error)}`
@@ -706,7 +695,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
               false,
               "a confirmed POSIX process group exit must preserve the CLI result"
             );
-            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
+            removeReleasedTree(fixture.worktree);
             assert.equal(fs.existsSync(fixture.worktree), false);
           }
         } finally {
@@ -765,7 +754,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
         await assertOwnedProcessExited(
           await readChildPid(hanging.childPidPath)
         );
-        fs.rmSync(hanging.worktree, RELEASED_TREE_RM);
+        removeReleasedTree(hanging.worktree);
 
         return true;
       } finally {
@@ -825,7 +814,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
 
       await checkLifecycle(true);
       await checkLifecycle(false);
-      fs.rmSync(unsupported.worktree, RELEASED_TREE_RM);
+      removeReleasedTree(unsupported.worktree);
     } finally {
       process.env["PATH"] = originalPath;
 
@@ -907,7 +896,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             assert.equal(ownedProcessAlive(childPid), true);
           } else {
             await assertOwnedProcessExited(childPid);
-            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
+            removeReleasedTree(fixture.worktree);
           }
         } finally {
           await fixture.cleanup();
@@ -995,7 +984,7 @@ test("nodeProbeSpawn tears down a timed-out process tree and leaves no files", a
       }
     }
 
-    fs.rmSync(root, RELEASED_TREE_RM);
+    removeReleasedTree(root);
   }
 });
 
@@ -1023,7 +1012,7 @@ test(
 
       assert.deepEqual([output.exit, output.stdout], [0, "version label"]);
     } finally {
-      fs.rmSync(root, RELEASED_TREE_RM);
+      removeReleasedTree(root);
     }
   }
 );
@@ -1059,7 +1048,7 @@ test(
         }
       }
 
-      fs.rmSync(root, RELEASED_TREE_RM);
+      removeReleasedTree(root);
     }
   }
 );

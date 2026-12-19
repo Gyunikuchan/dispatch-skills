@@ -597,7 +597,10 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
           (warning) =>
             warning.startsWith(
               "no plan check earned credit for 2 command(s)"
-            ) && warning.endsWith(`(${why}); run \`check run --reuse\``)
+            ) &&
+            warning.endsWith(
+              `(${why}); ${why === "dirty" ? "commit or discard the work, then run" : "run"} \`check run --reuse\``
+            )
         ),
         name
       );

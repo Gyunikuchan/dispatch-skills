@@ -540,14 +540,14 @@ export const reactivateSession = (
   sessionDir: string,
   repositoryRoot: string
 ) => {
-  const fault = sessionOwnershipFault(
-    sessionDir,
-    repositoryRoot,
-    readManifest(sessionDir)
-  );
+  const manifest = readManifest(sessionDir);
+  const fault = sessionOwnershipFault(sessionDir, repositoryRoot, manifest);
 
+  // A worktree of the same repository has another root, so the message names the folder that owns the session.
   if (fault === "different-repository") {
-    throw new Error(`Session belongs to a different repository: ${sessionDir}`);
+    throw new Error(
+      `Session belongs to a different repository folder: ${sessionDir}; run the command from ${manifest.repositoryRoot}`
+    );
   }
 
   if (fault === "outside-root") {

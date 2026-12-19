@@ -60,7 +60,7 @@ import {
   withBindHashes,
 } from "./ledger.ts";
 import { ToolError } from "./output.ts";
-import { isPhase, latest } from "./records.ts";
+import { isKind, isPhase, latest } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
@@ -120,6 +120,7 @@ interface SeedSource {
   sessionId: string;
   designPath: string;
   seeds: RecordInput[];
+  edits: RecordInput[];
   hashes: Hashes;
   admit: (increment: string) => void;
 }
@@ -254,12 +255,33 @@ const readSeedSource = (
     },
   ];
 
+  // The child gate follows the same chain: recorded spec edits from the last one that starts at the confirmed hash.
+  const specEdits = fold.records.filter(
+    (row) => isKind(row, "edit") && row.data["artifact"] === "spec"
+  );
+
+  const chainStart = specEdits.findLastIndex(
+    (row) => row.data["before"] === confirm.data["spec"]
+  );
+
+  const edits: RecordInput[] =
+    chainStart === -1
+      ? []
+      : specEdits.slice(chainStart).map((row) => ({
+          kind: "edit",
+          key: row.key,
+          by: row.by,
+          ...(row.quote !== undefined && { quote: row.quote }),
+          data: row.data,
+        }));
+
   return {
     design,
     repositoryRoot: designManifest.repositoryRoot,
     sessionId: designManifest.sessionId,
     designPath,
     seeds,
+    edits,
     hashes,
     admit,
   } satisfies SeedSource;
@@ -276,7 +298,7 @@ export const seedIncrement = async ({
   phases,
 }: SeedOptions) => {
   const source = readSeedSource(designSession, repositoryRoot, phases);
-  const { design, designPath, seeds, hashes } = source;
+  const { design, designPath, seeds, edits, hashes } = source;
 
   source.admit(increment);
 
@@ -318,7 +340,7 @@ export const seedIncrement = async ({
           increment,
           objective,
         }),
-        stampRecords(seeds, 1, instant).map((row) =>
+        stampRecords([...seeds, ...edits], 1, instant).map((row) =>
           row.kind === "bind" ? withBindHashes(row, hashes) : row
         )
       );
@@ -326,6 +348,15 @@ export const seedIncrement = async ({
       return { dir: fs.realpathSync(dir), reused: false };
     }
   );
+
+  // A reused session that a later spec edit left behind takes the recorded edits; its key dedupe skips those already present.
+  if (
+    located.reused &&
+    edits.length > 0 &&
+    !confirmGate(foldLedger(located.dir), hashes.spec).allowed
+  ) {
+    await appendRecords(located.dir, edits, deps);
+  }
 
   // A crash after the session is created lands here on the next run, so the record is appended once.
   const sessionDir = `${SESSION_ROOT}/${path.basename(located.dir)}`;

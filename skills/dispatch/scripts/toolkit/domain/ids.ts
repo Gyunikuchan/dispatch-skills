@@ -137,7 +137,7 @@ export const isGitObjectId = whole(GIT_OBJECT_ID);
 /** The subject of a ruling on a review finding. The review charset excludes path separators, so a parsed review names a directory inside the session reviews. */
 export const REVIEW_SUBJECT = prefixed(
   "review:",
-  "review:<review>:<finding>",
+  "review:<review>:R<n>-F<nnn>",
   `(?<review>[A-Za-z0-9][A-Za-z0-9._-]*):(?<finding>${FINDING_ID_SOURCE})`
 );
 

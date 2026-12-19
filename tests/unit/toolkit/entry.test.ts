@@ -1186,7 +1186,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     );
     assert.deepEqual(corrupt.doctor["ledger"], {
       status: "fault",
-      error: `invalid record at seq ${corruptSeq}`,
+      error: `invalid record at seq ${corruptSeq}, kind not-a-ledger-kind: record.kind is invalid; expected one of ${KINDS.join(", ")}`,
     });
     assert.deepEqual(
       Object.keys(narrow(corrupt.doctor["coding"], jsonObject)),

@@ -893,6 +893,42 @@ test("re-check closes only at the latest head that a later record advanced, else
   assert.equal(early(C), false);
 });
 
+test("a closed re-check stays closed when a later fix lands, and that fix reads as unaddressed", () => {
+  const closedThen = (...rows: Row[]) =>
+    ledger(
+      opened(),
+      proofAt(1, A),
+      fix(B),
+      recheck(2, B),
+      proofAt(2, B, { covers: [B] }),
+      ...rows
+    );
+
+  const rows = closedThen(fix(C));
+
+  assert.equal(closed(rows), true);
+  assert.deepEqual(states(rows), [
+    [B, "re-checked"],
+    [C, "unaddressed"],
+  ]);
+
+  // the closing record must still name the head expected at its own record
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        recheck(2, B),
+        fix(C),
+        proofAt(2, B, { covers: [B] }),
+        fix(D)
+      )
+    ),
+    false
+  );
+});
+
 // SECTION: current proof and re-check
 test("current proof is blocked while a re-check follows it and returns once a covering verification or rulings close it", () => {
   assert.equal(

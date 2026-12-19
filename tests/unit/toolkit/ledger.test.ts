@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -102,6 +105,94 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     const callResult7 = await call({ ...note, key: "c" });
 
     assert.equal(callResult7.o.reason, "ledger-corrupt");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a corrupt row names its sequence, its kind when readable and the failing field", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const stored = {
+      seq: 7,
+      at: "2026-01-01T00:00:00.000Z",
+      by: "orchestrator",
+      key: "bad",
+    };
+
+    const corrupt = (record: string) => {
+      writeDb(f.session, (tx) => {
+        tx.prepare("DELETE FROM ledger").run();
+        tx.prepare(
+          "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (7, 'note', 'bad', 'orchestrator', 'x', ?)"
+        ).run(record);
+      });
+
+      try {
+        foldLedger(f.session);
+      } catch (error) {
+        return narrow(error, refusal);
+      }
+
+      return assert.fail("the fold read a corrupt row");
+    };
+
+    const field = corrupt(
+      JSON.stringify({ ...stored, kind: "note", data: {} })
+    );
+
+    assert.equal(field.reason, "ledger-corrupt");
+    assert.match(
+      field.message ?? "",
+      /^invalid record at seq 7, kind note: .*data\.text/u
+    );
+
+    // An unreadable kind stays out of the message.
+    for (const record of ["not json", JSON.stringify({ ...stored, kind: 5 })]) {
+      const unreadable = corrupt(record).message ?? "";
+
+      assert.match(unreadable, /^invalid record at seq 7: ./u, record);
+    }
+
+    const moved = corrupt(
+      JSON.stringify({ ...stored, seq: 8, kind: "note", data: { text: "x" } })
+    );
+
+    assert.match(
+      moved.message ?? "",
+      /^invalid record at seq 7, kind note: seq is 8/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a stored review ruling with a malformed subject still folds", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: 1,
+          at: "2026-01-01T00:00:00.000Z",
+          kind: "ruling",
+          by: "orchestrator",
+          key: "legacy",
+          data: {
+            subject: "review:finding",
+            ruling: "rejected",
+            rationale: "Verified",
+          },
+        },
+      ]);
+    });
+
+    assert.deepEqual(
+      foldLedger(f.session).records.map((row) => row.data["subject"]),
+      ["review:finding"]
+    );
   } finally {
     f.cleanup();
   }

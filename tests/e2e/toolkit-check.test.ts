@@ -9,7 +9,7 @@ import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 // The rest of `check run` (evidence, reuse, mutation, waivers) runs against the Git model in
 // tests/unit/toolkit/check-*.test.ts; this case keeps the real process, index and ignore-rule path.
-test("binds evidence to the real tree of the integration worktree, ignoring ignored files and flagging untracked ones", async () => {
+test("binds evidence to the real tree of the integration worktree, ignoring ignored files and refusing untracked ones", async () => {
   const f = await toolkitRepo();
 
   try {
@@ -46,14 +46,11 @@ test("binds evidence to the real tree of the integration worktree, ignoring igno
 
     fs.writeFileSync(path.join(f.integration, "new.txt"), "new");
 
+    const count = rows().length;
     const dirty = await f.run(["check", "run"]);
 
-    assert.equal(dirty.output.reason, "dirty");
-    assert.equal(defined(rows().at(-1), "row").data["clean"], false);
-    assert.notEqual(
-      defined(rows().at(-1), "row").data["tree"],
-      evidence["tree"]
-    );
+    assert.equal(dirty.output.reason, "integration-dirty");
+    assert.equal(rows().length, count);
   } finally {
     f.cleanup();
   }

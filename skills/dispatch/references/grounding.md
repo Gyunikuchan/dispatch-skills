@@ -4,13 +4,13 @@ The [base layer](../SKILL.md#base-orchestrator-layer) owns when to ground and wh
 
 ## Phases
 
-Each phase uses one map explorer. Its linted map survives compaction, shows staleness through its `Commit:` and feeds the next phase. Research explorers may run beside it on independent topics and reply inline. Earlier grounding can replace the request phase, or narrow it to the missing or stale questions; the other phases always run before the authoring they serve.
+Each phase uses one map explorer. Its linted map survives compaction, shows staleness through `Commit:` and feeds the next phase. Research explorers may run beside it on independent topics, replying inline. Earlier grounding can replace the request phase or narrow it to missing or stale questions; later phases always run before the authoring they serve. `<slug>` is the request artifacts' shared short kebab-case name.
 
 | Phase | When | Questions from | Map in `<session>/` |
 | --- | --- | --- | --- |
-| Request | Every run, unless earlier grounding replaces it | The request | `<slug>.spec.context.md` |
-| Scope round | After `confirm`, before authoring any plan or design except an increment plan | The confirmed spec's REQs and DECs, then planning needs | `<slug>.plan.context.md` or `<slug>.design.context.md` |
-| Increment | Before authoring each increment plan, because earlier increments change repository facts | The increment's objective, its local seams, consumers and invariants, and any `Grounding leads:` to verify | `<increment-slug>.plan.context.md` |
+| Request | Every run, unless replaced | The request | `<slug>.spec.context.md` |
+| Scope round | After `confirm`, before any plan or design except an increment plan | The confirmed spec's REQs and DECs, then planning needs | `<slug>.plan.context.md` or `<slug>.design.context.md` |
+| Increment | Before each increment plan, because earlier increments change repository facts | The increment's objective, local seams, consumers, invariants and `Grounding leads:` to verify | `<increment-slug>.plan.context.md` |
 
 ## Launch
 

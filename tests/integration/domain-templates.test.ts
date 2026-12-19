@@ -1128,6 +1128,32 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
   }
 });
 
+test("increment, test-cleanup, verifier and fix-review-lite briefs render inserted text that quotes a slot name", () => {
+  for (const name of [
+    "increment-orchestrator-brief.md",
+    "test-cleanup-brief.md",
+    "verifier-brief.md",
+    "fix-review-lite-brief.md",
+  ]) {
+    const brief = readFileSync(new URL(name, root), "utf-8");
+
+    const slots = Object.fromEntries(
+      [...brief.matchAll(/\{\{(?<cap1>\w+)\}\}/gu)].map(([, slot]) => [
+        defined(slot),
+        "quoted {{slot}} name",
+      ])
+    );
+
+    const rendered = renderTemplate(name, brief, { slots });
+    assert.ok(rendered.includes("quoted {{slot}} name"), name);
+    assert.throws(
+      () => renderTemplate(name, brief, { slots: {} }),
+      /Unknown .* brief slot/u,
+      name
+    );
+  }
+});
+
 test("review prompt docs state the scope strings the toolkit fills", () => {
   const codeDoc = readFileSync(new URL("review-prompt-code.md", root), "utf-8");
 

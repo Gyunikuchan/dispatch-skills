@@ -15,7 +15,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
-import { summaryWithItems, ToolError } from "./output.ts";
+import { refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 
@@ -369,6 +369,17 @@ export const checkRun = async (ctx: HandlerContext) => {
   }
 
   const integration = await openIntegration(ctx);
+
+  // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
+  if (
+    (await testedTree(deps, session, integration.path)) !==
+    (await headTree(deps, integration.path))
+  ) {
+    refuse(
+      "integration-dirty",
+      "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"
+    );
+  }
 
   const env: RunEnv = {
     session,

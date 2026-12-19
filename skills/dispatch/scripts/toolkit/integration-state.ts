@@ -492,14 +492,12 @@ const prefixFold = (fold: Fold, seq: number): Fold => ({
   records: fold.records.filter((row) => row.seq <= seq),
 });
 
-/** A re-check is closed by a later integration verification at the expected head that proves with empty `open` and covers every fix still unaddressed before it, among those owed at the re-check or made after it, or by unaffected rulings after it for every fix that was unaddressed at the re-check when no record advanced the head since. An empty set of unaddressed fixes closes nothing through rulings. */
+/** A re-check is closed by a later integration verification at the head expected at that record (a fix after it never reopens the re-check) that proves with empty `open` and covers every fix still unaddressed before it, among those owed at the re-check or made after it, or by unaffected rulings after it for every fix that was unaddressed at the re-check when no record advanced the head since. An empty set of unaddressed fixes closes nothing through rulings. */
 export const isRecheckClosed = (
   fold: Fold,
   opening: number,
   recheck: LedgerRecord
 ): boolean => {
-  const head = expectedHead(fold, recheck);
-
   const owed = new Set(
     lateFixes(prefixFold(fold, recheck.seq))
       .fixes.filter((fix) => fix.state === "unaddressed")
@@ -513,7 +511,7 @@ export const isRecheckClosed = (
       isIntegrationTarget(row) &&
       row.data["outcome"] !== "no-op" &&
       emptyOpen(row) &&
-      row.data["head"] === head &&
+      row.data["head"] === expectedHead(prefixFold(fold, row.seq), recheck) &&
       lateFixes(prefixFold(fold, row.seq - 1))
         .fixes.filter((fix) => fix.state === "unaddressed")
         .every((fix) => coversOf(row).includes(fix.commit))
@@ -525,7 +523,7 @@ export const isRecheckClosed = (
 
   return (
     owed.size > 0 &&
-    head === textValue(recheck.data["head"]) &&
+    expectedHead(fold, recheck) === textValue(recheck.data["head"]) &&
     [...owed].every(
       (commit) =>
         unaffectedRuling(fold.records, commit, recheck.seq) !== undefined

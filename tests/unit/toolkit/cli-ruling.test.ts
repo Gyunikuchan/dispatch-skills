@@ -723,11 +723,9 @@ describe("inspection rulings", () => {
       await bind();
       await openIntegration();
 
-      const calls: string[][] = [];
-
-      f.deps.run = async (argv) => {
+      // The checkout reads as clean: every Git read returns the head tree.
+      f.deps.run = async () => {
         await Promise.resolve();
-        calls.push(argv);
 
         return { exit: 0, stdout: `${TREE}\n`, stderr: "" };
       };
@@ -738,10 +736,6 @@ describe("inspection rulings", () => {
 
       assert.equal(first.exit, 0, first.output.summary);
       assert.equal(first.value?.warnings, undefined);
-      assert.deepEqual(
-        calls.map((argv) => argv.slice(1)),
-        [["rev-parse", "HEAD^{tree}"]]
-      );
 
       const stored = defined(
         foldLedger(f.session).records.findLast((row) => row.kind === "ruling")

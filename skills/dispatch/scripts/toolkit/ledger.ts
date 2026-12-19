@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
@@ -81,16 +82,29 @@ export const foldLedger = (session: string): Fold => {
   const records: LedgerRecord[] = [];
 
   for (const { seq, record } of readDb(session, ledgerRecords)) {
+    let kind = "";
+
     try {
-      const stored = validateRecord(parseJson(record), true);
+      const parsed = parseJson(record);
+
+      // The kind shows even when validation refuses the rest of the record.
+      if (isRecord(parsed) && typeof parsed["kind"] === "string") {
+        kind = `, kind ${parsed["kind"]}`;
+      }
+
+      const stored = validateRecord(parsed, true);
 
       if (stored.seq !== seq) {
-        throw new Error("seq");
+        throw new Error(`seq is ${stored.seq}, not the row number`);
       }
 
       records.push(stored);
-    } catch {
-      throw new ToolError(2, "ledger-corrupt", `invalid record at seq ${seq}`);
+    } catch (error) {
+      throw new ToolError(
+        2,
+        "ledger-corrupt",
+        `invalid record at seq ${seq}${kind}: ${errorMessage(error)}`
+      );
     }
   }
 
@@ -279,7 +293,7 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
   // The review charset has no separator or leading dot, so the file stays inside the session reviews; `..` is refused by name.
   if (parsed === null || parsed.review.includes("..")) {
     refuseCorrection(
-      "data.subject must be review:<review>:<finding> with a finding ID such as R1-F001"
+      "data.subject must be review:<review>:R<n>-F<nnn>, with no `..` in the review name"
     );
   }
 
@@ -546,7 +560,7 @@ const prepareFlat = (
   return { data, warnings };
 };
 
-/** The tree of the open integration checkout that an append binds to, and whether the checkout holds uncommitted work (read only when asked). */
+/** The tree of the open integration checkout that an append binds to, and whether the checkout holds uncommitted work. */
 interface TreeBinding {
   tree: string;
   dirty: boolean;
@@ -568,12 +582,11 @@ const stampTree = <R extends RecordInput<"ruling" | "manual-complete">>(
   },
 });
 
-/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. `withDirty` also reads whether the checkout holds uncommitted work. */
+/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. */
 const integrationHeadTree = async (
   session: string,
   fold: Fold,
-  { run }: Partial<GitDeps>,
-  withDirty: boolean
+  { run }: Partial<GitDeps>
 ): Promise<TreeBinding | null> => {
   // NOTE: a caller without Git deps (some unit callers) binds no tree.
   if (run === undefined) {
@@ -592,7 +605,7 @@ const integrationHeadTree = async (
 
     return {
       tree,
-      dirty: withDirty && (await testedTree({ run }, session, cwd)) !== tree,
+      dirty: (await testedTree({ run }, session, cwd)) !== tree,
     };
   } catch {
     // A checkout that Git cannot read binds no tree.
@@ -806,19 +819,23 @@ const prepareRecord = (
   const validated =
     checked.kind === "bind" ? normalizedBind(checked, root) : checked;
 
-  if (isKind(validated, "manual-complete") && binding?.dirty === true) {
+  const manual = isKind(validated, "manual-complete");
+
+  const judged =
+    manual ||
+    (isKind(validated, "ruling") &&
+      INSPECTION_SUBJECT.has(validated.data["subject"]));
+
+  if (judged && binding?.dirty === true) {
     refuse(
       "integration-dirty",
-      "manual-complete refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree the user judged"
+      `${manual ? "manual-complete" : "inspection ruling"} refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree that was judged`
     );
   }
 
-  const record =
-    isKind(validated, "manual-complete") ||
-    (isKind(validated, "ruling") &&
-      INSPECTION_SUBJECT.has(validated.data["subject"]))
-      ? stampTree(validated, binding?.tree ?? null)
-      : validated;
+  const record = judged
+    ? stampTree(validated, binding?.tree ?? null)
+    : validated;
 
   const key = record.key ?? defaultKey(record);
   const existing = fold.records.find((row) => row.key === key);
@@ -1012,12 +1029,11 @@ const commitBatch = async (
   options: AppendRecordsOptions & { external?: boolean } = {}
 ) => {
   // One read serves the batch: an inspection or a user decision binds the tree that evidence binds to at this append.
-  const judged = items.some((item) => isManualComplete(item));
-
-  const binding =
-    judged || items.some((item) => isInspectionRuling(item))
-      ? await integrationHeadTree(session, fold, deps, judged)
-      : null;
+  const binding = items.some(
+    (item) => isManualComplete(item) || isInspectionRuling(item)
+  )
+    ? await integrationHeadTree(session, fold, deps)
+    : null;
 
   const working: Fold = {
     records: [...fold.records],

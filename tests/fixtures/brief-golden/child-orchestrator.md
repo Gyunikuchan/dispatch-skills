@@ -78,7 +78,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 
 ## Windows
 
-In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before piping non-ASCII stdin (`-`), or pass a file.
+In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncoding = [Text.Encoding]::UTF8` and pipe to `-`.
 
 ## Diagnostics
 

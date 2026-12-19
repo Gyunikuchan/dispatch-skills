@@ -9,6 +9,7 @@ import type {
   ProcessProgram,
   ProcessSubject,
 } from "../helpers/process-port-contract.ts";
+import { removeReleasedTree } from "./helpers/released-tree.ts";
 
 let root = "";
 
@@ -17,13 +18,7 @@ before(() => {
 });
 
 after(() => {
-  // NOTE: Windows releases a killed child's directory handle after it reports exit.
-  fs.rmSync(root, {
-    recursive: true,
-    force: true,
-    maxRetries: 20,
-    retryDelay: 100,
-  });
+  removeReleasedTree(root);
 });
 
 /** The Node program for `program`; it ends by itself, so no write races a `process.exit`. */

@@ -1104,7 +1104,7 @@ describe("CLI payload forms", () => {
           marker: "Check CLI inputs",
           // The bound plan holds commands, and the session has no credited check.
           warnings: [
-            "no plan check earned credit for 2 command(s): the checkout has uncommitted changes (dirty); run `check run --reuse`",
+            "no plan check earned credit for 2 command(s): the checkout has uncommitted changes (dirty); commit or discard the work, then run `check run --reuse`",
           ],
         },
       ];

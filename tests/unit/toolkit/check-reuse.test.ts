@@ -271,33 +271,35 @@ describe("toolkit check reuse", () => {
 
       const dirty = await r.run(["check", "run", "--reuse"]);
 
-      assert.equal(dirty.output.reason, "dirty");
-      assert.equal(narrow(dirty.value, isCheckRun).reused, 0);
+      // The refusal starts no command and stores no evidence, so it serves nothing and costs nothing.
+      assert.equal(dirty.output.reason, "integration-dirty");
 
       fs.rmSync(path.join(r.integration, "dirty.txt"));
 
       const cleanRun = await r.run(["check", "run", "--reuse"]);
       const clean = narrow(cleanRun.value, isCheckRun);
 
-      // The dirty run is each command's latest result, so no earlier pass stands to serve.
-      assert.equal(clean.executed, 2);
-      assert.equal(clean.reused, 0);
+      // The refused run left each command's latest pass in place, so the clean tree serves both.
+      assert.equal(clean.executed, 0);
+      assert.equal(clean.reused, 2);
     } finally {
       r.cleanup();
     }
 
-    for (const [label, command, reason, next] of [
+    for (const [label, command, reason, next, starts] of [
       [
         "mutating",
         "node -e \"require('fs').writeFileSync('src/file.ts','mutated')\"",
         "mutated",
-        "dirty",
+        "integration-dirty",
+        1,
       ],
       [
         "failing",
         'node -e "process.exit(7)"',
         "checks-failed",
         "checks-failed",
+        2,
       ],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
@@ -312,11 +314,11 @@ describe("toolkit check reuse", () => {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
         const second = await bad.run(["check", "run", "--reuse"]);
 
-        // A mutating command leaves its change in the checkout, so the next run is dirty.
+        // A mutating command leaves its change in the checkout, so the next run refuses before it starts a command.
         assert.equal(second.output.reason, next, label);
         assert.equal(
           bad.shells.filter((shell) => shell.command === command).length,
-          2,
+          starts,
           label
         );
       } finally {

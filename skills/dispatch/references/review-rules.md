@@ -65,7 +65,7 @@ Level policy selects roster and round caps at round 1; a later level change move
 
 **Final round.** At the final completed round at or past the saved round-1 cap:
 
-- Rule each SHOULD finding by the same test and apply the accepted ones; an applied fix needs no review round solely for itself.
+- Rule each SHOULD and CONSIDER finding by the same test and apply the accepted ones; such a fix needs no round of its own.
 - Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, commit each accepted fix via `worktree commit --review-fix` with the reviewed round's metadata, so a repeat brief diff holds it, and rerun checks; then `ledger append` the skeleton `note`.
 - An accepted MUST fix needs a later reviewed round; only a plan or design review may skip it, when the user resolves the ceiling with `close:` (un-re-reviewed).
 

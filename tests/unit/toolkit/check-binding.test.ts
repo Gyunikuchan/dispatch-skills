@@ -151,7 +151,7 @@ const statesOf = async (r: CheckRepo) => {
 };
 
 describe("check run on the Git model", () => {
-  test("records one tree bound evidence record per plan command, adopts the integration worktree on rerun and reports a dirty tree", async () => {
+  test("records one tree bound evidence record per plan command, adopts the integration worktree on rerun and keeps an ignored file clean", async () => {
     const r = await checkRepo();
 
     try {
@@ -204,40 +204,27 @@ describe("check run on the Git model", () => {
         defined(rowsOf(r, "evidence").at(-1), "row").data["clean"],
         true
       );
-
-      fs.writeFileSync(path.join(r.integration, "new.txt"), "new");
-
-      const dirty = await r.run(["check", "run"]);
-
-      assert.equal(dirty.output.reason, "dirty");
-      assert.deepEqual(narrow(dirty.value, isCheckRun).dirty, [PASS, CONTRACT]);
-      assert.match(dirty.output.summary, /; dirty .*node -e/u);
-
-      for (const row of rowsOf(r, "evidence").slice(-2)) {
-        assert.equal(row.data["clean"], false);
-        assert.notEqual(row.data["tree"], firstEvidence["tree"]);
-      }
     } finally {
       r.cleanup();
     }
   });
 
-  test("a dirty checkout never yields a pass, and the commands pass again on the clean tree", async () => {
-    const r = await checkRepo();
+  test("a dirty start starts no command and records no evidence, and the commands pass again on the clean tree", async () => {
+    // The plan command appends to an ignored file, so a started command leaves a mark.
+    const r = await checkRepo(sharedPlan("ignored"));
 
     try {
       await r.run(["check", "run"]);
+      fs.rmSync(path.join(r.integration, "ignored"));
       fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
 
+      const before = rowsOf(r, "evidence").length;
       const dirty = await r.run(["check", "run"]);
 
-      assert.equal(dirty.output.reason, "dirty");
-
-      const held = await statesOf(r);
-
-      assert.equal(defined(held["contract"], "contract").state, "missing");
-      assert.equal(defined(held["SC1"], "SC1").state, "missing");
-      assert.deepEqual(readIndex(r), {});
+      assert.equal(dirty.exit, 4);
+      assert.equal(dirty.output.reason, "integration-dirty");
+      assert.equal(rowsOf(r, "evidence").length, before);
+      assert.equal(fs.existsSync(path.join(r.integration, "ignored")), false);
 
       fs.rmSync(path.join(r.integration, "dirty.txt"));
 
@@ -419,6 +406,8 @@ describe("check run on the Git model", () => {
       assert.equal(run.output.ok, false);
       assert.equal(run.output.reason, "mutated");
       assert.deepEqual(narrow(run.value, isCheckRun).mutated, [mutating]);
+      // The command after it runs on the tree that it dirtied.
+      assert.deepEqual(narrow(run.value, isCheckRun).dirty, [CONTRACT]);
 
       const { data } = defined(rowsOf(r, "evidence")[0], "evidence");
 

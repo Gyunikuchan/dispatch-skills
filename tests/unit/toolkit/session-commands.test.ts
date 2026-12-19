@@ -16,6 +16,7 @@ import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/co
 import {
   appendRecords,
   bindPaths,
+  confirmGate,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -327,6 +328,140 @@ test("reusing a seeded session after a recorded design edit refuses nothing", as
     assert.equal(again.path, seeded.path);
   } finally {
     r.cleanup();
+  }
+});
+
+/** Rewrites the spec file and, unless `record` is false, records the edit that leads to it; returns the edit's key. */
+const editSpec = async (
+  r: SeedRepo,
+  content: string,
+  { cls = "non-intent", record = true } = {}
+) => {
+  const specHash = () =>
+    defined(currentHashes(r.root, latest(foldLedger(r.design), "bind")).spec);
+
+  const before = specHash();
+  fs.writeFileSync(path.join(r.root, "mission.spec.md"), content);
+  const key = `spec-edit-${content}`;
+
+  if (record) {
+    await r.append({
+      kind: "edit",
+      key,
+      by: "orchestrator",
+      data: {
+        artifact: "spec",
+        before,
+        after: specHash(),
+        class: cls,
+        affects: [],
+        rationale: "Reword",
+        diffRef: "spec.diff",
+      },
+    });
+  }
+
+  return key;
+};
+
+const editKeys = (session: string) =>
+  foldLedger(session)
+    .records.filter((row) => row.kind === "edit")
+    .map((row) => row.key);
+
+const specGate = (r: SeedRepo, session: string) =>
+  confirmGate(
+    foldLedger(session),
+    currentHashes(r.root, latest(foldLedger(r.design), "bind")).spec
+  ).allowed;
+
+test("a new increment takes the recorded spec edits and passes the confirmation gate", async () => {
+  const r = await seedRepo();
+
+  try {
+    const first = await editSpec(r, "mission v2");
+    const second = await editSpec(r, "mission v3");
+    const seeded = await r.seed("I01");
+
+    assert.deepEqual(editKeys(seeded.path), [first, second]);
+    assert.equal(specGate(r, seeded.path), true);
+
+    const stored = (session: string) =>
+      r.records(session).find((x) => x.kind === "edit");
+
+    assert.deepEqual(stored(seeded.path), stored(r.design));
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a reused increment takes a later spec edit once and a second rerun adds nothing", async () => {
+  const r = await seedRepo();
+
+  try {
+    const seeded = await r.seed("I01");
+    assert.equal(specGate(r, seeded.path), true);
+
+    const key = await editSpec(r, "mission v2");
+    assert.equal(specGate(r, seeded.path), false);
+
+    const again = await r.seed("I01");
+    assert.equal(again.reused, true);
+    assert.deepEqual(editKeys(seeded.path), [key]);
+    assert.equal(specGate(r, seeded.path), true);
+
+    const { lastSeq } = foldLedger(seeded.path);
+    await r.seed("I01");
+    assert.equal(foldLedger(seeded.path).lastSeq, lastSeq);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a reused increment whose gate already passes keeps hand-added edit copies", async () => {
+  const r = await seedRepo();
+
+  try {
+    const seeded = await r.seed("I01");
+    await editSpec(r, "mission v2");
+
+    const edit = defined(
+      foldLedger(r.design).records.find((row) => row.kind === "edit")
+    );
+
+    await appendRecords(
+      seeded.path,
+      { kind: "edit", key: "hand-copy", by: "orchestrator", data: edit.data },
+      r.f.deps
+    );
+    assert.equal(specGate(r, seeded.path), true);
+
+    await r.seed("I01");
+    assert.deepEqual(editKeys(seeded.path), ["hand-copy"]);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("an unrecorded spec change or an intent edit refuses the seed and writes nothing", async () => {
+  const unrecorded = await seedRepo();
+  const intent = await seedRepo();
+
+  try {
+    const seeded = await unrecorded.seed("I01");
+    const kept = foldLedger(seeded.path).lastSeq;
+    await editSpec(unrecorded, "mission v2", { record: false });
+    await assert.rejects(unrecorded.seed("I01"), refusal("usage"));
+    await assert.rejects(unrecorded.seed("I03"), refusal("usage"));
+    assert.equal(foldLedger(seeded.path).lastSeq, kept);
+
+    await editSpec(intent, "mission v2", { cls: "intent" });
+    const before = snapshot(intent);
+    await assert.rejects(intent.seed("I01"), refusal("usage"));
+    assert.deepEqual(snapshot(intent), before);
+  } finally {
+    unrecorded.cleanup();
+    intent.cleanup();
   }
 });
 

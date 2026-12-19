@@ -375,8 +375,9 @@ const creditedChecks = async (
     });
 
     let why = "no passing check evidence is recorded (missing)";
+    const dirty = current.testedTree !== current.headTree;
 
-    if (current.testedTree !== current.headTree) {
+    if (dirty) {
       why = "the checkout has uncommitted changes (dirty)";
     } else if (checks.some((command) => strictEvidence(fold, command))) {
       why = "check evidence belongs to another tree (stale)";
@@ -387,7 +388,7 @@ const creditedChecks = async (
       warnings:
         credited.length === 0 && checks.length > 0
           ? [
-              `no plan check earned credit for ${checks.length} command(s): ${why}; run \`check run --reuse\``,
+              `no plan check earned credit for ${checks.length} command(s): ${why}; ${dirty ? "commit or discard the work, then run" : "run"} \`check run --reuse\``,
             ]
           : [],
     };
@@ -489,7 +490,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["recheckTests", recheck.files.length > 0],
       ["recheckLimit", recheck.limited],
     ],
-    verbatimSlots: ["carried"],
     slots: {
       ...values,
       focus,

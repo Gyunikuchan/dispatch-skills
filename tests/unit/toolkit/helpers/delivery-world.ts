@@ -497,6 +497,7 @@ interface Kept {
     code?: string | undefined;
     message?: string | undefined;
     recoveryPath?: string | undefined;
+    paths?: readonly string[] | undefined;
   }[];
 }
 

@@ -541,6 +541,11 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
     invalid("data.subject", VERIFICATION_SUBJECT.grammar);
   }
 
+  // A stored malformed `review:` subject still folds; only an append refuses it.
+  if (review && !stored && REVIEW_SUBJECT.parse(subject) === null) {
+    invalid("data.subject", REVIEW_SUBJECT.grammar);
+  }
+
   // A stored `concern:` row with another value folds and keeps its proof-view warning; only an append refuses it.
   if (review || verification || (!stored && CONCERN_SUBJECT.has(subject))) {
     choice(...RULINGS)(data["ruling"], "data.ruling");

@@ -907,6 +907,41 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
+    name: "ls-files --directory lists a wholly ignored folder once",
+    ignored: ["build", "empty", "logs/a.log", "logs/b.log", "mixed/x.tmp"],
+    steps: [
+      write("a.txt", "one\n"),
+      commit("c1", "one"),
+      write("build/o.bin", "o\n"),
+      write("build/sub/p.bin", "p\n"),
+      write("logs/a.log", "a\n"),
+      write("logs/b.log", "b\n"),
+      write("mixed/keep.txt", "k\n"),
+      write("mixed/x.tmp", "x\n"),
+      write("empty/gone", "g\n"),
+      { remove: "main/empty/gone" },
+      git(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+        stdout:
+          "build/o.bin\0build/sub/p.bin\0logs/a.log\0logs/b.log\0mixed/x.tmp\0",
+      }),
+      // A folder of ignored files lists its files too; an empty ignored folder lists although the plain listing omits it.
+      git(
+        [
+          "ls-files",
+          "--others",
+          "--ignored",
+          "--exclude-standard",
+          "--directory",
+          "-z",
+        ],
+        {
+          stdout:
+            "build/\0empty/\0logs/\0logs/a.log\0logs/b.log\0mixed/x.tmp\0",
+        }
+      ),
+    ],
+  },
+  {
     name: "diff compares trees, the working tree and the index",
     steps: [
       write("old.txt", "old\n"),

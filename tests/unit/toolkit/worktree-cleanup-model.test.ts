@@ -401,6 +401,42 @@ describe("worktree cleanup on the Git model", () => {
     });
   }
 
+  it("lists an ignored folder once and a lone ignored file by its path", async () => {
+    const w = await world();
+
+    try {
+      const writer = await w.launch();
+
+      await w.abandon(writer);
+      await w.close();
+      w.ignored.push("lone.tmp", "src/gen.tmp");
+
+      for (const file of [
+        "ignored/a",
+        "ignored/b",
+        "lone.tmp",
+        "src/gen.tmp",
+      ]) {
+        fs.mkdirSync(path.dirname(path.join(writer.dir, file)), {
+          recursive: true,
+        });
+        fs.writeFileSync(path.join(writer.dir, file), "kept\n");
+      }
+
+      // An empty ignored folder holds no file, so it neither keeps the worktree nor shows.
+      fs.mkdirSync(path.join(writer.dir, "empty"));
+      w.ignored.push("empty");
+
+      const cleaned = await w.cleanup();
+      const kept = row(cleaned.value, writer.relative);
+
+      assert.equal(kept.reason, "unpreserved");
+      assert.deepEqual(kept.paths, ["ignored/", "lone.tmp", "src/gen.tmp"]);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("finishes after an interruption that follows the integration branch deletion", async () => {
     const { w, writer } = await landed();
 

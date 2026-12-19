@@ -343,36 +343,36 @@ export const SKILL_LINKS = {
 export const BASELINE: Record<PathName, Figures> = {
   // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place.
   design: {
-    distinct: 55_105,
-    workload: 55_105,
-    editableDistinct: 43_937,
-    editableWorkload: 43_937,
+    distinct: 55_098,
+    workload: 55_098,
+    editableDistinct: 43_931,
+    editableWorkload: 43_931,
   },
   review: {
-    distinct: 33_814,
-    workload: 33_814,
-    editableDistinct: 23_927,
-    editableWorkload: 23_927,
+    distinct: 33_808,
+    workload: 33_808,
+    editableDistinct: 23_922,
+    editableWorkload: 23_922,
   },
   verify: {
-    distinct: 19_126,
-    workload: 19_126,
+    distinct: 19_125,
+    workload: 19_125,
     editableDistinct: 17_629,
     editableWorkload: 17_629,
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_791,
-    workload: 59_791,
-    editableDistinct: 47_643,
-    editableWorkload: 47_643,
+    distinct: 59_784,
+    workload: 59_784,
+    editableDistinct: 47_637,
+    editableWorkload: 47_637,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 60_870,
-    workload: 60_870,
-    editableDistinct: 47_465,
-    editableWorkload: 47_465,
+    distinct: 60_859,
+    workload: 60_859,
+    editableDistinct: 47_455,
+    editableWorkload: 47_455,
   },
 };
 
