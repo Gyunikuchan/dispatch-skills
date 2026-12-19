@@ -1912,6 +1912,8 @@ test("report render shows runtime proof", async () => {
     );
 
     assert.ok(!first.includes("Not recorded."));
+    // A record whose report lies outside its cycle folder stores no `reports`, so the view reads as before.
+    assert.ok(!first.includes("- **Reports:**"));
     assert.ok(first.includes("- **Outcome:** proved"));
     assert.ok(
       first.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`)
@@ -1975,6 +1977,96 @@ test("report render shows runtime proof", async () => {
     );
     assert.ok(!text.includes("Unproved claims"));
     assert.ok(!text.includes(cleanupCommit));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render lists every other report of the verification records once and the proof report only on its Report line", async () => {
+  const f = await fixture();
+
+  try {
+    await completeFixture(f);
+
+    for (const name of [
+      "1/report.txt",
+      "1/report-2.txt",
+      "2/report.txt",
+      "2/notes.txt",
+    ]) {
+      fs.mkdirSync(path.join(f.session, "verification", path.dirname(name)), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(f.session, "verification", name),
+        "# Report\n"
+      );
+    }
+
+    for (const cycle of [1, 2]) {
+      fs.writeFileSync(
+        path.join(f.session, "verification", String(cycle), "claims.json"),
+        JSON.stringify({
+          rows: [
+            {
+              id: `C${cycle}`,
+              req: "REQ-1",
+              claim: "limited proof",
+              grade: "not proved",
+              reason: "no browser",
+            },
+          ],
+        })
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- records append in cycle order
+      await appendRecords(
+        f.session,
+        {
+          kind: "integrate",
+          by: "orchestrator",
+          data: {
+            phase: "verification",
+            cycle,
+            head: HEAD,
+            reason: `cycle ${cycle}`,
+            open: [],
+            report: `verification/${cycle}/report.txt`,
+            claims: [`verification/${cycle}/claims.json`],
+            ...(cycle === 2 && {
+              reports: [
+                "verification/1/report.txt",
+                "verification/2/report.txt",
+              ],
+            }),
+          },
+        },
+        f.deps
+      );
+    }
+
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0);
+
+    const text = fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    );
+
+    assert.ok(
+      text.includes(
+        [
+          "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
+          "- **Reports:**",
+          "  - [verification/1/report.txt](verification/1/report.txt)",
+          "  - [verification/1/report-2.txt](verification/1/report-2.txt)",
+        ].join("\n")
+      ),
+      text
+    );
+    assert.equal(text.split("[verification/2/report.txt]").length, 2);
+    assert.equal(text.split("[verification/1/report.txt]").length, 2);
+    assert.ok(!text.includes("notes.txt"));
   } finally {
     f.cleanup();
   }

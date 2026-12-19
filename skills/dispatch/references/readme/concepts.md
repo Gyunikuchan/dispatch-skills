@@ -35,18 +35,18 @@ Outside `implement`, the host may assign workspace edits to utility workers or w
 
 - **Orchestrator (your host agent):** Dispatches work, verifies claims at source, makes rulings, and keeps user gates and spec/plan authoring.
 - **Explorer lead and explorer (`utility`):** An explorer lead is the explorer that your host agent or a child orchestrator launches. It maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, and launches explorers only when expected reading exceeds 75% of `context-limit`; an explorer launches nothing.
-- **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), large map corrections, and mechanical fixes inside assigned paths with no Git writes.
+- **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md) (on a large test diff, several workers clean file-disjoint lanes in parallel, up to `write-concurrency`), large map corrections, and mechanical fixes inside assigned paths with no Git writes.
 - **Verifier lead (`coding`) and verifier (`utility`):** A fresh verifier lead, which did not build the change, works out what could still be broken, proves it itself or through verifiers when that pays, judges the evidence and returns one report. The verifiers it launches run shared-out jobs and launch nothing. Both write proof and reports under the session's `verification/` folder and never edit product code, tests or configuration.
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits).
-- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; platform delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
+- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; platform delegates run headless with read and write access (inside the optional `sandbox`) and a read-only line in the prompt, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
 Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([await and continue](../templates/dispatch-rules.md#await-and-continue)).
 
 ## What happens during implementation
 
 1. **Plan & tasks:** After spec settlement and scope grounding, the plan defines tasks with owned paths, prerequisites, criteria, and checks. Ready tasks run in isolated worktrees (concurrently up to `write-concurrency`, default `5`).
-2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order and then runs every plan check once.
-3. **Verify, clean up & review:** Dispatch runs every plan check, then runtime verification, test cleanup and code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
+2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order. The agent passes `--no-check` to skip the plan checks there unless a task not yet launched depends on a landed one.
+3. **Verify, clean up & review:** Dispatch runs every plan check once on the integrated tree, then runtime verification, test cleanup (parallel lanes on a large diff) and code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
 4. **Recover safely:** Interruptions resume from retained handles without relaunching duplicate writers, and already-delivered sources return the recorded outcome.
 
 ## Session folder

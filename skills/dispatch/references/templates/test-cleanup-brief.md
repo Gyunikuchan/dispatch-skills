@@ -23,7 +23,7 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 ## Rules
 
 - Judge each test in reach by `## Quality`, starting with `- Prune:`.
-- Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns: a lane report with another status relaunches the lane with the same reach.
+- Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns.
 - Every plan check must still find its tests after the edit, because it runs again on the result: merges and renames keep every name a plan check selects, and the only test of a check stays. Report a check that should lose its tests as a concern.
 - Run every read, search and sweep in `{{integrationPath}}`, not in another checkout or worktree, because those can hold a different tree.
 - Run only edited test files after edits; fix tests you broke and revert deletions you cannot justify.
@@ -36,7 +36,7 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 ## Report
 
 <!-- mode: lane -->
-Write your whole report to `{{reportPath}}` and reply with only its status. The file's first line is exactly `Status: DONE`, `Status: BLOCKED` or `Status: NEEDS_CONTEXT`; the toolkit ignores a report with any other first line.
+Write the whole report to `{{reportPath}}` and reply with only its status. The file's first line is exactly `Status: DONE`, `Status: BLOCKED` or `Status: NEEDS_CONTEXT`; any other first line leaves the attempt open. Only `BLOCKED` or `NEEDS_CONTEXT` fails this attempt; the lane may run once more.
 
 <!-- /mode: lane -->
 Report status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; one-line summary; changed files; commands and results; concerns. List every removed test on its own line with its reason: `<test file> › <test name>: <deleted|merged into <name>|downgraded to <layer>> — <failed gate or prune class>`.

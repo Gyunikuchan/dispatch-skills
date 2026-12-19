@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
@@ -20,13 +21,14 @@ import { present, strings } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { assertVerificationClosure, isPhase, latest } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
+import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
 const refuseRecord = (message: string): never => {
   throw new ToolError(1, "invalid-record", message);
 };
 
 /** The real path of a session-contained regular file; the refusal names the field and the path. */
-const sessionFile = (session: string, field: string, relative: string) =>
+export const sessionFile = (session: string, field: string, relative: string) =>
   sessionRegularFile(session, relative) ??
   refuseRecord(
     `${field} must name an existing file in the session: ${relative}`
@@ -172,8 +174,8 @@ const rawEvidence = (bytes: Uint8Array) => {
   });
 };
 
-/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped, and its evidence files still need naming. */
-export const claimsFileGaps = (
+/** The gaps of one parsed claims file beyond its grammar: the evidence files that are missing or escape the session, each with its row ID. The raw rows name the evidence, not the parsed ones: a row with another gap is dropped, and its evidence files still need naming. */
+export const evidenceGaps = (
   session: string,
   relative: string,
   bytes: Uint8Array
@@ -185,13 +187,14 @@ export const claimsFileGaps = (
           !HTTPS_LINK.test(item) &&
           sessionRegularFile(session, item) === undefined
       )
-      .map(
-        (item) =>
-          `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
-      )
+      .map((item) => ({
+        id,
+        text: `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`,
+      }))
   );
 
-const claimDocument = (
+/** The parsed claims or corrections file; an unreadable file refuses, and the row and evidence gaps go to `gaps`. A claims row with a missing evidence file is left out of the result. */
+export const claimDocument = (
   session: string,
   kind: "claims" | "corrections",
   field: string,
@@ -221,11 +224,17 @@ const claimDocument = (
     gaps
   );
 
-  if (kind === "claims") {
-    gaps.push(...claimsFileGaps(session, relative, bytes));
-  }
+  const missing =
+    kind === "claims" ? evidenceGaps(session, relative, bytes) : [];
 
-  return document;
+  const dropped = new Set(missing.map(({ id }) => id));
+
+  gaps.push(...missing.map(({ text }) => text));
+
+  return {
+    ...document,
+    rows: document.rows.filter(({ id }) => !dropped.has(id)),
+  };
 };
 
 /** Existence of the named paths, then the parsed claims and corrections files. */
@@ -240,8 +249,10 @@ const readVerificationFiles = (
     checkReference(session, "data.report", report);
   }
 
-  for (const [index, artifact] of strings(data, "artifacts").entries()) {
-    checkReference(session, `data.artifacts.${index}`, artifact);
+  for (const field of ["reports", "artifacts"]) {
+    for (const [index, entry] of strings(data, field).entries()) {
+      checkReference(session, `data.${field}.${index}`, entry);
+    }
   }
 
   const claimPaths = strings(data, "claims");
@@ -287,6 +298,24 @@ const readVerificationFiles = (
   }
 
   return { documents, correctionsDocument };
+};
+
+/** The reports of a record: each `report*.txt` file of its cycle folder in run order, then each explicit path not yet listed. */
+const recordReports = (
+  session: string,
+  cycle: number,
+  data: RecordInput["data"]
+) => {
+  const folder = cycleRel(cycle);
+
+  return [
+    ...new Set([
+      ...cycleFiles(path.join(session, folder), "report")
+        .map((name) => `${folder}/${name}`)
+        .filter((file) => sessionRegularFile(session, file) !== undefined),
+      ...strings(data, "reports"),
+    ]),
+  ];
 };
 
 /** The fields the append adds: the table when the record stores one, the spec hash, and the REQ gaps of a record that is not no-op. */
@@ -459,10 +488,14 @@ export const prepareVerification = (
     warnings.push(`REQ gaps: ${gaps.join(", ")}`);
   }
 
+  const reports =
+    derived === "no-op" ? [] : recordReports(session, cycle, data);
+
   return {
     data: {
       ...data,
       ...(dropped.length > 0 && { open: scopedOpen }),
+      ...(reports.length > 0 && { reports }),
       outcome: derived,
       ...appendedFields(derived, named, table, identity),
     },

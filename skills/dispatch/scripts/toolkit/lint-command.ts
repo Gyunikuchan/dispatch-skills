@@ -16,9 +16,9 @@ import { readJsonPayload } from "./input.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import {
   fixPlan,
-  isClaimsTarget,
+  documentKind,
   lintArtifact,
-  lintClaims,
+  lintDocument,
   lintContextMapFile,
 } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
@@ -283,8 +283,8 @@ const checkLintFlags = (
       1,
       "invalid-input",
       mode === "artifact"
-        ? `--${clash} is only for a claims file`
-        : `--${clash} cannot combine with ${mode === "claims" ? "a claims file" : `--${mode}`}`
+        ? `--${clash} is only for a claims or corrections file`
+        : `--${clash} cannot combine with ${mode === "claims" ? "a claims or corrections file" : `--${mode}`}`
     );
   }
 };
@@ -525,10 +525,13 @@ export const lintRun = async (ctx: HandlerContext) => {
 
   const fix = ctx.values["fix"] === true;
 
-  if (isClaimsTarget(target)) {
+  const kind = documentKind(target);
+
+  if (kind !== undefined) {
     checkLintFlags(ctx.values, "claims");
 
-    const claims = lintClaims(
+    const document = lintDocument(
+      kind,
       session,
       path.resolve(target),
       typeof ctx.values["cycle"] === "string" ? ctx.values["cycle"] : undefined
@@ -536,10 +539,12 @@ export const lintRun = async (ctx: HandlerContext) => {
 
     return {
       ok: true,
-      value: { kind: "claims", errors: [], ...claims },
-      summary: `claims: ${claims.rows} rows, cycle ${claims.cycle}, 0 errors${
-        claims.warnings.length > 0 ? `, ${claims.warnings.length} warnings` : ""
-      }; ${claims.hash}`,
+      value: { kind, errors: [], ...document },
+      summary: `${kind}: ${document.rows} rows, cycle ${document.cycle}, 0 errors${
+        document.warnings.length > 0
+          ? `, ${document.warnings.length} warnings`
+          : ""
+      }; ${document.hash}`,
       exit: 0,
     };
   }

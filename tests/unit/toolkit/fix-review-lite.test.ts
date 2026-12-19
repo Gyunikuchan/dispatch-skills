@@ -3590,6 +3590,81 @@ test("fix-review-lite worktree brief: a snapshot Git fault refuses invalid-input
   }
 });
 
+test("fix-review-lite code brief: only an integration or worktree review is checked, so a revision, task or range review refuses invalid-input and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    const worktree = reviewId("code", "worktree", `@${SHA("a")}`);
+
+    // A revision review of a branch named worktree-foo, a task review and a range review save a round of the same shape.
+    const refused = [
+      reviewId("code", "worktree-foo", `@${SHA("a")}`),
+      reviewId("code", "T1"),
+      reviewId("code", "a..b", ""),
+    ];
+
+    for (const review of [worktree, ...refused]) {
+      seedCodeRound(f, 1, { review });
+    }
+
+    // The worktree review reads HEAD and the staged snapshot of the working tree, then the diff between the snapshots.
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      const subcommand = argv[1] ?? "";
+
+      switch (subcommand) {
+        case "rev-parse": {
+          return Promise.resolve(out(`${SHA("a")}\n`));
+        }
+
+        case "write-tree": {
+          return Promise.resolve(out(`${SHA("d")}\n`));
+        }
+
+        case "commit-tree": {
+          return Promise.resolve(out(`${SHA("c")}\n`));
+        }
+
+        case "read-tree":
+        case "add":
+        case "reset":
+        case "ls-files": {
+          return Promise.resolve(out(""));
+        }
+
+        case "diff": {
+          return Promise.resolve(
+            argv.includes("--name-only")
+              ? out("after-review.txt\0")
+              : out("diff text\n")
+          );
+        }
+
+        default: {
+          throw new Error(`Unexpected Git argv ${JSON.stringify(argv)}`);
+        }
+      }
+    };
+
+    for (const review of refused) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal reads the one session
+      const { exit, output } = await brief(f, review);
+
+      assert.equal(exit, 1, `${review}: ${output.summary}`);
+      assert.equal(output.reason, "invalid-input", review);
+    }
+
+    assert.deepEqual(briefFiles(f), []);
+
+    const rendered = await brief(f, worktree);
+
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+    assert.equal(rendered.value?.["review"], worktree);
+  } finally {
+    f.cleanup();
+  }
+});
+
 // SECTION: combined forms: lint run --fix-review-lite and review run --note
 const KEY = "fix-review-lite:plan-work.plan:1:1";
 

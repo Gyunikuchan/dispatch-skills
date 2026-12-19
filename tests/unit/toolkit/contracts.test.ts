@@ -76,6 +76,10 @@ const sampleField = (
     return { branch: "main", path: "repo" };
   }
 
+  if (field === "reports") {
+    return ["reports/verify.txt"];
+  }
+
   if (field === "artifacts") {
     return kind === "evidence"
       ? { spec: HASH, plan: HASH }
@@ -616,8 +620,13 @@ describe("contracts and help call table", () => {
     );
     assert.deepEqual(
       flagsWhere((_, multiple) => multiple),
-      ["native-failed"]
+      ["lane-failed", "native-failed"]
     );
+    assert.deepEqual(FLAG_GRAMMAR.get("lane-failed"), {
+      type: "string",
+      multiple: true,
+      actions: ["brief test-cleanup"],
+    });
 
     for (const flag of [
       "class",
@@ -629,6 +638,24 @@ describe("contracts and help call table", () => {
       assert.deepEqual(
         FLAG_GRAMMAR.get(flag),
         { type: "string", multiple: false, actions: ["lint run"] },
+        flag
+      );
+    }
+  });
+
+  test("each verifier flag has one string grammar over every action that names it", () => {
+    const verifier = ["brief verifier"];
+
+    for (const [flag, actions] of [
+      ["focus", verifier],
+      ["checkout-path", verifier],
+      ["spec-path", verifier],
+      ["cycle", ["brief verifier", "lint run"]],
+      ["base", ["brief test-cleanup", "brief verifier"]],
+    ] as const) {
+      assert.deepEqual(
+        FLAG_GRAMMAR.get(flag),
+        { type: "string", multiple: false, actions },
         flag
       );
     }

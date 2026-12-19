@@ -48,6 +48,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
+import { dropAttemptStates, storedAttempts } from "./helpers/lane-manifest.ts";
 import {
   copyDispatchRulesSources,
   leaseNames,
@@ -2074,15 +2075,14 @@ const openedWith = async (changed: string[], source = PLAN) => {
   return f;
 };
 
-const classify = async (
-  f: Fixture,
-  values: string[] = [
-    "--base",
-    RECORDED_BASE,
-    "--integration-path",
-    fs.realpathSync(path.join(f.session, ".state/worktrees/integration")),
-  ]
-) => {
+const cleanupFlags = (f: Fixture) => [
+  "--base",
+  RECORDED_BASE,
+  "--integration-path",
+  fs.realpathSync(path.join(f.session, ".state/worktrees/integration")),
+];
+
+const classify = async (f: Fixture, values = cleanupFlags(f)) => {
   f.lines.length = 0;
 
   const exit = await main(
@@ -2193,6 +2193,28 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
+  test("brief test-cleanup refuses to skip on a dirty integration checkout and records nothing", async () => {
+    const f = await openedWith(["docs/notes.md"]);
+    const { run } = f.deps;
+
+    try {
+      f.deps.run = async (argv, options) =>
+        argv.includes("status")
+          ? { exit: 0, stdout: "?? stray.txt\n", stderr: "" }
+          : await run(argv, options);
+
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+
+      assert.equal(done.exit, 4, JSON.stringify(done));
+      assert.equal(done.output.reason, "target-moved");
+      assert.equal(skipNotes(f).length, 0);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("brief test-cleanup skips an empty diff", async () => {
     const f = await openedWith([]);
 
@@ -2251,8 +2273,12 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup renders the brief for a code diff that also touches a test path", async () => {
-    const f = await openedWith(["src/file.ts", "src/file.test.ts"]);
+  test("brief test-cleanup renders the brief for a code diff that also touches a test path and lists the paths that need cleanup", async () => {
+    const f = await openedWith([
+      "src/file.ts",
+      "src/file.test.ts",
+      "docs/notes.md",
+    ]);
 
     try {
       const done = await classify(f);
@@ -2261,8 +2287,15 @@ describe("brief test-cleanup classification", () => {
       assert.equal(done.exit, 0, JSON.stringify(done));
       assert.equal(value.skipped, false);
       assert.equal(value.reason, undefined);
+      assert.deepEqual(value.paths, [
+        "docs/notes.md",
+        "src/file.test.ts",
+        "src/file.ts",
+      ]);
+      assert.deepEqual(value.required, ["src/file.test.ts", "src/file.ts"]);
       assert.ok(fs.existsSync(defined(value.briefPath)));
       assert.equal(skipNotes(f).length, 0);
+      assert.match(done.output.summary, /2 path\(s\) need cleanup/u);
     } finally {
       f.cleanup();
     }
@@ -2423,31 +2456,41 @@ describe("brief test-cleanup classification", () => {
 
 const isLaneStep = withFields({
   skipped: flag,
+  mode: text,
+  head: text,
+  paths: listOf(text),
   briefPath: optional(text),
-  warnings: optional(listOf(text)),
-  reports: optional(listOf(text)),
-  lane: optional(
-    nullable(
+  model: anything,
+  effort: anything,
+  launchAs: nullable(text),
+  warnings: listOf(text),
+  lanes: optional(
+    listOf(
       withFields({
         id: text,
         kind: text,
         paths: listOf(text),
         attempt: numeric,
+        briefPath: text,
         reportPath: text,
       })
     )
   ),
+  open: optional(
+    listOf(
+      withFields({
+        id: text,
+        attempt: numeric,
+        reportPath: text,
+        diagnostic: optional(text),
+      })
+    )
+  ),
+  reports: optional(listOf(text)),
 });
 
 const nulSeparated = (paths: string[]) =>
   paths.map((file) => `${file}\0`).join("");
-
-/** The lane the next call launches. */
-const nextLane = async (f: Fixture) => {
-  const step = await laneStep(f);
-
-  return defined(step.lane);
-};
 
 /** Opens an integration whose Git reads report `numstat` lines per test path and `dirty` working-tree paths. */
 const openedWithNumstat = async (
@@ -2490,8 +2533,25 @@ const openedWithNumstat = async (
   return f;
 };
 
-const laneStep = async (f: Fixture) => {
-  const done = await classify(f);
+/** Opens two diff lanes: `a` (700 lines) and `b` (500 lines) split at the 800-line threshold. */
+const openedTwoLanes = async () =>
+  await openedWithNumstat({
+    "tests/a.test.ts": 700,
+    "tests/b.test.ts": 500,
+  });
+
+/** Moves the integration HEAD past the lane plan without a cleanup trailer. */
+const moveHead = (f: Fixture, head: string) => {
+  const { run } = f.deps;
+
+  f.deps.run = async (argv, options) =>
+    argv.includes("rev-parse") && !argv.includes("HEAD^")
+      ? { exit: 0, stdout: `${head}\n`, stderr: "" }
+      : await run(argv, options);
+};
+
+const laneStep = async (f: Fixture, ...more: string[]) => {
+  const done = await classify(f, [...cleanupFlags(f), ...more]);
 
   assert.equal(done.exit, 0, JSON.stringify(done));
 
@@ -2501,17 +2561,41 @@ const laneStep = async (f: Fixture) => {
   };
 };
 
-const finishLane = (reportPath: string) => {
+/** The lanes one call launches; a wait or a finished call launches none. */
+const launchedLanes = async (f: Fixture, ...more: string[]) => {
+  const step = await laneStep(f, ...more);
+
+  return defined(step.lanes);
+};
+
+const laneManifest = (f: Fixture) =>
+  path.join(f.session, ".state/cleanup/manifest.json");
+
+const SAMPLE_COUNTS = { deleted: 1, merged: 0 };
+
+const finishLane = (
+  reportPath: string,
+  counts: { deleted: number; merged: number } = SAMPLE_COUNTS,
+  status = "Status: DONE"
+) => {
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
 
   fs.writeFileSync(
     reportPath,
-    `Status: DONE\n\nCleaned.\n\n\`\`\`json\n${JSON.stringify({ deleted: 1, merged: 0 })}\n\`\`\`\n`
+    `${status}\n\nCleaned.\n\n\`\`\`json\n${JSON.stringify(counts)}\n\`\`\`\n`
   );
 };
 
+const refusedStep = async (f: Fixture, reason: string, ...more: string[]) => {
+  const done = await classify(f, [...cleanupFlags(f), ...more]);
+
+  assert.equal(done.output.reason, reason, JSON.stringify(done));
+
+  return done;
+};
+
 describe("brief test-cleanup lanes", () => {
-  test("brief test-cleanup keeps one worker for two test files at or below the line threshold", async () => {
+  test("brief test-cleanup keeps one worker for two test files at or below the line threshold and names the launch fields", async () => {
     const f = await openedWithNumstat({
       "tests/a.test.ts": 500,
       "tests/b.test.ts": 300,
@@ -2520,7 +2604,10 @@ describe("brief test-cleanup lanes", () => {
     try {
       const step = await laneStep(f);
 
-      assert.equal(step.lane, undefined);
+      assert.equal(step.mode, "single");
+      assert.equal(step.lanes, undefined);
+      assert.equal(step.open, undefined);
+      assert.ok("model" in step && "effort" in step);
       assert.ok(fs.existsSync(defined(step.briefPath)));
       assert.ok(!fs.existsSync(path.join(f.session, ".state/cleanup")));
     } finally {
@@ -2528,115 +2615,304 @@ describe("brief test-cleanup lanes", () => {
     }
   });
 
-  test("brief test-cleanup runs file-disjoint lanes in order, relaunches an unfinished lane once with a fresh report path, caps it at 2 attempts and ends with the report list", async () => {
-    const f = await openedWithNumstat({
-      "tests/a.test.ts": 700,
-      "tests/b.test.ts": 500,
-    });
+  test("brief test-cleanup launches a wave with one brief per lane and writes the manifest last, waits while an attempt is open and sweeps alone", async () => {
+    const f = await openedTwoLanes();
+    const seen: number[] = [];
+
+    f.deps.launch = () => {
+      seen.push(
+        fs.existsSync(laneManifest(f))
+          ? storedAttempts(laneManifest(f)).flat().length
+          : -1
+      );
+    };
 
     try {
-      const first = await nextLane(f);
+      const wave = await laneStep(f);
+      const lanes = defined(wave.lanes);
+
+      assert.equal(wave.mode, "lane");
+      assert.ok("model" in wave && "effort" in wave);
+      assert.equal(wave.briefPath, undefined);
+      assert.deepEqual(wave.open, []);
+      assert.deepEqual(wave.reports, []);
 
       assert.deepEqual(
-        [first.id, first.kind, first.paths, first.attempt],
-        ["L1", "diff", ["tests/a.test.ts"], 1]
-      );
-
-      assert.match(
-        first.reportPath,
-        /\.state[\\/]cleanup[\\/]L1-1\.report\.md$/u
-      );
-
-      // L1 has no report, so the next call relaunches it as attempt 2; its brief names the fresh path and only the lane's files.
-      const retried = await laneStep(f);
-      const laneBrief = fs.readFileSync(defined(retried.briefPath), "utf-8");
-
-      assert.match(laneBrief, /\.state[\\/]cleanup[\\/]L1-2\.report\.md/u);
-      assert.match(laneBrief, /tests\/a\.test\.ts/u);
-      assert.doesNotMatch(laneBrief, /tests\/b\.test\.ts/u);
-
-      // L1 has no report after attempt 2, so it closes as a concern and the same call launches L2.
-      const second = await laneStep(f);
-
-      assert.deepEqual(
+        lanes.map(({ id, kind, paths, attempt }) => [id, kind, paths, attempt]),
         [
-          defined(second.lane).id,
-          defined(second.lane).paths,
-          defined(second.lane).attempt,
-        ],
-        ["L2", ["tests/b.test.ts"], 3]
+          ["L1", "diff", ["tests/a.test.ts"], 1],
+          ["L2", "diff", ["tests/b.test.ts"], 2],
+        ]
       );
 
-      const capped = /^L1: capped after 2 attempts: report .* is unreadable$/mu;
+      // Every brief existed before the manifest recorded any attempt.
+      assert.deepEqual(seen, [0, 0]);
+      assert.equal(new Set(lanes.map(({ briefPath }) => briefPath)).size, 2);
 
-      assert.match(defined(second.warnings).join("\n"), capped);
+      const [first, second] = lanes;
+      const brief = fs.readFileSync(defined(first).briefPath, "utf-8");
 
-      finishLane(defined(second.lane).reportPath);
+      assert.match(brief, /\.state[\\/]cleanup[\\/]L1-1\.report\.md/u);
+      assert.match(brief, /tests\/a\.test\.ts/u);
+      assert.doesNotMatch(brief, /tests\/b\.test\.ts/u);
+      assert.match(wave.summary, /launch L1@1 .*; L2@2 /u);
+
+      // No report exists, and age never closes an attempt, so the call waits and changes nothing.
+      const stored = fs.readFileSync(laneManifest(f), "utf-8");
+      const wait = await laneStep(f);
+
+      assert.deepEqual(wait.lanes, []);
+      assert.deepEqual(
+        wait.open?.map(({ id, attempt }) => [id, attempt]),
+        [
+          ["L1", 1],
+          ["L2", 2],
+        ]
+      );
+      assert.deepEqual(wait.reports, []);
+      assert.match(wait.summary, /wait for the report of/u);
+      assert.equal(fs.readFileSync(laneManifest(f), "utf-8"), stored);
+
+      finishLane(defined(first).reportPath);
+      finishLane(defined(second).reportPath);
 
       const sweep = await laneStep(f);
-      const swept = defined(sweep.lane);
+      const swept = defined(sweep.lanes);
 
       assert.deepEqual(
-        [swept.id, swept.kind, swept.paths, swept.attempt],
-        ["sweep", "sweep", [], 4]
+        swept.map(({ id, kind, attempt }) => [id, kind, attempt]),
+        [["sweep", "sweep", 3]]
       );
+      assert.deepEqual(sweep.open, []);
 
-      const sweepBrief = fs.readFileSync(defined(sweep.briefPath), "utf-8");
+      const sweepBrief = fs.readFileSync(defined(swept[0]).briefPath, "utf-8");
 
-      assert.match(sweepBrief, /L1-2\.report\.md/u);
-      assert.match(sweepBrief, /L2-3\.report\.md/u);
+      assert.match(sweepBrief, /L1-1\.report\.md/u);
+      assert.match(sweepBrief, /L2-2\.report\.md/u);
 
-      finishLane(swept.reportPath);
+      finishLane(defined(swept[0]).reportPath);
 
       const done = await laneStep(f);
 
-      assert.equal(done.lane, null);
-      assert.equal(done.briefPath, undefined);
-
+      assert.deepEqual(done.lanes, []);
+      assert.deepEqual(done.open, []);
       assert.deepEqual(done.reports, [
-        ".state/cleanup/L1-2.report.md",
-        ".state/cleanup/L2-3.report.md",
-        ".state/cleanup/sweep-4.report.md",
+        ".state/cleanup/L1-1.report.md",
+        ".state/cleanup/L2-2.report.md",
+        ".state/cleanup/sweep-3.report.md",
       ]);
-      assert.match(defined(done.warnings).join("\n"), capped);
-
       assert.match(done.summary, /worktree commit --test-cleanup-json/u);
+
+      const finished = fs.readFileSync(laneManifest(f), "utf-8");
+
+      const again = await laneStep(f);
+
+      assert.deepEqual(again.reports, done.reports);
+      assert.equal(fs.readFileSync(laneManifest(f), "utf-8"), finished);
     } finally {
       f.cleanup();
     }
   });
 
-  test("brief test-cleanup discards a lane state bound to another HEAD and plans again", async () => {
-    const f = await openedWithNumstat({
-      "tests/a.test.ts": 700,
-      "tests/b.test.ts": 500,
-    });
+  test("brief test-cleanup relaunches a lane after --lane-failed or a blocked report with a fresh report path, caps it at 2 attempts and sweeps in the same call", async () => {
+    const f = await openedTwoLanes();
+
+    try {
+      const [first, second] = await launchedLanes(f);
+
+      finishLane(defined(second).reportPath);
+
+      const [retry] = await launchedLanes(
+        f,
+        "--lane-failed",
+        "L1@1=handle lost"
+      );
+
+      assert.deepEqual([defined(retry).id, defined(retry).attempt], ["L1", 3]);
+      assert.match(defined(retry).reportPath, /L1-3\.report\.md$/u);
+      assert.notEqual(defined(retry).reportPath, defined(first).reportPath);
+
+      finishLane(
+        defined(retry).reportPath,
+        { deleted: 0, merged: 0 },
+        "Status: BLOCKED"
+      );
+
+      const swept = await laneStep(f);
+
+      assert.deepEqual(
+        defined(swept.lanes).map(({ id, attempt }) => [id, attempt]),
+        [["sweep", 4]]
+      );
+      assert.match(
+        swept.warnings.join("\n"),
+        /^L1: capped after 2 attempts: report \.state\/cleanup\/L1-3\.report\.md has Status: BLOCKED$/mu
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup refuses --lane-failed that names no open attempt, on a lane plan and without one, and changes and records nothing", async () => {
+    const f = await openedTwoLanes();
 
     try {
       await laneStep(f);
 
-      const manifest = path.join(f.session, ".state/cleanup/manifest.json");
-      const stored = fs.readFileSync(manifest, "utf-8");
+      const stored = fs.readFileSync(laneManifest(f), "utf-8");
+      const briefs = cleanupBriefs(f);
 
-      fs.writeFileSync(
-        manifest,
-        stored.replace(INTEGRATION_HEAD, "c".repeat(40))
+      for (const key of ["L1@9", "L9@1", "L1@1x", "L1"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const done = await refusedStep(
+          f,
+          "invalid-input",
+          "--lane-failed",
+          `${key}=gone`
+        );
+
+        assert.equal(done.exit, 1);
+      }
+
+      const named = await refusedStep(
+        f,
+        "invalid-input",
+        "--lane-failed",
+        "L1@9=gone"
       );
 
-      const again = await nextLane(f);
+      assert.match(named.output.summary, /open attempts: L1@1, L2@2/u);
+      assert.equal(fs.readFileSync(laneManifest(f), "utf-8"), stored);
+      assert.deepEqual(cleanupBriefs(f), briefs);
 
-      assert.deepEqual([again.id, again.attempt], ["L1", 1]);
+      // The accepting call for the same open key relaunches the lane once the other lane settled.
+      const [, second] = storedAttempts(laneManifest(f));
+
+      finishLane(path.join(f.session, defined(second?.[0]).report));
+
+      const [retry] = await launchedLanes(f, "--lane-failed", "L1@1=gone");
+
+      assert.equal(defined(retry).attempt, 3);
+    } finally {
+      f.cleanup();
+    }
+
+    const single = await openedWithNumstat({ "tests/a.test.ts": 100 });
+    const docs = await openedWith(["docs/notes.md"]);
+
+    try {
+      const before = cleanupBriefs(single);
+
+      await refusedStep(single, "invalid-input", "--lane-failed", "L1@1=x");
+      assert.ok(!fs.existsSync(path.join(single.session, ".state/cleanup")));
+      assert.deepEqual(cleanupBriefs(single), before);
+
+      const done = await classify(docs, [
+        ...cleanupFlags(docs),
+        "--lane-failed",
+        "L1@1=x",
+      ]);
+
+      assert.equal(done.output.reason, "invalid-input", JSON.stringify(done));
+      assert.equal(skipNotes(docs).length, 0);
+    } finally {
+      single.cleanup();
+      docs.cleanup();
+    }
+  });
+
+  test("brief test-cleanup refuses a manifest of an earlier version, names the lane folder, writes nothing, and plans from the first lane once the folder is gone", async () => {
+    const f = await openedTwoLanes();
+
+    try {
+      await laneStep(f);
+
+      dropAttemptStates(laneManifest(f));
+
+      const briefs = cleanupBriefs(f);
+      const refused = await refusedStep(f, "invalid-record");
+      const folder = path.join(f.session, ".state", "cleanup");
+
+      assert.equal(refused.exit, 1);
+      assert.ok(
+        refused.output.summary.includes(folder),
+        refused.output.summary
+      );
+      assert.match(refused.output.summary, /no earlier worker runs/u);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+      assert.equal(skipNotes(f).length, 0);
+
+      fs.rmSync(folder, { recursive: true });
+
+      const [again] = await launchedLanes(f);
+
+      assert.deepEqual([defined(again).id, defined(again).attempt], ["L1", 1]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup plans again over a lane folder that holds no manifest", async () => {
+    const f = await openedTwoLanes();
+
+    try {
+      const stray = path.join(f.session, ".state/cleanup/L1-1.report.md");
+
+      finishLane(stray);
+
+      const [first] = await launchedLanes(f);
+
+      assert.deepEqual([defined(first).id, defined(first).attempt], ["L1", 1]);
+      assert.ok(!fs.existsSync(stray));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup keeps a lane state at a moved HEAD while an attempt is open and plans again once none is open", async () => {
+    const f = await openedTwoLanes();
+
+    try {
+      const [first, second] = await launchedLanes(f);
+
+      moveHead(f, "c".repeat(40));
+
+      const stored = fs.readFileSync(laneManifest(f), "utf-8");
+      const held = await laneStep(f);
+
+      assert.deepEqual(held.lanes, []);
+      assert.equal(held.open?.length, 2);
+      assert.match(held.warnings.join("\n"), /HEAD moved since the lane plan/u);
+      assert.equal(fs.readFileSync(laneManifest(f), "utf-8"), stored);
+
+      // Both handles ended: a valid report settles one attempt, `--lane-failed` closes the other, and the lanes plan again.
+      finishLane(defined(first).reportPath);
+
+      const [replanned] = await launchedLanes(
+        f,
+        "--lane-failed",
+        `L2@${defined(second).attempt}=handle lost`
+      );
+
+      assert.deepEqual(
+        [defined(replanned).id, defined(replanned).attempt],
+        ["L1", 1]
+      );
+
+      // The old plan's valid report stood at this path, and the new attempt does not settle on it.
+      assert.ok(!fs.existsSync(defined(replanned).reportPath));
+
+      const wait = await laneStep(f);
+
+      assert.deepEqual(wait.lanes, []);
+      assert.equal(wait.open?.length, 2);
     } finally {
       f.cleanup();
     }
   });
 
   test("brief test-cleanup leaves no lane state when the config refuses the launch", async () => {
-    const f = await openedWithNumstat({
-      "tests/a.test.ts": 700,
-      "tests/b.test.ts": 500,
-    });
-
+    const f = await openedTwoLanes();
     const { skillRoot } = f.deps;
 
     try {
@@ -3281,7 +3557,6 @@ test("worker renders warn about a missing config, render null launch values and 
 
     for (const { label, exit, out } of results) {
       assert.equal(exit, 0, `${label}: ${out.summary}`);
-      assert.match(out.summary, /; 1 warning/u, label);
 
       const value = readJson(
         defined(out.path),
@@ -3291,7 +3566,14 @@ test("worker renders warn about a missing config, render null launch values and 
         })
       );
 
-      assert.equal(value.warnings.length, 1, label);
+      // The verifier brief also warns that the bound plan has no credited check.
+      const expected = label === "verifier" ? 2 : 1;
+      assert.match(
+        out.summary,
+        new RegExp(`; ${expected} warnings?`, "u"),
+        label
+      );
+      assert.equal(value.warnings.length, expected, label);
       assert.match(
         defined(value.warnings[0]),
         /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u,
@@ -3323,7 +3605,13 @@ test("worker renders with a valid config add no warning", async () => {
 
     for (const { label, exit, out } of await renderWorkers(f)) {
       assert.equal(exit, 0, `${label}: ${out.summary}`);
-      assert.doesNotMatch(out.summary, /warning/u, label);
+
+      // The verifier brief warns that the bound plan has no credited check, and only that.
+      if (label === "verifier") {
+        assert.match(out.summary, /; 1 warning/u, label);
+      } else {
+        assert.doesNotMatch(out.summary, /warning/u, label);
+      }
     }
   } finally {
     f.deps.skillRoot = skillRoot;
@@ -3650,7 +3938,7 @@ const stubCleanGit = (f: Fixture) => {
   };
 };
 
-/** Runs `brief verifier` on the given values and flags and returns the exit code and the one output line. */
+/** Runs `brief verifier` on the given values and flags and returns the exit code and the one output line; an undefined payload passes no values file. */
 const runVerifierCommand = async (
   f: Fixture,
   payload: unknown,
@@ -3665,14 +3953,17 @@ const runVerifierCommand = async (
 
   const values = path.join(f.session, "values.json");
 
-  fs.writeFileSync(values, JSON.stringify(payload));
+  if (payload !== undefined) {
+    fs.writeFileSync(values, JSON.stringify(payload));
+  }
+
   f.lines.length = 0;
 
   const exit = await main(
     [
       "brief",
       "verifier",
-      values,
+      ...(payload === undefined ? [] : [values]),
       "--session",
       f.session,
       "--host",
@@ -5104,6 +5395,10 @@ const runDefaultedVerifier = async (
     flags
   );
 
+// The bound plan of `openVerifyIntegration` holds three commands and the session holds no evidence for them.
+const NO_CREDIT =
+  "no plan check earned credit for 3 command(s): no passing check evidence is recorded (missing); run `check run --reuse`";
+
 const assertNothingWrittenOrRecorded = (f: Fixture, records = 0) => {
   assertNothingWritten(f);
   assert.equal(foldLedger(f.session).records.length, records);
@@ -5121,7 +5416,7 @@ test("verifier values: an omitted value comes from the open integration and the 
 
     const defaulted = await runDefaultedVerifier(f);
     assert.equal(defaulted.exit, 0, defaulted.out.summary);
-    assert.equal("warnings" in defined(defaulted.value), false);
+    assert.deepEqual(defined(defaulted.value).warnings, [NO_CREDIT]);
 
     const brief = fs.readFileSync(defined(defaulted.value).briefPath, "utf-8");
     assert.ok(brief.includes(checkout), brief);
@@ -5153,7 +5448,7 @@ test("verifier values: the default cycle follows the latest recorded cycle and a
     const cycleOf = async () => {
       const run = await runDefaultedVerifier(f);
       assert.equal(run.exit, 0, run.out.summary);
-      assert.equal("warnings" in defined(run.value), false);
+      assert.deepEqual(defined(run.value).warnings, [NO_CREDIT]);
 
       return briefRecords(f).at(-1)?.data["cycle"];
     };
@@ -5190,6 +5485,69 @@ test("verifier values: the default cycle follows the latest recorded cycle and a
     assert.equal(await cycleOf(), 2);
   } finally {
     f.cleanup();
+  }
+});
+
+test("verifier flags render the same brief as the JSON values, and flags beside a JSON input refuse before any write", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const focus = "Re-check the proof. No test edits.";
+    const viaJson = await runVerifierValues(f, { focus });
+    const viaFlags = await runVerifierValues(f, undefined, ["--focus", focus]);
+
+    assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
+
+    assert.equal(
+      fs.readFileSync(defined(viaFlags.value).briefPath, "utf-8"),
+      fs.readFileSync(defined(viaJson.value).briefPath, "utf-8")
+    );
+
+    const all = await runVerifierValues(f, undefined, [
+      "--focus",
+      focus,
+      "--cycle",
+      "4",
+      "--base",
+      "d".repeat(40),
+    ]);
+
+    assert.equal(all.exit, 0, all.out.summary);
+    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 4);
+    assert.ok(
+      fs
+        .readFileSync(defined(all.value).briefPath, "utf-8")
+        .includes("d".repeat(40))
+    );
+  } finally {
+    f.cleanup();
+  }
+
+  const refusing = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(refusing);
+
+    const both = await runVerifierValues(refusing, { focus: "f" }, [
+      "--focus",
+      "f",
+    ]);
+
+    assert.equal(both.exit, 1);
+    assert.match(both.out.summary, /accepts only one input form/u);
+
+    const noFocus = await runVerifierValues(refusing, undefined, [
+      "--cycle",
+      "2",
+    ]);
+
+    assert.equal(noFocus.exit, 1);
+    assert.match(noFocus.out.summary, /missing --focus/u);
+    assertNothingWrittenOrRecorded(refusing, 2);
+  } finally {
+    refusing.cleanup();
   }
 });
 

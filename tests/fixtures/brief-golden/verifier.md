@@ -8,15 +8,14 @@ Give the strongest proof that the change works for the people who use it, at a c
 1. Start from what could still be broken, working from the spec and the diff, not from what the writer or orchestrator says works. Before probing, name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence that would look the same with the behaviour broken proves nothing.
 3. Spend where a defect is likely and costly, not on repeating a passed check, and stop when more proof adds little.
-4. Mark the unproved `not proved`, with its reason.
 
-Cover every REQ in scope with a claim or a `not proved` row.
+Cover every REQ in scope with a claim, or with a `not proved` row and its reason.
 
 No check has a recorded pass on this tree. Run the repository's own checks once, store their output in `<session>/verification/1`, record one baseline row graded `tested`, or `failed` with its issue, and credit that run like a recorded pass: rerun none.
 
 ## Verify types
 
-Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and tests are usually credited already. Run when relevant:
+Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Run when relevant:
 
 - Live use of the app, CLI or API: the real user path, never setters or test-only endpoints; capture the action, state and side effects.
 - Visual states and sizes: layout defects, shown by an image.
@@ -44,7 +43,7 @@ No agent changes persistent or shared state or acts outside the machine (databas
 - `observed`: you or a verifier drove the real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; rerunning a test is never `observed`. Requires `evidence`.
 - `inspected`: you read source or configuration; nothing ran. Requires `source`.
-- `not proved`: not attempted, declined or blocked. Requires `reason`.
+- `not proved`: not attempted or blocked. Requires `reason`.
 - `failed`: observed behaviour contradicts the claim. Requires `issue` as `1:V<k>`.
 
 ## Launch
@@ -75,7 +74,7 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
-- Evidence: false claims mislead, so limit external-format claims to the inspected sample, stating limits. Absence needs direct evidence (index query, listing) covering blind spots (ignored paths, dynamic dispatch), else mark unverified.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
 - **correctness** — Wrong results fail the ask: state invariants in and across increments; check formulas, transitions, units, runtime behaviour.
 
 ## Report

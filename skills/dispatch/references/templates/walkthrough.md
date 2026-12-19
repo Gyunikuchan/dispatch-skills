@@ -74,7 +74,7 @@ See [plan visuals](<relative href>#at-a-glance).
 - **Unresolved concerns:**
   - <ID> (cycle <n>): <questions>. Evidence: <evidence>. Alternative: <alternative>. Disposition: none
 
-<details open>
+<details>[ `<details open>` when a claim failed]
 <summary>Claims (<n>)</summary>
 
 | ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |
@@ -120,7 +120,7 @@ See [plan visuals](<relative href>#at-a-glance).
 - **Spec:** `<spec path>` · <12-character hash>
 - **Report:** [<report>](<relative href>)
 - **Reports:**
-  - [<report>](<relative href>)
+  - [<other report>](<relative href>)
 - **Cycles:**
   - cycle <n>: <span> · reports returned <v> · briefs rendered <b>
 
@@ -187,12 +187,12 @@ See [plan visuals](<relative href>#at-a-glance).
 
 ## Field notes
 
-The renderer owns layout, ordering and folding. These author inputs reach the walkthrough:
+The renderer owns layout, ordering and folding. These notes name author inputs and derived sections:
 
 - At a Glance: the plan's `What` states the delivered behaviour in one line; the walkthrough repeats it.
-- Risk: the plan's Risk line gives the Merge risk tier and, after its em dash, the reason; the renderer adds the merge-readiness signals. State the risk in one line.
+- Risk: the plan's Risk line gives the Merge risk tier and, after its em dash, the reason; the renderer adds the merge-readiness signals.
 - Task Map: each task's outcome cell fills the Outcome column of the task table; write it as observable behaviour.
-- `focus` bullets: each `{text, evidence}` bullet appears under Review Focus; cite evidence on every bullet.
-- `focus.visual`: Markdown that replaces the linked plan or design visuals. Use it when a linked visual is stale or misleading against the delivered state. Distinguish proposed diagrams from observed delivery, cite actual before/after evidence without inventing a baseline, and keep a one-line text summary with each diagram.
-- Verification & Runtime Proof: derived from criterion statuses, plan checks and the proof record, with no authored input; without a proof record it shows `Runtime proof: Not recorded.` The open part lists failed claims, open re-checks and unresolved concerns; `Claims` opens only when a claim failed; screenshots sit under `Evidence screenshots`; `Fixes & no-ops` folds every late fix, unaddressed first. Review Focus names unproved claims and unaddressed fixes.
+- `focus` bullets: each `{text, evidence}` appears under Review Focus, so cite evidence on every one.
+- `focus.visual`: Markdown that replaces the linked plan or design visuals. Use it when a linked visual is stale or misleading. Distinguish proposed diagrams from observed delivery, cite actual before/after evidence without inventing a baseline, and keep a one-line text summary with each diagram.
+- Verification & Runtime Proof: derived from criterion statuses, plan checks and the proof record, with no authored input; without a proof record it shows `Runtime proof: Not recorded.` The open part lists failed claims, open re-checks and unresolved concerns. Run metadata shows the proof's `report` on its own line and every other report under `Reports`. `Fixes & no-ops` lists unaddressed fixes first. Review Focus names unproved claims and unaddressed fixes.
 - Inspected criteria: the `inspection:SC<n>` ruling rationale shows as the orchestrator ruling; write it so a reader can judge the criterion from it.

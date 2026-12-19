@@ -733,6 +733,28 @@ test("implement guide bounds active task writers by doctor run writeConcurrency"
   );
 });
 
+test("implement guide lands a dependency-changing task unchecked, reruns setup, then checks before dependents", () => {
+  const implement = read(`${root}references/verbs/implement.md`);
+  const land = guideStep(implement, 5);
+
+  const order = ["--no-check", "step 3 rerun", "`check run`", "dependent"].map(
+    (term) => land.indexOf(term, land.indexOf("dependencies"))
+  );
+
+  assert.ok(
+    order.every((at) => at >= 0),
+    "step 5 names each part of the order"
+  );
+  assert.deepEqual(
+    order,
+    order.toSorted((a, b) => a - b)
+  );
+  const setup = guideStep(implement, 3);
+
+  assert.match(setup, /Rerun the setup command/u);
+  assert.match(setup, /landed task changed installed/u);
+});
+
 test("implement and verify guides keep the check-run calls and the approval gate", () => {
   const implementGuide = read(`${root}references/verbs/implement.md`);
 
@@ -821,9 +843,11 @@ test("verify guide states the skip, rejection, approval, re-check and record rul
 test("verification record guidance names the claims path, record fields, grades and states", () => {
   const verify = read(`${root}references/verbs/verify.md`);
 
-  for (const term of ["`claims`", "`corrections`", "`target`", "`other`"]) {
+  for (const term of ["`claims`", "`corrections`", "`target`"]) {
     assert.ok(guideStep(verify, 6).includes(term), term);
   }
+
+  assert.ok(verify.includes("`other`"));
 
   const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
 
@@ -1152,7 +1176,13 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
   const brief = section(toolkit, "brief verifier");
   const integrate = section(toolkit, "integrate");
 
-  for (const term of ["`cycle`", "`checkoutPath`"]) {
+  for (const term of [
+    "--focus <text>",
+    "`--cycle`",
+    "`--checkout-path`",
+    "`--base`",
+    "`--spec-path`",
+  ]) {
     assert.ok(guideStep(verify, 3).includes(term), term);
   }
 
@@ -1169,14 +1199,56 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
   }
 });
 
-test("implement test-cleanup step names the brief, its skipped result and the single commit call that records zero counts", () => {
+test("implement test-cleanup step names the brief, reads skipped before mode, covers both modes and the single commit call that records zero counts", () => {
   const step7 = guideStep(referenceDoc("verbs/implement"), 7);
 
   assert.notEqual(step7, "", "implement step 7 exists");
   assert.match(step7, /`brief test-cleanup`/u);
-  assert.match(step7, /skipped: true/u);
   assert.match(step7, /worktree commit/u);
   assert.match(step7, /--test-cleanup-json/u);
+
+  // A skip has no mode, so the guide reads `skipped` first.
+  const skipped = step7.indexOf("`skipped`");
+  assert.ok(skipped !== -1 && skipped < step7.indexOf("`mode`"));
+
+  assert.match(step7, /`single`/u);
+  assert.match(step7, /`lane`[^.]*all returned `lanes` together/u);
+});
+
+test("implement test-cleanup step fails a lane only after its worker ended and demands a confirmed stop before a timeout", () => {
+  const step7 = guideStep(referenceDoc("verbs/implement"), 7);
+
+  // A worker that ended without a valid report fails its lane at once.
+  assert.match(step7, /--lane-failed '<lane-id>@<attempt>=invalid report'/u);
+  assert.match(step7, /[=]no reply/u);
+
+  // The timeout reason needs the host's confirmed stop; without one the lane stays open and the user decides.
+  assert.match(step7, /[=]timeout'`[^.]*only after the host confirms/u);
+  assert.match(step7, /Without confirmation pass nothing[^.]*stays open/u);
+  assert.match(step7, /no second writer starts/u);
+  assert.match(step7, /user confirms the worker ended[^.]*worktree close/u);
+});
+
+test("implement guide lands without checks by default, lands with checks for a dependent task and checks the integrated tree once", () => {
+  const implement = referenceDoc("verbs/implement");
+
+  assert.match(
+    guideStep(implement, 5),
+    /Land with `--no-check`[^.;]*step 6[^.;]*; land with checks[^.;]*depends on the landed/u
+  );
+
+  assert.match(
+    guideStep(implement, 6),
+    /one full `check run`[^.;]*integrated tree/u
+  );
+  assert.match(
+    guideStep(implement, 6),
+    /`check run --reuse`[^.;]*only when verification led to a commit/u
+  );
+});
+
+test("verify guide names phases, never an implement step number", () => {
+  assert.doesNotMatch(referenceDoc("verbs/verify"), /implement step \d/u);
 });
 
 test("manuals state the pre-delivery late-fix, focus and re-check gates and the rewritten contracts", () => {
@@ -1484,24 +1556,16 @@ test("implement landing step names the land calls and the step reads table names
   );
 });
 
-test("every resume route except the terminal ones has an action, the recovery section and the design route table explain each single-word action and their reasons are known and listed once", () => {
+test("every resume route except the terminal ones has an action, the recovery section and the design route table explain each single-word action and the design reasons are known and listed once", () => {
   const implement = referenceDoc("verbs/implement").replaceAll("\r\n", "\n");
   const recovery = headingBody(implement, "Interruption recovery");
   assert.ok(recovery.length > 0, "implement.md has Interruption recovery");
 
-  const rows = recovery
-    .split("\n")
-    .filter(
-      (line) => line.startsWith("| ") && !/^\|(?:\s*:?-+:?\s*\|)+$/u.test(line)
-    )
-    .slice(1)
-    .map((line) =>
-      [...defined(line.split("|")[1]).matchAll(/`(?<reason>[^`]+)`/gu)].map(
-        (match) => defined(match.groups?.["reason"])
-      )
-    );
-
-  assert.ok(rows.length > 0, "recovery table has data rows");
+  // The recovery section is prose: it holds no table of reasons, because `status show --resume` states each route.
+  assert.ok(
+    !recovery.split("\n").some((line) => line.startsWith("| ")),
+    "recovery section holds no table"
+  );
 
   // The design-session routes live in the `status show` table: its prose and When cells explain their single-word actions.
   const statusLines = section(referenceDoc("toolkit"), "status show")
@@ -1547,8 +1611,6 @@ test("every resume route except the terminal ones has an action, the recovery se
     }
   }
 
-  const listed = rows.flat();
-
   const designReasons = designRows.map((cells) =>
     defined(cells[1]).replaceAll("`", "")
   );
@@ -1587,18 +1649,11 @@ test("every resume route except the terminal ones has an action, the recovery se
     }
   }
 
-  for (const reason of new Set(listed)) {
-    if (!Object.hasOwn(RESUME_ROUTES, reason)) {
-      errors.push(`unknown recovery-table reason: ${reason}`);
-    }
-
-    if (listed.filter((entry) => entry === reason).length !== 1) {
-      errors.push(`${reason}: listed in more than one recovery row`);
-    }
-  }
-
-  // The status `round` paragraph cites this row as the legacy arguments procedure.
-  assert.ok(listed.includes("arguments-unavailable"));
+  // The status `round` paragraph cites this handling as the legacy arguments procedure.
+  assert.match(
+    recovery,
+    /`arguments` \(`arguments-unavailable`\)[^.;]*ask[^.;]*confirm arguments/u
+  );
 
   assert.deepEqual(errors, []);
 });

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  jsonLines,
+  transcriptRows,
+} from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import {
   ACTIVITY_KEYS,
   addCounters,
   splitUsageKey,
@@ -137,4 +141,22 @@ test("withoutActivity drops every activity key and keeps the counters", () => {
     ACTIVITY_KEYS.filter((key) => key in withoutActivity(usage)),
     []
   );
+});
+
+test("transcript rows skip blank lines and yield undefined for a bad line, one line at a time", () => {
+  const text = '{"a":1}\r\n\n  \nnot json\n[1]\n{"b":2}\n';
+
+  assert.deepEqual(
+    [...transcriptRows(text)],
+    [{ a: 1 }, undefined, null, { b: 2 }]
+  );
+  assert.deepEqual([...transcriptRows("")], []);
+
+  // Codex reads its parent check with `next()`, so the bad line surfaces before the lines after it are read.
+  const rows = transcriptRows(text);
+
+  assert.deepEqual(rows.next(), { done: false, value: { a: 1 } });
+  assert.deepEqual(rows.next(), { done: false, value: undefined });
+  assert.equal(jsonLines(text), undefined);
+  assert.deepEqual(jsonLines('{"a":1}\n\n[2]\n'), [{ a: 1 }, null]);
 });

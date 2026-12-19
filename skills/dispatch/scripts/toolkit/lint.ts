@@ -46,7 +46,7 @@ import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 import { reportRel } from "./verification-layout.ts";
-import { claimsFileGaps } from "./verification-record.ts";
+import { evidenceGaps } from "./verification-record.ts";
 
 interface BindRecord {
   readonly data: JsonObject;
@@ -485,16 +485,24 @@ export const lintContextMapFile = async (
   return lintWith(new Map(cited.map((at) => [at, status(at)])));
 };
 
-// SECTION: Claims files
+// SECTION: Claims and corrections files
 
-/** A `claims*.json` basename selects the claims branch; artifacts keep their own suffixes. */
-export const isClaimsTarget = (file: string) => {
+type DocumentKind = "claims" | "corrections";
+
+/** A `claims*.json` or `corrections*.json` basename selects the document branch with that kind; artifacts keep their own suffixes. */
+export const documentKind = (file: string): DocumentKind | undefined => {
   const name = path.basename(file);
 
-  return name.startsWith("claims") && artifactKind(name) === null;
+  return artifactKind(name) === null
+    ? (["claims", "corrections"] as const).find((kind) => name.startsWith(kind))
+    : undefined;
 };
 
-const claimsCycle = (relative: string, flag: string | undefined) => {
+const documentCycle = (
+  kind: DocumentKind,
+  relative: string,
+  flag: string | undefined
+) => {
   if (flag !== undefined && !/^[1-9]\d{0,8}$/u.test(flag)) {
     refuse(`--cycle must be a positive integer, not ${flag}`);
   }
@@ -507,7 +515,7 @@ const claimsCycle = (relative: string, flag: string | undefined) => {
 
   if (cycle === undefined) {
     return refuse(
-      "claims file needs a cycle: place it under verification/<cycle>/ or pass --cycle <n>"
+      `${kind} file needs a cycle: place it under verification/<cycle>/ or pass --cycle <n>`
     );
   }
 
@@ -518,14 +526,15 @@ const claimsCycle = (relative: string, flag: string | undefined) => {
   return Number(cycle);
 };
 
-/** Read-only claims-file check: the parse gaps, the missing or escaping evidence files, all named in one refusal, and a warning for a report that is absent. */
-export const lintClaims = (
+/** Read-only check of a claims or corrections file: the parse gaps, the missing or escaping evidence files, all named in one refusal, and for a claims file a warning for a report that is absent. */
+export const lintDocument = (
+  kind: DocumentKind,
   session: string,
   target: string,
   cycleFlag: string | undefined
 ) => {
   if (!target.endsWith(".json")) {
-    refuse(`claims file must end in .json: ${target}`);
+    refuse(`${kind} file must end in .json: ${target}`);
   }
 
   let realSession: string;
@@ -537,28 +546,23 @@ export const lintClaims = (
     real = fs.realpathSync(path.resolve(target));
     bytes = fs.readFileSync(real);
   } catch {
-    return refuse(`claims file is missing or unreadable: ${target}`);
+    return refuse(`${kind} file is missing or unreadable: ${target}`);
   }
 
   const relative = toPosixPath(path.relative(realSession, real));
 
   if (!within(realSession, real) || relative === "") {
-    refuse(`claims file must be inside the session: ${target}`);
+    refuse(`${kind} file must be inside the session: ${target}`);
   }
 
-  const cycle = claimsCycle(relative, cycleFlag);
+  const cycle = documentCycle(kind, relative, cycleFlag);
   const gaps: string[] = [];
 
-  const { rows } = parseClaimDocument(
-    "claims",
-    "claims",
-    relative,
-    bytes,
-    cycle,
-    gaps
-  );
+  const { rows } = parseClaimDocument(kind, kind, relative, bytes, cycle, gaps);
 
-  gaps.push(...claimsFileGaps(realSession, relative, bytes));
+  gaps.push(
+    ...evidenceGaps(realSession, relative, bytes).map(({ text }) => text)
+  );
 
   if (gaps.length > 0) {
     refuse(gaps.join("; "));
@@ -568,7 +572,7 @@ export const lintClaims = (
   const report = reportRel(relative);
 
   const warnings =
-    sessionRegularFile(realSession, report) === undefined
+    kind === "claims" && sessionRegularFile(realSession, report) === undefined
       ? [`report-missing: ${report} is absent; the verifier writes it`]
       : [];
 

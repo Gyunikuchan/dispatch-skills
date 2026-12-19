@@ -51,36 +51,43 @@ const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
   ])
 );
 
-const parseNativeFailure = (entry: string | boolean) => {
-  if (typeof entry !== "string") {
-    throw new ToolError(
+const LANE_KEY = /^(?:L[1-9]\d*|sweep)@[1-9]\d*$/u;
+
+/** The `<key>=<reason>` values of a repeatable flag, split at the first `=`; the reason keeps the evidence of a native failure. A key must match `valid`. */
+const parseFailures = (
+  raw: string | boolean | (string | boolean)[] | undefined,
+  flag: string,
+  shape: string,
+  valid = /./u
+) =>
+  [raw ?? []].flat().map((entry) => {
+    const usage = new ToolError(
       1,
       "invalid-input",
-      "--native-failed must be <attempt>=<reason>"
+      `--${flag} must be ${shape}`
     );
-  }
 
-  const separator = entry.indexOf("=");
-  const attempt = entry.slice(0, separator).trim();
-  const rawReason = entry.slice(separator + 1).trim();
+    if (typeof entry !== "string") {
+      throw usage;
+    }
 
-  if (separator <= 0 || !attempt || !rawReason) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "--native-failed must be <attempt>=<reason>"
-    );
-  }
+    const separator = entry.indexOf("=");
+    const attempt = entry.slice(0, separator).trim();
+    const rawReason = entry.slice(separator + 1).trim();
 
-  const { isBlocked, raw } = parseBlockedReply(rawReason);
-  const { reason, reasonHash } = failureReasonEvidence(raw);
+    if (separator <= 0 || !valid.test(attempt) || !rawReason) {
+      throw usage;
+    }
 
-  return {
-    attempt,
-    reason: isBlocked ? `${BLOCKED_MARKER} ${reason}` : reason,
-    reasonHash,
-  };
-};
+    const { isBlocked, raw: blocked } = parseBlockedReply(rawReason);
+    const { reason, reasonHash } = failureReasonEvidence(blocked);
+
+    return {
+      attempt,
+      reason: isBlocked ? `${BLOCKED_MARKER} ${reason}` : reason,
+      reasonHash,
+    };
+  });
 
 // SECTION: Combined actions
 // A stepped outcome points help at the failing step's action; the submit and integrate steps fall back to the combined action in argv.
@@ -163,6 +170,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
   };
 
   let nativeFailures: readonly NativeFailure[] = [];
+  let laneFailures: readonly NativeFailure[] = [];
   let parsed: ReturnType<typeof parseArgs>;
   let session: string;
   let manifest: Manifest;
@@ -195,14 +203,31 @@ export const main = async (argv: string[], deps: CliDeps) => {
 
     contract = known;
     checkFlagScope(parsed.values, fullAction);
-    const reports = parsed.values["native-failed"];
+    nativeFailures = parseFailures(
+      parsed.values["native-failed"],
+      "native-failed",
+      "<attempt>=<reason>"
+    );
+    laneFailures = parseFailures(
+      parsed.values["lane-failed"],
+      "lane-failed",
+      "<lane-id>@<attempt>=<reason>",
+      LANE_KEY
+    );
 
-    if (reports !== undefined) {
-      nativeFailures = (Array.isArray(reports) ? reports : [reports]).map(
-        parseNativeFailure
+    if (
+      new Set(laneFailures.map(({ attempt }) => attempt)).size <
+      laneFailures.length
+    ) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        "--lane-failed names a lane attempt twice"
       );
-      delete parsed.values["native-failed"];
     }
+
+    delete parsed.values["native-failed"];
+    delete parsed.values["lane-failed"];
 
     if (typeof parsed.values["session"] !== "string") {
       throw new TypeError("Missing --session");
@@ -278,6 +303,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
       args,
       values: parsed.values,
       nativeFailures,
+      laneFailures,
       deps: observation?.deps ?? resolvedDeps,
       phases,
     });

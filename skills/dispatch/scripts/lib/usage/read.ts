@@ -137,22 +137,35 @@ export const tryJson = (raw: string): JsonValue | undefined => {
   }
 };
 
-/** Strict JSONL: the object (or null) of each non-blank line; undefined when any line is malformed. */
-export const jsonLines = (raw: string): (Row | null)[] | undefined => {
-  const out: (Row | null)[] = [];
-
-  for (const line of raw.split(/\r?\n/u)) {
+/**
+ * Each non-blank transcript line as its object, or null when the JSON is not one.
+ *
+ * @yields {Row | null | undefined} `undefined` for a line that does not parse; a caller that returns there stops at the first bad line.
+ */
+export function* transcriptRows(
+  text: string
+): Generator<Row | null | undefined> {
+  for (const line of text.split(/\r?\n/u)) {
     if (!line.trim()) {
       continue;
     }
 
     const value = tryJson(line);
 
-    if (value === undefined) {
+    yield value === undefined ? undefined : row(value);
+  }
+}
+
+/** Strict JSONL: the object (or null) of each non-blank line; undefined when any line is malformed. */
+export const jsonLines = (raw: string): (Row | null)[] | undefined => {
+  const out: (Row | null)[] = [];
+
+  for (const entry of transcriptRows(raw)) {
+    if (entry === undefined) {
       return undefined;
     }
 
-    out.push(row(value));
+    out.push(entry);
   }
 
   return out;

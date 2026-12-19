@@ -13,7 +13,7 @@ import {
   verificationCycles,
 } from "./integration-state.ts";
 import type { LateFix, VerificationCycle } from "./integration-state.ts";
-import { stringList, textValue } from "./narrow.ts";
+import { stringList, strings, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
@@ -245,12 +245,10 @@ export const proofView = (
   // Every report that a record of the view names, in record order, besides the one the proof names.
   const reports = [
     ...new Set(
-      records.flatMap((record) =>
-        record.data["outcome"] !== "no-op" &&
-        typeof record.data["report"] === "string"
-          ? [record.data["report"]]
-          : []
-      )
+      records
+        .filter((record) => record.data["outcome"] !== "no-op")
+        .flatMap(({ data }) => [data["report"], ...strings(data, "reports")])
+        .filter((entry) => typeof entry === "string")
     ),
   ].filter((entry) => entry !== report);
 

@@ -7,7 +7,6 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   flag,
@@ -24,7 +23,13 @@ import type { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export const envelopeShape = withFields({
+// What the shared readers use of a repository, so the Git model fixtures of the unit tier fit too.
+interface Landed {
+  session: string;
+  deps: CliDeps;
+}
+
+const envelopeShape = withFields({
   ok: flag,
   summary: text,
   path: optional(nullable(text)),
@@ -71,7 +76,11 @@ export const landValue = withFields({
 });
 
 // The shared test helper drops `step` and `help`, so this call reads the raw envelope.
-export const call = async (r: Repo, args: string[], hook?: CliDeps["hook"]) => {
+export const call = async (
+  r: Landed,
+  args: string[],
+  hook?: CliDeps["hook"]
+) => {
   const lines: string[] = [];
 
   const exit = await main([...args, "--session", r.session], {
@@ -104,36 +113,23 @@ export const exited = async (r: Repo, args: string[]) => {
   return exit;
 };
 
-export const shape = (r: Repo) =>
+export const shape = (r: Pick<Landed, "session">) =>
   foldLedger(r.session).records.map((record) => {
     const { phase } = record.data;
 
     return `${record.kind}:${typeof phase === "string" ? phase : ""}`;
   });
 
-export const rows = (r: Repo, kind: string, phase?: string) =>
+export const rows = (
+  r: Pick<Landed, "session">,
+  kind: string,
+  phase?: string
+) =>
   foldLedger(r.session).records.filter(
     (record) =>
       record.kind === kind &&
       (phase === undefined || record.data.phase === phase)
   );
-
-// Runs one land step alone through the handler seam, as the separate calls of a land rerun do.
-export const landStep = async (
-  r: Repo,
-  handler: NonNullable<CliDeps["handler"]>,
-  hook?: CliDeps["hook"]
-) => {
-  const { exit } = await r.run(
-    ["worktree", "land", "T1"],
-    hook,
-    true,
-    r.deps.run,
-    { handler }
-  );
-
-  return exit;
-};
 
 export const write = async (r: Repo, task = "T1", content = "writer\n") => {
   const made = await r.run(["worktree", "create", task]);
@@ -146,22 +142,6 @@ export const write = async (r: Repo, task = "T1", content = "writer\n") => {
   );
 
   fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
-};
-
-export const submitted = async (r: Repo, task = "T1", content = "writer\n") => {
-  await write(r, task, content);
-
-  const done = await r.run(
-    ["worktree", "land", task],
-    undefined,
-    true,
-    r.deps.run,
-    {
-      handler: submit,
-    }
-  );
-
-  assert.equal(done.exit, 0);
 };
 
 export const crashAt = (point: string, nth = 1) => {
@@ -203,13 +183,13 @@ export const twoTasks = addCriterion(
   }
 );
 
-const failing = planSource.replace(
-  '- `node -e "process.exit(0)"`',
-  '- `node -e "process.exit(1)"`'
+// T2 adds a file of its own, so the two tasks land without a conflict.
+export const independentTasks = twoTasks.replace(
+  "### T2 — Other\n#### [MODIFY] src/file.ts",
+  "### T2 — Other\n#### [NEW] src/other.ts"
 );
 
-assert.notEqual(failing, planSource, "the passing command is in the plan");
+assert.notEqual(independentTasks, twoTasks, "the T2 entry is in the plan");
 
-export const failingCheck = failing;
-
-export const ledgerEvidence = (r: Repo) => rows(r, "evidence");
+export const ledgerEvidence = (r: Pick<Landed, "session">) =>
+  rows(r, "evidence");

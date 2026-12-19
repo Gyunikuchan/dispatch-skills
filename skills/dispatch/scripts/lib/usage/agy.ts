@@ -17,6 +17,7 @@ import {
   readRoleTranscript,
   row,
   stageAt,
+  transcriptRows,
   tryJson,
 } from "./read.ts";
 import type { FieldMap } from "./read.ts";
@@ -202,16 +203,8 @@ const collectAgyUsage: (
     const pendingInvokeModels: string[] = [];
     let launchPrompt: string | undefined;
 
-    for (const line of text.split("\n")) {
-      if (!line.trim()) {
-        continue;
-      }
-
-      let entry: ReturnType<typeof row>;
-
-      try {
-        entry = row(JSON.parse(line));
-      } catch {
+    for (const entry of transcriptRows(text)) {
+      if (entry === undefined) {
         note(notes, role, "unparsed lines");
         continue;
       }

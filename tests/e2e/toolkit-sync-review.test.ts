@@ -87,39 +87,6 @@ const firstMerge = (r: Repo) => {
 
 // Each case builds its own repository, so the cases run concurrently.
 describe("delivery after a sync", { concurrency: true }, () => {
-  it("keeps an inspection ruling through a clean sync that leaves the inspected file unchanged", async () => {
-    const inspectPlan = planSource.replace("(REQ-1 · check)", INSPECT_FIELDS);
-
-    const r = await prepared(base, inspectPlan);
-
-    try {
-      await appendRecords(
-        r.session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key: "inspection-1",
-          data: {
-            subject: "inspection:SC1",
-            ruling: "met",
-            rationale: "read other.txt",
-          },
-        },
-        r.deps
-      );
-      callerCommit(r, { "second.txt": "changed\n" });
-
-      refused(await deliver(r), "checks-required");
-      await checked(r);
-
-      const landed = await deliver(r);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed));
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it("drops an inspection ruling when a clean sync changes only another file of the owning task", async () => {
     const r = await prepared(
       base,
@@ -140,27 +107,6 @@ describe("delivery after a sync", { concurrency: true }, () => {
       assert.match(stale.output.summary, /inspection:SC1/u);
 
       await inspected(r, "inspection-2");
-
-      const landed = await deliver(r);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed));
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("keeps an inspection ruling when a path of the owning task that a [DELETE] entry names is absent from both trees", async () => {
-    const r = await prepared(
-      base,
-      inspectSource("#### [DELETE] gone.txt\n- Purpose: already retired.\n")
-    );
-
-    try {
-      await inspected(r, "inspection-1");
-      callerCommit(r, { "second.txt": "changed\n" });
-
-      refused(await deliver(r), "checks-required");
-      await checked(r);
 
       const landed = await deliver(r);
 

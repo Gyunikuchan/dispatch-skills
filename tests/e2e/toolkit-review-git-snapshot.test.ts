@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
-import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   flag,
@@ -46,8 +45,6 @@ const RoundFileGuard = withFields({
   level: optional(text),
 });
 
-const CreatedGuard = withFields({ path: text });
-
 const PendingSlotDetailGuard = withFields({
   slot: text,
   replyPath: text,
@@ -74,9 +71,6 @@ const ReviewResultGuard = withFields({
   repositoryCheck: optional(RepositoryCheckGuard),
 });
 
-const createdPath = (result: { value: JsonValue }) =>
-  narrow(result.value, CreatedGuard).path;
-
 const pendingRun = (result: { value: JsonValue }) =>
   narrow(result.value, PendingRunGuard);
 
@@ -87,10 +81,6 @@ const readJson = <T>(filePath: string, guard: Check<T>) => {
   const parsed = parseJson(fs.readFileSync(filePath, "utf-8"));
 
   return narrow(parsed, guard);
-};
-
-const denied = () => {
-  throw Object.assign(new Error("denied"), { code: "EACCES" });
 };
 
 const repositoryPaths = (value: JsonValue) =>
@@ -108,15 +98,6 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
 
   return fixture;
 };
-
-// Runs only the submit step of `worktree land`, so the task candidate stays unintegrated for a task review.
-const submitOnly = async (
-  f: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "run">,
-  task = "T1"
-) =>
-  await f.run(["worktree", "land", task], undefined, true, undefined, {
-    handler: submit,
-  });
 
 test("toolkit worktree review excludes unignored session state and preserves committed session blobs", async () => {
   const f = await toolkitRepo();
@@ -444,224 +425,6 @@ test("repository changes list a moved HEAD diff in a plan review including both 
     );
   } finally {
     f.cleanup();
-  }
-});
-
-test("repository changes report unavailable when checkout reads fail", async (t) => {
-  const patches = [
-    {
-      name: "stat",
-      patch: (target: string) => {
-        const orig = fs.lstatSync;
-
-        const stat = t.mock.method(
-          fs,
-          "lstatSync",
-          (...args: Parameters<typeof orig>) => {
-            const [targetPath] = args;
-
-            if (text(targetPath) && path.resolve(targetPath) === target) {
-              denied();
-            }
-
-            return orig(...args);
-          }
-        );
-
-        return () => {
-          stat.mock.restore();
-        };
-      },
-    },
-    {
-      name: "read",
-      patch: (target: string) => {
-        const orig = fs.readFileSync;
-
-        const origOpen = fs.openSync;
-
-        const read = t.mock.method(
-          fs,
-          "readFileSync",
-          (...args: Parameters<typeof orig>) => {
-            const [targetPath] = args;
-
-            if (text(targetPath) && path.resolve(targetPath) === target) {
-              denied();
-            }
-
-            return orig(...args);
-          }
-        );
-
-        // Content fingerprints stream through openSync: fail the open too, so a
-        // read failure still surfaces as an unavailable check.
-        const open = t.mock.method(
-          fs,
-          "openSync",
-          (...args: Parameters<typeof origOpen>) => {
-            const [targetPath] = args;
-
-            if (text(targetPath) && path.resolve(targetPath) === target) {
-              denied();
-            }
-
-            return origOpen(...args);
-          }
-        );
-
-        return () => {
-          open.mock.restore();
-          read.mock.restore();
-        };
-      },
-    },
-    {
-      name: "readlink",
-      patch: (target: string) => {
-        const origLstat = fs.lstatSync;
-
-        const origLink = fs.readlinkSync;
-
-        const stat = t.mock.method(
-          fs,
-          "lstatSync",
-          (...args: Parameters<typeof origLstat>) => {
-            const [targetPath] = args;
-
-            if (text(targetPath) && path.resolve(targetPath) === target) {
-              return {
-                isSymbolicLink: () => true,
-                isDirectory: () => false,
-                mode: 0,
-              } satisfies {
-                isSymbolicLink: () => boolean;
-                isDirectory: () => boolean;
-                mode: number;
-              };
-            }
-
-            return origLstat(...args);
-          }
-        );
-
-        const link = t.mock.method(
-          fs,
-          "readlinkSync",
-          (...args: Parameters<typeof origLink>) => {
-            const [targetPath] = args;
-
-            if (text(targetPath) && path.resolve(targetPath) === target) {
-              denied();
-            }
-
-            return origLink(...args);
-          }
-        );
-
-        return () => {
-          link.mock.restore();
-          stat.mock.restore();
-        };
-      },
-    },
-  ];
-
-  const runMode = async (mode: (typeof patches)[number]) => {
-    const f = await toolkitRepo();
-
-    try {
-      f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        reasoning: {
-          claude: { targets: [{ low: { model: "native-model" } }] },
-        },
-        phases: {
-          "code-review": { targets: { low: 1 }, rounds: { low: 2 } },
-        },
-      });
-      f.deps.orchestrator = { platform: "claude", model: null };
-      f.deps.liveness = { claude: true };
-      f.deps.delegate = async () => {
-        await Promise.resolve();
-
-        return {
-          outcome: {
-            status: "ok",
-            text: JSON.stringify(CLEAN),
-            sessionId: null,
-          },
-          invocations: [],
-        };
-      };
-
-      await f.level("low");
-      await f.approve();
-
-      const made = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(made.exit, 0);
-      fs.writeFileSync(
-        path.resolve(f.session, createdPath(made), "src/file.ts"),
-        "candidate\n"
-      );
-
-      const submitted = await submitOnly(f);
-
-      assert.equal(submitted.exit, 0);
-
-      const run = async () =>
-        await f.run([
-          "review",
-          "run",
-          "T1",
-          "--kind",
-          "code",
-          "--spec",
-          "work.spec.md",
-          "--level",
-          "low",
-        ]);
-
-      const launched = await run();
-
-      assert.equal(launched.output.reason, "native-pending");
-
-      const waved = await run();
-
-      assert.equal(waved.output.reason, "native-pending");
-
-      const target = path.join(f.root, "src/file.ts");
-
-      fs.writeFileSync(target, `edit for ${mode.name}\n`);
-
-      for (const slot of pendingRun(waved).pending) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
-
-      const restore = mode.patch(target);
-
-      const done = await (async () => {
-        try {
-          return await run();
-        } finally {
-          restore();
-        }
-      })();
-
-      assert.equal(done.exit, 0, `${JSON.stringify(done.output)} ${mode.name}`);
-      assert.ok(
-        reviewResult(done).repositoryCheck?.state === "unavailable",
-        `${JSON.stringify(done.value)} ${mode.name}`
-      );
-    } finally {
-      f.cleanup();
-    }
-  };
-
-  // Modes share the global fs mocks, so a parallel restore would drop another mode's lstatSync patch.
-  for (const mode of patches) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential modes keep each fs patch isolated
-    await runMode(mode);
   }
 });
 

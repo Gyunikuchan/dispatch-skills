@@ -42,6 +42,8 @@ export interface HandlerContext {
   manifest: Manifest;
   args: string[];
   nativeFailures?: readonly NativeFailure[];
+  /** The `--lane-failed` entries, in the shape of a native failure: `attempt` holds `<lane-id>@<attempt>`. */
+  laneFailures?: readonly NativeFailure[];
   values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   deps: CliDeps;
   phases: Phases;

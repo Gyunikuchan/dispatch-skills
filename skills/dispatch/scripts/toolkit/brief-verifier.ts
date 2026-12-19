@@ -17,11 +17,16 @@ import {
   templatesDir,
 } from "./brief-shared.ts";
 import { cliPathFor } from "./brief-utility.ts";
-import { storedTable } from "./claim-table.ts";
-import type { ClaimRow } from "./claim-table.ts";
+import { assembleTable, storedTable } from "./claim-table.ts";
+import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { cleanupScope, eligibleEvidence, isCleanupOwned } from "./evidence.ts";
+import {
+  cleanupScope,
+  eligibleEvidence,
+  isCleanupOwned,
+  strictEvidence,
+} from "./evidence.ts";
 import { gitOk, gitPaths, headTree, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -35,7 +40,7 @@ import {
   verificationCycles,
 } from "./integration-state.ts";
 import { appendRecords, foldLedger, selectedLevel } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
+import { strings, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { isPhase, latest } from "./records.ts";
@@ -43,11 +48,14 @@ import type { Fold } from "./records.ts";
 import { renderTemplate } from "./template-blocks.ts";
 import {
   claimsName,
+  cycleFiles,
   cycleRel as cycleRelOf,
   reportName,
   VERIFICATION_DIR,
 } from "./verification-layout.ts";
 import {
+  claimDocument,
+  sessionFile,
   verificationCarrySource,
   verifiedReqScope,
 } from "./verification-record.ts";
@@ -278,6 +286,46 @@ const carriedTable = (fold: Fold, specPath: string) =>
     })?.data ?? {}
   );
 
+/** The claims files of the cycle that no verification record names, in run order, parsed for the fresh lead. A file that cannot be read or parsed warns and is not carried; a row with a gap, including a missing evidence file, warns and is dropped, as the append would refuse it. */
+const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
+  const folder = cycleRelOf(cycle);
+
+  const named = new Set(
+    fold.records.flatMap((row) =>
+      isPhase(row, "integrate", "verification")
+        ? strings(row.data, "claims").map((file) => path.posix.normalize(file))
+        : []
+    )
+  );
+
+  const documents: ClaimDocument[] = [];
+  const warnings: string[] = [];
+
+  for (const name of cycleFiles(path.join(session, folder), "claims")) {
+    const relative = `${folder}/${name}`;
+
+    if (!named.has(relative)) {
+      try {
+        documents.push(
+          claimDocument(
+            session,
+            "claims",
+            "claims",
+            relative,
+            sessionFile(session, "claims", relative),
+            cycle,
+            warnings
+          )
+        );
+      } catch (error) {
+        warnings.push(`${relative} not carried: ${errorMessage(error)}`);
+      }
+    }
+  }
+
+  return { documents, warnings };
+};
+
 // SECTION: Revision and credited checks
 
 /** The full commit of `cwd`'s HEAD, or undefined when Git cannot read it. */
@@ -293,7 +341,7 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   return revision;
 };
 
-/** The plan commands with a recorded pass on the exact clean tree of `cwd`, each as `<command> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. */
+/** The plan commands with a recorded pass on the exact clean tree of `cwd`, each as `<command> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. A plan with commands and none credited warns why, since the lead then reruns every check. */
 const creditedChecks = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -318,13 +366,30 @@ const creditedChecks = async (
       testedTree: await testedTree(ctx.deps, ctx.session, cwd),
     };
 
-    return {
-      credited: read.plan.checks.flatMap((command) => {
-        const row = eligibleEvidence(fold, command, current);
+    const { checks } = read.plan;
 
-        return row ? [`${command} ${textValue(row.data["path"])}`] : [];
-      }),
-      warnings: [],
+    const credited = checks.flatMap((command) => {
+      const row = eligibleEvidence(fold, command, current);
+
+      return row ? [`${command} ${textValue(row.data["path"])}`] : [];
+    });
+
+    let why = "no passing check evidence is recorded (missing)";
+
+    if (current.testedTree !== current.headTree) {
+      why = "the checkout has uncommitted changes (dirty)";
+    } else if (checks.some((command) => strictEvidence(fold, command))) {
+      why = "check evidence belongs to another tree (stale)";
+    }
+
+    return {
+      credited,
+      warnings:
+        credited.length === 0 && checks.length > 0
+          ? [
+              `no plan check earned credit for ${checks.length} command(s): ${why}; run \`check run --reuse\``,
+            ]
+          : [],
     };
   } catch (error) {
     return {
@@ -356,6 +421,13 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
+      direct: [
+        { flag: "focus", key: "focus" },
+        { flag: "cycle", key: "cycle", optional: true },
+        { flag: "checkout-path", key: "checkoutPath", optional: true },
+        { flag: "base", key: "base", optional: true },
+        { flag: "spec-path", key: "specPath", optional: true },
+      ],
       label: "verifier values",
     }),
     VERIFIER_REQUIRED_VALUES,
@@ -374,7 +446,17 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   // An invalid config refuses here, before the Git reads, the brief and the launch.
   const resolved = resolveHost(ctx);
-  const carried = carriedTable(fold, values.specPath);
+
+  const unrecorded = unrecordedClaims(ctx.session, fold, cycle);
+
+  const assembled = assembleTable(
+    carriedTable(fold, values.specPath),
+    unrecorded.documents,
+    undefined,
+    cycle
+  );
+
+  const carried = assembled.table;
   const scope = verifiedReqScope(ctx.session, fold);
   const revision = await revisionOf(ctx, values.checkoutPath);
   const credit = await creditedChecks(ctx, fold, values.checkoutPath);
@@ -438,6 +520,12 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ? [`HEAD of ${values.checkoutPath} cannot be read; revision not named`]
       : []),
     ...credit.warnings,
+    ...unrecorded.warnings,
+    ...assembled.warnings,
+    ...assembled.reused.map(
+      (entry) =>
+        `${entry}; the append refuses this claims file until the claim gets a new row ID`
+    ),
     ...cycleWarnings(fold, cycle),
   ];
 

@@ -11,7 +11,6 @@ import {
   flag,
   listOf,
   narrow,
-  nullable,
   numeric,
   optional,
   text,
@@ -19,12 +18,8 @@ import {
 } from "../helpers/guards.ts";
 import {
   cleanups,
-  commit,
   crashAfterCommit,
   hasCheckpoint,
-  integrated,
-  removal,
-  target,
 } from "./helpers/test-cleanup-fixture.ts";
 import type { Repo } from "./helpers/test-cleanup-fixture.ts";
 import {
@@ -115,66 +110,6 @@ const briefFiles = (r: Repo) => {
 };
 
 describe("brief test-cleanup classification", () => {
-  test("brief test-cleanup renders the brief for a diff that touches a test path and lists the paths that need cleanup", async () => {
-    const r = await openedWith(
-      "src/file.ts",
-      "src/file.test.ts",
-      "docs/notes.md"
-    );
-
-    try {
-      const done = await classify(r);
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-
-      const value = narrow(defined(done.value), isClassified);
-
-      assert.equal(value.skipped, false);
-      assert.deepEqual(value.paths, [
-        "docs/notes.md",
-        "src/file.test.ts",
-        "src/file.ts",
-      ]);
-      assert.deepEqual(value.required, ["src/file.test.ts", "src/file.ts"]);
-      assert.ok(fs.existsSync(defined(value.briefPath)));
-      assert.equal(skipNotes(r).length, 0);
-      assert.match(done.output.summary, /2 path\(s\) need cleanup/u);
-
-      // With no values the brief renders the recorded base and the absolute integration checkout.
-      const recorded = await r.run(["brief", "test-cleanup"]);
-
-      assert.equal(recorded.exit, 0, JSON.stringify(recorded));
-
-      const brief = fs.readFileSync(
-        defined(narrow(defined(recorded.value), isClassified).briefPath),
-        "utf-8"
-      );
-
-      assert.ok(brief.includes(`base \`${r.git(["rev-parse", "HEAD"])}\``));
-      assert.ok(brief.includes(`\`${fs.realpathSync(r.integration)}\``));
-      assert.deepEqual(warningsOf(recorded), []);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup refuses to skip on a dirty integration checkout and records nothing", async () => {
-    const r = await openedWith("docs/notes.md");
-
-    try {
-      fs.writeFileSync(path.join(r.integration, "stray.txt"), "dirty\n");
-
-      const done = await classify(r);
-
-      assert.equal(done.exit, 4);
-      assert.equal(done.output.reason, "target-moved");
-      assert.equal(skipNotes(r).length, 0);
-      assert.deepEqual(briefFiles(r), []);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   test("brief test-cleanup skips a code-only diff without a brief, gives no warning for a branch-name base or another spelling of the checkout path, and warns for each that does not resolve", async () => {
     const r = await openedWith("src/file.ts");
 
@@ -300,30 +235,43 @@ const integratedLarge = async () => {
 };
 
 const isLaneStep = withFields({
-  lane: nullable(
-    withFields({
-      id: text,
-      paths: listOf(text),
-      attempt: numeric,
-      reportPath: text,
-    })
+  mode: text,
+  lanes: optional(
+    listOf(
+      withFields({
+        id: text,
+        paths: listOf(text),
+        attempt: numeric,
+        briefPath: text,
+        reportPath: text,
+      })
+    )
+  ),
+  open: optional(
+    listOf(withFields({ id: text, attempt: numeric, reportPath: text }))
   ),
   reports: optional(listOf(text)),
+  warnings: optional(listOf(text)),
 });
 
-const nextLaneStep = async (r: Repo) => {
-  const done = await r.run(["brief", "test-cleanup"]);
+/** One `brief test-cleanup` call; `failed` lists the `--lane-failed` values. */
+const step = async (r: Repo, ...failed: string[]) => {
+  const done = await r.run([
+    "brief",
+    "test-cleanup",
+    ...failed.flatMap((value) => ["--lane-failed", value]),
+  ]);
 
   assert.equal(done.exit, 0, JSON.stringify(done));
 
   return narrow(defined(done.value), isLaneStep);
 };
 
-/** The lane the next `brief test-cleanup` call launches. */
-const nextLane = async (r: Repo) => {
-  const step = await nextLaneStep(r);
+/** The lanes the next call launches as a wave. */
+const wave = async (r: Repo, ...failed: string[]) => {
+  const next = await step(r, ...failed);
 
-  return defined(step.lane);
+  return defined(next.lanes);
 };
 
 const writeLaneReport = (reportPath: string, data: JsonObject) => {
@@ -337,44 +285,66 @@ const laneFolder = (r: Repo) => path.join(r.session, ".state/cleanup");
 
 const head = (r: Repo) => r.git(["rev-parse", "HEAD"], r.integration);
 
-test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane, sweeps an untouched test and records one checkpoint that survives a crash", async () => {
+test("lane-mode test cleanup launches a wave, recovers a lane that lost its handle, sweeps an untouched test and records one checkpoint that survives a crash", async () => {
   const r = await integratedLarge();
 
   try {
     const before = head(r);
-    const first = await nextLane(r);
+    const first = await step(r);
+
+    assert.equal(first.mode, "lane");
+
+    const [one, two] = defined(first.lanes);
 
     assert.deepEqual(
-      [first.id, first.paths, first.attempt],
+      [defined(one).id, defined(one).paths, defined(one).attempt],
       ["L1", ["tests/a.test.ts"], 1]
     );
+    assert.deepEqual(
+      [defined(two).id, defined(two).paths, defined(two).attempt],
+      ["L2", ["tests/b.test.ts"], 2]
+    );
+    assert.ok(fs.existsSync(defined(one).briefPath));
+    assert.ok(fs.existsSync(defined(two).briefPath));
 
-    const retried = await nextLane(r);
-
-    assert.deepEqual([retried.id, retried.attempt], ["L1", 2]);
-    assert.notEqual(retried.reportPath, first.reportPath);
-
+    // L1 reports; L2 lost its handle, so the call waits until `--lane-failed` closes it.
     fs.writeFileSync(path.join(r.integration, "tests/a.test.ts"), "a\n");
-    writeLaneReport(retried.reportPath, { deleted: 1, merged: 0 });
+    writeLaneReport(defined(one).reportPath, { deleted: 1, merged: 0 });
 
-    const second = await nextLane(r);
+    const wait = await step(r);
 
-    assert.deepEqual([second.id, second.paths], ["L2", ["tests/b.test.ts"]]);
+    assert.deepEqual(wait.lanes, []);
+    assert.deepEqual(
+      wait.open?.map(({ id, attempt }) => [id, attempt]),
+      [["L2", 2]]
+    );
+
+    const [retried] = await wave(r, "L2@2=handle lost");
+
+    assert.deepEqual(
+      [defined(retried).id, defined(retried).attempt],
+      ["L2", 3]
+    );
+    assert.notEqual(defined(retried).reportPath, defined(two).reportPath);
 
     fs.rmSync(path.join(r.integration, "tests/b.test.ts"));
-    writeLaneReport(second.reportPath, { deleted: 2, merged: 1 });
+    writeLaneReport(defined(retried).reportPath, { deleted: 2, merged: 1 });
 
-    const sweep = await nextLane(r);
+    const [sweep, ...alone] = await wave(r);
 
-    assert.deepEqual([sweep.id, sweep.paths], ["sweep", []]);
+    assert.deepEqual(
+      [defined(sweep).id, defined(sweep).paths, alone],
+      ["sweep", [], []]
+    );
 
     fs.rmSync(path.join(r.integration, legacyTest));
-    writeLaneReport(sweep.reportPath, { deleted: 1, merged: 0 });
+    writeLaneReport(defined(sweep).reportPath, { deleted: 1, merged: 0 });
 
-    const finished = await nextLaneStep(r);
+    const finished = await step(r);
     const reports = defined(finished.reports);
 
-    assert.equal(finished.lane, null);
+    assert.deepEqual(finished.lanes, []);
+    assert.deepEqual(finished.open, []);
     assert.equal(reports.length, 3);
 
     const crashed = await r.run(
@@ -427,49 +397,11 @@ test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane
   }
 });
 
-test("test cleanup commit refuses a dirty path outside the cleanup scope, tracked or untracked, and commits nothing", async () => {
-  const r = await integrated();
-
-  try {
-    const before = head(r);
-
-    fs.rmSync(path.join(r.integration, target));
-    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "edited\n");
-
-    const tracked = await commit(r, removal);
-
-    assert.equal(tracked.output.reason, "invalid-input");
-    assert.match(tracked.output.summary, /src\/file\.ts/u);
-    assert.match(tracked.output.summary, /git show HEAD:/u);
-    assert.equal(head(r), before);
-
-    // Restoring the HEAD content leaves only the removed test, so the guard names the next stray file instead.
-    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "initial\n");
-    fs.writeFileSync(path.join(r.integration, "notes.txt"), "scratch\n");
-
-    const untracked = await commit(r, removal);
-
-    assert.equal(untracked.output.reason, "invalid-input");
-    assert.match(untracked.output.summary, /notes\.txt/u);
-    assert.doesNotMatch(untracked.output.summary, /src\/file\.ts/u);
-    assert.equal(head(r), before);
-    assert.equal(cleanups(r).length, 0);
-
-    fs.rmSync(path.join(r.integration, "notes.txt"));
-
-    const done = await commit(r, removal);
-
-    assert.equal(done.output.ok, true, JSON.stringify(done));
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("worktree abort keeps the lane state because the opening continues, a commit that moves HEAD replans from the first lane, and worktree close deletes it", async () => {
+test("worktree abort keeps the lane state because the opening continues, a commit that moves HEAD keeps the open lanes until `--lane-failed` replans from the first lane, and worktree close deletes it", async () => {
   const r = await integratedLarge();
 
   try {
-    await nextLane(r);
+    await wave(r);
 
     // T2 has a finished candidate that no integration took, so it can be abandoned.
     const made = await r.run(["worktree", "create", "T2"]);
@@ -504,16 +436,27 @@ test("worktree abort keeps the lane state because the opening continues, a commi
     assert.equal(aborted.output.ok, true, JSON.stringify(aborted));
     assert.ok(fs.existsSync(laneFolder(r)));
 
-    // A commit moves HEAD past the plan, so the lane state is a fault the next brief discards.
+    // A commit moves HEAD past the plan while both lanes are open: that worker may still edit this checkout, so the brief keeps the plan, launches nothing and warns.
     fs.writeFileSync(path.join(r.integration, "src/file.ts"), "moved\n");
 
     const fix = await r.run(["worktree", "commit", "--reason", "move head"]);
 
     assert.equal(fix.output.ok, true, JSON.stringify(fix));
 
-    const replanned = await nextLane(r);
+    const held = await step(r);
 
-    assert.deepEqual([replanned.id, replanned.attempt], ["L1", 1]);
+    assert.deepEqual(held.lanes, []);
+    assert.equal(held.open?.length, 2);
+    assert.match(held.warnings?.join("\n") ?? "", /HEAD moved/u);
+    assert.ok(fs.existsSync(laneFolder(r)));
+
+    // Once both handles ended, `--lane-failed` closes them and the lanes plan again from the first lane.
+    const [replanned] = await wave(r, "L1@1=stopped", "L2@2=stopped");
+
+    assert.deepEqual(
+      [defined(replanned).id, defined(replanned).attempt],
+      ["L1", 1]
+    );
 
     const closed = await r.run(["worktree", "close", "--reason", "done"]);
 

@@ -9,6 +9,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   claimsName,
+  cycleFiles,
   reportName,
   reportRel,
 } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
@@ -369,6 +370,37 @@ test("a re-check of cycle 2 names the next report and claims files and numbers r
   }
 });
 
+test("cycle files list in numeric run order and skip other names", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const name of [
+      "claims-10.json",
+      "claims-2.json",
+      "claims.json",
+      "claims-1.json",
+      "claims-02.json",
+      "claimsx.json",
+      "report-3.txt",
+      "report.txt",
+    ]) {
+      put(f, `verification/1/${name}`, "");
+    }
+
+    const dir = path.join(f.session, "verification", "1");
+
+    assert.deepEqual(cycleFiles(dir, "claims"), [
+      "claims.json",
+      "claims-2.json",
+      "claims-10.json",
+    ]);
+    assert.deepEqual(cycleFiles(dir, "report"), ["report.txt", "report-3.txt"]);
+    assert.deepEqual(cycleFiles(path.join(dir, "none"), "claims"), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("claims and report names follow the run, and a continuation claims file finds the report beside it", () => {
   assert.equal(claimsName(1), "claims.json");
   assert.equal(claimsName(3), "claims-3.json");
@@ -527,17 +559,22 @@ test("with no credit the brief tells the lead to run the repository checks once 
   }
 });
 
-test("no credit for a failed run, another command, a dirty run, a moving tree or another tree", async () => {
-  const cases: [string, JsonObject, GitWorld][] = [
-    ["failed run", { exit: 1 }, {}],
-    ["other command", { command: "node other.js" }, {}],
-    ["dirty run", { clean: false }, {}],
-    ["moving tree", { after: "d".repeat(40) }, {}],
-    ["evidence of another tree", { tree: "d".repeat(40) }, {}],
-    ["checkout with uncommitted changes", {}, { workTree: "e".repeat(40) }],
+test("no credit for a failed run, another command, a dirty run, a moving tree or another tree, and the warning names why", async () => {
+  const cases: [string, JsonObject, GitWorld, string][] = [
+    ["failed run", { exit: 1 }, {}, "missing"],
+    ["other command", { command: "node other.js" }, {}, "missing"],
+    ["dirty run", { clean: false }, {}, "missing"],
+    ["moving tree", { after: "d".repeat(40) }, {}, "missing"],
+    ["evidence of another tree", { tree: "d".repeat(40) }, {}, "stale"],
+    [
+      "checkout with uncommitted changes",
+      {},
+      { workTree: "e".repeat(40) },
+      "dirty",
+    ],
   ];
 
-  for (const [name, over, world] of cases) {
+  for (const [name, over, world, why] of cases) {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -548,14 +585,58 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
       stubGit(f, world);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
-      const { exit, brief } = await render(f, values(f));
+      const { exit, brief, reply } = await render(f, values(f));
 
       assert.equal(exit, 0, name);
       assert.equal(creditedOf(brief), undefined, name);
       assert.match(brief, /recorded pass on this tree/u, name);
+
+      // The plan holds two commands; the warning counts both, names the cause and the way out.
+      assert.ok(
+        (reply?.warnings ?? []).some(
+          (warning) =>
+            warning.startsWith(
+              "no plan check earned credit for 2 command(s)"
+            ) && warning.endsWith(`(${why}); run \`check run --reuse\``)
+        ),
+        name
+      );
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("a partly credited plan and a plan without commands give no credit warning", async () => {
+  const partly = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(partly, PLAN);
+    await recordEvidence(partly, TEST_COMMAND, ".state/evidence/one.json");
+
+    const { exit, brief, out } = await render(partly, values(partly));
+
+    assert.equal(exit, 0);
+    assert.equal(creditedOf(brief), `${TEST_COMMAND} .state/evidence/one.json`);
+    assert.equal("warnings" in out, false);
+  } finally {
+    partly.cleanup();
+  }
+
+  const bare = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(
+      bare,
+      PLAN.replace("- `node --test tests/work.test.ts`\n- `npm run lint`\n", "")
+    );
+
+    const { exit, out } = await render(bare, values(bare));
+
+    assert.equal(exit, 0, out.summary);
+    assert.equal("warnings" in out, false);
+  } finally {
+    bare.cleanup();
   }
 });
 
@@ -689,8 +770,8 @@ test("carried rows keep their IDs, claims and grades in the brief, and retired c
     );
 
     assert.equal(exit, 0, out.summary);
-    assert.match(brief, /Carried rows already cover their REQs/u);
-    assert.match(brief, /re-grade only the rows that/u);
+    assert.match(brief, /Carried rows .*already cover their REQs/u);
+    assert.match(brief, /re-grade only the rows/u);
     assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
     assert.match(brief, /Retired claims `A1\.2` stay closed/u);
     assert.equal(brief.includes("- A1.2 "), false);
@@ -713,6 +794,110 @@ test("a carried claim with link syntax renders with a space in the link and a no
     assert.equal(exit, 0, out.summary);
     assert.ok(brief.includes("- A1.1 REQ-1 failed: see [plan] (docs/plan.md)"));
     assert.match(brief, /A space in `\] \(` stands for link syntax/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** A claims file with the row A1.3 that holds `claim`, then one row for each `extra` entry. */
+const thirdRow = (claim: string, extra: object[] = []) =>
+  JSON.stringify({
+    rows: [
+      {
+        id: "A1.3",
+        req: "REQ-2",
+        claim,
+        grade: "inspected",
+        source: ["src/work.ts:1"],
+      },
+      ...extra,
+    ],
+  });
+
+test("claims files of the cycle that no record names are carried in run order beside the recorded rows, and a broken file warns and is left out", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordFirstCycle(f, "carried first");
+
+    // The recorded file changed on disk after its record; the record holds its rows.
+    put(f, "verification/1/claims.json", thirdRow("changed on disk"));
+    put(f, "verification/1/claims-2.json", thirdRow("early run"));
+
+    // A row with a missing evidence file warns and is left out; the row beside it stays.
+    put(
+      f,
+      "verification/1/claims-3.json",
+      thirdRow("late run", [
+        {
+          id: "A1.4",
+          req: "REQ-2",
+          claim: "needs a file",
+          grade: "inspected",
+          source: ["src/work.ts:2"],
+          evidence: ["verification/1/absent.txt"],
+        },
+      ])
+    );
+    put(f, "verification/1/claims-4.json", "{ not json");
+
+    const { exit, brief, reply } = await render(
+      f,
+      values(f, { cycle: "1", specPath: "work.spec.md" })
+    );
+
+    assert.equal(exit, 0);
+    assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
+    assert.ok(brief.includes("- A1.3 REQ-2 inspected: late run"), brief);
+    assert.doesNotMatch(brief, /changed on disk|early run|needs a file/u);
+
+    const warned = JSON.stringify(reply?.warnings);
+
+    assert.match(warned, /verification\/1\/claims-4\.json not carried: /u);
+    assert.match(
+      warned,
+      /row 1 id A1\.4 field evidence: verification\/1\/absent\.txt/u
+    );
+    assert.doesNotMatch(warned, /the append refuses/u);
+
+    // The files hold runs 1 to 4, so the new lead takes run 5.
+    assert.ok(brief.includes(cycleDir(f, "1", "claims-5.json")), brief);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an unrecorded claims file that reuses a carried row ID warns that the append refuses it, and the brief still renders", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordFirstCycle(f, "carried first");
+    put(
+      f,
+      "verification/1/claims-2.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "A1.1",
+            req: "REQ-1",
+            claim: "another claim",
+            grade: "inspected",
+            source: ["src/work.ts:1"],
+          },
+        ],
+      })
+    );
+
+    const { exit, reply } = await render(
+      f,
+      values(f, { cycle: "1", specPath: "work.spec.md" })
+    );
+
+    assert.equal(exit, 0);
+    assert.match(
+      JSON.stringify(reply?.warnings),
+      /row A1\.1 replaces a carried row of REQ-1: carried first; the append refuses this claims file until the claim gets a new row ID/u
+    );
   } finally {
     f.cleanup();
   }

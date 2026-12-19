@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import {
   isRecord,
@@ -168,6 +169,153 @@ const captureFailure = async (
 test("repository changes report unavailable when the baseline capture fails and keep replies", async () => {
   await captureFailure("missing-worktree");
   await captureFailure("corrupt-baseline");
+});
+
+const denied = () => {
+  throw Object.assign(new Error("denied"), { code: "EACCES" });
+};
+
+// path.relative ignores the drive-letter case that a canonical path may differ in on Windows.
+const isTarget = (candidate: unknown, target: string) =>
+  text(candidate) && path.relative(candidate, target) === "";
+
+// Each mode fails one read of the edited file while the round captures the checkout.
+const readFailures: [
+  mode: string,
+  patch: (t: TestContext, target: string) => () => void,
+][] = [
+  [
+    "stat",
+    (t, target) => {
+      const orig = fs.lstatSync;
+
+      const stat = t.mock.method(
+        fs,
+        "lstatSync",
+        (...args: Parameters<typeof orig>) => {
+          const [targetPath] = args;
+
+          if (isTarget(targetPath, target)) {
+            denied();
+          }
+
+          return orig(...args);
+        }
+      );
+
+      return () => {
+        stat.mock.restore();
+      };
+    },
+  ],
+  [
+    "read",
+    (t, target) => {
+      const orig = fs.openSync;
+
+      // The content fingerprint streams through openSync; readFileSync is left alone so the failure is the fingerprint's.
+      const open = t.mock.method(
+        fs,
+        "openSync",
+        (...args: Parameters<typeof orig>) => {
+          const [targetPath] = args;
+
+          if (isTarget(targetPath, target)) {
+            denied();
+          }
+
+          return orig(...args);
+        }
+      );
+
+      return () => {
+        open.mock.restore();
+      };
+    },
+  ],
+  [
+    "readlink",
+    (t, target) => {
+      const origLstat = fs.lstatSync;
+      const origLink = fs.readlinkSync;
+
+      const stat = t.mock.method(
+        fs,
+        "lstatSync",
+        (...args: Parameters<typeof origLstat>) => {
+          const [targetPath] = args;
+
+          if (isTarget(targetPath, target)) {
+            return {
+              isSymbolicLink: () => true,
+              isDirectory: () => false,
+              mode: 0,
+            } satisfies {
+              isSymbolicLink: () => boolean;
+              isDirectory: () => boolean;
+              mode: number;
+            };
+          }
+
+          return origLstat(...args);
+        }
+      );
+
+      const link = t.mock.method(
+        fs,
+        "readlinkSync",
+        (...args: Parameters<typeof origLink>) => {
+          const [targetPath] = args;
+
+          if (isTarget(targetPath, target)) {
+            denied();
+          }
+
+          return origLink(...args);
+        }
+      );
+
+      return () => {
+        link.mock.restore();
+        stat.mock.restore();
+      };
+    },
+  ],
+];
+
+test("repository changes report an unavailable check and keep replies when a stat, read or readlink of the checkout fails", async (t) => {
+  // Modes share the global fs mocks, so a parallel restore would drop another mode's patch.
+  for (const [mode, patch] of readFailures) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential modes keep each fs patch isolated
+    const task = await nativeTask(2);
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
+      await task.launch();
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
+      const waved = await task.wave();
+
+      task.edit(`edit for ${mode}\n`);
+      answer(waved);
+
+      const restore = patch(t, path.join(task.f.root, "src/work.ts"));
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one task per mode
+      const done = await (async () => {
+        try {
+          return await task.finish();
+        } finally {
+          restore();
+        }
+      })();
+
+      assert.equal(done.result.repositoryCheck?.state, "unavailable", mode);
+      assert.equal(done.result.repositoryChanges, undefined, mode);
+    } finally {
+      task.close();
+    }
+  }
 });
 
 test("repository changes stay open after an interrupted failed check until a closing note exists", async () => {

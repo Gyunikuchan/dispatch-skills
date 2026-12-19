@@ -315,6 +315,12 @@ type YieldRound = ReviewRound & {
 
 const emptyRaised = () => ({ MUST: 0, SHOULD: 0, CONSIDER: 0 });
 
+const raise = (raised: ReturnType<typeof emptyRaised>, severity: unknown) => {
+  if (severity === "MUST" || severity === "SHOULD" || severity === "CONSIDER") {
+    raised[severity] += 1;
+  }
+};
+
 /** Per-responder yield from current-generation findings, rulings and slot token cost. */
 // oxlint-disable-next-line eslint/complexity -- yield fold branches per ruling value, generation subject, and slot/roster match.
 const slotYieldFacts = (
@@ -491,13 +497,7 @@ const slotYieldFacts = (
           continue;
         }
 
-        if (
-          item.severity === "MUST" ||
-          item.severity === "SHOULD" ||
-          item.severity === "CONSIDER"
-        ) {
-          value.raised[item.severity] += 1;
-        }
+        raise(value.raised, item.severity);
 
         if (item.origin === "fix-induced") {
           fixInduced += 1;
@@ -518,13 +518,7 @@ const slotYieldFacts = (
         continue;
       }
 
-      if (
-        item.severity === "MUST" ||
-        item.severity === "SHOULD" ||
-        item.severity === "CONSIDER"
-      ) {
-        tool.raised[item.severity] += 1;
-      }
+      raise(tool.raised, item.severity);
 
       tally(tool, reviewSubject(round.review, item.id));
     }

@@ -3,7 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  launchWave,
+  openLaneState,
+  writeLaneManifest,
+} from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
+import { openingSeq } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
+import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import type { Session } from "./helpers/resume-session.ts";
 
@@ -306,6 +314,184 @@ test("resume walks checks, verification, cleanup and review once every task is i
       await s.resume(),
       view("review", "review-pending", "review run", "checkpoint")
     );
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+// SECTION: cleanup lanes on resume
+
+/** Both tasks integrated, checks passed and verification recorded: the session waits at `cleanup-pending`. Returns the integration HEAD. */
+const atCleanup = async (s: Session) => {
+  await integratedBoth(s);
+  await s.evidence(await s.tree(s.integration));
+
+  const parsed = await s.git.run(["git", "rev-parse", "HEAD"], {
+    cwd: s.integration,
+  });
+
+  const commit = parsed.stdout.trim();
+
+  fs.mkdirSync(path.join(s.f.session, "verification"), { recursive: true });
+  fs.writeFileSync(path.join(s.f.session, "verification/report.txt"), "# R");
+  fs.writeFileSync(
+    path.join(s.f.session, "verification/claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "file works",
+          grade: "inspected",
+          source: ["src/file.ts"],
+        },
+      ],
+    })
+  );
+  await s.add(
+    "integrate",
+    {
+      phase: "verification",
+      cycle: 1,
+      outcome: "partial",
+      head: commit,
+      reason: "verified",
+      open: [],
+      report: "verification/report.txt",
+      claims: ["verification/claims.json"],
+    },
+    "orchestrator"
+  );
+
+  return commit;
+};
+
+const said = (value: unknown) => (typeof value === "string" ? value : "");
+
+const LANE_FOLDER = ".state/cleanup";
+
+/** Writes a manifest of two diff lanes and the sweep whose first wave is launched. */
+const launchedLanes = (s: Session, head: string) => {
+  const opened = openLaneState(
+    s.f.session,
+    {
+      openingSeq: openingSeq(foldLedger(s.f.session)),
+      base: s.base,
+      head,
+    },
+    ["L1", "L2"].map((id) => ({
+      id,
+      kind: "diff",
+      paths: [`tests/${id}.test.ts`],
+      attempts: [],
+    }))
+  );
+
+  writeLaneManifest(
+    s.f.session,
+    launchWave(s.f.session, opened, 5, "2026-01-01T00:00:00.000Z").manifest
+  );
+};
+
+const manifestFile = (s: Session) =>
+  path.join(s.f.session, LANE_FOLDER, "manifest.json");
+
+test("resume names each open cleanup lane with its handle status and diagnostic, and changes nothing", async () => {
+  const s = await resumeSession();
+
+  try {
+    const head = await atCleanup(s);
+    const plain = view("continue", "cleanup-pending", "test-cleanup");
+
+    assert.deepEqual(await s.resume(), plain);
+
+    launchedLanes(s, head);
+    fs.writeFileSync(
+      path.join(s.f.session, LANE_FOLDER, "L1-1.report.md"),
+      "Status: DONE\n\nNo block.\n"
+    );
+
+    const before = fs
+      .readdirSync(path.join(s.f.session, LANE_FOLDER))
+      .toSorted();
+
+    const stored = fs.readFileSync(manifestFile(s), "utf-8");
+    const status = "open since 2026-01-01T00:00:00.000Z; confirm the handle";
+
+    const { evidence, ...rest } = await s.resume();
+
+    assert.deepEqual(rest, {
+      ...plain,
+      openLanes: [
+        {
+          id: "L1",
+          attempt: 1,
+          reportPath: path.join(s.f.session, LANE_FOLDER, "L1-1.report.md"),
+          status,
+          diagnostic:
+            "report .state/cleanup/L1-1.report.md has no cleanup JSON block",
+        },
+        {
+          id: "L2",
+          attempt: 2,
+          reportPath: path.join(s.f.session, LANE_FOLDER, "L2-2.report.md"),
+          status,
+        },
+      ],
+    });
+
+    assert.match(
+      said(evidence),
+      /--lane-failed '<lane-id>@<attempt>=<reason>'.*never on age/u
+    );
+    assert.equal(fs.readFileSync(manifestFile(s), "utf-8"), stored);
+    assert.deepEqual(
+      fs.readdirSync(path.join(s.f.session, LANE_FOLDER)).toSorted(),
+      before
+    );
+
+    // Every attempt settled by a valid report leaves nothing open.
+    for (const name of ["L1-1", "L2-2"]) {
+      fs.writeFileSync(
+        path.join(s.f.session, LANE_FOLDER, `${name}.report.md`),
+        'Status: DONE\n\n```json\n{"deleted":0,"merged":0}\n```\n'
+      );
+    }
+
+    assert.deepEqual(await s.resume(), plain);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume names an unreadable lane manifest without deleting it and shows no lane state for a missing one", async () => {
+  const s = await resumeSession();
+
+  try {
+    const head = await atCleanup(s);
+
+    launchedLanes(s, head);
+
+    // A manifest of an earlier version holds attempts without a state.
+    dropAttemptStates(manifestFile(s));
+
+    const stored = fs.readFileSync(manifestFile(s), "utf-8");
+    const shown = await s.resume();
+
+    assert.equal(shown["openLanes"], undefined);
+    assert.ok(
+      said(shown["evidence"]).includes(path.join(s.f.session, LANE_FOLDER)),
+      said(shown["evidence"])
+    );
+    assert.match(said(shown["evidence"]), /delete that folder/u);
+    assert.equal(fs.readFileSync(manifestFile(s), "utf-8"), stored);
+
+    fs.rmSync(path.join(s.f.session, LANE_FOLDER), { recursive: true });
+
+    const missing = await s.resume();
+
+    assert.equal(missing["openLanes"], undefined);
+    assert.equal(missing["evidence"], undefined);
   } finally {
     s.f.cleanup();
   }

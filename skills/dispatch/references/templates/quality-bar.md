@@ -22,7 +22,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: all -->
 
-- <!-- slot:evidence -->Evidence: false claims mislead, so limit external-format claims to the inspected sample, stating limits. Absence needs direct evidence (index query, listing) covering blind spots (ignored paths, dynamic dispatch), else mark unverified.<!-- /slot:evidence -->
+- <!-- slot:evidence -->Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.<!-- /slot:evidence -->
 
 <!-- for: code,plan,design,writer -->
 
@@ -96,7 +96,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: author -->
 
-- Artifact layout: a fresh reader needs orientation before detail, so order the five canonical documents (`spec`, `design`, `plan`, `walkthrough`, `diagnostics`) as orientation, substance, judgment and risk, then folded worker or audit detail (`## Agent Details`); read the [visual-aid guide](../artifact-readability.md) (folding method, `Text summary:` rule) before authoring a visual. Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (specs use **Outcome**; walkthroughs omit it). State each visible fact once; a summary adds a distinct view, never restating a later section. Keep callouts inside sections, machine fields outside them, and every required field. Walkthroughs show one outcome per task and link plan **How it works**, visuals and behaviour.
+- Artifact layout: a fresh reader needs orientation before detail, so order the five canonical documents (`spec`, `design`, `plan`, `walkthrough`, `diagnostics`) as orientation, substance, judgment and risk, then, in an artifact that has one, folded worker or audit detail (`## Agent Details`; a walkthrough has none); read the [visual-aid guide](../artifact-readability.md) before authoring a visual. Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (specs use **Outcome**; walkthroughs omit it). State each visible fact once; a summary adds a distinct view. Keep callouts inside sections, machine fields outside them, and every required field. Walkthroughs show one outcome per task and link plan **How it works**, visuals and behaviour.
 
 ## code
 

@@ -1482,6 +1482,108 @@ describe("lint run claims files", () => {
   });
 });
 
+describe("lint run corrections files", () => {
+  const CORRECTION = {
+    id: "A1.9",
+    req: "REQ-1",
+    claim: "a grade that outran its evidence",
+    grade: "not proved",
+    reason: "the evidence shows less",
+  };
+
+  test("lint run accepts a good corrections file, an ID that no claims file holds and no report beside it, and writes nothing", async (t) => {
+    const { f, write, run } = claimsFixture(t);
+
+    const file = write("verification/1/corrections.json", {
+      rows: [CORRECTION],
+      retire: ["A2"],
+      limits: ["no browser"],
+    });
+
+    const before = fs.readFileSync(file, "utf-8");
+    const ledger = foldLedger(f.session).records.length;
+    const checked = await run(file);
+
+    assert.equal(checked.exit, 0, checked.summary);
+    assert.match(
+      checked.summary,
+      /^corrections: 1 rows, cycle 1, 0 errors; sha256:/u
+    );
+
+    const value = readJson(
+      defined(checked.path),
+      withFields({ kind: text, rows: numeric, warnings: listOf(text) })
+    );
+
+    assert.equal(value.kind, "corrections");
+    assert.deepEqual(value.warnings, []);
+    assert.equal(fs.readFileSync(file, "utf-8"), before);
+    assert.equal(foldLedger(f.session).records.length, ledger);
+
+    const emptied = await run(write("verification/2/corrections.json", {}));
+    assert.equal(emptied.exit, 0, emptied.summary);
+  });
+
+  test("lint run names each defect of a bad corrections file with its place", async (t) => {
+    const { write, run } = claimsFixture(t);
+
+    const file = write("verification/1/corrections.json", {
+      rows: [
+        { ...CORRECTION, claim: undefined },
+        { ...CORRECTION, id: "A2", grade: "bogus" },
+        { ...CORRECTION, id: "A 3" },
+        { ...CORRECTION, id: "A4", grade: "observed" },
+        { ...CORRECTION, id: "A5", evidence: ["verification/1/missing.log"] },
+      ],
+    });
+
+    const refused = await run(file);
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /row 0 id A1\.9 field claim/u);
+    assert.match(refused.summary, /row 1 id A2 field grade/u);
+    assert.match(refused.summary, /row 2 id A 3 field id/u);
+    assert.match(
+      refused.summary,
+      /row 3 id A4 field grade is invalid; expected not proved/u
+    );
+    assert.match(refused.summary, /A5[^;]*verification\/1\/missing\.log/u);
+
+    const unknown = write("verification/1/corrections-2.json", {
+      rows: [],
+      concerns: [],
+    });
+
+    const stray = await run(unknown);
+
+    assert.equal(stray.exit, 1);
+    assert.equal(stray.reason, "invalid-input");
+    assert.match(stray.summary, /corrections .*unknown key concerns/u);
+  });
+
+  test("lint run takes the cycle flag and refuses the edit and fix flags for a corrections file", async (t) => {
+    const { write, run } = claimsFixture(t);
+    const file = write("corrections.json", { rows: [CORRECTION] });
+
+    const missing = await run(file);
+    assert.equal(missing.exit, 1);
+    assert.match(missing.summary, /corrections file needs a cycle/u);
+
+    const flagged = await run(file, "--cycle", "2");
+    assert.equal(flagged.exit, 0, flagged.summary);
+    assert.match(flagged.summary, /cycle 2/u);
+
+    for (const flags of [["--fix"], ["--json", "{}"], ["--fix-review-lite"]]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      const refused = await run(file, "--cycle", "2", ...flags);
+
+      assert.equal(refused.exit, 1, flags.join(" "));
+      assert.equal(refused.reason, "invalid-input");
+    }
+  });
+});
+
 // SECTION: Plan fixes
 
 // The bound spec requires REQ-1, so the clean plan cites it.

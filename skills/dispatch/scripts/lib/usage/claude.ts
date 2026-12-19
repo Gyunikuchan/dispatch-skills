@@ -16,6 +16,7 @@ import {
   readRoleTranscript,
   row,
   stageAt,
+  transcriptRows,
   tryJson,
 } from "./read.ts";
 import type { FieldMap } from "./read.ts";
@@ -36,21 +37,9 @@ import { addCounters } from "./rows.ts";
 
 // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
 const launchPromptOf = (text: string): string | undefined => {
-  for (const line of text.split("\n")) {
-    if (!line.trim()) {
-      continue;
-    }
-
-    let entry: ReturnType<typeof row>;
-
-    try {
-      entry = row(JSON.parse(line));
-    } catch {
-      // NOTE: An unparsable record leaves the prompt unknown.
-      return undefined;
-    }
-
-    if (entry?.["type"] === "assistant") {
+  for (const entry of transcriptRows(text)) {
+    // NOTE: An unparsable record leaves the prompt unknown.
+    if (entry === undefined || entry?.["type"] === "assistant") {
       return undefined;
     }
 
@@ -106,34 +95,8 @@ export const collectClaudeUsage = (
     stat: { size: number; mtimeMs: number };
   }[] = [];
 
-  if (options?.projectDir === undefined) {
-    let projects: string[] = [];
-
-    try {
-      projects = fs.list(root);
-    } catch (error) {
-      result.unavailable = readErrorReason(error);
-    }
-
-    for (const dir of projects) {
-      const file = path.join(root, dir, `${query.sessionId}.jsonl`);
-
-      try {
-        const stat = fs.stat(file);
-
-        if (stat) {
-          hosts.push({ file, stat });
-        }
-      } catch (error) {
-        result.unavailable = readErrorReason(error);
-      }
-    }
-  } else {
-    const file = path.join(
-      root,
-      options.projectDir,
-      `${query.sessionId}.jsonl`
-    );
+  const lookup = (dir: string) => {
+    const file = path.join(root, dir, `${query.sessionId}.jsonl`);
 
     try {
       const stat = fs.stat(file);
@@ -144,6 +107,22 @@ export const collectClaudeUsage = (
     } catch (error) {
       result.unavailable = readErrorReason(error);
     }
+  };
+
+  if (options?.projectDir === undefined) {
+    let projects: string[] = [];
+
+    try {
+      projects = fs.list(root);
+    } catch (error) {
+      result.unavailable = readErrorReason(error);
+    }
+
+    for (const dir of projects) {
+      lookup(dir);
+    }
+  } else {
+    lookup(options.projectDir);
   }
 
   const [newest] = hosts.toSorted((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
@@ -193,16 +172,8 @@ export const collectClaudeUsage = (
         { ids: Set<string>; unnamed: number }
       >();
 
-      for (const line of text.split("\n")) {
-        if (!line.trim()) {
-          continue;
-        }
-
-        let entry: ReturnType<typeof row>;
-
-        try {
-          entry = row(JSON.parse(line));
-        } catch {
+      for (const entry of transcriptRows(text)) {
+        if (entry === undefined) {
           note(notes, role, "unparsed lines");
           continue;
         }

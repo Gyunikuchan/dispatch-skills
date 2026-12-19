@@ -11,7 +11,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | Setting | Needed for | What it controls |
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
-| `write-concurrency` | Optional | Maximum number of active task writers, and verifiers that a verifier lead runs at once; defaults to `5` |
+| `write-concurrency` | Optional | Maximum number of active task writers, cleanup lanes in one wave, and verifiers that a verifier lead runs at once; defaults to `5` |
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
 | `coding` | Required for your host platform | Coding tier: native writer models per level |
 | `utility` | Required for your host platform | Utility tier: one native model for explorers and utility workers, with `context-limit` (tokens); ignores the level |
@@ -138,7 +138,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry for your host platform, plus any other platform you run Dispatch from (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
-- `"write-concurrency"` bounds active task writers, and verifiers that a verifier lead runs at once. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
+- `"write-concurrency"` bounds active task writers, test cleanup lanes in one wave, and verifiers that a verifier lead runs at once. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start and applies them at its final handoff (a design report also covers each completed increment session); with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates

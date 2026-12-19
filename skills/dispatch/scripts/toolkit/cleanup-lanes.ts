@@ -9,6 +9,7 @@ import { isGitObjectId } from "./domain/ids.ts";
 import { isCleanupOwned } from "./evidence.ts";
 import type { CleanupScope } from "./evidence.ts";
 import { splitPaths } from "./git.ts";
+import type { NativeFailure } from "./handler.ts";
 import {
   integrationClosedOrDelivered,
   integrationRecord,
@@ -38,12 +39,19 @@ const SWEEP = "sweep";
 // A relaunch recovers a dropped worker; a second miss repeats the same input, so the lane closes as a concern instead.
 const MAX_ATTEMPTS = 2;
 
-interface Attempt {
+type Attempt = {
   /** The session-wide attempt number. */
   n: number;
   /** Session-relative, forward-slash report path. */
   report: string;
-}
+  /** ISO time of the launch, which a resume shows so the host can judge the worker handle. */
+  launchedAt: string;
+} & (
+  | { state: "launched" }
+  // The counts stay with a settled attempt, so a report that goes missing later cannot reopen a finished lane.
+  | { state: "settled"; cleanup: CleanupCounts }
+  | { state: "failed"; reason: string }
+);
 
 export interface CleanupLane {
   id: string;
@@ -172,7 +180,40 @@ const isCount = (value: unknown): value is number =>
 const isPathList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(isNonBlank);
 
-/** The lane, or null unless it has the id and kind its position fixes and every attempt names its own report path. */
+/** The attempt, or null unless it names its own report path and holds what its state needs. */
+const parseAttempt = (value: unknown, id: string): Attempt | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const { n, report, state, launchedAt, cleanup, reason } = value;
+
+  if (
+    !isCount(n) ||
+    report !== attemptReport(id, n) ||
+    !isNonBlank(launchedAt)
+  ) {
+    return null;
+  }
+
+  const head = { n, report, launchedAt };
+
+  if (state === "launched") {
+    return { ...head, state };
+  }
+
+  if (state === "settled") {
+    const counts = cleanupObject(cleanup);
+
+    return counts ? { ...head, state, cleanup: counts } : null;
+  }
+
+  return state === "failed" && isNonBlank(reason)
+    ? { ...head, state, reason }
+    : null;
+};
+
+/** The lane, or null unless it has the id and kind its position fixes and every attempt parses. */
 const parseLane = (value: unknown, id: string, kind: CleanupLane["kind"]) => {
   if (
     !isRecord(value) ||
@@ -184,23 +225,12 @@ const parseLane = (value: unknown, id: string, kind: CleanupLane["kind"]) => {
     return null;
   }
 
-  const attempts: Attempt[] = [];
-
   const recorded: unknown[] = value["attempts"];
+  const attempts = recorded.map((attempt) => parseAttempt(attempt, id));
 
-  for (const attempt of recorded) {
-    if (
-      !isRecord(attempt) ||
-      !isCount(attempt["n"]) ||
-      attempt["report"] !== attemptReport(id, attempt["n"])
-    ) {
-      return null;
-    }
-
-    attempts.push({ n: attempt["n"], report: attempt["report"] });
-  }
-
-  return { id, kind, paths: value["paths"], attempts } satisfies CleanupLane;
+  return attempts.every((attempt) => attempt !== null)
+    ? ({ id, kind, paths: value["paths"], attempts } satisfies CleanupLane)
+    : null;
 };
 
 /** The manifest, or null when the file is missing, unreadable or malformed. */
@@ -245,7 +275,7 @@ const readManifest = (session: string): LaneManifest | null => {
     : null;
 };
 
-const writeManifest = (session: string, manifest: LaneManifest) => {
+export const writeLaneManifest = (session: string, manifest: LaneManifest) => {
   writeAtomic(manifestFile(session), `${JSON.stringify(manifest)}\n`);
 };
 
@@ -269,7 +299,7 @@ export const openLaneState = (
     ],
   };
 
-  writeManifest(session, manifest);
+  writeLaneManifest(session, manifest);
 
   return manifest;
 };
@@ -278,12 +308,15 @@ export type LaneStateRead =
   | { kind: "none" }
   | { kind: "stale" }
   | { kind: "fault" }
-  | { kind: "active" | "committed"; manifest: LaneManifest };
+  | { kind: "active" | "committed" | "moved"; manifest: LaneManifest };
 
 /**
  * Classifies the lane state against the current opening, base and HEAD; the first match wins:
- * `none` (no folder), `stale` (deleted here: a cleanup record after the opening consumed the manifest, meaning its `from` is the manifest head or no manifest exists, the opening is closed or delivered, or another opening is current),
- * `committed` (the cleanup commit exists and awaits its record: kept for a commit retry), `fault` (unreadable, malformed or bound elsewhere), `active`.
+ * `none` (no folder),
+ * `stale` (the caller that plans deletes it: no manifest file, a cleanup record after the opening consumed the readable manifest, meaning its `from` is the manifest head, the opening is closed or delivered, or another opening is current),
+ * `fault` (the manifest cannot be read or is bound to another base: it may hide a live worker, so nothing deletes it),
+ * `active` (HEAD is the planned head),
+ * `committed` (the cleanup commit exists and awaits its record: kept for a commit retry), else `moved` (HEAD left the plan without a cleanup commit).
  * `readHead` runs only when HEAD moved past the manifest head.
  */
 export const readLaneState = async (
@@ -301,17 +334,16 @@ export const readLaneState = async (
 
   if (
     !opening ||
+    !fs.existsSync(manifestFile(session)) ||
     integrationClosedOrDelivered(fold) ||
     fold.records.some(
       (row) =>
         row.seq > opening.seq &&
         isPhase(row, "integrate", "test-cleanup") &&
-        (!manifest || row.data["from"] === manifest.head)
+        manifest?.head === row.data["from"]
     ) ||
     (manifest && manifest.openingSeq !== opening.seq)
   ) {
-    deleteLaneState(session);
-
     return { kind: "stale" };
   }
 
@@ -325,9 +357,11 @@ export const readLaneState = async (
 
   const moved = await readHead();
 
-  return moved.trailer && moved.parent === manifest.head
-    ? { kind: "committed", manifest }
-    : { kind: "fault" };
+  return {
+    kind:
+      moved.trailer && moved.parent === manifest.head ? "committed" : "moved",
+    manifest,
+  };
 };
 
 // SECTION: Lane reports
@@ -371,38 +405,47 @@ const trailingJsonBlock = (text: string) => {
     : lines.slice(open + 1, close).join("\n");
 };
 
-/** The counts of a valid report, or why the report leaves its lane unfinished. */
-const readReport = (
-  session: string,
-  relative: string
-):
-  | { cleanup: CleanupCounts; problem: null }
-  | { cleanup: null; problem: string } => {
+const invalidInput = (message: string) =>
+  new ToolError(1, "invalid-input", message);
+
+type Move = (
+  | { state: "settled"; cleanup: CleanupCounts }
+  | { state: "failed"; reason: string }
+  | { state: "launched" }
+) & { diagnostic?: string };
+
+/** What the report of a launched attempt says. A missing report and one that is present but no valid terminal report both leave the attempt open; the second adds a diagnostic. */
+const readReport = (session: string, relative: string): Move => {
   const text = readRepositoryFile(session, relative);
 
   if (text === null) {
-    return { cleanup: null, problem: `report ${relative} is unreadable` };
+    return { state: "launched" };
   }
 
-  if (
-    text
-      .split(/\r?\n/u)
-      .find((line) => line.trim() !== "")
-      ?.trim() !== "Status: DONE"
-  ) {
-    return {
-      cleanup: null,
-      problem: `report ${relative} lacks the first line "Status: DONE"`,
-    };
+  const status = text
+    .split(/\r?\n/u)
+    .find((line) => line.trim() !== "")
+    ?.trim();
+
+  if (status === "Status: BLOCKED" || status === "Status: NEEDS_CONTEXT") {
+    return { state: "failed", reason: `report ${relative} has ${status}` };
+  }
+
+  const diagnostic = (problem: string): Move => ({
+    state: "launched",
+    diagnostic: `report ${relative} ${problem}`,
+  });
+
+  if (status !== "Status: DONE") {
+    return diagnostic(
+      'lacks a first line "Status: DONE", "Status: BLOCKED" or "Status: NEEDS_CONTEXT"'
+    );
   }
 
   const body = trailingJsonBlock(text);
 
   if (body === undefined) {
-    return {
-      cleanup: null,
-      problem: `report ${relative} has no cleanup JSON block`,
-    };
+    return diagnostic("has no cleanup JSON block");
   }
 
   let counts: CleanupCounts | undefined;
@@ -413,145 +456,183 @@ const readReport = (
     // A body that fails JSON.parse is the same defect as one that fails the cleanup shape.
   }
 
-  if (!counts) {
-    return {
-      cleanup: null,
-      problem: `report ${relative} cleanup JSON is unparsable`,
-    };
-  }
-
-  return { cleanup: counts, problem: null };
+  return counts
+    ? { state: "settled", cleanup: counts }
+    : diagnostic("cleanup JSON is unparsable");
 };
 
-interface LaneProgress {
-  lane: CleanupLane;
-  report: string | null;
-  cleanup: CleanupCounts | null;
-  problem: string | null;
-  /** The lane used its attempts without a valid report; it counts as finished and yields no counts. */
-  capped: boolean;
-  finished: boolean;
-}
-
-/** Each lane's current report: a lane finishes on a valid current report, and the sweep only when it also postdates every diff-lane attempt. A lane whose latest attempt is its second and has no valid report is capped and finished too. */
-const laneProgress = (
-  session: string,
-  manifest: LaneManifest
-): LaneProgress[] => {
-  const lastDiffAttempt = Math.max(
-    0,
-    ...manifest.lanes
-      .filter((lane) => lane.kind === "diff")
-      .map((lane) => lane.attempts.at(-1)?.n ?? 0)
-  );
-
-  return manifest.lanes.map((lane) => {
-    const attempt = lane.attempts.at(-1);
-
-    if (!attempt) {
-      return {
-        lane,
-        report: null,
-        cleanup: null,
-        problem: null,
-        capped: false,
-        finished: false,
-      };
-    }
-
-    const read = readReport(session, attempt.report);
-
-    const capped =
-      read.cleanup === null && lane.attempts.length >= MAX_ATTEMPTS;
-
-    return {
-      lane,
-      report: attempt.report,
-      ...read,
-      capped,
-      finished:
-        capped ||
-        (read.cleanup !== null &&
-          (lane.kind === "diff" || attempt.n > lastDiffAttempt)),
-    };
-  });
-};
-
-/** One warning per lane whose current report is invalid; a capped lane's warning says so. */
-const laneWarnings = (progress: readonly LaneProgress[]) =>
-  progress.flatMap(({ lane, problem, capped }) =>
-    problem === null
-      ? []
-      : [
-          capped
-            ? `${lane.id}: capped after ${MAX_ATTEMPTS} attempts: ${problem}`
-            : `${lane.id}: ${problem}`,
-        ]
-  );
-
-export interface LaneLaunch {
+interface OpenLane {
   id: string;
-  kind: CleanupLane["kind"];
-  paths: string[];
   attempt: number;
   /** Absolute path the worker writes its report to. */
   reportPath: string;
+  launchedAt: string;
+  diagnostic?: string;
 }
 
-/** The next unfinished lane in lane order, recorded as a new attempt with a fresh report path; null with every current report path once all lanes finished. A capped lane counts as finished. Each invalid current report adds one warning. */
-export const launchNextLane = (session: string, manifest: LaneManifest) => {
-  const progress = laneProgress(session, manifest);
+/** The reason that closed a lane without counts: its last attempt failed and no attempt is left. */
+const cappedReason = ({ attempts }: CleanupLane) => {
+  const last = attempts.at(-1);
 
-  const warnings = laneWarnings(progress);
+  return last?.state === "failed" && attempts.length >= MAX_ATTEMPTS
+    ? last.reason
+    : undefined;
+};
 
-  const pending = progress.find(({ finished }) => !finished);
+const finished = (lane: CleanupLane) =>
+  lane.attempts.at(-1)?.state === "settled" || cappedReason(lane) !== undefined;
 
-  if (!pending) {
-    return {
-      lane: null,
-      reports: progress.map(({ report }) => present(report, "lane report")),
-      warnings,
-    };
+/**
+ * The one rule that moves attempts. A launched attempt settles on a report with first line `Status: DONE` and a readable count block, and fails on `Status: BLOCKED` or `Status: NEEDS_CONTEXT`; any other state of its report keeps it open. Then each `--lane-failed` key closes the open attempt it names, and a key that names none refuses before any change. Age never closes an attempt, because only the host knows that a worker ended.
+ * It reads reports and writes nothing: the brief call stores the result, the commit and the resume only use it.
+ */
+export const readLanes = (
+  session: string,
+  manifest: LaneManifest,
+  failures: readonly NativeFailure[] = []
+) => {
+  const keys: string[] = [];
+  const open: OpenLane[] = [];
+  const warnings: string[] = [];
+
+  const lanes = manifest.lanes.map((lane) => ({
+    ...lane,
+    attempts: lane.attempts.map((attempt): Attempt => {
+      if (attempt.state !== "launched") {
+        return attempt;
+      }
+
+      const { diagnostic, ...move } = readReport(session, attempt.report);
+
+      if (move.state !== "launched") {
+        return { ...attempt, ...move };
+      }
+
+      const key = `${lane.id}@${attempt.n}`;
+      const hit = failures.find(({ attempt: named }) => named === key);
+
+      keys.push(key);
+
+      if (diagnostic !== undefined) {
+        warnings.push(`${lane.id}: ${diagnostic}`);
+      }
+
+      if (hit) {
+        return { ...attempt, state: "failed", reason: hit.reason };
+      }
+
+      open.push({
+        id: lane.id,
+        attempt: attempt.n,
+        reportPath: path.resolve(session, attempt.report),
+        launchedAt: attempt.launchedAt,
+        ...(diagnostic !== undefined && { diagnostic }),
+      });
+
+      return attempt;
+    }),
+  }));
+
+  const unknown = failures.filter(({ attempt }) => !keys.includes(attempt));
+
+  if (unknown.length > 0) {
+    throw invalidInput(
+      `--lane-failed names no open attempt: ${unknown.map(({ attempt }) => attempt).join(", ")}; open attempts: ${keys.join(", ") || "none"}`
+    );
   }
 
-  const { lane } = pending;
-
-  const attempt = {
-    n: manifest.next,
-    report: attemptReport(lane.id, manifest.next),
-  };
-
-  writeManifest(session, {
-    ...manifest,
-    next: attempt.n + 1,
-    lanes: manifest.lanes.map((entry) =>
-      entry === lane
-        ? { ...lane, attempts: [...lane.attempts, attempt] }
-        : entry
-    ),
-  });
-
   return {
-    lane: {
+    manifest: { ...manifest, lanes },
+    open,
+    warnings: [
+      ...warnings,
+      ...lanes.flatMap((lane) => {
+        const reason = cappedReason(lane);
+
+        return reason === undefined
+          ? []
+          : [`${lane.id}: capped after ${MAX_ATTEMPTS} attempts: ${reason}`];
+      }),
+    ],
+  };
+};
+
+export type LaneLaunch = Pick<CleanupLane, "id" | "kind" | "paths"> & {
+  attempt: number;
+  reportPath: string;
+};
+
+/** The lanes that may start now, recorded as `launched` attempts with fresh report paths; none while any attempt is open. The unfinished diff lanes go first in lane order up to `width`, and the sweep starts alone once every diff lane is finished. */
+export const launchWave = (
+  session: string,
+  manifest: LaneManifest,
+  width: number,
+  launchedAt: string
+) => {
+  const unfinished = manifest.lanes.filter((lane) => !finished(lane));
+  const diff = unfinished.filter(({ kind }) => kind === "diff");
+
+  const waiting = manifest.lanes.some(
+    ({ attempts }) => attempts.at(-1)?.state === "launched"
+  );
+
+  const ready = diff.length > 0 ? diff.slice(0, width) : unfinished;
+  const wave = waiting ? [] : ready;
+
+  const starting = new Set(wave);
+  const launches: LaneLaunch[] = [];
+  let { next } = manifest;
+
+  const lanes = manifest.lanes.map((lane) => {
+    if (!starting.has(lane)) {
+      return lane;
+    }
+
+    const attempt = {
+      n: next,
+      report: attemptReport(lane.id, next),
+      launchedAt,
+      state: "launched",
+    } satisfies Attempt;
+
+    next += 1;
+    launches.push({
       id: lane.id,
       kind: lane.kind,
       paths: lane.paths,
       attempt: attempt.n,
       reportPath: path.resolve(session, attempt.report),
-    } satisfies LaneLaunch,
-    reports: [],
-    warnings,
-  };
+    });
+
+    return { ...lane, attempts: [...lane.attempts, attempt] };
+  });
+
+  return { manifest: { ...manifest, next, lanes }, lanes: launches };
 };
+
+/** The session-relative path of each lane's current report, in lane order. */
+export const currentReports = ({ lanes }: LaneManifest) =>
+  lanes.map(({ attempts }) => attempts.at(-1)?.report ?? "");
 
 // SECTION: Commit payload
 
-const invalidInput = (message: string) =>
-  new ToolError(1, "invalid-input", message);
-
 const RERUN = "rerun `brief test-cleanup`";
 
-/** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts. A capped lane adds no counts. */
+/** The refusal for a manifest that cannot be read: it may hide a live worker, so only the host can clear it. */
+export const unreadableLaneState = (session: string) =>
+  new ToolError(
+    1,
+    "invalid-record",
+    `The lane manifest in ${cleanupDir(session)} cannot be read, so a worker of an earlier run may still edit the checkout. Confirm that no earlier worker runs, delete that folder and call \`brief test-cleanup\` again, which plans from the first lane; edits in the checkout stay`
+  );
+
+/** The refusal of `--lane-failed` when no lane manifest exists. */
+export const noLaneManifest = () =>
+  invalidInput(
+    "--lane-failed applies to a lane cleanup, and this call has no lane manifest"
+  );
+
+/** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts by the report rule of `readLanes`. A capped lane adds no counts. */
 export const resolveCleanup = (
   session: string,
   state: LaneStateRead,
@@ -568,15 +649,16 @@ export const resolveCleanup = (
     return { counts: single, warnings: [] };
   }
 
-  if (state.kind === "fault" || state.manifest.head !== from) {
+  if (state.kind === "fault") {
+    throw unreadableLaneState(session);
+  }
+
+  if (state.manifest.head !== from) {
     throw invalidInput(`The lane state does not match this checkout; ${RERUN}`);
   }
 
-  const progress = laneProgress(session, state.manifest);
-
-  const current = progress
-    .map(({ report }) => report ?? "")
-    .toSorted(byCodeUnit);
+  const { manifest, open, warnings } = readLanes(session, state.manifest);
+  const current = currentReports(manifest).toSorted(byCodeUnit);
 
   if (
     !isPathList(payload) ||
@@ -587,19 +669,27 @@ export const resolveCleanup = (
     );
   }
 
-  const unfinished = progress.find(({ finished }) => !finished);
+  const unfinished = manifest.lanes.find((lane) => !finished(lane));
 
   if (unfinished) {
+    const diagnostic = open.find(({ id }) => id === unfinished.id)?.diagnostic;
+
     throw invalidInput(
-      `Lane ${unfinished.lane.id} is unfinished${unfinished.problem === null ? "" : `: ${unfinished.problem}`}; ${RERUN}`
+      `Lane ${unfinished.id} is unfinished${diagnostic === undefined ? "" : `: ${diagnostic}`}; ${RERUN}`
     );
   }
 
+  const counts = manifest.lanes.flatMap(({ attempts }) =>
+    attempts.flatMap((attempt) =>
+      attempt.state === "settled" ? [attempt.cleanup] : []
+    )
+  );
+
   return {
     counts: {
-      deleted: sum(progress.map(({ cleanup }) => cleanup?.deleted ?? 0)),
-      merged: sum(progress.map(({ cleanup }) => cleanup?.merged ?? 0)),
+      deleted: sum(counts.map(({ deleted }) => deleted)),
+      merged: sum(counts.map(({ merged }) => merged)),
     },
-    warnings: laneWarnings(progress),
+    warnings,
   };
 };

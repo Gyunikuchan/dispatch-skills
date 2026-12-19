@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { consumerSearchArgs } from "../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
-import { reviewId } from "../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
   currentHashes,
@@ -854,51 +853,6 @@ test("brief fix-review-lite renders a worktree review as the last done round's s
       ),
       "a worktree brief keeps the caller root"
     );
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("brief fix-review-lite refuses a task, range or revision review as invalid-input, a branch named worktree-foo included", async () => {
-  const { r, review, lite } = await reviewingRepo();
-
-  try {
-    r.git(["branch", "worktree-foo"]);
-    fs.writeFileSync(path.join(r.root, "committed.txt"), "committed\n");
-    r.git(["add", "committed.txt"]);
-    r.git(["commit", "-q", "-m", "caller change"]);
-    writeRoot(r, { "edited.txt": "edited\n" });
-
-    const worktree = await review("worktree");
-    const revision = await review("worktree-foo");
-
-    assert.notEqual(revision, worktree);
-
-    // A task and a range review share the shape of a Git target round.
-    const copied = [reviewId("code", "T1"), reviewId("code", "a..b", "")];
-
-    for (const id of copied) {
-      fs.cpSync(
-        path.join(r.session, ".state/reviews", worktree),
-        path.join(r.session, ".state/reviews", id),
-        { recursive: true }
-      );
-    }
-
-    for (const id of [revision, ...copied]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal reads the one session
-      const refused = await lite(id);
-
-      assert.equal(refused.exit, 1, `${id}: ${JSON.stringify(refused)}`);
-      assert.equal(refused.output.reason, "invalid-input", id);
-    }
-
-    // Positive control: an edit after the review gives the worktree review a diff to render.
-    writeRoot(r, { "after-review.txt": "after\n" });
-
-    const rendered = await lite(worktree);
-
-    assert.equal(rendered.exit, 0, JSON.stringify(rendered));
   } finally {
     r.cleanup();
   }

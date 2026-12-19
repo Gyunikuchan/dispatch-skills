@@ -821,6 +821,101 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
+  test("lane-failed takes repeatable lane keys, splits at the first equals sign and refuses a malformed, repeated or reasonless key and other actions", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const run = async (...pairs: string[]) => {
+        f.lines.length = 0;
+
+        let seen: unknown;
+
+        const exit = await main(
+          [
+            "brief",
+            "test-cleanup",
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+            ...pairs.flatMap((pair) => ["--lane-failed", pair]),
+          ],
+          {
+            ...f.deps,
+            // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+            handler: async (ctx) => {
+              seen = ctx.laneFailures?.map(({ attempt, reason }) => [
+                attempt,
+                reason,
+              ]);
+
+              return { ok: true, summary: "ok", value: {}, exit: 0 };
+            },
+          }
+        );
+
+        return { exit, seen };
+      };
+
+      assert.deepEqual(await run("L1@1=handle lost", "sweep@3=a=b"), {
+        exit: 0,
+        seen: [
+          ["L1@1", "handle lost"],
+          ["sweep@3", "a=b"],
+        ],
+      });
+      assert.deepEqual(await run(), { exit: 0, seen: [] });
+
+      for (const bad of [
+        ["L1@1"],
+        ["L1@1="],
+        ["=reason"],
+        ["L1=reason"],
+        ["L0@1=reason"],
+        ["L1@0=reason"],
+        ["L1@x=reason"],
+        ["sweep=reason"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const refused = await run(...bad);
+
+        assert.deepEqual(refused, { exit: 1, seen: undefined }, bad.join(" "));
+        assert.equal(f.output().reason, "invalid-input");
+        assert.match(
+          f.output().summary,
+          /--lane-failed must be <lane-id>@<attempt>=<reason>/u
+        );
+      }
+
+      assert.deepEqual(await run("L1@1=first", "L1@1=second"), {
+        exit: 1,
+        seen: undefined,
+      });
+      assert.match(
+        f.output().summary,
+        /--lane-failed names a lane attempt twice/u
+      );
+
+      f.lines.length = 0;
+      assert.equal(
+        await main(
+          [
+            "status",
+            "show",
+            "--session",
+            f.session,
+            "--lane-failed",
+            "L1@1=reason",
+          ],
+          f.deps
+        ),
+        1
+      );
+      assert.equal(f.output().reason, "invalid-input");
+    } finally {
+      f.cleanup();
+    }
+  });
   test("pins flag is accepted on delegate run and review run and rejected on other actions", async () => {
     const f = sessionFixture({ memory: true });
 

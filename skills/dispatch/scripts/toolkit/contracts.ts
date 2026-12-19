@@ -131,7 +131,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief test-cleanup": {
     arguments:
-      "brief test-cleanup [<values.json|->] [--json <json|->] [--base <ref> --integration-path <path>] --session <session> --host <platform>",
+      "brief test-cleanup [<values.json|->] [--json <json|->] [--base <ref> --integration-path <path>] [--lane-failed '<lane-id>@<attempt>=<reason>' ...] --session <session> --host <platform>",
     handler: renderTestCleanupBrief,
   },
   "worktree continue": {
@@ -183,7 +183,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief verifier": {
     arguments:
-      "brief verifier [<values.json|->] [--json <json|->] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json|->] [--focus <text> [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>]] --session <session> --host <platform>",
     handler: renderVerifierBrief,
   },
   "ledger append": {

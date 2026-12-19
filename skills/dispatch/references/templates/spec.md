@@ -93,7 +93,7 @@ _Optional when empty._
 - Layout: follow [authoring rules](quality-bar.md#spec).
 - Orientation: include current-system context needed to understand intent, with a visual when the [visual-aid guide](../artifact-readability.md) admits one.
 - Location and identity: the spec lives at `<session>/<slug>.spec.md`, one per session. Its hash is the canonical hash that `lint run` reports; it ignores formatting-only differences, and Parent pins use that hash.
-- Required sections: every spec includes `At a Glance`, `Intent & Problem`, `Requirements`, `Non-goals` and `Constraints`, plus `Decisions` when it holds a DEC. `Background`, `Open Questions`, `Decisions` (with no DEC) and `Discussion Record` may be absent when empty. Keep the headings in the order above: a missing required section is `missing-section`, an out-of-order one a `section-order` defect.
+- Required sections: every spec includes `At a Glance`, `Intent & Problem`, `Requirements`, `Non-goals` and `Constraints`, plus `Decisions` when it holds a DEC. `Background`, `Open Questions`, `Decisions` (with no DEC) and `Discussion Record` may be absent when empty. Keep the headings in the order above: a missing required section is `missing-section`, an out-of-order one a `section-order` warning.
 - IDs: headings under Requirements are `### REQ-<n> — <title>`; under Decisions, `### DEC-<n> — <title>`. Numbering starts at 1 with no gaps or duplicates. Plan, criterion, increment, and finding IDs (`T<n>`, `SC<n>`, `I<nn>`, `R<n>`, `R<n>-F<nnn>`) are forbidden as headings there; prose may cite them.
 - Each REQ has at least one `- Acceptance:` bullet.
 - Summarizing drops no decision or constraint.

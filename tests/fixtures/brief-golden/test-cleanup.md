@@ -15,7 +15,7 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 ## Rules
 
 - Judge each test in reach by `## Quality`, starting with `- Prune:`.
-- Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns: a lane report with another status relaunches the lane with the same reach.
+- Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns.
 - Every plan check must still find its tests after the edit, because it runs again on the result: merges and renames keep every name a plan check selects, and the only test of a check stays. Report a check that should lose its tests as a concern.
 - Run every read, search and sweep in `<worktree>`, not in another checkout or worktree, because those can hold a different tree.
 - Run only edited test files after edits; fix tests you broke and revert deletions you cannot justify.
@@ -25,7 +25,7 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
-- Evidence: false claims mislead, so limit external-format claims to the inspected sample, stating limits. Absence needs direct evidence (index query, listing) covering blind spots (ignored paths, dynamic dispatch), else mark unverified.
+- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 
 - **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only through four gates:

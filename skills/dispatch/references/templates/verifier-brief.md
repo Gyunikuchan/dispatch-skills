@@ -9,9 +9,8 @@ Give the strongest proof that the change works for the people who use it, at a c
 1. Start from what could still be broken, working from the spec and the diff, not from what the writer or orchestrator says works. Before probing, name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence that would look the same with the behaviour broken proves nothing.
 3. Spend where a defect is likely and costly, not on repeating a passed check, and stop when more proof adds little.
-4. Mark the unproved `not proved`, with its reason.
 
-Cover every REQ in scope with a claim or a `not proved` row.
+Cover every REQ in scope with a claim, or with a `not proved` row and its reason.
 
 <!-- credited -->
 These plan checks have a recorded pass on this exact tree; rerun none: {{credited}}.
@@ -22,7 +21,7 @@ No check has a recorded pass on this tree. Run the repository's own checks once,
 
 ## Verify types
 
-Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Static checks and tests are usually credited already. Run when relevant:
+Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types. Run when relevant:
 
 - Live use of the app, CLI or API: the real user path, never setters or test-only endpoints; capture the action, state and side effects.
 - Visual states and sizes: layout defects, shown by an image.
@@ -39,7 +38,7 @@ Do small jobs yourself. Launch verifiers only when the time or context saved exc
 You write only under `{{evidenceDir}}` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning.
 
 <!-- carried -->
-Carried rows already cover their REQs: re-grade only the rows that a fix touched, by ID, and leave the others.
+Carried rows come from earlier records or from a lost lead of this cycle and already cover their REQs: re-grade only the rows that a fix touched, by ID, and leave the others.
 
 {{carried}}
 
@@ -68,7 +67,7 @@ No agent changes persistent or shared state or acts outside the machine (databas
 - `observed`: you or a verifier drove the real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; rerunning a test is never `observed`. Requires `evidence`.
 - `inspected`: you read source or configuration; nothing ran. Requires `source`.
-- `not proved`: not attempted, declined or blocked. Requires `reason`.
+- `not proved`: not attempted or blocked. Requires `reason`.
 - `failed`: observed behaviour contradicts the claim. Requires `issue` as `{{cycle}}:V<k>`.
 
 <!-- dispatch-rules -->

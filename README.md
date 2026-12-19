@@ -36,7 +36,7 @@ flowchart TD
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
     Checks --> Verify["🧪 Runtime verification<br/>(verifier lead proves behaviour)"]
-    Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
+    Verify --> Cleanup["🧹 Test cleanup<br/>(utility workers, parallel on a large diff)"]
     Cleanup --> Review["⚡ Multi-platform code review + fixes"]
     Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
     Recheck -.-> Review

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { resolveWriteConcurrency } from "../lib/config.ts";
 import {
   briefQuality,
   dispatchRulesFor,
@@ -9,14 +10,21 @@ import {
   resolveHost,
   validateValues,
   templatesDir,
+  writeBrief,
 } from "./brief-shared.ts";
 import {
   appendCleanupCheckpoint,
-  cleanupLaneManifest,
+  cleanupLanes,
   integrationDelta,
   refuseNonCleanupPaths,
 } from "./cleanup-checkpoint.ts";
-import { launchNextLane } from "./cleanup-lanes.ts";
+import {
+  currentReports,
+  launchWave,
+  noLaneManifest,
+  writeLaneManifest,
+} from "./cleanup-lanes.ts";
+import type { LaneLaunch } from "./cleanup-lanes.ts";
 import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
@@ -37,7 +45,7 @@ import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { latest } from "./records.ts";
-import { renderTemplate } from "./template-blocks.ts";
+import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
 export const cliPathFor = (skillRoot: string) =>
@@ -229,6 +237,10 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 
   // A diff with no test, support or declared `Test paths:` path has no test to clean, so it skips like a doc-only diff.
   if (testTouchedPaths(paths, scope).length === 0) {
+    if ((ctx.laneFailures?.length ?? 0) > 0) {
+      throw noLaneManifest();
+    }
+
     const { result, fold: postFold } = await appendCleanupCheckpoint(
       ctx.session,
       "skip",
@@ -270,102 +282,138 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   // The skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
   const resolved = resolveHost(ctx);
 
-  const manifest = await cleanupLaneManifest(
+  const lanes = await cleanupLanes(
     ctx.session,
     fold,
     ctx.deps,
     delta,
-    scope
+    scope,
+    ctx.laneFailures ?? []
   );
 
-  const launch = manifest ? launchNextLane(ctx.session, manifest) : null;
+  const templates = templatesDir(ctx.deps.skillRoot);
 
-  const noted = [...warnings, ...(launch?.warnings ?? [])];
+  const template = fs.readFileSync(
+    path.join(templates, "test-cleanup-brief.md"),
+    "utf-8"
+  );
 
-  if (launch && !launch.lane) {
+  // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.
+  const render = (lane?: LaneLaunch, laneReports = "") =>
+    renderTemplate("test-cleanup", template, {
+      blocks: [
+        [String.raw`mode:\s*single`, lane === undefined],
+        [String.raw`mode:\s*diff`, lane?.kind === "diff"],
+        [String.raw`mode:\s*sweep`, lane?.kind === "sweep"],
+        [String.raw`mode:\s*lane`, lane !== undefined],
+      ],
+      slots: {
+        base: delta.base,
+        integrationPath: delta.cwd,
+        planPath: path.resolve(
+          ctx.manifest.repositoryRoot,
+          textValue(bind.data["plan"])
+        ),
+        quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
+        ...(lane && {
+          lanePaths: lane.paths.map((file) => `\`${file}\``).join(", "),
+          reportPath: lane.reportPath,
+          laneReports,
+        }),
+      },
+    });
+
+  const directory = prepareBriefDirectory(ctx.session);
+
+  if (!lanes) {
+    const published = publishUtilityBrief(
+      ctx,
+      directory,
+      "test-cleanup",
+      "utility",
+      render(),
+      {},
+      resolved,
+      warnings,
+      `; ${required.length} path(s) need cleanup`
+    );
+
     return {
-      ok: true,
-      exit: 0,
+      ...published,
       value: {
+        ...published.value,
+        mode: "single",
         skipped: false,
         head,
         paths,
         required,
-        lane: null,
-        reports: launch.reports,
-        ...(noted.length > 0 && { warnings: noted }),
+        warnings: published.value.warnings ?? [],
       },
-      summary: capSummary(
-        summaryWithItems(
-          `test cleanup lanes finished; pass the reports to worktree commit --test-cleanup-json: ${JSON.stringify(launch.reports)}`,
-          noted
-        )
-      ),
       postFold: fold,
     };
   }
 
-  const lane = launch?.lane ?? null;
-  const templates = templatesDir(ctx.deps.skillRoot);
+  // Every brief of the wave lands before the manifest that records its attempts, so an interruption leaves no attempt that nobody launched.
+  const wave = launchWave(
+    ctx.session,
+    lanes.manifest,
+    resolveWriteConcurrency(ctx.deps.skillRoot),
+    new Date(ctx.deps.clock()).toISOString()
+  );
 
-  // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.
-  const slots = {
-    base: delta.base,
-    integrationPath: delta.cwd,
-    planPath: path.resolve(
-      ctx.manifest.repositoryRoot,
-      textValue(bind.data["plan"])
-    ),
-    quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
-    ...(lane && {
-      lanePaths: lane.paths.map((file) => `\`${file}\``).join(", "),
-      reportPath: lane.reportPath,
-      laneReports: (manifest?.lanes ?? [])
-        .filter(({ kind }) => kind === "diff")
-        .flatMap(({ attempts }) => attempts.at(-1)?.report ?? [])
-        .map((report) => `\`${path.resolve(ctx.session, report)}\``)
-        .join(", "),
-    }),
+  const laneReports = wave.manifest.lanes
+    .filter(({ kind }) => kind === "diff")
+    .flatMap(({ attempts }) => attempts.at(-1)?.report ?? [])
+    .map((report) => `\`${path.resolve(ctx.session, report)}\``)
+    .join(", ");
+
+  const briefs = wave.lanes.map((lane) => {
+    const briefPath = nextBriefPath(directory, "test-cleanup");
+
+    writeBrief(ctx, briefPath, "utility", render(lane, laneReports));
+
+    return { ...lane, briefPath };
+  });
+
+  writeLaneManifest(ctx.session, wave.manifest);
+
+  const done = briefs.length === 0 && lanes.open.length === 0;
+  const reports = done ? currentReports(wave.manifest) : [];
+  const noted = [...warnings, ...resolved.warnings, ...lanes.warnings];
+
+  const advance = () => {
+    if (done) {
+      return `finished; pass the reports to worktree commit --test-cleanup-json: ${JSON.stringify(reports)}`;
+    }
+
+    return briefs.length > 0
+      ? `launch ${briefs.map(({ id, attempt, briefPath }) => `${id}@${attempt} ${briefPath}`).join("; ")}, then rerun when every lane replies`
+      : `wait for the report of ${lanes.open.map(({ id, attempt }) => `${id}@${attempt}`).join(", ")}, then rerun`;
   };
 
-  const text = renderTemplate(
-    "test-cleanup",
-    fs.readFileSync(path.join(templates, "test-cleanup-brief.md"), "utf-8"),
-    {
-      blocks: [
-        [String.raw`mode:\s*single`, lane === null],
-        [String.raw`mode:\s*diff`, lane?.kind === "diff"],
-        [String.raw`mode:\s*sweep`, lane?.kind === "sweep"],
-        [String.raw`mode:\s*lane`, lane !== null],
-      ],
-      slots,
-    }
-  );
-
-  const directory = prepareBriefDirectory(ctx.session);
-
-  const published = publishUtilityBrief(
-    ctx,
-    directory,
-    "test-cleanup",
-    "utility",
-    text,
-    {},
-    resolved,
-    noted,
-    `; ${required.length} path(s) need cleanup${lane ? `; lane ${lane.id}, attempt ${lane.attempt}` : ""}`
-  );
-
   return {
-    ...published,
+    ok: true,
+    exit: 0,
     value: {
-      ...published.value,
+      mode: "lane",
       skipped: false,
       head,
       paths,
       required,
-      ...(lane && { lane }),
+      lanes: briefs,
+      open: lanes.open.map(({ id, attempt, reportPath, diagnostic }) => ({
+        id,
+        attempt,
+        reportPath,
+        ...(diagnostic !== undefined && { diagnostic }),
+      })),
+      reports,
+      ...resolved.launch,
+      warnings: noted,
     },
+    summary: capSummary(
+      summaryWithItems(`test cleanup lanes: ${advance()}`, noted)
+    ),
     postFold: fold,
   };
 };

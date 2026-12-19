@@ -2,10 +2,13 @@ import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
   deleteLaneState,
+  noLaneManifest,
   nonCleanupPaths,
   openLaneState,
   planLanes,
+  readLanes,
   readLaneState,
+  unreadableLaneState,
 } from "./cleanup-lanes.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { CLEANUP_KEY, cleanupKey, isGitObjectId } from "./domain/ids.ts";
@@ -13,6 +16,7 @@ import { cleanupScope, isCleanupOwned, testTouchedPaths } from "./evidence.ts";
 import type { CleanupScope } from "./evidence.ts";
 import { git, gitOk, gitPaths, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
+import type { NativeFailure } from "./handler.ts";
 import {
   integrationCheckout,
   integrationClosedOrDelivered,
@@ -76,7 +80,7 @@ export const integrationDelta = async (
   };
 };
 
-/** The lane state of the open integration; Git is read only when HEAD moved past the planned head. */
+/** The lane state of the open integration; Git is read only when HEAD moved past the planned head. It only reads: the caller that plans deletes a stale state. */
 export const integrationLaneState = async (
   session: string,
   fold: Fold,
@@ -102,13 +106,14 @@ export const integrationLaneState = async (
     };
   });
 
-/** The manifest this brief call works from: an active or committed one continues, a stale one is already gone and a fault one is discarded; with none, a large cleanup-owned delta plans lanes. Null means one worker. */
-export const cleanupLaneManifest = async (
+/** The lanes this brief call works from, or null when one worker handles the diff. An active, committed or moved manifest continues, with `--lane-failed` applied to its open attempts; with none, a large cleanup-owned delta plans lanes. A moved manifest with an open attempt stays: that worker may still edit this checkout, so the call warns and launches nothing, and the manifest is planned again once no attempt is open. */
+export const cleanupLanes = async (
   session: string,
   fold: Fold,
   deps: GitDeps,
   delta: Awaited<ReturnType<typeof integrationDelta>>,
-  scope: CleanupScope
+  scope: CleanupScope,
+  failures: readonly NativeFailure[]
 ) => {
   const state = await integrationLaneState(
     session,
@@ -118,12 +123,32 @@ export const cleanupLaneManifest = async (
     delta.head
   );
 
-  if (state.kind === "active" || state.kind === "committed") {
-    return state.manifest;
+  if (state.kind === "fault") {
+    throw unreadableLaneState(session);
   }
 
-  if (state.kind === "fault") {
+  if (state.kind === "stale") {
     deleteLaneState(session);
+  }
+
+  if ("manifest" in state) {
+    const read = readLanes(session, state.manifest, failures);
+
+    if (state.kind !== "moved" || read.open.length > 0) {
+      return state.kind === "moved"
+        ? {
+            ...read,
+            warnings: [
+              ...read.warnings,
+              "HEAD moved since the lane plan, so an open attempt may still edit this checkout; after each handle ended, pass `--lane-failed '<lane-id>@<attempt>=<reason>'` to plan the lanes again",
+            ],
+          }
+        : read;
+    }
+
+    deleteLaneState(session);
+  } else if (failures.length > 0) {
+    throw noLaneManifest();
   }
 
   const lanes = await planLanes(
@@ -141,12 +166,50 @@ export const cleanupLaneManifest = async (
   );
 
   return lanes
-    ? openLaneState(
-        session,
-        { openingSeq: delta.openingSeq, base: delta.base, head: delta.head },
-        lanes
-      )
+    ? {
+        manifest: openLaneState(
+          session,
+          { openingSeq: delta.openingSeq, base: delta.base, head: delta.head },
+          lanes
+        ),
+        open: [],
+        warnings: [],
+      }
     : null;
+};
+
+/** What a resume shows of the lane state: each open attempt for the host to confirm, or the recovery for a manifest that cannot be read. It writes and deletes nothing. */
+export const resumeLanes = async (
+  session: string,
+  fold: Fold,
+  deps: GitDeps,
+  cwd: string,
+  head: string
+) => {
+  const state = await integrationLaneState(session, fold, deps, cwd, head);
+
+  if (state.kind === "fault") {
+    return { evidence: unreadableLaneState(session).message };
+  }
+
+  const { open } =
+    "manifest" in state ? readLanes(session, state.manifest) : { open: [] };
+
+  return open.length === 0
+    ? {}
+    : {
+        openLanes: open.map(
+          ({ id, attempt, reportPath, launchedAt, diagnostic }) => ({
+            id,
+            attempt,
+            reportPath,
+            status: `open since ${launchedAt}; confirm the handle`,
+            ...(diagnostic !== undefined && { diagnostic }),
+          })
+        ),
+        evidence:
+          "Pass `--lane-failed '<lane-id>@<attempt>=<reason>'` to `brief test-cleanup` after a confirmed end of a lane handle (errored, stopped, or returned with a report that is not valid), never on age alone",
+      };
 };
 
 /** Refuses a dirty path no cleanup worker may leave behind, so neither a brief nor a commit stages it; the dirty paths come from `changedPaths` against HEAD. */

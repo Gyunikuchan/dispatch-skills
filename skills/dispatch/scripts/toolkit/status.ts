@@ -5,7 +5,7 @@ import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { PhasePolicy } from "../policy/roster.ts";
 import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
-import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
+import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import {
   applicableReviewIds,
   boundRejections,
@@ -810,6 +810,10 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   owedLite?: OwedRound;
+  openLanes?: Extract<
+    Awaited<ReturnType<typeof resumeLanes>>,
+    { openLanes: unknown }
+  >["openLanes"];
   cleanup?: "checkpoint" | "unbound";
   increments?: readonly IncrementEntry[];
 }
@@ -1413,7 +1417,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     reason: ResumeReason,
     options: Pick<
       ResumeView,
-      "round" | "evidence" | "increments" | "owedLite"
+      "round" | "evidence" | "increments" | "owedLite" | "openLanes"
     > & {
       task?: string;
       action?: string;
@@ -1668,7 +1672,10 @@ export const resumeStatus = async (ctx: SessionScope) => {
       }
 
       if (cleanup !== "checkpoint") {
-        return result("cleanup-pending");
+        return result(
+          "cleanup-pending",
+          await resumeLanes(session, fold, deps, cwd, head)
+        );
       }
 
       // A level that staffs no code round owes none, so the delivery gates name the next step.

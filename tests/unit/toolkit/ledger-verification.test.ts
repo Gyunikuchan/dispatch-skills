@@ -570,6 +570,16 @@ test("session path refuses a missing, escaping or directory path naming the fiel
       ],
       [{ claims: ["verification/dir"] }, "data.claims.0", "verification/dir"],
       [{ report: "../outside.md" }, "data.report", "../outside.md"],
+      [
+        { reports: ["verification/none.txt"] },
+        "data.reports.0",
+        "verification/none.txt",
+      ],
+      [
+        { reports: ["verification/1/report.txt", "../outside.md"] },
+        "data.reports.1",
+        "../outside.md",
+      ],
       [{ claims: ["../outside.json"] }, "data.claims.0", "../outside.json"],
       [
         { claims: ["https://example.test/claims.json"] },
@@ -597,6 +607,65 @@ test("session path refuses a missing, escaping or directory path naming the fiel
       "evidence",
       "verification/1/login.png"
     );
+  });
+});
+
+test("reports refuses a value that is not a list of paths and names the field", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+
+    for (const reports of [
+      "verification/1/report.txt",
+      [1],
+      [""],
+      ["has space.txt"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture
+      await refused(f, { reports }, "invalid-record", "data.reports");
+    }
+  });
+});
+
+test("an append lists every report of its cycle folder in run order, then each explicit report not yet listed", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+
+    for (const name of ["report-10.txt", "report-2.txt", "notes.txt"]) {
+      put(f, `verification/1/${name}`);
+    }
+
+    await append(f, {
+      reports: [
+        "https://example.test/r.txt",
+        "verification/1/report.txt",
+        "verification/2/report.txt",
+      ],
+    });
+
+    const { data } = lastRecord(f);
+    assert.equal(data["report"], "verification/1/report.txt");
+    assert.deepEqual(data["reports"], [
+      "verification/1/report.txt",
+      "verification/1/report-2.txt",
+      "verification/1/report-10.txt",
+      "https://example.test/r.txt",
+      "verification/2/report.txt",
+    ]);
+  });
+});
+
+test("a no-op record stores no reports although its cycle folder holds one", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/report.txt");
+    await append(f, {
+      claims: undefined,
+      report: undefined,
+      outcome: undefined,
+    });
+
+    const { data } = lastRecord(f);
+    assert.equal(data["outcome"], "no-op");
+    assert.equal(Object.hasOwn(data, "reports"), false);
   });
 });
 

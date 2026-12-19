@@ -699,7 +699,8 @@ test("templates: the verifier brief states its principles first, offers verify t
   // The lead names what could break before probing, the type list is open, a baseline is credited, and a rejection batch is answered once.
   assert.match(text, /name for each claim what could break/u);
   assert.match(text, /rules may add types/u);
-  assert.match(text, /usually credited already/u);
+  // A fresh lead may continue the rows of a lost lead of the same cycle.
+  assert.match(text, /lost lead of this cycle/u);
   assert.match(text, /credit that run like a recorded pass/u);
   assert.match(text, /withdraw each, or uphold/u);
   assert.match(text, /uphold it with evidence/u);
@@ -1112,6 +1113,18 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     assert.equal(rendered.includes(slots.laneReports), mode === "sweep", mode);
     assert.equal(rendered.includes(slots.reportPath), mode !== "single", mode);
     assert.ok(rendered.includes('{"deleted": 0, "merged": 0}'));
+
+    // A lane worker writes its whole report to the file and replies with its status: one reply rule, and the failed-attempt rule beside it.
+    assert.equal(
+      rendered.match(/reply with only/gu)?.length ?? 0,
+      mode === "single" ? 0 : 1,
+      mode
+    );
+    assert.equal(
+      rendered.includes("fails this attempt"),
+      mode !== "single",
+      mode
+    );
   }
 });
 

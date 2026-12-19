@@ -770,6 +770,18 @@ test("the five canonical documents keep one home each for the layout rules", () 
     assert.ok(layout.includes(token), `layout bullet names ${token}`);
   }
 
+  // NOTE: parity: the fold under `## Agent Details` belongs to the artifacts that have one, and the walkthrough wireframe has none.
+  assert.ok(layout.includes("a walkthrough has none"));
+  assert.ok(
+    !reference("templates/walkthrough.md").includes("## Agent Details")
+  );
+
+  const evidence = slotText(reference("templates/quality-bar.md"), "evidence");
+
+  // NOTE: parity: the evidence bullet owns the vocabulary that verifier rows and walkthroughs use for an unsettled claim and an unchecked absence.
+  assert.ok(evidence.includes("`not proved`"));
+  assert.ok(evidence.includes("`unverified`"));
+
   const guide = reference("artifact-readability.md");
 
   // NOTE: anchor: the guide's progression table holds one row per canonical document.

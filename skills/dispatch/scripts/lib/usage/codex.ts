@@ -13,8 +13,9 @@ import {
   readRoleTranscript,
   row,
   stageAt,
+  transcriptRows,
 } from "./read.ts";
-import type { FieldMap } from "./read.ts";
+import type { FieldMap, Row } from "./read.ts";
 import type {
   Counters,
   DiagnosticUsage,
@@ -145,8 +146,7 @@ const collectCodexUsage = (
 
   // oxlint-disable-next-line eslint/complexity -- line-event classifier has one branch per recorded Codex event type; refactor deferred.
   const parseLines = (
-    lines: string[],
-    startIndex: number,
+    rows: Iterable<Row | null | undefined>,
     role: HostRole,
     depth: number,
     totals: Set<number>,
@@ -160,18 +160,8 @@ const collectCodexUsage = (
     let pendingToolCalls = 0;
     const fileRows: (UsageRow & { stage: HostStage })[] = [];
 
-    for (let i = startIndex; i < lines.length; i += 1) {
-      const line = lines[i] ?? "";
-
-      if (!line.trim()) {
-        continue;
-      }
-
-      let entry: ReturnType<typeof row>;
-
-      try {
-        entry = row(JSON.parse(line));
-      } catch {
+    for (const entry of rows) {
+      if (entry === undefined) {
         note(notes, role, "unparsed lines");
         continue;
       }
@@ -336,60 +326,55 @@ const collectCodexUsage = (
         return false;
       }
 
-      const lines = text.split("\n");
+      const rows = transcriptRows(text);
 
       if (!verify) {
-        parseLines(lines, 0, role, forcedDepth ?? 0, totals, f.id);
+        parseLines(rows, role, forcedDepth ?? 0, totals, f.id);
 
         return true;
       }
 
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i] ?? "";
+      // The first record must be the subagent's session_meta; `parseLines` reads the rest.
+      const first = rows.next();
 
-        if (!line.trim()) {
-          continue;
-        }
+      if (first.done === true) {
+        return false;
+      }
 
-        let entry: ReturnType<typeof row>;
+      const entry = first.value;
 
-        try {
-          entry = row(JSON.parse(line));
-        } catch {
-          note(notes, role, "unparsed lines");
+      if (entry === undefined) {
+        note(notes, role, "unparsed lines");
 
-          return false;
-        }
+        return false;
+      }
 
-        const payload = row(entry?.["payload"]);
-        const parentId = payload?.["parent_thread_id"];
+      const payload = row(entry?.["payload"]);
+      const parentId = payload?.["parent_thread_id"];
 
-        if (
-          entry?.["type"] !== "session_meta" ||
-          payload?.["thread_source"] !== "subagent" ||
-          typeof parentId !== "string" ||
-          !parentId
-        ) {
-          return false;
-        }
+      if (
+        entry?.["type"] !== "session_meta" ||
+        payload?.["thread_source"] !== "subagent" ||
+        typeof parentId !== "string" ||
+        !parentId
+      ) {
+        return false;
+      }
 
-        const parentDepth = acceptedDepths.get(parentId);
+      const parentDepth = acceptedDepths.get(parentId);
 
-        if (parentDepth === undefined || deferredIds.has(f.id)) {
-          deferredIds.add(f.id);
-          deferred.push({ f, parentId });
-
-          return true;
-        }
-
-        const depth = parentDepth + 1;
-        acceptedDepths.set(f.id, depth);
-        parseLines(lines, i + 1, role, depth, totals, f.id);
+      if (parentDepth === undefined || deferredIds.has(f.id)) {
+        deferredIds.add(f.id);
+        deferred.push({ f, parentId });
 
         return true;
       }
 
-      return false;
+      const depth = parentDepth + 1;
+      acceptedDepths.set(f.id, depth);
+      parseLines(rows, role, depth, totals, f.id);
+
+      return true;
     } catch (error) {
       readFailed(result, role, readErrorReason(error));
 

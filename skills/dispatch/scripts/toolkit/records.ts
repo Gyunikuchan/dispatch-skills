@@ -872,6 +872,7 @@ const LEDGER_KINDS = {
           reason: text,
           open: array,
           report: focusEvidence,
+          reports: listOf(focusEvidence, "an array of evidence paths"),
           artifacts: listOf(focusEvidence, "an array of evidence paths"),
           dirty: bool,
           target: choice("integration", "other"),
@@ -883,6 +884,7 @@ const LEDGER_KINDS = {
         optional: [
           "outcome",
           "report",
+          "reports",
           "artifacts",
           "dirty",
           "target",
@@ -1077,6 +1079,7 @@ const CONTRACTS: Readonly<Record<Kind, FlatContract | PhasedContract>> =
 export const VERIFICATION_APPENDED: readonly string[] = [
   "outcome",
   "open",
+  "reports",
   ...Object.keys(LEDGER_KINDS.integrate.phases.verification.appended),
 ];
 

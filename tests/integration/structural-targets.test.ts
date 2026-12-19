@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise and reset. The figure equals the measured line count: the prompt slicer reads comment anchors, so its per-rule lookups are gone, and dead guards, repeated branches and one unused export left the toolkit to pay for the design resume rows; one lookup of a failure report by attempt, one reader of repository notes, one commit step, one shared optional-file read and one roster helper pair then pay for the review-prompt and lite-note rules.
-  const driverLocBudget = 78_778;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise and reset. The figure equals the measured line count: the prompt slicer reads comment anchors, so its per-rule lookups are gone, and dead guards, repeated branches and one unused export left the toolkit to pay for the design resume rows; one lookup of a failure report by attempt, one reader of repository notes, one commit step, one shared optional-file read and one roster helper pair pay for the review-prompt and lite-note rules; the stored lane attempt states with waves up to `write-concurrency`, the confirmed `--lane-failed` close, the refusal and recovery of an unreadable lane manifest, the open lanes on resume, the direct verifier flags, the no-credit warning, the claims carried from a lost lead (a row with a missing evidence file is dropped, a reused row ID warns), every report of a cycle kept and the corrections lint then raise it, and one transcript row reader pays part of that.
+  const driverLocBudget = 79_120;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -83,7 +83,7 @@ test("toolkit stays within the structural size budgets", () => {
 });
 
 // NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence.
-const STEP_BUDGET = 30_679;
+const STEP_BUDGET = 30_607;
 
 // NOTE: the figure equals the largest measured plan authoring step read.
 const PLAN_AUTHORING_BUDGET = 24_231;

@@ -26,6 +26,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
 
 const PLAN = [
@@ -474,11 +475,11 @@ test("a cleanup payload with any other key refuses invalid-input before it commi
 
 const LANE_DIR = ".state/cleanup";
 
-/** Writes a lane manifest for `head`; `lanes` lists each lane's attempts and the counts of the attempt's valid report, or none for an unreported attempt. */
+/** Writes a lane manifest for `head`; `lanes` lists each lane's attempts: the counts of the attempt's valid report, a reason for a failed attempt, or null for an unreported attempt that stays open. */
 const writeLanes = (
   f: Awaited<ReturnType<typeof withCleanup>>["f"],
   head: string,
-  lanes: [string, number, JsonObject | null][][]
+  lanes: [string, number, JsonObject | string | null][][]
 ) => {
   const ids = ["L1", "L2", "sweep"];
 
@@ -491,9 +492,13 @@ const writeLanes = (
       id: defined(ids[index]),
       kind: index === 2 ? "sweep" : "diff",
       paths: index === 2 ? [] : [index === 0 ? STEP : OTHER],
-      attempts: attempts.map(([id, n]) => ({
+      attempts: attempts.map(([id, n, outcome]) => ({
         n,
         report: `${LANE_DIR}/${id}-${n}.report.md`,
+        launchedAt: "1970-01-01T00:00:00.000Z",
+        ...(typeof outcome === "string"
+          ? { state: "failed", reason: outcome }
+          : { state: "launched" }),
       })),
     })),
   };
@@ -506,7 +511,7 @@ const writeLanes = (
 
   for (const attempts of lanes) {
     for (const [id, n, counts] of attempts) {
-      if (counts) {
+      if (typeof counts === "object" && counts !== null) {
         fs.writeFileSync(
           path.join(f.session, LANE_DIR, `${id}-${n}.report.md`),
           `Status: DONE\n\n\`\`\`json\n${JSON.stringify(counts)}\n\`\`\`\n`
@@ -556,12 +561,12 @@ test("a second cleanup in lane mode commits its report array after a late landin
   }
 });
 
-/** Two unreported L1 attempts cap that lane; L2 and the sweep finish. */
+/** Two failed L1 attempts cap that lane; L2 and the sweep finish. */
 const cappedLanes = (f: Parameters<typeof writeLanes>[0]) => {
   writeLanes(f, "a", [
     [
-      ["L1", 1, null],
-      ["L1", 2, null],
+      ["L1", 1, "first stop"],
+      ["L1", 2, "second stop"],
     ],
     [["L2", 3, COUNTS(2, 1)]],
     [["sweep", 4, COUNTS(0, 4)]],
@@ -574,7 +579,7 @@ const cappedLanes = (f: Parameters<typeof writeLanes>[0]) => {
   ]);
 };
 
-const CAPPED_WARNING = `L1: capped after 2 attempts: report ${LANE_DIR}/L1-2.report.md is unreadable`;
+const CAPPED_WARNING = "L1: capped after 2 attempts: second stop";
 
 test("a cleanup commit with a capped lane records only its two counts and returns the lane's warning", async () => {
   const { f, repo, run, cleanups } = await withCleanup();
@@ -593,6 +598,136 @@ test("a cleanup commit with a capped lane records only its two counts and return
       [cleanups()[0]?.data["deleted"], cleanups()[0]?.data["merged"]],
       [2, 5]
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+const LANE_PAYLOAD = JSON.stringify([
+  `${LANE_DIR}/L1-1.report.md`,
+  `${LANE_DIR}/L2-2.report.md`,
+  `${LANE_DIR}/sweep-3.report.md`,
+]);
+
+const refusedInput =
+  (pattern: RegExp, reason = "invalid-input") =>
+  (error: unknown) =>
+    error instanceof ToolError &&
+    error.reason === reason &&
+    pattern.test(error.message);
+
+test("a cleanup commit refuses a lane that is still open and commits once its report settles it", async () => {
+  const { f, repo, run, cleanups } = await withCleanup();
+
+  try {
+    writeLanes(f, "a", [
+      [["L1", 1, COUNTS(1, 0)]],
+      [["L2", 2, null]],
+      [["sweep", 3, COUNTS(0, 4)]],
+    ]);
+    repo.dirty = [STEP];
+
+    await assert.rejects(
+      async () => await run({ "test-cleanup-json": LANE_PAYLOAD }),
+      refusedInput(/^Lane L2 is unfinished; rerun `brief test-cleanup`$/u)
+    );
+    assert.equal(repo.messages.length, 0);
+    assert.equal(cleanups().length, 0);
+    assert.ok(fs.existsSync(path.join(f.session, LANE_DIR)));
+
+    fs.writeFileSync(
+      path.join(f.session, LANE_DIR, "L2-2.report.md"),
+      `Status: DONE\n\n\`\`\`json\n${JSON.stringify(COUNTS(2, 1))}\n\`\`\`\n`
+    );
+
+    const done = await run({ "test-cleanup-json": LANE_PAYLOAD });
+
+    assert.equal(done.ok, true);
+    assert.deepEqual(
+      [cleanups()[0]?.data["deleted"], cleanups()[0]?.data["merged"]],
+      [3, 5]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a cleanup commit refuses a lane manifest of an earlier version, names the folder and commits nothing", async () => {
+  const { f, repo, run, cleanups } = await withCleanup();
+
+  try {
+    writeLanes(f, "a", [
+      [["L1", 1, COUNTS(1, 0)]],
+      [["L2", 2, COUNTS(2, 1)]],
+      [["sweep", 3, COUNTS(0, 4)]],
+    ]);
+
+    dropAttemptStates(path.join(f.session, LANE_DIR, "manifest.json"));
+    repo.dirty = [STEP];
+
+    await assert.rejects(
+      async () => await run({ "test-cleanup-json": LANE_PAYLOAD }),
+      (error: unknown) =>
+        error instanceof ToolError &&
+        error.reason === "invalid-record" &&
+        error.message.includes(path.join(f.session, LANE_DIR)) &&
+        /delete that folder/u.test(error.message)
+    );
+    assert.equal(repo.messages.length, 0);
+    assert.equal(cleanups().length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a cleanup commit refuses a lane manifest of an earlier version after an earlier recorded cleanup of the opening", async () => {
+  const { f, repo, run, cleanups, land } = await withCleanup();
+
+  try {
+    await run({ "test-cleanup-json": ZERO_COUNTS });
+
+    land("c");
+    writeLanes(f, "c", [[["L1", 1, COUNTS(1, 0)]]]);
+    dropAttemptStates(path.join(f.session, LANE_DIR, "manifest.json"));
+    repo.dirty = [STEP];
+
+    await assert.rejects(
+      async () => await run({ "test-cleanup-json": LANE_PAYLOAD }),
+      (error: unknown) =>
+        error instanceof ToolError &&
+        error.reason === "invalid-record" &&
+        /delete that folder/u.test(error.message)
+    );
+    assert.equal(cleanups().length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a cleanup commit refuses a dirty path outside the cleanup scope and commits once only cleanup paths are dirty", async () => {
+  const { f, repo, run, cleanups } = await withCleanup();
+
+  try {
+    repo.dirty = ["src/file.ts", STEP];
+
+    await assert.rejects(
+      async () => await run({ "test-cleanup-json": ZERO_COUNTS }),
+      refusedInput(/git show HEAD:[^]*src\/file\.ts/u)
+    );
+    await assert.rejects(
+      async () => await run({ "test-cleanup-json": ZERO_COUNTS }),
+      (error: unknown) =>
+        error instanceof ToolError && !error.message.includes(STEP)
+    );
+    assert.equal(repo.messages.length, 0);
+    assert.equal(cleanups().length, 0);
+
+    repo.dirty = [STEP];
+
+    const done = await run({ "test-cleanup-json": ZERO_COUNTS });
+
+    assert.equal(done.ok, true);
+    assert.equal(cleanups().length, 1);
   } finally {
     f.cleanup();
   }

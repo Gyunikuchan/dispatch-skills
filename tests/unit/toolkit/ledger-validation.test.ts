@@ -1573,7 +1573,7 @@ test("malformed data errors include the kind allowed field withFields within the
         },
       },
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for integrate: an object with phase, cycle, outcome\?, head, reason, open, report\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
+      /; allowed for integrate: an object with phase, cycle, outcome\?, head, reason, open, report\?, reports\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
     ],
   ];
 
@@ -1619,7 +1619,7 @@ test("malformed data errors include the kind allowed field withFields within the
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,deleted,merged,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,reports?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,deleted,merged,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;

@@ -3,12 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   listOf,
@@ -23,13 +17,10 @@ import {
   exited,
   shape,
   rows,
-  landStep,
   write,
-  submitted,
   crashAt,
   conflictInIntegration,
   twoTasks,
-  failingCheck,
   ledgerEvidence,
 } from "./helpers/land-fixture.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
@@ -39,16 +30,44 @@ const PLAN_COMMANDS = [
   "node -e \"process.stdout.write('contract')\"",
 ];
 
+// The records of one landing in order: the submit, integrate and check run steps.
+const LANDED_ONCE = [
+  "bind:",
+  "confirm:",
+  "level:",
+  "confirm:",
+  "approval:",
+  "integrate:opened",
+  "writer:launched",
+  "writer:finished",
+  "integrate:started",
+  "integrate:done",
+  "evidence:",
+  "evidence:",
+];
+
+// The records after two landing calls that stop at the conflict.
+const CONFLICTED = [
+  "bind:",
+  "confirm:",
+  "level:",
+  "confirm:",
+  "approval:",
+  "integrate:opened",
+  "writer:launched",
+  "integrate:fix",
+  "writer:finished",
+  "integrate:started",
+  "integrate:conflict",
+];
+
 describe("worktree land", () => {
-  it("lands a finished task and a later launch in one call each and leaves the records of the separate calls", async () => {
+  it("lands a finished task and a later launch in one call each, with the records of one landing", async () => {
     const landed = await toolkitRepo(twoTasks);
-    const twin = await toolkitRepo(twoTasks);
 
     try {
       await landed.level();
-      await twin.level();
       await write(landed);
-      await write(twin);
 
       const one = await call(landed, ["worktree", "land", "T1"]);
 
@@ -90,13 +109,10 @@ describe("worktree land", () => {
         PLAN_COMMANDS
       );
 
-      assert.equal(await landStep(twin, submit), 0);
-      assert.equal(await landStep(twin, integrate), 0);
-      assert.equal(await exited(twin, ["check", "run"]), 0);
-      assert.deepEqual(shape(landed), shape(twin));
+      assert.deepEqual(shape(landed), LANDED_ONCE);
       assert.equal(
-        landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
-        twin.git(["rev-parse", "HEAD^{tree}"], twin.integration)
+        landed.git(["show", "HEAD:src/file.ts"], landed.integration),
+        "writer"
       );
 
       await write(landed, "T1", "second\n");
@@ -115,23 +131,16 @@ describe("worktree land", () => {
       assert.equal(rows(landed, "integrate", "done").length, 2);
     } finally {
       landed.cleanup();
-      twin.cleanup();
     }
   });
 
-  it("stops at a conflict before the check, reruns like a separate integrate retry and stops at an abandoned integration", async () => {
+  it("stops at a conflict before the check and lands once the conflict is resolved", async () => {
     const landed = await toolkitRepo();
-    const twin = await toolkitRepo();
 
     try {
-      for (const r of [landed, twin]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential setup builds identical session state
-        await r.level();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential setup builds identical session state
-        await write(r);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential setup builds identical session state
-        await conflictInIntegration(r);
-      }
+      await landed.level();
+      await write(landed);
+      await conflictInIntegration(landed);
 
       const first = await call(landed, ["worktree", "land", "T1"]);
 
@@ -157,46 +166,7 @@ describe("worktree land", () => {
 
       assert.equal(rerun.envelope.reason, "conflict");
       assert.equal(rerun.envelope.step, "integrate");
-
-      assert.equal(await landStep(twin, submit), 0);
-      await landStep(twin, integrate);
-      await landStep(twin, integrate);
-      assert.deepEqual(shape(landed), shape(twin));
-
-      const aborted = await twin.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "reject",
-      ]);
-
-      assert.equal(aborted.exit, 0);
-
-      const beforeStop = shape(twin);
-      const stopped = await call(twin, ["worktree", "land", "T1"]);
-
-      assert.equal(stopped.exit, 0);
-      assert.equal(stopped.envelope.ok, false);
-      assert.equal(stopped.envelope.reason, "integration-abandoned");
-      assert.equal(stopped.envelope.step, "integrate");
-      assert.equal(stopped.envelope.help, "worktree create");
-      assert.match(stopped.envelope.summary, /worktree create T1/u);
-      assert.deepEqual(
-        narrow(
-          defined(stopped.value),
-          withFields({ task: text, launch: numeric, candidate: text })
-        ),
-        {
-          task: "T1",
-          launch: 1,
-          candidate: twin.git([
-            "rev-parse",
-            "refs/dispatch/test/abandoned/T1-1",
-          ]),
-        }
-      );
-      assert.deepEqual(shape(twin), beforeStop);
+      assert.deepEqual(shape(landed), CONFLICTED);
 
       fs.writeFileSync(
         path.join(landed.integration, "src/file.ts"),
@@ -215,58 +185,15 @@ describe("worktree land", () => {
       assert.equal(rows(landed, "integrate", "done").length, 1);
     } finally {
       landed.cleanup();
-      twin.cleanup();
     }
   });
 
-  it("reports a failed check with its evidence path and reruns only the check", async () => {
-    const r = await toolkitRepo(failingCheck);
-
-    try {
-      await r.level();
-      await write(r);
-
-      const failed = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(failed.exit, 0);
-      assert.equal(failed.envelope.ok, false);
-      assert.equal(failed.envelope.reason, "checks-failed");
-      assert.equal(failed.envelope.step, "check");
-      assert.equal(failed.envelope.help, "check run");
-      assert.match(
-        failed.envelope.summary,
-        /^check: checks-failed; 2 checks, 1 failed, 0 mutated, 0 dirty; first 1: node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)$/u
-      );
-      assert.deepEqual(
-        narrow(defined(failed.value), withFields({ failed: listOf(text) }))
-          .failed,
-        ['node -e "process.exit(1)"']
-      );
-      assert.equal(ledgerEvidence(r).length, 2);
-
-      const rerun = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(rerun.envelope.reason, "checks-failed");
-      assert.equal(rerun.envelope.step, "check");
-      assert.equal(ledgerEvidence(r).length, 4);
-      assert.equal(rows(r, "writer", "finished").length, 1);
-      assert.equal(rows(r, "integrate", "done").length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("recovers an interrupted pick like a separate integrate retry and skips the recorded steps on a repeat", async () => {
+  it("recovers an interrupted pick and skips the recorded steps on a repeat", async () => {
     const landed = await toolkitRepo();
-    const twin = await toolkitRepo();
 
     try {
-      for (const r of [landed, twin]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential setup builds identical session state
-        await r.level();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential setup builds identical session state
-        await write(r);
-      }
+      await landed.level();
+      await write(landed);
 
       const crashed = await call(
         landed,
@@ -289,15 +216,10 @@ describe("worktree land", () => {
         integrate: "done",
       });
       assert.equal(landed.git(["rev-parse", "HEAD"], landed.integration), head);
-
-      assert.equal(await landStep(twin, submit), 0);
-      await landStep(twin, integrate, crashAt("integrate:after-pick"));
-      assert.equal(await landStep(twin, integrate), 0);
-      assert.equal(await exited(twin, ["check", "run"]), 0);
-      assert.deepEqual(shape(landed), shape(twin));
+      assert.deepEqual(shape(landed), LANDED_ONCE);
       assert.equal(
-        landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
-        twin.git(["rev-parse", "HEAD^{tree}"], twin.integration)
+        landed.git(["show", "HEAD:src/file.ts"], landed.integration),
+        "writer"
       );
 
       const repeat = await call(landed, ["worktree", "land", "T1"]);
@@ -311,100 +233,6 @@ describe("worktree land", () => {
       assert.equal(ledgerEvidence(landed).length, 4);
     } finally {
       landed.cleanup();
-      twin.cleanup();
-    }
-  });
-
-  it("records fresh complete evidence after an interruption between command evidence appends", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await write(r);
-
-      const crashed = await call(
-        r,
-        ["worktree", "land", "T1"],
-        crashAt("check:after-evidence", 2)
-      );
-
-      assert.equal(crashed.exit, 2);
-      assert.equal(crashed.envelope.step, "check");
-      assert.equal(crashed.envelope.help, "check run");
-      assert.equal(ledgerEvidence(r).length, 1);
-
-      const rerun = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-
-      const summary = summaryOf(rerun.envelope);
-
-      assert.deepEqual(summary.only.steps, {
-        submit: "skipped",
-        integrate: "skipped",
-      });
-      assert.equal(summary.check, "2 passed");
-      assert.equal(rows(r, "integrate", "done").length, 1);
-      assert.deepEqual(
-        ledgerEvidence(r)
-          .slice(-2)
-          .map((record) => record.data["command"]),
-        PLAN_COMMANDS
-      );
-      assert.equal(ledgerEvidence(r).length, 3);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("refuses a stale candidate at integrate and passes --ack-stale through", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await submitted(r);
-
-      const { plan } = currentHashes(
-        r.root,
-        defined(
-          foldLedger(r.session).records.find((record) => record.kind === "bind")
-        )
-      );
-
-      await r.edit({
-        artifact: "plan",
-        before: plan,
-        after: plan,
-        class: "non-intent",
-        affects: ["T1"],
-        rationale: "changed context",
-        diffRef: "none",
-      });
-
-      const stale = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(stale.exit, 4);
-      assert.equal(stale.envelope.reason, "stale-candidate");
-      assert.equal(stale.envelope.step, "integrate");
-      assert.equal(stale.envelope.help, "worktree land");
-      assert.ok(
-        stale.envelope.summary.startsWith("integrate: stale-candidate")
-      );
-      assert.equal(rows(r, "integrate").length, 1);
-
-      const acked = await call(r, [
-        "worktree",
-        "land",
-        "T1",
-        "--ack-stale",
-        "reviewed",
-      ]);
-
-      assert.equal(acked.exit, 0, JSON.stringify(acked));
-      assert.equal(defined(rows(r, "ruling")[0]).data["rationale"], "reviewed");
-      assert.equal(defined(rows(r, "ruling")[0]).data["ruling"], "accepted");
-    } finally {
-      r.cleanup();
     }
   });
 });

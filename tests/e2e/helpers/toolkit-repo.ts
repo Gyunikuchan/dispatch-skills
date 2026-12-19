@@ -179,6 +179,8 @@ export const initRepo = (
   git(["config", "core.autocrlf", "false"]);
   git(["config", "user.name", "Toolkit Test"]);
   git(["config", "user.email", "test@example.test"]);
+  // Each commit would spawn a background maintenance run (about 25 ms); fixture repos are short-lived.
+  git(["config", "maintenance.auto", "false"]);
 
   for (const [relative, body] of Object.entries(files)) {
     const file = path.join(dir, relative);
