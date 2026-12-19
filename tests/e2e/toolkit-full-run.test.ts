@@ -72,10 +72,9 @@ test("one caller commit through public entry preserves standalone review", async
       {
         id: "SC2",
         title: "Source review is complete",
-        fields: [
-          "Changes: docs/review.md",
-          "Evidence: review",
-          "Review: artifact: docs/review.md; scenario: inspect the delivered behavior; pass: the user records review evidence",
+        evidence: "review",
+        reviews: [
+          "artifact: docs/review.md; scenario: inspect the delivered behavior; pass: the user records review evidence",
         ],
       }
     );
@@ -234,33 +233,21 @@ test("one caller commit through public entry preserves standalone review", async
 
     await tool(["worktree", "land", "T1"]);
 
-    const beforeReviewVerify = foldLedger(session).records.length;
-    const evidenceDir = path.join(session, ".state", "evidence");
-    const evidenceBefore = fs.readdirSync(evidenceDir);
-
-    const reviewRefusal = await run(
-      ["check", "run", "--criteria", "SC2", "--session", session],
-      1
-    );
-
-    assert.equal(reviewRefusal.reason, "invalid-input");
-    assert.match(reviewRefusal.summary, /review/iu);
-    assert.equal(foldLedger(session).records.length, beforeReviewVerify);
-    assert.deepEqual(fs.readdirSync(evidenceDir), evidenceBefore);
-
     await tool(["check", "run"]);
 
     const toolEvidence = foldLedger(session).records.filter(
       (record) => record.kind === "evidence"
     );
 
-    assert.deepEqual(
-      toolEvidence.map((record) =>
-        narrow(defined(record.data["criterion"]), text)
-      ),
-      // The land check step records SC1 first; the plan-wide run records SC1 and the contract.
-      ["SC1", "SC1", "contract"]
+    const commands = toolEvidence.map((record) =>
+      narrow(defined(record.data["command"]), text)
     );
+
+    // The land check step and the plan-wide run each record the same two commands, and the review criterion adds none.
+    assert.equal(commands.length, 4);
+    assert.deepEqual(commands.slice(0, 2), commands.slice(2));
+    assert.match(defined(commands[0]), /value = 2/u);
+    assert.match(defined(commands[1]), /contract/u);
 
     const integrationReview = await review(["integration", "--kind", "code"]);
 

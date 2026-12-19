@@ -16,7 +16,7 @@ One agent doing everything means one model makes the assumptions, fills its cont
 | **🎲 Reviews from other model families** | Plans, designs and code go to independent reviewers on Claude Code, Antigravity, Copilot, OpenCode or Codex, so one model's blind spots get caught by another. |
 | **⚖️ Evidence, not votes** | Every finding must cite a file and line or a plan section; your agent checks each claim against the real code and drops the noise. |
 | **💡 Flaws caught before code** | You confirm a short spec, then reviewers attack the plan or design before a writer starts. |
-| **🧪 Checked, runtime-proved** | Writers work to each task's `Check:` commands; a fresh verifier lead then proves the behaviour by running it, reports missed tests and static checks for a writer to add, and a cleanup pass removes redundant tests. |
+| **🧪 Checked, runtime-proved** | Writers work to the plan's checks; a fresh verifier lead then proves the behaviour by running it, reports missed tests and static checks for a writer to add, and a cleanup pass removes redundant tests. |
 | **🌿 Your branch stays clean** | Work happens in internal worktrees and lands as one local commit. Dispatch never pushes or opens a PR. |
 | **🛡️ Contained platform delegates** | External agents run headless with ambient credentials stripped, inside an OS sandbox where the platform has one. |
 | **🎚️ Cost that fits the task** | Pick a level from `low` to `max`; it scales models and review depth. Use the subscriptions you already pay for, and turn on cost diagnostics when you want numbers. |

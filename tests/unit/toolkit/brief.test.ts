@@ -85,29 +85,17 @@ Private open question.
 ## Out of Scope
 Private out-of-scope detail.
 ## Success Criteria
-- [SC1] First works
-- [SC2] Second works
-<details>
-<summary>Verification fields (2)</summary>
 
-- [SC1]
-  - Changes: src/first.ts
-  - Tests: src/first.ts
-  - Check: \`node first-check\`
-  - Evidence: check
-- [SC2]
-  - Changes: src/second.ts
-  - Check: \`node second-check\`
-  - Evidence: check
+- [SC1] First works (REQ-1 · check)
+- [SC2] Second works (REQ-1 · check)
 
-</details>
 ## Agent Details
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
 
 ### Constraints
 Shared constraint detail.
-### Automated Tests & Seams
+### Checks & Seams
 - \`node first-check\`
 - \`node second-check\`
 - \`node contract-check\`
@@ -601,6 +589,7 @@ describe("writer brief", () => {
         "First implementation detail",
         "SC1",
         "node first-check",
+        "node second-check",
         "src/first.ts",
         "node contract-check",
       ]) {
@@ -611,7 +600,6 @@ describe("writer brief", () => {
         "poison-check",
         "### T2",
         "Private second detail",
-        "node second-check",
         "Private background detail.",
         "Private open question.",
         "Private out-of-scope detail.",
@@ -661,12 +649,12 @@ describe("writer brief", () => {
       "- Constraints: Preserve the first invariant of DEC-3, REQ-2 and DEC-3."
     )
       .replace(
-        "- [SC1] First works\n",
-        "- [SC1] First works\n  - Satisfies: REQ-10, REQ-2\n"
+        "- [SC1] First works (REQ-1 · check)",
+        "- [SC1] First works (REQ-10, REQ-2 · check)"
       )
       .replace(
-        "- [SC2] Second works\n",
-        "- [SC2] Second works\n  - Satisfies: REQ-7\n"
+        "- [SC2] Second works (REQ-1 · check)",
+        "- [SC2] Second works (REQ-7 · check)"
       )
       .replace(
         "- Purpose: Private second detail.",
@@ -727,12 +715,12 @@ describe("writer brief", () => {
         "### T3 — Third\n#### [NEW] src/third.ts\n- Purpose: Private third detail.\n### T4 — Fourth\n#### [NEW] src/fourth.ts\n- Purpose: Private fourth detail.\n## Key Decisions & Assumptions"
       )
       .replace(
-        "- [SC2] Second works\n<details>",
-        "- [SC2] Second works\n- [SC3] Third works\n- [SC4] Fourth works\n<details>"
+        "- [SC2] Second works (REQ-1 · check)",
+        "- [SC2] Second works (REQ-1 · check)\n- [SC3] Third works (REQ-1 · check)\n- [SC4] Fourth works (REQ-1 · check)"
       )
       .replace(
-        "\n</details>\n## Agent Details",
-        "- [SC3]\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4]\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n\n</details>\n## Agent Details"
+        "- `node second-check`",
+        "- `node second-check`\n- `node third-check`\n- `node fourth-check`"
       );
 
     const f = await fixture(false, source);
@@ -783,8 +771,8 @@ describe("writer brief", () => {
   });
 });
 
-test("writer brief keeps the task behaviour and criterion fields of collapsed plan sections", async () => {
-  // Collapsed plan sections still contribute task behaviour and criterion fields.
+test("writer brief keeps the task behaviour and criterion line of collapsed plan sections", async () => {
+  // Collapsed plan sections still contribute task behaviour and the criterion line.
   const behaviour = "- First returns the validated value after retrying once.";
 
   const collapsed = PLAN.replace(
@@ -819,10 +807,7 @@ test("writer brief keeps the task behaviour and criterion fields of collapsed pl
     for (const text of [
       "#### [NEW] src/first.ts",
       "- Purpose: First implementation detail.",
-      "  - Changes: src/first.ts",
-      "  - Tests: src/first.ts",
-      "  - Check: `node first-check`",
-      "  - Evidence: check",
+      "- [SC1] First works (REQ-1 · check)",
     ]) {
       assert.ok(collapsedBrief.includes(text), text);
     }
@@ -1923,7 +1908,7 @@ describe("test-cleanup brief", () => {
         "work.plan.md",
         "Run no Git write commands",
         "- Prune:",
-        '{"removed": [], "deleted": 0, "merged": 0}',
+        '{"deleted": 0, "merged": 0}',
       ]);
       assert.ok(
         !brief.includes("Writer focus"),
@@ -2516,12 +2501,12 @@ const laneStep = async (f: Fixture) => {
   };
 };
 
-const finishLane = (reportPath: string, removed: string[] = []) => {
+const finishLane = (reportPath: string) => {
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
 
   fs.writeFileSync(
     reportPath,
-    `Status: DONE\n\nCleaned.\n\n\`\`\`json\n${JSON.stringify({ removed, deleted: 1, merged: 0 })}\n\`\`\`\n`
+    `Status: DONE\n\nCleaned.\n\n\`\`\`json\n${JSON.stringify({ deleted: 1, merged: 0 })}\n\`\`\`\n`
   );
 };
 
@@ -2601,7 +2586,7 @@ describe("brief test-cleanup lanes", () => {
       assert.match(sweepBrief, /L1-2\.report\.md/u);
       assert.match(sweepBrief, /L2-3\.report\.md/u);
 
-      finishLane(swept.reportPath, ["SC1"]);
+      finishLane(swept.reportPath);
 
       const done = await laneStep(f);
 
@@ -3378,40 +3363,6 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
     assert.match(brief, /- Purpose: First implementation detail\./u);
   } finally {
     f.cleanup();
-  }
-
-  // A fenced criterion bullet does not swallow the trailing criterion lines.
-  const fencedCriterionPlan = PLAN.replace(
-    "  - Changes: src/first.ts",
-    "```markdown\n- [SC99] Fenced criterion bullet\n```\n  - Changes: src/first.ts"
-  );
-
-  const criterionParsed = parsePlan(fencedCriterionPlan);
-  assert.equal(criterionParsed.ok, true);
-  const criterionSelected = selectTaskBrief(criterionParsed.plan, "T1");
-  assert.ok(criterionSelected);
-
-  const criterionMarkdown = taskMarkdown(
-    fencedCriterionPlan,
-    criterionSelected
-  );
-
-  assert.match(criterionMarkdown, /- \[SC99\] Fenced criterion bullet/u);
-  assert.match(criterionMarkdown, /node first-check/u);
-
-  const g = await fixture(false, fencedCriterionPlan);
-
-  try {
-    await g.approve();
-    await g.launch();
-    const criterionResult = await g.call();
-    assert.equal(criterionResult.exit, 0);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const criterionBrief = fs.readFileSync(criterionResult.value.path, "utf-8");
-    assert.match(criterionBrief, /- \[SC99\] Fenced criterion bullet/u);
-    assert.match(criterionBrief, /node first-check/u);
-  } finally {
-    g.cleanup();
   }
 });
 

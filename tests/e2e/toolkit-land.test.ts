@@ -28,12 +28,16 @@ import {
   submitted,
   crashAt,
   conflictInIntegration,
-  twoCriteria,
   twoTasks,
   failingCheck,
   ledgerEvidence,
 } from "./helpers/land-fixture.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+
+const PLAN_COMMANDS = [
+  'node -e "process.exit(0)"',
+  "node -e \"process.stdout.write('contract')\"",
+];
 
 describe("worktree land", () => {
   it("lands a finished task and a later launch in one call each and leaves the records of the separate calls", async () => {
@@ -58,7 +62,7 @@ describe("worktree land", () => {
       assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
       assert.equal(summary.task, "T1");
       assert.equal(summary.launch, 1);
-      assert.equal(summaryOf(one.envelope).check, "1 passed");
+      assert.equal(summaryOf(one.envelope).check, "2 passed");
       assert.equal(
         summary.commit,
         landed.git(["rev-parse", "HEAD"], landed.integration)
@@ -70,25 +74,25 @@ describe("worktree land", () => {
           check: withFields({
             executed: numeric,
             failed: listOf(text),
-            checks: listOf(withFields({ criterion: text })),
+            checks: listOf(withFields({ command: text })),
           }),
         })
       ).check;
 
       assert.deepEqual(checkValue.failed, []);
-      assert.equal(checkValue.executed, 1);
+      assert.equal(checkValue.executed, 2);
       assert.deepEqual(
-        checkValue.checks.map((row) => row.criterion),
-        ["SC1"]
+        checkValue.checks.map((row) => row.command),
+        PLAN_COMMANDS
       );
       assert.deepEqual(
-        ledgerEvidence(landed).map((row) => row.data["criterion"]),
-        ["SC1"]
+        ledgerEvidence(landed).map((row) => row.data["command"]),
+        PLAN_COMMANDS
       );
 
       assert.equal(await landStep(twin, submit), 0);
       assert.equal(await landStep(twin, integrate), 0);
-      assert.equal(await exited(twin, ["check", "run", "--task", "T1"]), 0);
+      assert.equal(await exited(twin, ["check", "run"]), 0);
       assert.deepEqual(shape(landed), shape(twin));
       assert.equal(
         landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
@@ -231,20 +235,20 @@ describe("worktree land", () => {
       assert.equal(failed.envelope.help, "check run");
       assert.match(
         failed.envelope.summary,
-        /^check: checks-failed; \d+ checks, 1 failed, 0 mutated, 0 dirty; first 1: SC1 \.state\/evidence\/[0-9a-f]+\.json$/u
+        /^check: checks-failed; 2 checks, 1 failed, 0 mutated, 0 dirty; first 1: node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)$/u
       );
       assert.deepEqual(
         narrow(defined(failed.value), withFields({ failed: listOf(text) }))
           .failed,
-        ["SC1"]
+        ['node -e "process.exit(1)"']
       );
-      assert.equal(ledgerEvidence(r).length, 1);
+      assert.equal(ledgerEvidence(r).length, 2);
 
       const rerun = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(rerun.envelope.reason, "checks-failed");
       assert.equal(rerun.envelope.step, "check");
-      assert.equal(ledgerEvidence(r).length, 2);
+      assert.equal(ledgerEvidence(r).length, 4);
       assert.equal(rows(r, "writer", "finished").length, 1);
       assert.equal(rows(r, "integrate", "done").length, 1);
     } finally {
@@ -289,7 +293,7 @@ describe("worktree land", () => {
       assert.equal(await landStep(twin, submit), 0);
       await landStep(twin, integrate, crashAt("integrate:after-pick"));
       assert.equal(await landStep(twin, integrate), 0);
-      assert.equal(await exited(twin, ["check", "run", "--task", "T1"]), 0);
+      assert.equal(await exited(twin, ["check", "run"]), 0);
       assert.deepEqual(shape(landed), shape(twin));
       assert.equal(
         landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
@@ -304,15 +308,15 @@ describe("worktree land", () => {
         integrate: "skipped",
       });
       assert.equal(rows(landed, "integrate", "done").length, 1);
-      assert.equal(ledgerEvidence(landed).length, 2);
+      assert.equal(ledgerEvidence(landed).length, 4);
     } finally {
       landed.cleanup();
       twin.cleanup();
     }
   });
 
-  it("records fresh complete evidence after an interruption between criterion evidence appends", async () => {
-    const r = await toolkitRepo(twoCriteria);
+  it("records fresh complete evidence after an interruption between command evidence appends", async () => {
+    const r = await toolkitRepo();
 
     try {
       await r.level();
@@ -344,8 +348,8 @@ describe("worktree land", () => {
       assert.deepEqual(
         ledgerEvidence(r)
           .slice(-2)
-          .map((record) => record.data["criterion"]),
-        ["SC1", "SC2"]
+          .map((record) => record.data["command"]),
+        PLAN_COMMANDS
       );
       assert.equal(ledgerEvidence(r).length, 3);
     } finally {

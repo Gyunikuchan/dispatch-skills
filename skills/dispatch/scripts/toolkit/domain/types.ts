@@ -98,22 +98,12 @@ export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
 
 export type ChangeAction = "NEW" | "MODIFY" | "DELETE" | "GENERATED";
 
-interface PlanCommand {
-  command: string;
-}
-
 export interface PlanCriterion {
   satisfies?: readonly string[];
   id: string;
   title: string;
   line: number;
-  changes: readonly string[];
-  /** Declared `Tests:` paths, a subset of `changes`. */
-  tests: readonly string[];
-  verify: readonly PlanCommand[];
   evidence: EvidenceClass | null;
-  /** `Parallel: yes` opts into the concurrent `check run` wave; absent unless declared, so task-section hashes of plans without the field stay unchanged. */
-  parallel?: boolean;
   review: string | null;
   /** Every `Review:` line in order; `review` keeps the last. */
   reviews: string[];
@@ -168,20 +158,18 @@ export interface ParsedPlan {
   tasks: readonly PlanTask[];
   changes: readonly PlanChange[];
   verification: {
-    automated: readonly string[];
-    /** The source line of each `automated` entry, in the same order. */
-    automatedLines: readonly number[];
-    none: string | null;
     manual: readonly string[];
   };
+  /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */
+  checks: readonly string[];
   /** Plan-level test entry points that criteria verify through. */
   seams: readonly string[];
+  /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
+  testPaths?: readonly string[];
   warnings: readonly PlanWarning[];
   traceability: Readonly<Record<string, string>> | null;
   /** Source with only `## Review Findings & Resolutions` excluded; the caller hashes it. */
   governedText: string;
-  /** Criterion IDs plus review finding IDs recorded in the plan, sorted and unique. */
-  planIds: readonly string[];
   /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
 }

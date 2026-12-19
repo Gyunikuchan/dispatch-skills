@@ -177,8 +177,7 @@ export const ACTION_CONTRACTS = {
     handler: abandon,
   },
   "check run": {
-    arguments:
-      "check run --session <session> [--criteria SC1,SC2,contract | --task T<n> | --affected] [--reuse | --fresh]",
+    arguments: "check run --session <session> [--reuse]",
     handler: checkRun,
     step: "check",
   },

@@ -10,11 +10,12 @@ import {
   gatingSeverity,
 } from "./domain/severity.ts";
 import {
-  cleanupBinding,
+  cleanupScope,
   criterionStatuses,
   inspectionSubjects,
   unaddressedRequiredFixes,
 } from "./evidence.ts";
+import type { CriterionStatus } from "./evidence.ts";
 import { admission } from "./findings.ts";
 import { owedCodeRound } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
@@ -42,6 +43,7 @@ type DeliveryRoute =
   | "review"
   | "checks-pending"
   | "inspection-pending"
+  | "manual-complete-pending"
   | "sync-review-pending"
   | "verification-pending"
   | "review-settled"
@@ -321,36 +323,62 @@ const missingCriteria = async (
     fold,
     planChecks,
     current,
-    cleanupBinding(fold),
     await preservedInspections(ctx.deps, cwd, fold, planChecks, current)
-  )
-    .filter((row) => row.state === "missing")
-    .map((row) => row.criterion);
+  ).filter((row) => row.state === "missing");
 };
 
 const checksBlock = (
   planChecks: ReturnType<typeof checks>,
-  missing: readonly string[]
+  rows: readonly CriterionStatus[]
 ): DeliveryBlock => {
+  // Every missing automated row names the same commands, so they list once.
+  const commands = [...new Set(rows.flatMap((row) => row.commands ?? []))];
+
+  // Later gates can still move the tree, so a missing command hides the rulings and the user's decision, which a move would void.
+  if (commands.length > 0) {
+    return {
+      reason: "checks-required",
+      route: "checks-pending",
+      message: `The merged tree has no pass or waiver for ${commands.map((command) => `\`${command}\``).join(", ")}; run check run, then rerun worktree deliver; the user may waive a command that still fails by its exact text`,
+    };
+  }
+
+  const missing = rows.map((row) => row.criterion);
   const inspections = inspectionSubjects(planChecks, missing);
 
+  const reviews = planChecks
+    .filter(
+      (check) =>
+        check.evidenceClass === "review" && missing.includes(check.criterion)
+    )
+    .map((check) => check.criterion);
+
   const steps = [
-    ...(inspections.length < missing.length ? ["run check run"] : []),
     ...(inspections.length
       ? [`append an inspection ruling for ${inspections.join(", ")}`]
       : []),
+    ...(reviews.length
+      ? [
+          `ask the user for a manual-complete on ${reviews.join(", ")} on the current clean tree`,
+        ]
+      : []),
   ].join(", then ");
 
-  const message = `The merged tree has no current evidence for ${missing.join(", ")}; ${steps}, then rerun worktree deliver`;
+  // The user's decision comes last, because every earlier step can move the tree and void it.
+  const message = `The merged tree has no ruling or decision for ${[...inspections, ...reviews].join(", ")}; ${steps}, then rerun worktree deliver`;
 
-  // Any other missing row, review criteria included, keeps routing to checks first.
-  return missing.length > inspections.length
-    ? { reason: "checks-required", route: "checks-pending", message }
-    : {
+  return inspections.length
+    ? {
         reason: "checks-required",
         route: "inspection-pending",
         message,
         evidence: inspections.join(", "),
+      }
+    : {
+        reason: "checks-required",
+        route: "manual-complete-pending",
+        message,
+        evidence: reviews.join(", "),
       };
 };
 
@@ -385,7 +413,7 @@ const owedCodeBlock = (owed: OwedLite): DeliveryBlock => ({
 
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
- * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
+ * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows, then the user's `manual-complete` rows, wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
  * Focus moves no tree, so it follows the predicate: deliver refuses it after this passes, and status routes `focus-required`.
  */
 export const deliveryReadiness = async (
@@ -449,7 +477,12 @@ export const deliveryReadiness = async (
     };
   }
 
-  const unproven = await unaddressedRequiredFixes(ctx.deps, cwd, fold, plan);
+  const unproven = await unaddressedRequiredFixes(
+    ctx.deps,
+    cwd,
+    fold,
+    cleanupScope(plan)
+  );
 
   if (unproven.length) {
     return {
@@ -464,7 +497,7 @@ export const deliveryReadiness = async (
     };
   }
 
-  // A lite review can move the integration tree, so it precedes the inspection rows.
+  // A lite review can move the integration tree, so it precedes the inspection and manual-complete rows.
   const { owed: owedCode } = owedCodeRound(ctx.session, fold);
 
   if (owedCode) {

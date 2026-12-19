@@ -2,26 +2,13 @@ import { inspectionSubject } from "./domain/ids.ts";
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
-import type { PlanCriterion } from "./domain/types.ts";
+import type { PlanCriterion, PlanTask } from "./domain/types.ts";
 import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { lateFixes, openingSeq } from "./integration-state.ts";
-import { stringList, stringMap, textValue } from "./narrow.ts";
 import type { Check } from "./plan-view.ts";
-import { isPhase } from "./records.ts";
+import { isPhase, movesTree } from "./records.ts";
 import type { Fold } from "./records.ts";
-
-/** Criteria whose tests a cleanup commit removed keep their evidence at their recorded tree. */
-interface CleanupBinding {
-  from: string;
-  fromTree: string;
-  removed: string[];
-  trees: Record<string, string>;
-}
-
-type CleanupEvidenceResult =
-  | { ok: true; trees: Record<string, string> }
-  | { ok: false; stale: string[] };
 
 export interface CurrentTree {
   headTree: string;
@@ -37,6 +24,14 @@ export const CRITERION_STATES = [
   "missing",
 ] as const;
 
+/** A plan command that the user waived, with the decision that excuses it. */
+export interface WaivedCommand {
+  command: string;
+  seq: number;
+  quote?: string;
+  reason?: string;
+}
+
 export interface CriterionStatus {
   criterion: string;
   state: (typeof CRITERION_STATES)[number];
@@ -44,6 +39,10 @@ export interface CriterionStatus {
   quote?: string;
   evidence?: string;
   reason?: string;
+  /** The commands of a `waived` or `missing` contract or `check` row that rest on a waiver. */
+  waived?: readonly WaivedCommand[];
+  /** The commands of a `missing` contract or `check` row with neither a pass nor a waiver. */
+  commands?: readonly string[];
 }
 
 /** True for a check row whose criterion never runs a tool command; the contract row always does. */
@@ -61,17 +60,10 @@ export const inspectionSubjects = (
       : []
   );
 
-export const strictEvidence = (fold: Fold, check: Check) => {
-  if (skipsCheckEvidence(check)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the review-class and row branches.
-    return undefined;
-  }
-
+/** The latest run of `command` when it proves a pass: exit 0, clean, tree unchanged. */
+export const strictEvidence = (fold: Fold, command: string) => {
   const row = fold.records.findLast(
-    (r) =>
-      r.kind === "evidence" &&
-      r.data["criterion"] === check.criterion &&
-      r.data["commandDigest"] === check.commandDigest
+    (r) => r.kind === "evidence" && r.data["command"] === command
   );
 
   return row &&
@@ -83,6 +75,12 @@ export const strictEvidence = (fold: Fold, check: Check) => {
     ? row
     : undefined;
 };
+
+/** The latest user waiver of exactly this plan command; it binds no tree, and a changed command text is another command. */
+const commandWaiver = (fold: Fold, command: string) =>
+  fold.records.findLast(
+    (record) => record.kind === "waiver" && record.data["command"] === command
+  );
 
 const normalizePath = (value: string) =>
   toPosixPath(value).replace(/^\.\//u, "").replace(/\/+$/u, "");
@@ -105,84 +103,77 @@ const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
 /** True for a documentation path, whether or not a criterion pins it. */
 export const isDocPath = (file: string) => DOC_PATH.test(normalizePath(file));
 
-/** Changed paths that a cleanup worker may edit or a test run observes: test paths, test-support paths and every declared `Tests:` path. A diff with none of them has no test to clean. */
-export const testTouchedPaths = (
-  paths: readonly string[],
-  criteria: readonly Pick<PlanCriterion, "tests">[]
-) => {
-  const declaredTests = criteria.flatMap((criterion) => criterion.tests);
+/** The path sets that cleanup and late-fix rules read, derived once from the plan. `testPaths` holds the declared `Test paths:`, to which the standard test and test-support patterns add; `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them; `declared` holds every task file. */
+export interface CleanupScope {
+  testPaths: readonly string[];
+  pinned: readonly string[];
+  declared: readonly string[];
+}
 
-  return paths.filter((file) => {
-    const target = normalizePath(file);
+export const cleanupScope = (plan: {
+  criteria: readonly Pick<PlanCriterion, "id" | "evidence">[];
+  tasks: readonly Pick<PlanTask, "criteria" | "paths">[];
+  testPaths?: readonly string[];
+}): CleanupScope => {
+  const testPaths = plan.testPaths ?? [];
 
-    return (
-      isTestPath(target) ||
-      TEST_SUPPORT_PATH.test(target) ||
-      matchesDeclared(target, declaredTests)
-    );
-  });
-};
-
-/** Changed paths that need test cleanup: all but docs that no test or automated criterion pins (a pinned doc is contract). */
-export const cleanupRequiredPaths = (
-  paths: readonly string[],
-  criteria: readonly Pick<PlanCriterion, "changes" | "tests" | "evidence">[]
-) => {
-  const pinned = criteria.flatMap((criterion) => [
-    ...criterion.tests,
-    ...(skipsToolEvidence(criterion.evidence) ? [] : criterion.changes),
-  ]);
-
-  return paths.filter((file) => {
-    const target = normalizePath(file);
-
-    return (
-      !DOC_PATH.test(target) ||
-      isTestPath(target) ||
-      TEST_SUPPORT_PATH.test(target) ||
-      matchesDeclared(target, pinned)
-    );
-  });
-};
-
-/** Splits changed paths by declared `Changes:`/`Tests:` ownership: `unmatched` paths need every check; `ids` own the rest. */
-export const affectedCriteria = (
-  paths: readonly string[],
-  criteria: readonly Pick<PlanCriterion, "id" | "changes" | "tests">[]
-) => {
-  const declared = (criterion: (typeof criteria)[number]) => [
-    ...criterion.changes,
-    ...criterion.tests,
-  ];
-
-  const everything = criteria.flatMap(declared);
+  const checked = new Set(
+    plan.criteria
+      .filter((criterion) => !skipsToolEvidence(criterion.evidence))
+      .map(({ id }) => id)
+  );
 
   return {
-    unmatched: paths.filter((file) => !matchesDeclared(file, everything)),
-    ids: criteria.flatMap((criterion) =>
-      paths.some((file) => matchesDeclared(file, declared(criterion)))
-        ? [criterion.id]
-        : []
-    ),
+    testPaths,
+    pinned: [
+      ...testPaths,
+      ...plan.tasks
+        .filter((task) => task.criteria.some((id) => checked.has(id)))
+        .flatMap((task) => task.paths),
+    ],
+    declared: [...testPaths, ...plan.tasks.flatMap((task) => task.paths)],
   };
 };
 
-/** Changed paths of a late fix that need a re-check: the cleanup-required paths plus every path no criterion declares, so undeclared markdown never counts as an exempt doc. */
+/** True for a standard test or test-support path or a declared `Test paths:` entry: what a cleanup worker may edit, a test run observes and `--helper-cleanup` may delete. */
+export const isCleanupOwned = (file: string, scope: CleanupScope) => {
+  const target = normalizePath(file);
+
+  return (
+    isTestPath(target) ||
+    TEST_SUPPORT_PATH.test(target) ||
+    matchesDeclared(target, scope.testPaths)
+  );
+};
+
+/** The changed paths a cleanup worker owns; a diff with none of them has no test to clean. */
+export const testTouchedPaths = (
+  paths: readonly string[],
+  scope: CleanupScope
+) => paths.filter((file) => isCleanupOwned(file, scope));
+
+/** Changed paths that need test cleanup: all but docs that no test pins (a pinned doc is contract). */
+export const cleanupRequiredPaths = (
+  paths: readonly string[],
+  scope: CleanupScope
+) =>
+  paths.filter(
+    (file) =>
+      !DOC_PATH.test(normalizePath(file)) ||
+      isCleanupOwned(file, scope) ||
+      matchesDeclared(file, scope.pinned)
+  );
+
+/** Changed paths of a late fix that need a re-check: the cleanup-required paths plus every path no task declares, so undeclared markdown never counts as an exempt doc. */
 const requiredLateFixPaths = (
   files: readonly string[],
-  plan: {
-    criteria: readonly Pick<
-      PlanCriterion,
-      "id" | "changes" | "tests" | "evidence"
-    >[];
-  }
+  scope: CleanupScope
 ) => {
-  const required = new Set([
-    ...cleanupRequiredPaths(files, plan.criteria),
-    ...affectedCriteria(files, plan.criteria).unmatched,
-  ]);
+  const required = new Set(cleanupRequiredPaths(files, scope));
 
-  return files.filter((file) => required.has(file));
+  return files.filter(
+    (file) => required.has(file) || !matchesDeclared(file, scope.declared)
+  );
 };
 
 /** The unaddressed late-fix commits whose changed paths include a required path, each with those paths. */
@@ -190,7 +181,7 @@ export const unaddressedRequiredFixes = async (
   deps: GitDeps,
   cwd: string,
   fold: Fold,
-  plan: Parameters<typeof requiredLateFixPaths>[1]
+  scope: CleanupScope
 ) => {
   const pending = lateFixes(fold).fixes.filter(
     (fix) => fix.state === "unaddressed"
@@ -217,110 +208,73 @@ export const unaddressedRequiredFixes = async (
   );
 
   return pending.flatMap(({ commit }, index) => {
-    const paths = requiredLateFixPaths(changed[index] ?? [], plan);
+    const paths = requiredLateFixPaths(changed[index] ?? [], scope);
 
     return paths.length ? [{ commit, paths }] : [];
   });
 };
 
-/** Cleanup evidence rule: latest clean passing evidence per criterion, with no declared-own or undeclared path changes since that tree. */
-export const cleanupEvidence = (
-  fold: Fold,
-  checks: readonly Check[],
-  criteria: readonly Pick<PlanCriterion, "id" | "changes" | "tests">[],
-  removed: readonly string[],
-  fromTree: string,
-  diffs: ReadonlyMap<string, readonly string[]>
-): CleanupEvidenceResult => {
-  const checkById = new Map(checks.map((check) => [check.criterion, check]));
-
-  const criterionById = new Map(
-    criteria.map((criterion) => [criterion.id, criterion])
-  );
-
-  const allDeclared = criteria.flatMap((criterion) => [
-    ...criterion.changes,
-    ...criterion.tests,
-  ]);
-
-  const trees: Record<string, string> = {};
-  const stale: string[] = [];
-
-  for (const id of removed) {
-    const criterion = criterionById.get(id);
-    const check = checkById.get(id);
-    const record = criterion && check ? strictEvidence(fold, check) : undefined;
-
-    if (!criterion || !record) {
-      stale.push(id);
-      continue;
-    }
-
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const tree = String(record.data["tree"]);
-
-    if (tree === fromTree) {
-      trees[id] = tree;
-      continue;
-    }
-
-    const changed = diffs.get(tree);
-
-    if (!changed) {
-      stale.push(id);
-      continue;
-    }
-
-    const own = [...criterion.changes, ...criterion.tests];
-
-    if (
-      changed.some(
-        (file) =>
-          matchesDeclared(file, own) || !matchesDeclared(file, allDeclared)
-      )
-    ) {
-      stale.push(id);
-      continue;
-    }
-
-    trees[id] = tree;
-  }
-
-  return stale.length ? { ok: false, stale } : { ok: true, trees };
-};
-
-/** The strict evidence row of `check` that is eligible on `current`: a clean tree, and a pass whose tree equals it. */
+/** The strict evidence row of `command` that is eligible on `current`: a clean tree, and a pass whose tree equals it. */
 export const eligibleEvidence = (
   fold: Fold,
-  check: Check,
+  command: string,
   current: CurrentTree
 ) => {
-  if (skipsCheckEvidence(check)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the review-class and row branches.
-    return undefined;
-  }
-
   if (current.testedTree !== current.headTree) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the untested and row branches.
     return undefined;
   }
 
-  const row = strictEvidence(fold, check);
+  const row = strictEvidence(fold, command);
 
   return row && row.data["tree"] === current.headTree ? row : undefined;
 };
 
-export const eligibility = (
+/** Splits `commands` into those that passed on `current`, those waived by name and those with neither; every consumer of check state reads this split. A pass outranks a waiver, and `null` (no readable checkout) passes nothing. */
+export const commandStates = (
   fold: Fold,
-  checks: readonly Check[],
-  current: CurrentTree
-) =>
-  checks.map((check) => ({
-    criterion: check.criterion,
-    state: eligibleEvidence(fold, check, current)
-      ? ("verified" as const)
-      : ("missing" as const),
-  }));
+  commands: readonly string[],
+  current: CurrentTree | null
+) => {
+  const passed: { command: string; seq: number; path: string | undefined }[] =
+    [];
+
+  const waived: WaivedCommand[] = [];
+  const missing: string[] = [];
+
+  for (const command of commands) {
+    const row = current && eligibleEvidence(fold, command, current);
+
+    if (row) {
+      const rowPath = row.data["path"];
+
+      passed.push({
+        command,
+        seq: row.seq,
+        path: typeof rowPath === "string" ? rowPath : undefined,
+      });
+
+      continue;
+    }
+
+    const waiver = commandWaiver(fold, command);
+
+    if (waiver) {
+      waived.push({
+        command,
+        seq: waiver.seq,
+        ...(typeof waiver.quote === "string" && { quote: waiver.quote }),
+        ...(typeof waiver.data["reason"] === "string" && {
+          reason: waiver.data["reason"],
+        }),
+      });
+    } else {
+      missing.push(command);
+    }
+  }
+
+  return { passed, waived, missing };
+};
 
 /** The cleanup records of the current opening, oldest first; a record of an earlier opening binds nothing. */
 const openingCleanups = (fold: Fold) => {
@@ -333,62 +287,19 @@ const openingCleanups = (fold: Fold) => {
 
 export const latestCleanup = (fold: Fold) => openingCleanups(fold).at(-1);
 
-/** The binding of every cleanup after the opening: `from` and `fromTree` of the latest, `removed` as the union and each criterion's tree from the latest record that names it. */
-export const cleanupBinding = (fold: Fold) => {
-  const records = openingCleanups(fold);
-  const latest = records.at(-1);
-
-  return latest
-    ? {
-        from: textValue(latest.data["from"]),
-        fromTree: textValue(latest.data["fromTree"]),
-        removed: [
-          ...new Set(
-            records.flatMap((record) => stringList(record.data["removed"]))
-          ),
-        ],
-        trees: Object.fromEntries(
-          records.flatMap((record) =>
-            Object.entries(stringMap(record.data["trees"] ?? {}))
-          )
-        ),
-      }
-    : null;
-};
-
-const boundEvidence = (
-  fold: Fold,
-  check: Check,
-  current: CurrentTree | null,
-  cleanup: CleanupBinding | null | undefined
-) => {
-  const row = current ? eligibleEvidence(fold, check, current) : undefined;
-
-  if (row || cleanup?.removed.includes(check.criterion) !== true) {
-    return row;
-  }
-
-  const tree = Object.hasOwn(cleanup.trees, check.criterion)
-    ? cleanup.trees[check.criterion]
-    : undefined;
-
-  if (tree === undefined || tree === "") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-tree and evidence branches.
-    return undefined;
-  }
-
-  return eligibleEvidence(fold, check, { headTree: tree, testedTree: tree });
-};
-
+/** True when every command of every automated row has a pass on `current`; a waived command is excused, never verified. */
 export const verifiedStage = (
   fold: Fold,
   checks: readonly Check[],
-  current: CurrentTree,
-  cleanup?: CleanupBinding | null
+  current: CurrentTree
 ) =>
-  checks
-    .filter((check) => !skipsCheckEvidence(check))
-    .every((check) => !!boundEvidence(fold, check, current, cleanup));
+  checks.every(
+    (check) =>
+      skipsCheckEvidence(check) ||
+      check.commands.every(
+        (command) => !!eligibleEvidence(fold, command, current)
+      )
+  );
 
 /** The orchestrator ruling that binds an `inspect` criterion on the clean current tree, as tool evidence does: the latest `met` ruling on that tree, since a later ruling on another tree must not hide it; the latest `met` ruling otherwise, for the `re-inspect` reason. */
 export const inspectionRuling = (
@@ -418,29 +329,90 @@ export const inspectionRuling = (
   return ruling === undefined ? null : { ruling, bound: bound !== undefined };
 };
 
+/** The latest user `manual-complete` of `check` that counts for the tree the user judged. With a readable checkout, only a record stamped with the clean head tree; without one, a record that no later `integrate` step has moved the tree past. A record on another tree never hides one that binds. */
+const manualComplete = (
+  fold: Fold,
+  check: Check,
+  current: CurrentTree | null
+) =>
+  fold.records.findLast(
+    (record) =>
+      record.kind === "manual-complete" &&
+      record.data["criterion"] === check.criterion &&
+      (current
+        ? current.testedTree === current.headTree &&
+          record.data["tree"] === current.headTree
+        : !fold.records.some(
+            (row) =>
+              row.seq > record.seq &&
+              row.kind === "integrate" &&
+              movesTree(row.data.phase)
+          ))
+  );
+
+const manualStatus = (
+  check: Check,
+  manual: Fold["records"][number]
+): CriterionStatus => ({
+  criterion: check.criterion,
+  state: "manual",
+  seq: manual.seq,
+  ...(typeof manual.quote === "string" && { quote: manual.quote }),
+  ...(typeof manual.data["evidence"] === "string" && {
+    evidence: manual.data["evidence"],
+  }),
+});
+
+/** The status of an automated row (the `contract` row or a `check` criterion): verified when every command passed, waived when every one passed or is waived, and otherwise a bound `manual-complete` of a `check` criterion, else missing with the commands that lack both. */
+const automatedStatus = (
+  fold: Fold,
+  check: Check,
+  current: CurrentTree | null
+): CriterionStatus => {
+  const { passed, waived, missing } = commandStates(
+    fold,
+    check.commands,
+    current
+  );
+
+  if (missing.length === 0) {
+    const paths = passed.flatMap(({ path }) =>
+      path === undefined ? [] : [path]
+    );
+
+    return waived.length > 0
+      ? { criterion: check.criterion, state: "waived", waived }
+      : {
+          criterion: check.criterion,
+          state: "verified",
+          ...(paths.length > 0 && { evidence: paths.join(", ") }),
+        };
+  }
+
+  const manual =
+    check.evidenceClass === "contract"
+      ? undefined
+      : manualComplete(fold, check, current);
+
+  return manual
+    ? manualStatus(check, manual)
+    : {
+        criterion: check.criterion,
+        state: "missing",
+        commands: missing,
+        ...(waived.length > 0 && { waived }),
+      };
+};
+
 export const criterionStatuses = (
   fold: Fold,
   checks: readonly Check[],
   current: CurrentTree | null,
-  cleanup?: CleanupBinding | null,
   preserved?: ReadonlySet<string>
 ): CriterionStatus[] =>
   checks.map((check) => {
-    const evidence = boundEvidence(fold, check, current, cleanup);
-
-    if (evidence) {
-      return {
-        criterion: check.criterion,
-        state: "verified",
-        ...(cleanup?.removed.includes(check.criterion) === true && {
-          reason: `verified at ${
-            cleanup.trees[check.criterion]
-          }; tests removed in cleanup`,
-        }),
-        ...(typeof evidence.data["path"] === "string" && {
-          evidence: evidence.data["path"],
-        }),
-      };
+    if (!skipsCheckEvidence(check)) {
+      return automatedStatus(fold, check, current);
     }
 
     const inspection = inspectionRuling(fold, check, current);
@@ -460,24 +432,13 @@ export const criterionStatuses = (
       };
     }
 
-    const manual = fold.records.findLast(
-      (record) =>
-        record.kind === "manual-complete" &&
-        record.data["criterion"] === check.criterion
-    );
+    const manual = manualComplete(fold, check, current);
 
     if (manual) {
-      return {
-        criterion: check.criterion,
-        state: "manual",
-        seq: manual.seq,
-        ...(typeof manual.quote === "string" && { quote: manual.quote }),
-        ...(typeof manual.data["evidence"] === "string" && {
-          evidence: manual.data["evidence"],
-        }),
-      };
+      return manualStatus(check, manual);
     }
 
+    // An `inspect` or `review` criterion reads waivers by criterion only; a plan command takes its own.
     const waiver = fold.records.findLast(
       (record) =>
         record.kind === "waiver" && record.data["criterion"] === check.criterion

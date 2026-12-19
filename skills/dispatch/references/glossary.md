@@ -29,8 +29,7 @@
 | controller capture | Frozen copy of the committed `skills/dispatch/` tree that `session controller-capture` writes under the session for a self-build. |  |
 | canonical document | One of the session's five human-read documents: `spec`, `design`, `plan`, `walkthrough`, and `diagnostics` when enabled. |  |
 | criterion | Checkable governing outcome. |  |
-| check | Criterion or contract command executed by `check run`. |  |
-| contract command | `### Automated Tests & Seams` command (under `## Agent Details`) that no criterion lists, executed by `check run` on the `contract` row. |  |
+| check | Plan command that `check run` executes once, in `### Checks & Seams` (under `## Agent Details`); its evidence is keyed by command and tree, and the `contract` row counts every one. | contract command |
 | verification stage | Stage that runs checks first, then runtime verification led by a verifier lead (run by `verify` and `implement`). |  |
 | runtime verification | Proof from exercising delivered behaviour, planned and judged by the verifier lead. |  |
 | verify type | Kind of proof, such as static checks, unit, integration or end-to-end tests, live use, visual states, edge values, permissions, performance, compatibility or instruction trial; an example for the verifier lead, never a required step. |  |

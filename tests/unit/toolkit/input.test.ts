@@ -18,11 +18,9 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
-  checks as checkPlan,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import {
+  anything,
   defined,
   jsonObject,
   listOf,
@@ -50,24 +48,15 @@ const MINIMAL_PLAN = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "",
-  "<details>",
-  "<summary>Verification fields (1)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  '- `node -e "process.exit(0)"`',
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
@@ -192,25 +181,14 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
       "- Purpose: Tests behavior.",
       "## Success Criteria",
       "",
-      "- [SC1] Tests pass",
-      "",
-      "<details>",
-      "<summary>Verification fields (1)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: tests/step.ts",
-      "  - Tests: tests/step.ts",
-      "  - Check: `node --version`",
-      "  - Evidence: check",
-      "",
-      "</details>",
+      "- [SC1] Tests pass (REQ-1 · check)",
       "",
       "## Agent Details",
       "",
       "<details>",
       "<summary>Worker constraints, automated tests & design traceability</summary>",
       "",
-      "### Automated Tests & Seams",
+      "### Checks & Seams",
       "- `node --version`",
       "",
       "</details>",
@@ -244,10 +222,8 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
     f.deps
   );
 
-  const check = defined(
-    checkPlan(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
-      (row) => row.criterion === "SC1"
-    )
+  const command = defined(
+    loadPlan(foldLedger(f.session), readManifest(f.session)).checks[0]
   );
 
   await appendRecords(
@@ -257,8 +233,7 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
       key: "ev-1",
       by: "tool",
       data: {
-        criterion: "SC1",
-        commandDigest: check.commandDigest,
+        command,
         tree,
         before: tree,
         after: tree,
@@ -756,7 +731,7 @@ describe("unified payload input reader and handlers", () => {
       );
 
       f.deps.readStdin = () =>
-        `\uFEFF${JSON.stringify({ removed: ["SC1"], deleted: 1, merged: 0 })}`;
+        `\uFEFF${JSON.stringify({ deleted: 1, merged: 0 })}`;
 
       const stdinCleanup = await commit(
         makeContext(f, [], { reason: "cleanup", "test-cleanup": "-" })
@@ -783,7 +758,7 @@ describe("unified payload input reader and handlers", () => {
             makeContext(f, [], {
               reason: "x",
               "review-fix": "-",
-              "test-cleanup-json": '{"removed":["SC1"],"deleted":1,"merged":0}',
+              "test-cleanup-json": '{"deleted":1,"merged":0}',
             })
           )
       );
@@ -808,7 +783,7 @@ describe("unified payload input reader and handlers", () => {
             makeContext(f, [], {
               reason: "x",
               "test-cleanup": "-",
-              "test-cleanup-json": '{"removed":["SC1"],"deleted":1,"merged":0}',
+              "test-cleanup-json": '{"deleted":1,"merged":0}',
             })
           )
       );
@@ -819,7 +794,7 @@ describe("unified payload input reader and handlers", () => {
           await commit(
             makeContext(f, [], {
               reason: "x",
-              "test-cleanup-json": '{"removed":[],"deleted":0,"merged":0}',
+              "test-cleanup-json": '{"deleted":0,"merged":0}',
             })
           ),
         (error: unknown) =>
@@ -846,7 +821,7 @@ describe("unified payload input reader and handlers", () => {
   });
 
   test("worktree commit takes a test-cleanup payload without a reason and refuses every other commit without one", async () => {
-    const payload = '{"removed":["SC1"],"deleted":1,"merged":0}';
+    const payload = '{"deleted":1,"merged":0}';
 
     const accepted: [
       string,
@@ -857,12 +832,12 @@ describe("unified payload input reader and handlers", () => {
       [
         "omitted reason, inline",
         { "test-cleanup-json": payload },
-        "test cleanup: deleted 1, merged 0, removed SC1",
+        "test cleanup: deleted 1, merged 0",
       ],
       [
         "blank reason, stdin",
         { reason: "  ", "test-cleanup": "-" },
-        "test cleanup: deleted 1, merged 0, removed SC1",
+        "test cleanup: deleted 1, merged 0",
         payload,
       ],
       [
@@ -1396,7 +1371,7 @@ describe("CLI payload forms", () => {
       f.cleanup();
     }
 
-    const cleanup = JSON.stringify({ removed: ["SC1"], deleted: 1, merged: 0 });
+    const cleanup = JSON.stringify({ deleted: 1, merged: 0 });
 
     // One test cleanup is recorded per integration, so each form gets its own session.
     for (const form of ["file", "stdin", "inline"] as const) {
@@ -1422,12 +1397,13 @@ describe("CLI payload forms", () => {
         );
 
         assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
-        assert.deepEqual(
-          narrow(committed.value, withFields({ removed: listOf(text) }))
-            .removed,
-          ["SC1"],
-          form
+
+        const counts = narrow(
+          committed.value,
+          withFields({ deleted: anything, merged: anything })
         );
+
+        assert.deepEqual([counts.deleted, counts.merged], [1, 0], form);
       } finally {
         g.cleanup();
       }

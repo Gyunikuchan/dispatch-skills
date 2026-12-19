@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
@@ -8,728 +7,321 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   listOf,
   narrow,
-  nullable,
   numeric,
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { planSource, checkRepo } from "./helpers/check-fixture.ts";
-
-const isStatuses = listOf(withFields({ criterion: text, state: text }));
+import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
+import type { CheckRepo } from "./helpers/check-fixture.ts";
 
 const isCheckRun = withFields({
   executed: numeric,
   reused: numeric,
-  checks: listOf(withFields({ path: text, logPath: text })),
+  checks: listOf(withFields({ command: text, path: text, logPath: text })),
 });
 
-const isCommand = withFields({
-  mode: text,
-  execId: nullable(text),
-  cacheHex: nullable(text),
-  logPath: text,
-});
+const isStatuses = listOf(withFields({ criterion: text, state: text }));
 
-const isEvidence = withFields({ commands: listOf(isCommand) });
+const PASS = 'node -e "process.exit(0)"';
 
-const setMode = (dir: string, mode: "pass" | "fail") => {
-  fs.writeFileSync(path.join(dir, "ignored"), mode);
+/** A plan whose criterion command appends to an ignored file, so each execution is countable. */
+const APPEND = `node -e "require('fs').appendFileSync('ignored','x')"`;
+
+const appendPlan = planSource.replace(PASS, APPEND);
+
+const marks = (r: CheckRepo) =>
+  fs.readFileSync(path.join(r.integration, "ignored"), "utf-8");
+
+const sc1State = async (r: CheckRepo) => {
+  const status = await r.run(["status", "show"]);
+
+  assert.equal(status.exit, 0);
+
+  return narrow(
+    status.value,
+    withFields({ criterionStatuses: isStatuses })
+  ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
 };
 
-const indexFiles = (session: string) => {
-  const dir = path.join(session, ".state/evidence/commands/index");
+const evidenceFile = (r: CheckRepo, command: string) =>
+  path.join(
+    r.session,
+    narrow(
+      defined(
+        rowsOf(r, "evidence").findLast(
+          (row) => row.data["command"] === command
+        ),
+        command
+      ).data["path"],
+      text
+    )
+  );
 
-  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+const readEvidence = (file: string) => {
+  const value = parseJson(fs.readFileSync(file, "utf-8"));
+
+  if (!isRecord(value)) {
+    assert.fail("evidence file must be an object");
+  }
+
+  return value;
 };
 
-const evidenceOf = (session: string, evidencePath: string) =>
-  narrow(
-    parseJson(fs.readFileSync(path.join(session, evidencePath), "utf-8")),
-    isEvidence
+const logOf = (r: CheckRepo, command: string) =>
+  path.join(
+    r.session,
+    narrow(readEvidence(evidenceFile(r, command))["log"], text)
   );
 
 describe("toolkit check reuse", () => {
-  test("reuses cached command evidence only with --reuse and preserves immutable provenance", async () => {
-    const sharedCmd = `node -e "require('fs').appendFileSync('ignored','x')"`;
-
-    const plan = addCriterion(
-      planSource
-        .replace("| SC1 |", "| SC1, SC2 |")
-        .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``),
-      {
-        id: "SC2",
-        title: "Second shares",
-        fields: [
-          "Changes: src/file.ts",
-          `Check: \`${sharedCmd}\``,
-          "Evidence: check",
-        ],
-      }
-    );
-
-    const f = await checkRepo(plan);
+  test("serves a command's stored pass only with --reuse, appends its own record and leaves the earlier files unchanged", async () => {
+    const r = await checkRepo(appendPlan);
 
     try {
-      const first = await f.run(["check", "run"]);
+      const first = await r.run(["check", "run"]);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
+      assert.equal(narrow(first.value, isCheckRun).executed, 2);
+      assert.equal(marks(r), "x");
 
-      const firstVal = narrow(first.value, isCheckRun);
+      const firstFile = evidenceFile(r, APPEND);
+      const firstSnapshot = fs.readFileSync(firstFile, "utf-8");
 
-      assert.equal(firstVal.executed, 2);
-      assert.equal(firstVal.reused, 0);
-      assert.equal(
-        fs.readFileSync(path.join(f.integration, "ignored"), "utf-8"),
-        "x"
+      const plain = await r.run(["check", "run"]);
+      const plainRun = narrow(plain.value, isCheckRun);
+
+      assert.equal(plainRun.executed, 2);
+      assert.equal(plainRun.reused, 0);
+      assert.equal(marks(r), "xx");
+
+      const reused = await r.run(["check", "run", "--reuse"]);
+      const reusedRun = narrow(reused.value, isCheckRun);
+
+      assert.equal(reused.output.ok, true);
+      assert.equal(reusedRun.executed, 0);
+      assert.equal(reusedRun.reused, 2);
+      assert.match(
+        reused.output.summary,
+        /^2 checks \(0 executed\).*; reused 2\b/u
       );
+      assert.equal(marks(r), "xx");
 
-      const sc1FirstPath = path.join(
-        f.session,
-        defined(firstVal.checks[0], "check").path
-      );
-
-      const sc1First = evidenceOf(
-        f.session,
-        defined(firstVal.checks[0], "check").path
-      );
-
-      const firstCmd = defined(sc1First.commands[0], "command");
-
-      const execId1 = defined(firstCmd.execId, "execId");
-
-      const cacheHex = defined(firstCmd.cacheHex, "cacheHex");
-
-      assert.ok(execId1.length > 0);
-      assert.equal(cacheHex.length, 64);
-
-      const exec1JsonPath = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${execId1}.json`
-      );
-
-      const exec1LogPath = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${execId1}.log`
-      );
-
-      const exec1Snapshot = fs.readFileSync(exec1JsonPath, "utf-8");
-
-      assert.ok(fs.existsSync(exec1LogPath));
-
-      const secondNoFlag = await f.run(["check", "run"]);
-
-      assert.equal(secondNoFlag.exit, 0, JSON.stringify(secondNoFlag));
-
-      const secondVal = narrow(secondNoFlag.value, isCheckRun);
-
-      assert.equal(secondVal.executed, 2);
-      assert.equal(secondVal.reused, 0);
-      assert.equal(
-        fs.readFileSync(path.join(f.integration, "ignored"), "utf-8"),
-        "xx"
-      );
-
-      const sc1Second = evidenceOf(
-        f.session,
-        defined(secondVal.checks[0], "check").path
-      );
-
-      const execId2 = defined(
-        defined(sc1Second.commands[0], "command").execId,
-        "execId"
-      );
-
-      assert.notEqual(execId2, execId1);
-      assert.equal(fs.readFileSync(exec1JsonPath, "utf-8"), exec1Snapshot);
-
-      const thirdReuse = await f.run(["check", "run", "--reuse"]);
-
-      assert.equal(thirdReuse.exit, 0, JSON.stringify(thirdReuse));
-      assert.equal(thirdReuse.output.ok, true);
-
-      const thirdVal = narrow(thirdReuse.value, isCheckRun);
-
-      assert.equal(thirdVal.executed, 0);
-      assert.equal(thirdVal.reused, 2);
-      assert.match(thirdReuse.output.summary, /; reused 2\b/u);
-      assert.equal(
-        fs.readFileSync(path.join(f.integration, "ignored"), "utf-8"),
-        "xx"
-      );
-
-      for (const item of thirdVal.checks) {
+      for (const item of reusedRun.checks) {
         assert.ok(fs.existsSync(item.logPath), item.logPath);
       }
 
-      const sc1ReusedPath = path.join(
-        f.session,
-        defined(thirdVal.checks[0], "check").path
-      );
-
-      const sc1ReusedSnapshot = fs.readFileSync(sc1ReusedPath, "utf-8");
-
-      const sc1Reused = narrow(parseJson(sc1ReusedSnapshot), isEvidence);
-
-      const sc2Dedup = evidenceOf(
-        f.session,
-        defined(thirdVal.checks[1], "check").path
-      );
-
-      const reusedCmd = defined(sc1Reused.commands[0], "command");
-
-      const dedupCmd = defined(sc2Dedup.commands[0], "command");
-
-      assert.equal(reusedCmd.mode, "reused");
-      assert.equal(reusedCmd.execId, execId2);
-      assert.equal(reusedCmd.cacheHex, cacheHex);
-      assert.equal(dedupCmd.mode, "dedup");
-      assert.equal(dedupCmd.execId, execId2);
-      assert.equal(dedupCmd.cacheHex, cacheHex);
-
-      const evidenceRecords = foldLedger(f.session).records.filter(
-        (row) => row.kind === "evidence"
-      );
-
-      assert.equal(evidenceRecords.length, 9);
-
-      for (const row of evidenceRecords) {
-        assert.deepEqual(Object.keys(row.data).toSorted(), [
-          "after",
-          "before",
-          "clean",
-          "commandDigest",
-          "criterion",
-          "exit",
-          "path",
-          "tree",
-        ]);
-      }
-
-      const status = await f.run(["status", "show"]);
-
-      assert.equal(status.exit, 0);
-
-      const statusVal = narrow(
-        status.value,
-        withFields({
-          criteria: listOf(text),
-          criterionStatuses: isStatuses,
-        })
-      );
-
-      assert.deepEqual(statusVal.criteria, []);
-      assert.ok(
-        statusVal.criterionStatuses.every((row) => row.state === "verified")
-      );
-
-      // A later fresh execution updates index/<cacheHex>.json without mutating earlier reused provenance.
-      const fourthFresh = await f.run(["check", "run"]);
-
-      assert.equal(fourthFresh.exit, 0, JSON.stringify(fourthFresh));
-
-      const fourthVal = narrow(fourthFresh.value, isCheckRun);
-
-      assert.equal(fourthVal.executed, 2);
-      assert.equal(fourthVal.reused, 0);
-
-      const sc1Fourth = evidenceOf(
-        f.session,
-        defined(fourthVal.checks[0], "check").path
-      );
-
-      assert.notEqual(
-        defined(sc1Fourth.commands[0], "command").execId,
-        execId2
-      );
-      assert.equal(fs.readFileSync(sc1ReusedPath, "utf-8"), sc1ReusedSnapshot);
-      assert.ok(
-        fs.existsSync(
-          path.join(f.session, ".state/evidence/commands", `${execId2}.json`)
-        )
-      );
-      assert.ok(
-        fs.existsSync(
-          path.join(f.session, ".state/evidence/commands", `${execId2}.log`)
-        )
-      );
-
-      const pointer = narrow(
-        parseJson(
-          fs.readFileSync(
-            path.join(
-              f.session,
-              ".state/evidence/commands/index",
-              `${cacheHex}.json`
-            ),
-            "utf-8"
-          )
-        ),
-        withFields({ execId: text })
-      );
-
-      assert.equal(
-        pointer.execId,
-        defined(sc1Fourth.commands[0], "command").execId
-      );
-
-      assert.ok(fs.existsSync(sc1FirstPath));
+      // Every run appended one record per command; a reused result is a record of its own.
+      assert.equal(rowsOf(r, "evidence").length, 6);
+      assert.equal(fs.readFileSync(firstFile, "utf-8"), firstSnapshot);
+      assert.equal(await sc1State(r), "verified");
     } finally {
-      f.cleanup();
+      r.cleanup();
     }
   });
 
-  test("a failing rerun on the same tree drops the reuse index entry, keeps the pass record and the latest result wins", async () => {
-    const toggleCmd = `node -e "process.exit(require('fs').readFileSync('ignored','utf-8').trim()==='pass'?0:1)"`;
-
-    const plan = planSource.replace(
-      '`node -e "process.exit(0)"`',
-      `\`${toggleCmd}\``
-    );
-
-    const f = await checkRepo(plan);
+  test("a failing rerun on the same tree keeps the pass record, leaves the command out of the index and the latest result wins", async () => {
+    const toggle = `node -e "process.exit(require('fs').readFileSync('ignored','utf-8').trim()==='pass'?0:1)"`;
+    const r = await checkRepo(planSource.replace(PASS, toggle));
 
     try {
-      const sc1State = async () => {
-        const status = await f.run(["status", "show"]);
-
-        assert.equal(status.exit, 0);
-
-        return narrow(
-          status.value,
-          withFields({ criterionStatuses: isStatuses })
-        ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
+      const mode = (value: "pass" | "fail") => {
+        fs.writeFileSync(path.join(r.integration, "ignored"), value);
       };
 
-      const contractRun = await f.run([
-        "check",
-        "run",
-        "--criteria",
-        "contract",
-      ]);
+      await r.run(["check", "run"]);
+      mode("pass");
 
-      assert.equal(contractRun.exit, 0);
+      const pass = await r.run(["check", "run"]);
 
-      // pass -> fail -> pass on the exact same clean Git tree
-      setMode(f.integration, "pass");
+      assert.equal(pass.output.ok, true);
+      assert.equal(await sc1State(r), "verified");
 
-      const pass1 = await f.run(["check", "run", "--criteria", "SC1"]);
+      const passFile = evidenceFile(r, toggle);
+      const snapshot = fs.readFileSync(passFile, "utf-8");
 
-      assert.equal(pass1.output.ok, true);
-      assert.equal(await sc1State(), "verified");
+      mode("fail");
 
-      const pass1Ev = evidenceOf(
-        f.session,
-        defined(narrow(pass1.value, isCheckRun).checks[0], "check").path
-      );
+      const fail = await r.run(["check", "run"]);
 
-      const pass1Cmd = defined(pass1Ev.commands[0], "command");
-
-      const pass1ExecId = defined(pass1Cmd.execId, "execId");
-
-      const pass1CacheHex = defined(pass1Cmd.cacheHex, "cacheHex");
-
-      const pass1ExecJson = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${pass1ExecId}.json`
-      );
-
-      const pass1ExecLog = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${pass1ExecId}.log`
-      );
-
-      const pass1Snapshot = fs.readFileSync(pass1ExecJson, "utf-8");
-
-      setMode(f.integration, "fail");
-
-      const fail1 = await f.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(fail1.output.ok, false);
-      assert.equal(fail1.output.reason, "checks-failed");
-      assert.equal(await sc1State(), "missing");
-      // Failing on the same clean tree invalidates index/<cacheHex>.json while keeping immutable <execId>.{json,log}.
+      assert.equal(fail.output.reason, "checks-failed");
+      assert.equal(await sc1State(r), "missing");
+      assert.equal(fs.readFileSync(passFile, "utf-8"), snapshot);
       assert.equal(
-        fs.existsSync(
-          path.join(
-            f.session,
-            ".state/evidence/commands/index",
-            `${pass1CacheHex}.json`
-          )
+        Object.hasOwn(
+          narrow(
+            parseJson(
+              fs.readFileSync(
+                path.join(r.session, ".state/evidence/index.json"),
+                "utf-8"
+              )
+            ),
+            isRecord
+          ),
+          toggle
         ),
         false
       );
-      assert.equal(fs.readFileSync(pass1ExecJson, "utf-8"), pass1Snapshot);
-      assert.ok(fs.existsSync(pass1ExecLog));
 
-      // Subsequent --reuse executes freshly and does NOT resurrect the older pass.
-      const reuseAfterFail = await f.run([
-        "check",
-        "run",
-        "--criteria",
-        "SC1",
-        "--reuse",
-      ]);
+      // The older pass is never resurrected: --reuse executes the command again.
+      const reuse = await r.run(["check", "run", "--reuse"]);
+      const reuseRun = narrow(reuse.value, isCheckRun);
 
-      assert.equal(reuseAfterFail.output.ok, false);
-      assert.equal(reuseAfterFail.output.reason, "checks-failed");
+      assert.equal(reuse.output.reason, "checks-failed");
+      assert.equal(reuseRun.executed, 1);
+      assert.equal(reuseRun.reused, 1);
+      assert.equal(await sc1State(r), "missing");
 
-      const reuseAfterFailVal = narrow(reuseAfterFail.value, isCheckRun);
+      mode("pass");
 
-      assert.equal(reuseAfterFailVal.executed, 1);
-      assert.equal(reuseAfterFailVal.reused, 0);
-      assert.equal(await sc1State(), "missing");
+      const rerun = await r.run(["check", "run"]);
 
-      setMode(f.integration, "pass");
-
-      const passAgain = await f.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(passAgain.output.ok, true);
-      assert.equal(await sc1State(), "verified");
+      assert.equal(rerun.output.ok, true);
+      assert.equal(await sc1State(r), "verified");
     } finally {
-      f.cleanup();
+      r.cleanup();
     }
   });
 
-  test("falls back to fresh execution on misdirected index, torn JSON, malformed cache fields, or stale log", async () => {
-    const cmd = `node -e "require('fs').appendFileSync('ignored','r')"`;
-
-    const plan = planSource.replace(
-      '`node -e "process.exit(0)"`',
-      `\`${cmd}\``
-    );
-
-    const f = await checkRepo(plan);
+  test("falls back to execution on a missing or torn evidence file, a mismatched command, an escaping or stale log, or a missing log", async () => {
+    const r = await checkRepo(appendPlan);
 
     try {
       const seed = async () => {
-        const run = await f.run(["check", "run", "--criteria", "SC1"]);
+        const run = await r.run(["check", "run"]);
 
         assert.equal(run.exit, 0);
-
-        const evidence = evidenceOf(
-          f.session,
-          defined(narrow(run.value, isCheckRun).checks[0], "check").path
-        );
-
-        const seededCmd = defined(evidence.commands[0], "command");
-
-        return {
-          execId: defined(seededCmd.execId, "execId"),
-          cacheHex: defined(seededCmd.cacheHex, "cacheHex"),
-        };
       };
 
-      const verifyFallback = async (label: string) => {
-        const before = fs.readFileSync(
-          path.join(f.integration, "ignored"),
-          "utf-8"
-        );
+      const expectFallback = async (label: string) => {
+        const before = marks(r);
+        const run = await r.run(["check", "run", "--reuse"]);
+        const value = narrow(run.value, isCheckRun);
 
-        const run = await f.run([
-          "check",
-          "run",
-          "--criteria",
-          "SC1",
-          "--reuse",
-        ]);
-
-        assert.equal(run.exit, 0, label);
         assert.equal(run.output.ok, true, label);
-
-        const val = narrow(run.value, isCheckRun);
-
-        assert.equal(val.executed, 1, label);
-        assert.equal(val.reused, 0, label);
-        assert.equal(
-          fs.readFileSync(path.join(f.integration, "ignored"), "utf-8"),
-          `${before}r`,
-          label
-        );
+        // The contract command stays reusable; only the damaged command executes.
+        assert.equal(value.executed, 1, label);
+        assert.equal(value.reused, 1, label);
+        assert.equal(marks(r), `${before}x`, label);
       };
 
-      // 1. Misdirected index -> non-existent UUID
-      let seeded = await seed();
+      const damage = async (
+        label: string,
+        change: (
+          file: string,
+          evidence: ReturnType<typeof readEvidence>
+        ) => void
+      ) => {
+        await seed();
 
-      const indexFile = path.join(
-        f.session,
-        ".state/evidence/commands/index",
-        `${seeded.cacheHex}.json`
-      );
+        const file = evidenceFile(r, APPEND);
 
-      fs.writeFileSync(
-        indexFile,
-        JSON.stringify({ execId: crypto.randomUUID() })
-      );
-      await verifyFallback("misdirected missing UUID");
+        change(file, readEvidence(file));
+        await expectFallback(label);
+      };
 
-      // 2. Invalid UUID shape (path traversal attempt)
-      seeded = await seed();
-      fs.writeFileSync(indexFile, JSON.stringify({ execId: "../escape" }));
-      await verifyFallback("invalid UUID shape");
-
-      // 3. Torn JSON in index and in exec record
-      seeded = await seed();
-      fs.writeFileSync(indexFile, "{torn");
-      await verifyFallback("torn index JSON");
-
-      seeded = await seed();
-
-      const execFile = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${seeded.execId}.json`
-      );
-
-      fs.writeFileSync(execFile, "{torn");
-      await verifyFallback("torn exec JSON");
-
-      // 4. Malformed cache fields (wrong type / tampered logPath / mismatched command)
-      seeded = await seed();
-
-      const execPath4 = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${seeded.execId}.json`
-      );
-
-      const validExec = parseJson(fs.readFileSync(execPath4, "utf-8"));
-
-      if (!isRecord(validExec)) {
-        assert.fail("exec record must be an object");
-      }
-
-      fs.writeFileSync(execPath4, JSON.stringify({ ...validExec, exit: "0" }));
-      await verifyFallback("wrong exit type");
-
-      seeded = await seed();
-
-      const execPath5 = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${seeded.execId}.json`
-      );
-
-      const validExec5 = parseJson(fs.readFileSync(execPath5, "utf-8"));
-
-      if (!isRecord(validExec5)) {
-        assert.fail("exec record must be an object");
-      }
-
-      fs.writeFileSync(
-        execPath5,
-        JSON.stringify({
-          ...validExec5,
-          logPath: ".state/evidence/commands/other.log",
-        })
-      );
-      await verifyFallback("tampered logPath");
-
-      seeded = await seed();
-
-      const execPath6 = path.join(
-        f.session,
-        ".state/evidence/commands",
-        `${seeded.execId}.json`
-      );
-
-      const validExec6 = parseJson(fs.readFileSync(execPath6, "utf-8"));
-
-      if (!isRecord(validExec6)) {
-        assert.fail("exec record must be an object");
-      }
-
-      fs.writeFileSync(
-        execPath6,
-        JSON.stringify({ ...validExec6, command: 'node -e "process.exit(0)"' })
-      );
-      await verifyFallback("mismatched command");
-
-      // 5. Stale / modified log file (logSha256 mismatch) and missing log
-      seeded = await seed();
-      fs.writeFileSync(
-        path.join(
-          f.session,
-          ".state/evidence/commands",
-          `${seeded.execId}.log`
-        ),
-        "tampered log"
-      );
-      await verifyFallback("stale log hash");
-
-      seeded = await seed();
-      fs.rmSync(
-        path.join(f.session, ".state/evidence/commands", `${seeded.execId}.log`)
-      );
-      await verifyFallback("missing log file");
+      await damage("missing evidence file", (file) => {
+        fs.rmSync(file);
+      });
+      await damage("torn evidence JSON", (file) => {
+        fs.writeFileSync(file, "{torn");
+      });
+      await damage("mismatched command", (file, evidence) => {
+        fs.writeFileSync(file, JSON.stringify({ ...evidence, command: PASS }));
+      });
+      await damage("log outside the evidence directory", (file, evidence) => {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({ ...evidence, log: "../escape.log" })
+        );
+      });
+      await damage("log field of the wrong type", (file, evidence) => {
+        fs.writeFileSync(file, JSON.stringify({ ...evidence, log: 7 }));
+      });
+      await damage("stale log hash", () => {
+        fs.writeFileSync(logOf(r, APPEND), "tampered log");
+      });
+      await damage("missing log file", () => {
+        fs.rmSync(logOf(r, APPEND));
+      });
     } finally {
-      f.cleanup();
+      r.cleanup();
     }
   });
 
-  test("never caches or reuses dirty, mutating, restore-pair, or non-zero commands", async () => {
-    // Dirty checkout
-    const fDirty = await checkRepo();
+  test("never serves a pass from another tree, and never proves one from a dirty, mutating or failing run", async () => {
+    const r = await checkRepo(appendPlan);
 
     try {
-      await fDirty.run(["check", "run", "--criteria", "contract"]);
+      await r.run(["check", "run"]);
 
-      fs.writeFileSync(path.join(fDirty.integration, "dirty.txt"), "dirty");
+      // A commit moves the clean tree: the stored passes belong to the old tree.
+      r.commitInIntegration("src/other.ts");
 
-      const run = await fDirty.run(["check", "run", "--criteria", "SC1"]);
+      const movedRun = await r.run(["check", "run", "--reuse"]);
+      const moved = narrow(movedRun.value, isCheckRun);
 
-      assert.equal(run.output.ok, false);
-      assert.equal(run.output.reason, "dirty");
+      assert.equal(moved.executed, 2);
+      assert.equal(moved.reused, 0);
 
-      const evidence = evidenceOf(
-        fDirty.session,
-        defined(narrow(run.value, isCheckRun).checks[0], "check").path
-      );
+      fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
 
-      const dirtyCmd = defined(evidence.commands[0], "command");
+      const dirty = await r.run(["check", "run", "--reuse"]);
 
-      assert.equal(dirtyCmd.execId, null);
-      assert.equal(dirtyCmd.cacheHex, null);
-      assert.match(dirtyCmd.logPath, /^\.state\/evidence\/runs\//u);
+      assert.equal(dirty.output.reason, "dirty");
+      assert.equal(narrow(dirty.value, isCheckRun).reused, 0);
 
-      fs.rmSync(path.join(fDirty.integration, "dirty.txt"));
+      fs.rmSync(path.join(r.integration, "dirty.txt"));
 
-      const retry = await fDirty.run([
-        "check",
-        "run",
-        "--criteria",
-        "SC1",
-        "--reuse",
-      ]);
+      const cleanRun = await r.run(["check", "run", "--reuse"]);
+      const clean = narrow(cleanRun.value, isCheckRun);
 
-      const retryVal = narrow(retry.value, isCheckRun);
-
-      assert.equal(retryVal.executed, 1);
-      assert.equal(retryVal.reused, 0);
+      // The dirty run is each command's latest result, so no earlier pass stands to serve.
+      assert.equal(clean.executed, 2);
+      assert.equal(clean.reused, 0);
     } finally {
-      fDirty.cleanup();
+      r.cleanup();
     }
 
-    // Mutating command
-    const mutatingPlan = planSource.replace(
-      '`node -e "process.exit(0)"`',
-      "`node -e \"require('fs').writeFileSync('src/file.ts','mutated')\"`"
-    );
-
-    const fMut = await checkRepo(mutatingPlan);
-
-    try {
-      const run = await fMut.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(run.output.reason, "mutated");
-      assert.deepEqual(indexFiles(fMut.session), []);
-
-      const evidence = evidenceOf(
-        fMut.session,
-        defined(narrow(run.value, isCheckRun).checks[0], "check").path
-      );
-
-      const mutCmd = defined(evidence.commands[0], "command");
-
-      assert.equal(mutCmd.execId, null);
-      assert.equal(mutCmd.cacheHex, null);
-    } finally {
-      fMut.cleanup();
-    }
-
-    // Restore-pair (cmd1 mutates src/file.ts, cmd2 restores it)
-    const restorePlan = planSource.replace(
-      '  - Check: `node -e "process.exit(0)"`',
+    for (const [label, command, reason, next] of [
       [
-        "  - Check: `node -e \"require('fs').writeFileSync('src/file.ts','mutated')\"`",
-        "  - Check: `node -e \"require('fs').writeFileSync('src/file.ts','initial\\n')\"`",
-      ].join("\n")
-    );
+        "mutating",
+        "node -e \"require('fs').writeFileSync('src/file.ts','mutated')\"",
+        "mutated",
+        "dirty",
+      ],
+      [
+        "failing",
+        'node -e "process.exit(7)"',
+        "checks-failed",
+        "checks-failed",
+      ],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
+      const bad = await checkRepo(planSource.replace(PASS, command));
 
-    const fRestore = await checkRepo(restorePlan);
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
+        const first = await bad.run(["check", "run"]);
 
-    try {
-      const first = await fRestore.run(["check", "run", "--criteria", "SC1"]);
+        assert.equal(first.output.reason, reason, label);
 
-      assert.equal(first.exit, 0, JSON.stringify(first));
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
+        const second = await bad.run(["check", "run", "--reuse"]);
 
-      const firstVal = narrow(first.value, isCheckRun);
-
-      assert.equal(firstVal.executed, 2);
-      assert.deepEqual(indexFiles(fRestore.session), []);
-
-      const evidence = evidenceOf(
-        fRestore.session,
-        defined(firstVal.checks[0], "check").path
-      );
-
-      assert.equal(defined(evidence.commands[0], "command").execId, null);
-      assert.equal(defined(evidence.commands[1], "command").execId, null);
-
-      const second = await fRestore.run([
-        "check",
-        "run",
-        "--criteria",
-        "SC1",
-        "--reuse",
-      ]);
-
-      const secondVal = narrow(second.value, isCheckRun);
-
-      assert.equal(secondVal.executed, 2);
-      assert.equal(secondVal.reused, 0);
-    } finally {
-      fRestore.cleanup();
-    }
-
-    // Non-zero command
-    const failPlan = planSource.replace(
-      '`node -e "process.exit(0)"`',
-      '`node -e "process.exit(7)"`'
-    );
-
-    const fFail = await checkRepo(failPlan);
-
-    try {
-      const first = await fFail.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(first.output.reason, "checks-failed");
-      assert.deepEqual(indexFiles(fFail.session), []);
-
-      const evidence = evidenceOf(
-        fFail.session,
-        defined(narrow(first.value, isCheckRun).checks[0], "check").path
-      );
-
-      const failCmd = defined(evidence.commands[0], "command");
-
-      assert.equal(failCmd.execId, null);
-      assert.equal(failCmd.cacheHex, null);
-      assert.match(failCmd.logPath, /^\.state\/evidence\/runs\//u);
-
-      const second = await fFail.run([
-        "check",
-        "run",
-        "--criteria",
-        "SC1",
-        "--reuse",
-      ]);
-
-      const secondVal = narrow(second.value, isCheckRun);
-
-      assert.equal(secondVal.executed, 1);
-      assert.equal(secondVal.reused, 0);
-    } finally {
-      fFail.cleanup();
+        // A mutating command leaves its change in the checkout, so the next run is dirty.
+        assert.equal(second.output.reason, next, label);
+        assert.equal(
+          bad.shells.filter((shell) => shell.command === command).length,
+          2,
+          label
+        );
+      } finally {
+        bad.cleanup();
+      }
     }
   });
 });

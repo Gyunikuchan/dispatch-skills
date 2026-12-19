@@ -195,20 +195,6 @@ const repositoryPath = check(
 
 const incrementId = check("an increment ID I<nn>", isIncrementId);
 
-const treeMap: Rule = shaped(
-  "an object mapping criterion IDs to 40- or 64-hex Git object ids",
-  (value, field) => {
-    if (!isRecord(value)) {
-      invalid(field, shapeOf(treeMap));
-    }
-
-    for (const [criterion, id] of Object.entries(value)) {
-      text(criterion, `${field}.${criterion}`);
-      git(id, `${field}.${criterion}`);
-    }
-  }
-);
-
 const describe = (
   fields: Record<string, Rule>,
   optional: readonly string[] = []
@@ -471,6 +457,33 @@ const checkBind = (data: JsonObject, stored: boolean) => {
   }
 };
 
+/** A waiver names exactly one subject: a plan command, or an `inspect` or `review` criterion. The `contract` row and a `check` criterion rest on their commands, so a waiver of either would excuse nothing; the stored-row case stays readable so an older ledger still folds. */
+const checkWaiver = (data: JsonObject, stored: boolean) => {
+  if (Object.hasOwn(data, "command") === Object.hasOwn(data, "criterion")) {
+    invalid(
+      "data",
+      "exactly one of command (the exact text of a plan command) or criterion (an inspect or review criterion)"
+    );
+  }
+
+  if (!stored && data["criterion"] === "contract") {
+    invalid(
+      "data.criterion",
+      "an inspect or review criterion; to excuse a failing plan command, name its exact text in data.command"
+    );
+  }
+};
+
+/** A `manual-complete` on `contract` would excuse commands that it names none of, so an append of one is refused. */
+const checkManualComplete = (data: JsonObject, stored: boolean) => {
+  if (!stored && data["criterion"] === "contract") {
+    invalid(
+      "data.criterion",
+      "a criterion ID; to excuse a failing plan command, record a waiver that names its exact text in data.command"
+    );
+  }
+};
+
 /** A delegated approval is the parent's append of a child plan approval: by orchestrator, with the user's quote, for a plan, and never the opt-in itself. */
 const checkDelegatedAuthor = ({ by, quote, data }: Authored) => {
   if (data["delegatedFrom"] === undefined) {
@@ -510,23 +523,6 @@ const checkVerification = (data: JsonObject, stored: boolean) => {
   // Appends run these two rules after the derived-outcome check in `ledger.ts`.
   if (stored) {
     assertVerificationClosure(data);
-  }
-};
-
-const checkTestCleanup = (data: JsonObject) => {
-  const removed: unknown = data["removed"];
-  const trees: unknown = data["trees"];
-
-  if (
-    !Array.isArray(removed) ||
-    !isRecord(trees) ||
-    new Set<unknown>(removed).size !== removed.length ||
-    Object.keys(trees).length !== removed.length ||
-    removed.some(
-      (id: unknown) => typeof id !== "string" || !Object.hasOwn(trees, id)
-    )
-  ) {
-    invalid("data.trees", "one entry per removed criterion ID");
   }
 };
 
@@ -744,9 +740,16 @@ const LEDGER_KINDS = {
     userOnly: ({ data }) => (isUserLevel(data["level"]) ? "record" : undefined),
     key: "required",
   },
-  waiver: { fields: { criterion: text, reason: text }, userOnly: true },
+  waiver: {
+    fields: { command: text, criterion: text, reason: text },
+    optional: ["command", "criterion"],
+    check: checkWaiver,
+    userOnly: true,
+  },
   "manual-complete": {
-    fields: { criterion: text, evidence: text },
+    fields: { criterion: text, evidence: text, tree: text },
+    optional: ["tree"],
+    check: checkManualComplete,
     userOnly: true,
   },
   escalation: {
@@ -811,8 +814,7 @@ const LEDGER_KINDS = {
   },
   evidence: {
     fields: {
-      criterion: text,
-      commandDigest: hash,
+      command: text,
       tree: git,
       clean: bool,
       before: git,
@@ -897,14 +899,11 @@ const LEDGER_KINDS = {
           from: git,
           fromTree: git,
           to: git,
-          removed: array,
           deleted: seq,
           merged: seq,
-          trees: treeMap,
           reason: text,
         },
         optional: ["reason"],
-        check: checkTestCleanup,
       },
       started: { fields: { task: text, candidate: git } },
       conflict: { fields: { task: text, paths: array } },
@@ -989,6 +988,36 @@ export const isPhase = <
   ...phases: readonly P[]
 ): row is Extract<R, { kind: K }> & { data: { phase: P } } =>
   row.kind === kind && phases.some((phase) => phase === row.data["phase"]);
+
+/** Whether an `integrate` phase can change the integration tree. A user decision on a tree lapses after one that does; every phase needs an entry, so a new phase fails the type check until classed. */
+const TREE_MOVING_PHASE: Readonly<Record<PhaseOf<"integrate">, boolean>> = {
+  opened: false,
+  verification: false,
+  "verification-brief": false,
+  "verification-recheck": false,
+  "final-integration": false,
+  abandoned: false,
+  closed: false,
+  started: true,
+  conflict: true,
+  done: true,
+  fix: true,
+  "test-cleanup": true,
+  "helper-cleanup": true,
+  synced: true,
+  "sync-started": true,
+  "sync-conflict": true,
+  committed: true,
+  "deliver-started": true,
+  delivered: true,
+  withdrawn: true,
+};
+
+/** Whether `phase` moves the integration tree; a phase outside the table (a newer toolkit's) counts as moving, so no decision outlives a step that the toolkit cannot classify. */
+export const movesTree = (phase: unknown) =>
+  !Object.entries(TREE_MOVING_PHASE).some(
+    ([name, moves]) => !moves && name === phase
+  );
 
 /** The newest record of kind `K` in the fold. */
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>

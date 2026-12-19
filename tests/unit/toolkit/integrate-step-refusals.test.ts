@@ -6,7 +6,6 @@ import { test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { cleanupBinding } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   commit,
   integrate,
@@ -18,10 +17,6 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  checks as checkPlan,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { TEST_CLEANUP_DATA } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
@@ -52,29 +47,16 @@ const PLAN = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "- [SC2] Other works",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: src/other.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
+  "- [SC2] Other works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  '- `node -e "process.exit(0)"`',
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
@@ -232,38 +214,23 @@ const CLEANUP_PLAN = [
   "- Purpose: Tests more behavior.",
   "## Success Criteria",
   "",
-  "- [SC1] Step passes",
-  "- [SC2] Other passes",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: tests/step.ts",
-  "  - Tests: tests/step.ts",
-  "  - Check: `node --version`",
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: tests/other.ts",
-  "  - Tests: tests/other.ts",
-  "  - Check: `node --help`",
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] Step passes (REQ-1 · check)",
+  "- [SC2] Other passes (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
   "- `node --version`",
+  "- `node --help`",
   "",
   "</details>",
   "",
 ].join("\n");
 
-const ZERO_COUNTS = '{"removed":[],"deleted":0,"merged":0}';
+const ZERO_COUNTS = '{"deleted":0,"merged":0}';
 const commitOf = (digit: string) => digit.repeat(40);
 
 // The fake Git gives each commit letter the tree of its alphabet position, so a tree never equals a commit but compares by commit.
@@ -279,8 +246,6 @@ interface FakeRepo {
   dirty: string[];
   message: string;
   committed: string[];
-  /** The paths a diff between two trees reports. */
-  treeDiff: string[];
   commits: string[];
   /** The full message of each commit the fake made. */
   messages: string[];
@@ -323,35 +288,12 @@ const withCleanup = async () => {
 
   await open();
 
-  const evidence = async (criterion: string, digit: string) => {
-    const check = defined(
-      checkPlan(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
-        (row) => row.criterion === criterion
-      )
-    );
-
-    await append("evidence", {
-      criterion,
-      commandDigest: check.commandDigest,
-      tree: treeOf(digit),
-      before: treeOf(digit),
-      after: treeOf(digit),
-      clean: true,
-      exit: 0,
-      path: `.state/evidence/${criterion}-${digit}.json`,
-    });
-  };
-
-  await evidence("SC1", "a");
-  await evidence("SC2", "a");
-
   const repo: FakeRepo = {
     head: "a",
     parent: null,
     dirty: [],
     message: "",
     committed: [],
-    treeDiff: [],
     commits: ["b", "d", "e"],
     messages: [],
   };
@@ -384,9 +326,7 @@ const withCleanup = async () => {
         return ok(nul(repo.dirty));
       }
 
-      return ok(
-        range.at(-1) === "HEAD" ? nul(repo.committed) : nul(repo.treeDiff)
-      );
+      return ok(nul(repo.committed));
     }
 
     if (args[0] === "commit") {
@@ -437,7 +377,7 @@ const withCleanup = async () => {
     repo.message = "Land T1";
   };
 
-  return { f, repo, run, cleanups, land, evidence, append, open };
+  return { f, repo, run, cleanups, land, append, open };
 };
 
 const refusedAs = (reason: string) => (error: unknown) =>
@@ -469,7 +409,7 @@ test("a second test cleanup refuses while the latest cleanup covers HEAD and rec
   }
 });
 
-test("a test cleanup record of an earlier opening neither refuses a cleanup nor binds its criteria", async () => {
+test("a test cleanup record of an earlier opening does not refuse a cleanup", async () => {
   const { f, run, cleanups, append, open } = await withCleanup();
 
   try {
@@ -478,111 +418,55 @@ test("a test cleanup record of an earlier opening neither refuses a cleanup nor 
       from: commitOf("a"),
       fromTree: treeOf("a"),
       to: commitOf("a"),
-      removed: ["SC1"],
       deleted: 1,
       merged: 0,
-      trees: { SC1: treeOf("a") },
     });
     await open();
 
     await run({ "test-cleanup-json": ZERO_COUNTS });
 
     assert.equal(cleanups().length, 2);
-    assert.deepEqual(cleanupBinding(foldLedger(f.session))?.removed, []);
   } finally {
     f.cleanup();
   }
 });
 
-for (const [name, second, removed, trees] of [
-  [
-    "keeps the first record's removed IDs",
-    ["SC2"],
-    ["SC1", "SC2"],
-    { SC1: treeOf("a"), SC2: treeOf("c") },
-  ],
-  [
-    "binds the later tree of a criterion in both records",
-    ["SC1"],
-    ["SC1"],
-    { SC1: treeOf("c") },
-  ],
-] as const) {
-  test(`the cleanup binding after a late landing ${name}`, async () => {
-    const { f, repo, run, land, evidence } = await withCleanup();
-
-    try {
-      repo.dirty = [STEP];
-      await run({
-        "test-cleanup-json": '{"removed":["SC1"],"deleted":1,"merged":0}',
-      });
-
-      land("c");
-      await evidence("SC1", "c");
-      await evidence("SC2", "c");
-      repo.dirty = [STEP, OTHER];
-      await run({
-        "test-cleanup-json": JSON.stringify({
-          removed: second,
-          deleted: 1,
-          merged: 0,
-        }),
-      });
-
-      const binding = defined(cleanupBinding(foldLedger(f.session)));
-
-      assert.deepEqual(binding.removed, removed);
-      assert.deepEqual(binding.trees, trees);
-      assert.equal(binding.from, commitOf("c"));
-    } finally {
-      f.cleanup();
-    }
-  });
-}
-
-test("a second cleanup that lists a criterion the first cleanup removed records without fresh evidence and keeps the first tree", async () => {
-  const { f, repo, run, cleanups, land } = await withCleanup();
+test("a cleanup records its two counts and a synthesized reason with no check evidence on the ledger", async () => {
+  const { f, repo, run, cleanups } = await withCleanup();
 
   try {
     repo.dirty = [STEP];
-    await run({
-      "test-cleanup-json": '{"removed":["SC1"],"deleted":1,"merged":0}',
+    await run({ "test-cleanup-json": '{"deleted":2,"merged":1}' });
+
+    assert.deepEqual(defined(cleanups()[0]).data, {
+      phase: "test-cleanup",
+      from: commitOf("a"),
+      fromTree: treeOf("a"),
+      to: commitOf("b"),
+      deleted: 2,
+      merged: 1,
+      reason: "test cleanup: deleted 2, merged 1",
     });
+  } finally {
+    f.cleanup();
+  }
+});
 
-    land("c");
-    // The landing commit changed no Tests path, as real Git reports for HEAD..HEAD.
-    repo.committed = [];
-    // The first cleanup deleted tests/step.ts, so its pre-cleanup evidence is stale on the new tree.
-    repo.treeDiff = [STEP, OTHER];
-    repo.dirty = [OTHER];
+test("a cleanup payload with any other key refuses invalid-input before it commits", async () => {
+  const { f, repo, run, cleanups } = await withCleanup();
 
+  try {
+    repo.dirty = [STEP];
     await assert.rejects(
       async () =>
         await run({
-          "test-cleanup-json":
-            '{"removed":["SC1","SC2"],"deleted":0,"merged":0}',
+          "test-cleanup-json": '{"deleted":1,"merged":0,"extra":["SC1"]}',
         }),
       (error: unknown) =>
-        refusedAs("test-cleanup-evidence-required")(error) &&
-        error instanceof ToolError &&
-        error.message.endsWith(": SC2")
+        error instanceof ToolError && error.reason === "invalid-input"
     );
-
-    repo.dirty = [];
-    await run({
-      "test-cleanup-json": '{"removed":["SC1"],"deleted":0,"merged":0}',
-    });
-
-    assert.deepEqual(
-      cleanups().map(({ data }) => [data["from"], data["to"], data["removed"]]),
-      [
-        [commitOf("a"), commitOf("b"), ["SC1"]],
-        [commitOf("c"), commitOf("c"), ["SC1"]],
-      ]
-    );
-    assert.deepEqual(cleanupBinding(foldLedger(f.session))?.trees, {
-      SC1: treeOf("a"),
-    });
+    assert.equal(repo.messages.length, 0);
+    assert.equal(cleanups().length, 0);
   } finally {
     f.cleanup();
   }
@@ -632,24 +516,19 @@ const writeLanes = (
   }
 };
 
-const COUNTS = (removed: string[], deleted: number, merged: number) => ({
-  removed,
-  deleted,
-  merged,
-});
+const COUNTS = (deleted: number, merged: number) => ({ deleted, merged });
 
 test("a second cleanup in lane mode commits its report array after a late landing", async () => {
-  const { f, repo, run, cleanups, land, evidence } = await withCleanup();
+  const { f, repo, run, cleanups, land } = await withCleanup();
 
   try {
     await run({ "test-cleanup-json": ZERO_COUNTS });
 
     land("c");
-    await evidence("SC1", "c");
     writeLanes(f, "c", [
-      [["L1", 1, COUNTS(["SC1"], 1, 0)]],
-      [["L2", 2, COUNTS([], 2, 1)]],
-      [["sweep", 3, COUNTS(["SC1"], 0, 4)]],
+      [["L1", 1, COUNTS(1, 0)]],
+      [["L2", 2, COUNTS(2, 1)]],
+      [["sweep", 3, COUNTS(0, 4)]],
     ]);
     repo.dirty = [STEP];
 
@@ -662,10 +541,14 @@ test("a second cleanup in lane mode commits its report array after a late landin
     });
 
     assert.equal(done.ok, true);
-    assert.deepEqual(cleanups().at(-1)?.data["removed"], ["SC1"]);
     assert.deepEqual(
-      [cleanups().length, cleanups().at(-1)?.data["from"]],
-      [2, commitOf("c")]
+      [
+        cleanups().length,
+        cleanups().at(-1)?.data["from"],
+        cleanups().at(-1)?.data["deleted"],
+        cleanups().at(-1)?.data["merged"],
+      ],
+      [2, commitOf("c"), 3, 5]
     );
     assert.equal(fs.existsSync(path.join(f.session, LANE_DIR)), false);
   } finally {
@@ -680,8 +563,8 @@ const cappedLanes = (f: Parameters<typeof writeLanes>[0]) => {
       ["L1", 1, null],
       ["L1", 2, null],
     ],
-    [["L2", 3, COUNTS([], 2, 1)]],
-    [["sweep", 4, COUNTS(["SC1"], 0, 4)]],
+    [["L2", 3, COUNTS(2, 1)]],
+    [["sweep", 4, COUNTS(0, 4)]],
   ]);
 
   return JSON.stringify([
@@ -693,7 +576,7 @@ const cappedLanes = (f: Parameters<typeof writeLanes>[0]) => {
 
 const CAPPED_WARNING = `L1: capped after 2 attempts: report ${LANE_DIR}/L1-2.report.md is unreadable`;
 
-test("a cleanup commit with a capped lane records only the counts fields and returns the lane's warning", async () => {
+test("a cleanup commit with a capped lane records only its two counts and returns the lane's warning", async () => {
   const { f, repo, run, cleanups } = await withCleanup();
 
   try {
@@ -706,17 +589,6 @@ test("a cleanup commit with a capped lane records only the counts fields and ret
       narrow(done.value, withFields({ warnings: listOf(text) })).warnings,
       [CAPPED_WARNING]
     );
-    assert.deepEqual(Object.keys(defined(cleanups()[0]).data).toSorted(), [
-      "deleted",
-      "from",
-      "fromTree",
-      "merged",
-      "phase",
-      "reason",
-      "removed",
-      "to",
-      "trees",
-    ]);
     assert.deepEqual(
       [cleanups()[0]?.data["deleted"], cleanups()[0]?.data["merged"]],
       [2, 5]
@@ -753,7 +625,7 @@ test("the trailer of an interrupted capped-lane commit holds the counts only and
 
     assert.deepEqual(
       JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")),
-      COUNTS(["SC1"], 2, 5)
+      COUNTS(2, 5)
     );
 
     delete f.deps.hook;

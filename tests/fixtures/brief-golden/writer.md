@@ -6,12 +6,12 @@ Write only in `<worktree>` under this task's paths, and to `<session>/.state/bri
 
 Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b); read it whole. These hashes are canonical; raw SHA-256 values differ.
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:856441fa280a30d0ba3d05cc9b739b094b0e07e9da4de93d755c46f8b804b22a). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:29dc6d2f3ff0f918283b295e1e923acc5ae049220d6de11c29920e034b2966d2). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
 Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
 
-1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there, never in Key Decisions); decide routine choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks and owns plan edits, so report out-of-scope paths and wrong or infeasible plan details to it.
-2. Apply Quality below; local coverage is optional feedback. Run full modified test files and impacted consumers, then pass every Check and contract command. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
+1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there, never in Key Decisions); decide routine choices yourself. You own the changed outcome and its Changes; the orchestrator owns plan edits, so report out-of-scope paths and wrong or infeasible plan details to it.
+2. Apply Quality below; local coverage is optional feedback. Run full modified test files and impacted consumers, then pass every plan check except those that `### Constraints` leaves to the host. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
 3. After the checks pass, self-clean your production diff once against Quality, pruning needless guards and complexity and keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts, `Shortcut:` records and exploratory tests; rerun step 2 checks after edits.
 4. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`.
 
@@ -46,14 +46,12 @@ For a review fix, leave the original `<session>/.state/briefs/T1-1.report.md` un
 
 ## Criteria
 
-- [SC1] First works
-  - Changes: src/first.ts, tests/first.test.ts
-  - Tests: tests/first.test.ts
-  - Check: `node first-check`
-  - Evidence: check
+- [SC1] First works (REQ-1 · check)
 
-## Contract commands
+## Plan checks
 
+- `node first-check`
+- `node second-check`
 - `node contract-check`
 
 ## Quality

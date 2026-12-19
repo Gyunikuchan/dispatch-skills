@@ -5,15 +5,12 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   criterionStatuses,
   criterionStatusCounts,
-  eligibility,
   verifiedStage,
-  cleanupEvidence,
-  matchesDeclared,
   cleanupRequiredPaths,
-  isDocPath,
+  cleanupScope,
+  matchesDeclared,
   testTouchedPaths,
   unaddressedRequiredFixes,
-  affectedCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   gitPaths,
@@ -22,6 +19,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { Check } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { movesTree } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
@@ -37,15 +35,21 @@ const toolFold = (data: JsonObject[]) => ({
   lastSeq: data.length,
 });
 
-const evidence = (criterion: string, patch: JsonObject = {}) => ({
-  criterion,
-  commandDigest: `digest-${criterion}`,
+const manual = (criterion: string, quote: string, file: string) => ({
+  kind: "manual-complete" as const,
+  by: "user",
+  quote,
+  data: { criterion, evidence: file, tree: "head-tree" },
+});
+
+const evidence = (command: string, patch: JsonObject = {}) => ({
+  command,
   tree: "head-tree",
   clean: true,
   before: "head-tree",
   after: "head-tree",
   exit: 0,
-  path: `evidence/${criterion}.md`,
+  path: `evidence/${command}.md`,
   ...patch,
 });
 
@@ -69,20 +73,23 @@ const ledgerFold = (
   lastSeq: input.length,
 });
 
-describe("evidence eligibility", () => {
-  test("criterionStatuses enforces latest-record strict ordering for pass-fail-pass and fail-pass-fail", () => {
+const waiver = (data: JsonObject, quote = "waiver quote") => ({
+  kind: "waiver" as const,
+  by: "user",
+  quote,
+  data,
+});
+
+const HEAD = { headTree: "head-tree", testedTree: "head-tree" };
+
+describe("command evidence states", () => {
+  test("a command passes only when its latest run is a clean, unmutated pass on the current tree", () => {
     const checks: Check[] = [
-      {
-        criterion: "SC1",
-        commands: ["node a"],
-        commandDigest: "digest",
-        evidenceClass: "check",
-      },
+      { criterion: "SC1", commands: ["node a"], evidenceClass: "check" },
     ];
 
     const good = {
-      criterion: "SC1",
-      commandDigest: "digest",
+      command: "node a",
       tree: "tree",
       clean: true,
       before: "tree",
@@ -92,7 +99,6 @@ describe("evidence eligibility", () => {
     };
 
     const fail = { ...good, exit: 1, path: "sc1-fail.json" };
-
     const trees = { headTree: "tree", testedTree: "tree" };
 
     const observe = (records: JsonObject[], current = trees) => {
@@ -100,7 +106,6 @@ describe("evidence eligibility", () => {
 
       return {
         status: defined(criterionStatuses(f, checks, current)[0]),
-        eligible: defined(eligibility(f, checks, current)[0]).state,
         verified: verifiedStage(f, checks, current),
       };
     };
@@ -112,39 +117,159 @@ describe("evidence eligibility", () => {
       { clean: false },
       { after: "other" },
       { exit: 1 },
-      { commandDigest: "old" },
+      { command: "node other" },
     ]) {
-      assert.equal(observe([{ ...good, ...patch }]).eligible, "missing");
+      assert.equal(
+        observe([{ ...good, ...patch }]).status.state,
+        "missing",
+        JSON.stringify(patch)
+      );
     }
 
     assert.equal(
-      observe([good], { ...trees, testedTree: "dirty" }).eligible,
+      observe([good], { ...trees, testedTree: "dirty" }).status.state,
       "missing"
     );
-    assert.equal(observe([fail, good]).eligible, "verified");
+    assert.equal(observe([fail, good]).status.state, "verified");
     assert.deepEqual(observe([good, fail]), {
-      status: { criterion: "SC1", state: "missing" },
-      eligible: "missing",
+      status: { criterion: "SC1", state: "missing", commands: ["node a"] },
       verified: false,
     });
     assert.deepEqual(observe([good, fail, good]), {
       status: { criterion: "SC1", state: "verified", evidence: "sc1.json" },
-      eligible: "verified",
       verified: true,
     });
-    assert.deepEqual(observe([fail, good, fail]), {
-      status: { criterion: "SC1", state: "missing" },
-      eligible: "missing",
-      verified: false,
+    assert.equal(observe([fail, good, fail]).status.state, "missing");
+    assert.equal(
+      observe([good, { ...good, clean: false }]).status.state,
+      "missing"
+    );
+    assert.equal(
+      observe([good, { ...good, after: "other" }]).status.state,
+      "missing"
+    );
+  });
+
+  test("a row is verified when every command passed, and a pass of one command excuses no other", () => {
+    const contract: Check = {
+      criterion: "contract",
+      commands: ["node a", "node b"],
+      evidenceClass: "contract",
+    };
+
+    const state = (records: JsonObject[]) =>
+      defined(criterionStatuses(toolFold(records), [contract], HEAD)[0]);
+
+    assert.deepEqual(state([evidence("node a"), evidence("node b")]), {
+      criterion: "contract",
+      state: "verified",
+      evidence: "evidence/node a.md, evidence/node b.md",
     });
-    assert.deepEqual(observe([good, { ...good, clean: false }]).status, {
-      criterion: "SC1",
+    assert.deepEqual(state([evidence("node a")]), {
+      criterion: "contract",
       state: "missing",
+      commands: ["node b"],
     });
-    assert.deepEqual(observe([good, { ...good, after: "other" }]).status, {
-      criterion: "SC1",
+    assert.deepEqual(state([evidence("node a", { tree: "old-tree" })]), {
+      criterion: "contract",
       state: "missing",
+      commands: ["node a", "node b"],
     });
+    assert.deepEqual(
+      state([evidence("node a"), evidence("node b", { exit: 2 })]),
+      { criterion: "contract", state: "missing", commands: ["node b"] }
+    );
+  });
+
+  test("a waiver names one command, passes the row beside a pass, and excuses no other command", () => {
+    const contract: Check = {
+      criterion: "contract",
+      commands: ["node a", "node b"],
+      evidenceClass: "contract",
+    };
+
+    const rows = (records: Parameters<typeof ledgerFold>[0]) =>
+      defined(criterionStatuses(ledgerFold(records), [contract], HEAD)[0]);
+
+    const waivedB = waiver({ command: "node b", reason: "known flake" });
+
+    // A waived failing command passes the row, which reads waived with the command's decision.
+    assert.deepEqual(
+      rows([
+        { kind: "evidence", data: evidence("node a") },
+        { kind: "evidence", data: evidence("node b", { exit: 1 }) },
+        waivedB,
+      ]),
+      {
+        criterion: "contract",
+        state: "waived",
+        waived: [
+          {
+            command: "node b",
+            seq: 3,
+            quote: "waiver quote",
+            reason: "known flake",
+          },
+        ],
+      }
+    );
+
+    // The waiver excuses the command, but the stage reads verified only on passes.
+    assert.equal(
+      verifiedStage(
+        ledgerFold([{ kind: "evidence", data: evidence("node a") }, waivedB]),
+        [contract],
+        HEAD
+      ),
+      false
+    );
+
+    // A second command that fails after the waiver stays unexcused.
+    const blocked = rows([
+      { kind: "evidence", data: evidence("node a", { exit: 1 }) },
+      { kind: "evidence", data: evidence("node b", { exit: 1 }) },
+      waivedB,
+    ]);
+
+    assert.equal(blocked.state, "missing");
+    assert.deepEqual(blocked.commands, ["node a"]);
+    // The blocked row still names the waived command, so no report reads it as run.
+    assert.deepEqual(
+      blocked.waived?.map(({ command }) => command),
+      ["node b"]
+    );
+
+    // A pass outranks a waiver of the same command.
+    assert.equal(
+      rows([
+        { kind: "evidence", data: evidence("node a") },
+        { kind: "evidence", data: evidence("node b") },
+        waivedB,
+      ]).state,
+      "verified"
+    );
+
+    // A waiver binds no tree, so it holds on a moved tree and with no checkout.
+    assert.equal(
+      defined(
+        criterionStatuses(
+          ledgerFold([{ kind: "evidence", data: evidence("node a") }, waivedB]),
+          [contract],
+          { headTree: "later-tree", testedTree: "later-tree" }
+        )[0]
+      ).commands?.join(","),
+      "node a"
+    );
+
+    // A changed command text is another command, and a waiver of a criterion ID excuses no command.
+    assert.equal(
+      rows([
+        { kind: "evidence", data: evidence("node a") },
+        waiver({ command: "node b --verbose", reason: "x" }),
+        waiver({ criterion: "contract", reason: "stored by an older toolkit" }),
+      ]).state,
+      "missing"
+    );
   });
 
   test("criterion statuses resolve manual, waiver and contract precedence over stale evidence", () => {
@@ -152,135 +277,69 @@ describe("evidence eligibility", () => {
       {
         criterion: "verified",
         commands: ["node verify.ts"],
-        commandDigest: "digest-verified",
         evidenceClass: "check",
       },
-      {
-        criterion: "manual",
-        commands: [],
-        commandDigest: "digest-manual",
-        evidenceClass: "review",
-      },
-      {
-        criterion: "manual-only",
-        commands: [],
-        commandDigest: "digest-manual-only",
-        evidenceClass: "review",
-      },
-      {
-        criterion: "waived",
-        commands: [],
-        commandDigest: "digest-waived",
-        evidenceClass: "review",
-      },
-      {
-        criterion: "review-tool",
-        commands: ["node review.ts"],
-        commandDigest: "digest-review-tool",
-        evidenceClass: "review",
-      },
+      { criterion: "manual", commands: [], evidenceClass: "review" },
+      { criterion: "manual-only", commands: [], evidenceClass: "review" },
+      { criterion: "waived", commands: [], evidenceClass: "review" },
+      { criterion: "review-tool", commands: [], evidenceClass: "review" },
       {
         criterion: "failed",
         commands: ["node fail.ts"],
-        commandDigest: "digest-failed",
         evidenceClass: "check",
       },
       {
         criterion: "mutated",
         commands: ["node mutate.ts"],
-        commandDigest: "digest-mutated",
         evidenceClass: "check",
       },
       {
         criterion: "older-tree",
         commands: ["node old.ts"],
-        commandDigest: "digest-older",
-        evidenceClass: "check",
-      },
-      {
-        criterion: "stale-command",
-        commands: ["node stale.ts"],
-        commandDigest: "digest-stale",
         evidenceClass: "check",
       },
       {
         criterion: "dirty-checkout",
         commands: ["node dirty.ts"],
-        commandDigest: "digest-dirty",
+        evidenceClass: "check",
+      },
+      {
+        criterion: "check-manual",
+        commands: ["node unrun.ts"],
         evidenceClass: "check",
       },
       {
         criterion: "contract",
-        commands: [],
-        commandDigest: "digest-contract",
+        commands: ["node verify.ts", "node fail.ts"],
         evidenceClass: "contract",
       },
     ];
 
     const rows = criterionStatuses(
       ledgerFold([
-        { kind: "evidence", data: evidence("verified") },
-        {
-          kind: "manual-complete",
-          by: "user",
-          quote: "manual quote",
-          data: { criterion: "verified", evidence: "manual/proof.md" },
-        },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "waiver quote",
-          data: { criterion: "verified", reason: "waived if needed" },
-        },
-        {
-          kind: "manual-complete",
-          by: "user",
-          quote: "manual quote",
-          data: { criterion: "manual", evidence: "manual/path.md" },
-        },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "waiver quote",
-          data: { criterion: "manual", reason: "waiver reason" },
-        },
-        {
-          kind: "manual-complete",
-          by: "user",
-          quote: "manual only quote",
-          data: { criterion: "manual-only", evidence: "manual/only.md" },
-        },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "waived quote",
-          data: { criterion: "waived", reason: "approved exception" },
-        },
-        { kind: "evidence", data: evidence("review-tool") },
-        { kind: "evidence", data: evidence("failed", { exit: 1 }) },
+        { kind: "evidence", data: evidence("node verify.ts") },
+        manual("verified", "manual quote", "manual/proof.md"),
+        manual("manual", "manual quote", "manual/path.md"),
+        waiver({ criterion: "manual", reason: "waiver reason" }),
+        manual("manual-only", "manual only quote", "manual/only.md"),
+        waiver(
+          { criterion: "waived", reason: "approved exception" },
+          "waived quote"
+        ),
+        { kind: "evidence", data: evidence("node fail.ts", { exit: 1 }) },
         {
           kind: "evidence",
-          data: evidence("mutated", { after: "other-tree" }),
+          data: evidence("node mutate.ts", { after: "other-tree" }),
         },
         {
           kind: "evidence",
-          data: evidence("older-tree", { tree: "old-tree" }),
+          data: evidence("node old.ts", { tree: "old-tree" }),
         },
-        {
-          kind: "evidence",
-          data: evidence("stale-command", { commandDigest: "old-digest" }),
-        },
-        { kind: "evidence", data: evidence("dirty-checkout") },
-        { kind: "evidence", data: evidence("contract") },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "contract exception",
-          data: { criterion: "contract", reason: "no contract test" },
-        },
+        { kind: "evidence", data: evidence("node dirty.ts") },
+        manual("check-manual", "check manual quote", "manual/check.md"),
       ]),
       checks,
-      { headTree: "head-tree", testedTree: "head-tree" }
+      HEAD
     );
 
     const byCriterion = new Map(rows.map((row) => [row.criterion, row]));
@@ -296,27 +355,22 @@ describe("evidence eligibility", () => {
         ["failed", "missing"],
         ["mutated", "missing"],
         ["older-tree", "missing"],
-        ["stale-command", "missing"],
-        ["dirty-checkout", "missing"],
-        ["contract", "verified"],
+        ["dirty-checkout", "verified"],
+        ["check-manual", "manual"],
+        ["contract", "missing"],
       ]
     );
-    assert.equal(byCriterion.get("verified")?.evidence, "evidence/verified.md");
-    assert.deepEqual(
-      {
-        seq: byCriterion.get("manual")?.seq,
-        quote: byCriterion.get("manual")?.quote,
-        evidence: byCriterion.get("manual")?.evidence,
-      },
-      { seq: 4, quote: "manual quote", evidence: "manual/path.md" }
+    assert.equal(
+      byCriterion.get("verified")?.evidence,
+      "evidence/node verify.ts.md"
     );
     assert.deepEqual(
       {
-        seq: byCriterion.get("manual-only")?.seq,
-        quote: byCriterion.get("manual-only")?.quote,
-        evidence: byCriterion.get("manual-only")?.evidence,
+        seq: byCriterion.get("check-manual")?.seq,
+        quote: byCriterion.get("check-manual")?.quote,
+        evidence: byCriterion.get("check-manual")?.evidence,
       },
-      { seq: 6, quote: "manual only quote", evidence: "manual/only.md" }
+      { seq: 11, quote: "check manual quote", evidence: "manual/check.md" }
     );
     assert.deepEqual(
       {
@@ -324,64 +378,16 @@ describe("evidence eligibility", () => {
         quote: byCriterion.get("waived")?.quote,
         reason: byCriterion.get("waived")?.reason,
       },
-      { seq: 7, quote: "waived quote", reason: "approved exception" }
+      { seq: 6, quote: "waived quote", reason: "approved exception" }
     );
-    assert.equal(byCriterion.get("contract")?.evidence, "evidence/contract.md");
+    assert.deepEqual(byCriterion.get("contract")?.commands, ["node fail.ts"]);
 
-    const manualContract = criterionStatuses(
-      ledgerFold([
-        {
-          kind: "manual-complete",
-          by: "user",
-          quote: "contract manual quote",
-          data: { criterion: "contract", evidence: "manual/contract.md" },
-        },
-      ]),
-      [defined(checks[10])],
-      { headTree: "head-tree", testedTree: "head-tree" }
-    );
-
-    assert.deepEqual(
-      {
-        state: manualContract[0]?.state,
-        quote: manualContract[0]?.quote,
-        evidence: manualContract[0]?.evidence,
-      },
-      {
-        state: "manual",
-        quote: "contract manual quote",
-        evidence: "manual/contract.md",
-      }
-    );
-    assert.equal(
-      criterionStatuses(ledgerFold([]), [defined(checks[10])], {
-        headTree: "head-tree",
-        testedTree: "head-tree",
-      })[0]?.state,
-      "missing"
-    );
-
+    // Without a readable checkout no command passes, but a criterion waiver and a stored manual-complete still read.
     const withoutIntegration = criterionStatuses(
       ledgerFold([
-        { kind: "evidence", data: evidence("verified") },
-        {
-          kind: "manual-complete",
-          by: "user",
-          quote: "manual quote",
-          data: { criterion: "manual", evidence: "manual/path.md" },
-        },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "waived quote",
-          data: { criterion: "waived", reason: "approved exception" },
-        },
-        {
-          kind: "waiver",
-          by: "user",
-          quote: "contract exception",
-          data: { criterion: "contract", reason: "no contract test" },
-        },
+        { kind: "evidence", data: evidence("node verify.ts") },
+        waiver({ criterion: "waived", reason: "approved exception" }),
+        waiver({ command: "node verify.ts", reason: "known" }),
       ]),
       checks,
       null
@@ -390,536 +396,274 @@ describe("evidence eligibility", () => {
     assert.deepEqual(
       withoutIntegration.map(({ criterion, state }) => [criterion, state]),
       [
-        ["verified", "missing"],
-        ["manual", "manual"],
+        ["verified", "waived"],
+        ["manual", "missing"],
         ["manual-only", "missing"],
         ["waived", "waived"],
         ["review-tool", "missing"],
         ["failed", "missing"],
         ["mutated", "missing"],
         ["older-tree", "missing"],
-        ["stale-command", "missing"],
         ["dirty-checkout", "missing"],
-        ["contract", "waived"],
+        ["check-manual", "missing"],
+        ["contract", "missing"],
       ]
     );
 
     const dirtyCheckout = criterionStatuses(
-      ledgerFold([{ kind: "evidence", data: evidence("dirty-checkout") }]),
-      [defined(checks[9])],
+      ledgerFold([{ kind: "evidence", data: evidence("node dirty.ts") }]),
+      [defined(checks[8])],
       { headTree: "head-tree", testedTree: "dirty-tree" }
     );
 
     assert.equal(dirtyCheckout[0]?.state, "missing");
   });
-});
 
-const patchedRow = (
-  criterion: string,
-  commandDigest: string,
-  tree: string,
-  patch = {}
-) => ({
-  criterion,
-  commandDigest,
-  tree,
-  before: tree,
-  after: tree,
-  clean: true,
-  exit: 0,
-  path: `${criterion}.json`,
-  ...patch,
-});
-
-const rowFold = (data: JsonObject[]) => ({
-  lastSeq: data.length,
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  records: data.map((data, i) => ({
-    seq: i + 1,
-    key: String(i),
-    at: "",
-    kind: "evidence" as const,
-    by: "tool",
-    data,
-  })),
-});
-
-test("cleanup keeps pre-cleanup evidence only for removed criteria", () => {
-  const checks: Check[] = [
-    {
-      criterion: "SC1",
-      commands: ["step"],
-      commandDigest: "one",
-      evidenceClass: "check",
-    },
-    {
-      criterion: "SC2",
-      commands: ["kept"],
-      commandDigest: "two",
-      evidenceClass: "check",
-    },
-  ];
-
-  const cleanup = {
-    from: "source-commit",
-    fromTree: "source",
-    removed: ["SC1"],
-    trees: { SC1: "source" },
-  };
-
-  const current = { headTree: "target", testedTree: "target" };
-
-  const state = (
-    rows: JsonObject[],
-    binding: typeof cleanup | null = cleanup,
-    tree = current
-  ) =>
-    criterionStatuses(rowFold(rows), checks, tree, binding)
-      .map((s) => s.state)
-      .join(",");
-
-  const rows = [
-    patchedRow("SC1", "one", "source"),
-    patchedRow("SC2", "two", "target"),
-  ];
-
-  const [removed, kept] = criterionStatuses(
-    rowFold(rows),
-    checks,
-    current,
-    cleanup
-  );
-
-  assert.equal(defined(removed).state, "verified");
-  assert.equal(defined(removed).evidence, "SC1.json");
-  assert.match(
-    defined(defined(removed).reason),
-    /verified at source; tests removed in cleanup/u
-  );
-  assert.equal(defined(kept).state, "verified");
-  assert.equal(defined(kept).reason, undefined);
-  assert.equal(state(rows, null), "missing,verified");
-  assert.equal(
-    state([
-      patchedRow("SC1", "one", "source"),
-      patchedRow("SC2", "two", "source"),
-    ]),
-    "verified,missing"
-  );
-
-  for (const patch of [
-    { exit: 1 },
-    { after: "mutated" },
-    { clean: false },
-    { commandDigest: "stale" },
-    { tree: "other" },
-  ]) {
-    assert.equal(
-      state([patchedRow("SC1", "one", "source", patch), defined(rows[1])]),
-      "missing,verified"
-    );
-  }
-
-  assert.equal(
-    state(rows, cleanup, { ...current, testedTree: "dirty" }),
-    "verified,missing"
-  );
-});
-
-const evidenceRow = (
-  criterion: string,
-  commandDigest: string,
-  tree: string
-) => ({
-  criterion,
-  commandDigest,
-  tree,
-  before: tree,
-  after: tree,
-  clean: true,
-  exit: 0,
-  path: `${criterion}.json`,
-});
-
-test("review evidence never qualifies on the current or cleanup tree", () => {
-  const checks: Check[] = [
-    {
-      criterion: "SC1",
-      commands: ["step"],
-      commandDigest: "one",
-      evidenceClass: "check",
-    },
-    {
-      criterion: "SC2",
-      commands: ["review"],
-      commandDigest: "two",
-      evidenceClass: "review",
-    },
-    {
+  test("a stored manual-complete on contract no longer completes the row", () => {
+    const contract: Check = {
       criterion: "contract",
-      commands: [],
-      commandDigest: "contract-digest",
+      commands: ["node a"],
       evidenceClass: "contract",
-    },
-  ];
+    };
 
-  const records = [
-    evidenceRow("SC1", "one", "source"),
-    evidenceRow("SC2", "two", "source"),
-    evidenceRow("contract", "contract-digest", "target"),
-  ];
+    const status = defined(
+      criterionStatuses(
+        ledgerFold([
+          {
+            kind: "manual-complete",
+            by: "user",
+            quote: "contract manual quote",
+            data: {
+              criterion: "contract",
+              evidence: "manual/contract.md",
+              tree: "head-tree",
+            },
+          },
+        ]),
+        [contract],
+        HEAD
+      )[0]
+    );
 
-  const fold = {
-    lastSeq: records.length,
-    records: records.map((data, index) => ({
-      seq: index + 1,
-      key: String(index),
-      at: "",
-      kind: "evidence" as const,
-      by: "tool",
-      data,
-    })),
-  };
-
-  const cleanup = {
-    from: "source-commit",
-    fromTree: "source",
-    removed: ["SC1", "SC2"],
-    trees: { SC1: "source", SC2: "source" },
-  };
-
-  const current = { headTree: "target", testedTree: "target" };
-
-  assert.deepEqual(eligibility(fold, [defined(checks[1])], current), [
-    { criterion: "SC2", state: "missing" },
-  ]);
-  assert.deepEqual(
-    criterionStatuses(fold, checks, current, cleanup).map(
-      ({ criterion, state }) => [criterion, state]
-    ),
-    [
-      ["SC1", "verified"],
-      ["SC2", "missing"],
-      ["contract", "verified"],
-    ]
-  );
-  assert.equal(verifiedStage(fold, checks, current, cleanup), true);
-  assert.equal(
-    eligibility(fold, [defined(checks[2])], {
-      headTree: "target",
-      testedTree: "dirty",
-    })[0]?.state,
-    "missing"
-  );
+    assert.deepEqual(status, {
+      criterion: "contract",
+      state: "missing",
+      commands: ["node a"],
+    });
+  });
 });
 
-const mkCheck = (criterion: string, commandDigest = `digest-${criterion}`) => ({
-  criterion,
-  commands: ["node test.ts"],
-  commandDigest,
-  evidenceClass: "check" as const,
-});
+// SECTION: manual-complete tree binding
 
-const mkRow = (criterion: string, tree: string, patch: JsonObject = {}) => ({
-  criterion,
-  commandDigest: `digest-${criterion}`,
-  tree,
-  before: tree,
-  after: tree,
-  clean: true,
-  exit: 0,
-  path: `${criterion}.json`,
-  ...patch,
-});
+const REVIEW_CHECK: Check = {
+  criterion: "SC1",
+  commands: [],
+  evidenceClass: "review",
+};
 
-const mkFold = (records: JsonObject[]) => ({
-  lastSeq: records.length,
-  records: records.map((data, index) => ({
-    seq: index + 1,
-    key: `k-${index}`,
+const manualRow = (seq: number, tree?: string) =>
+  ledgerRow({
+    seq,
+    key: `manual-${seq}`,
     at: "",
-    kind: "evidence" as const,
+    by: "user",
+    quote: "judged",
+    kind: "manual-complete",
+    data: {
+      criterion: "SC1",
+      evidence: "read it",
+      ...(tree !== undefined && { tree }),
+    },
+  });
+
+const integrateRow = (seq: number, phase: string) =>
+  ledgerRow({
+    seq,
+    key: `integrate-${seq}`,
+    at: "",
     by: "tool",
-    data,
-  })),
-});
+    kind: "integrate",
+    data: { phase },
+  });
 
-describe("cleanup evidence rule", () => {
-  const criteria = [
-    { id: "SC1", changes: ["src/one.ts"], tests: ["tests/one.test.ts"] },
-    { id: "SC2", changes: ["src/two.ts"], tests: ["tests/two.test.ts"] },
-  ];
+const reviewStatus = (
+  records: ReturnType<typeof ledgerRow>[],
+  current: { headTree: string; testedTree: string } | null
+) =>
+  defined(
+    criterionStatuses(
+      { records, lastSeq: records.length },
+      [REVIEW_CHECK],
+      current
+    )[0]
+  );
 
-  const checkRows = [mkCheck("SC1"), mkCheck("SC2")];
+const missing = (
+  records: ReturnType<typeof ledgerRow>[],
+  current: { headTree: string; testedTree: string }
+) => reviewStatus(records, current).state;
 
-  test("cleanup evidence accepts an earlier tree when declared paths are unchanged", () => {
-    const fold = mkFold([mkRow("SC1", "early-tree")]);
-
-    const diffs = new Map([
-      ["early-tree", ["src/two.ts", "tests/two.test.ts"]],
-    ]);
+describe("manual-complete tree binding", () => {
+  test("a manual-complete is credited on the clean head tree it names", () => {
+    const status = reviewStatus([manualRow(1, "T1")], {
+      headTree: "T1",
+      testedTree: "T1",
+    });
 
     assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        criteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        diffs
-      ),
-      {
-        ok: true,
-        trees: { SC1: "early-tree" },
-      }
+      { state: status.state, seq: status.seq, quote: status.quote },
+      { state: "manual", seq: 1, quote: "judged" }
     );
   });
 
-  test("cleanup evidence is stale when a changes path changed", () => {
-    const fold = mkFold([mkRow("SC1", "early-tree")]);
-    const diffs = new Map([["early-tree", ["src/one.ts"]]]);
-    assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        criteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        diffs
-      ),
-      {
-        ok: false,
-        stale: ["SC1"],
-      }
-    );
-  });
-
-  test("cleanup evidence is stale when a path under a declared directory changed", () => {
-    const dirCriteria = [
-      {
-        id: "SC1",
-        changes: ["skills/dispatch/references/"],
-        tests: ["tests/one.test.ts"],
-      },
-      { id: "SC2", changes: ["skills/dispatch/references-other/"], tests: [] },
-    ];
-
-    const fold = mkFold([mkRow("SC1", "early-tree")]);
-
-    const siblingOnly = new Map([
-      ["early-tree", ["skills/dispatch/references-other/note.md"]],
-    ]);
-
-    assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        dirCriteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        siblingOnly
-      ),
-      {
-        ok: true,
-        trees: { SC1: "early-tree" },
-      }
-    );
-
-    const underDir = new Map([
-      ["early-tree", ["skills/dispatch/references/toolkit.md"]],
-    ]);
-
-    assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        dirCriteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        underDir
-      ),
-      {
-        ok: false,
-        stale: ["SC1"],
-      }
-    );
-  });
-
-  test("cleanup evidence is stale when an undeclared path changed", () => {
-    const fold = mkFold([mkRow("SC1", "early-tree")]);
-    const diffs = new Map([["early-tree", ["tests/helpers/shared.ts"]]]);
-    assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        criteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        diffs
-      ),
-      {
-        ok: false,
-        stale: ["SC1"],
-      }
-    );
-  });
-
-  test("cleanup evidence is stale when later evidence failed", () => {
-    const fold = mkFold([
-      mkRow("SC1", "early-tree"),
-      mkRow("SC1", "mid-tree", { exit: 1 }),
-    ]);
-
-    const diffs = new Map<string, string[]>([["early-tree", []]]);
-    assert.deepEqual(
-      cleanupEvidence(
-        fold,
-        checkRows,
-        criteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        diffs
-      ),
-      {
-        ok: false,
-        stale: ["SC1"],
-      }
-    );
-  });
-
-  test("cleanup evidence status names the evidence tree", () => {
-    const fold = mkFold([
-      mkRow("SC1", "early-tree"),
-      mkRow("SC2", "target-tree"),
-    ]);
-
-    const binding = {
-      from: "cleanup-base-commit",
-      fromTree: "pre-cleanup-tree",
-      removed: ["SC1"],
-      trees: { SC1: "early-tree" },
-    };
-
-    const current = { headTree: "target-tree", testedTree: "target-tree" };
-    const statuses = criterionStatuses(fold, checkRows, current, binding);
-    assert.equal(defined(statuses[0]).state, "verified");
+  test("a manual-complete is not credited on a dirty checkout, a moved head tree or without a stored tree", () => {
+    // Uncommitted work changes the tested tree only.
     assert.equal(
-      defined(statuses[0]).reason,
-      "verified at early-tree; tests removed in cleanup"
-    );
-    assert.equal(verifiedStage(fold, checkRows, current, binding), true);
-
-    const missingTree = {
-      from: "cleanup-base-commit",
-      fromTree: "early-tree",
-      removed: ["SC1"],
-      trees: {},
-    };
-
-    assert.equal(
-      defined(criterionStatuses(fold, checkRows, current, missingTree)[0])
-        .state,
+      missing([manualRow(1, "T1")], { headTree: "T1", testedTree: "dirty" }),
       "missing"
     );
-    assert.equal(verifiedStage(fold, checkRows, current, missingTree), false);
+
+    // A later commit or a sync moves the head tree.
+    assert.equal(
+      missing([manualRow(1, "T1")], { headTree: "T2", testedTree: "T2" }),
+      "missing"
+    );
+
+    // A record without a tree never counts while a checkout is readable.
+    assert.equal(
+      missing([manualRow(1)], { headTree: "T1", testedTree: "T1" }),
+      "missing"
+    );
   });
 
-  test("gitPaths preserves leading whitespace on NUL-delimited filenames", async () => {
-    const calls: { stdin?: string }[] = [];
+  test("a manual-complete on another tree does not hide the one that binds", () => {
+    const records = [manualRow(1, "T1"), manualRow(2, "T2")];
 
-    const deps: Parameters<typeof gitPaths>[0] = {
-      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      run: (_argv, opts) => {
-        calls.push(opts);
-
-        return Promise.resolve({
-          exit: 0,
-          stdout: " foo.ts\0src/two.ts\0",
-          stderr: "",
-        });
-      },
-    };
-
-    const paths = await gitPaths(deps, ".", [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-    ]);
-
-    assert.deepEqual(paths, [" foo.ts", "src/two.ts"]);
-    assert.equal("stdin" in defined(calls[0]), false);
     assert.equal(
-      await gitRaw(
-        deps,
-        ".",
-        ["update-index", "-z", "--index-info"],
-        undefined,
-        "payload\0"
-      ),
-      " foo.ts\0src/two.ts\0"
+      reviewStatus(records, { headTree: "T1", testedTree: "T1" }).seq,
+      1
     );
-    assert.equal(defined(calls[1]).stdin, "payload\0");
     assert.equal(
-      await gitOk(deps, ".", ["diff", "--name-only", "-z"]),
-      "foo.ts\0src/two.ts\0"
+      reviewStatus(records, { headTree: "T2", testedTree: "T2" }).seq,
+      2
     );
+  });
 
-    const spaceCriteria = [
-      { id: "SC1", changes: ["src/one.ts"], tests: ["tests/one.test.ts"] },
-      { id: "SC2", changes: ["foo.ts", "src/two.ts"], tests: [] },
+  test("without a checkout a manual-complete keeps its credit through steps that leave the tree and after an earlier tree-moving one", () => {
+    const records = [
+      integrateRow(1, "done"),
+      manualRow(2),
+      integrateRow(3, "verification-recheck"),
+      integrateRow(4, "final-integration"),
+      integrateRow(5, "closed"),
     ];
 
-    assert.equal(matchesDeclared(" foo.ts", ["foo.ts"]), false);
-    assert.equal(matchesDeclared("tests/sub/step.test.ts", ["tests/"]), true);
-    assert.deepEqual(
-      cleanupEvidence(
-        mkFold([mkRow("SC1", "early-tree")]),
-        checkRows,
-        spaceCriteria,
-        ["SC1"],
-        "pre-cleanup-tree",
-        new Map([["early-tree", paths]])
-      ),
-      {
-        ok: false,
-        stale: ["SC1"],
-      }
-    );
+    assert.equal(reviewStatus(records, null).state, "manual");
+  });
+
+  test("without a checkout a manual-complete loses its credit after a tree-moving step or a phase of unknown class", () => {
+    for (const phase of [
+      "started",
+      "conflict",
+      "committed",
+      "synced",
+      "test-cleanup",
+    ]) {
+      assert.equal(
+        reviewStatus([manualRow(1), integrateRow(2, phase)], null).state,
+        "missing",
+        phase
+      );
+    }
+
+    // A phase that the toolkit cannot class counts as moving.
+    assert.equal(movesTree("a-later-phase"), true);
+    assert.equal(movesTree("verification"), false);
   });
 });
 
-describe("cleanup path classification", () => {
-  const criteria = [
-    {
-      id: "SC1",
-      changes: ["src/one.ts", "docs/pinned.md", "docs/spec/"],
-      tests: ["tests/one.test.ts", "docs/proof.md"],
-      evidence: "check" as const,
-    },
-    {
-      id: "SC2",
-      changes: ["docs/manual.md"],
-      tests: [],
-      evidence: "review" as const,
-    },
-    {
-      id: "SC3",
-      changes: ["docs/untyped.md"],
-      tests: [],
-      evidence: null,
-    },
-  ];
+test("gitPaths preserves leading whitespace on NUL-delimited filenames", async () => {
+  const calls: { stdin?: string }[] = [];
 
+  const deps: Parameters<typeof gitPaths>[0] = {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    run: (_argv, opts) => {
+      calls.push(opts);
+
+      return Promise.resolve({
+        exit: 0,
+        stdout: " foo.ts\0src/two.ts\0",
+        stderr: "",
+      });
+    },
+  };
+
+  const paths = await gitPaths(deps, ".", [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+  ]);
+
+  assert.deepEqual(paths, [" foo.ts", "src/two.ts"]);
+  assert.equal("stdin" in defined(calls[0]), false);
+  assert.equal(
+    await gitRaw(
+      deps,
+      ".",
+      ["update-index", "-z", "--index-info"],
+      undefined,
+      "payload\0"
+    ),
+    " foo.ts\0src/two.ts\0"
+  );
+  assert.equal(defined(calls[1]).stdin, "payload\0");
+  assert.equal(
+    await gitOk(deps, ".", ["diff", "--name-only", "-z"]),
+    "foo.ts\0src/two.ts\0"
+  );
+
+  assert.equal(matchesDeclared(" foo.ts", ["foo.ts"]), false);
+  assert.equal(matchesDeclared("tests/sub/step.test.ts", ["tests/"]), true);
+});
+
+/** One plan with a `check` task, an `inspect` task, a `review` task and declared `Test paths:`. */
+const scopePlan = {
+  criteria: [
+    { id: "SC1", evidence: "check" as const },
+    { id: "SC2", evidence: "inspect" as const },
+    { id: "SC3", evidence: "review" as const },
+  ],
+  tasks: [
+    {
+      criteria: ["SC1"],
+      paths: ["src/one.ts", "docs/pinned.md", "docs/spec/"],
+    },
+    { criteria: ["SC2"], paths: ["docs/inspected.md"] },
+    { criteria: ["SC3"], paths: ["docs/manual.md"] },
+  ],
+  testPaths: ["tests/one.test.ts", "docs/proof.md", "checks/declared"],
+};
+
+const scope = cleanupScope(scopePlan);
+
+describe("cleanup path classification", () => {
   test("an empty diff needs no cleanup", () => {
-    assert.deepEqual(cleanupRequiredPaths([], criteria), []);
+    assert.deepEqual(cleanupRequiredPaths([], scope), []);
   });
 
-  test("doc paths no test or automated criterion pins are skipped", () => {
+  test("docs that no test path or check task pins are skipped", () => {
     assert.deepEqual(
       cleanupRequiredPaths(
-        ["README.md", "docs/guide.MD", "notes.txt", "docs/manual.md", "a.rst"],
-        criteria
+        [
+          "README.md",
+          "docs/guide.MD",
+          "notes.txt",
+          "docs/inspected.md",
+          "docs/manual.md",
+          "a.rst",
+        ],
+        scope
       ),
       []
     );
@@ -929,29 +673,16 @@ describe("cleanup path classification", () => {
     assert.deepEqual(
       cleanupRequiredPaths(
         ["src/other.ts", "schema.json", "LICENSE", "docs/guide.md"],
-        criteria
+        scope
       ),
       ["src/other.ts", "schema.json", "LICENSE"]
     );
   });
 
-  test("a doc that is a test path, a support path or a declared test is cleanup", () => {
+  test("a doc of a task that owns a check criterion is contract", () => {
     assert.deepEqual(
-      cleanupRequiredPaths(
-        ["tests/fixtures/input.md", "helpers/notes.md", "docs/proof.md"],
-        criteria
-      ),
-      ["tests/fixtures/input.md", "helpers/notes.md", "docs/proof.md"]
-    );
-  });
-
-  test("a doc pinned by an automated criterion is contract, even untyped", () => {
-    assert.deepEqual(
-      cleanupRequiredPaths(
-        ["docs/pinned.md", "docs/spec/deep/page.md", "docs/untyped.md"],
-        criteria
-      ),
-      ["docs/pinned.md", "docs/spec/deep/page.md", "docs/untyped.md"]
+      cleanupRequiredPaths(["docs/pinned.md", "docs/spec/deep/page.md"], scope),
+      ["docs/pinned.md", "docs/spec/deep/page.md"]
     );
   });
 
@@ -963,7 +694,7 @@ describe("cleanup path classification", () => {
           String.raw`tests\notes.md`,
           String.raw`docs\guide.md`,
         ],
-        criteria
+        scope
       ),
       [String.raw`docs\spec\page.md`, String.raw`tests\notes.md`]
     );
@@ -971,13 +702,7 @@ describe("cleanup path classification", () => {
 });
 
 describe("test-touched paths", () => {
-  const criteria = [
-    {
-      tests: ["tests/one.test.ts", "docs/proof.md", "checks/declared"],
-    },
-  ];
-
-  test("test, support and declared Tests paths are touched; code and docs are not", () => {
+  test("test, support and declared Test paths are touched; code and docs are not", () => {
     assert.deepEqual(
       testTouchedPaths(
         [
@@ -990,7 +715,7 @@ describe("test-touched paths", () => {
           "docs/guide.md",
           String.raw`tests\notes.md`,
         ],
-        criteria
+        scope
       ),
       [
         "src/one.test.ts",
@@ -1004,41 +729,28 @@ describe("test-touched paths", () => {
   });
 
   test("a code-only or empty diff touches no test path while cleanupRequiredPaths keeps the code path", () => {
-    assert.deepEqual(testTouchedPaths(["src/other.ts"], criteria), []);
-    assert.deepEqual(testTouchedPaths([], criteria), []);
-    assert.deepEqual(
-      cleanupRequiredPaths(
-        ["src/other.ts"],
-        [{ changes: [], tests: [], evidence: "check" as const }]
-      ),
-      ["src/other.ts"]
-    );
-  });
-
-  test("isDocPath matches documentation extensions case-insensitively", () => {
-    assert.equal(isDocPath("docs/guide.MD"), true);
-    assert.equal(isDocPath(String.raw`docs\a.rst`), true);
-    assert.equal(isDocPath("src/one.ts"), false);
+    assert.deepEqual(testTouchedPaths(["src/other.ts"], scope), []);
+    assert.deepEqual(testTouchedPaths([], scope), []);
+    assert.deepEqual(cleanupRequiredPaths(["src/other.ts"], scope), [
+      "src/other.ts",
+    ]);
   });
 });
 
 describe("late fix required paths", () => {
-  const plan = {
+  const lateScope = cleanupScope({
     criteria: [
-      {
-        id: "SC1",
-        changes: ["src/one.ts", "docs/pinned.md"],
-        tests: ["tests/one.test.ts"],
-        evidence: "check" as const,
-      },
-      {
-        id: "SC2",
-        changes: ["docs/manual.md"],
-        tests: [],
-        evidence: "review" as const,
-      },
+      { id: "SC1", evidence: "check" as const },
+      { id: "SC2", evidence: "inspect" as const },
+      { id: "SC3", evidence: "review" as const },
     ],
-  };
+    tasks: [
+      { criteria: ["SC1"], paths: ["src/one.ts", "docs/pinned.md"] },
+      { criteria: ["SC2"], paths: ["docs/inspected.md"] },
+      { criteria: ["SC3"], paths: ["docs/manual.md"] },
+    ],
+    testPaths: ["tests/one.test.ts"],
+  });
 
   const FIX = "f".repeat(40);
 
@@ -1075,7 +787,7 @@ describe("late fix required paths", () => {
       },
     };
 
-    const fixes = await unaddressedRequiredFixes(git, "/repo", fold, plan);
+    const fixes = await unaddressedRequiredFixes(git, "/repo", fold, lateScope);
 
     return fixes.flatMap((fix) => fix.paths);
   };
@@ -1084,21 +796,25 @@ describe("late fix required paths", () => {
     assert.deepEqual(await requiredFor([]), []);
   });
 
-  test("declared code, test and pinned doc paths are required", async () => {
+  test("declared code, declared test paths and the docs of a check task are required", async () => {
     assert.deepEqual(
       await requiredFor(["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]),
       ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]
     );
   });
 
-  test("a declared doc that only a review criterion owns is exempt", async () => {
-    assert.deepEqual(await requiredFor(["docs/manual.md"]), []);
+  test("a declared doc that only an inspect or review task owns is exempt", async () => {
+    assert.deepEqual(
+      await requiredFor(["docs/manual.md", "docs/inspected.md"]),
+      []
+    );
   });
 
   test("an undeclared doc is required, so behaviour-bearing markdown never slips through", async () => {
     assert.deepEqual(
       await requiredFor([
         "docs/manual.md",
+        "docs/inspected.md",
         "docs/undeclared.md",
         "skills/new/SKILL.md",
       ]),
@@ -1108,55 +824,6 @@ describe("late fix required paths", () => {
 
   test("an undeclared code path is required once", async () => {
     assert.deepEqual(await requiredFor(["src/other.ts"]), ["src/other.ts"]);
-  });
-});
-
-describe("affected criteria selection", () => {
-  const criteria = [
-    { id: "SC1", changes: ["src/one.ts"], tests: ["tests/one.test.ts"] },
-    { id: "SC2", changes: ["src/two/", "src/shared.ts"], tests: [] },
-    { id: "SC3", changes: ["src/shared.ts"], tests: [] },
-  ];
-
-  test("no changed path selects nothing and flags nothing", () => {
-    assert.deepEqual(affectedCriteria([], criteria), {
-      unmatched: [],
-      ids: [],
-    });
-  });
-
-  test("matched paths select only their criteria, by file or directory", () => {
-    assert.deepEqual(
-      affectedCriteria(["tests/one.test.ts", "src/two/deep/file.ts"], criteria),
-      { unmatched: [], ids: ["SC1", "SC2"] }
-    );
-  });
-
-  test("a path two criteria declare selects both", () => {
-    assert.deepEqual(affectedCriteria(["src/shared.ts"], criteria), {
-      unmatched: [],
-      ids: ["SC2", "SC3"],
-    });
-  });
-
-  test("an undeclared path is unmatched even beside matched ones", () => {
-    assert.deepEqual(
-      affectedCriteria(
-        ["src/one.ts", "package.json", "src/twofold.ts"],
-        criteria
-      ),
-      { unmatched: ["package.json", "src/twofold.ts"], ids: ["SC1"] }
-    );
-  });
-
-  test("Windows separators match declared directories", () => {
-    assert.deepEqual(
-      affectedCriteria([String.raw`src\two\file.ts`], criteria),
-      {
-        unmatched: [],
-        ids: ["SC2"],
-      }
-    );
   });
 });
 
@@ -1176,7 +843,6 @@ describe("inspection evidence", () => {
   const inspectCheck: Check = {
     criterion: "SC1",
     commands: [],
-    commandDigest: "digest-inspect",
     evidenceClass: "inspect",
   };
 
@@ -1261,8 +927,7 @@ describe("inspection evidence", () => {
     const statusWith = (
       preserved?: ReadonlySet<string>,
       check: Check = inspectCheck
-    ) =>
-      defined(criterionStatuses(rows, [check], head, undefined, preserved)[0]);
+    ) => defined(criterionStatuses(rows, [check], head, preserved)[0]);
 
     assert.deepEqual(statusWith(new Set(["SC1"])), {
       criterion: "SC1",
@@ -1280,7 +945,6 @@ describe("inspection evidence", () => {
           ledgerFold([]),
           [inspectCheck],
           head,
-          undefined,
           new Set(["SC1"])
         )[0]
       ).state,
@@ -1294,22 +958,13 @@ describe("inspection evidence", () => {
   });
 
   test("an inspect criterion takes no tool evidence and stays out of the verified stage", () => {
-    const folded = ledgerFold([
-      {
-        kind: "evidence",
-        data: evidence("SC1", { commandDigest: "digest-inspect" }),
-      },
-    ]);
+    const folded = ledgerFold([{ kind: "evidence", data: evidence("SC1") }]);
 
     assert.equal(
       defined(criterionStatuses(folded, [inspectCheck], head)[0]).state,
       "missing"
     );
     assert.equal(verifiedStage(folded, [inspectCheck], head), true);
-    assert.equal(
-      defined(eligibility(folded, [inspectCheck], head)[0]).state,
-      "missing"
-    );
   });
 
   test("status counts report inspected rows", () => {

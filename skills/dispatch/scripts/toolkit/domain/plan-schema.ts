@@ -21,7 +21,7 @@ export const PLAN_HEADINGS = {
 
 /** The `###` subsections of `## Agent Details`; `### Manual Verification` belongs to the optional `## Verification Plan`. */
 export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
-export const AUTOMATED_TESTS_HEADING = "### Automated Tests & Seams";
+export const CHECKS_HEADING = "### Checks & Seams";
 export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
 export const MANUAL_VERIFICATION_HEADING = "### Manual Verification";
 
@@ -52,21 +52,17 @@ const PLAN_SEVERITIES = {
   "invalid-change-path": "defect",
   "duplicate-change-path": "defect",
   "agent-details": "defect",
-  "automated-tests": "defect",
-  "automated-tests-owner": "defect",
-  "automated-command": "defect",
+  "checks-section": "defect",
+  "checks-owner": "defect",
+  "checks-command": "defect",
   "success-criteria": "defect",
   "criterion-format": "defect",
   "criterion-id": "defect",
-  "criterion-mapping": "defect",
-  "criterion-change-path": "defect",
-  "criterion-check": "defect",
   "criterion-evidence": "defect",
   "duplicate-id": "defect",
   "task-heading": "defect",
   "task-ownership": "defect",
   "task-criteria": "defect",
-  "criterion-task-changes": "defect",
   "task-map": "defect",
   "governing-missing": "defect",
   "design-traceability": "defect",
@@ -74,8 +70,6 @@ const PLAN_SEVERITIES = {
   "unsatisfied-requirement": "defect",
   "unknown-requirement": "defect",
   placeholder: "warning",
-  "ambiguous-command": "warning",
-  "automated-tests-unavailable": "warning",
   "task-map-title": "warning",
   overlap: "warning",
   "missing-seams": "warning",
@@ -83,17 +77,13 @@ const PLAN_SEVERITIES = {
   "summary-label": "warning",
   "section-order": "warning",
   "missing-satisfies": "warning",
-  "plan-id-in-test-name": "warning",
   "outside-increment": "warning",
   "task-summary": "warning",
   "task-behaviour": "warning",
   "task-overlap": "warning",
-  "automated-test-duplicates-check": "warning",
   "criterion-critical-review": "warning",
   "change-path-excluded": "warning",
   "generated-command": "warning",
-  "criterion-tests-path": "warning",
-  "criterion-check-tests": "warning",
   "criterion-review": "warning",
   "missing-section": "warning",
   "unfolded-section": "warning",

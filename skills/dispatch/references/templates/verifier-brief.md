@@ -14,7 +14,7 @@ Give the strongest proof that the change works for the people who use it, at a c
 Cover every REQ in scope with a claim or a `not proved` row.
 
 <!-- credited -->
-These checks have a recorded pass on this exact tree; rerun none: {{credited}}.
+These plan checks have a recorded pass on this exact tree; rerun none: {{credited}}.
 <!-- /credited -->
 <!-- no-credited -->
 No check has a recorded pass on this tree. Run the repository's own checks once, store their output in `{{cycleDir}}`, record one baseline row graded `tested`, or `failed` with its issue, and credit that run like a recorded pass: rerun none.
@@ -34,7 +34,7 @@ Verify types are examples of proof, never steps or a required set: use none, sev
 
 ## Verifiers
 
-Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most {{concurrency}} at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `{{cycleDir}}`. Each launches nothing and writes only there. Check their evidence before you grade.
+Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most {{concurrency}} at once; lanes changing one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `{{cycleDir}}`. Each launches none and writes only there. Check their evidence before you grade.
 
 You write only under `{{evidenceDir}}` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning.
 

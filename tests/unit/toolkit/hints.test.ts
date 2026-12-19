@@ -28,7 +28,6 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  checks,
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
@@ -63,29 +62,15 @@ const PLAN_SOURCE = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] A works",
-  "- [SC2] B works",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/a.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: src/b.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] A works (REQ-1 · check)",
+  "- [SC2] B works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
   '- `node -e "process.exit(0)"`',
   "",
   "</details>",
@@ -1242,11 +1227,8 @@ describe("stepHint state machine and router hint envelope", () => {
 
       // Active launch -> undefined
       const loadedPlan = loadPlan(foldLedger(f.session), manifest);
-      const planChecks = checks(loadedPlan);
-
-      const digestFor = (criterion: string) =>
-        defined(planChecks.find((row) => row.criterion === criterion))
-          .commandDigest;
+      // The one plan command: every criterion and the contract section name it.
+      const command = defined(loadedPlan.checks[0]);
 
       const t1Section = taskSection(loadedPlan, "T1");
       const t2Section = taskSection(loadedPlan, "T2");
@@ -1422,8 +1404,7 @@ describe("stepHint state machine and router hint envelope", () => {
           by: "tool",
           key: "ev-t2",
           data: {
-            criterion: "SC2",
-            commandDigest: digestFor("SC2"),
+            command,
             tree: COMMIT_C,
             clean: true,
             before: COMMIT_C,
@@ -1584,7 +1565,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
         const baseFold = foldLedger(fDone.session);
 
-        const withEvidence = (criterion: string, extra: JsonObject) => ({
+        const withEvidence = (extra: JsonObject) => ({
           ...baseFold,
           lastSeq: baseFold.lastSeq + 1,
           records: [
@@ -1593,8 +1574,7 @@ describe("stepHint state machine and router hint envelope", () => {
               baseFold.lastSeq + 1,
               "evidence",
               {
-                criterion,
-                commandDigest: digestFor(criterion),
+                command,
                 tree: COMMIT_B,
                 clean: true,
                 before: COMMIT_B,
@@ -1611,7 +1591,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", { exit: 1 }),
+            fold: withEvidence({ exit: 1 }),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_B),
@@ -1623,7 +1603,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", { clean: false }),
+            fold: withEvidence({ clean: false }),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_B),
@@ -1635,19 +1615,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", { after: COMMIT_C }),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        assert.equal(
-          stepHint({
-            phases: {},
-            fold: withEvidence("SC2", {}),
+            fold: withEvidence({ after: COMMIT_C }),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_B),
@@ -1660,7 +1628,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", {}),
+            fold: withEvidence({}),
             current: hDone,
             action: "status show",
             result: okResult(),
@@ -1673,7 +1641,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", {}),
+            fold: withEvidence({}),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_C),
@@ -1686,7 +1654,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", {}),
+            fold: withEvidence({}),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_B, { clean: false }),
@@ -1699,7 +1667,7 @@ describe("stepHint state machine and router hint envelope", () => {
         assert.equal(
           stepHint({
             phases: {},
-            fold: withEvidence("SC1", {}),
+            fold: withEvidence({}),
             current: hDone,
             action: "check run",
             result: checkResult(COMMIT_B),
@@ -1960,7 +1928,7 @@ describe("stepHint state machine and router hint envelope", () => {
     }
   });
 
-  test("requires matching post-fix single-tree evidence for all automated criteria of a done task and allows review-only done tasks", async () => {
+  test("requires a pass of every plan command on the live post-fix tree and allows plans that list no command", async () => {
     const multiPlan = [
       "# Plan",
       "",
@@ -1981,34 +1949,16 @@ describe("stepHint state machine and router hint envelope", () => {
       "",
       "## Success Criteria",
       "",
-      "- [SC1] A check one",
-      "- [SC2] A check two",
-      "- [SC3] B check",
-      "",
-      "<details>",
-      "<summary>Verification fields (3)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: src/a.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "- [SC2]",
-      "  - Changes: src/a.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "- [SC3]",
-      "  - Changes: src/b.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "",
-      "</details>",
+      "- [SC1] A check one (REQ-1 · check)",
+      "- [SC2] A check two (REQ-1 · check)",
+      "- [SC3] B check (REQ-1 · check)",
       "",
       "## Agent Details",
       "",
       "<details>",
       "<summary>Worker constraints, automated tests & design traceability</summary>",
       "",
-      "### Automated Tests & Seams",
+      "### Checks & Seams",
       '- `node -e "process.exit(0)"`',
       "",
       "</details>",
@@ -2087,10 +2037,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       const loaded = loadPlan(foldLedger(f.session), manifest);
-      const planChecks = checks(loaded);
-
-      const digest = (id: string) =>
-        defined(planChecks.find((row) => row.criterion === id)).commandDigest;
+      const command = defined(loaded.checks[0]);
 
       const t1Sec = taskSection(loaded, "T1");
       const t2Sec = taskSection(loaded, "T2");
@@ -2165,22 +2112,21 @@ describe("stepHint state machine and router hint envelope", () => {
         f.deps
       );
 
-      // Multi-criterion done task with one criterion passing and the other missing -> undefined
+      // A failing command on the done task's tree -> undefined
       await appendRecords(
         f.session,
         {
           kind: "evidence",
           by: "tool",
-          key: "ev-sc1-only",
+          key: "ev-fail",
           data: {
-            criterion: "SC1",
-            commandDigest: digest("SC1"),
+            command,
             tree: COMMIT_B,
             clean: true,
             before: COMMIT_B,
             after: COMMIT_B,
-            exit: 0,
-            path: ".state/evidence/sc1.json",
+            exit: 1,
+            path: ".state/evidence/fail.json",
           },
         },
         f.deps
@@ -2198,26 +2144,7 @@ describe("stepHint state machine and router hint envelope", () => {
         undefined
       );
 
-      // Partial failure followed by repair fix record and subset rerun -> undefined (stale pre-fix SC1 and mismatched live tree)
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-sc2-fail",
-          data: {
-            criterion: "SC2",
-            commandDigest: digest("SC2"),
-            tree: COMMIT_B,
-            clean: true,
-            before: COMMIT_B,
-            after: COMMIT_B,
-            exit: 1,
-            path: ".state/evidence/sc2-fail.json",
-          },
-        },
-        f.deps
-      );
+      // A repair fix record follows the failure
       await appendRecords(
         f.session,
         {
@@ -2232,21 +2159,22 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
+      // A pass on a tree other than the live one -> undefined
+      const treeD = "d".repeat(40);
       await appendRecords(
         f.session,
         {
           kind: "evidence",
           by: "tool",
-          key: "ev-sc2-subset",
+          key: "ev-diff-tree",
           data: {
-            criterion: "SC2",
-            commandDigest: digest("SC2"),
-            tree: COMMIT_C,
+            command,
+            tree: treeD,
             clean: true,
-            before: COMMIT_C,
-            after: COMMIT_C,
+            before: treeD,
+            after: treeD,
             exit: 0,
-            path: ".state/evidence/sc2-pass.json",
+            path: ".state/evidence/sc1-d.json",
           },
         },
         f.deps
@@ -2264,50 +2192,15 @@ describe("stepHint state machine and router hint envelope", () => {
         undefined
       );
 
-      // Rerun SC1 on a different tree than SC2 -> undefined
-      const treeD = "d".repeat(40);
+      // A pass on the live post-fix tree -> emits Land T2
       await appendRecords(
         f.session,
         {
           kind: "evidence",
           by: "tool",
-          key: "ev-sc1-diff-tree",
+          key: "ev-same-tree",
           data: {
-            criterion: "SC1",
-            commandDigest: digest("SC1"),
-            tree: treeD,
-            clean: true,
-            before: treeD,
-            after: treeD,
-            exit: 0,
-            path: ".state/evidence/sc1-d.json",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        stepHint({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "check run",
-          result: checkResult(treeD),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Rerun SC1 on the same post-fix tree as SC2 -> emits Land T2
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-sc1-same-tree",
-          data: {
-            criterion: "SC1",
-            commandDigest: digest("SC1"),
+            command,
             tree: COMMIT_C,
             clean: true,
             before: COMMIT_C,
@@ -2356,7 +2249,7 @@ describe("stepHint state machine and router hint envelope", () => {
           action: "worktree land",
           result: okResult({
             task: "T1",
-            check: checkResult(treeD).value,
+            check: checkResult("e".repeat(40)).value,
           }),
           session: f.session,
           manifest,
@@ -2376,7 +2269,7 @@ describe("stepHint state machine and router hint envelope", () => {
         undefined
       );
 
-      // Discriminating post-fix seq test: both pass on COMMIT_B before fix, then check run on COMMIT_B without post-fix evidence yields undefined until both rerun after fix
+      // Discriminating post-fix seq test: the pass on COMMIT_B precedes the fix, so a check run on COMMIT_B yields undefined until the command passes again after the fix
       const fPostFix = sessionFixture({ memory: true });
 
       try {
@@ -2512,35 +2405,15 @@ describe("stepHint state machine and router hint envelope", () => {
           {
             kind: "evidence",
             by: "tool",
-            key: "pre-sc1",
+            key: "pre-pass",
             data: {
-              criterion: "SC1",
-              commandDigest: digest("SC1"),
+              command,
               tree: COMMIT_B,
               clean: true,
               before: COMMIT_B,
               after: COMMIT_B,
               exit: 0,
               path: ".state/evidence/pre1.json",
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "evidence",
-            by: "tool",
-            key: "pre-sc2",
-            data: {
-              criterion: "SC2",
-              commandDigest: digest("SC2"),
-              tree: COMMIT_B,
-              clean: true,
-              before: COMMIT_B,
-              after: COMMIT_B,
-              exit: 0,
-              path: ".state/evidence/pre2.json",
             },
           },
           fPostFix.deps
@@ -2575,35 +2448,15 @@ describe("stepHint state machine and router hint envelope", () => {
           {
             kind: "evidence",
             by: "tool",
-            key: "post-sc1",
+            key: "post-pass",
             data: {
-              criterion: "SC1",
-              commandDigest: digest("SC1"),
+              command,
               tree: COMMIT_B,
               clean: true,
               before: COMMIT_B,
               after: COMMIT_B,
               exit: 0,
               path: ".state/evidence/post1.json",
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "evidence",
-            by: "tool",
-            key: "post-sc2",
-            data: {
-              criterion: "SC2",
-              commandDigest: digest("SC2"),
-              tree: COMMIT_B,
-              clean: true,
-              before: COMMIT_B,
-              after: COMMIT_B,
-              exit: 0,
-              path: ".state/evidence/post2.json",
             },
           },
           fPostFix.deps
@@ -2624,12 +2477,12 @@ describe("stepHint state machine and router hint envelope", () => {
         fPostFix.cleanup();
       }
 
-      // Stale commandDigest after Check command edit on disk (plan re-approved so Row 8 gate passes and only commandDigest causes omission) -> undefined
+      // A listed command edited on disk has no pass (plan re-approved so Row 8 gate passes) -> undefined
       f.artifact(
         "p.plan.md",
         multiPlan.replace(
-          '- [SC1]\n  - Changes: src/a.ts\n  - Check: `node -e "process.exit(0)"`',
-          '- [SC1]\n  - Changes: src/a.ts\n  - Check: `node -e "process.exit(0)" -- --updated`'
+          '- `node -e "process.exit(0)"`',
+          '- `node -e "process.exit(0)" -- --updated`'
         )
       );
 
@@ -2686,29 +2539,16 @@ describe("stepHint state machine and router hint envelope", () => {
       "",
       "## Success Criteria",
       "",
-      "- [SC1] Docs reviewed",
-      "- [SC2] B works",
-      "",
-      "<details>",
-      "<summary>Verification fields (2)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: src/a.ts",
-      "  - Evidence: review",
-      "- [SC2]",
-      "  - Changes: src/b.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "",
-      "</details>",
+      "- [SC1] Docs reviewed (REQ-1 · review)",
+      "- [SC2] B works (REQ-1 · review)",
       "",
       "## Agent Details",
       "",
       "<details>",
       "<summary>Worker constraints, automated tests & design traceability</summary>",
       "",
-      "### Automated Tests & Seams",
-      '- `node -e "process.exit(0)"`',
+      "### Checks & Seams",
+      "- None: every criterion is reviewed.",
       "",
       "</details>",
       "",

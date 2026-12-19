@@ -429,6 +429,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
         verificationContext: {
           seams: ["tests/a.test.ts"],
           executedChecks: ["npm test"],
+          waivedChecks: [],
           inspectedChecks: [],
           declaredUnrunChecks: [],
         },
@@ -464,7 +465,8 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "Overlap:",
         "Seams:",
         "### Constraints",
-        "### Automated Tests & Seams",
+        "### Checks & Seams",
+        "Test paths:",
         "### Technical-Design Traceability",
       ]) {
         assert.ok(template.includes(label));
@@ -472,31 +474,23 @@ test("templates: skeletons parse under layered lint", async (t) => {
 
       let source = skeletonOf(template);
 
-      // NOTE: a spec-pinned plan holds no design traceability, and a check criterion holds no review or integration field; each command line replaces the option list.
+      // NOTE: a spec-pinned plan holds no design traceability, and a check criterion holds no review or integration field; the command line replaces the `None:` option.
       source = source
         .replaceAll(
-          /\n {2}- (?:Tests|Review|Enforcement infeasibility|Integration):.*/gu,
+          /\n {2}- (?:Review|Enforcement infeasibility|Integration):.*/gu,
           ""
         )
         .replace(
           /\n### Technical-Design Traceability\n[\s\S]*?(?=\n\n<\/details>)/u,
           ""
         )
-        .replace("\n- Covered by criteria\n- None: <reason>", "")
+        .replace("\n- None: <reason>", "")
         .replace("<one executable command>", "npm run lint")
         .replace(
-          "<checkable outcome> (REQ-<n> · <check|inspect|review>)",
+          "<checkable outcome> (REQ-<n>[, REQ-<n>...] · <check|inspect|review>)",
           "Output stays usable (REQ-1 · check)"
         )
-        .replace("Verification fields (<n>)", "Verification fields (1)")
-        .replace("REQ-<n>[, REQ-<n>...]", "REQ-1")
-        .replace(
-          "  - Changes: <relative-path>[, <relative-path>...]",
-          "  - Changes: src/new.ts, src/edit.ts, src/delete.ts, src/generated.ts"
-        )
-        .replace("Check: `<command>`", "Check: `npm test`")
-        .replace("Evidence: <check|inspect|review>", "Evidence: check")
-        .replace("<yes|no>", "yes")
+        .replace("<directory or file>[, <directory or file>...]", "qa/")
         .replace("<test entry point>[, <test entry point>...]", "none")
         .replace("<shared limit every task must preserve>", "Keep API.");
 
@@ -562,6 +556,16 @@ test("templates: skeletons parse under layered lint", async (t) => {
       );
       assert.deepEqual(brief.task.behaviour, ["Keep output usable."]);
       assert.deepEqual(brief.task.constraints, ["Keep API."]);
+      assert.deepEqual(result.plan.checks, ["npm run lint"]);
+      assert.deepEqual(result.plan.testPaths, ["qa"]);
+      assert.deepEqual(
+        result.plan.criteria.map(({ id, evidence, satisfies }) => [
+          id,
+          evidence,
+          satisfies,
+        ]),
+        [["SC1", "check", ["REQ-1"]]]
+      );
       assert.match(
         defined(brief.changes[1]).note,
         /Invariants:.*exception: keep deprecated flag/u
@@ -1079,7 +1083,7 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     "{{reportPath}}",
   ]);
   // NOTE: parity: integrate.ts parses this JSON object from the cleanup reply.
-  assert.ok(brief.includes('{"removed": [], "deleted": 0, "merged": 0}'));
+  assert.ok(brief.includes('{"deleted": 0, "merged": 0}'));
   assert.doesNotMatch(brief, /\]\(/u);
 
   const slots = {
@@ -1113,7 +1117,7 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     assert.equal(rendered.includes(slots.lanePaths), mode === "diff", mode);
     assert.equal(rendered.includes(slots.laneReports), mode === "sweep", mode);
     assert.equal(rendered.includes(slots.reportPath), mode !== "single", mode);
-    assert.ok(rendered.includes('{"removed": [], "deleted": 0, "merged": 0}'));
+    assert.ok(rendered.includes('{"deleted": 0, "merged": 0}'));
   }
 });
 

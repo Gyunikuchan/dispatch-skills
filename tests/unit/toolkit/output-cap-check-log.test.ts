@@ -33,26 +33,15 @@ const PLAN = [
   "",
   "## Success Criteria",
   "",
-  ...IDS.map((id) => `- [${id}] Works`),
-  "",
-  "<details>",
-  `<summary>Verification fields (${IDS.length})</summary>`,
-  "",
-  ...IDS.flatMap((id) => [
-    `- [${id}]`,
-    "  - Changes: src/file.ts",
-    `  - Check: \`node -e "process.stdout.write('x'.repeat(${OUTPUT_BYTES}))"\``,
-    "  - Evidence: check",
-  ]),
-  "",
-  "</details>",
+  ...IDS.map((id) => `- [${id}] Works (REQ-1 · check)`),
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  `- \`node -e "process.stdout.write('x'.repeat(${OUTPUT_BYTES}))"\``,
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
@@ -98,18 +87,19 @@ test("a check run keeps the full 200 KB output of each check in its log file whi
     const { checks } = readJson(
       defined(output.path),
       withFields({
-        checks: listOf(
-          withFields({ criterion: text, logPath: optional(text) })
-        ),
+        checks: listOf(withFields({ command: text, logPath: optional(text) })),
       })
     );
 
-    assert.equal(checks.length, IDS.length + 1);
+    // The five criteria name one command, which the plan lists once beside the contract command.
+    assert.equal(checks.length, 2);
 
-    for (const check of checks.filter((row) => row.criterion !== "contract")) {
+    for (const check of checks.filter((row) =>
+      row.command.includes("repeat(")
+    )) {
       assert.ok(
         fs.statSync(narrow(check.logPath, text)).size >= OUTPUT_BYTES,
-        `${check.criterion} keeps its whole output`
+        `${check.command} keeps its whole output`
       );
     }
   } finally {

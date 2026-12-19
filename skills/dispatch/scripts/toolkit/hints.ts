@@ -4,7 +4,7 @@ import { strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
+import { commandStates } from "./evidence.ts";
 import type { Phases } from "./handler.ts";
 import {
   integrationRecord,
@@ -15,7 +15,7 @@ import {
 import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
-import { checks, loadPlan, taskCriteria, taskSection } from "./plan-view.ts";
+import { loadPlan, taskSection } from "./plan-view.ts";
 import { isPhase, latest, openEscalations } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
@@ -56,7 +56,6 @@ const verifiedLiveTree = (value: unknown) => {
         isRecord(row) &&
         row["clean"] === true &&
         row["before"] === row["after"] &&
-        row["exit"] === 0 &&
         row["tree"] === first
     )
     ? first
@@ -397,7 +396,7 @@ export const stepHint = ({
     );
   }
 
-  // Row 14: non-stale finished candidate ready after the last integrated task's automated criteria have passing clean check evidence on the verified check run tree after its done record and any fix or test-cleanup.
+  // Row 14: non-stale finished candidate ready after every plan check has a pass on the live tree or a waiver by name, the pass later than the last integrated task's done record and any fix or test-cleanup.
   const tasks = [
     ...new Set(
       fold.records
@@ -427,52 +426,43 @@ export const stepHint = ({
           record.seq > integration.seq && isPhase(record, "integrate", "done")
       );
 
-      if (lastDone) {
-        const taskCritIds = new Set(
-          // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-          taskCriteria(plan, String(lastDone.data["task"] ?? ""))
+      if (lastDone && plan.checks.length > 0) {
+        if (action !== "check run" && action !== "worktree land") {
+          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+          return undefined;
+        }
+
+        // Land nests the check run value under `check`.
+        const liveTree = verifiedLiveTree(
+          action === "worktree land" && isRecord(result.value)
+            ? result.value["check"]
+            : result.value
         );
 
-        const autoChecks = checks(plan).filter(
-          (check) =>
-            taskCritIds.has(check.criterion) && !skipsCheckEvidence(check)
+        if (liveTree === undefined || liveTree === "") {
+          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+          return undefined;
+        }
+
+        const lastFix = fold.records.findLast(
+          (record) =>
+            record.seq > lastDone.seq &&
+            isPhase(record, "integrate", "fix", "test-cleanup")
         );
 
-        if (autoChecks.length > 0) {
-          if (action !== "check run" && action !== "worktree land") {
-            // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-            return undefined;
-          }
+        const minSeq = lastFix?.seq ?? lastDone.seq;
 
-          // Land nests the check run value under `check`.
-          const liveTree = verifiedLiveTree(
-            action === "worktree land" && isRecord(result.value)
-              ? result.value["check"]
-              : result.value
-          );
+        const states = commandStates(fold, plan.checks, {
+          headTree: liveTree,
+          testedTree: liveTree,
+        });
 
-          if (liveTree === undefined || liveTree === "") {
-            // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-            return undefined;
-          }
-
-          const lastFix = fold.records.findLast(
-            (record) =>
-              record.seq > lastDone.seq &&
-              isPhase(record, "integrate", "fix", "test-cleanup")
-          );
-
-          const minSeq = lastFix?.seq ?? lastDone.seq;
-          const evs = autoChecks.map((check) => strictEvidence(fold, check));
-
-          if (
-            evs.some(
-              (ev) => !ev || ev.seq <= minSeq || ev.data["tree"] !== liveTree
-            )
-          ) {
-            // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-            return undefined;
-          }
+        if (
+          states.missing.length > 0 ||
+          states.passed.some(({ seq }) => seq <= minSeq)
+        ) {
+          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+          return undefined;
         }
       }
 

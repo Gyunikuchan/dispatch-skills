@@ -52,21 +52,9 @@ export const isUtilityTable = (
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
-const isStringMap = (value: unknown): value is Record<string, string> =>
-  isRecord(value) &&
-  Object.values(value).every((item) => typeof item === "string");
-
 export const stringList = (value: unknown) => {
   if (!isStringList(value)) {
     throw new TypeError("Expected an array of strings");
-  }
-
-  return value;
-};
-
-export const stringMap = (value: unknown) => {
-  if (!isStringMap(value)) {
-    throw new TypeError("Expected a string map");
   }
 
   return value;

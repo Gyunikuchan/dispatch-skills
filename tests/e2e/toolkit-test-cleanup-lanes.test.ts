@@ -36,15 +36,16 @@ import {
 // SECTION: Test cleanup classification
 // `brief test-cleanup` classifies the integration diff itself: a diff with no test path appends the skip checkpoint, any other diff renders the brief.
 
-const pinnedPlan = planSource
-  .replace(
-    "#### [MODIFY] src/file.ts",
-    "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] docs/pinned.md"
-  )
-  .replace(
-    "  - Changes: src/file.ts",
-    "  - Changes: src/file.ts, docs/pinned.md"
-  );
+const pinnedPlan = planSource.replace(
+  "#### [MODIFY] src/file.ts",
+  "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] docs/pinned.md"
+);
+
+assert.notEqual(
+  pinnedPlan,
+  planSource,
+  "the changed file heading is in the plan"
+);
 
 const isClassified = withFields({
   skipped: flag,
@@ -244,36 +245,17 @@ const lanePlan = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "- [SC2] Legacy works",
-  "- [SC3] Other works",
-  "",
-  "<details>",
-  "<summary>Verification fields (3)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts, tests/a.test.ts, tests/b.test.ts",
-  "  - Tests: tests/a.test.ts, tests/b.test.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: tests/legacy.test.ts",
-  "  - Tests: tests/legacy.test.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "- [SC3]",
-  "  - Changes: src/other.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
+  "- [SC2] Legacy works (REQ-1 · check)",
+  "- [SC3] Other works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  '- `node -e "process.exit(0)"`',
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
@@ -355,7 +337,7 @@ const laneFolder = (r: Repo) => path.join(r.session, ".state/cleanup");
 
 const head = (r: Repo) => r.git(["rev-parse", "HEAD"], r.integration);
 
-test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane, sweeps an untouched declared test and records one checkpoint that survives a crash", async () => {
+test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane, sweeps an untouched test and records one checkpoint that survives a crash", async () => {
   const r = await integratedLarge();
 
   try {
@@ -373,25 +355,21 @@ test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane
     assert.notEqual(retried.reportPath, first.reportPath);
 
     fs.writeFileSync(path.join(r.integration, "tests/a.test.ts"), "a\n");
-    writeLaneReport(retried.reportPath, { removed: [], deleted: 1, merged: 0 });
+    writeLaneReport(retried.reportPath, { deleted: 1, merged: 0 });
 
     const second = await nextLane(r);
 
     assert.deepEqual([second.id, second.paths], ["L2", ["tests/b.test.ts"]]);
 
     fs.rmSync(path.join(r.integration, "tests/b.test.ts"));
-    writeLaneReport(second.reportPath, { removed: [], deleted: 2, merged: 1 });
+    writeLaneReport(second.reportPath, { deleted: 2, merged: 1 });
 
     const sweep = await nextLane(r);
 
     assert.deepEqual([sweep.id, sweep.paths], ["sweep", []]);
 
     fs.rmSync(path.join(r.integration, legacyTest));
-    writeLaneReport(sweep.reportPath, {
-      removed: ["SC1", "SC2"],
-      deleted: 1,
-      merged: 0,
-    });
+    writeLaneReport(sweep.reportPath, { deleted: 1, merged: 0 });
 
     const finished = await nextLaneStep(r);
     const reports = defined(finished.reports);
@@ -435,19 +413,11 @@ test("lane-mode test cleanup runs lanes in order, relaunches an interrupted lane
       [
         recorded["from"],
         recorded["to"],
-        recorded["removed"],
         recorded["deleted"],
         recorded["merged"],
         recorded["reason"],
       ],
-      [
-        before,
-        committed,
-        ["SC1", "SC2"],
-        4,
-        1,
-        "test cleanup: deleted 4, merged 1, removed SC1, SC2",
-      ]
+      [before, committed, 4, 1, "test cleanup: deleted 4, merged 1"]
     );
 
     assert.ok(!fs.existsSync(laneFolder(r)));

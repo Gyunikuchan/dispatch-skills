@@ -6,9 +6,8 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { isGitObjectId } from "./domain/ids.ts";
-import { isTestPath } from "./domain/plan-lint.ts";
-import type { PlanCriterion } from "./domain/types.ts";
-import { matchesDeclared } from "./evidence.ts";
+import { isCleanupOwned } from "./evidence.ts";
+import type { CleanupScope } from "./evidence.ts";
 import { splitPaths } from "./git.ts";
 import {
   integrationClosedOrDelivered,
@@ -23,22 +22,11 @@ import type { Fold } from "./records.ts";
 
 // SECTION: Cleanup-owned paths
 
-/** The paths a cleanup worker may edit: test-like paths and every declared `Tests:` path, the rule that `--helper-cleanup` also applies. */
-export const isCleanupOwned = (
-  file: string,
-  criteria: readonly Pick<PlanCriterion, "tests">[]
-) =>
-  isTestPath(file) ||
-  matchesDeclared(
-    file,
-    criteria.flatMap((criterion) => criterion.tests)
-  );
-
 /** The dirty paths that no cleanup worker may leave behind, so a commit never stages them. */
 export const nonCleanupPaths = (
   dirty: readonly string[],
-  criteria: readonly Pick<PlanCriterion, "tests">[]
-) => dirty.filter((file) => !isCleanupOwned(file, criteria));
+  scope: CleanupScope
+) => dirty.filter((file) => !isCleanupOwned(file, scope));
 
 // SECTION: Lane plan
 
@@ -345,33 +333,26 @@ export const readLaneState = async (
 // SECTION: Lane reports
 
 export interface CleanupCounts {
-  removed: string[];
   deleted: number;
   merged: number;
 }
 
 /** What a cleanup commit rejects in the single-worker payload. */
 export const CLEANUP_OBJECT_HINT =
-  'input requires a readable test-cleanup JSON object: {"removed": ["SC<n>"], "deleted": <count>, "merged": <count>}';
+  'input requires a readable test-cleanup JSON object: {"deleted": <count>, "merged": <count>}';
 
-/** The cleanup object with exactly `removed`, `deleted` and `merged`, its `removed` sorted; undefined for any other shape. */
+/** The cleanup object with exactly `deleted` and `merged`; undefined for any other shape. */
 export const cleanupObject = (value: unknown): CleanupCounts | undefined => {
   if (
     !isRecord(value) ||
-    Object.keys(value).toSorted().join(",") !== "deleted,merged,removed"
+    Object.keys(value).toSorted().join(",") !== "deleted,merged"
   ) {
     return undefined;
   }
 
-  const { removed, deleted, merged } = value;
+  const { deleted, merged } = value;
 
-  return Array.isArray(removed) &&
-    removed.every(isNonBlank) &&
-    new Set(removed).size === removed.length &&
-    isCount(deleted) &&
-    isCount(merged)
-    ? { removed: removed.toSorted(), deleted, merged }
-    : undefined;
+  return isCount(deleted) && isCount(merged) ? { deleted, merged } : undefined;
 };
 
 /** The body of the report's last ```` ```json ```` block, or undefined when none opens or closes or text other than whitespace follows it; fence lines match when trimmed, so padding and CRLF pass. */
@@ -393,8 +374,7 @@ const trailingJsonBlock = (text: string) => {
 /** The counts of a valid report, or why the report leaves its lane unfinished. */
 const readReport = (
   session: string,
-  relative: string,
-  planIds: readonly string[]
+  relative: string
 ):
   | { cleanup: CleanupCounts; problem: null }
   | { cleanup: null; problem: string } => {
@@ -440,14 +420,7 @@ const readReport = (
     };
   }
 
-  const unknown = counts.removed.find((id) => !planIds.includes(id));
-
-  return unknown === undefined
-    ? { cleanup: counts, problem: null }
-    : {
-        cleanup: null,
-        problem: `report ${relative} removes unknown criterion ${unknown}`,
-      };
+  return { cleanup: counts, problem: null };
 };
 
 interface LaneProgress {
@@ -463,8 +436,7 @@ interface LaneProgress {
 /** Each lane's current report: a lane finishes on a valid current report, and the sweep only when it also postdates every diff-lane attempt. A lane whose latest attempt is its second and has no valid report is capped and finished too. */
 const laneProgress = (
   session: string,
-  manifest: LaneManifest,
-  planIds: readonly string[]
+  manifest: LaneManifest
 ): LaneProgress[] => {
   const lastDiffAttempt = Math.max(
     0,
@@ -487,7 +459,7 @@ const laneProgress = (
       };
     }
 
-    const read = readReport(session, attempt.report, planIds);
+    const read = readReport(session, attempt.report);
 
     const capped =
       read.cleanup === null && lane.attempts.length >= MAX_ATTEMPTS;
@@ -527,12 +499,8 @@ export interface LaneLaunch {
 }
 
 /** The next unfinished lane in lane order, recorded as a new attempt with a fresh report path; null with every current report path once all lanes finished. A capped lane counts as finished. Each invalid current report adds one warning. */
-export const launchNextLane = (
-  session: string,
-  manifest: LaneManifest,
-  planIds: readonly string[]
-) => {
-  const progress = laneProgress(session, manifest, planIds);
+export const launchNextLane = (session: string, manifest: LaneManifest) => {
+  const progress = laneProgress(session, manifest);
 
   const warnings = laneWarnings(progress);
 
@@ -583,13 +551,12 @@ const invalidInput = (message: string) =>
 
 const RERUN = "rerun `brief test-cleanup`";
 
-/** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts and the sweep's `removed`. A capped diff lane adds no counts; a capped sweep takes the union of the finished diff lanes' `removed`. */
+/** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts. A capped lane adds no counts. */
 export const resolveCleanup = (
   session: string,
   state: LaneStateRead,
   payload: unknown,
-  from: string,
-  planIds: readonly string[]
+  from: string
 ) => {
   if (state.kind === "none" || state.kind === "stale") {
     const single = cleanupObject(payload);
@@ -605,7 +572,7 @@ export const resolveCleanup = (
     throw invalidInput(`The lane state does not match this checkout; ${RERUN}`);
   }
 
-  const progress = laneProgress(session, state.manifest, planIds);
+  const progress = laneProgress(session, state.manifest);
 
   const current = progress
     .map(({ report }) => report ?? "")
@@ -628,17 +595,8 @@ export const resolveCleanup = (
     );
   }
 
-  const sweep = present(progress.at(-1), "sweep progress").cleanup;
-
-  const removed = sweep
-    ? sweep.removed
-    : [
-        ...new Set(progress.flatMap(({ cleanup }) => cleanup?.removed ?? [])),
-      ].toSorted();
-
   return {
     counts: {
-      removed,
       deleted: sum(progress.map(({ cleanup }) => cleanup?.deleted ?? 0)),
       merged: sum(progress.map(({ cleanup }) => cleanup?.merged ?? 0)),
     },

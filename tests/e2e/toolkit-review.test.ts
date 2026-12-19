@@ -393,7 +393,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
         "--reason",
         "no test cleanup needed",
         "--test-cleanup-json",
-        JSON.stringify({ removed: [], deleted: 0, merged: 0 }),
+        JSON.stringify({ deleted: 0, merged: 0 }),
       ]);
 
       assert.equal(receipt.exit, 0, JSON.stringify(receipt.output));
@@ -669,10 +669,8 @@ test("implementation review recovery reuses saved work", async () => {
           from: stray,
           fromTree: stray,
           to: stray,
-          removed: [],
           deleted: 0,
           merged: 0,
-          trees: {},
         },
       },
       f.deps

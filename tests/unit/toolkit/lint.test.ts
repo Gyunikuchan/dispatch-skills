@@ -48,29 +48,25 @@ const PLAN = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "",
-  "<details>",
-  "<summary>Verification fields (1)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  "  - Check: `node --test tests/file.test.ts`",
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  "- `node --test tests/file.test.ts`",
   "- `npm run lint`",
   "",
   "</details>",
   "",
 ].join("\n");
+
+// A criterion that names no requirement, which lint keeps as a warning.
+const UNTRACED_PLAN = PLAN.replace("(REQ-1 · check)", "(· check)");
+
+assert.notEqual(UNTRACED_PLAN, PLAN);
 
 const SPEC =
   "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n## Decisions\n### DEC-1 — Use it\n";
@@ -172,12 +168,12 @@ describe("lint severity", () => {
     {
       const a = await lint(
         "a.plan.md",
-        `${PLAN}\n## Review Findings & Resolutions\nold\n`
+        `${UNTRACED_PLAN}\n## Review Findings & Resolutions\nold\n`
       );
 
       const b = await lint(
         "b.plan.md",
-        `${PLAN}\n## Review Findings & Resolutions\nnew\n`
+        `${UNTRACED_PLAN}\n## Review Findings & Resolutions\nnew\n`
       );
 
       const spec = await lint("withFields.spec.md", SPEC);
@@ -496,25 +492,15 @@ const planOf = ({
     "",
     "## Success Criteria",
     "",
-    "- [SC1] Files work",
-    "",
-    "<details>",
-    "<summary>Verification fields (1)</summary>",
-    "",
-    "- [SC1]",
-    `  - Satisfies: ${satisfies.join(", ")}`,
-    `  - Changes: ${changes.join(", ")}`,
-    "  - Check: `node --test tests/file.test.ts`",
-    "  - Evidence: check",
-    "",
-    "</details>",
+    `- [SC1] Files work (${satisfies.join(", ")} · check)`,
     "",
     "## Agent Details",
     "",
     "<details>",
     "<summary>Worker constraints, automated tests & design traceability</summary>",
     "",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
+    "- `node --test tests/file.test.ts`",
     "- `npm run lint`",
     "",
     ...(traced
@@ -1499,18 +1485,14 @@ describe("lint run claims files", () => {
 // SECTION: Plan fixes
 
 // The bound spec requires REQ-1, so the clean plan cites it.
-const CLEAN_PLAN = PLAN.replace(
-  "  - Changes: src/file.ts\n",
-  "  - Satisfies: REQ-1\n  - Changes: src/file.ts\n"
-);
+const CLEAN_PLAN = PLAN;
 
 const FIX_PLAN = CLEAN_PLAN.replace(
   "| T1 | Change a file |",
   "| T1 | Old title |"
-).replace(
-  "- `npm run lint`",
-  "- `node --test tests/file.test.ts`\n- `npm run lint`"
 );
+
+assert.notEqual(FIX_PLAN, CLEAN_PLAN);
 
 const FIX_NAME = "fix.plan.md";
 
@@ -1548,37 +1530,6 @@ const fixFixture = async (t: { after: (fn: () => void) => void }) => {
 };
 
 describe("lint run --fix", () => {
-  test("lint run --fix syncs Task Map titles and removes repeated Automated Tests entries", async (t) => {
-    const { run, source } = await fixFixture(t);
-    const result = await run("--fix");
-
-    assert.equal(result.exit, 0, result.summary);
-
-    const value = readJson(
-      defined(result.path),
-      withFields({
-        hash: text,
-        errors: listOf(withFields({ code: text })),
-        warnings: listOf(withFields({ code: text })),
-        fixed: listOf(text),
-      })
-    );
-
-    assert.equal(value.fixed.length, 2);
-    assert.deepEqual(value.errors, []);
-
-    assert.ok(
-      !value.warnings.some(
-        (entry) => entry.code === "automated-test-duplicates-check"
-      )
-    );
-
-    assert.equal(source(), CLEAN_PLAN);
-
-    assert.equal(value.hash, artifactHash("plan", source()));
-    assert.match(result.summary, /fixed 2/u);
-  });
-
   test("lint run reports Task Map title drift as a warning and --fix then clears it", async (t) => {
     const { run, source } = await fixFixture(t);
 
@@ -1599,8 +1550,24 @@ describe("lint run --fix", () => {
       ["task-map-title"]
     );
 
-    await run("--fix");
+    const fix = await run("--fix");
+    assert.equal(fix.exit, 0, fix.summary);
+
+    const fixed = readJson(
+      defined(fix.path),
+      withFields({
+        hash: text,
+        errors: listOf(withFields({ code: text })),
+        fixed: listOf(text),
+      })
+    );
+
+    assert.equal(fixed.fixed.length, 1);
+    assert.deepEqual(fixed.errors, []);
+    assert.match(fix.summary, /fixed 1/u);
+
     assert.equal(source(), CLEAN_PLAN);
+    assert.equal(fixed.hash, artifactHash("plan", source()));
 
     const rerun = await run();
     const cleared = readJson(defined(rerun.path), shape);
@@ -1649,31 +1616,6 @@ describe("lint run --fix", () => {
         .readFileSync(path.join(f.root, "fix.plan.md"), "utf-8")
         .includes(
           String.raw`| T1 | Change a \| file | The file has the requested behavior. | none | SC1 |`
-        )
-    );
-  });
-
-  test("lint run --fix keeps the only Automated Tests entry even when a Check repeats it", async (t) => {
-    const { f } = await fixFixture(t);
-
-    const lone = FIX_PLAN.replace("- `npm run lint`\n", "");
-
-    assert.ok(lone.includes("- `node --test tests/file.test.ts`"));
-    const file = f.artifact("lone.plan.md", lone);
-    f.lines.length = 0;
-
-    const exit = await main(
-      ["lint", "run", file, "--fix", "--session", f.session],
-      f.deps
-    );
-
-    assert.equal(exit, 0, f.output().summary);
-
-    assert.ok(
-      fs
-        .readFileSync(file, "utf-8")
-        .includes(
-          "### Automated Tests & Seams\n- `node --test tests/file.test.ts`"
         )
     );
   });

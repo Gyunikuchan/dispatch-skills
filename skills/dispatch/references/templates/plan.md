@@ -88,23 +88,10 @@ _Affected consumers, inspected callers left unchanged, reversibility, persistent
 
 ## Success Criteria
 
-- [SC1] <checkable outcome> (REQ-<n> · <check|inspect|review>)
-
-<details>
-<summary>Verification fields (<n>)</summary>
-
-- [SC1]
-  - Satisfies: REQ-<n>[, REQ-<n>...]
-  - Changes: <relative-path>[, <relative-path>...]
-  - Tests: <relative-path>[, <relative-path>...]
-  - Check: `<command>`
-  - Evidence: <check|inspect|review>
-  - Parallel: <yes|no>
+- [SC1] <checkable outcome> (REQ-<n>[, REQ-<n>...] · <check|inspect|review>)
   - Review: <artifact: path; scenario: bounded inspection; pass: observable condition>
   - Enforcement infeasibility: <why deterministic enforcement is infeasible>
   - Integration: <why this criterion spans tasks>
-
-</details>
 
 ## Verification Plan
 
@@ -121,11 +108,11 @@ _Affected consumers, inspected callers left unchanged, reversibility, persistent
 
 - <shared limit every task must preserve>
 
-### Automated Tests & Seams
+### Checks & Seams
 
 - Seams: <test entry point>[, <test entry point>...]
+- Test paths: <directory or file>[, <directory or file>...]
 - `<one executable command>`
-- Covered by criteria
 - None: <reason>
 
 ### Technical-Design Traceability
@@ -146,13 +133,13 @@ _No reviews conducted yet._
 
 Codes in backticks are lint codes; each is a warning unless called a defect.
 
-- Layout: follow [authoring rules](quality-bar.md#spec) and the skeleton's section order (`section-order`). Omit empty optional sections; keep required machine sections and exact commands. Write no second human plan; set no word limit. Fold worker and machine bodies under labeled `<details>` blocks, tags on their own lines; a designated fold left out (task worker spec, criterion fields, `## Agent Details`) is an `unfolded-section` warning.
+- Layout: follow [authoring rules](quality-bar.md#spec) and the skeleton's section order (`section-order`). Omit empty optional sections; keep required machine sections and exact commands. Write no second human plan; set no word limit. Fold worker and machine bodies under labeled `<details>` blocks, tags on their own lines; a designated fold left out (task worker spec, `## Agent Details`) is an `unfolded-section` warning.
 
 - At a Glance: a table that repeats Task Map IDs is `glance-restates-task-map`; link `## Task Map` instead.
 
 - Task Map: one table with the skeleton's columns. Separate IDs with commas and escape a literal pipe as `\|`, also inside inline code. Keep paths in task details, because `Outcome` is a one-line deliverable. Titles match the `### T<n>` headings (`task-map-title`; `lint run --fix` syncs them). Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
 
-- Shared range: a [writer brief](writer-brief.md) embeds `## At a Glance`, `## Key Interfaces & Data` and `### Constraints` verbatim, the Task Map rows of the task, its direct prerequisites and dependents, then the task's `### T<n>` section, criteria and contract commands. Background, Key Decisions & Assumptions and Out of Scope stay out: put shared context in the embedded range and a binding decision in `### Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared interface outside the slice. A task names the path of each reference its writer must read first.
+- Shared range: a [writer brief](writer-brief.md) embeds `## At a Glance`, `## Key Interfaces & Data` and `### Constraints` verbatim, the Task Map rows of the task, its direct prerequisites and dependents, then the task's `### T<n>` section, its criteria and the command list. Background, Key Decisions & Assumptions and Out of Scope stay out: put shared context in the embedded range and a binding decision in `### Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared interface outside the slice. A task names the path of each reference its writer must read first.
 
 - Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:` and `Overlap:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](quality-bar.md#plan).
 
@@ -171,21 +158,15 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 - Triggers: a cost, size or scope trigger names an orchestrator ruling and its report; write a user stop only for a [user-gate class](../decision-frame.md#user-gate-boundaries).
   - Example: if a diff passes 400 lines, the orchestrator rules keep or split and reports it.
 
-- Success Criteria: a visible line without a fold entry, an entry without a line, or a repeated ID is a defect.
+- Success Criteria: one line per criterion, with no fold, so a reader sees every outcome without opening anything. State an observable outcome, then its requirements and evidence class in the trailing parenthesis, split by `·`: a missing or unknown class is a `criterion-evidence` defect and a missing requirement is `missing-satisfies`. Only `Review:`, `Enforcement infeasibility:` and `Integration:` may sit beneath a criterion; any other indented field or line is a `criterion-format` defect, because nothing reads it. A repeated ID is a `duplicate-id` defect.
 
-- Criteria mapping: exactly one task lists each criterion and covers its Changes, or the criterion carries `Integration:` when it spans tasks. A task-owned criterion needs Changes naming the task paths it proves; Check alone is a `criterion-task-changes` defect. Ownership names who changes the outcome, not who runs the evidence: a criterion whose `Review:` runs after integration stays with its task.
+- Criteria mapping: exactly one task lists each criterion in the Task Map, or the criterion carries `Integration:` when it spans tasks (`task-criteria`). Ownership names who changes the outcome, not who runs the evidence: a criterion whose `Review:` runs after integration stays with its task.
 
-- Evidence: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling, which a later repair makes stale; `review` only for human judgement, which the user records with `manual-complete`. `inspect` and `review` need `Review:` and no Check, also with `Integration:`; a `check` criterion needs a Check. Each `Review:` line carries `artifact:`, `scenario:` and `pass:`, and lint checks each line. The critical-review lint applies to `review` only.
+- Evidence: `check` when the plan's commands prove the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling, which a later repair makes stale; `review` only for human judgement, which the user records with `manual-complete`. `inspect` and `review` need `Review:` (`criterion-review`); a `check` criterion takes none, because commands prove it. Each `Review:` line carries `artifact:`, `scenario:` and `pass:`, and lint checks each line; repeat the field for another artifact. The critical-review lint applies to `review` only: `criterion-critical-review` asks for `Enforcement infeasibility:`, which no other class takes.
 
-- Check: list only this criterion's tests. Select by literal behaviour title with the runner's filter (e.g. `npx jest tests/a.test.ts -t "<title>"`), fail on zero selected tests, and run each filtered file unfiltered in another Check or under Automated Tests. A Check that names test-like paths but none of the criterion's runnable Tests is `criterion-check-tests`; aggregate Checks such as `npm test` are exempt. A Check command or test file name that contains a criterion or finding ID is `plan-id-in-test-name`.
+- Agent Details: one fold holds `### Constraints` (optional), `### Checks & Seams` (required) and `### Technical-Design Traceability` (design-bound plans); `## Verification Plan` holds only human `Manual Verification`, optional when empty. When the repo resolves its own packages through ignored installed or built files, a worktree can load them from the parent checkout, so a check can pass against code that is not delivered. Then record the repo's setup command under `### Constraints`: each writer runs it in its task worktree and the orchestrator in the integration worktree, each before the first command there that depends on it. Choose a command that leaves tracked files, such as a lockfile, unchanged (e.g. `npm ci`). A repo without such packages records nothing.
 
-- Tests: the criterion's runnable test files plus every support file (under `fixtures/`, `helpers/` or `mocks/`) it changes or needs, each also in its Changes (`criterion-tests-path`). Each Changes path, support files included, needs its task's file heading (`criterion-change-path` defect). `criterion-check-tests` ignores support files.
-
-- Parallel: `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
-
-- Agent Details: one fold holds `### Constraints` (optional), `### Automated Tests & Seams` (required) and `### Technical-Design Traceability` (design-bound plans); `## Verification Plan` holds only human `Manual Verification`, optional when empty. When the repo resolves its own packages through ignored installed or built files, a worktree can load them from the parent checkout, so a check can pass against code that is not delivered. Then record the repo's setup command under `### Constraints`: each writer runs it in its task worktree and the orchestrator in the integration worktree, each before the first command there that depends on it. Choose a command that leaves tracked files, such as a lockfile, unchanged (e.g. `npm ci`). A repo without such packages records nothing.
-
-- Automated Tests: each listed command is a contract command that writers run before submitting and `check run` records on the integrated tree, so list the host repository's fast lint and type check here; lint rejects a repeated Check. `- Covered by criteria` needs a criterion Check (`automated-tests-unavailable`).
+- Checks & Seams: list each command once, alone in its bullet, because `check run` runs every listed command once on the integrated tree; a repeat or an unreadable bullet is a `checks-command` defect. The list proves every `check` criterion, so a plan with one lists a command; `- None: <reason>` is only for a plan without one. List first the fast checks that each writer can run, such as the host repository's lint and type check, then the gates that need every task. Writers run the list before submitting, so name each gate that needs every task under `### Constraints` as integration-only: writers skip it, and `check run` still proves it. `Seams:` names the public entry points that tests use; a `check` criterion with no seam or `Seams: none` is `missing-seams`. `Test paths:` is optional: it names directories or files that the standard test patterns miss, so that test cleanup may edit them and late-fix re-checks treat them as tests; each entry is a safe relative path.
 
 - Technical-Design Traceability: increment plans only. `Increment ID and inherited contract` opens with the increment ID and summarizes its contract in your own words, because the review prompt shows the design's own `Affected contracts` and `Rollback boundary`; an empty summary is a `design-traceability` defect.
 

@@ -11,8 +11,6 @@ import {
   taskSection,
   checks,
   ownedPaths,
-  commandDigest,
-  taskCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
 
@@ -30,17 +28,8 @@ export const PLAN = [
   "- Purpose: implements behavior.",
   "",
   "## Success Criteria",
-  "- [SC1] File works",
   "",
-  "<details>",
-  "<summary>Verification fields (1)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
@@ -51,9 +40,9 @@ export const PLAN = [
   "",
   "- Keep the public API.",
   "",
-  "### Automated Tests & Seams",
-  "",
+  "### Checks & Seams",
   '- `node -e "process.exit(0)"`',
+  "",
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "### Technical-Design Traceability",
@@ -78,9 +67,9 @@ export const parsed = (source = PLAN) => {
 const inspectPlan = (...reviews: string[]) =>
   parsed(
     PLAN.replace(
-      "  - Evidence: check",
+      "- [SC1] File works (REQ-1 · check)",
       [
-        "  - Evidence: inspect",
+        "- [SC1] File works (REQ-1 · inspect)",
         ...reviews.map((review) => `  - Review: ${review}`),
       ].join("\n")
     )
@@ -90,16 +79,18 @@ const pathsOf = (...reviews: string[]) =>
   defined(checks(inspectPlan(...reviews))[0]).inspectPaths;
 
 describe("plan view", () => {
-  test("a task slice pairs each visible criterion outcome with its fold fields and drops fold wrappers", () => {
-    const source = PLAN.replace("| none | SC1 |", "| none | SC1, SC2 |")
-      .replace(
-        "- [SC1] File works",
-        "- [SC1] File works\n- [SC2] Whole suite stays green"
-      )
-      .replace(
-        "\n</details>\n\n## Agent Details",
-        "- [SC2]\n  - Changes: src/file.ts\n  - Check: `npm test`\n  - Evidence: check\n\n</details>\n\n## Agent Details"
-      );
+  test("a task slice pairs each criterion line with the indented fields written beneath it", () => {
+    const source = PLAN.replace(
+      "| none | SC1 |",
+      "| none | SC1, SC2 |"
+    ).replace(
+      "- [SC1] File works (REQ-1 · check)",
+      [
+        "- [SC1] File works (REQ-1 · check)",
+        "- [SC2] Whole suite stays green (REQ-1 · review)",
+        "  - Review: artifact: src/file.ts; scenario: read the suite; pass: it stays green",
+      ].join("\n")
+    );
 
     const plan = parsed(source);
     const selected = defined(selectTaskBrief(plan, "T1"));
@@ -107,36 +98,9 @@ describe("plan view", () => {
     assert.equal(
       taskParts(source, selected).criteria,
       [
-        "- [SC1] File works",
-        "  - Changes: src/file.ts",
-        '  - Check: `node -e "process.exit(0)"`',
-        "  - Evidence: check",
-        "",
-        "- [SC2] Whole suite stays green",
-        "  - Changes: src/file.ts",
-        "  - Check: `npm test`",
-        "  - Evidence: check",
-      ].join("\n")
-    );
-  });
-
-  test("a task slice keeps the fields written beneath a visible criterion when no fold exists", () => {
-    const source = PLAN.replace(
-      /\n<details>[\s\S]*?<\/details>\n/u,
-      "\n  - Changes: src/file.ts\n  - Check: `npm test`\n  - Evidence: check\n"
-    );
-
-    const result = parsePlan(source);
-    assert.ok(result.ok, JSON.stringify(result));
-
-    assert.ok(result.warnings.some((item) => item.code === "unfolded-section"));
-    assert.equal(
-      taskParts(source, defined(selectTaskBrief(result.plan, "T1"))).criteria,
-      [
-        "- [SC1] File works",
-        "  - Changes: src/file.ts",
-        "  - Check: `npm test`",
-        "  - Evidence: check",
+        "- [SC1] File works (REQ-1 · check)",
+        "- [SC2] Whole suite stays green (REQ-1 · review)",
+        "  - Review: artifact: src/file.ts; scenario: read the suite; pass: it stays green",
       ].join("\n")
     );
   });
@@ -145,13 +109,13 @@ describe("plan view", () => {
     const context = writerPlanContext(parsed(), "T1");
 
     assert.ok(context.includes("### Constraints\n\n- Keep the public API."));
-    assert.ok(!context.includes("Automated Tests"));
+    assert.ok(!context.includes("Checks & Seams"));
     assert.ok(!context.includes("Technical-Design Traceability"));
     assert.ok(!context.includes("<details>"));
     assert.ok(!context.includes("<summary>"));
   });
 
-  test("task identity ignores positions and tracks task behavior and command changes", () => {
+  test("task identity ignores positions and the command list, and tracks task behavior and criterion changes", () => {
     const plan = parsed();
     assert.deepEqual(ownedPaths(plan, "T1"), ["src/file.ts"]);
     assert.equal(
@@ -162,7 +126,10 @@ describe("plan view", () => {
     for (const source of [
       PLAN.replace("implements behavior", "implements new behavior"),
       PLAN.replace("File works", "File runs"),
-      PLAN.replace("process.exit(0)", "process.exit(1)"),
+      PLAN.replace(
+        "(REQ-1 · check)",
+        "(REQ-1 · inspect)\n  - Review: artifact: src/file.ts; scenario: read it; pass: it holds"
+      ),
     ]) {
       assert.notEqual(
         taskSection(plan, "T1"),
@@ -170,29 +137,37 @@ describe("plan view", () => {
       );
     }
 
-    assert.notEqual(
-      defined(checks(plan)[0]).commandDigest,
-      defined(
-        checks(parsed(PLAN.replace("process.exit(0)", "process.exit(1)")))[0]
-      ).commandDigest
+    // The command list is plan-wide, so a changed command never moves a task's identity.
+    assert.equal(
+      taskSection(plan, "T1"),
+      taskSection(
+        parsed(PLAN.replace("process.exit(0)", "process.exit(1)")),
+        "T1"
+      )
     );
+
     assert.deepEqual(
       checks(plan).map((c) => [c.criterion, c.commands.length]),
       [
-        ["SC1", 1],
-        ["contract", 1],
+        ["SC1", 2],
+        ["contract", 2],
       ]
     );
     assert.throws(() => ownedPaths(plan, "T99"), /unknown task/iu);
   });
 
-  test("checks retain evidence class without changing executable or contract digests", () => {
+  test("every command-run row holds the plan commands, and an inspect or review row holds none", () => {
+    const commands = [
+      'node -e "process.exit(0)"',
+      `node -e "process.stdout.write('contract')"`,
+    ];
+
     const executableChecks = checks(parsed());
 
     const reviewPlan = parsed(
       PLAN.replace(
-        "  - Evidence: check",
-        "  - Evidence: review\n  - Review: artifact: src/file.ts; scenario: inspect the change; pass: user records the result"
+        "(REQ-1 · check)",
+        "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: inspect the change; pass: user records the result"
       )
     );
 
@@ -201,28 +176,34 @@ describe("plan view", () => {
     const review = defined(reviewChecks[0]);
     const contract = defined(executableChecks[1]);
 
+    assert.deepEqual(parsed().checks, commands);
     assert.equal(executable.evidenceClass, "check");
+    assert.deepEqual(executable.commands, commands);
     assert.equal(review.evidenceClass, "review");
-    assert.deepEqual(review.commands, executable.commands);
-    assert.equal(review.commandDigest, executable.commandDigest);
+    assert.deepEqual(review.commands, []);
     assert.deepEqual(
       { evidenceClass: contract.evidenceClass, commands: contract.commands },
-      {
-        evidenceClass: "contract",
-        commands: [`node -e "process.stdout.write('contract')"`],
-      }
+      { evidenceClass: "contract", commands }
     );
-    assert.equal(
-      contract.commandDigest,
-      commandDigest({
-        criterion: contract.criterion,
-        commands: contract.commands,
-      })
+    // A review criterion runs no command; the section still lists both.
+    assert.deepEqual(reviewPlan.checks, commands);
+  });
+
+  test("a plan that lists no command has no contract row", () => {
+    const source = PLAN.replace(
+      "(REQ-1 · check)",
+      "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: inspect; pass: ok"
+    ).replace(
+      '- `node -e "process.exit(0)"`\n\n- `node -e "process.stdout.write(\'contract\')"`',
+      "- None: manual review only."
     );
-    assert.deepEqual(taskCriteria(parsed(), "T1"), ["SC1"]);
-    assert.throws(
-      () => taskCriteria(parsed(), "T99"),
-      /Unknown task T99; valid: T1/u
+
+    const plan = parsed(source);
+
+    assert.deepEqual(plan.checks, []);
+    assert.deepEqual(
+      checks(plan).map((row) => row.criterion),
+      ["SC1"]
     );
   });
 
@@ -262,20 +243,51 @@ describe("plan view", () => {
       }
     });
 
-    test("only inspect criteria carry paths, and neither task identity nor digests see the review lines", () => {
+    test("an inspect criterion carries the file-change paths of its owning task, and an Integration criterion none", () => {
+      const review = "  - Review: artifact: src/a.ts; scenario: one; pass: ok";
+
+      const source = PLAN.replace(
+        "| T1 | File | Works | none | SC1 |",
+        "| T1 | File | Works | none | SC1 |\n| T2 | Docs | Written | none | SC3 |"
+      )
+        .replace(
+          "#### [NEW] src/file.ts\n- Purpose: implements behavior.\n",
+          "#### [NEW] src/file.ts\n- Purpose: implements behavior.\n#### [DELETE] src/old.ts\n- Purpose: retires it.\n### T2 \u2014 Docs\n#### [NEW] docs/guide.md\n- Purpose: documents it.\n"
+        )
+        .replace(
+          "- [SC1] File works (REQ-1 · check)",
+          [
+            "- [SC1] File works (REQ-1 · inspect)",
+            review,
+            "- [SC2] Whole feature works (REQ-1 · inspect)",
+            review,
+            "  - Integration: spans both tasks.",
+            "- [SC3] Guide reads well (REQ-1 · inspect)",
+            review,
+          ].join("\n")
+        );
+
+      assert.notEqual(source, PLAN);
+
+      const rows = checks(parsed(source));
+
+      assert.deepEqual(
+        rows.map((row) => [row.criterion, row.taskPaths]),
+        [
+          ["SC1", ["src/file.ts", "src/old.ts"]],
+          ["SC2", []],
+          ["SC3", ["docs/guide.md"]],
+          ["contract", undefined],
+        ]
+      );
+    });
+
+    test("only inspect criteria carry paths, and task identity does not see the review lines", () => {
       assert.equal(defined(checks(parsed())[0]).inspectPaths, undefined);
+      assert.equal(defined(checks(parsed())[0]).taskPaths, undefined);
 
       const one = inspectPlan("artifact: src/a.ts; scenario: one; pass: ok");
 
-      const two = inspectPlan(
-        "artifact: src/a.ts; scenario: one; pass: ok",
-        "artifact: src/b.ts; scenario: two; pass: ok"
-      );
-
-      assert.equal(
-        defined(checks(one)[0]).commandDigest,
-        defined(checks(two)[0]).commandDigest
-      );
       assert.equal(
         taskSection(one, "T1"),
         taskSection(

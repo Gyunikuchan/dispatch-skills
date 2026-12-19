@@ -108,7 +108,7 @@ test("subsectionRanges stops at a sibling ###, a ##, or </details> and ignores o
     "### Constraints",
     "- one",
     "#### Deeper",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
     "- two",
     "### Constraints",
     "- three",

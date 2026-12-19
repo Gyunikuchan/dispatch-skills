@@ -28,7 +28,7 @@ Verify types are examples of proof, never steps or a required set: use none, sev
 
 ## Verifiers
 
-Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most 5 at once; lanes that change one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `<session>/verification/1`. Each launches nothing and writes only there. Check their evidence before you grade.
+Do small jobs yourself. Launch verifiers only when the time or context saved exceeds startup cost, at most 5 at once; lanes changing one resource run in turn. Each verifier brief carries its claims, their risks and its evidence directory in `<session>/verification/1`. Each launches none and writes only there. Check their evidence before you grade.
 
 You write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 

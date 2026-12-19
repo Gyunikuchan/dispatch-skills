@@ -10,7 +10,7 @@ Dispatch follows **Spec → Design (optional) → Plan → Implementation**. Eac
 | --- | --- |
 | **Spec** (mission brief) | Why the work matters: problem, requirements, acceptance conditions, constraints, alternatives, and your decisions. |
 | **Design** (optional strategy) | Architecture, component boundaries, risks, and ordered delivery increments. Optional `Grounding leads:` carry tentative hints to increment planning. |
-| **Plan** (tactics) | Concrete tasks, file ownership, prerequisites, `[SC<n>]` criteria, and `Check:` commands. |
+| **Plan** (tactics) | Concrete tasks, file ownership, prerequisites, `[SC<n>]` criteria, and the checks (commands) that prove them. |
 | **Implementation** | Code and routine mechanics chosen by the implementation writers. |
 
 The **Walkthrough** is the post-execution debrief. It records delivered behavior, file changes, verification evidence, deviations, follow-ups, and review resolutions.
@@ -45,8 +45,8 @@ Any retained agent may be continued for related follow-ups while its context is 
 ## What happens during implementation
 
 1. **Plan & tasks:** After spec settlement and scope grounding, the plan defines tasks with owned paths, prerequisites, criteria, and checks. Ready tasks run in isolated worktrees (concurrently up to `write-concurrency`, default `5`).
-2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order and then runs one check over their criteria.
-3. **Verify, clean up & review:** Dispatch runs all-criteria checks, runtime verification, test cleanup, then code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check, and criteria marked `Evidence: review` wait for your decision before delivery.
+2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order and then runs every plan check once.
+3. **Verify, clean up & review:** Dispatch runs every plan check, then runtime verification, test cleanup and code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
 4. **Recover safely:** Interruptions resume from retained handles without relaunching duplicate writers, and already-delivered sources return the recorded outcome.
 
 ## Session folder
@@ -54,7 +54,7 @@ Any retained agent may be continued for related follow-ups while its context is 
 Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 - **Top level:** `session.db` (manifest, ledger, tool-internal records and leases; see [Inspect a session database](troubleshooting.md#inspect-a-session-database)) and human deliverables (specs, designs, plans, walkthroughs, reports, and optional `diagnostics.md`).
-- **`.state/`:** Tool internals (prompts, logs, and `.state/evidence/` with `index.json`, the latest check evidence per criterion) and `.state/scratch/` for helper scripts, intermediate data, and backups.
+- **`.state/`:** Tool internals (prompts, logs, and `.state/evidence/` with `index.json`, the latest passing evidence per check command) and `.state/scratch/` for helper scripts, intermediate data, and backups.
 - **Continuity:** Continuing in the same chat reuses the session folder; design runs link separate increment sessions from the primary design session. On every host, each increment runs in a child orchestrator that gets the parent's model by the host's rule (Claude Code inherits model and effort; the other hosts set them explicitly, and Antigravity maps only `Model`); a child that cannot launch agents returns `blocked` and the parent runs that increment itself.
 
 ## What Dispatch verifies

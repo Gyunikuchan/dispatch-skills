@@ -29,10 +29,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  checks as planChecks,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
@@ -85,80 +82,66 @@ export const planSource = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "",
-  "<details>",
-  "<summary>Verification fields (1)</summary>",
-  "",
-  "- [SC1]",
-  "  - Satisfies: REQ-1",
-  "  - Changes: src/file.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  '- `node -e "process.exit(0)"`',
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
   "",
 ].join("\n");
 
-/** One plan criterion: its visible outcome and the field lines (`Changes: ...`) that sit in its Verification fields fold entry. */
+/** One plan criterion line, `- [<id>] <title> (<satisfies> · <evidence>)`, with the `Review:` lines that an `inspect` or `review` criterion takes. */
 export interface PlanCriterion {
   id: string;
   title: string;
-  fields: readonly string[];
+  evidence: "check" | "inspect" | "review";
+  /** The requirement IDs of the line; `REQ-1` when absent. */
+  satisfies?: string;
+  reviews?: readonly string[];
 }
 
-const foldEntry = ({ id, fields }: PlanCriterion) => [
-  `- [${id}]`,
-  ...fields.map((field) => `  - ${field}`),
+const criterionLines = ({
+  id,
+  title,
+  evidence,
+  satisfies = "REQ-1",
+  reviews = [],
+}: PlanCriterion) => [
+  `- [${id}] ${title} (${satisfies} · ${evidence})`,
+  ...reviews.map((review) => `  - Review: ${review}`),
 ];
 
-/** Appends `criterion` to the visible outcome lines and the Verification fields fold of a plan that has both. */
-export const addCriterion = (plan: string, criterion: PlanCriterion) =>
-  plan
-    .replace(
-      /\n\n<details>\n<summary>Verification fields \((?<count>\d+)\)<\/summary>/u,
-      (_match, count: string) =>
-        `\n- [${criterion.id}] ${criterion.title}\n\n<details>\n<summary>Verification fields (${Number(count) + 1})</summary>`
-    )
-    .replace(
-      "\n\n</details>\n\n## Agent Details",
-      () =>
-        `\n${foldEntry(criterion).join("\n")}\n\n</details>\n\n## Agent Details`
-    );
+const AFTER_CRITERIA = "\n\n## Agent Details";
 
-/** Replaces the criteria of a plan that has a folded `## Success Criteria` section with `criteria`. */
+/** Appends `criterion` after the last criterion of a plan whose criteria end at `## Agent Details`. */
+export const addCriterion = (plan: string, criterion: PlanCriterion) => {
+  assert.ok(plan.includes(AFTER_CRITERIA), "plan has no Agent Details anchor");
+
+  return plan.replace(
+    AFTER_CRITERIA,
+    () => `\n${criterionLines(criterion).join("\n")}${AFTER_CRITERIA}`
+  );
+};
+
+/** Replaces the criteria of a plan whose `## Success Criteria` section ends at `## Agent Details` with `criteria`. */
 export const withCriteria = (
   plan: string,
   criteria: readonly PlanCriterion[]
 ) => {
-  const section = [
-    "## Success Criteria",
-    "",
-    ...criteria.map(({ id, title }) => `- [${id}] ${title}`),
-    "",
-    "<details>",
-    `<summary>Verification fields (${criteria.length})</summary>`,
-    "",
-    ...criteria.flatMap(foldEntry),
-    "",
-    "</details>",
-    "",
-    "",
-  ].join("\n");
+  const section = /## Success Criteria\n[\s\S]*?## Agent Details/u;
+  assert.ok(section.test(plan), "plan has no Success Criteria section");
 
   return plan.replace(
-    /## Success Criteria\n[\s\S]*?## Agent Details/u,
-    () => `${section}## Agent Details`
+    section,
+    () =>
+      `## Success Criteria\n\n${criteria.flatMap(criterionLines).join("\n")}\n\n## Agent Details`
   );
 };
 
@@ -694,29 +677,24 @@ export const recordPassingChecks = async (r: {
     encoding: "utf-8",
   }).stdout.trim();
 
-  const rows = planChecks(
-    loadPlan(foldLedger(r.session), readManifest(r.session))
-  ).filter(
-    (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
-  );
+  const { checks } = loadPlan(foldLedger(r.session), readManifest(r.session));
 
-  for (const check of rows) {
+  for (const command of checks) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
     await appendRecords(
       r.session,
       {
         kind: "evidence",
         by: "tool",
-        key: `ev-${check.criterion}-${tree}`,
+        key: `ev-${command}-${tree}`,
         data: {
-          criterion: check.criterion,
-          commandDigest: check.commandDigest,
+          command,
           tree,
           clean: true,
           before: tree,
           after: tree,
           exit: 0,
-          path: `.state/evidence/${check.criterion}.json`,
+          path: `.state/evidence/${checks.indexOf(command)}.json`,
         },
       },
       r.deps

@@ -49,12 +49,13 @@ const syncsOnly = async (
   return cursor === ruledTree;
 };
 
-/** Whether every path lists at least one entry, and the same bytes (modes, blob ids, names), in both trees. */
+/** Whether every path lists the same bytes (modes, blob ids, names) in both trees; `required` also needs at least one entry, so a path absent from both trees is the same only when it is not required. */
 const sameBytes = async (
   deps: GitDeps,
   cwd: string,
   trees: readonly [string, string],
-  paths: readonly string[]
+  paths: readonly string[],
+  required: boolean
 ) => {
   const same = await Promise.all(
     paths.map(async (file) => {
@@ -70,14 +71,14 @@ const sameBytes = async (
         )
       );
 
-      return ruled !== "" && ruled === current;
+      return (!required || ruled !== "") && ruled === current;
     })
   );
 
   return same.every(Boolean);
 };
 
-/** Whether a ruling on `ruledTree` still holds for `check`: only clean syncs lead to the head tree, and every declared path is byte-identical in both. A failed Git read is no proof. */
+/** Whether a ruling on the ruled tree still holds for `check`: only clean syncs lead to the head tree, every `Review:` path exists and is byte-identical in both, and so is every file of the owning task, a path absent from both included. A failed Git read is no proof. */
 const holds = async (
   deps: GitDeps,
   cwd: string,
@@ -86,13 +87,15 @@ const holds = async (
   trees: { ruled: string; head: string }
 ) => {
   const paths = check.inspectPaths ?? [];
+  const both = [trees.ruled, trees.head] as const;
 
   // NOTE: a failed Git read keeps the refusal; the criterion needs a new inspection.
   try {
     return (
       paths.length > 0 &&
       (await walk(trees.ruled)) &&
-      (await sameBytes(deps, cwd, [trees.ruled, trees.head], paths))
+      (await sameBytes(deps, cwd, both, paths, true)) &&
+      (await sameBytes(deps, cwd, both, check.taskPaths ?? [], false))
     );
   } catch {
     return false;

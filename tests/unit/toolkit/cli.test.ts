@@ -26,10 +26,6 @@ import {
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  checks as checkPlan,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import {
   reviewFixFromCommit,
   reviewFixTrailers,
 } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
@@ -64,7 +60,7 @@ describe("toolkit CLI contract", () => {
 
       const why = `remove\n\t${"x".repeat(77)}😀${"y".repeat(120)}`;
       const criterion = "SC1";
-      const cleanup = { removed: [criterion], deleted: 2, merged: 1 };
+      const cleanup = { deleted: 2, merged: 1 };
       fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
         recursive: true,
       });
@@ -83,25 +79,14 @@ describe("toolkit CLI contract", () => {
           "- Purpose: Tests behavior.",
           "## Success Criteria",
           "",
-          `- [${criterion}] Tests pass`,
-          "",
-          "<details>",
-          "<summary>Verification fields (1)</summary>",
-          "",
-          `- [${criterion}]`,
-          "  - Changes: tests/step.ts",
-          "  - Tests: tests/step.ts",
-          "  - Check: `node --version`",
-          "  - Evidence: check",
-          "",
-          "</details>",
+          `- [${criterion}] Tests pass (REQ-1 · check)`,
           "",
           "## Agent Details",
           "",
           "<details>",
           "<summary>Worker constraints, automated tests & design traceability</summary>",
           "",
-          "### Automated Tests & Seams",
+          "### Checks & Seams",
           "- `node --version`",
           "",
           "</details>",
@@ -134,30 +119,6 @@ describe("toolkit CLI contract", () => {
         f.deps
       );
 
-      const check = defined(
-        checkPlan(
-          loadPlan(foldLedger(f.session), readManifest(f.session))
-        ).find((row) => row.criterion === criterion)
-      );
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          data: {
-            criterion,
-            commandDigest: check.commandDigest,
-            tree,
-            before: tree,
-            after: tree,
-            clean: true,
-            exit: 0,
-            path: ".state/evidence/test.json",
-          },
-        },
-        f.deps
-      );
       const file = path.join(f.root, "test-cleanup.json");
       fs.writeFileSync(file, JSON.stringify(cleanup));
 
@@ -408,7 +369,7 @@ describe("toolkit CLI contract", () => {
 
     try {
       const before = foldLedger(f.session).lastSeq;
-      const removal = { removed: ["SC1"], deleted: 2, merged: 1 };
+      const removal = { deleted: 2, merged: 1 };
       const payload = f.artifact("cleanup.json", JSON.stringify(removal));
 
       for (const flags of [
@@ -1924,19 +1885,19 @@ test("refusal names the section for a resolved action and the call table otherwi
   }
 });
 
-test("check run is registered, accepts --task, and verify run is unknown", async () => {
+test("check run is registered, accepts --reuse and no other option, and verify run is unknown", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    let seenTask: unknown;
+    let seenReuse: unknown;
 
     const exit = await main(
-      ["check", "run", "--session", f.session, "--task", "T1"],
+      ["check", "run", "--session", f.session, "--reuse"],
       {
         ...f.deps,
         // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
         handler: async (ctx) => {
-          seenTask = ctx.values["task"];
+          seenReuse = ctx.values["reuse"];
 
           return {
             ok: true,
@@ -1949,16 +1910,16 @@ test("check run is registered, accepts --task, and verify run is unknown", async
     );
 
     assert.equal(exit, 0);
-    assert.equal(seenTask, "T1");
+    assert.equal(seenReuse, true);
     f.lines.length = 0;
     assert.equal(
       await main(
-        ["status", "show", "--session", f.session, "--task", "T1"],
+        ["check", "run", "--session", f.session, "--unknown-option"],
         f.deps
       ),
       1
     );
-    assert.equal(f.output().reason, "invalid-input");
+    assert.equal(f.output().reason, "usage");
     f.lines.length = 0;
     assert.equal(
       await main(["verify", "run", "--session", f.session], f.deps),
@@ -1970,56 +1931,27 @@ test("check run is registered, accepts --task, and verify run is unknown", async
   }
 });
 
-test("rejects --reuse and --fresh outside check run or combined", async () => {
+test("rejects --reuse outside check run and worktree land", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    for (const option of ["--reuse", "--fresh"]) {
-      for (const argv of [
-        ["status", "show", option, "--session", f.session],
-        ["doctor", "run", option, "--host", "opencode", "--session", f.session],
-      ]) {
-        f.lines.length = 0;
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(argv, f.deps), 1, argv.join(" "));
-        assert.equal(f.output().reason, "invalid-input", argv.join(" "));
-      }
-
-      let seenFlag: unknown;
+    for (const argv of [
+      ["status", "show", "--reuse", "--session", f.session],
+      [
+        "doctor",
+        "run",
+        "--reuse",
+        "--host",
+        "opencode",
+        "--session",
+        f.session,
+      ],
+    ]) {
       f.lines.length = 0;
-
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const exit = await main(
-        ["check", "run", option, "--session", f.session],
-        {
-          ...f.deps,
-          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          handler: async (ctx) => {
-            seenFlag = ctx.values[option.slice(2)];
-
-            return {
-              ok: true,
-              summary: "ok",
-              value: {},
-              exit: 0,
-            };
-          },
-        }
-      );
-
-      assert.equal(exit, 0, option);
-      assert.equal(seenFlag, true, option);
+      assert.equal(await main(argv, f.deps), 1, argv.join(" "));
+      assert.equal(f.output().reason, "invalid-input", argv.join(" "));
     }
-
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        ["check", "run", "--reuse", "--fresh", "--session", f.session],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(f.output().reason, "invalid-input");
   } finally {
     f.cleanup();
   }
@@ -2188,7 +2120,7 @@ test("ledger append refuses the retired zero cleanup mode and appends nothing", 
 
     // The bare {head} payload is valid for skip, so only the mode refuses it.
     for (const value of [
-      { head, report: { removed: [], deleted: 0, merged: 0 } },
+      { head, report: { deleted: 0, merged: 0 } },
       { head },
     ]) {
       f.lines.length = 0;
@@ -2874,28 +2806,16 @@ describe("refusals before any Git write", () => {
     "",
     "## Success Criteria",
     "",
-    "- [SC1] First works",
-    "- [SC2] Second works",
-    "",
-    "<details>",
-    "<summary>Verification fields (2)</summary>",
-    "",
-    "- [SC1]",
-    "  - Changes: src/file.ts",
-    '  - Check: `node -e "process.exit(0)"`',
-    "  - Evidence: check",
-    "- [SC2]",
-    "  - Changes: src/other.ts",
-    "  - Evidence: check",
-    "",
-    "</details>",
+    "- [SC1] First works (REQ-1 · check)",
+    "- [SC2] Second works (REQ-1 · check)",
     "",
     "## Agent Details",
     "",
     "<details>",
     "<summary>Worker constraints, automated tests & design traceability</summary>",
     "",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
+    '- `node -e "process.exit(0)"`',
     "- `node -e \"process.stdout.write('contract')\"`",
     "",
     "</details>",
@@ -2921,76 +2841,6 @@ describe("refusals before any Git write", () => {
 
     return f;
   };
-
-  test("check run refuses invalid selectors and Check-less criteria before it opens the integration worktree", async () => {
-    const f = await bound();
-
-    try {
-      for (const [args, exit, reason, summary] of [
-        [
-          ["--task", "T1", "--criteria", "SC1"],
-          1,
-          "invalid-input",
-          "check run accepts --criteria or --task, not both",
-        ],
-        [
-          ["--task", "T99"],
-          1,
-          "invalid-input",
-          "Unknown task T99; valid: T1, T2",
-        ],
-        [
-          ["--criteria", ""],
-          1,
-          "invalid-input",
-          "check run --criteria requires at least one criterion ID",
-        ],
-        [
-          ["--criteria", " , "],
-          1,
-          "invalid-input",
-          "check run --criteria requires at least one criterion ID",
-        ],
-        [
-          ["--criteria", "SC2"],
-          1,
-          "invalid-input",
-          "Criteria have no Check commands: SC2",
-        ],
-        [
-          ["--affected", "--criteria", "SC1"],
-          1,
-          "invalid-input",
-          "check run --affected excludes --criteria and --task",
-        ],
-        [
-          ["--affected", "--task", "T1"],
-          1,
-          "invalid-input",
-          "check run --affected excludes --criteria and --task",
-        ],
-        [
-          ["--affected"],
-          4,
-          "checks-required",
-          "check run --affected needs an earlier all-criteria run; run check run first",
-        ],
-      ] as const) {
-        const label = args.join(" ");
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-        const refused = await call(f, ["check", "run", ...args]);
-
-        assert.equal(refused.exit, exit, label);
-        assert.equal(refused.output.reason, reason, label);
-        assert.equal(refused.output.summary, summary, label);
-      }
-
-      // The fixture's Git throws, so every refusal came before Git; none left a record.
-      assert.deepEqual(kinds(f), ["bind"]);
-    } finally {
-      f.cleanup();
-    }
-  });
 
   test("worktree commit --helper-cleanup refuses an unreadable bound plan before it commits", async () => {
     const f = await bound();

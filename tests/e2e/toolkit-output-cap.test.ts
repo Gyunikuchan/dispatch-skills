@@ -16,11 +16,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import {
-  toolkitRepo,
-  planSource,
-  withCriteria,
-} from "./helpers/toolkit-repo.ts";
+import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
   // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real conflict is in toolkit-flow.test.ts.
@@ -77,17 +73,12 @@ describe("summary byte cap", () => {
   });
 
   test("preserves a large verify check and its command output through a real process", async () => {
-    const source = withCriteria(planSource, [
-      {
-        id: "SC1",
-        title: "Works",
-        fields: [
-          "Changes: src/file.ts",
-          `Check: \`node -e "process.stdout.write('x'.repeat(200000))"\``,
-          "Evidence: check",
-        ],
-      },
-    ]);
+    const source = planSource.replace(
+      'node -e "process.exit(0)"',
+      `node -e "process.stdout.write('x'.repeat(200000))"`
+    );
+
+    assert.notEqual(source, planSource);
 
     const f = await toolkitRepo(source);
 
@@ -101,14 +92,14 @@ describe("summary byte cap", () => {
         r.value,
         withFields({
           checks: listOf(
-            withFields({ criterion: text, logPath: optional(text) })
+            withFields({ command: text, logPath: optional(text) })
           ),
         })
       );
 
       assert.equal(checks.length, 2);
 
-      for (const check of checks.filter((c) => c.criterion !== "contract")) {
+      for (const check of checks.filter((c) => c.command.includes("repeat("))) {
         assert.ok(
           fs.statSync(narrow(defined(check.logPath), text)).size >= 200_000
         );

@@ -1,9 +1,5 @@
 // Derived views of a parsed plan for its consumers: task rows, a task writer slice and task Markdown.
-import {
-  isDetailWrapper,
-  sectionRanges,
-  structuralLines,
-} from "./markdown-structure.ts";
+import { structuralLines } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import {
   planPathKey,
@@ -115,7 +111,7 @@ export const writerPlanContext = (plan: ParsedPlan, id: string) => {
 
 type SelectedTaskBrief = NonNullable<ReturnType<typeof selectTaskBrief>>;
 
-/** Lines after `index` while they are blank or indented: the verification fields of a criterion line or fold entry. */
+/** Lines after `index` while they are blank or indented: the fields of a criterion line. */
 const fieldsAfter = (
   structural: readonly StructuralLine[],
   lines: readonly string[],
@@ -130,7 +126,7 @@ const fieldsAfter = (
       break;
     }
 
-    if (fenced || (text.trim() && !isDetailWrapper(text))) {
+    if (fenced || text.trim()) {
       fields.push(lines[next] ?? "");
     }
   }
@@ -138,7 +134,7 @@ const fieldsAfter = (
   return fields;
 };
 
-/** The task section and its criteria, as authored: each visible outcome line followed by the fields of its `Verification fields` fold entry (or the fields beneath it), without fold wrapper lines. */
+/** The task section and its criteria, as authored: each criterion line followed by its indented fields. */
 export const taskParts = (source: string, selected: SelectedTaskBrief) => {
   const lines = source.split(/\r?\n/u);
   const structural = structuralLines(source);
@@ -152,34 +148,14 @@ export const taskParts = (source: string, selected: SelectedTaskBrief) => {
     .join("\n")
     .trim();
 
-  const [range] = sectionRanges(structural, PLAN_HEADINGS.criteria);
-
   const criteria = selected.criteria
-    .map((criterion) => {
-      const header = new RegExp(
-        String.raw`^[-*+]\s+\[${criterion.id}\](?:\s|$)`,
-        "u"
-      );
-
-      const entries = range
-        ? structural
-            .slice(range.start, range.end)
-            .flatMap((entry, offset) =>
-              range.start + offset + 1 !== criterion.line &&
-              header.test(entry.text)
-                ? [range.start + offset]
-                : []
-            )
-        : [];
-
-      return [
+    .map((criterion) =>
+      [
         lines[criterion.line - 1] ?? "",
-        ...[criterion.line - 1, ...entries].flatMap((i) =>
-          fieldsAfter(structural, lines, i)
-        ),
-      ].join("\n");
-    })
-    .join("\n\n");
+        ...fieldsAfter(structural, lines, criterion.line - 1),
+      ].join("\n")
+    )
+    .join("\n");
 
   return { section, criteria };
 };

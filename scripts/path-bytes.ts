@@ -343,36 +343,36 @@ export const SKILL_LINKS = {
 export const BASELINE: Record<PathName, Figures> = {
   // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings.
   design: {
-    distinct: 55_134,
-    workload: 55_134,
-    editableDistinct: 43_948,
-    editableWorkload: 43_948,
+    distinct: 55_131,
+    workload: 55_131,
+    editableDistinct: 43_945,
+    editableWorkload: 43_945,
   },
   review: {
-    distinct: 33_832,
-    workload: 33_832,
+    distinct: 33_822,
+    workload: 33_822,
     editableDistinct: 23_935,
     editableWorkload: 23_935,
   },
   verify: {
-    distinct: 19_150,
-    workload: 19_150,
-    editableDistinct: 17_653,
-    editableWorkload: 17_653,
+    distinct: 19_129,
+    workload: 19_129,
+    editableDistinct: 17_632,
+    editableWorkload: 17_632,
   },
-  // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only.
+  // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_957,
-    workload: 59_957,
-    editableDistinct: 47_773,
-    editableWorkload: 47_773,
+    distinct: 59_835,
+    workload: 59_835,
+    editableDistinct: 47_651,
+    editableWorkload: 47_651,
   },
-  // NOTE: the implement reading drops with the same gated grounding and native-slot text; the rendered quality slice sits in the writer pack ceiling, not here.
+  // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_191,
-    workload: 61_191,
-    editableDistinct: 47_758,
-    editableWorkload: 47_758,
+    distinct: 61_138,
+    workload: 61_138,
+    editableDistinct: 47_715,
+    editableWorkload: 47_715,
   },
 };
 
@@ -975,8 +975,8 @@ export interface PackCeiling {
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: one generic subagent-brief rule, a shorter launch rule and a one-line research-explorer rule in `dispatch-rules.md` shrink the host and orchestrator renders; the verifier lead bullet in the role list stays.
   { label: "host brief", portable: 4665 },
-  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words, so the pack shrinks while it keeps every hard rule.
-  { label: "writer brief", portable: 8858 },
+  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule.
+  { label: "writer brief", portable: 8771 },
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once.
   { label: "increment orchestrator brief", portable: 5939 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
@@ -986,14 +986,14 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "explorer brief (research)", portable: 3287 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the explorer lead research brief.
   { label: "explorer brief (solo research)", portable: 1428 },
-  // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses.
-  { label: "test-cleanup brief", portable: 5701 },
+  // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses; the reply is two counts, and the brief holds no criterion mapping.
+  { label: "test-cleanup brief", portable: 5337 },
   // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the brief is one verifier lead brief with principles first and verify types as examples, so it holds no lane, assignment or test-edit text.
-  { label: "verifier brief", portable: 6989 },
+  { label: "verifier brief", portable: 6983 },
   // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar.
   { label: "fix-review-lite brief", portable: 3734 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_267 },
+  { label: "review prompt (code)", portable: 13_257 },
   // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
   { label: "review prompt (plan)", portable: 12_878 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
@@ -1057,7 +1057,7 @@ export const CALL_SEQUENCES: readonly CallSequence[] = [
     // The repair itself is writer or orchestrator work, so only the check rerun adds a toolkit call.
     family: "task path",
     path: "check failure",
-    calls: [...TASK_HEAD, step("check run", "--task")],
+    calls: [...TASK_HEAD, step("check run")],
     sources: ["skills/dispatch/references/verbs/implement.md#procedure"],
   },
   {

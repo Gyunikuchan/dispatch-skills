@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { checks } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import type { Session } from "./helpers/resume-session.ts";
@@ -132,49 +131,76 @@ for (const [name, setup, expected] of phaseRows) {
   });
 }
 
-test("resume asks for the task check of an integrated task until a passing run follows the integration", async () => {
+test("resume offers the next task until every task has landed, then asks for check run until each plan command has a pass", async () => {
   const s = await resumeSession();
 
   try {
     await s.open();
     await s.launch("T1");
     await s.integrate("T1", await s.finish("T1"));
-    const head = await s.tree(s.integration);
 
-    const pending = view(
-      "inspect",
-      "task-check-pending",
-      "check run --task T1"
-    );
-
-    assert.deepEqual(await s.resume(), pending);
-
-    await s.evidence(head, 1, ["SC1"]);
-    assert.deepEqual(await s.resume(), pending, "a failed run is no proof");
-
-    await s.evidence(head, 0, ["SC1"]);
     assert.deepEqual(
       await s.resume(),
       view("continue", "task-ready", "worktree create T2"),
-      "T2 starts once T1 is integrated and checked"
+      "T2 starts without a check of T1"
+    );
+
+    await s.launch("T2");
+    await s.integrate("T2", await s.finish("T2"));
+
+    const check = view("continue", "checks-pending", "check run");
+    assert.deepEqual(await s.resume(), check);
+
+    const head = await s.tree(s.integration);
+    await s.evidence(head, 1);
+    assert.deepEqual(await s.resume(), check, "a failed run is no proof");
+
+    await s.evidence(head, 0);
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "verification-pending", "brief verifier")
     );
   } finally {
     s.f.cleanup();
   }
 });
 
-test("resume keeps asking for a task check that predates the integration", async () => {
+test("resume lets a waiver of one failing command pass it, and holds a second failing command that no waiver names", async () => {
   const s = await resumeSession();
 
   try {
     await s.open();
-    await s.evidence(await s.tree(s.integration), 0, ["SC1"]);
     await s.launch("T1");
     await s.integrate("T1", await s.finish("T1"));
+    await s.launch("T2");
+    await s.integrate("T2", await s.finish("T2"));
+
+    const [flaky, other] = s.plan().checks;
+    const head = await s.tree(s.integration);
+    await s.evidence(head, 0, [defined(other)]);
+    await s.evidence(head, 1, [defined(flaky)]);
+
+    const check = view("continue", "checks-pending", "check run");
+    assert.deepEqual(await s.resume(), check);
+
+    await s.add(
+      "waiver",
+      { command: defined(flaky), reason: "known flake" },
+      "user",
+      "skip the flaky command"
+    );
 
     assert.deepEqual(
       await s.resume(),
-      view("inspect", "task-check-pending", "check run --task T1")
+      view("continue", "verification-pending", "brief verifier"),
+      "the waiver excuses the failing command"
+    );
+
+    await s.evidence(head, 1, [defined(other)]);
+    assert.deepEqual(
+      await s.resume(),
+      check,
+      "a later failure of another command is not waived"
     );
   } finally {
     s.f.cleanup();
@@ -186,7 +212,6 @@ const integratedBoth = async (s: Session) => {
   await s.open();
   await s.launch("T1");
   await s.integrate("T1", await s.finish("T1"));
-  await s.evidence(await s.tree(s.integration), 0, ["SC1"]);
   await s.launch("T2");
   await s.integrate("T2", await s.finish("T2"));
 };
@@ -197,13 +222,9 @@ test("resume walks checks, verification, cleanup and review once every task is i
   try {
     await integratedBoth(s);
 
-    // The task checks of T2 ran on an earlier tree, so the tree-wide run is still due.
-    await s.evidence(await s.tree(s.integration), 0, ["SC2"]);
+    // A pass on another tree proves nothing about the integrated one.
     await s.add("evidence", {
-      criterion: "SC1",
-      commandDigest: defined(
-        checks(s.plan()).find((check) => check.criterion === "SC1")
-      ).commandDigest,
+      command: defined(s.plan().checks[0]),
       tree: "0".repeat(40),
       clean: true,
       before: "0".repeat(40),
@@ -271,10 +292,8 @@ test("resume walks checks, verification, cleanup and review once every task is i
       from: commit.stdout.trim(),
       fromTree: head,
       to,
-      removed: [],
       deleted: 1,
       merged: 0,
-      trees: {},
       reason: "clean redundant tests",
     });
     assert.deepEqual(

@@ -4,13 +4,7 @@ import type { PlanCriterion, PlanTask } from "./types.ts";
 export type Criterion = PlanCriterion & {
   satisfies: readonly string[];
   draft: {
-    verifyLines: number[];
-    testsLine: number | null;
     integration: string | null;
-    mapped: boolean;
-    evidenceRaw: string | null;
-    evidenceLine: number;
-    parallelLine: number;
     reviewLines: number[];
     critical: boolean;
     valid: boolean;

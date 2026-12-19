@@ -2,7 +2,6 @@ import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
   deleteLaneState,
-  isCleanupOwned,
   nonCleanupPaths,
   openLaneState,
   planLanes,
@@ -10,8 +9,8 @@ import {
 } from "./cleanup-lanes.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { CLEANUP_KEY, cleanupKey, isGitObjectId } from "./domain/ids.ts";
-import type { PlanCriterion } from "./domain/types.ts";
-import { testTouchedPaths } from "./evidence.ts";
+import { cleanupScope, isCleanupOwned, testTouchedPaths } from "./evidence.ts";
+import type { CleanupScope } from "./evidence.ts";
 import { git, gitOk, gitPaths, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import {
@@ -109,7 +108,7 @@ export const cleanupLaneManifest = async (
   fold: Fold,
   deps: GitDeps,
   delta: Awaited<ReturnType<typeof integrationDelta>>,
-  criteria: readonly Pick<PlanCriterion, "tests">[]
+  scope: CleanupScope
 ) => {
   const state = await integrationLaneState(
     session,
@@ -128,7 +127,7 @@ export const cleanupLaneManifest = async (
   }
 
   const lanes = await planLanes(
-    delta.paths.filter((file) => isCleanupOwned(file, criteria)),
+    delta.paths.filter((file) => isCleanupOwned(file, scope)),
     async () =>
       await gitRaw(deps, delta.cwd, [
         "diff",
@@ -153,15 +152,15 @@ export const cleanupLaneManifest = async (
 /** Refuses a dirty path no cleanup worker may leave behind, so neither a brief nor a commit stages it; the dirty paths come from `changedPaths` against HEAD. */
 export const refuseNonCleanupPaths = (
   dirty: readonly string[],
-  criteria: readonly Pick<PlanCriterion, "tests">[]
+  scope: CleanupScope
 ) => {
-  const outside = nonCleanupPaths(dirty, criteria);
+  const outside = nonCleanupPaths(dirty, scope);
 
   if (outside.length > 0) {
     throw new ToolError(
       1,
       "invalid-input",
-      `Test cleanup edits only cleanup-owned paths (test paths and declared Tests); restore each of these to its HEAD content with file edits (read it through \`git show HEAD:<path>\`) or delete a file the worker created, then rerun: ${outside.join(", ")}`
+      `Test cleanup edits only cleanup-owned paths (test paths and the plan's \`Test paths:\`); restore each of these to its HEAD content with file edits (read it through \`git show HEAD:<path>\`) or delete a file the worker created, then rerun: ${outside.join(", ")}`
     );
   }
 };
@@ -247,7 +246,10 @@ export const appendCleanupCheckpoint = async (
     }
 
     // A skip proves no test path changed, so a diff that touches one must go through the brief.
-    const touched = testTouchedPaths(paths, loadPlan(fold, manifest).criteria);
+    const touched = testTouchedPaths(
+      paths,
+      cleanupScope(loadPlan(fold, manifest))
+    );
 
     if (touched.length > 0) {
       throw new ToolError(

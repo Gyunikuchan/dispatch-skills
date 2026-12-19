@@ -65,7 +65,7 @@ export const landValue = withFields({
       executed: numeric,
       reused: numeric,
       failed: listOf(text),
-      checks: listOf(withFields({ criterion: text })),
+      checks: listOf(withFields({ command: text })),
     })
   ),
 });
@@ -186,22 +186,6 @@ export const conflictInIntegration = async (r: Repo) => {
   assert.equal(prepared.exit, 0);
 };
 
-export const twoCriteria = addCriterion(
-  planSource.replace(
-    "| T1 | File | Works | none | SC1 |",
-    "| T1 | File | Works | none | SC1, SC2 |"
-  ),
-  {
-    id: "SC2",
-    title: "File works again",
-    fields: [
-      "Changes: src/file.ts",
-      'Check: `node -e "process.exit(0)"`',
-      "Evidence: check",
-    ],
-  }
-);
-
 export const twoTasks = addCriterion(
   planSource
     .replace(
@@ -215,17 +199,17 @@ export const twoTasks = addCriterion(
   {
     id: "SC2",
     title: "Other works",
-    fields: [
-      "Changes: src/file.ts",
-      'Check: `node -e "process.exit(0)"`',
-      "Evidence: check",
-    ],
+    evidence: "check",
   }
 );
 
-export const failingCheck = planSource.replace(
-  'Check: `node -e "process.exit(0)"`',
-  'Check: `node -e "process.exit(1)"`'
+const failing = planSource.replace(
+  '- `node -e "process.exit(0)"`',
+  '- `node -e "process.exit(1)"`'
 );
+
+assert.notEqual(failing, planSource, "the passing command is in the plan");
+
+export const failingCheck = failing;
 
 export const ledgerEvidence = (r: Repo) => rows(r, "evidence");

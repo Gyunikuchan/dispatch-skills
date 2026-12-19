@@ -51,6 +51,34 @@ const repairInIntegration = async (r: Repo, files: Record<string, string>) => {
   assert.equal(fixed.exit, 0, JSON.stringify(fixed));
 };
 
+// An inspect criterion that reads other.txt; `owned` adds file-change entries to its task.
+const INSPECT_FIELDS =
+  "(REQ-1 · inspect)\n  - Review: artifact: other.txt; scenario: read the file; pass: it holds the agreed text";
+
+const inspectSource = (owned = "") =>
+  planSource
+    .replace("(REQ-1 · check)", INSPECT_FIELDS)
+    .replace(
+      "- Purpose: implements behavior.\n",
+      `- Purpose: implements behavior.\n${owned}`
+    );
+
+const inspected = async (r: Repo, key: string) =>
+  await appendRecords(
+    r.session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key,
+      data: {
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "read other.txt",
+      },
+    },
+    r.deps
+  );
+
 const firstMerge = (r: Repo) => {
   const { data } = defined(rows(r, "synced")[0], "synced record");
 
@@ -60,10 +88,7 @@ const firstMerge = (r: Repo) => {
 // Each case builds its own repository, so the cases run concurrently.
 describe("delivery after a sync", { concurrency: true }, () => {
   it("keeps an inspection ruling through a clean sync that leaves the inspected file unchanged", async () => {
-    const inspectPlan = planSource.replace(
-      '  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
-      "  - Evidence: inspect\n  - Review: artifact: other.txt; scenario: read the file; pass: it holds the agreed text"
-    );
+    const inspectPlan = planSource.replace("(REQ-1 · check)", INSPECT_FIELDS);
 
     const r = await prepared(base, inspectPlan);
 
@@ -82,6 +107,56 @@ describe("delivery after a sync", { concurrency: true }, () => {
         },
         r.deps
       );
+      callerCommit(r, { "second.txt": "changed\n" });
+
+      refused(await deliver(r), "checks-required");
+      await checked(r);
+
+      const landed = await deliver(r);
+
+      assert.equal(landed.exit, 0, JSON.stringify(landed));
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("drops an inspection ruling when a clean sync changes only another file of the owning task", async () => {
+    const r = await prepared(
+      base,
+      inspectSource("#### [MODIFY] second.txt\n- Purpose: owned by the task.\n")
+    );
+
+    try {
+      await inspected(r, "inspection-1");
+      callerCommit(r, { "second.txt": "changed\n" });
+
+      refused(await deliver(r), "checks-required");
+      await checked(r);
+
+      // The inspected file is unchanged, yet the owning task's file moved.
+      const stale = await deliver(r);
+
+      refused(stale, "checks-required");
+      assert.match(stale.output.summary, /inspection:SC1/u);
+
+      await inspected(r, "inspection-2");
+
+      const landed = await deliver(r);
+
+      assert.equal(landed.exit, 0, JSON.stringify(landed));
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("keeps an inspection ruling when a path of the owning task that a [DELETE] entry names is absent from both trees", async () => {
+    const r = await prepared(
+      base,
+      inspectSource("#### [DELETE] gone.txt\n- Purpose: already retired.\n")
+    );
+
+    try {
+      await inspected(r, "inspection-1");
       callerCommit(r, { "second.txt": "changed\n" });
 
       refused(await deliver(r), "checks-required");

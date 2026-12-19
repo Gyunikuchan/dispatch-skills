@@ -48,7 +48,7 @@ const sampleField = (
     return kind === "evidence" ? COMMIT : HASH;
   }
 
-  if (field === "commandDigest" || field === "taskSection") {
+  if (field === "taskSection") {
     return HASH;
   }
 
@@ -94,14 +94,6 @@ const sampleField = (
 
   if (field === "bullets") {
     return [{ text: "Check boundary", evidence: "src/index.ts" }];
-  }
-
-  if (field === "trees") {
-    return { SC1: COMMIT };
-  }
-
-  if (field === "removed") {
-    return ["SC1"];
   }
 
   if (kind === "bind" && field === "hashes") {
@@ -327,6 +319,10 @@ describe("contracts and help call table", () => {
           data["plan"] = HASH;
         }
 
+        if (schema.kind === "waiver") {
+          data["command"] = "npm test";
+        }
+
         assert.doesNotThrow(
           () =>
             validateRecord({
@@ -358,8 +354,18 @@ describe("contracts and help call table", () => {
         }
 
         for (const field of schema.optional) {
+          // A waiver names one subject, so its criterion replaces the command.
           const withOptional = {
-            ...data,
+            ...Object.fromEntries(
+              Object.entries(data).filter(
+                ([name]) =>
+                  !(
+                    schema.kind === "waiver" &&
+                    field === "criterion" &&
+                    name === "command"
+                  )
+              )
+            ),
             [field]: sampleField(schema.kind, undefined, field),
           };
 
@@ -595,11 +601,9 @@ describe("contracts and help call table", () => {
     assert.deepEqual(
       flagsWhere((type) => type === "boolean"),
       [
-        "affected",
         "brief",
         "fix",
         "fix-review-lite",
-        "fresh",
         "helper-cleanup",
         "no-check",
         "probe",

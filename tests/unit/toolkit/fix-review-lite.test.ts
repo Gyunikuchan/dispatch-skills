@@ -3727,7 +3727,7 @@ test("lint run --fix-review-lite stops at lint errors with step edit and renders
 
     fs.writeFileSync(
       f.plan,
-      fs.readFileSync(f.plan, "utf-8").replace("  - Evidence: check\n", "")
+      fs.readFileSync(f.plan, "utf-8").replace("(REQ-1 · check)", "(REQ-1)")
     );
 
     const before = stored(f.session);

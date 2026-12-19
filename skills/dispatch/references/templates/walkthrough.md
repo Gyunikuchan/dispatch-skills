@@ -48,7 +48,7 @@ See [plan visuals](<relative href>#at-a-glance).
 ## Verification & Runtime Proof
 
 - **Status:** <complete | exceptions recorded>
-- **Test cleanup:** deleted <n> · merged <n> tests; criteria with tests removed: <list | none>
+- **Test cleanup:** deleted <n> · merged <n> tests
 - **Inspected (<n>):**
   - <SC> · Orchestrator ruling: <rationale>
 - **Manual (<n>):**
@@ -61,6 +61,7 @@ See [plan visuals](<relative href>#at-a-glance).
 - **Reason:** <reason>
 - **How it was tested:**
   - Checks run (<n>): `<command>`
+  - Waived by the user, not passing (<n>): `<command>`
   - Orchestrator inspection, no command run (<n>): `<SC>`
   - Declared but not run (<n>): `<command>`
   - Test seams: <entry point>

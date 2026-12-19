@@ -53,25 +53,8 @@ const PLAN = `# Add retry budget
 - Cap at three attempts (user)
 
 ## Success Criteria
-- [SC1] Fetch stops after three attempts
-- [SC2] Whole suite stays green
-
-<details>
-<summary>Verification fields (2)</summary>
-
-- [SC1]
-  - Satisfies: REQ-1
-  - Changes: src/fetch.ts, tests/fetch.test.ts
-  - Tests: tests/fetch.test.ts
-  - Check: \`node --test tests/fetch.test.ts\`
-  - Evidence: check
-- [SC2]
-  - Satisfies: REQ-1
-  - Changes: src/fetch.ts
-  - Check: \`npm test\`
-  - Evidence: check
-
-</details>
+- [SC1] Fetch stops after three attempts (REQ-1 · check)
+- [SC2] Whole suite stays green (REQ-1 · check)
 
 ## Verification Plan
 ### Manual Verification
@@ -85,7 +68,9 @@ const PLAN = `# Add retry budget
 ### Constraints
 - Keep fetch calls idempotent.
 
-### Automated Tests & Seams
+### Checks & Seams
+- \`node --test tests/fetch.test.ts\`
+- \`npm test\`
 - \`npm run lint\`
 
 ### Technical-Design Traceability
@@ -114,10 +99,8 @@ test("presentation and traceability findings are warnings while structural findi
     "summary-label",
     "section-order",
     "missing-satisfies",
-    "plan-id-in-test-name",
     "task-summary",
     "task-overlap",
-    "automated-test-duplicates-check",
     "criterion-critical-review",
   ] as const) {
     assert.equal(lint(code, null, "finding").severity, "warning", code);
@@ -125,6 +108,8 @@ test("presentation and traceability findings are warnings while structural findi
 
   for (const code of [
     "agent-details",
+    "checks-command",
+    "criterion-format",
     "unknown-requirement",
     "unsatisfied-requirement",
   ] as const) {
@@ -133,8 +118,8 @@ test("presentation and traceability findings are warnings while structural findi
 
   const result = parsePlan(
     PLAN.replace("> **Risk:** low — isolated helper\n", "").replaceAll(
-      "  - Satisfies: REQ-1\n",
-      ""
+      "(REQ-1 · check)",
+      "(· check)"
     )
   );
 
@@ -144,13 +129,7 @@ test("presentation and traceability findings are warnings while structural findi
 
   for (const [source, code] of [
     [PLAN.replace("[SC1]", "[SC0]"), "criterion-id"],
-    [
-      PLAN.replace(
-        "  - Check: `node --test tests/fetch.test.ts`",
-        "  - Check: invalid"
-      ),
-      "criterion-check",
-    ],
+    [PLAN.replace("(REQ-1 · check)", "(REQ-1)"), "criterion-evidence"],
     [
       PLAN.replace(
         "#### [MODIFY] src/fetch.ts",
@@ -167,8 +146,6 @@ test("presentation and traceability findings are warnings while structural findi
     );
   }
 });
-
-const TESTS_LINE = "  - Tests: tests/fetch.test.ts\n";
 
 const readable = (source = PLAN) =>
   source
@@ -239,11 +216,7 @@ test("readable plan syntax: nested and mixed entries preserve executable contrac
     ""
   );
 
-  const generated = parsed(
-    consecutive
-      .replace("src/fetch.ts, tests/fetch.test.ts", "src/fetch.ts")
-      .replace(TESTS_LINE, "")
-  );
+  const generated = parsed(consecutive);
 
   assert.equal(generated.changes[0]?.command, null);
   assert.equal(
@@ -276,10 +249,6 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
     .replace(
       "## Key Decisions & Assumptions",
       "### T2 — Check the companion\n- Constraints: Preserve companion withFields.\n- #### [MODIFY] src/companion.ts\n  - Changes: Check companion output.\n\n## Key Decisions & Assumptions"
-    )
-    .replace(
-      "  - Changes: src/fetch.ts\n  - Check: `npm test`",
-      "  - Changes: src/companion.ts\n  - Check: `npm test`"
     );
 
   const plan = parsed(source);
@@ -426,11 +395,7 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
       ["SC2", "check"],
     ]
   );
-  assert.deepEqual(plan.criteria[0]?.changes, [
-    "src/fetch.ts",
-    "tests/fetch.test.ts",
-  ]);
-  assert.deepEqual(plan.criteria[1]?.verify, [{ command: "npm test" }]);
+  assert.deepEqual(plan.criteria[0]?.satisfies, ["REQ-1"]);
   assert.deepEqual(
     plan.changes.map((item) => [item.action, item.path]),
     [
@@ -440,7 +405,11 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
     ]
   );
   assert.equal(plan.changes[2]?.command, "npm run docs");
-  assert.deepEqual(plan.verification.automated, ["npm run lint"]);
+  assert.deepEqual(plan.checks, [
+    "node --test tests/fetch.test.ts",
+    "npm test",
+    "npm run lint",
+  ]);
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
 });
 
@@ -533,9 +502,9 @@ test("traceability lint codes block while plan summary-box codes stay warnings",
   }
 });
 
-test("implement-plan-lint: missing criterion fields, unknown markers, and GENERATED without Command fail", () => {
+test("implement-plan-lint: a missing evidence class, unknown markers, and GENERATED without Command fail", () => {
   assert.ok(
-    defects(PLAN.replace("  - Evidence: check\n", "")).includes(
+    defects(PLAN.replace("(REQ-1 · check)", "(REQ-1)")).includes(
       "criterion-evidence"
     )
   );
@@ -599,99 +568,146 @@ test("implement-plan-lint: a fence line with an info string inside a fence keeps
   assert.equal(commentFences[3]?.text, "## Real");
 });
 
-test("implement-plan-lint: rejects fenced automated commands and blank review fields", () => {
-  const fenced = PLAN.replace("- `npm run lint`", "```sh\nnpm run lint\n```");
-  assert.ok(defects(fenced).includes("automated-command"));
-
-  const review = PLAN.replace(
-    "  - Evidence: check\n",
-    "  - Evidence: review\n  - Review: artifact: ; scenario: ; pass:\n"
+test("implement-plan-lint: fenced commands do not count and a blank Review is reported", () => {
+  const fenced = PLAN.replace(
+    "- `node --test tests/fetch.test.ts`\n- `npm test`\n- `npm run lint`",
+    "```sh\nnpm run lint\n```"
   );
 
+  assert.notEqual(fenced, PLAN);
+  assert.ok(defects(fenced).includes("checks-command"));
+
+  const review = PLAN.replace(
+    "(REQ-1 · check)",
+    "(REQ-1 · review)\n  - Review: artifact: ; scenario: ; pass:"
+  );
+
+  assert.notEqual(review, PLAN);
   assert.ok(defects(review).includes("criterion-review"));
 });
 
-const flags = (source: string) => {
-  const result = parsePlan(source);
+const withClass = (evidence: string, extra = "") => {
+  const source = PLAN.replace(
+    "- [SC2] Whole suite stays green (REQ-1 · check)",
+    `- [SC2] Whole suite stays green (REQ-1 · ${evidence})\n${extra}`
+  );
 
-  assert.ok(result.ok, JSON.stringify(result));
+  assert.notEqual(source, PLAN);
 
-  return result.plan.criteria.map((criterion) => criterion.parallel);
+  return source;
 };
 
-test("Parallel field parses and validates: stored only when declared, invalid use blocked", () => {
-  const withParallel = (value: string) =>
-    PLAN.replace(
-      "  - Check: `npm test`\n  - Evidence: check\n",
-      `  - Check: \`npm test\`\n  - Evidence: check\n  - Parallel: ${value}\n`
-    );
+const REVIEW =
+  "  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit\n";
 
-  // An absent key keeps the task-section hash of plans without the field unchanged.
-  const plain = parsePlan(PLAN);
+test("a criterion line carries its requirements and evidence class in a trailing parenthesis", () => {
+  const [one, two] = parsed(PLAN).criteria;
 
-  assert.ok(plain.ok);
+  assert.deepEqual(
+    [one?.id, one?.title, one?.satisfies, one?.evidence],
+    ["SC1", "Fetch stops after three attempts", ["REQ-1"], "check"]
+  );
+  assert.equal(two?.title, "Whole suite stays green");
+
+  const [several] = parsed(
+    PLAN.replace("(REQ-1 · check)", "(REQ-1, REQ-4 · check)")
+  ).criteria;
+
+  assert.deepEqual(several?.satisfies, ["REQ-1", "REQ-4"]);
+  assert.deepEqual(
+    parsed(withClass("Inspect", REVIEW)).criteria[1]?.evidence,
+    "inspect"
+  );
+
   assert.ok(
-    plain.plan.criteria.every((criterion) => !("parallel" in criterion))
+    defects(PLAN.replace("(REQ-1 · check)", "(REQ-1)")).includes(
+      "criterion-evidence"
+    )
   );
-  assert.deepEqual(flags(withParallel("yes")), [undefined, true]);
-  assert.deepEqual(flags(withParallel("No")), [undefined, false]);
-
-  const invalid = defectsOf(withParallel("maybe"), "criterion-format");
-
-  assert.equal(invalid.length, 1);
-  assert.match(invalid[0]?.message ?? "", /Parallel must be yes or no/u);
-
-  const onReview = PLAN.replace(
-    "  - Evidence: check\n",
-    "  - Evidence: review\n  - Parallel: yes\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit\n"
+  assert.ok(
+    defects(PLAN.replace("(REQ-1 · check)", "(· check)")).includes(
+      "missing-satisfies"
+    )
   );
-
-  const withoutCheck = withParallel("yes").replace(
-    "  - Check: `npm test`\n",
-    ""
+  assert.ok(
+    defects(PLAN.replace("(REQ-1 · check)", "(REQ-x · check)")).includes(
+      "missing-satisfies"
+    )
   );
 
-  for (const source of [onReview, withoutCheck]) {
+  assert.match(
+    defectsOf(withClass("bogus"), "criterion-evidence")[0]?.message ?? "",
+    /accepted classes are check, review, inspect/u
+  );
+});
+
+test("a criterion takes only Review, Enforcement infeasibility and Integration beneath it", () => {
+  for (const extra of [
+    "  - Flavor: mint\n",
+    "  - Review: artifact: x; scenario: y; pass: z\n  - Flavor: mint\n",
+    "stray prose\n",
+    "<details>\n",
+  ]) {
+    const source = withClass("inspect", `${REVIEW}${extra}`);
+    const found = defectsOf(source, "criterion-format");
+
+    const strayLine =
+      source.split("\n").findIndex((line) => line.startsWith("- [SC2]")) +
+      1 +
+      `${REVIEW}${extra}`.trimEnd().split("\n").length;
+
+    assert.equal(found.length, 1, extra);
     assert.match(
-      defectsOf(source, "criterion-format")[0]?.message ?? "",
-      /Parallel: yes needs a Check/u
+      found[0]?.message ?? "",
+      /Unexpected line in Success Criteria.*commands go under ### Checks & Seams/u
+    );
+    assert.equal(found[0]?.line, strayLine, extra);
+  }
+
+  assert.equal(parsePlan(withClass("inspect", REVIEW)).ok, true);
+});
+
+test("Review lines belong to inspect and review criteria only, and Enforcement infeasibility to review only", () => {
+  const check = defectsOf(withClass("check", REVIEW), "criterion-format");
+
+  assert.equal(check.length, 1);
+  assert.match(check[0]?.message ?? "", /takes no Review: line/u);
+
+  assert.ok(defects(withClass("inspect")).includes("criterion-review"));
+  assert.ok(defects(withClass("review")).includes("criterion-review"));
+
+  const infeasible = "  - Enforcement infeasibility: no deterministic check\n";
+
+  assert.equal(
+    defectsOf(withClass("review", REVIEW + infeasible), "criterion-format")
+      .length,
+    0
+  );
+
+  for (const evidence of ["check", "inspect"]) {
+    assert.match(
+      defectsOf(
+        withClass(evidence, (evidence === "check" ? "" : REVIEW) + infeasible),
+        "criterion-format"
+      )[0]?.message ?? "",
+      /takes no Enforcement infeasibility: line/u,
+      evidence
     );
   }
 });
 
-const withClass = (evidence: string, extra = "") =>
-  PLAN.replace(
-    "  - Check: `npm test`\n  - Evidence: check\n",
-    `${extra}  - Evidence: ${evidence}\n`
-  );
-
-test("inspect evidence parses with review fields, refuses parallel runs and skips the critical-review lint", () => {
-  const REVIEW =
-    "  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit\n";
-
-  // inspect parses as its own class and carries no Check command
+test("inspect evidence parses its review fields and skips the critical-review lint", () => {
   const inspected = parsed(withClass("inspect", REVIEW));
+
   assert.deepEqual(
     inspected.criteria.map((criterion) => criterion.evidence),
     ["check", "inspect"]
   );
-  assert.deepEqual(inspected.criteria[1]?.verify, []);
 
-  // inspect needs the same Review fields as review
-  assert.ok(defects(withClass("inspect")).includes("criterion-review"));
   assert.ok(
     defects(
       withClass("inspect", "  - Review: artifact: ; scenario: ; pass:\n")
     ).includes("criterion-review")
-  );
-
-  // inspect cannot join the concurrent check wave
-  assert.match(
-    defectsOf(
-      withClass("inspect", `  - Parallel: yes\n${REVIEW}`),
-      "criterion-format"
-    )[0]?.message ?? "",
-    /Parallel: yes needs a Check/u
   );
 
   // only review needs an Enforcement infeasibility reason for critical scenarios
@@ -705,11 +721,33 @@ test("inspect evidence parses with review fields, refuses parallel runs and skip
   assert.ok(
     !defects(critical("inspect")).includes("criterion-critical-review")
   );
+});
 
-  // the class lists in Evidence messages name inspect
-  assert.match(
-    defectsOf(withClass("bogus"), "criterion-evidence")[0]?.message ?? "",
-    /accepted classes are check, review, inspect/u
+test("an Integration field keeps a reason and a criterion that no task lists", () => {
+  const spanning = (reason: string) =>
+    PLAN.replace("| SC1, SC2 |", "| SC1 |").replace(
+      "- [SC2] Whole suite stays green (REQ-1 · check)",
+      `- [SC2] Whole suite stays green (REQ-1 · check)\n  - Integration: ${reason}`
+    );
+
+  const ok = parsePlan(spanning("spans every task."));
+
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.equal(
+    defectsOf(spanning(""), "task-criteria").some((item) =>
+      /requires a reason/u.test(item.message)
+    ),
+    true
+  );
+  assert.equal(
+    defectsOf(
+      PLAN.replace(
+        "- [SC2] Whole suite stays green (REQ-1 · check)",
+        "- [SC2] Whole suite stays green (REQ-1 · check)\n  - Integration: both"
+      ),
+      "task-criteria"
+    ).some((item) => /choose one/u.test(item.message)),
+    true
   );
 });
 
@@ -804,25 +842,11 @@ const TASKS = `# Shared contract with consumers
 - Inputs: src/contract.ts, src/writer.ts, README.md
 
 ## Success Criteria
-- [SC1] Contract exports the withFields
-  - Satisfies: REQ-1
-  - Changes: src/contract.ts
-  - Check: \`node --test tests/contract.test.ts\`
-  - Evidence: check
-- [SC2] Reader consumes the contract
-  - Satisfies: REQ-1
-  - Changes: src/reader.ts
-  - Check: \`node --test tests/reader.test.ts\`
-  - Evidence: check
-- [SC3] Writer consumes the contract
-  - Satisfies: REQ-1
-  - Changes: src/writer.ts
-  - Check: \`node --test tests/writer.test.ts\`
-  - Evidence: check
-- [SC4] Reader and writer round-trip
-  - Satisfies: REQ-1
-  - Check: \`node --test tests/roundtrip.test.ts\`
-  - Evidence: check
+
+- [SC1] Contract exports the withFields (REQ-1 · check)
+- [SC2] Reader consumes the contract (REQ-1 · check)
+- [SC3] Writer consumes the contract (REQ-1 · check)
+- [SC4] Reader and writer round-trip (REQ-1 · check)
   - Integration: spans reader and writer tasks.
 
 ## Agent Details
@@ -830,7 +854,11 @@ const TASKS = `# Shared contract with consumers
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
 
-### Automated Tests & Seams
+### Checks & Seams
+- \`node --test tests/contract.test.ts\`
+- \`node --test tests/reader.test.ts\`
+- \`node --test tests/writer.test.ts\`
+- \`node --test tests/roundtrip.test.ts\`
 - \`npm run lint\`
 
 </details>
@@ -1147,69 +1175,11 @@ test("task-plan: rejects graph and mapping defects", () => {
   assert.ok(
     defects(
       TASKS.replace(
-        "  - Changes: src/reader.ts\n",
-        "  - Changes: src/reader.ts, src/writer.ts\n"
-      )
-    ).includes("task-criteria"),
-    "foreign path"
-  );
-  assert.ok(
-    !defects(
-      TASKS.replace(
-        "  - Changes: src/reader.ts\n",
-        "  - Changes: src/Reader.ts\n"
-      )
-    ).includes("task-criteria"),
-    "case variant of a task path"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace(
         "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |",
         "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3, SC4 |"
       )
     ).includes("task-criteria"),
     "task-mapped integration criterion"
-  );
-});
-
-const taskChanges = (source: string) => {
-  const result = parsePlan(source);
-
-  return result.ok
-    ? []
-    : result.defects.filter((item) => item.code === "criterion-task-changes");
-};
-
-test("a task-owned criterion without changes fails lint with a fix hint unless it is Integration", () => {
-  const verifyOnly = TASKS.replace("  - Changes: src/reader.ts\n", "");
-  const found = taskChanges(verifyOnly);
-  assert.equal(found.length, 1);
-  assert.equal(found[0]?.severity, "defect");
-  assert.equal(
-    found[0]?.line,
-    verifyOnly.split("\n").indexOf("- [SC2] Reader consumes the contract") + 1
-  );
-  assert.match(found[0]?.message ?? "", /SC2.*Changes.*Integration/u);
-
-  const integration = verifyOnly.replace(
-    "tests/reader.test.ts`\n  - Evidence: check\n",
-    "tests/reader.test.ts`\n  - Evidence: check\n  - Integration: spans the reader.\n"
-  );
-
-  assert.notDeepEqual(
-    defects(integration),
-    [],
-    "the mapped Integration variant still fails on its task mapping"
-  );
-  assert.deepEqual(taskChanges(integration), []);
-  const clean = parsePlan(TASKS);
-  assert.ok(
-    clean.ok &&
-      clean.plan.criteria.some(
-        (criterion) => criterion.id === "SC4" && !criterion.changes.length
-      ),
-    "unmapped Integration criterion without Changes stays clean"
   );
 });
 
@@ -1571,9 +1541,11 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
       "#### [MODIFY] src/reader.ts\n- Changes: decode with the contract; mirror `src/writer.ts`.\n<!-- #### [MODIFY] src/writer.ts -->\n"
     )
     .replace(
-      "  - Integration: spans reader and writer tasks.",
-      "  - Changes: src/reader.ts, src/writer.ts\n  - Integration: spans reader and writer tasks."
+      "- [SC4] Reader and writer round-trip (REQ-1 · check)",
+      "- [SC4] Reader and writer round-trip through src/reader.ts and src/writer.ts (REQ-1 · check)"
     );
+
+  assert.ok(source.includes("through src/reader.ts and src/writer.ts"));
 
   const refResult = okPlan(source);
   assert.deepEqual(refResult.plan.warnings, []);
@@ -1608,10 +1580,7 @@ const seamWarnings = (source: string) =>
   okPlan(source).warnings.filter((item) => item.code === "missing-seams");
 
 const withSeams = (declaration: string) =>
-  PLAN.replace(
-    "### Automated Tests & Seams\n",
-    `### Automated Tests & Seams\n${declaration}`
-  );
+  PLAN.replace("### Checks & Seams\n", `### Checks & Seams\n${declaration}`);
 
 test("seam advisory parses declarations, rejecting decoys and empty declarations while permitting explicit none", () => {
   assert.deepEqual(parsed(PLAN).seams, []);
@@ -1636,7 +1605,7 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
     assert.equal(warnings[0]?.severity, "warning");
     assert.equal(
       warnings[0]?.line,
-      source.split("\n").indexOf("### Automated Tests & Seams") + 1
+      source.split("\n").indexOf("### Checks & Seams") + 1
     );
     assert.match(warnings[0]?.message ?? "", /Seams:.*none/u);
     assert.deepEqual(parsed(source).seams, []);
@@ -1650,7 +1619,7 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
     assert.equal(seamWarnings(withSeams(declaration)).length, 1);
   }
 
-  // Only the `### Automated Tests & Seams` subsection of Agent Details declares seams.
+  // Only the `### Checks & Seams` subsection of Agent Details declares seams.
   for (const heading of ["### Manual Verification\n", "### Constraints\n"]) {
     assert.equal(
       seamWarnings(PLAN.replace(heading, `${heading}- Seams: none\n`)).length,
@@ -1683,58 +1652,54 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
   );
 });
 
-test("seam advisory accounts for review-only and verify-backed criteria", () => {
-  const reviewOnly = PLAN.replaceAll(/ {2}- Check:.*\n/gu, "").replaceAll(
-    / {2}- Evidence: check/gu,
-    "  - Evidence: review\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit"
+test("Test paths declares safe relative test paths, flags an unsafe one at its line and stays absent when undeclared", () => {
+  assert.equal("testPaths" in parsed(PLAN), false);
+
+  const declared = withSeams(
+    "- Test paths: `tests/unit`, tests/e2e/fetch.test.ts\n- Seams: none\n"
   );
 
+  assert.deepEqual(parsed(declared).testPaths, [
+    "tests/unit",
+    "tests/e2e/fetch.test.ts",
+  ]);
+  assert.deepEqual(seamWarnings(declared), []);
+  assert.equal(
+    "testPaths" in parsed(withSeams("- Test paths:\n- Seams: none\n")),
+    false
+  );
+
+  for (const unsafe of ["../outside.test.ts", "/abs/tests", "C:/tests"]) {
+    const source = withSeams(`- Test paths: tests/ok, ${unsafe}\n`);
+    const found = defectsOf(source, "invalid-change-path");
+
+    assert.equal(found.length, 1, unsafe);
+    assert.equal(
+      found[0]?.line,
+      source.split("\n").findIndex((row) => row.startsWith("- Test paths:")) + 1
+    );
+    assert.match(found[0]?.message ?? "", /^Invalid test path: /u);
+  }
+});
+
+test("seam advisory counts only check criteria", () => {
+  const reviewOnly = PLAN.replaceAll(" · check)\n", ` · review)\n${REVIEW}`);
+
+  assert.notEqual(reviewOnly, PLAN);
   assert.deepEqual(seamWarnings(reviewOnly), []);
 
-  const laterVerify = PLAN.replace(
-    "  - Check: `node --test tests/fetch.test.ts`\n",
-    ""
-  ).replace(
-    "  - Evidence: check",
-    "  - Evidence: review\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit"
+  const laterCheck = PLAN.replace(
+    "- [SC1] Fetch stops after three attempts (REQ-1 · check)\n",
+    `- [SC1] Fetch stops after three attempts (REQ-1 · review)\n${REVIEW}`
   );
 
-  assert.equal(seamWarnings(laterVerify).length, 1);
+  assert.notEqual(laterCheck, PLAN);
+  assert.equal(seamWarnings(laterCheck).length, 1);
 });
 
 // SECTION: Declared tests
 
-const NEW_FETCH_TEST =
-  "#### [NEW] tests/fetch.test.ts\n- Purpose: pins the retry cap.";
-
-const warningsOf = (source: string, code: string) =>
-  okPlan(source).warnings.filter((item) => item.code === code);
-
-const criterionLine = (source: string, heading: string) =>
-  source.split("\n").indexOf(heading) + 1;
-
-const CHECK_LINE = "  - Check: `node --test tests/fetch.test.ts`\n";
-
-const checkTestsWarnings = (source: string) =>
-  warningsOf(source, "criterion-check-tests");
-
-const namedDefects = (source: string) =>
-  defectsOf(source, "plan-id-in-test-name");
-
-const withPattern = (pattern: string) =>
-  PLAN.replace(
-    "`node --test tests/fetch.test.ts`",
-    `\`node --test --test-name-pattern="${pattern}" tests/fetch.test.ts\``
-  );
-
-const withFinding = (id: string) =>
-  PLAN.replace(
-    "*No reviews conducted yet.*",
-    `### Review r\n#### Round 1 — full\n##### ${id}\n- Resolved.`
-  );
-
-// oxlint-disable-next-line eslint/complexity -- grammar matrix covers paths, commands and cross-references; splitting would scatter the assertions
-test("declared test paths and check cross-references share one grammar", () => {
+test("test path patterns accept test files and reject look-alikes", () => {
   for (const path of [
     "test_x.py",
     "pkg/x_unit_test.go",
@@ -1761,187 +1726,6 @@ test("declared test paths and check cross-references share one grammar", () => {
   ]) {
     assert.ok(!isTestPath(path), path);
   }
-
-  // Tests parses normalized paths into the criterion and rejects unowned entries.
-  assert.deepEqual(
-    parsed(PLAN).criteria.map((criterion) => criterion.tests),
-    [["tests/fetch.test.ts"], []]
-  );
-
-  const backticked = PLAN.replace(
-    TESTS_LINE,
-    "  - Tests: `./tests/fetch.test.ts`\n"
-  );
-
-  assert.deepEqual(parsed(backticked).criteria[0]?.tests, [
-    "tests/fetch.test.ts",
-  ]);
-
-  const outsideSource = PLAN.replace(
-    TESTS_LINE,
-    "  - Tests: tests/fetch.test.ts, tests/other.test.ts\n"
-  );
-
-  const found = defectsOf(outsideSource, "criterion-tests-path");
-  assert.equal(found.length, 1);
-  assert.equal(
-    found[0]?.line,
-    outsideSource
-      .split("\n")
-      .indexOf("  - Tests: tests/fetch.test.ts, tests/other.test.ts") + 1
-  );
-  assert.match(found[0]?.message ?? "", /tests\/other\.test\.ts/u);
-  assert.equal(
-    defectsOf(PLAN.replace(TESTS_LINE, "  - Tests:\n"), "criterion-tests-path")
-      .length,
-    1,
-    "empty Tests"
-  );
-  assert.equal(
-    defectsOf(
-      PLAN.replace(TESTS_LINE, "  - Tests: ../tests/fetch.test.ts\n"),
-      "criterion-tests-path"
-    ).length,
-    1,
-    "unsafe path"
-  );
-  const named = PLAN.replaceAll("tests/fetch.test.ts", "tests/sc1.test.ts");
-  const heading = criterionLine(named, "#### [NEW] tests/sc1.test.ts");
-  assert.ok(namedDefects(named).some((item) => item.line === heading));
-  assert.ok(
-    !namedDefects(named.replace("  - Tests: tests/sc1.test.ts\n", "")).some(
-      (item) => item.line === heading
-    )
-  );
-
-  // Check warns only when it names a test file that no Tests path lists.
-  const checkSource = PLAN.replace(
-    CHECK_LINE,
-    "  - Check: `node --test tests/other.test.ts`\n"
-  );
-
-  const checkFound = checkTestsWarnings(checkSource);
-  assert.equal(checkFound.length, 1);
-  assert.equal(checkFound[0]?.severity, "warning");
-  assert.equal(
-    checkFound[0]?.line,
-    criterionLine(checkSource, "  - Check: `node --test tests/other.test.ts`")
-  );
-  assert.match(checkFound[0]?.message ?? "", /tests\/fetch\.test\.ts/u);
-  assert.deepEqual(
-    checkTestsWarnings(PLAN.replace(CHECK_LINE, "  - Check: `npm test`\n")),
-    [],
-    "aggregate Check without test paths"
-  );
-
-  const supportOnly = PLAN.replace(
-    TESTS_LINE,
-    "  - Tests: tests/helpers/fetch.ts\n"
-  )
-    .replace(
-      "  - Changes: src/fetch.ts, tests/fetch.test.ts\n",
-      "  - Changes: src/fetch.ts, tests/fetch.test.ts, tests/helpers/fetch.ts\n"
-    )
-    .replace(
-      NEW_FETCH_TEST,
-      `${NEW_FETCH_TEST}\n#### [NEW] tests/helpers/fetch.ts\n- Purpose: shares the retry fixture.`
-    );
-
-  assert.deepEqual(checkTestsWarnings(supportOnly), [], "support-only Tests");
-  assert.deepEqual(
-    checkTestsWarnings(
-      PLAN.replace(
-        CHECK_LINE,
-        '  - Check: `node --test "./tests/fetch.test.ts"`\n'
-      )
-    ),
-    [],
-    "./-prefixed Check path"
-  );
-  const spaced = "tests/fetch case.test.ts";
-
-  const spacedSource = PLAN.replace(
-    "#### [NEW] tests/fetch.test.ts",
-    `#### [NEW] \`${spaced}\``
-  )
-    .replace(
-      "  - Changes: src/fetch.ts, tests/fetch.test.ts",
-      `  - Changes: src/fetch.ts, \`${spaced}\``
-    )
-    .replace(TESTS_LINE, `  - Tests: \`${spaced}\`\n`)
-    .replace(CHECK_LINE, `  - Check: \`node --test "${spaced}"\`\n`);
-
-  assert.deepEqual(
-    checkTestsWarnings(spacedSource),
-    [],
-    "quoted Tests path with a space"
-  );
-  assert.deepEqual(
-    checkTestsWarnings(
-      PLAN.replace(
-        CHECK_LINE,
-        `  - Check: \`node --test tests/other.test.ts\`\n${CHECK_LINE}`
-      )
-    ),
-    [],
-    "Tests file named in a second Check"
-  );
-  assert.deepEqual(
-    checkTestsWarnings(
-      PLAN.replace(CHECK_LINE, "  - Check: `node --test tests/`\n")
-    ),
-    [],
-    "Check directory with trailing slash"
-  );
-  assert.deepEqual(
-    checkTestsWarnings(
-      PLAN.replace(CHECK_LINE, "  - Check: `node --test tests`\n")
-    ),
-    [],
-    "Check directory without trailing slash"
-  );
-});
-
-test("plan IDs stay out of test selectors and files while criteria and findings register", () => {
-  const verifyFound = namedDefects(withPattern("sc1 caps"));
-  assert.equal(verifyFound.length, 1);
-  assert.match(
-    verifyFound[0]?.message ?? "",
-    /names plan ID SC1; name the behavior instead\.$/u
-  );
-
-  const fileFound = namedDefects(
-    PLAN.replaceAll("tests/fetch.test.ts", "tests/sc1.test.ts")
-  );
-
-  assert.ok(
-    fileFound.some(
-      (item) =>
-        item.line ===
-        PLAN.split("\n").indexOf("#### [NEW] tests/fetch.test.ts") + 1
-    ),
-    JSON.stringify(fileFound)
-  );
-
-  assert.equal(
-    namedDefects(
-      withFinding("R1-F001").replace(
-        "`node --test tests/fetch.test.ts`",
-        '`node --test --test-name-pattern="R1-F001" tests/fetch.test.ts`'
-      )
-    ).length,
-    1
-  );
-
-  for (const name of ["SC10", "ESC1", "R1-F001"]) {
-    assert.deepEqual(namedDefects(withPattern(name)), [], name);
-  }
-
-  assert.deepEqual(parsed(withFinding("R2-F003")).planIds, [
-    "R2-F003",
-    "SC1",
-    "SC2",
-  ]);
 });
 
 const orderDefects = (source: string) =>
@@ -2094,15 +1878,15 @@ const slicePlan = () =>
     .replace(/(?<row>\| T3 \| [^\n]*\|)\n/u, `$<row>\n${T4_ROW}\n`)
     .replace(
       "  - Integration: spans reader and writer tasks.\n",
-      "  - Integration: spans reader and writer tasks.\n- [SC5] Round trip is pinned\n  - Satisfies: REQ-1\n  - Changes: tests/roundtrip.test.ts\n  - Check: `node --test tests/roundtrip.test.ts`\n  - Evidence: check\n"
+      "  - Integration: spans reader and writer tasks.\n- [SC5] Round trip is pinned (REQ-1 · check)\n"
     )
     .replace(
       "## Success Criteria",
       "### T4 — Round trip\n\n#### [NEW] tests/roundtrip.test.ts\n- Purpose: pins the round trip.\n\n## Success Criteria"
     )
     .replace(
-      "### Automated Tests & Seams\n",
-      "### Constraints\n- constraint-mark\n\n### Automated Tests & Seams\n"
+      "### Checks & Seams\n",
+      "### Constraints\n- constraint-mark\n\n### Checks & Seams\n"
     );
 
 const mapRows = (context: string) =>
@@ -2132,7 +1916,7 @@ test("writer plan context: shared sections, then the task, prerequisite and depe
     "Preserve unknown fields.",
     "# Shared contract with consumers",
     "TL;DR",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
     "npm run lint",
     "<details>",
     "<summary>",
@@ -2466,20 +2250,23 @@ test("plan summary: Parent rejects invalid pins (user request, unsuffixed)", () 
 
 test("plan criterion satisfies ids parse with one diagnostic per missing criterion", () => {
   const plan = parsed(
-    PLAN.replace("Satisfies: REQ-1", "Satisfies: REQ-1, REQ-2")
+    PLAN.replace(
+      "Fetch stops after three attempts (REQ-1 · check)",
+      "Fetch stops after three attempts (REQ-1, REQ-2 · check)"
+    )
   );
 
   assert.deepEqual(plan.criteria[0]?.satisfies, ["REQ-1", "REQ-2"]);
 
   for (const value of [
-    "",
-    "  - Satisfies: \n",
-    "  - Satisfies: REQ-1, DEC-1\n",
-    "  - Satisfies:\n",
-    "  - Satisfies: REQ-x\n",
-    "  - Satisfies: REQ-x\n  - Satisfies: wrong\n",
+    "(· check)",
+    "(  · check)",
+    "(REQ-1, DEC-1 · check)",
+    "(REQ-x · check)",
+    "(REQ-1,, REQ-2 · check)",
   ]) {
-    const source = PLAN.replace("  - Satisfies: REQ-1\n", value);
+    const source = PLAN.replace("(REQ-1 · check)", value);
+    assert.notEqual(source, PLAN, value);
     assert.equal(defectsOf(source, "missing-satisfies").length, 1, value);
     assert.ok(defects(source).includes("missing-satisfies"), value);
   }
@@ -2632,42 +2419,6 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   );
 });
 
-test("plan parser rejects Verify: as an unknown field and Evidence: verify with check hints", () => {
-  const legacyVerify = parsePlan(
-    PLAN.replace(
-      "  - Check: `node --test tests/fetch.test.ts`",
-      "  - Verify: `node --test tests/fetch.test.ts`"
-    )
-  );
-
-  assert.equal(legacyVerify.ok, false);
-
-  if (!legacyVerify.ok) {
-    const defect = legacyVerify.defects.find(
-      (d) => d.code === "criterion-format"
-    );
-
-    assert.ok(defect, JSON.stringify(legacyVerify.defects));
-    assert.match(defect.message, /"Verify"/u);
-    assert.match(defect.message, /Check/u);
-  }
-
-  const legacyEvidence = parsePlan(
-    PLAN.replace("  - Evidence: check", "  - Evidence: verify")
-  );
-
-  assert.equal(legacyEvidence.ok, false);
-
-  if (!legacyEvidence.ok) {
-    const defect = legacyEvidence.defects.find(
-      (d) => d.code === "criterion-evidence"
-    );
-
-    assert.ok(defect, JSON.stringify(legacyEvidence.defects));
-    assert.match(defect.message, /check/u);
-  }
-});
-
 // SECTION: Fresh-reader layout
 
 const GLANCE_DIAGRAM = [
@@ -2741,24 +2492,9 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "- Assume callers never retry themselves.",
     "",
     "## Success Criteria",
+    "",
     "- [SC1] Fetch stops after three attempts (REQ-1 · check)",
     "- [SC2] The docs state the cap (REQ-1 · check)",
-    "",
-    "<details>",
-    "<summary>Verification fields (2)</summary>",
-    "",
-    "- [SC1]",
-    "  - Satisfies: REQ-1",
-    "  - Changes: src/fetch.ts, src/shared.ts",
-    "  - Check: `node --test tests/fetch.test.ts`",
-    "  - Evidence: check",
-    "- [SC2]",
-    "  - Satisfies: REQ-1",
-    "  - Changes: src/shared.ts",
-    "  - Check: `node --test tests/docs.test.ts`",
-    "  - Evidence: check",
-    "",
-    "</details>",
     "",
     "## Verification Plan",
     "",
@@ -2774,9 +2510,11 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "",
     "- Keep the retry loop synchronous.",
     "",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
     "",
     "- Seams: `tests/fetch.test.ts`",
+    "- `node --test tests/fetch.test.ts`",
+    "- `node --test tests/docs.test.ts`",
     "- `npm run lint`",
     "",
     "### Technical-Design Traceability",
@@ -2810,11 +2548,13 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
   assert.deepEqual(result.plan.warnings, []);
 
   assert.deepEqual(result.plan.verification, {
-    automated: ["npm run lint"],
-    automatedLines: [101],
-    none: null,
     manual: ["Observe the retry logs."],
   });
+  assert.deepEqual(result.plan.checks, [
+    "node --test tests/fetch.test.ts",
+    "node --test tests/docs.test.ts",
+    "npm run lint",
+  ]);
   assert.deepEqual(result.plan.seams, ["tests/fetch.test.ts"]);
 
   assert.deepEqual(result.plan.keyDecisions, [
@@ -2878,103 +2618,107 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
 
 // SECTION: Plan lint without catch-22 states
 
-const codesOf = (source: string) => {
+const defectCodes = (source: string) => {
   const result = parsePlan(source);
 
-  return {
-    ok: result.ok,
-    codes: [...(result.ok ? [] : result.defects), ...result.warnings].map(
-      (item) => item.code
-    ),
-  };
+  return result.ok ? [] : result.defects.map((item) => item.code);
 };
 
-test("Automated Tests accepts - Covered by criteria and warns only when no criterion has a Check", () => {
-  const covered = PLAN.replace("- `npm run lint`", "- Covered by criteria");
-  const found = codesOf(covered);
-  assert.ok(found.ok);
-  assert.deepEqual(found.codes, codesOf(PLAN).codes);
+test("Checks & Seams lists each command once and keeps the none reason for plans with no check criterion", () => {
+  assert.deepEqual(parsed(PLAN).checks, [
+    "node --test tests/fetch.test.ts",
+    "npm test",
+    "npm run lint",
+  ]);
 
-  const unchecked = covered
-    .replaceAll(/ {2}- Check: .*\n/gu, "")
-    .replaceAll("  - Evidence: check", "  - Evidence: inspect");
-
-  const warned = parsePlan(unchecked);
-  assert.ok(warned.ok, JSON.stringify(warned));
-
-  assert.deepEqual(
-    warned.warnings
-      .filter((item) => item.code === "automated-tests-unavailable")
-      .map((item) => [item.severity, item.line]),
-    [["warning", unchecked.split("\n").indexOf("- Covered by criteria") + 1]]
+  const twice = PLAN.replace(
+    "- `npm run lint`\n",
+    "- `npm run lint`\n- `npm run lint`\n"
   );
 
-  assert.ok(
-    codesOf(PLAN.replace("- `npm run lint`", "")).codes.includes(
-      "automated-command"
-    ),
-    "an empty section still fails"
-  );
-});
+  assert.notEqual(twice, PLAN);
 
-const withSupport = (headings: string, changes: string, tests: string) =>
-  PLAN.replace(
-    "#### [GENERATED] docs/api.md",
-    `${headings}#### [GENERATED] docs/api.md`
-  )
-    .replace(
-      "  - Changes: src/fetch.ts, tests/fetch.test.ts\n",
-      `  - Changes: src/fetch.ts, tests/fetch.test.ts${changes}\n`
-    )
-    .replace(
-      "  - Tests: tests/fetch.test.ts\n",
-      `  - Tests: tests/fetch.test.ts${tests}\n`
+  const repeated = defectsOf(twice, "checks-command");
+  assert.equal(repeated.length, 1);
+  assert.match(repeated[0]?.message ?? "", /listed twice/u);
+  assert.equal(
+    repeated[0]?.line,
+    twice.split("\n").lastIndexOf("- `npm run lint`") + 1
+  );
+
+  for (const dropped of [
+    "- `npm run lint` (slow)",
+    "* `npm run lint`",
+    "  - `npm run lint`",
+    "- `npm run lint` and `npm test`",
+    "- npm run lint",
+  ]) {
+    const unread = PLAN.replace("- `npm run lint`", dropped);
+    assert.notEqual(unread, PLAN);
+    assert.match(
+      defectsOf(unread, "checks-command")[0]?.message ?? "",
+      /Unexpected bullet/u,
+      dropped
     );
-
-test("a support file follows the one path contract of any changed file", () => {
-  const heading = "#### [NEW] tests/mocks/fetch.ts\n- Purpose: stubs fetch.\n";
-  const support = ", tests/mocks/fetch.ts";
-
-  const clean = codesOf(withSupport(heading, support, support));
-  assert.ok(clean.ok);
-  assert.ok(!clean.codes.includes("criterion-change-path"));
-  assert.ok(!clean.codes.includes("criterion-tests-path"));
-  assert.ok(!clean.codes.includes("criterion-check-tests"));
-
-  const headless = codesOf(withSupport("", support, support));
-  assert.ok(!headless.ok);
-  assert.ok(headless.codes.includes("criterion-change-path"));
-
-  const outside = codesOf(withSupport(heading, "", support));
-  assert.ok(outside.ok);
-  assert.ok(outside.codes.includes("criterion-tests-path"));
-});
-
-const uncheckedIntegration = (evidence: string) =>
-  TASKS.replace(
-    "  - Check: `node --test tests/roundtrip.test.ts`\n  - Evidence: check\n",
-    `  - Changes: src/reader.ts, src/writer.ts\n  - Evidence: ${evidence}\n${
-      evidence === "check"
-        ? ""
-        : "  - Review: artifact: src/reader.ts; scenario: bounded inspection; pass: both tasks agree\n"
-    }`
-  );
-
-test("an Integration criterion needs a Check only when its Evidence runs a tool", () => {
-  for (const evidence of ["review", "inspect"]) {
-    const found = codesOf(uncheckedIntegration(evidence));
-    assert.ok(found.ok, evidence);
-    assert.ok(!found.codes.includes("task-criteria"), evidence);
   }
 
-  const check = parsePlan(uncheckedIntegration("check"));
+  const noCommands = PLAN.replace(
+    "- `node --test tests/fetch.test.ts`\n- `npm test`\n- `npm run lint`\n",
+    ""
+  );
 
+  assert.notEqual(noCommands, PLAN);
+  assert.match(
+    defectsOf(noCommands, "checks-command")[0]?.message ?? "",
+    /requires a command or - None:/u,
+    "a check criterion with no command and no reason has no way to be proven"
+  );
+
+  const none = noCommands.replace(
+    "### Checks & Seams\n",
+    "### Checks & Seams\n- None: nothing here runs a tool.\n"
+  );
+
+  const beside = defectsOf(none, "checks-command");
+  assert.equal(beside.length, 1, "None cannot stand in for a check criterion");
+  assert.match(
+    beside[0]?.message ?? "",
+    /cannot stand beside a check criterion/u
+  );
+  assert.equal(
+    beside[0]?.line,
+    none.split("\n").indexOf("- None: nothing here runs a tool.") + 1
+  );
+
+  const reviewed = none.replaceAll(" · check)\n", ` · review)\n${REVIEW}`);
+  assert.notEqual(reviewed, none);
+
+  const result = parsePlan(reviewed);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(result.plan.checks, []);
+  assert.deepEqual(
+    result.warnings.filter((item) => item.code === "missing-seams"),
+    [],
+    "no check criterion needs no seams"
+  );
+});
+
+test("criterion ids are required and unique", () => {
   assert.ok(
-    !check.ok &&
-      check.defects.some(
-        (item) =>
-          item.code === "task-criteria" && /Check command/u.test(item.message)
+    defectCodes(
+      PLAN.replace(
+        "- [SC1] Fetch stops after three attempts (REQ-1 · check)",
+        "- [SC1]"
       )
+    ).includes("criterion-id")
+  );
+  assert.ok(
+    defectCodes(
+      PLAN.replace(
+        "- [SC2] Whole suite stays green (REQ-1 · check)",
+        "- [SC1] Repeated outcome (REQ-1 · check)"
+      )
+    ).includes("duplicate-id")
   );
 });
 
@@ -2993,7 +2737,7 @@ test("Task Map title drift is a warning that names the heading", () => {
   assert.equal(result.plan.tasks[0]?.title, "Cap fetch retries");
 });
 
-test("the writer slice keeps a selected task's notes, heading and criterion blocks verbatim", () => {
+test("the writer slice keeps a selected task's notes, heading and criterion lines verbatim", () => {
   const source = PLAN.replace(
     "#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.\n",
     "- Constraints: keep the public signature.\n\n#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.\n- Invariants: callers see the final error.\n- Reuse: none found\n"
@@ -3014,22 +2758,17 @@ test("the writer slice keeps a selected task's notes, heading and criterion bloc
   }
 
   assert.ok(section.startsWith("### T1 — Cap fetch retries"));
-  assert.ok(criteria.includes("- [SC1] Fetch stops after three attempts"));
-  assert.ok(criteria.includes("  - Check: `npm test`"));
+  assert.ok(
+    criteria.includes(
+      "- [SC1] Fetch stops after three attempts (REQ-1 · check)"
+    )
+  );
 });
 
 // SECTION: Agent Details and consolidated Success Criteria
 
-const SC2_FIELDS =
-  "- [SC2]\n  - Satisfies: REQ-1\n  - Changes: src/fetch.ts\n  - Check: `npm test`\n  - Evidence: check\n";
-
 const foldWrapper = (summary: string) =>
   `<details>\n<summary>${summary}</summary>\n\n`;
-
-const foldWrapperLess = (source: string) =>
-  source
-    .replace(foldWrapper("Verification fields (2)"), "")
-    .replace(/\n<\/details>\n(?=\n## Verification Plan)/u, "");
 
 const unfoldedWarnings = (source: string) =>
   parsePlan(source).warnings.filter((item) => item.code === "unfolded-section");
@@ -3037,7 +2776,11 @@ const unfoldedWarnings = (source: string) =>
 test("Agent Details feeds writers only its Constraints and holds the automated commands and traceability", () => {
   const plan = parsed(PLAN);
 
-  assert.deepEqual(plan.verification.automated, ["npm run lint"]);
+  assert.deepEqual(plan.checks, [
+    "node --test tests/fetch.test.ts",
+    "npm test",
+    "npm run lint",
+  ]);
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
   assert.ok(
     plan.sharedContext.includes(
@@ -3046,7 +2789,7 @@ test("Agent Details feeds writers only its Constraints and holds the automated c
   );
 
   for (const sibling of [
-    "Automated Tests",
+    "Checks & Seams",
     "Technical-Design Traceability",
     "npm run lint",
     "<details>",
@@ -3079,7 +2822,7 @@ test("top-level Constraints and Technical-Design Traceability sections are not r
   assert.ok(!plan.sharedContext.includes("legacy-mark"));
 });
 
-test("Verification Plan is optional, while one Automated Tests & Seams under one Agent Details is required", () => {
+test("Verification Plan is optional, while one Checks & Seams under one Agent Details is required", () => {
   const withoutManual = parsed(
     PLAN.replace(
       "## Verification Plan\n### Manual Verification\n- Observe logs.\n\n",
@@ -3101,11 +2844,11 @@ test("Verification Plan is optional, while one Automated Tests & Seams under one
 
   const outside = parsePlan(
     PLAN.replace(
-      "### Automated Tests & Seams\n- `npm run lint`\n\n",
+      "### Checks & Seams\n- `node --test tests/fetch.test.ts`\n- `npm test`\n- `npm run lint`\n\n",
       ""
     ).replace(
       "- Observe logs.\n",
-      "- Observe logs.\n\n### Automated Tests & Seams\n- `npm run lint`\n"
+      "- Observe logs.\n\n### Checks & Seams\n- `npm run lint`\n"
     )
   );
 
@@ -3113,134 +2856,14 @@ test("Verification Plan is optional, while one Automated Tests & Seams under one
   assert.deepEqual(
     outside.defects
       .map((item) => item.code)
-      .filter((code) => code.startsWith("automated-tests")),
-    ["automated-tests", "automated-tests-owner"]
-  );
-});
-
-const defectCodes = (source: string) => {
-  const result = parsePlan(source);
-
-  return result.ok ? [] : result.defects.map((item) => item.code);
-};
-
-test("consolidated Success Criteria pair visible outcomes with fold entries by ID and fail closed", () => {
-  assert.deepEqual(
-    parsed(PLAN).criteria.map((item) => [item.id, item.verify[0]?.command]),
-    [
-      ["SC1", "node --test tests/fetch.test.ts"],
-      ["SC2", "npm test"],
-    ]
-  );
-
-  assert.ok(
-    defectCodes(PLAN.replace(SC2_FIELDS, "")).includes("criterion-format")
-  );
-  assert.equal(
-    defectCodes(PLAN.replace("- [SC2]\n", "- [SC9]\n")).filter(
-      (code) => code === "criterion-format"
-    ).length,
-    2,
-    "an orphan fold entry and the visible outcome it leaves unpaired"
-  );
-  assert.deepEqual(
-    defectCodes(PLAN.replace(SC2_FIELDS, SC2_FIELDS + SC2_FIELDS)),
-    ["duplicate-id"]
-  );
-  assert.ok(
-    defectCodes(
-      PLAN.replace(
-        "- [SC2] Whole suite stays green\n",
-        "- [SC2] Whole suite stays green\n- [SC2] Repeated outcome\n"
-      )
-    ).includes("duplicate-id")
-  );
-});
-
-test("unwrapped Verification fields read by shape and keep the pairing defects", () => {
-  const unwrapped = foldWrapperLess(PLAN);
-  const result = parsePlan(unwrapped);
-
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.equal(unfoldedWarnings(unwrapped).length, 1);
-  assert.deepEqual(result.plan.criteria, parsed(PLAN).criteria);
-
-  for (const [name, source, codes] of [
-    [
-      "missing entry",
-      PLAN.replace(SC2_FIELDS, ""),
-      [
-        "criterion-format",
-        "criterion-mapping",
-        "criterion-evidence",
-        "criterion-task-changes",
-      ],
-    ],
-    [
-      "orphan entry",
-      PLAN.replace("- [SC2]\n", "- [SC9]\n"),
-      [
-        "criterion-format",
-        "criterion-format",
-        "criterion-mapping",
-        "criterion-evidence",
-        "criterion-task-changes",
-      ],
-    ],
-    [
-      "duplicate entry",
-      PLAN.replace(SC2_FIELDS, SC2_FIELDS + SC2_FIELDS),
-      ["duplicate-id"],
-    ],
-  ] as const) {
-    assert.deepEqual(defectCodes(foldWrapperLess(source)), codes, name);
-  }
-
-  assert.ok(
-    defectCodes(
-      PLAN.replace("- [SC1] Fetch stops after three attempts", "- [SC1]")
-    ).includes("criterion-id"),
-    "a folded visible line with no outcome text stays a defect"
+      .filter((code) => code.startsWith("checks-")),
+    ["checks-section", "checks-owner"]
   );
 });
 
 test("omitted folds warn without blocking and folded or open folds stay clean", () => {
   assert.deepEqual(unfoldedWarnings(PLAN), []);
   assert.deepEqual(unfoldedWarnings(opened(PLAN)), []);
-
-  const unwrappedCriteria = PLAN.replace(
-    /- \[SC1\] Fetch stops after three attempts[\s\S]*?<\/details>\n/u,
-    [
-      "- [SC1] Fetch stops after three attempts",
-      "  - Satisfies: REQ-1",
-      "  - Changes: src/fetch.ts, tests/fetch.test.ts",
-      "  - Tests: tests/fetch.test.ts",
-      "  - Check: `node --test tests/fetch.test.ts`",
-      "  - Evidence: check",
-      "- [SC2] Whole suite stays green",
-      "  - Satisfies: REQ-1",
-      "  - Changes: src/fetch.ts",
-      "  - Check: `npm test`",
-      "  - Evidence: check",
-      "",
-    ].join("\n")
-  );
-
-  const unwrapped = parsePlan(unwrappedCriteria);
-  assert.ok(unwrapped.ok, JSON.stringify(unwrapped));
-  assert.equal(unfoldedWarnings(unwrappedCriteria).length, 1);
-  assert.deepEqual(
-    unwrapped.plan.criteria.map(({ id, changes, verify }) => [
-      id,
-      changes,
-      verify,
-    ]),
-    parsed(PLAN).criteria.map(({ id, changes, verify }) => [
-      id,
-      changes,
-      verify,
-    ])
-  );
 
   const unwrappedAgent = PLAN.replace(
     foldWrapper("Worker constraints, automated tests & design traceability"),

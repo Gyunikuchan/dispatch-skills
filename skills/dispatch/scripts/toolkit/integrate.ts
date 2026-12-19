@@ -4,21 +4,15 @@ import {
   integrationLaneState,
   refuseNonCleanupPaths,
 } from "./cleanup-checkpoint.ts";
+import type { CleanupCounts } from "./cleanup-lanes.ts";
 import {
   CLEANUP_OBJECT_HINT,
   cleanupObject,
   deleteLaneState,
-  isCleanupOwned,
   resolveCleanup,
 } from "./cleanup-lanes.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import {
-  cleanupBinding,
-  cleanupEvidence,
-  latestCleanup,
-  matchesDeclared,
-  strictEvidence,
-} from "./evidence.ts";
+import { cleanupScope, isCleanupOwned, latestCleanup } from "./evidence.ts";
 import {
   git,
   gitOk,
@@ -35,7 +29,7 @@ import { withPostFold, foldLedger, gate, currentHashes } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
-import { checks, loadPlan, taskSection } from "./plan-view.ts";
+import { loadPlan, taskSection } from "./plan-view.ts";
 import { isPhase, latest, validateReviewFix } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
@@ -95,14 +89,8 @@ export const fixHeader = (why: string) =>
     .trimEnd()}`;
 
 /** The reason a test-cleanup commit takes when `--reason` is omitted; it reads only the canonical payload, so a dirty attempt and its clean recovery compute the same header. */
-export const cleanupReason = (cleanup: {
-  removed: readonly string[];
-  deleted: number;
-  merged: number;
-}) =>
-  `test cleanup: deleted ${cleanup.deleted}, merged ${cleanup.merged}, removed ${
-    cleanup.removed.join(", ") || "none"
-  }`;
+export const cleanupReason = (cleanup: CleanupCounts) =>
+  `test cleanup: deleted ${cleanup.deleted}, merged ${cleanup.merged}`;
 
 /** The commit message is this session's fix for `why`: its first line is the fix header and a line is the session's fix trailer, with LF or CRLF line ends. */
 export const isFixMessage = (
@@ -514,8 +502,10 @@ export const commit = async (ctx: HandlerContext) => {
           ])
         );
 
+        const scope = cleanupScope(plan);
+
         const outside = changedPathsNow.filter(
-          (file) => !removed.has(file) || !isCleanupOwned(file, plan.criteria)
+          (file) => !removed.has(file) || !isCleanupOwned(file, scope)
         );
 
         if (outside.length) {
@@ -572,22 +562,15 @@ export const commit = async (ctx: HandlerContext) => {
           ctx.session,
           state,
           payload,
-          !dirty && state.kind === "committed" ? state.manifest.head : hash,
-          plan.criteria.map(({ id }) => id)
+          !dirty && state.kind === "committed" ? state.manifest.head : hash
         );
 
         const intended = stated ? why : cleanupReason(counts);
         const canonical = stableValue(counts);
 
-        // A criterion an earlier cleanup of the opening removed keeps that binding, so only a newly removed one needs evidence and a changed Tests path.
-        const binding = cleanupBinding(tx.fold);
-        const prior = new Set(binding?.removed);
-        const fresh = counts.removed.filter((id) => !prior.has(id));
-
         const commitFree =
           !dirty &&
           cleanupTrailers.length === 0 &&
-          !fresh.length &&
           !counts.deleted &&
           !counts.merged;
 
@@ -623,118 +606,9 @@ export const commit = async (ctx: HandlerContext) => {
           `${from}^{tree}`,
         ]);
 
-        const planChecks = checks(plan);
-        const checkById = new Map(planChecks.map((c) => [c.criterion, c]));
-        const diffs = new Map<string, string[]>();
-
-        for (const id of counts.removed) {
-          if (!plan.criteria.some((c) => c.id === id)) {
-            continue;
-          }
-
-          const check = checkById.get(id);
-
-          if (!check) {
-            continue;
-          }
-
-          const row = strictEvidence(tx.fold, check);
-
-          if (!row) {
-            continue;
-          }
-
-          // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-          const tree = String(row.data["tree"]);
-
-          if (tree === fromTree || diffs.has(tree)) {
-            continue;
-          }
-
-          diffs.set(
-            tree,
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            await gitPaths(ctx.deps, cwd, [
-              "diff",
-              "--name-only",
-              "--no-renames",
-              "-z",
-              tree,
-              fromTree,
-              "--",
-            ])
-          );
-        }
-
-        const evidence = cleanupEvidence(
-          tx.fold,
-          planChecks,
-          plan.criteria,
-          fresh,
-          fromTree,
-          diffs
-        );
-
-        if (!evidence.ok) {
-          refuse(
-            "test-cleanup-evidence-required",
-            `Stale or missing evidence on pre-cleanup tree for: ${evidence.stale.join(
-              ", "
-            )}`
-          );
-        }
-
-        const trees = { ...evidence.trees };
-
-        for (const id of counts.removed.filter((removed) =>
-          prior.has(removed)
-        )) {
-          const rebound = cleanupEvidence(
-            tx.fold,
-            planChecks,
-            plan.criteria,
-            [id],
-            fromTree,
-            diffs
-          );
-
-          Object.assign(
-            trees,
-            rebound.ok ? rebound.trees : { [id]: binding?.trees[id] ?? "" }
-          );
-        }
-
-        const changed = await gitPaths(
-          ctx.deps,
-          cwd,
-          dirty
-            ? ["diff", "-z", "--name-only", "--no-renames", "HEAD", "--"]
-            : ["diff", "-z", "--name-only", "--no-renames", from, "HEAD", "--"]
-        );
-
-        const untouched = fresh.filter(
-          (id) =>
-            !changed.some((file) =>
-              matchesDeclared(
-                file,
-                present(
-                  plan.criteria.find((c) => c.id === id),
-                  "the removed criterion"
-                ).tests
-              )
-            )
-        );
-
-        if (untouched.length) {
-          refuse(
-            "test-cleanup-paths-unchanged",
-            `No declared Tests path changed for ${untouched.join(", ")}`
-          );
-        }
-
         if (dirty) {
           // A worker edit outside the cleanup scope never reaches the commit.
-          refuseNonCleanupPaths(changedPathsNow, plan.criteria);
+          refuseNonCleanupPaths(changedPathsNow, cleanupScope(plan));
 
           const trailer = dataTrailers(
             TEST_CLEANUP_DATA,
@@ -764,7 +638,6 @@ export const commit = async (ctx: HandlerContext) => {
             fromTree,
             to: hash,
             ...counts,
-            trees,
             reason,
           },
         });
@@ -776,7 +649,6 @@ export const commit = async (ctx: HandlerContext) => {
           reason,
           from,
           ...counts,
-          trees,
           ...(warnings.length > 0 && { warnings }),
         });
       }

@@ -20,7 +20,6 @@ import { parseGlance } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
-  cleanupBinding,
   criterionStatusCounts,
   criterionStatuses,
   inspectionSubjects,
@@ -37,7 +36,7 @@ import {
   landedDelivery,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
-import { present, stringList, stringMap, textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
 import {
@@ -136,8 +135,6 @@ const countValue = (value: unknown) => {
 
 const testCleanupView = ({ data }: LedgerRecord) => ({
   from: textValue(data["from"]),
-  trees: stringMap(data["trees"]),
-  removed: stringList(data["removed"]),
   deleted: countValue(data["deleted"]),
   merged: countValue(data["merged"]),
 });
@@ -184,7 +181,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const checkRows = checks(plan);
 
-  const cleanup = cleanupBinding(fold);
   const cleanupRecord = latestCleanup(fold);
 
   const fixRecords = fold.records.filter(
@@ -202,7 +198,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     fixRecords.length &&
     current &&
     checkRows.length &&
-    verifiedStage(fold, checkRows, current, cleanup)
+    verifiedStage(fold, checkRows, current)
   );
 
   const reviewFixes: ReviewFixReport[] = [];
@@ -296,13 +292,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
           current
         );
 
-  const statusRows = criterionStatuses(
-    fold,
-    checkRows,
-    current,
-    cleanup,
-    preserved
-  );
+  const statusRows = criterionStatuses(fold, checkRows, current, preserved);
 
   const landed = landedDelivery(fold);
 
@@ -444,40 +434,38 @@ const focusBulletsOf = (record: LedgerRecord | undefined) => {
 
 const RISK_REASON = /^(?:low|med|high)\s+—\s+(?<reason>.+)$/u;
 
-/** Pairs each plan check with its criterion state; only a verified check counts as executed, and the rest never read as run. */
+/** Names each plan command as executed, waived by the user or unrun, from the `contract` row; only a passed command counts as executed, and the rest never read as run. An `inspect` or `review` criterion reads as inspected or declared but unrun. */
 const verificationContextOf = (
   plan: ParsedPlan,
   statuses: readonly CriterionStatus[]
 ): VerificationContext => {
-  const states = new Map(statuses.map((row) => [row.criterion, row.state]));
-  const executed = new Set<string>();
+  const contract = statuses.find((row) => row.criterion === "contract");
+  const waived = new Set(contract?.waived?.map(({ command }) => command));
+  const unrun = new Set(contract?.commands);
   const inspected = new Set<string>();
-  const unrun = new Set<string>();
+  const states = new Map(statuses.map((row) => [row.criterion, row.state]));
 
   for (const check of checks(plan)) {
     const state = states.get(check.criterion);
-    const contract = check.criterion === "contract";
 
     if (state === "inspected") {
       inspected.add(check.criterion);
-    } else if (state === "verified") {
-      for (const command of check.commands) {
-        executed.add(contract ? command : `${check.criterion}: ${command}`);
-      }
-    } else if (check.commands.length) {
-      for (const command of check.commands) {
-        unrun.add(
-          `${contract ? "contract" : check.criterion} (${state ?? "missing"}): ${command}`
-        );
-      }
-    } else if (!contract) {
+    } else if (
+      check.evidenceClass === "inspect" ||
+      check.evidenceClass === "review"
+    ) {
       unrun.add(`${check.criterion} (${state ?? "missing"})`);
     }
   }
 
   return {
     seams: plan.seams,
-    executedChecks: [...executed],
+    executedChecks: contract
+      ? plan.checks.filter(
+          (command) => !waived.has(command) && !unrun.has(command)
+        )
+      : [],
+    waivedChecks: [...waived],
     inspectedChecks: [...inspected],
     declaredUnrunChecks: [...unrun],
   };

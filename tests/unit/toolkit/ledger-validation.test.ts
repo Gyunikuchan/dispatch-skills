@@ -20,6 +20,7 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
@@ -517,8 +518,7 @@ test("ledger records validate closed fields and user-only input", async () => {
     ];
 
     const evidence = {
-      criterion: "SC1",
-      commandDigest: hash,
+      command: "npm test",
       tree: git,
       clean: true,
       before: git,
@@ -527,19 +527,16 @@ test("ledger records validate closed fields and user-only input", async () => {
       path: "p",
     };
 
-    for (const field of ["tree", "before", "after", "commandDigest"]) {
+    for (const field of ["tree", "before", "after"]) {
       invalid.push(["evidence", { ...evidence, [field]: "bad" }, field]);
     }
 
-    for (const field of ["tree", "before", "after", "commandDigest"]) {
+    for (const field of ["tree", "before", "after"]) {
       invalid.push([
         "evidence",
         {
           ...evidence,
-          [field]:
-            field === "commandDigest"
-              ? `sha256:${"A".repeat(64)}`
-              : "A".repeat(40),
+          [field]: "A".repeat(40),
         },
         field,
       ]);
@@ -1518,7 +1515,6 @@ test("repository note keys require a report suffix", () => {
 });
 
 test("malformed data errors include the kind allowed field withFields within the summary cap", () => {
-  const hash = `sha256:${"a".repeat(64)}`;
   const git = "a".repeat(40);
 
   const cases: [JsonObject, RegExp][] = [
@@ -1542,8 +1538,7 @@ test("malformed data errors include the kind allowed field withFields within the
         kind: "evidence",
         by: "tool",
         data: {
-          criterion: "SC1",
-          commandDigest: hash,
+          command: "npm test",
           tree: "bad",
           clean: true,
           before: git,
@@ -1553,7 +1548,7 @@ test("malformed data errors include the kind allowed field withFields within the
         },
       },
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for evidence: an object with criterion, commandDigest, tree, clean, before, after, exit, path, artifacts\?$/u,
+      /; allowed for evidence: an object with command, tree, clean, before, after, exit, path, artifacts\?$/u,
     ],
     [
       {
@@ -1624,7 +1619,7 @@ test("malformed data errors include the kind allowed field withFields within the
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,removed,deleted,merged,trees,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,deleted,merged,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;
@@ -1660,7 +1655,7 @@ test("malformed data errors include the kind allowed field withFields within the
       "evidence",
       "é".repeat(600),
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      "; allowed for evidence: an object with criterion, commandDigest, tree, clean, before, after, exit, path, artifacts?",
+      "; allowed for evidence: an object with command, tree, clean, before, after, exit, path, artifacts?",
     ],
   ] as const) {
     assert.throws(
@@ -1687,7 +1682,7 @@ test("malformed data errors include the kind allowed field withFields within the
   }
 });
 
-test("test-cleanup records require trees", () => {
+test("test-cleanup records hold their two counts and refuse any other field", () => {
   const git = "a".repeat(40);
 
   const base = {
@@ -1695,37 +1690,26 @@ test("test-cleanup records require trees", () => {
     from: git,
     fromTree: git,
     to: git,
-    removed: ["SC1"],
     deleted: 1,
     merged: 0,
   };
 
-  assert.doesNotThrow(() =>
-    validateRecord({
-      kind: "integrate",
-      by: "tool",
-      data: { ...base, trees: { SC1: git } },
-    })
-  );
-  assert.doesNotThrow(() =>
-    validateRecord({
-      kind: "integrate",
-      by: "tool",
-      data: { ...base, removed: [], trees: {} },
-    })
-  );
+  for (const extra of [{}, { reason: "test cleanup: deleted 1, merged 0" }]) {
+    assert.doesNotThrow(() =>
+      validateRecord({
+        kind: "integrate",
+        by: "tool",
+        data: { ...base, ...extra },
+      })
+    );
+  }
 
-  for (const patch of [
-    {},
-    { trees: "bad" },
-    { trees: [git] },
-    { trees: { SC1: "bad" } },
-    { trees: { SC1: "A".repeat(40) } },
-    { trees: { " ": git } },
-    { trees: {} },
-    { trees: { SC2: git } },
-    { trees: { SC1: git, SC2: git } },
-  ]) {
+  for (const [patch, field] of [
+    [{ extra: ["SC1"] }, /extra/u],
+    [{ deleted: undefined }, /deleted/u],
+    [{ merged: -1 }, /merged/u],
+    [{ merged: "0" }, /merged/u],
+  ] as const) {
     assert.throws(
       () =>
         validateRecord({
@@ -1737,7 +1721,7 @@ test("test-cleanup records require trees", () => {
       (error) => {
         const failure = narrow(error, toolFailure);
         assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, /trees/u);
+        assert.match(failure.message, field);
 
         return true;
       }
@@ -2307,4 +2291,404 @@ test("a nested object refusal lists every missing field under its prefix", () =>
       "data.dest.branch is invalid; expected required a non-blank string; also missing: data.dest.path (a non-blank string);"
     )
   );
+});
+
+// SECTION: manual-complete tree stamp
+
+const HEAD_TREE = "c".repeat(40);
+
+/** A session with an open integration checkout whose scripted Git reports `scripted.tree` as the head tree and a different tested tree while `scripted.dirty` holds. */
+const manualCompleteSession = async () => {
+  const f = sessionFixture({ memory: true });
+  const calls: string[][] = [];
+  const scripted = { tree: HEAD_TREE, dirty: false, calls };
+
+  f.deps.run = async (argv) => {
+    await Promise.resolve();
+    scripted.calls.push(argv.slice(1));
+
+    return {
+      exit: 0,
+      stdout: `${argv[1] === "write-tree" && scripted.dirty ? "dirty" : scripted.tree}\n`,
+      stderr: "",
+    };
+  };
+
+  fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
+    recursive: true,
+  });
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: "a".repeat(40),
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  scripted.calls.length = 0;
+
+  const decide = async (criterion: string, key?: string, extra = {}) =>
+    await appendRecords(
+      f.session,
+      {
+        kind: "manual-complete",
+        by: "user",
+        quote: "judged",
+        ...(key !== undefined && { key }),
+        data: { criterion, evidence: "read it", ...extra },
+      },
+      f.deps
+    );
+
+  const deduped = async (criterion: string, key?: string) => {
+    const result = await decide(criterion, key);
+
+    return result.deduped;
+  };
+
+  const stored = () =>
+    foldLedger(f.session).records.filter(
+      (row) => row.kind === "manual-complete"
+    );
+
+  return { f, scripted, decide, deduped, stored };
+};
+
+test("a manual-complete stores the head tree of the clean integration checkout, ignores an input tree and dedupes on one tree", async () => {
+  const { f, scripted, decide, deduped, stored } =
+    await manualCompleteSession();
+
+  try {
+    const first = await decide("SC1", "decision", { tree: "d".repeat(40) });
+
+    assert.equal(first.deduped, false);
+    assert.deepEqual(
+      stored().map((row) => [row.key, row.data["tree"]]),
+      [[`decision@${HEAD_TREE}`, HEAD_TREE]]
+    );
+
+    // An exact retry on the same tree, with or without a key, is the same record.
+    assert.equal(await deduped("SC1", "decision"), true);
+
+    const keyless = await decide("SC2");
+    assert.equal(await deduped("SC2"), true);
+    assert.equal(keyless.deduped, false);
+
+    // A moved tree is a new record of the same input.
+    scripted.tree = "e".repeat(40);
+    assert.equal(await deduped("SC1", "decision"), false);
+    assert.equal(await deduped("SC2"), false);
+    assert.deepEqual(
+      stored().map((row) => row.data["tree"]),
+      [HEAD_TREE, HEAD_TREE, scripted.tree, scripted.tree]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("one batch of manual-complete records reads the integration tree once", async () => {
+  const { f, scripted, deduped, stored } = await manualCompleteSession();
+
+  try {
+    await appendRecords(
+      f.session,
+      ["SC1", "SC2"].map((criterion) => ({
+        kind: "manual-complete",
+        by: "user",
+        quote: "judged",
+        data: { criterion, evidence: "read it" },
+      })),
+      f.deps
+    );
+
+    assert.deepEqual(scripted.calls, [
+      ["rev-parse", "HEAD^{tree}"],
+      ["read-tree", "HEAD"],
+      ["add", "-A"],
+      ["write-tree"],
+    ]);
+    assert.equal(stored().length, 2);
+    assert.equal(
+      await deduped("SC1"),
+      true,
+      "the stamp keys the batch rows like a single append"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a manual-complete refuses a checkout that holds uncommitted work and stores nothing", async () => {
+  const { f, scripted, decide, deduped, stored } =
+    await manualCompleteSession();
+
+  try {
+    scripted.dirty = true;
+
+    await assert.rejects(decide("SC1", "decision"), {
+      reason: "integration-dirty",
+    });
+    assert.equal(stored().length, 0);
+
+    // The same decision stands once the checkout is clean again.
+    scripted.dirty = false;
+    assert.equal(await deduped("SC1", "decision"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a manual-complete stores no tree and warns when no integration checkout is readable", async () => {
+  const { f, decide, stored } = await manualCompleteSession();
+
+  try {
+    f.deps.run = async () => {
+      await Promise.resolve();
+
+      return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
+    };
+
+    const unreadable = await decide("SC1", "decision", {
+      tree: "d".repeat(40),
+    });
+
+    assert.match(
+      unreadable.warnings?.join("\n") ?? "",
+      /no readable integration checkout/u
+    );
+
+    fs.rmSync(path.join(f.session, ".state", "worktrees", "integration"), {
+      recursive: true,
+    });
+
+    const removed = await decide("SC2");
+
+    assert.match(
+      removed.warnings?.join("\n") ?? "",
+      /no readable integration checkout/u
+    );
+    assert.deepEqual(
+      stored().map((row) => "tree" in row.data),
+      [false, false]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: waiver and manual-complete subjects
+
+const WAIVER_PLAN = addCriterion(
+  addCriterion(
+    planSource.replace(
+      "| T1 | File | Works | none | SC1 |",
+      "| T1 | File | Works | none | SC1, SC2, SC3 |"
+    ),
+    {
+      id: "SC2",
+      title: "Docs inspected",
+      evidence: "inspect",
+      reviews: ["artifact: src/file.ts; scenario: read it; pass: it matches"],
+    }
+  ),
+  {
+    id: "SC3",
+    title: "Docs reviewed",
+    evidence: "review",
+  }
+);
+
+const PLAN_COMMAND = 'node -e "process.exit(0)"';
+
+/** A session bound to `WAIVER_PLAN`, whose commands are `PLAN_COMMAND` and the contract one; `bind` false leaves it unbound. */
+const waiverSession = async (bind = true) => {
+  const f = sessionFixture({ memory: true });
+  f.artifact("work.spec.md", "mission");
+  f.artifact("work.plan.md", WAIVER_PLAN);
+
+  if (bind) {
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "work.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+  }
+
+  const append = async (kind: string, data: JsonObject) =>
+    await appendRecords(
+      f.session,
+      { kind, by: "user", quote: "skip it", data },
+      f.deps
+    );
+
+  const stored = (kind: string) =>
+    foldLedger(f.session).records.filter((row) => row.kind === kind);
+
+  return { f, append, stored };
+};
+
+test("a waiver of a listed command or of an inspect or review criterion is stored", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    for (const subject of [
+      { command: PLAN_COMMAND },
+      { criterion: "SC2" },
+      { criterion: "SC3" },
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await append("waiver", { ...subject, reason: "flaky" });
+
+      assert.deepEqual(result.warnings ?? [], []);
+    }
+
+    assert.equal(stored("waiver").length, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver refuses a command that the bound plan does not list", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    await assert.rejects(
+      append("waiver", { command: "npm run unlisted", reason: "flaky" }),
+      { reason: "invalid-record", message: /the bound plan lists no command/u }
+    );
+    assert.equal(stored("waiver").length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver refuses a check criterion, which rests on plan commands", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    await assert.rejects(append("waiver", { criterion: "SC1", reason: "x" }), {
+      reason: "invalid-record",
+      message: /SC1 rests on plan commands; name the failing command/u,
+    });
+    assert.equal(stored("waiver").length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver refuses an unknown criterion", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    await assert.rejects(append("waiver", { criterion: "SC9", reason: "x" }), {
+      reason: "invalid-record",
+      message: /the bound plan has no criterion SC9/u,
+    });
+    assert.equal(stored("waiver").length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver refuses the contract row and names the command to waive", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    await assert.rejects(
+      append("waiver", { criterion: "contract", reason: "x" }),
+      /name its exact text in data\.command/u
+    );
+    assert.equal(stored("waiver").length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver refuses a record that names both subjects or neither", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    for (const subject of [{ command: PLAN_COMMAND, criterion: "SC2" }, {}]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(
+        append("waiver", { ...subject, reason: "x" }),
+        /exactly one of command/u
+      );
+    }
+
+    assert.equal(stored("waiver").length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a waiver stores with a warning when no bound plan can be read", async () => {
+  const { f, append, stored } = await waiverSession(false);
+
+  try {
+    const result = await append("waiver", {
+      command: "npm run anything",
+      reason: "flaky",
+    });
+
+    assert.match(
+      result.warnings?.join("\n") ?? "",
+      /not verified: the bound plan is unbound/u
+    );
+    assert.equal(stored("waiver").length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a manual-complete on contract is refused and says to waive the command, while a stored one still reads", async () => {
+  const { f, append, stored } = await waiverSession();
+
+  try {
+    await assert.rejects(
+      append("manual-complete", { criterion: "contract", evidence: "read" }),
+      /record a waiver that names its exact text in data\.command/u
+    );
+    assert.equal(stored("manual-complete").length, 0);
+
+    const row = {
+      kind: "manual-complete",
+      by: "user",
+      quote: "skip it",
+      key: "decision",
+      seq: 1,
+      at: "2026-10-23T00:00:00.000Z",
+      data: { criterion: "contract", evidence: "read", tree: "c".repeat(40) },
+    };
+
+    assert.equal(validateRecord(row, true).kind, "manual-complete");
+    assert.equal(
+      validateRecord(
+        {
+          ...row,
+          kind: "waiver",
+          data: { criterion: "contract", reason: "old" },
+        },
+        true
+      ).kind,
+      "waiver"
+    );
+  } finally {
+    f.cleanup();
+  }
 });

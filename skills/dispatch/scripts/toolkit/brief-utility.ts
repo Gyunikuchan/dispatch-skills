@@ -25,6 +25,7 @@ import {
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupRequiredPaths,
+  cleanupScope,
   isDocPath,
   testTouchedPaths,
 } from "./evidence.ts";
@@ -222,11 +223,12 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   // The ledger's integration base and path decide the set, so the skip record proves the paths judged here.
   const delta = await integrationDelta(ctx.session, fold, ctx.deps);
   const { head, paths } = delta;
-  const required = cleanupRequiredPaths(paths, plan.criteria);
+  const scope = cleanupScope(plan);
+  const required = cleanupRequiredPaths(paths, scope);
   const warnings = await cleanupValueWarnings(ctx, values, delta);
 
-  // A diff with no test, support or declared `Tests:` path has no test to clean, so it skips like a doc-only diff.
-  if (testTouchedPaths(paths, plan.criteria).length === 0) {
+  // A diff with no test, support or declared `Test paths:` path has no test to clean, so it skips like a doc-only diff.
+  if (testTouchedPaths(paths, scope).length === 0) {
     const { result, fold: postFold } = await appendCleanupCheckpoint(
       ctx.session,
       "skip",
@@ -263,10 +265,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   }
 
   // A worker's edits to a path outside the cleanup scope would reach the cleanup commit, so none may start from or carry such a change.
-  refuseNonCleanupPaths(
-    await changedPaths(ctx.deps, delta.cwd, "HEAD"),
-    plan.criteria
-  );
+  refuseNonCleanupPaths(await changedPaths(ctx.deps, delta.cwd, "HEAD"), scope);
 
   // The skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
   const resolved = resolveHost(ctx);
@@ -276,16 +275,10 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     fold,
     ctx.deps,
     delta,
-    plan.criteria
+    scope
   );
 
-  const launch = manifest
-    ? launchNextLane(
-        ctx.session,
-        manifest,
-        plan.criteria.map(({ id }) => id)
-      )
-    : null;
+  const launch = manifest ? launchNextLane(ctx.session, manifest) : null;
 
   const noted = [...warnings, ...(launch?.warnings ?? [])];
 

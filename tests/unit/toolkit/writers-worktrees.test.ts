@@ -69,11 +69,7 @@ const twoTaskPlan = (prerequisite: string) =>
     {
       id: "SC2",
       title: "Other works",
-      fields: [
-        "Changes: other",
-        'Check: `node -e "process.exit(0)"`',
-        "Evidence: check",
-      ],
+      evidence: "check",
     }
   );
 

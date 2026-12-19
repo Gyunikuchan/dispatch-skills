@@ -36,14 +36,11 @@ import type {
   RecoverySelection,
 } from "./domain/types.ts";
 import {
-  cleanupBinding,
   latestCleanup,
   criterionStatuses,
-  eligibility,
   skipsCheckEvidence,
-  strictEvidence,
 } from "./evidence.ts";
-import type { CriterionStatus } from "./evidence.ts";
+import type { CriterionStatus, CurrentTree } from "./evidence.ts";
 import { parsePinsFlag } from "./fanout.ts";
 import {
   parseAttemptId,
@@ -77,7 +74,6 @@ import {
   pendingIntegration,
   pendingSync,
   syncedRecords,
-  taskIntegrated,
   unlandedWrite,
 } from "./integration-state.ts";
 import {
@@ -95,7 +91,7 @@ import {
 } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { boundPlan, boundPlanPath, checks, taskCriteria } from "./plan-view.ts";
+import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
 import {
   completionNote,
   focusRefusal,
@@ -408,7 +404,8 @@ const deriveStatusSections = async (
 
       if (exists && plan) {
         loadCriteria = async () => {
-          let tree;
+          const all = checks(plan);
+          let tree: CurrentTree;
 
           try {
             tree = {
@@ -417,51 +414,26 @@ const deriveStatusSections = async (
             };
           } catch {
             return {
-              criteria: checks(plan).map((c) => c.criterion),
+              criteria: all.map((c) => c.criterion),
               criterionStatuses: [],
             };
           }
-
-          const cleanup = cleanupBinding(fold);
-          const all = checks(plan);
 
           const evidenceStatuses = criterionStatuses(
             fold,
             all,
             tree,
-            cleanup,
             await preservedInspections(deps, cwd, fold, all, tree)
           );
 
-          const kept = eligibility(
-            fold,
-            all.filter(
-              (check) => cleanup?.removed.includes(check.criterion) !== true
-            ),
-            tree
-          );
-
-          // The eligibility rows never read `inspected`, so an inspected criterion takes its status row.
-          const criteria = all
-            .map(
-              (check) =>
-                evidenceStatuses.find(
-                  (row) =>
-                    row.criterion === check.criterion &&
-                    (row.state === "inspected" ||
-                      cleanup?.removed.includes(check.criterion) === true)
-                ) ??
-                present(
-                  kept.find((row) => row.criterion === check.criterion),
-                  "the criterion eligibility"
-                )
-            )
-            .filter(
-              (row) => row.state !== "verified" && row.state !== "inspected"
-            )
-            .map((row) => row.criterion);
-
-          return { criteria, criterionStatuses: evidenceStatuses };
+          return {
+            criteria: evidenceStatuses
+              .filter(
+                (row) => row.state !== "verified" && row.state !== "inspected"
+              )
+              .map((row) => row.criterion),
+            criterionStatuses: evidenceStatuses,
+          };
         };
       }
     } else {
@@ -761,8 +733,6 @@ export const statusReport = async (
     testCleanup: cleanup
       ? {
           from: cleanup.data["from"],
-          trees: cleanup.data["trees"],
-          removed: cleanup.data["removed"],
           deleted: cleanup.data["deleted"],
           merged: cleanup.data["merged"],
         }
@@ -788,13 +758,16 @@ export const RESUME_ROUTES = {
   // open integration, no review round (task reasons append " <task>")
   "integration-conflict": { next: "inspect", action: "worktree continue" },
   "integration-abandoned": { next: "inspect", action: "worktree create" },
-  "task-check-pending": { next: "inspect", action: "check run --task" },
   "candidate-ready": { next: "continue", action: "worktree land" },
   "worktree-missing": { next: "continue", action: "worktree create" },
   "writer-open": { next: "inspect", action: "writer" },
   "task-ready": { next: "continue", action: "worktree create" },
   "checks-pending": { next: "continue", action: "check run" },
   "inspection-pending": { next: "continue", action: "ledger append" },
+  "manual-complete-pending": {
+    next: "inspect",
+    action: "user manual-complete",
+  },
   "focus-required": { next: "continue", action: "ledger append" },
   "verification-pending": { next: "continue", action: "brief verifier" },
   "cleanup-pending": { next: "continue", action: "test-cleanup" },
@@ -1329,14 +1302,6 @@ const designReview = (
 const isRoundRecord = (value: unknown): value is Round =>
   isRecord(value) && isRecord(value["spec"]);
 
-const keptAutomatedChecks = (fold: Fold, plan: ParsedPlan) => {
-  const removed = new Set(cleanupBinding(fold)?.removed);
-
-  return checks(plan).filter(
-    (check) => !skipsCheckEvidence(check) && !removed.has(check.criterion)
-  );
-};
-
 // oxlint-disable-next-line eslint/complexity -- task phase precedence scans seven ordered tiers across plan tasks.
 const taskPhaseReason = (
   fold: Fold,
@@ -1380,38 +1345,6 @@ const taskPhaseReason = (
 
   if (abandoned) {
     return abandoned;
-  }
-
-  const checkById = new Map(
-    keptAutomatedChecks(fold, plan).map((check) => [check.criterion, check])
-  );
-
-  for (const task of plan.tasks) {
-    if (latestByTask.get(task.id)?.state !== "integrated") {
-      continue;
-    }
-
-    const latestDone = taskIntegrated(fold, task.id);
-
-    if (!latestDone) {
-      return "state-unreadable";
-    }
-
-    const taskChecks = taskCriteria(plan, task.id).flatMap((id) => {
-      const check = checkById.get(id);
-
-      return check ? [check] : [];
-    });
-
-    const missingEvidence = taskChecks.some((check) => {
-      const row = strictEvidence(fold, check);
-
-      return !row || row.seq <= latestDone.seq;
-    });
-
-    if (missingEvidence) {
-      return { reason: "task-check-pending", task: task.id };
-    }
   }
 
   const open =
@@ -1708,17 +1641,25 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result(taskOutcome.reason, { task: taskOutcome.task });
       }
 
-      const { criteria } = await derived.loadCriteria();
+      const { criteria, criterionStatuses: rows } =
+        await derived.loadCriteria();
 
       if (!Array.isArray(criteria)) {
         return result("state-unreadable");
       }
 
-      const keptAutomated = new Set(
-        keptAutomatedChecks(fold, derived.plan).map((check) => check.criterion)
+      // A waived command no longer holds the run: only a missing automated row does.
+      const automated = new Set(
+        checks(derived.plan)
+          .filter((check) => !skipsCheckEvidence(check))
+          .map((check) => check.criterion)
       );
 
-      if (criteria.some((criterion) => keptAutomated.has(criterion))) {
+      if (
+        rows.some(
+          (row) => automated.has(row.criterion) && row.state === "missing"
+        )
+      ) {
         return result("checks-pending");
       }
 

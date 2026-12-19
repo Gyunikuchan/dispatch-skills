@@ -10,10 +10,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  checks as planChecks,
-  loadPlan,
-} from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   abandonedRef,
@@ -384,27 +381,22 @@ export const world = async (options: { bound?: boolean } = {}) => {
   const evidence = async () => {
     const tree = await git(integration, "rev-parse", "HEAD^{tree}");
 
-    const rows = planChecks(
-      loadPlan(foldLedger(session), readManifest(session))
-    ).filter(
-      (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
-    );
+    const { checks } = loadPlan(foldLedger(session), readManifest(session));
 
-    for (const check of rows) {
+    for (const command of checks) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
       await add(
         "evidence",
         {
-          criterion: check.criterion,
-          commandDigest: check.commandDigest,
+          command,
           tree,
           clean: true,
           before: tree,
           after: tree,
           exit: 0,
-          path: `.state/evidence/${check.criterion}.json`,
+          path: `.state/evidence/${checks.indexOf(command)}.json`,
         },
-        `ev-${check.criterion}-${tree}`
+        `ev-${command}-${tree}`
       );
     }
   };

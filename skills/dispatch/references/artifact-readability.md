@@ -54,7 +54,7 @@ Every canonical document runs one progression: visible orientation and verdict, 
 | ----------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | Spec        | Outcome, orientation visual, REQs, each DEC's Choice and Rationale            | `Spec constraints`, DEC `Options & audit`, `Discussion log`                  |
 | Design      | Boundary view, each AD's **Decision** and **Rationale**                       | AD `Trade-offs & rejected alternatives`, `Increment contract`                |
-| Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Worker spec & file changes`, `Verification fields (<n>)`, `Agent Details`   |
+| Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Worker spec & file changes`, `Agent Details`                                 |
 | Walkthrough | Merge risk, task outcome table, verdict, how it was tested, failed claims     | `Changed files (<n>)`, `Claims (<n>)`, `Evidence screenshots (<n>)`, `Appendix` |
 | Diagnostics | `Summary`, spend and turn tables, findings table                              | `Glossary & metric definitions`, `Finding details (<n>)`, Tier-2 and Tier-3    |
 
@@ -104,7 +104,7 @@ For a risk section, explain the boundary in words: "API readers use the new cach
 
 ### Plan: task-local view and before/after
 
-Keep the task's behaviour bullets and its view visible, and fold the worker spec into `<details>`. Show each criterion as one line above a single `Verification fields` fold: `- [SC1] Repeat reads hit the cache (REQ-1 · check)`. For a behaviour change, the view is a before/after table:
+Keep the task's behaviour bullets and its view visible, and fold the worker spec into `<details>`. Show each criterion as one line, with an optional `Review:` line: `- [SC1] Repeat reads hit the cache (REQ-1 · check)`. For a behaviour change, the view is a before/after table:
 
 | Behaviour   | Before                   | After                         |
 | ----------- | ------------------------ | ----------------------------- |

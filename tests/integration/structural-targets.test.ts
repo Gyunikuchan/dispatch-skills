@@ -59,7 +59,7 @@ test("toolkit stays within the structural size budgets", () => {
   );
 
   // NOTE: a raise needs a reason in the handoff; git history records each raise and reset. The figure equals the measured line count: the prompt slicer reads comment anchors, so its per-rule lookups are gone, and dead guards, repeated branches and one unused export left the toolkit to pay for the design resume rows.
-  const driverLocBudget = 80_304;
+  const driverLocBudget = 78_792;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -83,9 +83,9 @@ test("toolkit stays within the structural size budgets", () => {
 });
 
 // NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence.
-const STEP_BUDGET = 30_853;
+const STEP_BUDGET = 30_679;
 
-const PLAN_AUTHORING_BUDGET = 24_242;
+const PLAN_AUTHORING_BUDGET = 24_239;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {
@@ -270,8 +270,7 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
       ],
       evidence: [
         {
-          criterion: "SC1",
-          commandDigest: hash,
+          command: "npm test",
           tree: commit,
           clean: true,
           before: commit,
@@ -327,10 +326,8 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
           from: commit,
           fromTree: commit,
           to: commit,
-          removed: ["SC1"],
           deleted: 1,
           merged: 0,
-          trees: { SC1: commit },
         },
         {
           phase: "deliver-started",

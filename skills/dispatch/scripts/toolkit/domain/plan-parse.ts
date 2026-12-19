@@ -14,21 +14,12 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { parseChanges } from "./plan-changes.ts";
-import {
-  parseCriteria,
-  collectPlanIds,
-  lintPlanIdNames,
-} from "./plan-criteria.ts";
+import { parseCriteria } from "./plan-criteria.ts";
 import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
-import {
-  PROSE_PLACEHOLDER,
-  lintAutomatedDuplicates,
-  lintCoveredByCriteria,
-  lintGlanceRestatesTaskMap,
-} from "./plan-lint.ts";
+import { PROSE_PLACEHOLDER, lintGlanceRestatesTaskMap } from "./plan-lint.ts";
 import {
   AGENT_CONSTRAINTS_HEADING,
-  AUTOMATED_TESTS_HEADING,
+  CHECKS_HEADING,
   DESIGN_PIN_VALUE,
   lint,
   PLAN_HEADINGS,
@@ -39,6 +30,7 @@ import { parseTaskMap } from "./plan-task-map.ts";
 import {
   agentSubsections,
   parseSeamDeclarations,
+  parseTestPaths,
   parseVerification,
   seamsFromDeclarations,
 } from "./plan-verification.ts";
@@ -57,18 +49,31 @@ export const parsePlan = (source: string): PlanResult => {
   const { changes, tasks: sections } = parseChanges(lines, out);
   const taskRows = parseTaskMap(lines, out);
   const tasks = joinTaskMap(sections, taskRows, out);
-  const { covered, ...verification } = parseVerification(lines, out);
-  const criteria = parseCriteria(lines, changes, out);
+  const { checks, none, manual } = parseVerification(lines, out);
+  const criteria = parseCriteria(lines, out);
   const seamDeclarations = parseSeamDeclarations(lines);
   const seams = seamsFromDeclarations(seamDeclarations);
+  const testPaths = parseTestPaths(lines, out);
+
+  const checked = criteria.some(({ evidence }) => evidence === "check");
+
+  if (checked && none !== null) {
+    out.push(
+      lint(
+        "checks-command",
+        none.line,
+        "- None: cannot stand beside a check criterion; list the commands that prove it."
+      )
+    );
+  }
 
   if (
-    criteria.some((criterion) => criterion.verify.length) &&
+    checked &&
     !seams.length &&
     !seamDeclarations.some(({ value }) => /^none$/iu.test(value))
   ) {
     const [range] = [
-      ...agentSubsections(lines, AUTOMATED_TESTS_HEADING),
+      ...agentSubsections(lines, CHECKS_HEADING),
       ...sectionRanges(lines, PLAN_HEADINGS.agentDetails),
     ];
 
@@ -76,17 +81,13 @@ export const parsePlan = (source: string): PlanResult => {
       lint(
         "missing-seams",
         range ? (lines[range.start]?.line ?? null) : null,
-        "Automated criteria have no test seams; declare Seams: <entry points> or Seams: none when inapplicable."
+        "Check criteria have no test seams; declare Seams: <entry points> or Seams: none when inapplicable."
       )
     );
   }
 
-  const planIds = collectPlanIds(lines, criteria);
-  lintPlanIdNames(criteria, changes, planIds, out);
   lintTaskSections(sections, out);
   const overlapWarnings = lintTasks(tasks, changes, criteria, out);
-  lintAutomatedDuplicates(verification, criteria, out);
-  lintCoveredByCriteria(covered, criteria, out);
 
   if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
     out.push(
@@ -125,15 +126,16 @@ export const parsePlan = (source: string): PlanResult => {
     criteria: criteria.map(({ draft, ...criterion }) => criterion),
     tasks: tasks.map(({ draft, ...task }) => task),
     changes,
-    verification,
+    verification: { manual },
+    checks,
     seams,
+    ...(testPaths.length > 0 && { testPaths }),
     warnings: overlapWarnings,
     traceability: keyValues(
       lines,
       agentSubsections(lines, TRACEABILITY_HEADING)
     ),
     governedText: governed,
-    planIds,
     sharedContext: sharedPlanContext(governed),
   };
 

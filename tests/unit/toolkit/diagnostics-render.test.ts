@@ -40,10 +40,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  checks,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   defined,
   flag,
@@ -530,24 +527,15 @@ const hostTest_planSource = () =>
     "- Purpose: implements the fixture behavior.",
     "",
     "## Success Criteria",
-    "- [SC1] Criterion works",
     "",
-    "<details>",
-    "<summary>Verification fields (1)</summary>",
-    "",
-    "- [SC1]",
-    "  - Changes: src/task-1.ts",
-    "  - Check: `node verify-1.js`",
-    "  - Evidence: check",
-    "",
-    "</details>",
+    "- [SC1] Criterion works (REQ-1 · check)",
     "",
     "## Agent Details",
     "",
     "<details>",
     "<summary>Worker constraints, automated tests & design traceability</summary>",
     "",
-    "### Automated Tests & Seams",
+    "### Checks & Seams",
     "- `node verify-1.js`",
     "- `node contract-check.js`",
     "",
@@ -650,13 +638,11 @@ const hostTest_integrate = async (
 
 const hostTest_evidence = async (
   f: ReturnType<typeof sessionFixture>,
-  criterion: string,
-  commandDigest: string,
+  command: string,
   tree: string
 ) => {
   const data = {
-    criterion,
-    commandDigest,
+    command,
     tree,
     clean: true,
     before: tree,
@@ -685,26 +671,14 @@ const hostTest_evidence = async (
 
 const hostTest_evidenceForPlan = async (
   f: ReturnType<typeof sessionFixture>,
-  tree: string,
-  criteria?: string[]
+  tree: string
 ) => {
   const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-  const rows = checks(plan).filter(
-    (check) => !criteria || criteria.includes(check.criterion)
-  );
-
-  const paths = new Map<string, string>();
-
-  for (const row of rows) {
-    paths.set(
-      row.criterion,
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await hostTest_evidence(f, row.criterion, row.commandDigest, tree)
-    );
+  for (const command of plan.checks) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await hostTest_evidence(f, command, tree);
   }
-
-  return paths;
 };
 
 const hostTest_gitState = (

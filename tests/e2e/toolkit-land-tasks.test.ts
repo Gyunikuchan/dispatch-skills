@@ -17,25 +17,35 @@ import {
 import type { Repo } from "./helpers/land-fixture.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const independentTasks = twoTasks
-  .replace(
-    "### T2 — Other\n#### [MODIFY] src/file.ts",
-    "### T2 — Other\n#### [NEW] src/other.ts"
-  )
-  .replace(
-    "- [SC2]\n  - Changes: src/file.ts",
-    "- [SC2]\n  - Changes: src/other.ts"
-  );
+const independentTasks = twoTasks.replace(
+  "### T2 — Other\n#### [MODIFY] src/file.ts",
+  "### T2 — Other\n#### [NEW] src/other.ts"
+);
+
+const CONTRACT = "- `node -e \"process.stdout.write('contract')\"`";
 
 const secondFails = independentTasks.replace(
-  '- [SC2]\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(0)"`',
-  '- [SC2]\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(1)"`'
+  CONTRACT,
+  `${CONTRACT}\n- \`node -e "process.exit(1)"\``
 );
 
-const reviewOnly = planSource.replace(
-  "  - Evidence: check",
-  "  - Evidence: review"
-);
+const reviewOnly = planSource
+  .replace(
+    "(REQ-1 · check)",
+    "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
+  )
+  .replace(
+    `- \`node -e "process.exit(0)"\`\n${CONTRACT}`,
+    "- None: the criterion is reviewed."
+  );
+
+for (const [derived, base] of [
+  [independentTasks, twoTasks],
+  [secondFails, independentTasks],
+  [reviewOnly, planSource],
+] as const) {
+  assert.notEqual(derived, base, "each replacement matched the plan");
+}
 
 const writeTo = async (
   r: Repo,
@@ -58,11 +68,16 @@ const writeTo = async (
   fs.writeFileSync(path.join(r.session, wtPath, file), content);
 };
 
-const criteriaOf = (value: Awaited<ReturnType<typeof call>>["value"]) =>
-  narrow(defined(value), landValue).check?.checks.map((row) => row.criterion);
+const commandsOf = (value: Awaited<ReturnType<typeof call>>["value"]) =>
+  narrow(defined(value), landValue).check?.checks.map((row) => row.command);
+
+const PLAN_COMMANDS = [
+  'node -e "process.exit(0)"',
+  "node -e \"process.stdout.write('contract')\"",
+];
 
 describe("worktree land across tasks", () => {
-  it("lands comma-separated tasks in order with one check run over their union", async () => {
+  it("lands comma-separated tasks in order with one check run of the plan commands after the last", async () => {
     const r = await toolkitRepo(independentTasks);
 
     try {
@@ -84,7 +99,7 @@ describe("worktree land across tasks", () => {
           ["T2", 1, { submit: "done", integrate: "done" }],
         ]
       );
-      assert.deepEqual(criteriaOf(both.value), ["SC1", "SC2"]);
+      assert.deepEqual(commandsOf(both.value), PLAN_COMMANDS);
       assert.equal(summaryOf(both.envelope).check, "2 passed");
       assert.deepEqual(
         summaryOf(both.envelope).tasks.map((row) => row.task),
@@ -99,15 +114,15 @@ describe("worktree land across tasks", () => {
         ["T1", "T2"]
       );
       assert.deepEqual(
-        ledgerEvidence(r).map((row) => row.data["criterion"]),
-        ["SC1", "SC2"]
+        ledgerEvidence(r).map((row) => row.data["command"]),
+        PLAN_COMMANDS
       );
     } finally {
       r.cleanup();
     }
   });
 
-  it("returns a null check when no task owns an automated criterion", async () => {
+  it("returns a null check when the plan lists no command", async () => {
     const r = await toolkitRepo(reviewOnly);
 
     try {
@@ -118,10 +133,7 @@ describe("worktree land across tasks", () => {
 
       assert.equal(landedOnce.exit, 0, JSON.stringify(landedOnce));
       assert.equal(narrow(defined(landedOnce.value), landValue).check, null);
-      assert.equal(
-        summaryOf(landedOnce.envelope).check,
-        "no automated criteria"
-      );
+      assert.equal(summaryOf(landedOnce.envelope).check, "no checks");
       assert.equal(ledgerEvidence(r).length, 0);
       assert.equal(rows(r, "integrate", "done").length, 1);
     } finally {
@@ -147,7 +159,7 @@ describe("worktree land across tasks", () => {
       const checked = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(checked.exit, 0, JSON.stringify(checked));
-      assert.equal(ledgerEvidence(r).length, 1);
+      assert.equal(ledgerEvidence(r).length, 2);
 
       const reused = await call(r, ["worktree", "land", "T1", "--reuse"]);
 
@@ -155,7 +167,7 @@ describe("worktree land across tasks", () => {
 
       const check = defined(narrow(defined(reused.value), landValue).check);
 
-      assert.equal(check.reused, 1);
+      assert.equal(check.reused, 2);
       assert.equal(check.executed, 0);
     } finally {
       r.cleanup();
@@ -197,13 +209,13 @@ describe("worktree land across tasks", () => {
           { submit: "skipped", integrate: "skipped" },
         ]
       );
-      assert.deepEqual(criteriaOf(resumed.value), ["SC1", "SC2"]);
+      assert.deepEqual(commandsOf(resumed.value), PLAN_COMMANDS);
     } finally {
       r.cleanup();
     }
   });
 
-  it("names the owning task of each failing criterion after the union check", async () => {
+  it("names each failing command with its evidence path after the check", async () => {
     const r = await toolkitRepo(secondFails);
 
     try {
@@ -216,8 +228,11 @@ describe("worktree land across tasks", () => {
       assert.equal(failed.exit, 0, JSON.stringify(failed));
       assert.equal(failed.envelope.reason, "checks-failed");
       assert.equal(failed.envelope.step, "check");
-      assert.match(failed.envelope.summary, /SC2 \(T2\)/u);
-      assert.doesNotMatch(failed.envelope.summary, /SC1 \(/u);
+      assert.match(
+        failed.envelope.summary,
+        /node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)/u
+      );
+      assert.doesNotMatch(failed.envelope.summary, /process\.exit\(0\)/u);
       assert.equal(rows(r, "integrate", "done").length, 2);
     } finally {
       r.cleanup();

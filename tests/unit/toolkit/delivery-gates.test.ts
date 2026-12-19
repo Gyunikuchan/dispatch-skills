@@ -19,10 +19,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
-import {
-  checks as planChecks,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
@@ -49,29 +46,17 @@ const PLAN = [
   "- Purpose: behavior.",
   "## Success Criteria",
   "",
-  "- [SC1] Works",
-  "- [SC2] Also works",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  "  - Check: `node check`",
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: src/file.ts",
-  "  - Check: `node check2`",
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] Works (REQ-1 · check)",
+  "- [SC2] Also works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  "- `node check`",
+  "- `node check2`",
   "- `node contract`",
   "",
   "</details>",
@@ -79,10 +64,23 @@ const PLAN = [
 ].join("\n");
 
 const INSPECT_PLAN = PLAN.replace(
-  "  - Evidence: check",
+  "- [SC1] Works (REQ-1 · check)",
   [
-    "  - Evidence: inspect",
+    "- [SC1] Works (REQ-1 · inspect)",
     "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
+  ].join("\n")
+);
+
+// The inspect task also owns a file to add and a file to delete beyond the one its Review line names.
+const OWNED_PLAN = INSPECT_PLAN.replace(
+  "#### [NEW] src/file.ts\n- Purpose: behavior.",
+  [
+    "#### [NEW] src/file.ts",
+    "- Purpose: behavior.",
+    "#### [NEW] src/extra.ts",
+    "- Purpose: added.",
+    "#### [DELETE] src/old.ts",
+    "- Purpose: retired.",
   ].join("\n")
 );
 
@@ -93,7 +91,7 @@ const treeOf = (commit: string) => commit.split("").toReversed().join("");
 interface GitScript {
   head: string;
   /** Commits whose tree is not the reversed id, so a sync can leave the tree unchanged. */
-  trees: Record<string, string>;
+  commitTrees: Record<string, string>;
   /** The `ls-tree` bytes of `<tree>:<path>`; an empty string is a path the tree lacks and null is a Git fault. Unset paths list identically in every tree. */
   listings: Record<string, string | null>;
   /** The worktree holds changes that HEAD lacks. */
@@ -107,7 +105,7 @@ interface GitScript {
 }
 
 const treeAt = (script: GitScript, commit: string) =>
-  script.trees[commit] ?? treeOf(commit);
+  script.commitTrees[commit] ?? treeOf(commit);
 
 // The reads of commit trees, the written tree and path listings; undefined for any other command.
 const scriptedTreeRead = (
@@ -258,7 +256,7 @@ const build = async (plan = PLAN) => {
 
   const script: GitScript = {
     head: REVIEWED,
-    trees: {},
+    commitTrees: {},
     listings: {},
     dirty: false,
     chain: [],
@@ -471,23 +469,18 @@ const build = async (plan = PLAN) => {
   const evidence = async () => {
     const tree = treeAt(script, script.head);
 
-    const rows = planChecks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
-    ).filter(
-      (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
-    );
+    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-    for (const check of rows) {
+    for (const [index, command] of checks.entries()) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await append("evidence", `ev-${check.criterion}-${tree}`, {
-        criterion: check.criterion,
-        commandDigest: check.commandDigest,
+      await append("evidence", `ev-${index}-${tree}`, {
+        command,
         tree,
         clean: true,
         before: tree,
         after: tree,
         exit: 0,
-        path: `.state/evidence/${check.criterion}.json`,
+        path: `.state/evidence/${index}.json`,
       });
     }
   };
@@ -1568,7 +1561,7 @@ test("a ruling survives clean syncs that leave every inspected path byte-identic
   assert.equal(
     await afterInspection(async (s) => {
       await s.sync();
-      s.script.trees[LATER_FIX] = treeOf(MERGE);
+      s.script.commitTrees[LATER_FIX] = treeOf(MERGE);
       await s.sync(undefined, LATER_FIX);
     }),
     null
@@ -1642,6 +1635,18 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
       async (s) => {
         await s.sync();
         s.script.dirty = true;
+
+        // A dirty tree also voids each command's pass; waivers leave only the inspection row to block.
+        for (const command of loadPlan(s.fold(), readManifest(s.f.session))
+          .checks) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+          await s.append(
+            "waiver",
+            `waiver-${command}`,
+            { command, reason: "known failure" },
+            "user"
+          );
+        }
       },
     ],
     [
@@ -1651,19 +1656,59 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
       },
       INSPECT_PLAN.replace("Review: artifact:", "Review: read the artifact:"),
     ],
+    [
+      "another file of the owning task that the merged tree changes",
+      async (s) => {
+        s.script.listings[`${treeOf(MERGE)}:src/extra.ts`] =
+          `100644 blob ${"2".repeat(40)}\tsrc/extra.ts\0`;
+        await s.sync();
+      },
+      OWNED_PLAN,
+    ],
+    [
+      "another file of the owning task that the merged tree adds",
+      async (s) => {
+        s.script.listings[`${treeOf(REVIEWED)}:src/extra.ts`] = "";
+        await s.sync();
+      },
+      OWNED_PLAN,
+    ],
+    [
+      "another file of the owning task that the merged tree deletes",
+      async (s) => {
+        s.script.listings[`${treeOf(MERGE)}:src/extra.ts`] = "";
+        await s.sync();
+      },
+      OWNED_PLAN,
+    ],
+    [
+      "an owning-task file that Git cannot read",
+      async (s) => {
+        s.script.listings[`${treeOf(REVIEWED)}:src/extra.ts`] = null;
+        await s.sync();
+      },
+      OWNED_PLAN,
+    ],
   ];
 
   for (const [name, steps, plan] of cases) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
     const block = await afterInspection(steps, plan);
 
-    assert.equal(block?.reason, "checks-required", name);
     assert.match(block?.message ?? "", /SC1/u, name);
-
-    if (name !== "a dirty tree") {
-      assert.deepEqual(asBlock(block), INSPECTION_BLOCK, name);
-    }
+    assert.deepEqual(asBlock(block ?? null), INSPECTION_BLOCK, name);
   }
+});
+
+test("a ruling survives a clean sync that leaves the owning task's other files alone, including a deleted path absent from both trees", async () => {
+  assert.equal(
+    await afterInspection(async (s) => {
+      s.script.listings[`${treeOf(REVIEWED)}:src/old.ts`] = "";
+      s.script.listings[`${treeOf(MERGE)}:src/old.ts`] = "";
+      await s.sync();
+    }, OWNED_PLAN),
+    null
+  );
 });
 
 // A review fix of the reviewed round with no later round and no lite note: the lite review is owed.
@@ -2010,29 +2055,32 @@ const DOC_PLAN = addCriterion(
   {
     id: "SC3",
     title: "Guide documents it",
-    fields: [
-      "Changes: docs/guide.md",
-      "Evidence: review",
-      "Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate",
+    evidence: "review",
+    reviews: [
+      "artifact: docs/guide.md; scenario: read it; pass: it is accurate",
     ],
   }
 );
+
+// The user's decision on the review criterion, stamped with the tree of the current head.
+const judged = async (s: Gates, criterion = "SC3") =>
+  await s.append(
+    "manual-complete",
+    `manual-${criterion}`,
+    { criterion, evidence: "read docs/guide.md" },
+    "user"
+  );
 
 test("a late fix that changes only a declared doc passes, while an undeclared doc blocks until a ruling addresses it", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     await proof(s, 1, "proved");
-    await s.append(
-      "manual-complete",
-      "manual-SC3",
-      { criterion: "SC3", evidence: "read docs/guide.md" },
-      "user"
-    );
     s.script.changed[FIX] = ["docs/guide.md"];
     s.script.changed[LATER_FIX] = ["docs/stray.md"];
     await s.fix(FIX);
     s.script.head = FIX;
     s.script.chain = [FIX];
+    await judged(s);
 
     assert.equal(await s.readiness(), null);
 
@@ -2051,8 +2099,203 @@ test("a late fix that changes only a declared doc passes, while an undeclared do
     assert.doesNotMatch(block?.message ?? "", /docs\/guide\.md/u);
 
     await rule(s, `late-fix:${LATER_FIX}`, "unaffected");
+    await judged(s);
 
     assert.equal(await s.readiness(), null);
+  }, DOC_PLAN);
+});
+
+// SECTION: review rows wait for the user's manual-complete
+
+const MANUAL_BLOCK = {
+  reason: "checks-required",
+  route: "manual-complete-pending",
+};
+
+// SC1 is an inspect criterion and SC3 a review criterion.
+const INSPECT_DOC_PLAN = DOC_PLAN.replace(
+  "- [SC1] Works (REQ-1 · check)",
+  [
+    "- [SC1] Works (REQ-1 · inspect)",
+    "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
+  ].join("\n")
+);
+
+test("a missing review row routes to the user's manual-complete, names the criteria and never check run", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+
+    const block = await s.readiness();
+
+    assert.deepEqual(asBlock(block), MANUAL_BLOCK);
+    assert.equal(block?.evidence, "SC3");
+    assert.match(block?.message ?? "", /SC3/u);
+    assert.match(block?.message ?? "", /manual-complete/u);
+    assert.doesNotMatch(block?.message ?? "", /check run/u);
+
+    await assert.rejects(gates(s), { reason: "checks-required" });
+  }, DOC_PLAN);
+});
+
+test("a missing check row routes to check run first and asks for no user decision yet", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await s.verify();
+
+    const block = await s.readiness({}, false);
+
+    assert.deepEqual(asBlock(block), {
+      reason: "checks-required",
+      route: "checks-pending",
+    });
+    assert.match(block?.message ?? "", /run check run, then rerun/u);
+    assert.doesNotMatch(block?.message ?? "", /manual-complete/u);
+  }, DOC_PLAN);
+});
+
+test("a waived failing command passes the checks gate, and a second failing command that no waiver names blocks it again", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await s.verify();
+
+    const tree = treeAt(s.script, s.script.head);
+
+    // One check run: every plan command records a result on the head tree.
+    const run = async (label: string, failing: string[]) => {
+      const { checks } = loadPlan(s.fold(), readManifest(s.f.session));
+
+      for (const [index, command] of checks.entries()) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+        await s.append("evidence", `ev-${label}-${index}`, {
+          command,
+          tree,
+          clean: true,
+          before: tree,
+          after: tree,
+          exit: failing.includes(command) ? 1 : 0,
+          path: `.state/evidence/${label}-${index}.json`,
+        });
+      }
+    };
+
+    await run("first", ["node check"]);
+
+    const failed = await s.readiness({}, false);
+
+    assert.deepEqual(asBlock(failed), {
+      reason: "checks-required",
+      route: "checks-pending",
+    });
+    assert.match(failed?.message ?? "", /`node check`/u);
+
+    await s.append(
+      "waiver",
+      "waiver-check",
+      { command: "node check", reason: "known failure" },
+      "user"
+    );
+
+    // The waiver excuses the one command: the gate passes with the failure still on the tree.
+    assert.equal(await s.readiness({}, false), null);
+
+    await run("second", ["node check", "node check2"]);
+
+    const blocked = await s.readiness({}, false);
+
+    assert.deepEqual(asBlock(blocked), {
+      reason: "checks-required",
+      route: "checks-pending",
+    });
+    assert.match(blocked?.message ?? "", /`node check2`/u);
+    assert.doesNotMatch(blocked?.message ?? "", /`node check`/u);
+  });
+});
+
+test("a review row waits behind the sync review, verification and lite-review gates", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await s.evidence();
+
+    // No verification yet.
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await s.verify();
+    await s.sync(["src/file.ts"]);
+
+    // The sync owes its lite review.
+    const owed = await s.readiness();
+
+    assert.equal(owed?.reason, "sync-review-required");
+
+    await s.append(
+      "note",
+      `sync-review:${MERGE}:1`,
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.deepEqual(asBlock(await s.readiness()), MANUAL_BLOCK);
+  }, DOC_PLAN);
+
+  await withGates(async (s) => {
+    await withOwedCodeRound(s);
+    await s.verify();
+    await s.evidence();
+
+    assert.deepEqual(asBlock(await s.readiness()), OWED_CODE_BLOCK);
+
+    await liteNote(s);
+
+    assert.deepEqual(asBlock(await s.readiness()), MANUAL_BLOCK);
+  }, DOC_PLAN);
+});
+
+test("with inspect and review rows both missing the ruling comes first, then the user's manual-complete, then delivery passes", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+
+    const both = await s.readiness();
+
+    assert.deepEqual(asBlock(both), INSPECTION_BLOCK);
+    assert.equal(both?.evidence, "inspection:SC1");
+    assert.match(both?.message ?? "", /inspection ruling for inspection:SC1/u);
+    assert.match(both?.message ?? "", /manual-complete on SC3/u);
+    assert.doesNotMatch(both?.message ?? "", /check run/u);
+
+    await s.inspected();
+
+    const review = await s.readiness();
+
+    assert.deepEqual(asBlock(review), MANUAL_BLOCK);
+    assert.equal(review?.evidence, "SC3");
+
+    await judged(s);
+
+    assert.equal(await s.readiness(), null);
+    await gates(s);
+  }, INSPECT_DOC_PLAN);
+});
+
+test("delivery passes on a manual-complete of the current tree and asks again after the tree moves", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await judged(s);
+
+    assert.equal(await s.readiness(), null);
+    await gates(s);
+
+    // A clean sync moves the head tree, so the earlier decision no longer counts.
+    await s.sync();
+
+    const moved = await s.readiness();
+
+    assert.deepEqual(asBlock(moved), MANUAL_BLOCK);
+    await assert.rejects(gates(s), { reason: "checks-required" });
+
+    await judged(s);
+
+    assert.equal(await s.readiness(), null);
+    await gates(s);
   }, DOC_PLAN);
 });
 
@@ -2141,9 +2384,9 @@ test("missing inspection rows refuse checks-required before a missing focus is r
       await assert.rejects(gates(s), { reason: "focus-required" });
     },
     riskPlan("med").replace(
-      "  - Evidence: check",
+      "- [SC1] Works (REQ-1 · check)",
       [
-        "  - Evidence: inspect",
+        "- [SC1] Works (REQ-1 · inspect)",
         "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
       ].join("\n")
     )

@@ -5,7 +5,6 @@ import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
 import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
 import { lint } from "./plan-schema.ts";
 import { toPosixPath } from "./relative-path.ts";
-import { skipsToolEvidence } from "./types.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -430,31 +429,6 @@ const lintTaskCriteria = (
           )
         );
       }
-      // Admission requires each evidence row path in Changes, so a task-owned criterion without Changes can never pass.
-      else if (!criterion.changes.length) {
-        out.push(
-          lint(
-            "criterion-task-changes",
-            criterion.line,
-            `Criterion ${id} is task-owned but has no Changes; list the task paths it proves in Changes, or mark it Integration: <reason> with Check.`
-          )
-        );
-      }
-
-      const foreign = criterion.changes.filter(
-        (path) =>
-          !task.paths.some((owned) => planPathKey(owned) === planPathKey(path))
-      );
-
-      if (foreign.length) {
-        out.push(
-          lint(
-            "task-criteria",
-            criterion.line,
-            `Criterion ${id} of ${task.id} changes ${foreign.join(", ")} outside the task; move the path or mark the criterion Integration.`
-          )
-        );
-      }
     }
   }
 
@@ -475,15 +449,12 @@ const lintTaskCriteria = (
           `Criterion ${criterion.id} maps to no Task Map row; add it to a task's Criteria cell or provide Integration: <reason>.`
         )
       );
-    } else if (
-      !criterion.draft.integration.trim() ||
-      (!criterion.verify.length && !skipsToolEvidence(criterion.evidence))
-    ) {
+    } else if (!criterion.draft.integration.trim()) {
       out.push(
         lint(
           "task-criteria",
           criterion.line,
-          `Integration criterion ${criterion.id} requires a reason and, unless its Evidence is review or inspect, a Check command.`
+          `Integration criterion ${criterion.id} requires a reason.`
         )
       );
     }

@@ -13,10 +13,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  checks,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -78,33 +75,16 @@ const planSource = (count = 4, risk?: string) => {
   lines.push(
     "## Success Criteria",
     "",
-    ...ids.map((id, index) => `- [${id}] Criterion ${index + 1} works`),
-    "",
-    "<details>",
-    `<summary>Verification fields (${ids.length})</summary>`,
-    ""
-  );
-
-  for (const [index, id] of ids.entries()) {
-    lines.push(
-      `- [${id}]`,
-      `  - Changes: src/task-${index + 1}.ts`,
-      `  - Check: \`node verify-${index + 1}.js\``,
-      "  - Evidence: check"
-    );
-  }
-
-  lines.push(
-    "",
-    "</details>",
+    ...ids.map(
+      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
+    ),
     "",
     "## Agent Details",
     "",
     "<details>",
     "<summary>Worker constraints, automated tests & design traceability</summary>",
     "",
-    "### Automated Tests & Seams",
-    "",
+    "### Checks & Seams",
     ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
     "- `node contract-check.js`",
     "",
@@ -214,18 +194,17 @@ const integrate = async (
 
 const evidence = async (
   f: ReturnType<typeof sessionFixture>,
-  criterion: string,
-  commandDigest: string,
-  tree: string
+  command: string,
+  tree: string,
+  exit = 0
 ) => {
   const data = {
-    criterion,
-    commandDigest,
+    command,
     tree,
     clean: true,
     before: tree,
     after: tree,
-    exit: 0,
+    exit,
   };
 
   const digest = crypto
@@ -247,24 +226,26 @@ const evidence = async (
   return evidencePath;
 };
 
+/** One run of the plan commands (all by default) on `tree`; `exits` gives a command its failing exit. */
 const evidenceForPlan = async (
   f: ReturnType<typeof sessionFixture>,
   tree: string,
-  criteria?: string[]
+  commands?: string[],
+  exits: Record<string, number> = {}
 ) => {
   const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-  const rows = checks(plan).filter(
-    (check) => !criteria || criteria.includes(check.criterion)
-  );
-
   const paths = new Map<string, string>();
 
-  for (const row of rows) {
+  for (const command of plan.checks) {
+    if (commands && !commands.includes(command)) {
+      continue;
+    }
+
     paths.set(
-      row.criterion,
+      command,
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await evidence(f, row.criterion, row.commandDigest, tree)
+      await evidence(f, command, tree, exits[command] ?? 0)
     );
   }
 
@@ -307,8 +288,8 @@ const deliver = async (
 
 test("review tool rows do not complete a report, while manual evidence does", async () => {
   const source = planSource(1).replace(
-    "  - Evidence: check",
-    "  - Evidence: review\n  - Review: artifact: src/task-1.ts; scenario: inspect the delivered source; pass: the user records review evidence"
+    "(REQ-1 · check)",
+    "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the delivered source; pass: the user records review evidence"
   );
 
   const f = await fixture(1, undefined, source);
@@ -342,9 +323,9 @@ test("review tool rows do not complete a report, while manual evidence does", as
 
 const inspectSource = () =>
   planSource(1).replace(
-    "  - Evidence: check",
+    "(REQ-1 · check)",
     [
-      "  - Evidence: inspect",
+      "(REQ-1 · inspect)",
       "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome",
     ].join("\n")
   );
@@ -701,22 +682,18 @@ test("report complete statuses enforces user records and counts unique integrate
     const state = gitState(f.session);
     await integrate(f, state);
 
-    const evidenceForPlanResult = await evidenceForPlan(f, TREE_A, [
-      "SC1",
-      "contract",
-    ]);
-
-    const producerPath = defined(evidenceForPlanResult.get("SC1"));
-
-    for (const criterion of ["SC4"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await append(f, {
-        kind: "waiver",
-        by: "user",
-        quote: `${criterion} approved`,
-        data: { criterion, reason: "accepted exception" },
-      });
-    }
+    // Three commands pass, one fails and one never ran: every automated row lacks both of those.
+    await evidenceForPlan(
+      f,
+      TREE_A,
+      [
+        "node verify-1.js",
+        "node verify-2.js",
+        "node verify-3.js",
+        "node contract-check.js",
+      ],
+      { "node verify-3.js": 1 }
+    );
 
     const malformedReview = path.join(
       f.session,
@@ -752,9 +729,9 @@ test("report complete statuses enforces user records and counts unique integrate
       f.artifact(
         `event-${(eventNumber += 1)}.json`,
         JSON.stringify({
-          kind: "manual-complete",
+          kind: "waiver",
           by: "orchestrator",
-          data: { criterion: "SC3", evidence: "manual/path.md" },
+          data: { command: "node verify-3.js", reason: "not mine to waive" },
         })
       )
     );
@@ -765,19 +742,32 @@ test("report complete statuses enforces user records and counts unique integrate
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
-    assert.match(result.output.summary, /SC3/u);
+    assert.match(
+      result.output.summary,
+      /Missing criteria: SC1, SC2, SC3, SC4, contract/u
+    );
+
+    // The user waives the failing command; the command that never ran still holds every row.
+    await append(f, {
+      kind: "waiver",
+      by: "user",
+      quote: "verify-3 approved",
+      data: { command: "node verify-3.js", reason: "approved exception" },
+    });
+    result = await invoke(f, "report", "complete");
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "criteria-unmet");
+    // One waived command leaves the command that never ran: every row still lacks it.
+    assert.match(
+      result.output.summary,
+      /Missing criteria: SC1, SC2, SC3, SC4, contract/u
+    );
 
     await append(f, {
       kind: "waiver",
       by: "user",
-      quote: "SC2 approved",
-      data: { criterion: "SC2", reason: "approved exception" },
-    });
-    await append(f, {
-      kind: "manual-complete",
-      by: "user",
-      quote: "SC3 completed by hand",
-      data: { criterion: "SC3", evidence: "manual/sc3.md" },
+      quote: "verify-4 approved",
+      data: { command: "node verify-4.js", reason: "never ran here" },
     });
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
@@ -834,32 +824,28 @@ test("report complete statuses enforces user records and counts unique integrate
       "utf-8"
     );
 
+    // Every row rests on the same commands, so each is waived and the contract row lists each waived command once.
     assert.match(
       walkthrough,
-      /### Verified Evidence[\s\S]*?\| SC1 \| \.state\/evidence\/[a-f0-9]+\.json \|/u
-    );
-    assert.ok(walkthrough.includes(producerPath));
-    assert.match(
-      walkthrough,
-      /- \*\*Manual \(1\):\*\*\n {2}- SC3 · User evidence: manual\/sc3\.md; quote: SC3 completed by hand/u
+      /- \*\*Waived \(5\):\*\*\n[\s\S]*? {2}- SC1 · Waived commands; see contract\n/u
     );
     assert.match(
       walkthrough,
-      /- \*\*Waived \(\d+\):\*\*\n[\s\S]*? {2}- SC2 · Reason: approved exception; quote: SC2 approved/u
+      / {2}- contract · node verify-3\.js · Reason: approved exception; quote: verify-3 approved\n {2}- contract · node verify-4\.js · Reason: never ran here; quote: verify-4 approved\n/u
     );
     assert.match(
       walkthrough,
       new RegExp(`Delivery:\\*\\* main · ${HEAD_A.slice(0, 12)}\\n`, "u")
     );
 
-    // Only verified checks read as run; waived and manual criteria stay declared but unrun.
+    // Only passed commands read as run; the waived ones are named as waived, never as run.
     assert.match(
       walkthrough,
-      / {2}- Checks run \(2\): `SC1: node verify-1\.js` · `node contract-check\.js`\n/u
+      / {2}- Checks run \(3\): `node verify-1\.js` · `node verify-2\.js` · `node contract-check\.js`\n/u
     );
     assert.match(
       walkthrough,
-      / {2}- Declared but not run \(3\): `SC2 \(waived\): node verify-2\.js` · `SC3 \(manual\): node verify-3\.js` · `SC4 \(waived\): node verify-4\.js`\n/u
+      / {2}- Waived by the user, not passing \(2\): `node verify-3\.js` · `node verify-4\.js`\n/u
     );
     assert.doesNotMatch(
       walkthrough,
@@ -982,10 +968,10 @@ for (const item of nextActionCases) {
       "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome";
 
     const source = planSource(1).replace(
-      "  - Evidence: check",
+      "(REQ-1 · check)",
       item.evidence === "check"
-        ? "  - Evidence: check"
-        : `  - Evidence: ${item.evidence}
+        ? "(REQ-1 · check)"
+        : `(REQ-1 · ${item.evidence})
 ${reviewLine}`
     );
 
@@ -994,8 +980,10 @@ ${reviewLine}`
     try {
       await integrate(f, gitState(f.session));
 
-      // The contract row stays satisfied so only the class under test is missing.
-      await evidenceForPlan(f, TREE_A, ["contract"]);
+      // Every plan command passes except for a check criterion, so only the class under test is missing.
+      await (item.evidence === "check"
+        ? Promise.resolve()
+        : evidenceForPlan(f, TREE_A));
       await deliver(f, HEAD_A);
 
       const refused = await invoke(f, "report", "complete");
@@ -1105,12 +1093,19 @@ test("report complete low session accepts bound evidence and a user contract wai
       key: `level:${(eventNumber += 1)}`,
       data: { level: "low" },
     });
-    const evidencePaths = await evidenceForPlan(f, TREE_A, ["SC1"]);
+
+    const evidencePaths = await evidenceForPlan(f, TREE_A, [
+      "node verify-1.js",
+    ]);
+
     await append(f, {
       kind: "waiver",
       by: "user",
       quote: "contract waiver quote",
-      data: { criterion: "contract", reason: "manual contract acceptance" },
+      data: {
+        command: "node contract-check.js",
+        reason: "manual contract acceptance",
+      },
     });
     await append(f, {
       kind: "edit",
@@ -1147,10 +1142,11 @@ test("report complete low session accepts bound evidence and a user contract wai
         `- Plan: [report.plan.md](${path.relative(f.session, path.join(f.root, "report.plan.md")).replaceAll("\\", "/")}) · sha256:${defined(hashes.plan).slice(7, 19)}`
       )
     );
-    assert.ok(walkthrough.includes(`| SC1 | ${evidencePaths.get("SC1")} |`));
+    assert.ok(walkthrough.includes("Waived commands; see contract"));
+    assert.ok(evidencePaths.has("node verify-1.js"));
     assert.match(
       walkthrough,
-      /- contract · Reason: manual contract acceptance; quote: contract waiver quote/u
+      /- contract · node contract-check\.js · Reason: manual contract acceptance; quote: contract waiver quote/u
     );
     assert.match(
       walkthrough,

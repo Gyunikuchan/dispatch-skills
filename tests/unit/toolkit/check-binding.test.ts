@@ -7,14 +7,17 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   listOf,
   narrow,
-  nullable,
   numeric,
+  optional,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -24,32 +27,39 @@ import type { CheckRepo } from "./helpers/check-fixture.ts";
 const isCheckRun = withFields({
   executed: numeric,
   reused: numeric,
-  checks: listOf(withFields({ path: text, logPath: text })),
+  checks: listOf(withFields({ command: text, path: text, logPath: text })),
+  failed: listOf(text),
+  mutated: listOf(text),
+  dirty: listOf(text),
 });
 
-const isCommand = withFields({
-  mode: text,
-  execId: nullable(text),
-  cacheHex: nullable(text),
-  logPath: text,
-});
-
-const isEvidence = withFields({ commands: listOf(isCommand) });
-
-const isIndex = (value: unknown): value is Record<string, string> =>
+const isIndex = (
+  value: unknown
+): value is Record<string, { tree: string; path: string }> =>
   isRecord(value) &&
-  Object.values(value).every((item) => typeof item === "string");
-
-const evidenceOf = (session: string, evidencePath: string) =>
-  narrow(
-    parseJson(fs.readFileSync(path.join(session, evidencePath), "utf-8")),
-    isEvidence
+  Object.values(value).every(
+    (item) =>
+      isRecord(item) &&
+      typeof item["tree"] === "string" &&
+      typeof item["path"] === "string"
   );
+
+const isStatuses = listOf(
+  withFields({
+    criterion: text,
+    state: text,
+    commands: optional(listOf(text)),
+  })
+);
+
+/** The two plan commands of `planSource`: the criterion check, then the contract command. */
+const PASS = 'node -e "process.exit(0)"';
+const CONTRACT = "node -e \"process.stdout.write('contract')\"";
 
 const append = (target: string, token: string) =>
   `node -e "require('fs').appendFileSync('${target}','${token}')"`;
 
-// SC1 and SC2 name one command, so one tree runs it once.
+// SC1 and SC2 name one command, so one run executes it once.
 const sharedPlan = (target: string) =>
   addCriterion(
     planSource
@@ -58,17 +68,13 @@ const sharedPlan = (target: string) =>
     {
       id: "SC2",
       title: "File still works",
-      fields: [
-        "Changes: src/file.ts",
-        `Check: \`${append(target, "x")}\``,
-        "Evidence: check",
-      ],
+      evidence: "check",
     }
   );
 
-const evidenceCriteria = (r: Pick<CheckRepo, "session">) =>
+const evidenceCommands = (r: Pick<CheckRepo, "session">) =>
   rowsOf(r, "evidence").map((row) =>
-    narrow(defined(row.data["criterion"], "criterion"), text)
+    narrow(defined(row.data["command"], "command"), text)
   );
 
 const indexFile = (r: Pick<CheckRepo, "session">) =>
@@ -77,13 +83,11 @@ const indexFile = (r: Pick<CheckRepo, "session">) =>
 const readIndex = (r: Pick<CheckRepo, "session">) =>
   narrow(parseJson(fs.readFileSync(indexFile(r), "utf-8")), isIndex);
 
-const evidencePath = (r: CheckRepo, criterion: string) =>
+const evidencePath = (r: CheckRepo, command: string) =>
   narrow(
     defined(
-      rowsOf(r, "evidence").findLast(
-        (row) => row.data["criterion"] === criterion
-      ),
-      criterion
+      rowsOf(r, "evidence").findLast((row) => row.data["command"] === command),
+      command
     ).data["path"],
     text
   );
@@ -119,8 +123,35 @@ const indexFailure = (removalFails: boolean) => {
   };
 };
 
+/** The user's decision to excuse one plan command. */
+const waive = async (r: CheckRepo, command: string) =>
+  await appendRecords(
+    r.session,
+    {
+      kind: "waiver",
+      by: "user",
+      quote: "ship it without this check",
+      key: `waiver:${command}`,
+      data: { command, reason: "known failure" },
+    },
+    r.deps
+  );
+
+const statesOf = async (r: CheckRepo) => {
+  const status = await r.run(["status", "show"]);
+
+  assert.equal(status.exit, 0);
+
+  return Object.fromEntries(
+    narrow(
+      status.value,
+      withFields({ criterionStatuses: isStatuses })
+    ).criterionStatuses.map((row) => [row.criterion, row] as const)
+  );
+};
+
 describe("check run on the Git model", () => {
-  test("records selected tree bound evidence, adopts the integration worktree on rerun and reports a dirty tree", async () => {
+  test("records one tree bound evidence record per plan command, adopts the integration worktree on rerun and reports a dirty tree", async () => {
     const r = await checkRepo();
 
     try {
@@ -128,7 +159,8 @@ describe("check run on the Git model", () => {
 
       assert.equal(first.exit, 0);
       assert.equal(first.output.ok, true);
-      assert.equal(rowsOf(r, "evidence").length, 2);
+      assert.match(first.output.summary, /^2 checks \(2 executed\)/u);
+      assert.deepEqual(evidenceCommands(r), [PASS, CONTRACT]);
 
       const opened = () =>
         foldLedger(r.session).records.filter(
@@ -137,87 +169,132 @@ describe("check run on the Git model", () => {
 
       assert.equal(opened().length, 1);
 
-      const rows = () => foldLedger(r.session).records;
       const firstEvidence = defined(rowsOf(r, "evidence")[0], "evidence").data;
 
       const head = await r.deps.run(["git", "rev-parse", "HEAD^{tree}"], {
         cwd: r.integration,
       });
 
+      assert.deepEqual(Object.keys(firstEvidence).toSorted(), [
+        "after",
+        "before",
+        "clean",
+        "command",
+        "exit",
+        "path",
+        "tree",
+      ]);
       assert.equal(firstEvidence["tree"], head.stdout.trim());
       assert.equal(firstEvidence["clean"], true);
       assert.equal(firstEvidence["exit"], 0);
-      assert.match(
-        narrow(defined(firstEvidence["commandDigest"], "commandDigest"), text),
-        /^sha256:/u
-      );
 
-      await r.run(["check", "run"]);
-      assert.equal(rows().length, 7);
+      const rerun = await r.run(["check", "run"]);
+
+      assert.equal(rerun.exit, 0);
+      assert.equal(rowsOf(r, "evidence").length, 4);
       assert.equal(opened().length, 1);
-      assert.equal(
-        defined(rows().at(-1), "row").data["tree"],
-        firstEvidence["tree"]
-      );
 
       fs.writeFileSync(path.join(r.integration, "ignored"), "ignored");
 
-      await r.run(["check", "run", "--criteria", "SC1"]);
-      assert.equal(rows().length, 8);
-      assert.equal(defined(rows().at(-1), "row").data["clean"], true);
+      const ignored = await r.run(["check", "run"]);
+
+      assert.equal(ignored.output.ok, true);
+      assert.equal(rowsOf(r, "evidence").length, 6);
       assert.equal(
-        defined(rows().at(-1), "row").data["tree"],
-        firstEvidence["tree"]
+        defined(rowsOf(r, "evidence").at(-1), "row").data["clean"],
+        true
       );
 
       fs.writeFileSync(path.join(r.integration, "new.txt"), "new");
 
-      const dirty = await r.run(["check", "run", "--criteria", "SC1"]);
+      const dirty = await r.run(["check", "run"]);
 
       assert.equal(dirty.output.reason, "dirty");
-      assert.equal(defined(rows().at(-1), "row").data["clean"], false);
-      assert.notEqual(
-        defined(rows().at(-1), "row").data["tree"],
-        firstEvidence["tree"]
-      );
+      assert.deepEqual(narrow(dirty.value, isCheckRun).dirty, [PASS, CONTRACT]);
+      assert.match(dirty.output.summary, /; dirty .*node -e/u);
 
-      fs.rmSync(path.join(r.integration, "new.txt"));
+      for (const row of rowsOf(r, "evidence").slice(-2)) {
+        assert.equal(row.data["clean"], false);
+        assert.notEqual(row.data["tree"], firstEvidence["tree"]);
+      }
+    } finally {
+      r.cleanup();
+    }
+  });
 
-      const trimmed = await r.run(["check", "run", "--criteria", " SC1, "]);
+  test("a dirty checkout never yields a pass, and the commands pass again on the clean tree", async () => {
+    const r = await checkRepo();
 
-      assert.equal(trimmed.exit, 0);
-      assert.equal(trimmed.output.ok, true);
+    try {
+      await r.run(["check", "run"]);
+      fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
+
+      const dirty = await r.run(["check", "run"]);
+
+      assert.equal(dirty.output.reason, "dirty");
+
+      const held = await statesOf(r);
+
+      assert.equal(defined(held["contract"], "contract").state, "missing");
+      assert.equal(defined(held["SC1"], "SC1").state, "missing");
+      assert.deepEqual(readIndex(r), {});
+
+      fs.rmSync(path.join(r.integration, "dirty.txt"));
+
+      const clean = await r.run(["check", "run"]);
+
+      assert.equal(clean.output.ok, true);
+
+      const after = await statesOf(r);
+
+      assert.equal(defined(after["contract"], "contract").state, "verified");
+      assert.equal(defined(after["SC1"], "SC1").state, "verified");
     } finally {
       r.cleanup();
     }
   });
 
   describe("evidence index", () => {
-    test("lists the latest passing evidence path per criterion, contract included, and refreshes it on each run", async () => {
+    test("lists the tree and path of each command's latest passing run, and refreshes it on each run", async () => {
       const r = await checkRepo();
 
       try {
         await r.run(["check", "run"]);
 
-        assert.deepEqual(readIndex(r), {
-          SC1: evidencePath(r, "SC1"),
-          contract: evidencePath(r, "contract"),
-        });
-
         const before = readIndex(r);
-        await r.run(["check", "run", "--criteria", "SC1", "--fresh"]);
+
+        assert.deepEqual(
+          Object.keys(before).toSorted(),
+          [CONTRACT, PASS].toSorted()
+        );
+        assert.equal(
+          defined(before[PASS], "entry").path,
+          evidencePath(r, PASS)
+        );
+        assert.equal(
+          defined(before[CONTRACT], "entry").path,
+          evidencePath(r, CONTRACT)
+        );
+
+        await r.run(["check", "run"]);
 
         const after = readIndex(r);
 
-        assert.notEqual(after["SC1"], before["SC1"]);
-        assert.equal(after["SC1"], evidencePath(r, "SC1"));
-        assert.equal(after["contract"], before["contract"]);
+        assert.notEqual(
+          defined(after[PASS], "entry").path,
+          defined(before[PASS], "entry").path
+        );
+        assert.equal(defined(after[PASS], "entry").path, evidencePath(r, PASS));
+        assert.equal(
+          defined(after[PASS], "entry").tree,
+          defined(before[PASS], "entry").tree
+        );
       } finally {
         r.cleanup();
       }
     });
 
-    test("leaves a criterion out when its latest run failed", async () => {
+    test("leaves a command out when its latest run failed", async () => {
       const r = await checkRepo(
         planSource.replace(
           'node -e "process.exit(0)"',
@@ -229,9 +306,7 @@ describe("check run on the Git model", () => {
         const run = await r.run(["check", "run"]);
 
         assert.equal(run.output.ok, false);
-        assert.deepEqual(readIndex(r), {
-          contract: evidencePath(r, "contract"),
-        });
+        assert.deepEqual(Object.keys(readIndex(r)), [CONTRACT]);
       } finally {
         r.cleanup();
       }
@@ -247,25 +322,20 @@ describe("check run on the Git model", () => {
         const restore = indexFailure(false);
 
         try {
-          const run = await r.run([
-            "check",
-            "run",
-            "--criteria",
-            "SC1",
-            "--fresh",
-          ]);
+          const run = await r.run(["check", "run"]);
 
           assert.equal(run.exit, 0);
           assert.equal(run.output.ok, true);
-          assert.equal(rowsOf(r, "evidence").length, 3);
+          assert.equal(rowsOf(r, "evidence").length, 4);
 
           const { warnings } = narrow(
             defined(run.value, "value"),
             withFields({ warnings: listOf(text) })
           );
 
-          assert.equal(warnings.length, 1);
-          assert.match(run.output.summary, /; 1 warning/u);
+          // One failed write per command: the index is refreshed after each record.
+          assert.ok(warnings.length >= 1);
+          assert.match(run.output.summary, /; \d+ warning/u);
         } finally {
           restore();
         }
@@ -285,13 +355,7 @@ describe("check run on the Git model", () => {
         const restore = indexFailure(true);
 
         try {
-          const run = await r.run([
-            "check",
-            "run",
-            "--criteria",
-            "SC1",
-            "--fresh",
-          ]);
+          const run = await r.run(["check", "run"]);
 
           assert.equal(run.output.ok, true);
 
@@ -300,7 +364,11 @@ describe("check run on the Git model", () => {
             withFields({ warnings: listOf(text) })
           );
 
-          assert.equal(warnings.length, 2);
+          assert.ok(
+            warnings.some((warning) =>
+              warning.startsWith("stale evidence index")
+            )
+          );
         } finally {
           restore();
         }
@@ -310,98 +378,77 @@ describe("check run on the Git model", () => {
     });
   });
 
-  test("records mutation, or stops a criterion at its first failing command", async () => {
-    const mutating = `node -e "require('fs').writeFileSync('src/file.ts','changed')"`;
-    const failing = `node -e "process.exit(7)"`;
-    const skipped = `node -e "require('fs').writeFileSync('src/should-not-run','bad')"`;
+  test("keeps going after a failing command and records every command with its own exit", async () => {
+    const failing = 'node -e "process.exit(7)"';
 
-    const cases = [
-      {
-        source: planSource.replace('node -e "process.exit(0)"', mutating),
-        reason: "mutated",
-        exit: 0,
-      },
-      {
-        source: planSource
-          .replace('node -e "process.exit(0)"', failing)
-          .replace(
-            "  - Evidence: check",
-            `  - Check: \`${skipped}\`\n  - Evidence: check`
-          ),
-        reason: "checks-failed",
-        exit: 7,
-      },
-    ] as const;
+    const r = await checkRepo(planSource.replace(PASS, failing));
 
-    for (const { source, reason, exit } of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-      const r = await checkRepo(source);
+    try {
+      const run = await r.run(["check", "run"]);
 
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-        const run = await r.run(["check", "run", "--criteria", "SC1"]);
-
-        assert.equal(run.exit, 0);
-        assert.equal(run.output.ok, false);
-        assert.equal(run.output.reason, reason);
-        // The summary names only non-empty segments.
-        assert.match(
-          run.output.summary,
-          reason === "mutated"
-            ? /; mutated SC1(?:;|$)/u
-            : /; failed SC1(?:;|$)/u
-        );
-        assert.doesNotMatch(
-          run.output.summary,
-          reason === "mutated" ? /failed|dirty/u : /mutated|dirty/u
-        );
-
-        const evidence = rowsOf(r, "evidence");
-
-        assert.equal(evidence.length, 1);
-
-        const { data } = defined(evidence[0], "evidence");
-
-        assert.equal(data["exit"], exit);
-
-        if (reason === "mutated") {
-          assert.notEqual(data["before"], data["after"]);
-        } else {
-          assert.equal(
-            fs.existsSync(path.join(r.integration, "src/should-not-run")),
-            false
-          );
-        }
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(run.exit, 0);
+      assert.equal(run.output.ok, false);
+      assert.equal(run.output.reason, "checks-failed");
+      assert.match(
+        run.output.summary,
+        /; failed node -e "process\.exit\(7\)"$/u
+      );
+      assert.deepEqual(narrow(run.value, isCheckRun).failed, [failing]);
+      assert.deepEqual(evidenceCommands(r), [failing, CONTRACT]);
+      assert.deepEqual(
+        rowsOf(r, "evidence").map((row) => row.data["exit"]),
+        [7, 0]
+      );
+      assert.deepEqual(
+        r.shells.map((shell) => shell.command),
+        [failing, CONTRACT]
+      );
+    } finally {
+      r.cleanup();
     }
   });
 
-  test("runs a command shared by criteria once per tree and records evidence for each", async () => {
-    const cases = [
-      { target: "ignored", expected: "x", reason: undefined },
-      { target: "src/file.ts", expected: "initial\nxx", reason: "mutated" },
-    ] as const;
+  test("records a command that changes the tree as mutated, which proves no pass", async () => {
+    const mutating = `node -e "require('fs').writeFileSync('src/file.ts','changed')"`;
 
-    for (const { target, expected, reason } of cases) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-      const r = await checkRepo(sharedPlan(target));
+    const r = await checkRepo(planSource.replace(PASS, mutating));
 
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-        const run = await r.run(["check", "run", "--criteria", "SC1,SC2"]);
+    try {
+      const run = await r.run(["check", "run"]);
 
-        assert.equal(run.exit, 0, JSON.stringify(run));
-        assert.equal(run.output.reason, reason);
-        assert.equal(
-          fs.readFileSync(path.join(r.integration, target), "utf-8"),
-          expected
-        );
-        assert.deepEqual(evidenceCriteria(r), ["SC1", "SC2"]);
-      } finally {
-        r.cleanup();
-      }
+      assert.equal(run.output.ok, false);
+      assert.equal(run.output.reason, "mutated");
+      assert.deepEqual(narrow(run.value, isCheckRun).mutated, [mutating]);
+
+      const { data } = defined(rowsOf(r, "evidence")[0], "evidence");
+
+      assert.equal(data["exit"], 0);
+      assert.notEqual(data["before"], data["after"]);
+      assert.equal(Object.hasOwn(readIndex(r), mutating), false);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("runs a command that several criteria name once per run", async () => {
+    const r = await checkRepo(sharedPlan("ignored"));
+
+    try {
+      const run = await r.run(["check", "run"]);
+
+      assert.equal(run.exit, 0, JSON.stringify(run));
+      assert.equal(
+        fs.readFileSync(path.join(r.integration, "ignored"), "utf-8"),
+        "x"
+      );
+      assert.equal(rowsOf(r, "evidence").length, 2);
+
+      const held = await statesOf(r);
+
+      assert.equal(defined(held["SC1"], "SC1").state, "verified");
+      assert.equal(defined(held["SC2"], "SC2").state, "verified");
+    } finally {
+      r.cleanup();
     }
   });
 
@@ -409,14 +456,11 @@ describe("check run on the Git model", () => {
     const r = await checkRepo();
 
     try {
-      const crash = await r.run(
-        ["check", "run", "--criteria", "SC1"],
-        (point) => {
-          if (point === "check:after-evidence") {
-            throw new Error("crash");
-          }
+      const crash = await r.run(["check", "run"], (point) => {
+        if (point === "check:after-evidence") {
+          throw new Error("crash");
         }
-      );
+      });
 
       assert.equal(crash.exit, 2, JSON.stringify(crash));
       assert.equal(
@@ -432,23 +476,17 @@ describe("check run on the Git model", () => {
         JSON.stringify(crash)
       );
 
-      const recovered = await r.run(["check", "run", "--criteria", "SC1"]);
-      const repeated = await r.run(["check", "run", "--criteria", "SC1"]);
+      const recovered = await r.run(["check", "run"]);
+      const repeated = await r.run(["check", "run"]);
 
       assert.equal(recovered.exit, 0, JSON.stringify(recovered));
       assert.equal(repeated.exit, 0, JSON.stringify(repeated));
 
       const evidence = rowsOf(r, "evidence");
 
-      assert.equal(evidence.length, 2, JSON.stringify({ recovered, repeated }));
-      assert.notEqual(
-        defined(evidence[0], "evidence").key,
-        defined(evidence[1], "evidence").key
-      );
-      assert.notEqual(
-        defined(evidence[0], "evidence").data["path"],
-        defined(evidence[1], "evidence").data["path"]
-      );
+      assert.equal(evidence.length, 4, JSON.stringify({ recovered, repeated }));
+      assert.equal(new Set(evidence.map((row) => row.key)).size, 4);
+      assert.equal(new Set(evidence.map((row) => row.data["path"])).size, 4);
     } finally {
       r.cleanup();
     }
@@ -471,81 +509,7 @@ describe("check run on the Git model", () => {
     }
   });
 
-  test("check run --task runs only the selected task criteria without contract", async () => {
-    const multiTaskPlan = [
-      "# Work",
-      "",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | First | First works | none | SC1, SC2 |",
-      "| T2 | Second | Second works | none | SC3 |",
-      "",
-      "## Proposed Changes",
-      "### T1 — First",
-      "#### [MODIFY] src/file.ts",
-      "- Purpose: updates first.",
-      "### T2 — Second",
-      "#### [NEW] src/other.ts",
-      "- Purpose: adds second.",
-      "",
-      "## Success Criteria",
-      "",
-      "- [SC1] First works",
-      "- [SC2] First manual check",
-      "- [SC3] Second works",
-      "",
-      "<details>",
-      "<summary>Verification fields (3)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: src/file.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "- [SC2]",
-      "  - Changes: src/file.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: review",
-      "  - Review: artifact: src/file.ts; scenario: inspect; pass: ok",
-      "- [SC3]",
-      "  - Changes: src/other.ts",
-      '  - Check: `node -e "process.exit(0)"`',
-      "  - Evidence: check",
-      "",
-      "</details>",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Automated Tests & Seams",
-      '- `node -e "process.exit(0)"`',
-      "- `node -e \"process.stdout.write('contract')\"`",
-      "",
-      "</details>",
-      "",
-    ].join("\n");
-
-    const r = await checkRepo(multiTaskPlan);
-
-    try {
-      const run = await r.run(["check", "run", "--task", "T1"]);
-
-      assert.equal(run.exit, 0, JSON.stringify(run));
-      assert.equal(run.output.ok, true);
-
-      const recorded = rowsOf(r, "evidence").map((row) =>
-        narrow(defined(row.data["criterion"], "criterion"), text)
-      );
-
-      assert.deepEqual(recorded, ["SC1"]);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("reports zero executed commands when all criteria are review and Automated Tests is None", async () => {
+  test("runs nothing and opens no integration worktree when the plan lists no command", async () => {
     const reviewOnlyPlan = [
       "# Work",
       "",
@@ -561,24 +525,15 @@ describe("check run on the Git model", () => {
       "",
       "## Success Criteria",
       "",
-      "- [SC1] File works",
-      "",
-      "<details>",
-      "<summary>Verification fields (1)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: src/file.ts",
-      "  - Evidence: review",
+      "- [SC1] File works (REQ-1 · review)",
       "  - Review: artifact: src/file.ts; scenario: inspect; pass: ok",
-      "",
-      "</details>",
       "",
       "## Agent Details",
       "",
       "<details>",
       "<summary>Worker constraints, automated tests & design traceability</summary>",
       "",
-      "### Automated Tests & Seams",
+      "### Checks & Seams",
       "- None: manual review only.",
       "",
       "</details>",
@@ -592,114 +547,59 @@ describe("check run on the Git model", () => {
 
       assert.equal(run.exit, 0, JSON.stringify(run));
       assert.equal(run.output.ok, true);
-      assert.equal(
-        narrow(run.value, withFields({ executed: numeric })).executed,
-        0
-      );
-      assert.match(run.output.summary, /\(0 commands\)/u);
+      assert.equal(narrow(run.value, isCheckRun).executed, 0);
+      assert.match(run.output.summary, /^0 checks \(0 executed\)/u);
+      assert.equal(rowsOf(r, "evidence").length, 0);
+      assert.equal(fs.existsSync(r.integration), false);
     } finally {
       r.cleanup();
     }
   });
 
-  test("deduplicates shared commands within a check run and bypasses dedup with --fresh", async () => {
-    const sharedCmd = `node -e "require('fs').appendFileSync('ignored','1')"`;
+  describe("a user waiver of one failing command", () => {
+    test("completes the rows, and the next failing command that no waiver names holds them", async () => {
+      const failing = 'node -e "process.exit(7)"';
 
-    const distinctCmd = `node -e "require('fs').appendFileSync('ignored','2')"`;
+      const r = await checkRepo(planSource.replace(PASS, failing));
 
-    const dedupPlan = addCriterion(
-      planSource
-        .replace("| SC1 |", "| SC1, SC2 |")
-        .replace('`node -e "process.exit(0)"`', `\`${sharedCmd}\``),
-      {
-        id: "SC2",
-        title: "Second criterion shares command",
-        fields: [
-          "Changes: src/file.ts",
-          `Check: \`${sharedCmd}\``,
-          `Check: \`${distinctCmd}\``,
-          "Evidence: check",
-        ],
+      try {
+        const run = await r.run(["check", "run"]);
+
+        assert.equal(run.output.reason, "checks-failed");
+
+        const held = await statesOf(r);
+
+        assert.equal(defined(held["SC1"], "SC1").state, "missing");
+        assert.deepEqual(defined(held["SC1"], "SC1").commands, [failing]);
+
+        await waive(r, failing);
+
+        const waived = await statesOf(r);
+
+        assert.equal(defined(waived["SC1"], "SC1").state, "waived");
+        assert.equal(defined(waived["contract"], "contract").state, "waived");
+
+        // The contract command now fails too: only the waived command stays excused.
+        r.script(CONTRACT, () => ({ exit: 2 }));
+
+        const second = await r.run(["check", "run"]);
+
+        assert.deepEqual(narrow(second.value, isCheckRun).failed, [
+          failing,
+          CONTRACT,
+        ]);
+
+        const blocked = await statesOf(r);
+
+        assert.equal(defined(blocked["SC1"], "SC1").state, "missing");
+        assert.deepEqual(defined(blocked["SC1"], "SC1").commands, [CONTRACT]);
+        assert.equal(defined(blocked["contract"], "contract").state, "missing");
+        assert.deepEqual(defined(blocked["contract"], "contract").commands, [
+          CONTRACT,
+        ]);
+      } finally {
+        r.cleanup();
       }
-    );
-
-    const r = await checkRepo(dedupPlan);
-
-    try {
-      const deduped = await r.run(["check", "run", "--criteria", "SC1,SC2"]);
-
-      assert.equal(deduped.exit, 0, JSON.stringify(deduped));
-      assert.equal(deduped.output.ok, true);
-
-      const dedupedVal = narrow(deduped.value, isCheckRun);
-
-      assert.equal(dedupedVal.executed, 2);
-      assert.equal(dedupedVal.reused, 0);
-      assert.equal(
-        fs.readFileSync(path.join(r.integration, "ignored"), "utf-8"),
-        "12"
-      );
-
-      const sc1Ev = evidenceOf(
-        r.session,
-        defined(dedupedVal.checks[0], "check").path
-      );
-
-      const sc2Ev = evidenceOf(
-        r.session,
-        defined(dedupedVal.checks[1], "check").path
-      );
-
-      const sc1Cmd = defined(sc1Ev.commands[0], "command");
-
-      const sc2First = defined(sc2Ev.commands[0], "command");
-
-      const sc2Second = defined(sc2Ev.commands[1], "command");
-
-      assert.equal(sc1Cmd.mode, "fresh");
-      assert.equal(sc2First.mode, "dedup");
-      assert.equal(sc2First.execId, sc1Cmd.execId);
-      assert.equal(sc2First.cacheHex, sc1Cmd.cacheHex);
-      assert.equal(sc2Second.mode, "fresh");
-
-      const fresh = await r.run([
-        "check",
-        "run",
-        "--criteria",
-        "SC1,SC2",
-        "--fresh",
-      ]);
-
-      assert.equal(fresh.exit, 0, JSON.stringify(fresh));
-      assert.equal(fresh.output.ok, true);
-
-      const freshVal = narrow(fresh.value, isCheckRun);
-
-      assert.equal(freshVal.executed, 3);
-      assert.equal(freshVal.reused, 0);
-      assert.equal(
-        fs.readFileSync(path.join(r.integration, "ignored"), "utf-8"),
-        "12112"
-      );
-
-      const freshSc1 = evidenceOf(
-        r.session,
-        defined(freshVal.checks[0], "check").path
-      );
-
-      const freshSc2 = evidenceOf(
-        r.session,
-        defined(freshVal.checks[1], "check").path
-      );
-
-      assert.equal(defined(freshSc1.commands[0], "command").mode, "fresh");
-      assert.equal(defined(freshSc2.commands[0], "command").mode, "fresh");
-      assert.notEqual(
-        defined(freshSc1.commands[0], "command").execId,
-        defined(freshSc2.commands[0], "command").execId
-      );
-    } finally {
-      r.cleanup();
-    }
+    });
   });
 });

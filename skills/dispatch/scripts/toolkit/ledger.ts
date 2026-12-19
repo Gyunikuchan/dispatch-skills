@@ -43,15 +43,15 @@ import {
   TRIGGERS,
 } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
-import { headTree } from "./git.ts";
+import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
+import { headTree, testedTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout, lateFixes } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present, textValue } from "./narrow.ts";
-import { ToolError } from "./output.ts";
+import { ToolError, refuse } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
 import {
@@ -429,6 +429,50 @@ const checkInspection = (session: string, fold: Fold, subject: string) => {
   }
 };
 
+const optionalText = (value: unknown) =>
+  typeof value === "string" ? value : "";
+
+const waiverRefusal = (why: string) =>
+  new ToolError(1, "invalid-record", `waiver refused: ${why}`);
+
+/** Refuses a waiver whose subject the bound plan does not hold: a command must be one the plan lists, and a criterion must be an `inspect` or `review` one. A plan that cannot be read stores the waiver with a warning, because a user decision must not vanish with an unreadable file. */
+const checkWaiver = (session: string, fold: Fold, data: JsonObject) => {
+  const command = optionalText(data["command"]);
+  const criterion = optionalText(data["criterion"]);
+  const subject = command === "" ? `criterion ${criterion}` : `\`${command}\``;
+  const read = boundPlan(fold, readManifest(session).repositoryRoot);
+
+  if (read.state !== "ok") {
+    return [
+      `waiver of ${subject} not verified: the bound plan is ${read.state}`,
+    ];
+  }
+
+  if (command !== "") {
+    if (!read.plan.checks.includes(command)) {
+      throw waiverRefusal(
+        `the bound plan lists no command \`${command}\`; name one exactly as the plan writes it`
+      );
+    }
+
+    return [];
+  }
+
+  const held = read.plan.criteria.find(({ id }) => id === criterion);
+
+  if (held === undefined) {
+    throw waiverRefusal(`the bound plan has no criterion ${criterion}`);
+  }
+
+  if (!skipsToolEvidence(held.evidence)) {
+    throw waiverRefusal(
+      `${criterion} rests on plan commands; name the failing command in data.command`
+    );
+  }
+
+  return [];
+};
+
 /** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
 const deviationWarnings = (session: string, fold: Fold, subject: string) => {
   const req = DEVIATION_SUBJECT.parse(subject)?.["req"] ?? "";
@@ -455,12 +499,26 @@ const deviationWarnings = (session: string, fold: Fold, subject: string) => {
     : [`deviation ${req} is absent from spec ${spec}`];
 };
 
+const NO_CHECKOUT_WARNING = (what: string) =>
+  `no readable integration checkout; the ${what} is stored without a tree`;
+
 /** The stored data and warnings of a non-verification record. */
 const prepareFlat = (
   session: string,
   fold: Fold,
   { kind, data }: RecordInput
 ) => {
+  if (kind === "manual-complete") {
+    return {
+      data,
+      warnings: "tree" in data ? [] : [NO_CHECKOUT_WARNING(kind)],
+    };
+  }
+
+  if (kind === "waiver") {
+    return { data, warnings: checkWaiver(session, fold, data) };
+  }
+
   if (kind !== "ruling") {
     return { data, warnings: [] };
   }
@@ -479,19 +537,23 @@ const prepareFlat = (
   checkInspection(session, fold, subject);
 
   if (!("tree" in data)) {
-    warnings.push(
-      "no readable integration checkout; the inspection is stored without a tree"
-    );
+    warnings.push(NO_CHECKOUT_WARNING("inspection"));
   }
 
   return { data, warnings };
 };
 
-/** An inspection ruling takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
-const stampInspection = (
-  record: RecordInput<"ruling">,
+/** The tree of the open integration checkout that an append binds to, and whether the checkout holds uncommitted work (read only when asked). */
+interface TreeBinding {
+  tree: string;
+  dirty: boolean;
+}
+
+/** An inspection ruling or a `manual-complete` takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
+const stampTree = <R extends RecordInput<"ruling" | "manual-complete">>(
+  record: R,
   tree: string | null
-): RecordInput<"ruling"> => ({
+) => ({
   ...record,
   ...(tree !== null &&
     record.key !== undefined && { key: `${record.key}@${tree}` }),
@@ -503,12 +565,13 @@ const stampInspection = (
   },
 });
 
-/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. */
+/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. `withDirty` also reads whether the checkout holds uncommitted work. */
 const integrationHeadTree = async (
   session: string,
   fold: Fold,
-  { run }: Partial<GitDeps>
-) => {
+  { run }: Partial<GitDeps>,
+  withDirty: boolean
+): Promise<TreeBinding | null> => {
   // NOTE: a caller without Git deps (some unit callers) binds no tree.
   if (run === undefined) {
     return null;
@@ -522,7 +585,12 @@ const integrationHeadTree = async (
   }
 
   try {
-    return await headTree({ run }, cwd);
+    const tree = await headTree({ run }, cwd);
+
+    return {
+      tree,
+      dirty: withDirty && (await testedTree({ run }, session, cwd)) !== tree,
+    };
   } catch {
     // A checkout that Git cannot read binds no tree.
     return null;
@@ -534,6 +602,9 @@ const isInspectionRuling = (item: unknown) =>
   item["kind"] === "ruling" &&
   isRecord(item["data"]) &&
   INSPECTION_SUBJECT.has(item["data"]["subject"]);
+
+const isManualComplete = (item: unknown) =>
+  isRecord(item) && item["kind"] === "manual-complete";
 
 const warningsOf = (fold: Fold) => {
   const { integration, other } = lateFixes(fold).warnings;
@@ -722,7 +793,7 @@ const prepareRecord = (
   session: string,
   fold: Fold,
   input: unknown,
-  inspectionTree: string | null = null
+  binding: TreeBinding | null = null
 ): PreparedRecord => {
   // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
   const checked = validateRecord(input);
@@ -732,10 +803,18 @@ const prepareRecord = (
   const validated =
     checked.kind === "bind" ? normalizedBind(checked, root) : checked;
 
+  if (isKind(validated, "manual-complete") && binding?.dirty === true) {
+    refuse(
+      "integration-dirty",
+      "manual-complete refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree the user judged"
+    );
+  }
+
   const record =
-    isKind(validated, "ruling") &&
-    INSPECTION_SUBJECT.has(validated.data["subject"])
-      ? stampInspection(validated, inspectionTree)
+    isKind(validated, "manual-complete") ||
+    (isKind(validated, "ruling") &&
+      INSPECTION_SUBJECT.has(validated.data["subject"]))
+      ? stampTree(validated, binding?.tree ?? null)
       : validated;
 
   const key = record.key ?? defaultKey(record);
@@ -929,10 +1008,13 @@ const commitBatch = async (
   deps: LockDeps & Partial<GitDeps>,
   options: AppendRecordsOptions & { external?: boolean } = {}
 ) => {
-  // One read serves the batch: an inspection binds the tree that evidence binds to at this append.
-  const inspectionTree = items.some((item) => isInspectionRuling(item))
-    ? await integrationHeadTree(session, fold, deps)
-    : null;
+  // One read serves the batch: an inspection or a user decision binds the tree that evidence binds to at this append.
+  const judged = items.some((item) => isManualComplete(item));
+
+  const binding =
+    judged || items.some((item) => isInspectionRuling(item))
+      ? await integrationHeadTree(session, fold, deps, judged)
+      : null;
 
   const working: Fold = {
     records: [...fold.records],
@@ -944,7 +1026,7 @@ const commitBatch = async (
   const warnings: string[] = [];
 
   for (const item of items) {
-    const prepared = prepareRecord(session, working, item, inspectionTree);
+    const prepared = prepareRecord(session, working, item, binding);
 
     if ("deduped" in prepared) {
       results.push({ seq: prepared.seq, deduped: true });

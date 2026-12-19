@@ -22,9 +22,8 @@ import {
 } from "./domain/plan.ts";
 import type { HandlerContext } from "./handler.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
-import { checks } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 import { latest } from "./records.ts";
 import { fillSlots } from "./template-blocks.ts";
@@ -173,11 +172,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
     specScope: specScope(fs.statSync(specPath).size, section, criteria),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
-    contracts: present(
-      checks(parsed.plan).find((check) => check.criterion === "contract"),
-      "contract checks"
-    )
-      .commands.map((command) => `- \`${command}\``)
+    contracts: parsed.plan.checks
+      .map((command) => `- \`${command}\``)
       .join("\n"),
   };
 

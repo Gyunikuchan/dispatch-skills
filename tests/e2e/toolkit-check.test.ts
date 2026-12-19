@@ -7,7 +7,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../helpers/guards.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-// The rest of `check run` (evidence, dedup, reuse, waves, affected) runs against the Git model in
+// The rest of `check run` (evidence, reuse, mutation, waivers) runs against the Git model in
 // tests/unit/toolkit/check-*.test.ts; this case keeps the real process, index and ignore-rule path.
 test("binds evidence to the real tree of the integration worktree, ignoring ignored files and flagging untracked ones", async () => {
   const f = await toolkitRepo();
@@ -38,7 +38,7 @@ test("binds evidence to the real tree of the integration worktree, ignoring igno
 
     fs.writeFileSync(path.join(f.integration, "ignored"), "ignored");
 
-    const ignored = await f.run(["check", "run", "--criteria", "SC1"]);
+    const ignored = await f.run(["check", "run"]);
 
     assert.equal(ignored.exit, 0);
     assert.equal(defined(rows().at(-1), "row").data["clean"], true);
@@ -46,7 +46,7 @@ test("binds evidence to the real tree of the integration worktree, ignoring igno
 
     fs.writeFileSync(path.join(f.integration, "new.txt"), "new");
 
-    const dirty = await f.run(["check", "run", "--criteria", "SC1"]);
+    const dirty = await f.run(["check", "run"]);
 
     assert.equal(dirty.output.reason, "dirty");
     assert.equal(defined(rows().at(-1), "row").data["clean"], false);

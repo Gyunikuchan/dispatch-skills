@@ -8,13 +8,7 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
-import { toPosixPath } from "./relative-path.ts";
-import type {
-  ChangeAction,
-  LintDefect,
-  ParsedPlan,
-  PlanCriterion,
-} from "./types.ts";
+import type { ChangeAction, LintDefect } from "./types.ts";
 
 // SECTION: Paths
 
@@ -195,83 +189,16 @@ export const lintGlanceRestatesTaskMap = (
   }
 };
 
-/** A direct Automated Tests entry: one bullet that holds only an inline-code command. */
-export const AUTOMATED_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
-
-/** The Automated Tests entry that names the criterion `Check:` commands as the plan's automated tests. */
-export const COVERED_BY_CRITERIA = /^-\s+Covered by criteria\s*$/u;
-
-const checkCommands = (criteria: readonly PlanCriterion[]) =>
-  new Set(
-    criteria.flatMap((criterion) =>
-      criterion.verify.map((item) => item.command)
-    )
-  );
-
-export const lintAutomatedDuplicates = (
-  verification: Pick<
-    ParsedPlan["verification"],
-    "automated" | "automatedLines"
-  >,
-  criteria: readonly PlanCriterion[],
-  out: LintDefect[]
-) => {
-  const verifies = checkCommands(criteria);
-
-  for (const [index, command] of verification.automated.entries()) {
-    if (verifies.has(command)) {
-      out.push(
-        lint(
-          "automated-test-duplicates-check",
-          verification.automatedLines[index] ?? null,
-          `Automated test \`${command}\` repeats a criterion Check command; list only extra commands.`
-        )
-      );
-    }
-  }
-};
-
-/** `- Covered by criteria` stands only on at least one criterion `Check:`. */
-export const lintCoveredByCriteria = (
-  line: number | null,
-  criteria: readonly PlanCriterion[],
-  out: LintDefect[]
-) => {
-  if (line !== null && checkCommands(criteria).size === 0) {
-    out.push(
-      lint(
-        "automated-tests-unavailable",
-        line,
-        "Covered by criteria names criterion Check commands as the automated tests, but no criterion has a Check."
-      )
-    );
-  }
-};
-
 // SECTION: Test paths
 
-// A hint from the naming style, not a list of languages; declared `Tests:` drive decisions. Camel-case "Spec" and bare "test.*" or "spec.*" files do not count, because `PodSpec`, `spec.md` and a CI `test.yml` are not tests.
+// A hint from the naming style, not a list of languages; plan `Test paths:` cover the rest. Camel-case "Spec" and bare "test.*" or "spec.*" files do not count, because `PodSpec`, `spec.md` and a CI `test.yml` are not tests.
 const TEST_PATH =
   /(?:(?:^|\/)_*[Tt]|\.[Tt]|[A-Za-z0-9]T)ests?_*\/|(?:^|\/)[Ss]pecs?\/|(?:^|\/)[Tt]est_[^/]+\.[^/]+$|(?:[._-][Tt]|[A-Za-z0-9]T)ests?\.[^/]+$|[._-][Ss]pecs?\.[^/]+$/u;
 
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 
-// Paths under these segments look like support files: the `criterion-check-tests` lint skips them, and the test-cleanup binding in `evidence.ts` keeps them.
+// Paths under these segments are test support files, which test cleanup may edit like test files.
 export const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;
-
-/** A test-like support path (fixture, helper, mock), which the `criterion-check-tests` lint exempts. */
-export const isTestSupportPath = (value: string) =>
-  isTestPath(value) && TEST_SUPPORT_PATH.test(value);
-
-const unquote = (value: string) => value.replaceAll(/^[`'"]+|[`'"]+$/gu, "");
-
-/** Path-like tokens of a Check command; whitespace inside quotes does not split, so a quoted path with a space stays whole. */
-export const checkPathTokens = (command: string) =>
-  (command.match(/(?:"[^"]*"|'[^']*'|\S)+/gu) ?? []).map((token) => {
-    const value = unquote(unquote(token).replace(/^--[^=\s]+=/u, ""));
-
-    return toPosixPath(value).replace(/^\.\//u, "");
-  });
 
 // SECTION: Plan fixes
 
@@ -322,29 +249,4 @@ export const syncTaskMapTitles = (parts: string[]) => {
   }
 
   return fixed;
-};
-
-/** Drops each direct Automated Tests entry that a criterion `Check:` repeats; keeps the section when that would empty it. */
-export const dropRepeatedAutomated = (parts: string[], plan: ParsedPlan) => {
-  const { automated, automatedLines, none } = plan.verification;
-  const verifies = checkCommands(plan.criteria);
-
-  const repeated = automated.flatMap((command, index) =>
-    verifies.has(command) ? [{ command, line: automatedLines[index] }] : []
-  );
-
-  if (repeated.length === automated.length && none === null) {
-    return [];
-  }
-
-  for (const { line } of repeated) {
-    if (line !== undefined) {
-      parts[line - 1] = "";
-    }
-  }
-
-  return repeated.map(
-    ({ command }) =>
-      `Automated Tests entry \`${command}\` removed; a criterion Check repeats it`
-  );
 };

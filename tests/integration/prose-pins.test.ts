@@ -781,9 +781,7 @@ test("the five canonical documents keep one home each for the layout rules", () 
 
   // NOTE: parity: the plan verb names the plan-template section that holds the fast checks.
   assert.ok(
-    reference("verbs/plan.md").includes(
-      "Automated Tests & Seams under Agent Details"
-    )
+    reference("verbs/plan.md").includes("Agent Details > Checks & Seams")
   );
 
   const stage = reference("spec-stage.md");

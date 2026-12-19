@@ -10,7 +10,6 @@ import {
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  checks,
   loadPlan,
   taskSection,
 } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
@@ -40,29 +39,16 @@ export const PLAN = [
   "",
   "## Success Criteria",
   "",
-  "- [SC1] File works",
-  "- [SC2] Other works",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: src/other.ts",
-  '  - Check: `node -e "process.exit(0)"`',
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] File works (REQ-1 · check)",
+  "- [SC2] Other works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  '- `node -e "process.exit(0)"`',
   "- `node -e \"process.stdout.write('contract')\"`",
   "",
   "</details>",
@@ -190,23 +176,22 @@ export const resumeSession = async (
         commit: git.commit(integration, `integrate ${task}`),
       });
     },
-    // One evidence row per check of `criteria` (all checks by default), recorded at `at`.
-    evidence: async (at: string, exit = 0, criteria?: string[]) => {
-      for (const check of checks(plan())) {
-        if (criteria && !criteria.includes(check.criterion)) {
+    // One evidence row per plan command (all by default), recorded at `at`.
+    evidence: async (at: string, exit = 0, commands?: string[]) => {
+      for (const command of plan().checks) {
+        if (commands && !commands.includes(command)) {
           continue;
         }
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- rows append in order.
         await add("evidence", {
-          criterion: check.criterion,
-          commandDigest: check.commandDigest,
+          command,
           tree: at,
           clean: true,
           before: at,
           after: at,
           exit,
-          path: `.state/evidence/${check.criterion}-${rows().records.length}.json`,
+          path: `.state/evidence/${rows().records.length}.json`,
         });
       }
     },

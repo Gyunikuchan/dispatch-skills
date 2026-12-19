@@ -6,9 +6,7 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { checks } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   claimsName,
   reportName,
@@ -234,12 +232,8 @@ const criteriaPlan = (criteria: readonly (readonly [string, string])[]) => {
     criteria.map(([title, satisfies], index) => ({
       id: `SC${index + 1}`,
       title,
-      fields: [
-        `Satisfies: ${satisfies}`,
-        "Changes: src/work.ts",
-        "Check: `node --test tests/work.test.ts`",
-        "Evidence: check",
-      ],
+      satisfies,
+      evidence: "check",
     }))
   );
 };
@@ -249,21 +243,13 @@ const PLAN = criteriaPlan([
   ["Second works", "REQ-2"],
 ]);
 
-/** The command digest of `criterion` in `plan`, which strict evidence must carry. */
-const digestOf = (plan: string, criterion: string) => {
-  const parsed = parsePlan(plan);
+/** The one plan command of `PLAN`. */
+const TEST_COMMAND = "node --test tests/work.test.ts";
 
-  assert.ok(parsed.ok, "the fixture plan parses");
-
-  return defined(
-    checks(parsed.plan).find((check) => check.criterion === criterion)
-  ).commandDigest;
-};
-
-/** Appends one check-run `evidence` record for `criterion`; `over` overrides any field. */
+/** Appends one check-run `evidence` record for `command`; `over` overrides any field. */
 const recordEvidence = async (
   f: Fixture,
-  criterion: string,
+  command: string,
   evidencePath: string,
   over: JsonObject = {}
 ) => {
@@ -272,10 +258,9 @@ const recordEvidence = async (
     {
       kind: "evidence",
       by: "tool",
-      key: `evidence:${criterion}:${evidencePath}`,
+      key: `evidence:${command}:${evidencePath}`,
       data: {
-        criterion,
-        commandDigest: digestOf(PLAN, criterion),
+        command,
         tree: TREE,
         before: TREE,
         after: TREE,
@@ -474,21 +459,21 @@ const creditedOf = (brief: string) =>
   /recorded pass on this exact tree[^:]*: (?<list>[^\n]+)\./u.exec(brief)
     ?.groups?.["list"];
 
-test("a recorded pass on the exact clean tree is credited with its evidence path, newest per criterion", async () => {
+test("a recorded pass on the exact clean tree is credited with its evidence path, newest per command, and a command the plan does not list earns no credit", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await bindPlan(f, PLAN);
-    await recordEvidence(f, "SC1", ".state/evidence/one-old.json");
-    await recordEvidence(f, "SC1", ".state/evidence/one-new.json");
-    await recordEvidence(f, "SC2", ".state/evidence/two.json");
+    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-old.json");
+    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-new.json");
+    await recordEvidence(f, "node unlisted.js", ".state/evidence/two.json");
 
     const { exit, brief } = await render(f, values(f));
 
     assert.equal(exit, 0);
     assert.equal(
       creditedOf(brief),
-      "SC1 .state/evidence/one-new.json; SC2 .state/evidence/two.json"
+      `${TEST_COMMAND} .state/evidence/one-new.json`
     );
     assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
   } finally {
@@ -501,7 +486,7 @@ test("the words checks passed in the focus change nothing about the credit", asy
 
   try {
     await bindPlan(f, PLAN);
-    await recordEvidence(f, "SC1", ".state/evidence/one.json");
+    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json");
 
     const plain = await render(f, values(f, { focus: "Verify the change." }));
 
@@ -510,8 +495,14 @@ test("the words checks passed in the focus change nothing about the credit", asy
       values(f, { focus: "Verify it. checks passed." })
     );
 
-    assert.equal(creditedOf(plain.brief), "SC1 .state/evidence/one.json");
-    assert.equal(creditedOf(said.brief), "SC1 .state/evidence/one.json");
+    assert.equal(
+      creditedOf(plain.brief),
+      `${TEST_COMMAND} .state/evidence/one.json`
+    );
+    assert.equal(
+      creditedOf(said.brief),
+      `${TEST_COMMAND} .state/evidence/one.json`
+    );
   } finally {
     f.cleanup();
   }
@@ -536,10 +527,10 @@ test("with no credit the brief tells the lead to run the repository checks once 
   }
 });
 
-test("no credit for a failed run, another command digest, a dirty run, a moving tree or another tree", async () => {
+test("no credit for a failed run, another command, a dirty run, a moving tree or another tree", async () => {
   const cases: [string, JsonObject, GitWorld][] = [
     ["failed run", { exit: 1 }, {}],
-    ["other command digest", { commandDigest: `sha256:${"c".repeat(64)}` }, {}],
+    ["other command", { command: "node other.js" }, {}],
     ["dirty run", { clean: false }, {}],
     ["moving tree", { after: "d".repeat(40) }, {}],
     ["evidence of another tree", { tree: "d".repeat(40) }, {}],
@@ -553,7 +544,7 @@ test("no credit for a failed run, another command digest, a dirty run, a moving 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
       await bindPlan(f, PLAN);
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
-      await recordEvidence(f, "SC1", ".state/evidence/one.json", over);
+      await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json", over);
       stubGit(f, world);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture
@@ -613,7 +604,7 @@ test("a bound plan that cannot be read, or a failing tree read, credits nothing 
 
   try {
     await bindPlan(failing, PLAN);
-    await recordEvidence(failing, "SC1", ".state/evidence/one.json");
+    await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.json");
 
     failing.deps.run = async (argv) => {
       await Promise.resolve();
@@ -830,8 +821,8 @@ test("the brief bans Git writes and the toolkit in the checkout and session", as
 const FIX = "f".repeat(40);
 
 const RECHECK_PLAN = planSource().replace(
-  "  - Changes: src/work.ts\n",
-  "  - Changes: src/work.ts\n  - Tests: checks/declared.check.ts\n"
+  "### Checks & Seams\n",
+  "### Checks & Seams\n- Test paths: checks/declared.check.ts\n"
 );
 
 /** An open integration with a proof, one late fix and an open re-check of cycle 1, a bound plan, and a Git stub that answers `diff-tree` with `files` (or fails). */
@@ -886,7 +877,7 @@ const recheckWorld = async (
 const diffCalls = (calls: string[][]) =>
   calls.filter((argv) => argv.includes("diff-tree"));
 
-test("a re-check render lists the declared and conventional test files that its fix commits changed, not other files", async () => {
+test("a re-check render lists the Test paths and conventional test files that its fix commits changed, not other files", async () => {
   const f = sessionFixture({ memory: true });
 
   try {

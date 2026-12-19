@@ -1,13 +1,11 @@
 import { isRecord } from "../lib/json.ts";
 import { checkRun } from "./check.ts";
-import type { ParsedPlan } from "./domain/types.ts";
-import { cleanupBinding, skipsCheckEvidence } from "./evidence.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
+import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { completion, launches, submit } from "./writers.ts";
 
 const checkRows = (value: unknown) => {
@@ -16,11 +14,11 @@ const checkRows = (value: unknown) => {
   return Array.isArray(rows) ? rows.filter(isRecord) : [];
 };
 
-/** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. A multi-task call also names the failing task or each failing criterion's owner. */
+/** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. A multi-task call also names the failing task; a failed check run names every failed command with its evidence path. */
 const landFailure = (
   step: "integrate" | "check",
   outcome: HandlerResult,
-  named: { task?: string; owners?: ReadonlyMap<string, string> } = {}
+  task?: string
 ): HandlerResult => {
   const reason = present(outcome.reason, "the primitive reason");
   const { value } = outcome;
@@ -39,19 +37,17 @@ const landFailure = (
 
     for (const row of rows) {
       if (
-        typeof row["criterion"] === "string" &&
+        typeof row["command"] === "string" &&
         typeof row["path"] === "string"
       ) {
-        evidence.set(row["criterion"], row["path"]);
+        evidence.set(row["command"], row["path"]);
       }
     }
 
-    items = [...new Set([...failed, ...mutated, ...dirty])].map((criterion) => {
-      const owner = named.owners?.get(criterion);
+    items = [...new Set([...failed, ...mutated, ...dirty])].map((command) => {
+      const file = evidence.get(command);
 
-      return `${criterion} ${owner === undefined ? "" : `(${owner}) `}${
-        evidence.get(criterion) ?? ""
-      }`.trim();
+      return file === undefined ? command : `${command} (${file})`;
     });
     counts = `${rows.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`;
   }
@@ -63,7 +59,7 @@ const landFailure = (
     step,
     value,
     summary: summaryWithItems(
-      `${reason}; ${named.task === undefined ? "" : `task ${named.task}; `}${counts}`,
+      `${reason}; ${task === undefined ? "" : `task ${task}; `}${counts}`,
       items,
       Buffer.byteLength(stepPrefix(step))
     ),
@@ -81,22 +77,6 @@ const runInStep = async <T>(
   } catch (error) {
     throw inStep(error, step, task === undefined ? undefined : `task ${task}`);
   }
-};
-
-/** The criteria of a task that `check run --task` would run: tool-evidence criteria its test cleanup did not remove. */
-const automatedCriteria = (
-  ctx: HandlerContext,
-  plan: ParsedPlan,
-  id: string
-) => {
-  const all = checks(plan);
-  const removed = cleanupBinding(foldLedger(ctx.session))?.removed ?? [];
-
-  return taskCriteria(plan, id).filter(
-    (criterion) =>
-      !removed.includes(criterion) &&
-      all.some((c) => c.criterion === criterion && !skipsCheckEvidence(c))
-  );
 };
 
 interface LandedTask {
@@ -160,11 +140,7 @@ const landTask = async (
 
     if (!outcome.ok) {
       return {
-        failure: landFailure(
-          "integrate",
-          outcome,
-          label === undefined ? {} : { task: label }
-        ),
+        failure: landFailure("integrate", outcome, label),
       };
     }
 
@@ -209,7 +185,7 @@ const taskList = (ctx: HandlerContext) => {
   return ids;
 };
 
-/** Lands the tasks in the given order, then runs one `check run` over the union of their automated criteria. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
+/** Lands the tasks in the given order, then runs one `check run` over the plan checks. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
 export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const skipChecks = ctx.values["no-check"] === true;
   const reuse = ctx.values["reuse"] === true;
@@ -227,7 +203,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
 
   // An unknown task refuses here, before any step runs.
   for (const id of ids) {
-    taskCriteria(plan, id);
+    ownedPaths(plan, id);
   }
 
   const named = ids.length > 1;
@@ -244,21 +220,8 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
     landed.push(step.landed);
   }
 
-  const owners = new Map<string, string>();
-
-  for (const id of ids) {
-    for (const criterion of automatedCriteria(ctx, plan, id)) {
-      owners.set(
-        criterion,
-        [owners.get(criterion), id].filter(Boolean).join(",")
-      );
-    }
-  }
-
-  const criteria = [...owners.keys()];
-
   const checked =
-    skipChecks || criteria.length === 0
+    skipChecks || plan.checks.length === 0
       ? null
       : await runInStep(
           "check",
@@ -266,12 +229,12 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
             await checkRun({
               ...ctx,
               args: [],
-              values: { criteria: criteria.join(","), ...(reuse && { reuse }) },
+              values: reuse ? { reuse } : {},
             })
         );
 
   if (checked && !checked.ok) {
-    return landFailure("check", checked, named ? { owners } : {});
+    return landFailure("check", checked);
   }
 
   let checkLabel = "skipped";
@@ -279,7 +242,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   if (checked) {
     checkLabel = `${checked.value.checks.length} passed`;
   } else if (!skipChecks) {
-    checkLabel = "no automated criteria";
+    checkLabel = "no checks";
   }
 
   return {

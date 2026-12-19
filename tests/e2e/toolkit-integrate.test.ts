@@ -36,11 +36,7 @@ const twoTasks = addCriterion(
   {
     id: "SC2",
     title: "Other works",
-    fields: [
-      "Changes: src/file.ts",
-      'Check: `node -e "process.exit(0)"`',
-      "Evidence: check",
-    ],
+    evidence: "check",
   }
 );
 
@@ -106,8 +102,8 @@ const integrateStep = async (
   );
 
 const helperPlan = planSource.replace(
-  "  - Changes: src/file.ts\n",
-  "  - Changes: src/file.ts\n  - Tests: tests/old.test.ts, scripts/old-helper.mjs\n"
+  "### Checks & Seams\n",
+  "### Checks & Seams\n- Test paths: tests/old.test.ts, scripts/old-helper.mjs\n"
 );
 
 const helperFiles = {

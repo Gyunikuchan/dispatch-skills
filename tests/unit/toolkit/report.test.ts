@@ -78,33 +78,16 @@ const planSource = (count = 4) => {
   lines.push(
     "## Success Criteria",
     "",
-    ...ids.map((id, index) => `- [${id}] Criterion ${index + 1} works`),
-    "",
-    "<details>",
-    `<summary>Verification fields (${ids.length})</summary>`,
-    ""
-  );
-
-  for (const [index, id] of ids.entries()) {
-    lines.push(
-      `- [${id}]`,
-      `  - Changes: src/task-${index + 1}.ts`,
-      `  - Check: \`node verify-${index + 1}.js\``,
-      "  - Evidence: check"
-    );
-  }
-
-  lines.push(
-    "",
-    "</details>",
+    ...ids.map(
+      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
+    ),
     "",
     "## Agent Details",
     "",
     "<details>",
     "<summary>Worker constraints, automated tests & design traceability</summary>",
     "",
-    "### Automated Tests & Seams",
-    "",
+    "### Checks & Seams",
     ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
     "- `node contract-check.js`",
     "",
@@ -165,6 +148,35 @@ const invoke = async (
   };
 };
 
+// Records one clean passing run per plan command on a tree.
+const passPlanChecks = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  tree: string
+) => {
+  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
+
+  for (const [index, command] of plan.checks.entries()) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await appendRecords(
+      f.session,
+      {
+        kind: "evidence",
+        by: "tool",
+        data: {
+          command,
+          tree,
+          clean: true,
+          before: tree,
+          after: tree,
+          exit: 0,
+          path: `.state/evidence/check-${index}.json`,
+        },
+      },
+      f.deps
+    );
+  }
+};
+
 const completeFixture = async (
   f: Awaited<ReturnType<typeof fixture>>,
   head = HEAD,
@@ -204,15 +216,22 @@ const completeFixture = async (
   );
   const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-  for (const check of checks(plan)) {
+  const waived = [
+    ...plan.checks.map((command) => ({ command })),
+    ...checks(plan)
+      .filter((check) => check.commands.length === 0)
+      .map(({ criterion }) => ({ criterion })),
+  ];
+
+  for (const subject of waived) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     await appendRecords(
       f.session,
       {
         kind: "waiver",
         by: "user",
-        quote: `approved ${check.criterion}`,
-        data: { criterion: check.criterion, reason: "fixture completion" },
+        quote: `approved ${"command" in subject ? subject.command : subject.criterion}`,
+        data: { ...subject, reason: "fixture completion" },
       },
       f.deps
     );
@@ -256,7 +275,7 @@ test("report render writes every missing criterion without Git and rewrites the 
     for (const id of ["SC1", "SC2", "SC3", "SC4", "contract"]) {
       assert.match(
         verification,
-        new RegExp(`- ${id} · no eligible evidence`, "u")
+        new RegExp(`- ${id} · No pass or waiver`, "u")
       );
     }
 
@@ -266,7 +285,7 @@ test("report render writes every missing criterion without Git and rewrites the 
     assert.match(initial, / {2}- Checks run \(0\): none\n/u);
     assert.match(
       initial,
-      / {2}- Declared but not run \(5\): `SC1 \(missing\): node verify-1\.js` · .*`contract \(missing\): node contract-check\.js`\n/u
+      / {2}- Declared but not run \(5\): `node verify-1\.js` · .*`node contract-check\.js`\n/u
     );
     assert.match(
       initial,
@@ -280,6 +299,29 @@ test("report render writes every missing criterion without Git and rewrites the 
     const second = await invoke(f, "report", "render");
     assert.equal(second.exit, 0);
     assert.equal(fs.readFileSync(walkthrough, "utf-8"), initial);
+
+    // A waived command reads as waived, never as run, while other commands are still missing.
+    await appendRecords(
+      f.session,
+      {
+        kind: "waiver",
+        by: "user",
+        quote: "skip that one",
+        data: { command: "node verify-1.js", reason: "known flake" },
+      },
+      f.deps
+    );
+    await invoke(f, "report", "render");
+    const waived = fs.readFileSync(walkthrough, "utf-8");
+    assert.match(waived, / {2}- Checks run \(0\): none\n/u);
+    assert.match(
+      waived,
+      /Waived by the user, not passing \(1\): `node verify-1\.js`\n/u
+    );
+    assert.match(
+      waived,
+      /- contract · node verify-1\.js · Reason: known flake; quote: skip that one/u
+    );
   } finally {
     f.cleanup();
   }
@@ -473,8 +515,8 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
 
 test("report render keeps tool evidence for review criteria in the missing section", async () => {
   const source = planSource(1).replace(
-    "  - Evidence: check",
-    "  - Evidence: review\n  - Review: artifact: src/task-1.ts; scenario: inspect the change; pass: the user records review evidence"
+    "(REQ-1 · check)",
+    "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the change; pass: the user records review evidence"
   );
 
   const f = await fixture(1, source);
@@ -511,30 +553,7 @@ test("report render keeps tool evidence for review criteria in the missing secti
       f.deps
     );
 
-    for (const check of checks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
-    )) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: `review-report:${check.criterion}`,
-          data: {
-            criterion: check.criterion,
-            commandDigest: check.commandDigest,
-            tree: TREE,
-            clean: true,
-            before: TREE,
-            after: TREE,
-            exit: 0,
-            path: `.state/evidence/${check.criterion}.json`,
-          },
-        },
-        f.deps
-      );
-    }
+    await passPlanChecks(f, TREE);
 
     const result = await invoke(f, "report", "render");
     assert.match(
@@ -1356,29 +1375,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       f.deps
     );
 
-    for (const check of checks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
-    )) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          data: {
-            criterion: check.criterion,
-            commandDigest: check.commandDigest,
-            tree,
-            clean: true,
-            before: tree,
-            after: tree,
-            exit: 0,
-            path: `.state/evidence/${check.criterion}.json`,
-          },
-        },
-        f.deps
-      );
-    }
+    await passPlanChecks(f, tree);
 
     const message = [
       `fix(dispatch): ${reason}`,
@@ -1671,29 +1668,7 @@ for (const roundKind of [
         f.deps
       );
 
-      for (const check of checks(
-        loadPlan(foldLedger(f.session), readManifest(f.session))
-      )) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await appendRecords(
-          f.session,
-          {
-            kind: "evidence",
-            by: "tool",
-            data: {
-              criterion: check.criterion,
-              commandDigest: check.commandDigest,
-              tree: TREE,
-              clean: true,
-              before: TREE,
-              after: TREE,
-              exit: 0,
-              path: `.state/evidence/${check.criterion}.json`,
-            },
-          },
-          f.deps
-        );
-      }
+      await passPlanChecks(f, TREE);
 
       const dir = path.join(
         f.session,
@@ -1962,10 +1937,8 @@ test("report render shows runtime proof", async () => {
       from: HEAD,
       fromTree: TREE,
       to: cleanupCommit,
-      removed: ["SC1"],
       deleted: 1,
       merged: 0,
-      trees: { SC1: TREE },
     });
     await add({ phase: "fix", commit: TREE, reason: "repair" });
     await add({
@@ -2095,40 +2068,15 @@ test("report render reads integration proof past an other-target record", async 
   }
 });
 
-test("report carries cleanup evidence trees into the walkthrough view", async () => {
+test("report carries the cleanup counts into the walkthrough view", async () => {
   const f = await fixture();
 
   try {
     await completeFixture(f);
+
     const cleanupFrom = "d".repeat(40);
-    const earlyTree = "c".repeat(40);
     const cleanupCommit = "f".repeat(40);
 
-    const check = defined(
-      checks(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
-        (row) => row.criterion === "SC1"
-      )
-    );
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: "early-sc1",
-        data: {
-          criterion: "SC1",
-          commandDigest: check.commandDigest,
-          tree: earlyTree,
-          clean: true,
-          before: earlyTree,
-          after: earlyTree,
-          exit: 0,
-          path: ".state/evidence/early-sc1.json",
-        },
-      },
-      f.deps
-    );
     await appendRecords(
       f.session,
       {
@@ -2139,14 +2087,13 @@ test("report carries cleanup evidence trees into the walkthrough view", async ()
           from: cleanupFrom,
           fromTree: TREE,
           to: cleanupCommit,
-          removed: ["SC1"],
           deleted: 1,
           merged: 0,
-          trees: { SC1: earlyTree },
         },
       },
       f.deps
     );
+
     const invokeResult3 = await invoke(f, "report", "render");
 
     assert.equal(invokeResult3.exit, 0);
@@ -2156,14 +2103,7 @@ test("report carries cleanup evidence trees into the walkthrough view", async ()
       "utf-8"
     );
 
-    assert.ok(
-      text.includes(
-        `- **Test cleanup:** deleted 1 · merged 0 tests; criteria with tests removed: SC1 at ${earlyTree.slice(0, 12)}`
-      )
-    );
-    assert.ok(
-      text.includes(`verified at ${earlyTree}; tests removed in cleanup`)
-    );
+    assert.ok(text.includes("- **Test cleanup:** deleted 1 · merged 0 tests"));
     assert.ok(!text.includes(cleanupFrom.slice(0, 12)));
   } finally {
     f.cleanup();
@@ -2207,54 +2147,12 @@ test("reportFacts reports missing after a later failure on the same tree", async
       f.deps
     );
 
-    const planChecks = checks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
-    );
+    await passPlanChecks(f, TREE);
 
-    const sc1 = defined(planChecks.find((row) => row.criterion === "SC1"));
-
-    const contract = defined(
-      planChecks.find((row) => row.criterion === "contract")
-    );
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: "ev-contract-pass",
-        data: {
-          criterion: "contract",
-          commandDigest: contract.commandDigest,
-          tree: TREE,
-          clean: true,
-          before: TREE,
-          after: TREE,
-          exit: 0,
-          path: ".state/evidence/contract.json",
-        },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: "ev-sc1-pass",
-        data: {
-          criterion: "SC1",
-          commandDigest: sc1.commandDigest,
-          tree: TREE,
-          clean: true,
-          before: TREE,
-          after: TREE,
-          exit: 0,
-          path: ".state/evidence/sc1-pass.json",
-        },
-      },
-      f.deps
-    );
+    const [command] = loadPlan(
+      foldLedger(f.session),
+      readManifest(f.session)
+    ).checks;
 
     const passed = await invoke(f, "report", "render");
     assert.equal(passed.exit, 0);
@@ -2270,8 +2168,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
         by: "tool",
         key: "ev-sc1-fail",
         data: {
-          criterion: "SC1",
-          commandDigest: sc1.commandDigest,
+          command: defined(command),
           tree: TREE,
           clean: true,
           before: TREE,
@@ -2287,7 +2184,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
     assert.equal(failed.exit, 0);
     assert.match(
       failed.output.summary,
-      /SC verified 1, manual 0, waived 0, missing 1/u
+      /SC verified 0, manual 0, waived 0, missing 2/u
     );
 
     const walkthrough = fs.readFileSync(
@@ -2295,7 +2192,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
       "utf-8"
     );
 
-    assert.match(walkthrough, /- SC1 · no eligible evidence/u);
+    assert.match(walkthrough, /- SC1 · No pass or waiver; see contract/u);
   } finally {
     f.cleanup();
   }
@@ -2309,8 +2206,8 @@ const summaryAfterCleanSync = async (changed: boolean) => {
   const f = await fixture(
     1,
     planSource(1).replace(
-      "  - Evidence: check",
-      "  - Evidence: inspect\n  - Review: artifact: src/task-1.ts; scenario: read it; pass: it matches"
+      "(REQ-1 · check)",
+      "(REQ-1 · inspect)\n  - Review: artifact: src/task-1.ts; scenario: read it; pass: it matches"
     )
   );
 
@@ -2427,7 +2324,7 @@ test("report render counts an inspection that a clean sync preserved and asks ag
     changed.summary,
     /SC verified 0, manual 0, waived 0, missing 2;/u
   );
-  assert.match(changed.walkthrough, /`SC1 \(missing\): node verify-1\.js`/u);
+  assert.match(changed.walkthrough, /`SC1 \(missing\)`/u);
   assert.doesNotMatch(
     changed.walkthrough,
     /Orchestrator inspection, no command run/u

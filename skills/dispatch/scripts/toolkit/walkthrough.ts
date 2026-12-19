@@ -48,6 +48,7 @@ export interface ReviewFixReport {
 export interface VerificationContext {
   seams: readonly string[];
   executedChecks: readonly string[];
+  waivedChecks: readonly string[];
   inspectedChecks: readonly string[];
   declaredUnrunChecks: readonly string[];
 }
@@ -119,11 +120,8 @@ export interface WalkthroughView {
   reviewFixes?: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
   runtimeProof?: ProofView;
-  /** Criteria whose tests the cleanup commit removed keep evidence at their recorded `trees` entry. */
   testCleanup?: {
     from: string;
-    trees: Readonly<Record<string, string>>;
-    removed: readonly string[];
     deleted: number;
     merged: number;
   };
@@ -342,6 +340,12 @@ const testedLines = (
       `  - Checks run (${context.executedChecks.length}): ${context.executedChecks.length ? codeList(context.executedChecks) : "none"}`
     );
 
+    if (context.waivedChecks.length) {
+      lines.push(
+        `  - Waived by the user, not passing (${context.waivedChecks.length}): ${codeList(context.waivedChecks)}`
+      );
+    }
+
     if (context.inspectedChecks.length) {
       lines.push(
         `  - Orchestrator inspection, no command run (${context.inspectedChecks.length}): ${codeList(context.inspectedChecks)}`
@@ -514,15 +518,7 @@ const statusTable = (statuses: readonly Status[], state: Status["state"]) => {
     let evidence = "no eligible evidence";
 
     if (row.state === "verified") {
-      evidence =
-        (row.reason?.endsWith("tests removed in cleanup") === true &&
-        row.evidence !== undefined &&
-        row.evidence !== ""
-          ? link(row.evidence, "source evidence")
-          : (row.evidence ?? "verified evidence")) +
-        (row.reason !== undefined && row.reason !== ""
-          ? `; ${row.reason}`
-          : "");
+      evidence = row.evidence ?? "verified evidence";
     }
 
     out.push(`| ${cell(row.criterion)} | ${cell(evidence)} |`);
@@ -543,20 +539,48 @@ const exceptionSection = (
 
   const title = state.charAt(0).toUpperCase() + state.slice(1);
 
-  const details = rows.map((row) => {
+  const details = rows.flatMap((row) => {
     if (row.state === "inspected") {
-      return `${cell(row.criterion)} · Orchestrator ruling: ${cell(row.evidence ?? "no rationale recorded")}`;
+      return [
+        `${cell(row.criterion)} · Orchestrator ruling: ${cell(row.evidence ?? "no rationale recorded")}`,
+      ];
     }
 
     if (row.state === "manual") {
-      return `${cell(row.criterion)} · User evidence: ${cell(row.evidence ?? "not supplied")}; quote: ${cell(row.quote ?? "")}`;
+      return [
+        `${cell(row.criterion)} · User evidence: ${cell(row.evidence ?? "not supplied")}; quote: ${cell(row.quote ?? "")}`,
+      ];
+    }
+
+    // Every command row holds the same plan commands, so the `contract` row alone lists them once with the user's words; a `check` criterion points to it.
+    const waived =
+      row.criterion === "contract"
+        ? (row.waived ?? []).map(
+            (item) =>
+              `${cell(row.criterion)} · ${cell(item.command)} · Reason: ${cell(item.reason ?? "")}; quote: ${cell(item.quote ?? "")}`
+          )
+        : [];
+
+    if (row.state === "waived" && row.waived) {
+      return waived.length > 0
+        ? waived
+        : [`${cell(row.criterion)} · Waived commands; see contract`];
     }
 
     if (row.state === "waived") {
-      return `${cell(row.criterion)} · Reason: ${cell(row.reason ?? "")}; quote: ${cell(row.quote ?? "")}`;
+      return [
+        `${cell(row.criterion)} · Reason: ${cell(row.reason ?? "")}; quote: ${cell(row.quote ?? "")}`,
+      ];
     }
 
-    return `${cell(row.criterion)} · ${cell(row.reason ?? "no eligible evidence")}`;
+    return [
+      `${cell(row.criterion)} · ${
+        row.commands
+          ? `No pass or waiver${row.criterion === "contract" ? `: ${row.commands.map(cell).join(", ")}` : "; see contract"}`
+          : cell(row.reason ?? "no eligible evidence")
+      }`,
+      ...waived,
+    ];
   });
 
   return bulletList(`${title} (${rows.length})`, details);
@@ -918,17 +942,8 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   if (view.testCleanup) {
     const cleanup = view.testCleanup;
 
-    const removed = cleanup.removed.length
-      ? cleanup.removed
-          .map(
-            (id) =>
-              `${line(id)} at ${line(cleanup.trees[id] ?? "").slice(0, 12)}`
-          )
-          .join(", ")
-      : "none";
-
     out.push(
-      `- **Test cleanup:** deleted ${cleanup.deleted} · merged ${cleanup.merged} tests; criteria with tests removed: ${removed}`
+      `- **Test cleanup:** deleted ${cleanup.deleted} · merged ${cleanup.merged} tests`
     );
   }
 

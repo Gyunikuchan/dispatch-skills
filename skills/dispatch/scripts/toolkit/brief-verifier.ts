@@ -19,10 +19,9 @@ import {
 import { cliPathFor } from "./brief-utility.ts";
 import { storedTable } from "./claim-table.ts";
 import type { ClaimRow } from "./claim-table.ts";
-import { isCleanupOwned } from "./cleanup-lanes.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { eligibleEvidence } from "./evidence.ts";
+import { cleanupScope, eligibleEvidence, isCleanupOwned } from "./evidence.ts";
 import { gitOk, gitPaths, headTree, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -38,7 +37,7 @@ import {
 import { appendRecords, foldLedger, selectedLevel } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { boundPlan, checks } from "./plan-view.ts";
+import { boundPlan } from "./plan-view.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { renderTemplate } from "./template-blocks.ts";
@@ -179,7 +178,7 @@ const recheckTestFiles = async (
     );
 
     const files = [...new Set(changed.flat())]
-      .filter((file) => isCleanupOwned(file, read.plan.criteria))
+      .filter((file) => isCleanupOwned(file, cleanupScope(read.plan)))
       .toSorted();
 
     return { files, limited: false };
@@ -294,7 +293,7 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   return revision;
 };
 
-/** The checks with a recorded pass on the exact clean tree of `cwd`, each as `<criterion> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. */
+/** The plan commands with a recorded pass on the exact clean tree of `cwd`, each as `<command> <evidence path>`. A session with no bound plan credits none and reads no Git; a plan or Git read that fails credits none and warns, so the lead runs the checks once. */
 const creditedChecks = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -320,10 +319,10 @@ const creditedChecks = async (
     };
 
     return {
-      credited: checks(read.plan).flatMap((check) => {
-        const row = eligibleEvidence(fold, check, current);
+      credited: read.plan.checks.flatMap((command) => {
+        const row = eligibleEvidence(fold, command, current);
 
-        return row ? [`${check.criterion} ${textValue(row.data["path"])}`] : [];
+        return row ? [`${command} ${textValue(row.data["path"])}`] : [];
       }),
       warnings: [],
     };

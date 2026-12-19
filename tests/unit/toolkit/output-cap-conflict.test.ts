@@ -21,7 +21,7 @@ const PATHS = Array.from(
 const conflictPlan = PLAN.replace(
   "#### [MODIFY] src/file.ts\n- Purpose: implements file.",
   PATHS.map((p) => `#### [MODIFY] ${p}\n- Purpose: conflict.`).join("\n")
-).replace("  - Changes: src/file.ts", `  - Changes: ${PATHS.join(", ")}`);
+);
 
 test("a conflict of 60 paths keeps every path in the result file and the printed summary within its byte cap", async () => {
   const s = await resumeSession(

@@ -31,10 +31,7 @@ import { isArtifactReviewKind } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { validateDesignTraceability } from "./domain/plan-graph.ts";
 import type { DesignBinding } from "./domain/plan-graph.ts";
-import {
-  dropRepeatedAutomated,
-  syncTaskMapTitles,
-} from "./domain/plan-lint.ts";
+import { syncTaskMapTitles } from "./domain/plan-lint.ts";
 import {
   lint as lintDefect,
   outsideIncrementWarnings,
@@ -583,7 +580,7 @@ export const lintClaims = (
   };
 };
 
-/** Rewrites a plan in place with the two safe normalizations; `locked` names why an approved or reviewed plan must not move. */
+/** Rewrites a plan in place with the one safe normalization, the Task Map title sync; `locked` names why an approved or reviewed plan must not move. */
 export const fixPlan = (file: string, locked: () => string | undefined) => {
   if (artifactKind(file) !== "plan") {
     refuse("--fix applies to a .plan.md artifact");
@@ -607,8 +604,6 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
         .join(", ")}`
     );
   }
-
-  fixed.push(...dropRepeatedAutomated(parts, parsed.plan));
 
   if (fixed.length > 0) {
     const why = locked();

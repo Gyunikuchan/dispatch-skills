@@ -7,6 +7,7 @@ import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
+import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
 import { isKind } from "./records.ts";
@@ -18,22 +19,14 @@ type CheckEvidenceClass =
 
 export interface Check {
   criterion: string;
-  commands: string[];
-  commandDigest: string;
-  evidenceClass: CheckEvidenceClass;
-  /** Present only for a declared `Parallel: yes`, so rows of plans without the field keep their shape; not part of `commandDigest`. */
-  parallel?: boolean;
-  /** For an `inspect` criterion, the paths its `Review:` lines declare; empty when they declare none cleanly, so no ruling carries across a sync. Not part of `commandDigest`. */
-  inspectPaths?: string[];
-}
-
-export const commandDigest = (check: {
-  criterion: string;
+  /** Every plan check for the `contract` row and each `check` criterion, none for an `inspect` or `review` criterion. */
   commands: readonly string[];
-}) =>
-  `sha256:${sha256(
-    stableValue({ criterion: check.criterion, commands: check.commands })
-  )}`;
+  evidenceClass: CheckEvidenceClass;
+  /** For an `inspect` criterion, the paths its `Review:` lines declare; empty when they declare none cleanly, so no ruling carries across a sync. */
+  inspectPaths?: string[];
+  /** For an `inspect` criterion, the file-change paths of its owning task, so a ruling carries across a sync only while they are unchanged; empty for an `Integration:` criterion. */
+  taskPaths?: readonly string[];
+}
 
 /** The plan path of the latest `bind` record; undefined when it names none. */
 export const boundPlanPath = (fold: Fold) => {
@@ -116,10 +109,6 @@ const selection = (plan: ParsedPlan, id: string) => {
   return brief;
 };
 
-export const taskCriteria = (plan: ParsedPlan, id: string) => [
-  ...selection(plan, id).task.criteria,
-];
-
 export const ownedPaths = (plan: ParsedPlan, id: string) =>
   selection(plan, id).changes.map((c) => c.path);
 
@@ -188,24 +177,27 @@ const inspectPaths = (reviews: readonly string[]) => {
     : paths;
 };
 
+/** One row per criterion plus the `contract` row, which exists only when the plan has checks. */
 export const checks = (plan: ParsedPlan) => {
-  const listed = new Set(
-    plan.criteria.flatMap((c) => c.verify.map((v) => v.command))
-  );
-
-  const rows: Omit<Check, "commandDigest">[] = plan.criteria.map((c) => ({
+  const rows: Check[] = plan.criteria.map((c) => ({
     criterion: c.id,
-    commands: c.verify.map((v) => v.command),
+    commands: skipsToolEvidence(c.evidence) ? [] : plan.checks,
     evidenceClass: c.evidence,
-    ...(c.parallel === true && { parallel: true }),
-    ...(c.evidence === "inspect" && { inspectPaths: inspectPaths(c.reviews) }),
+    ...(c.evidence === "inspect" && {
+      inspectPaths: inspectPaths(c.reviews),
+      taskPaths: plan.tasks
+        .filter((task) => task.criteria.includes(c.id))
+        .flatMap((task) => task.paths),
+    }),
   }));
 
-  rows.push({
-    criterion: "contract",
-    commands: plan.verification.automated.filter((c) => !listed.has(c)),
-    evidenceClass: "contract",
-  });
+  if (plan.checks.length > 0) {
+    rows.push({
+      criterion: "contract",
+      commands: plan.checks,
+      evidenceClass: "contract",
+    });
+  }
 
-  return rows.map((row) => ({ ...row, commandDigest: commandDigest(row) }));
+  return rows;
 };

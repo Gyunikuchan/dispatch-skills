@@ -5,9 +5,9 @@ import {
   subsectionRanges,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import { AUTOMATED_ENTRY, COVERED_BY_CRITERIA } from "./plan-lint.ts";
+import { normalizePlanPath } from "./plan-lint.ts";
 import {
-  AUTOMATED_TESTS_HEADING,
+  CHECKS_HEADING,
   lint,
   MANUAL_VERIFICATION_HEADING,
   PLAN_HEADINGS,
@@ -21,23 +21,15 @@ export const agentSubsections = (
 
 // SECTION: Verification and seams
 
-/** The `- None: <reason>` entry and the `- Covered by criteria` line of an Automated Tests section; the marker names the criterion `Check:` commands as the automated tests, and `parsePlan` warns when no criterion has one. */
-const automatedMarkers = (section: readonly StructuralLine[]) => {
-  const noneEntry = section.find(({ text }) =>
-    /^-\s+None:\s*\S.*$/u.test(text)
-  );
+/** A command bullet: one inline-code span and nothing else. */
+const CHECK_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
 
-  return {
-    noneEntry,
-    none: noneEntry
-      ? noneEntry.text.replace(/^-\s+None:\s*/u, "").trim()
-      : null,
-    covered:
-      section.find(({ text }) => COVERED_BY_CRITERIA.test(text))?.line ?? null,
-  };
-};
+const BULLET = /^\s*(?:[-*+]|\d+[.)])\s/u;
+
+const NONE_ENTRY = /^-\s+None:\s*\S.*$/u;
 
 const SEAMS_FIELD = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu;
+const TEST_PATHS_FIELD = /^[-*+]\s+Test paths:\s*(?<cap1>.*?)\s*$/iu;
 
 /** Visible `- <step>` bullets of `### Manual Verification` inside an optional `## Verification Plan`; a `<details>` wrapper ends them. */
 const manualSteps = (lines: readonly StructuralLine[], out: LintDefect[]) => {
@@ -90,11 +82,9 @@ export const parseVerification = (
   out: LintDefect[]
 ) => {
   const empty = {
-    automated: [],
-    automatedLines: [],
+    checks: [],
     none: null,
     manual: manualSteps(lines, out),
-    covered: null,
   };
 
   const agent = sectionRanges(lines, PLAN_HEADINGS.agentDetails);
@@ -127,28 +117,24 @@ export const parseVerification = (
   }
 
   const headings = lines.flatMap((entry, index) =>
-    entry.text.trimEnd() === AUTOMATED_TESTS_HEADING ? [index] : []
+    entry.text.trimEnd() === CHECKS_HEADING ? [index] : []
   );
 
-  const owned = agentSubsections(lines, AUTOMATED_TESTS_HEADING);
+  const owned = agentSubsections(lines, CHECKS_HEADING);
 
   if (owned.length !== 1) {
     out.push(
       lint(
-        "automated-tests",
+        "checks-section",
         null,
-        "Expected exactly one ### Automated Tests & Seams under Agent Details."
+        "Expected exactly one ### Checks & Seams under Agent Details."
       )
     );
   }
 
   if (headings.some((index) => !owned.some(({ start }) => start === index))) {
     out.push(
-      lint(
-        "automated-tests-owner",
-        null,
-        "Automated Tests & Seams must belong to Agent Details."
-      )
+      lint("checks-owner", null, "Checks & Seams must belong to Agent Details.")
     );
   }
 
@@ -158,70 +144,71 @@ export const parseVerification = (
     return empty;
   }
 
-  return { ...empty, ...parseAutomated(lines, subsection, out) };
+  return { ...empty, ...parseChecks(lines, subsection, out) };
 };
 
-/** The commands, `- None:` entry and `- Covered by criteria` marker of one `### Automated Tests & Seams` subsection. */
-const parseAutomated = (
+/** The commands and the `- None: <reason>` entry of one `### Checks & Seams` subsection; the entry's line is kept for the plan-level check that no `check` criterion rests on it. */
+const parseChecks = (
   lines: readonly StructuralLine[],
   subsection: { start: number; end: number },
   out: LintDefect[]
 ) => {
-  const section = lines.slice(subsection.start + 1, subsection.end);
-  const automated: string[] = [];
-  const automatedLines: number[] = [];
+  const checks: string[] = [];
+  let none: { line: number } | null = null;
 
-  for (const entry of section) {
-    const direct = AUTOMATED_ENTRY.exec(entry.text)?.[1];
+  for (const entry of lines.slice(subsection.start + 1, subsection.end)) {
+    const command = CHECK_ENTRY.exec(entry.text)?.[1]?.trim();
 
-    if (direct !== undefined) {
-      automated.push(direct.trim());
-      automatedLines.push(entry.line);
+    if (command !== undefined && checks.includes(command)) {
+      out.push(
+        lint(
+          "checks-command",
+          entry.line,
+          `Command \`${command}\` is listed twice; list each command once.`
+        )
+      );
+    } else if (command !== undefined) {
+      checks.push(command);
     }
 
+    // `check run` would never run a command that this section drops, so an unreadable bullet is a defect.
     if (
-      /^-\s+.*`[^`]+`.*`[^`]+`/u.test(entry.text) &&
-      !SEAMS_FIELD.test(entry.text)
+      BULLET.test(entry.text) &&
+      ![CHECK_ENTRY, NONE_ENTRY, SEAMS_FIELD, TEST_PATHS_FIELD].some(
+        (pattern) => pattern.test(entry.text)
+      )
     ) {
       out.push(
         lint(
-          "ambiguous-command",
+          "checks-command",
           entry.line,
-          "Automated-test bullet contains multiple inline-code spans."
+          `Unexpected bullet in Checks & Seams: "${entry.text.trim()}"; write each command alone in its bullet, as one code span.`
         )
       );
     }
+
+    if (NONE_ENTRY.test(entry.text)) {
+      none ??= { line: entry.line };
+    }
   }
 
-  const { noneEntry, none, covered } = automatedMarkers(section);
-
-  if (noneEntry) {
+  // Fenced commands are not parsed into `checks`, so they cannot satisfy the section.
+  if (!checks.length && none === null) {
     out.push(
       lint(
-        "automated-tests-unavailable",
-        noneEntry.line,
-        "Automated tests are explicitly unavailable."
-      )
-    );
-  }
-
-  // Fenced commands are not parsed into `automated`, so they cannot satisfy the section.
-  if (!automated.length && !noneEntry && covered === null) {
-    out.push(
-      lint(
-        "automated-command",
+        "checks-command",
         lines[subsection.start]?.line ?? null,
-        "Automated Tests & Seams requires a command, - Covered by criteria, or - None: <reason>."
+        "Checks & Seams requires a command or - None: <reason>."
       )
     );
   }
 
-  return { automated, automatedLines, none, covered };
+  return { checks, none };
 };
 
-/** `- Seams: <entry>[, <entry>...]` bullets of `### Automated Tests & Seams` under `## Agent Details`. */
+/** `- Seams: <entry>[, <entry>...]` bullets of `### Checks & Seams` under `## Agent Details`. */
 export const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
-  const [range] = agentSubsections(lines, AUTOMATED_TESTS_HEADING);
+  const [range] = agentSubsections(lines, CHECKS_HEADING);
 
   return range
     ? lines.slice(range.start + 1, range.end).flatMap(({ text }) => {
@@ -232,25 +219,42 @@ export const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
     : [];
 };
 
+/** The entries of a comma list; a comma inside a code span belongs to its entry. */
+const listEntries = (value: string) =>
+  (value.match(/(?:`[^`]*`|[^,])+/gu) ?? [])
+    .map((item) => item.replaceAll("`", "").trim())
+    .filter(Boolean);
+
 export const seamsFromDeclarations = (
   declarations: readonly { value: string }[]
+) =>
+  declarations.flatMap(({ value }) =>
+    /^none$/iu.test(value) ? [] : listEntries(value)
+  );
+
+/** The `- Test paths: <path>[, <path>...]` entries of `### Checks & Seams`; each must be a safe relative file or directory. */
+export const parseTestPaths = (
+  lines: readonly StructuralLine[],
+  out: LintDefect[]
 ) => {
-  const seams: string[] = [];
+  const [range] = agentSubsections(lines, CHECKS_HEADING);
+  const paths: string[] = [];
 
-  for (const { value } of declarations) {
-    if (/^none$/iu.test(value)) {
-      continue;
-    }
+  for (const { text, line } of range
+    ? lines.slice(range.start + 1, range.end)
+    : []) {
+    for (const item of listEntries(TEST_PATHS_FIELD.exec(text)?.[1] ?? "")) {
+      const { path, reason } = normalizePlanPath(item);
 
-    // A comma inside a code span belongs to its entry.
-    for (const item of value.match(/(?:`[^`]*`|[^,])+/gu) ?? []) {
-      const seam = item.replaceAll("`", "").trim();
-
-      if (seam) {
-        seams.push(seam);
+      if (path === null) {
+        out.push(
+          lint("invalid-change-path", line, `Invalid test path: ${reason}.`)
+        );
+      } else {
+        paths.push(path);
       }
     }
   }
 
-  return seams;
+  return paths;
 };

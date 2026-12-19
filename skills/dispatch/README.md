@@ -86,7 +86,7 @@ flowchart TD
     Cleanup --> Review["⚡ Multi-platform code review + fixes"]
     Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
     Recheck -.-> Review
-    Review --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
+    Review --> Manual["✋ You decide review-only criteria<br/>(when the plan has any)"]
     Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
     Deliver -.->|Next increment| Plan
     Deliver --> Handoff(["✅ Walkthrough"])
@@ -94,15 +94,15 @@ flowchart TD
 
 1. **Understand:** explorers read the relevant code. Dispatch asks only the questions that change the outcome, each with options and a recommendation, then writes a short **spec**.
 2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. `plan` and `design` stop here.
-3. **Build:** writers implement each task in its own worktree, working to each criterion's `Check:` command.
-4. **Prove:** Dispatch runs the checks, proves the behaviour by running it, removes redundant tests and has the code reviewed. A fix that changes proved behaviour is proved again.
+3. **Build:** writers implement each task in its own worktree, working to the plan's check commands.
+4. **Prove:** Dispatch runs every plan check once, proves the behaviour by running it, removes redundant tests and has the code reviewed. A fix that changes proved behaviour is proved again.
 5. **Deliver:** you get one local commit on your branch and a walkthrough. A design repeats steps 2–5 for each increment.
 
 ### When Dispatch asks you
 
 - **Spec:** you confirm it before any plan or design is written.
 - **Plan or design:** you approve it before coding starts, unless your configuration sets the level's `plan-review` target to `0` (the sample does for `low`). Then Dispatch continues and shows it at the end.
-- **Review-only criteria:** checks the plan leaves to human judgement wait for your decision.
+- **Review-only criteria:** checks the plan leaves to human judgement wait for your decision, asked last because a later commit voids it. To accept a command that still fails, you waive that one command by its exact text; the waiver excuses every later failure of it.
 - **Big decisions:** a change of intent, deleting existing code, or a risky check (for example one that touches an external service).
 
 Questions, `review` and `verify` skip the spec and plan approvals.

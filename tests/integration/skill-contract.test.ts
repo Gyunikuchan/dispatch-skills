@@ -507,14 +507,7 @@ test("native slots and test cleanup docs name the prompt path, reason codes and 
 
   const toolkit = read(`${root}references/toolkit.md`);
 
-  for (const term of [
-    "test-cleanup-evidence-required",
-    "test-cleanup-paths-unchanged",
-    "test-cleanup-recorded",
-    "test-cleanup-removed",
-    "--review-fix",
-    "reviewFix",
-  ]) {
+  for (const term of ["test-cleanup-recorded", "--review-fix", "reviewFix"]) {
     assert.ok(toolkit.includes(term), term);
   }
 });
@@ -651,13 +644,13 @@ test("plan field notes document each plan lint code", () => {
     "glance-restates-task-map",
     "section-order",
     "task-behaviour",
-    "plan-id-in-test-name",
-    "criterion-tests-path",
     "overlap",
     "duplicate-change-path",
-    "criterion-task-changes",
-    "criterion-check-tests",
     "task-map-title",
+    "criterion-format",
+    "criterion-evidence",
+    "missing-satisfies",
+    "checks-command",
   ]) {
     assert.ok(fieldNotes.includes(`\`${code}\``), code);
   }
@@ -744,8 +737,8 @@ test("implement and verify guides keep the check-run calls and the approval gate
   const implementGuide = read(`${root}references/verbs/implement.md`);
 
   for (const [step, term] of [
-    [5, "check run --task"],
-    [6, "check run --affected"],
+    [5, "`check run`"],
+    [6, "check run --reuse"],
     [9, "verification-recheck"],
   ] as const) {
     assert.ok(
@@ -1374,8 +1367,9 @@ test("check run documents the reuse evidence files and fields", () => {
 
   for (const term of [
     "`--reuse`",
-    "`commands[]` in `.state/evidence/<hex>.json`",
-    "`createdAt`, `command`, `tree`",
+    "`.state/evidence/`",
+    "`evidence/index.json`",
+    "`.log`",
   ]) {
     assert.ok(checkRun.includes(term), term);
   }
@@ -1477,7 +1471,7 @@ test("implement landing step names the land calls and the step reads table names
   assert.match(step, /`worktree land T1,T2`/u);
   assert.match(step, /`--no-check`/u);
   assert.match(step, /`worktree continue`/u);
-  assert.match(step, /`check run --task <task>`/u);
+  assert.match(step, /`check run`/u);
   assert.ok(
     headingBody(implement, "Step reads").includes("`help worktree land`")
   );

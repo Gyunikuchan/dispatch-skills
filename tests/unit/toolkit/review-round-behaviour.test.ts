@@ -496,25 +496,14 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
 
-- [SC1] Works
-
-<details>
-<summary>Verification fields (1)</summary>
-
-- [SC1]
-  - Satisfies: REQ-1
-  - Changes: src/first.ts
-  - Check: \`node check\`
-  - Evidence: check
-
-</details>
+- [SC1] Works (REQ-1 · check)
 
 ## Agent Details
 
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
 
-### Automated Tests & Seams
+### Checks & Seams
 - \`node check\`
 
 </details>
@@ -573,7 +562,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     assert.match(prompt, /selected diff and tests/u);
     assert.equal(
       summary,
-      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works\n  - Satisfies: REQ-1\n  - Changes: src/first.ts\n  - Check: `node check`\n  - Evidence: check"
+      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works (REQ-1 · check)"
     );
     assert.doesNotMatch(summary, /sha256:/u);
     const resultPath = narrow(result.value, withFields({ path: text })).path;
@@ -658,25 +647,14 @@ test("review voices receive prompts rotated by roster position", async () => {
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
 
-- [SC1] Works
-
-<details>
-<summary>Verification fields (1)</summary>
-
-- [SC1]
-  - Satisfies: REQ-1
-  - Changes: src/first.ts
-  - Check: \`node check\`
-  - Evidence: check
-
-</details>
+- [SC1] Works (REQ-1 · check)
 
 ## Agent Details
 
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
 
-### Automated Tests & Seams
+### Checks & Seams
 - \`node check\`
 
 </details>

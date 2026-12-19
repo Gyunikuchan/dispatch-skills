@@ -173,29 +173,17 @@ const PLAN = [
   "- Purpose: behavior.",
   "## Success Criteria",
   "",
-  "- [SC1] Works",
-  "- [SC2] Also works",
-  "",
-  "<details>",
-  "<summary>Verification fields (2)</summary>",
-  "",
-  "- [SC1]",
-  "  - Changes: src/file.ts",
-  "  - Check: `node check`",
-  "  - Evidence: check",
-  "- [SC2]",
-  "  - Changes: src/file.ts",
-  "  - Check: `node check2`",
-  "  - Evidence: check",
-  "",
-  "</details>",
+  "- [SC1] Works (REQ-1 · check)",
+  "- [SC2] Also works (REQ-1 · check)",
   "",
   "## Agent Details",
   "",
   "<details>",
   "<summary>Worker constraints, automated tests & design traceability</summary>",
   "",
-  "### Automated Tests & Seams",
+  "### Checks & Seams",
+  "- `node check`",
+  "- `node check2`",
   "- `node contract`",
   "",
   "</details>",
@@ -259,37 +247,77 @@ test("status retains missing automated criteria for manual completions and waive
       },
       f.deps
     );
-    await appendRecords(
-      f.session,
-      {
-        kind: "waiver",
-        key: "waiver",
-        by: "user",
-        quote: "accepted",
-        data: { criterion: "SC2", reason: "accepted risk" },
-      },
-      f.deps
-    );
-    await main(["status", "show", "--session", f.session], f.deps);
 
-    const value = readJson(
-      defined(f.output().path),
-      withFields({
-        criteria: listOf(text),
-        criterionStatuses: listOf(withFields({ criterion: text, state: text })),
-      })
-    );
+    const states = async () => {
+      f.lines.length = 0;
+      await main(["status", "show", "--session", f.session], f.deps);
 
-    assert.ok(value.criteria.includes("SC1"), JSON.stringify(value));
-    assert.ok(value.criteria.includes("SC2"), JSON.stringify(value));
-    assert.equal(
-      value.criterionStatuses.find((row) => row.criterion === "SC1")?.state,
-      "manual"
+      const value = readJson(
+        defined(f.output().path),
+        withFields({
+          criteria: listOf(text),
+          criterionStatuses: listOf(
+            withFields({
+              criterion: text,
+              state: text,
+              commands: optional(listOf(text)),
+            })
+          ),
+        })
+      );
+
+      return {
+        criteria: value.criteria,
+        rows: Object.fromEntries(
+          value.criterionStatuses.map((row) => [row.criterion, row])
+        ),
+      };
+    };
+
+    const waive = async (command: string) =>
+      await appendRecords(
+        f.session,
+        {
+          kind: "waiver",
+          key: `waiver:${command}`,
+          by: "user",
+          quote: "accepted",
+          data: { command, reason: "accepted risk" },
+        },
+        f.deps
+      );
+
+    const before = await states();
+
+    // A manual completion stands in for a check criterion whose commands lack a pass; the other rows name the missing commands.
+    assert.deepEqual(before.criteria, ["SC1", "SC2", "contract"]);
+    assert.equal(defined(before.rows["SC1"]).state, "manual");
+    assert.equal(defined(before.rows["SC2"]).state, "missing");
+    assert.deepEqual(defined(before.rows["SC2"]).commands, [
+      "node check",
+      "node check2",
+      "node contract",
+    ]);
+
+    await waive("node check");
+    await waive("node check2");
+
+    const partial = await states();
+
+    assert.equal(defined(partial.rows["SC2"]).state, "missing");
+    assert.deepEqual(defined(partial.rows["SC2"]).commands, ["node contract"]);
+    assert.equal(defined(partial.rows["contract"]).state, "missing");
+
+    await waive("node contract");
+
+    const all = await states();
+
+    // Every command waived: a row reads waived, ahead of the manual completion, and still counts as lacking a pass.
+    assert.deepEqual(
+      ["SC1", "SC2", "contract"].map((id) => defined(all.rows[id]).state),
+      ["waived", "waived", "waived"]
     );
-    assert.equal(
-      value.criterionStatuses.find((row) => row.criterion === "SC2")?.state,
-      "waived"
-    );
+    assert.deepEqual(all.criteria, ["SC1", "SC2", "contract"]);
   } finally {
     f.cleanup();
   }
@@ -884,32 +912,32 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
       f.deps
     );
 
-    const sc1 = defined(
-      planChecks(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
-        (row) => row.criterion === "SC1"
-      )
-    );
+    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-    const appendEv = async (seqTag: string, exit: number) =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          key: `sc1-${seqTag}`,
-          by: "tool",
-          data: {
-            criterion: "SC1",
-            commandDigest: sc1.commandDigest,
-            tree,
-            clean: true,
-            before: tree,
-            after: tree,
-            exit,
-            path: `.state/evidence/${seqTag}.json`,
+    // One run: every plan command records a result; `exit` is the result of the first.
+    const appendEv = async (seqTag: string, exit: number) => {
+      for (const [index, command] of checks.entries()) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+        await appendRecords(
+          f.session,
+          {
+            kind: "evidence",
+            key: `${seqTag}-${index}`,
+            by: "tool",
+            data: {
+              command,
+              tree,
+              clean: true,
+              before: tree,
+              after: tree,
+              exit: index === 0 ? exit : 0,
+              path: `.state/evidence/${seqTag}-${index}.json`,
+            },
           },
-        },
-        f.deps
-      );
+          f.deps
+        );
+      }
+    };
 
     const readStatus = async () => {
       f.lines.length = 0;
@@ -1217,10 +1245,8 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
           from: head,
           fromTree: tree,
           to: head,
-          removed: [],
           deleted: 0,
           merged: 0,
-          trees: {},
         },
       },
       f.deps
@@ -2296,29 +2322,17 @@ const resumeWithVerification = async (
       "- Purpose: behavior.",
       "## Success Criteria",
       "",
-      "- [SC1] Automated check",
-      "- [SC2] Review only criterion",
-      "",
-      "<details>",
-      "<summary>Verification fields (2)</summary>",
-      "",
-      "- [SC1]",
-      "  - Changes: src/file.ts",
-      "  - Check: `node check`",
-      "  - Evidence: check",
-      "- [SC2]",
-      "  - Changes: src/file.ts",
+      "- [SC1] Automated check (REQ-1 · check)",
+      "- [SC2] Review only criterion (REQ-1 · review)",
       "  - Review: check design intent",
-      "  - Evidence: review",
-      "",
-      "</details>",
       "",
       "## Agent Details",
       "",
       "<details>",
       "<summary>Worker constraints, automated tests & design traceability</summary>",
       "",
-      "### Automated Tests & Seams",
+      "### Checks & Seams",
+      "- `node check`",
       "- `node contract`",
       "",
       "</details>",
@@ -2442,27 +2456,27 @@ const resumeWithVerification = async (
       f.deps
     );
 
-    const allChecks = planChecks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
+    const { checks: commands } = loadPlan(
+      foldLedger(f.session),
+      readManifest(f.session)
     );
 
-    for (const check of allChecks.filter((c) => c.evidenceClass !== "review")) {
+    for (const [index, command] of commands.entries()) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
       await appendRecords(
         f.session,
         {
           kind: "evidence",
-          key: `ev-${check.criterion}`,
+          key: `ev-${index}`,
           by: "tool",
           data: {
-            criterion: check.criterion,
-            commandDigest: check.commandDigest,
+            command,
             tree,
             clean: true,
             before: tree,
             after: tree,
             exit: 0,
-            path: `.state/evidence/${check.criterion}.json`,
+            path: `.state/evidence/${index}.json`,
           },
         },
         f.deps
@@ -2566,14 +2580,14 @@ test("resume filters review-class criteria so automated verification reaches rev
   );
 });
 
-// With no round owed, the route moves past review-pending to the next open gate: the review-class criterion still needs its own evidence.
+// With no round owed, the route moves past review-pending to the next open gate: the review-class criterion still needs the user's manual-complete.
 test("resume treats code review as satisfied at a level whose code-review config is zero, and owes it elsewhere", async () => {
   const proved: VerificationInput[] = [
     { cycle: 1, outcome: "proved", claims: true },
   ];
 
   for (const [codeReview, reason] of [
-    [{ level: "low", targets: { low: 0 } }, "checks-pending"],
+    [{ level: "low", targets: { low: 0 } }, "manual-complete-pending"],
     [{ level: "medium", targets: { low: 0 } }, "review-pending"],
     [{ level: "low", targets: { low: 1 } }, "review-pending"],
   ] as const) {
@@ -3694,7 +3708,7 @@ const defaultTree = (commit: string) => commit.split("").toReversed().join("");
 
 interface GitScript {
   head: string;
-  trees: Record<string, string>;
+  commitTrees: Record<string, string>;
   chain: string[][];
   /** Changed paths per commit for `git diff-tree`; a commit without an entry changed `src/file.ts`. */
   changed?: Record<string, string[]>;
@@ -3709,7 +3723,7 @@ const syncGit = (script: GitScript) => {
   const treeOf = (name: string) => {
     const commit = name === "HEAD" ? script.head : name;
 
-    return script.trees[commit] ?? defaultTree(commit);
+    return script.commitTrees[commit] ?? defaultTree(commit);
   };
 
   // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
@@ -3773,7 +3787,7 @@ const syncFixture = async (plan = PLAN) => {
 
   const script: GitScript = {
     head: SYNC.reviewed,
-    trees: {},
+    commitTrees: {},
     chain: [],
   };
 
@@ -3977,8 +3991,8 @@ const syncFixture = async (plan = PLAN) => {
     script.head = merge;
 
     if (tree !== undefined) {
-      script.trees[to] = tree;
-      script.trees[merge] = tree;
+      script.commitTrees[to] = tree;
+      script.commitTrees[merge] = tree;
     }
   };
 
@@ -4004,25 +4018,20 @@ const syncFixture = async (plan = PLAN) => {
 
   // Current check evidence for the head tree.
   const evidence = async () => {
-    const tree = script.trees[script.head] ?? defaultTree(script.head);
+    const tree = script.commitTrees[script.head] ?? defaultTree(script.head);
 
-    const checks = planChecks(
-      loadPlan(foldLedger(f.session), readManifest(f.session))
-    );
+    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
 
-    for (const check of checks.filter(
-      (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
-    )) {
+    for (const [index, command] of checks.entries()) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await append("evidence", unique(`ev-${check.criterion}`), {
-        criterion: check.criterion,
-        commandDigest: check.commandDigest,
+      await append("evidence", unique(`ev-${index}`), {
+        command,
         tree,
         clean: true,
         before: tree,
         after: tree,
         exit: 0,
-        path: `.state/evidence/${check.criterion}.json`,
+        path: `.state/evidence/${index}.json`,
       });
     }
   };
@@ -4607,7 +4616,7 @@ test("resume after a sync with no saved round and missing evidence asks for chec
   }
 });
 
-test("resume keeps checks-pending while one criterion's evidence stays on the tree before a later commit", async () => {
+test("resume keeps checks-pending while one command's pass stays on the tree before a later commit", async () => {
   const s = await syncFixture();
 
   try {
@@ -4616,34 +4625,38 @@ test("resume keeps checks-pending while one criterion's evidence stays on the tr
 
     const tree = defaultTree(SYNC.repair);
 
-    const checks = planChecks(
-      loadPlan(foldLedger(s.f.session), readManifest(s.f.session))
+    const { checks } = loadPlan(
+      foldLedger(s.f.session),
+      readManifest(s.f.session)
     );
 
-    const evidenceOnHead = async (criterion: string) => {
-      const check = defined(checks.find((c) => c.criterion === criterion));
+    const [first, ...rest] = checks;
 
-      await s.append("evidence", `ev-head-${criterion}`, {
-        criterion,
-        commandDigest: check.commandDigest,
+    assert.ok(rest.length > 0, "the fixture plan lists several commands");
+
+    const passOnHead = async (command: string, index: number) => {
+      await s.append("evidence", `ev-head-${index}`, {
+        command,
         tree,
         clean: true,
         before: tree,
         after: tree,
         exit: 0,
-        path: `.state/evidence/${criterion}.json`,
+        path: `.state/evidence/head-${index}.json`,
       });
     };
 
-    await evidenceOnHead("SC2");
-    await evidenceOnHead("contract");
+    await passOnHead(defined(first), 0);
 
     assert.deepEqual(await s.resume(), {
       reason: "checks-pending",
       action: "check run",
     });
 
-    await evidenceOnHead("SC1");
+    for (const [index, command] of rest.entries()) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+      await passOnHead(command, index + 1);
+    }
 
     assert.deepEqual(await s.resume(), {
       reason: "verification-pending",
@@ -4799,9 +4812,9 @@ test("status show lists pending MUST rejections and stays silent once they are c
 });
 
 const INSPECT_PLAN = PLAN.replace(
-  "  - Evidence: check",
+  "- [SC1] Works (REQ-1 · check)",
   [
-    "  - Evidence: inspect",
+    "- [SC1] Works (REQ-1 · inspect)",
     "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
   ].join("\n")
 );
@@ -5005,6 +5018,195 @@ test("status show lists a preserved inspection as inspected and a changed one as
     } finally {
       s.f.cleanup();
     }
+  }
+});
+
+const reviewFields = (id: string, title: string) =>
+  [
+    `- [${id}] ${title} (REQ-1 · review)`,
+    "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
+  ].join("\n");
+
+// SC1 is a review criterion.
+const REVIEW_PLAN = PLAN.replace(
+  "- [SC1] Works (REQ-1 · check)",
+  reviewFields("SC1", "Works")
+);
+
+// SC1 is an inspect criterion and SC2 a review criterion.
+const INSPECT_REVIEW_PLAN = INSPECT_PLAN.replace(
+  "- [SC2] Also works (REQ-1 · check)",
+  reviewFields("SC2", "Also works")
+);
+
+const MANUAL_COMPLETE = {
+  criterion: "SC1",
+  evidence: "read src/file.ts against the scenario",
+};
+
+test("resume asks for the user's manual-complete of a review criterion after checks, verification and review settle, and delivers once it exists", async () => {
+  const s = await syncFixture(REVIEW_PLAN);
+
+  try {
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+
+    await s.evidence();
+
+    // Before any review round, the missing review row is no automated check.
+    const early = await s.resume();
+
+    assert.notEqual(early.reason, "checks-pending");
+    s.completeRound();
+    await s.verification();
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      {
+        next: view["next"],
+        reason: view["reason"],
+        action: view["action"],
+        evidence: view["evidence"],
+      },
+      {
+        next: "inspect",
+        reason: "manual-complete-pending",
+        action: "user manual-complete",
+        evidence: "SC1",
+      }
+    );
+    assert.doesNotMatch(JSON.stringify(view), /check run/u);
+
+    await s.append("manual-complete", "manual-1", MANUAL_COMPLETE, "user");
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume asks for the manual-complete again once a sync moves the tree it judged", async () => {
+  const s = await syncFixture(REVIEW_PLAN);
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.evidence();
+    await s.append("manual-complete", "manual-1", MANUAL_COMPLETE, "user");
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+
+    await s.sync(SYNC.caller, SYNC.merge);
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "manual-complete-pending",
+      action: "user manual-complete",
+    });
+
+    await s.append("manual-complete", "manual-2", MANUAL_COMPLETE, "user");
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("the manual-complete route waits behind the sync review, verification and lite-review gates", async () => {
+  const s = await syncFixture(REVIEW_PLAN);
+
+  try {
+    s.completeRound();
+    await s.sync(SYNC.caller, SYNC.merge);
+    await s.repair(SYNC.repair);
+    await s.evidence();
+    await s.verification(true);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "sync-review-pending",
+      action: "brief fix-review-lite",
+    });
+
+    await s.note(SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+
+    await s.verification();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "manual-complete-pending",
+      action: "user manual-complete",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+
+  const lite = await syncFixture(REVIEW_PLAN);
+
+  try {
+    lite.completeRound([SHOULD_FINDING]);
+    await lite.ruling("R1-F001");
+    await lite.repair(SYNC.repair, true);
+    await lite.evidence();
+    await lite.verification();
+
+    assert.deepEqual(await lite.resume(), {
+      reason: "fix-review-lite-pending",
+      action: "brief fix-review-lite",
+    });
+
+    await lite.append(
+      "note",
+      "fix-review-lite:code-integration:1:1",
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.deepEqual(await lite.resume(), {
+      reason: "manual-complete-pending",
+      action: "user manual-complete",
+    });
+  } finally {
+    lite.f.cleanup();
+  }
+});
+
+test("with inspect and review criteria both missing resume asks for the ruling, then the manual-complete, then delivers", async () => {
+  const s = await syncFixture(INSPECT_REVIEW_PLAN);
+
+  try {
+    await s.evidence();
+    s.completeRound();
+    await s.verification();
+
+    const first = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: first["reason"], evidence: first["evidence"] },
+      { reason: "inspection-pending", evidence: "inspection:SC1" }
+    );
+
+    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
+
+    const second = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: second["reason"], evidence: second["evidence"] },
+      { reason: "manual-complete-pending", evidence: "SC2" }
+    );
+
+    await s.append(
+      "manual-complete",
+      "manual-1",
+      { ...MANUAL_COMPLETE, criterion: "SC2" },
+      "user"
+    );
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
   }
 });
 

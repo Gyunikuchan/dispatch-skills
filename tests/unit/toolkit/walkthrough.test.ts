@@ -665,7 +665,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
           criterion: "SC1",
           state: "verified" as const,
           evidence: "evidence/first.json",
-          reason: "verified at fedcba6543210987; tests removed in cleanup",
         },
         {
           criterion: "SC2",
@@ -764,8 +763,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
       ],
       testCleanup: {
         from: "123456abcdef7890",
-        trees: { SC1: "fedcba6543210987" },
-        removed: ["SC1"],
         deleted: 3,
         merged: 1,
       },
@@ -781,8 +778,7 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
     `Plan: [plans/report.plan.md](plans/report.plan.md) · sha256:${"b".repeat(12)}`,
     "Integration: source 123456abcdef7890 · commit fedcba987654321000 · branch main · ref refs/dispatch/x/delivered-source",
     "### Verified Evidence",
-    "[source evidence](evidence/first.json)",
-    "verified at fedcba6543210987; tests removed in cleanup",
+    "| SC1 | evidence/first.json |",
     "### User-Attributed Records",
     String.raw`the user approved this row \| &lt;!-- literal --&gt;`,
     "</details>",
@@ -795,9 +791,7 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
       rendered,
       "## Verification & Runtime Proof",
       "## Deviations & Follow-ups"
-    ).includes(
-      "- **Test cleanup:** deleted 3 · merged 1 tests; criteria with tests removed: SC1 at fedcba654321"
-    )
+    ).includes("- **Test cleanup:** deleted 3 · merged 1 tests")
   );
   const deviations = section(rendered, "## Deviations & Follow-ups");
   assert.match(
@@ -878,13 +872,11 @@ test("walkthrough lists a re-reviewed fix only in deviations", () => {
   );
 });
 
-test("walkthrough names the evidence tree of removed criteria", () => {
+test("walkthrough shows the test cleanup counts", () => {
   const rendered = renderWalkthrough(
     view({
       testCleanup: {
         from: "1111111111111111",
-        trees: { SC1: "aaaa111122223333", SC2: "bbbb444455556666" },
-        removed: ["SC1", "SC2"],
         deleted: 2,
         merged: 1,
       },
@@ -898,14 +890,12 @@ test("walkthrough names the evidence tree of removed criteria", () => {
   );
 
   assert.ok(
-    verification.includes(
-      "- **Test cleanup:** deleted 2 · merged 1 tests; criteria with tests removed: SC1 at aaaa11112222, SC2 at bbbb44445555"
-    )
+    verification.includes("- **Test cleanup:** deleted 2 · merged 1 tests")
   );
   assert.ok(!verification.includes("111111111111"));
 });
 
-test("walkthrough encodes focus and cleanup evidence link destinations", () => {
+test("walkthrough encodes focus evidence link destinations", () => {
   const rendered = renderWalkthrough(
     view({
       focus: {
@@ -914,14 +904,6 @@ test("walkthrough encodes focus and cleanup evidence link destinations", () => {
           { text: "Check the line.", evidence: "src/edge(2).ts#L10-(x)" },
         ],
       },
-      statuses: [
-        {
-          criterion: "SC1",
-          state: "verified" as const,
-          evidence: "evidence/first run).json",
-          reason: "verified at fedcba6543210987; tests removed in cleanup",
-        },
-      ],
     })
   );
 
@@ -932,9 +914,6 @@ test("walkthrough encodes focus and cleanup evidence link destinations", () => {
     rendered.includes(
       "— Evidence: [src/edge(2).ts#L10-(x)](src/edge%282%29.ts#L10-%28x%29)"
     )
-  );
-  assert.ok(
-    rendered.includes("[source evidence](evidence/first%20run%29.json)")
   );
 });
 
@@ -2008,14 +1987,13 @@ test("walkthrough states how it was tested from status-backed checks and keeps u
       ],
       verificationContext: {
         seams: ["tests/unit/report.test.ts"],
-        executedChecks: ["SC1: node check-1.js", "node contract.js"],
+        executedChecks: ["node check-1.js", "node contract.js"],
+        waivedChecks: ["node check-3.js"],
         inspectedChecks: ["SC2"],
-        declaredUnrunChecks: ["SC3 (waived): node check-3.js", "SC4 (missing)"],
+        declaredUnrunChecks: ["node check-4.js"],
       },
       testCleanup: {
         from: "1111111111111111",
-        trees: {},
-        removed: [],
         deleted: 1,
         merged: 0,
       },
@@ -2039,14 +2017,46 @@ test("walkthrough states how it was tested from status-backed checks and keeps u
     tested.trim(),
     [
       "- **How it was tested:**",
-      "  - Checks run (2): `SC1: node check-1.js` · `node contract.js`",
+      "  - Checks run (2): `node check-1.js` · `node contract.js`",
+      "  - Waived by the user, not passing (1): `node check-3.js`",
       "  - Orchestrator inspection, no command run (1): `SC2`",
-      "  - Declared but not run (2): `SC3 (waived): node check-3.js` · `SC4 (missing)`",
+      "  - Declared but not run (1): `node check-4.js`",
       "  - Test seams: tests/unit/report.test.ts",
       "  - Runtime claims (1): observed 1 · not proved 0 · failed 0",
       "  - Coverage limits: none",
     ].join("\n")
   );
+});
+
+test("walkthrough lists a waived command once under the contract row with its reason and quote, and points to the contract row under a waived check criterion", () => {
+  const waived = [
+    {
+      command: "node flaky.js",
+      seq: 4,
+      quote: "ship it without this check",
+      reason: "known flake",
+    },
+  ];
+
+  const rendered = renderWalkthrough(
+    view({
+      statuses: [
+        { criterion: "SC1", state: "waived", waived },
+        { criterion: "SC2", state: "missing", commands: ["node other.js"] },
+        { criterion: "contract", state: "waived", waived },
+      ],
+    })
+  );
+
+  const exceptions = rendered
+    .split("\n")
+    .filter((row) => row.includes("flaky") || row.includes("SC1 ·"));
+
+  assert.deepEqual(exceptions, [
+    "  - SC1 · Waived commands; see contract",
+    "  - contract · node flaky.js · Reason: known flake; quote: ship it without this check",
+  ]);
+  assert.match(rendered, /SC2 · No pass or waiver; see contract/u);
 });
 
 test("walkthrough renders the findings summary and per-round folds at the section top level", () => {
