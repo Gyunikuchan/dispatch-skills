@@ -407,10 +407,20 @@ test("delegate run promotes native replies before publishing answers", async () 
     );
     const native = pending.value.native?.[0];
     assert.ok(native);
-    assert.match(
-      fs.readFileSync(native.promptPath, "utf-8"),
-      /Why does this work\?/u
+    const prompt = fs.readFileSync(native.promptPath, "utf-8");
+    assert.match(prompt, /Why does this work\?/u);
+    assert.ok(
+      prompt.includes(
+        `[REPLY FILE EXCEPTION]: You may write only to \`${native.replyPath}\``
+      )
     );
+    assert.ok(
+      prompt.includes(
+        // NOTE: parity: the shipped delegate prompt carries this sentence once, so the test repeats it to catch a reworded limit.
+        "Work read-only: output only your reply; launch no subagents."
+      )
+    );
+    assert.doesNotMatch(prompt, /edit no files/iu);
 
     const answers = path.join(
       path.dirname(path.dirname(native.promptPath)),

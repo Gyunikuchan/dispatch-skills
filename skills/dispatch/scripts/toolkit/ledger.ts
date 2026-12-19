@@ -23,7 +23,10 @@ import {
 import { normalizeBindPath } from "./bind-path.ts";
 import { loadRejections, pendingRejectionWarnings } from "./confirmations.ts";
 import { readRepositoryFile, repositoryFile } from "./contained-path.ts";
-import { isExternalSkippedNote } from "./domain/fix-review-lite.ts";
+import {
+  isExternalSkippedNote,
+  isLiteNoteKey,
+} from "./domain/fix-review-lite.ts";
 import {
   CLEANUP_KEY,
   CONCERN_SUBJECT,
@@ -1000,7 +1003,7 @@ type AppendResult =
       results: { seq: number; deduped: boolean }[];
     });
 
-/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. `external` refuses a hand-written cleanup checkpoint key and a hand-written skipped lite note. */
+/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. `external` refuses a hand-written cleanup checkpoint key, a hand-written skipped lite note and a lite note by tool. */
 const commitBatch = async (
   session: string,
   fold: Fold,
@@ -1047,6 +1050,14 @@ const commitBatch = async (
           1,
           "invalid-input",
           "Only brief fix-review-lite --skip records a skipped lite note"
+        );
+      }
+
+      if (prepared.record.by === "tool" && isLiteNoteKey(prepared.key)) {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          "A lite note is by orchestrator; only the toolkit records one by tool"
         );
       }
     }

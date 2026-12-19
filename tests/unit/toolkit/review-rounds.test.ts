@@ -8,6 +8,7 @@ import {
   readDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
@@ -51,6 +52,10 @@ import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Later-round roster policy
 
+const READ_ONLY =
+  // NOTE: parity: the full, confirmation and delegate prompts hold this exact sentence once.
+  "Work read-only: output only your reply; launch no subagents.";
+
 type RoundFixture = Awaited<ReturnType<typeof fixture>>;
 
 const roundCheck = withFields({
@@ -59,6 +64,7 @@ const roundCheck = withFields({
   startSeq: numeric,
   roster: listOf(withFields({ slot: text, platform: text, reserve: flag })),
   coverage: optional(text),
+  narrowed: optional(flag),
   rulingSnapshot: optional(text),
   interRound: optional(
     withFields({
@@ -186,6 +192,8 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult2.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
+      assert.equal(readRound(f, 1).narrowed, undefined);
+      assert.equal(readRound(f, 2).narrowed, true);
     } finally {
       f.cleanup();
     }
@@ -231,6 +239,7 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult4.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), everyTarget);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(full\)/u);
+      assert.equal(readRound(f, 2).narrowed, undefined);
     } finally {
       f.cleanup();
     }
@@ -1242,7 +1251,8 @@ const UNCHANGED_TEXT =
 
 const NO_ACCEPTED = "No accepted findings since the previous round.";
 
-const FIX_HEADER = "Accepted-fix choices since the previous review:";
+const FIX_HEADER =
+  "Fixes that differ from the proposal, accepted since the previous review:";
 
 const diffGit = (f: RoundFixture, result: { exit: number; stdout: string }) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -1361,7 +1371,6 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
     assert.deepEqual(readRound(f, 2).interRound, {
       diff,
       accepted: [{ id: "R1-F001", locus: "§ Work" }],
-      packet: [FIX_HEADER, "- R1-F001\n  - Fix choice: proposed"],
     });
     assert.equal(readRound(f, 1).interRound, undefined);
   } finally {
@@ -1412,7 +1421,6 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       assert.deepEqual(roundOf(2).interRound, {
         diff: "`git diff feature-1 feature-2`",
         accepted: [{ id: "R1-F001", locus: "src/a.ts:L3" }],
-        packet: [FIX_HEADER, "- R1-F001\n  - Fix choice: proposed"],
       });
 
       for (const prompt of promptsOf(f).slice(launched)) {
@@ -1493,7 +1501,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       for (const prompt of promptsOf(f).slice(before)) {
         assert.ok(
           prompt.includes(
-            `\n${since(UNCHANGED_TARGET, ["R1-F002 § Notes"])}\n\n### Inspection`
+            `\n${since(UNCHANGED_TARGET, ["R1-F002 § Notes"])}\n\nRequest ID: `
           ),
           prompt
         );
@@ -1888,11 +1896,19 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
       [
         `- ${front.id}`,
         "  - Fix choice: alternative: use X",
-        `  - Defect: ${front.defect}`,
         `  - Alternate fix: ${defined(front.alternateFixes?.[0])}`,
       ].join("\n"),
-      `- ${back.id}\n  - Fix choice: proposed`,
     ];
+
+    // The stored packet keeps the Defect line; the render drops it where Settled shows the defect whole. The proposed `back` choice has no entry.
+    const stored = [...expected];
+
+    stored[stored.length - 1] = [
+      `- ${front.id}`,
+      "  - Fix choice: alternative: use X",
+      `  - Defect: ${front.defect}`,
+      `  - Alternate fix: ${defined(front.alternateFixes?.[0])}`,
+    ].join("\n");
 
     assert.deepEqual(readRound(f, 2).interRound, {
       diff: interDiffText(f),
@@ -1900,7 +1916,7 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
         { id: front.id, locus: "§ Work" },
         { id: back.id, locus: "§ Notes" },
       ],
-      packet: expected,
+      packet: stored,
     });
 
     const delivered = promptsOf(f).slice(before);
@@ -1919,7 +1935,36 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
   }
 });
 
-test("packet: a code round 2 holds fix entries only and lists no files", async () => {
+test("packet: a plan round 2 neither lists nor counts a cited path the plan declares [NEW] and still reports an unplanned missing path", async () => {
+  const f = await fixture();
+
+  try {
+    packetGit(f, "+Creates `src/work.ts:3`; cites `nowhere.ts`.\n", []);
+    script(f, () => CLEAN);
+    const firstRun = await f.call();
+    assert.equal(firstRun.exit, 0);
+    changeInput(f);
+    const before = f.launches.length;
+    const second = await f.call();
+    assert.equal(second.exit, 0, JSON.stringify(f.output()));
+
+    const expected = [
+      "Citation check: 0 resolved, 1 unresolved, 0 withheld.",
+      "- `nowhere.ts`: no match",
+    ];
+
+    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+
+    for (const prompt of promptsOf(f).slice(before)) {
+      assert.deepEqual(renderedPacket(prompt), expected);
+      assert.doesNotMatch(prompt, /src\/work\.ts:3/u);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet: a code round 2 lists no files and no entry for a proposed fix choice", async () => {
   const f = await fixture();
 
   try {
@@ -1956,17 +2001,14 @@ test("packet: a code round 2 holds fix entries only and lists no files", async (
     const second = await f.call("code", "main..feature", "low");
     assert.equal(second.exit, 0, JSON.stringify(second.output));
 
-    const expected = `${FIX_HEADER}\n- R1-F001\n  - Fix choice: proposed`;
     const range = "`git diff feature-1 feature-2`";
     const delivered = promptsOf(f).slice(before);
     assert.ok(delivered.length > 0);
 
     for (const prompt of delivered) {
-      assert.ok(
-        prompt.includes(`${sinceStandard(range)}\n${expected}\n`),
-        prompt
-      );
+      assert.ok(prompt.includes(`${sinceStandard(range)}\n`), prompt);
       assert.doesNotMatch(prompt, /Changed citations|Citation check/u);
+      assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
     }
 
     assert.equal(
@@ -2023,6 +2065,7 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
     const second = await f.call();
     assert.equal(second.exit, 0);
     assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
+    assert.equal(readRound(f, 2).narrowed, undefined);
     assert.equal(readRound(f, 2).interRound?.packet, undefined);
 
     const delivered = promptsOf(f).slice(before);
@@ -2030,7 +2073,7 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
 
     for (const prompt of delivered) {
       assert.ok(prompt.includes(SINCE), prompt);
-      assert.doesNotMatch(prompt, /Accepted-fix choices|Fix choice:/u);
+      assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
     }
   } finally {
     f.cleanup();
@@ -2225,7 +2268,7 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
 
     for (const finding of plain) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await acceptWith(f, finding.id, "proposed");
+      await acceptWith(f, finding.id, "alternative: plain form");
     }
 
     changeInput(f);
@@ -2264,11 +2307,10 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
     const entryOf = (id: string) =>
       defined(entries.find((entry) => entry.startsWith(`- ${id}\n`)));
 
-    // A proposed choice renders its fix-choice line and alternate, and no defect.
+    // A proposed choice with an alternate renders the alternate only: no choice line, no defect.
     const blankLines = entryOf(blank.id).split("\n");
     assert.deepEqual(blankLines, [
       `- ${blank.id}`,
-      "  - Fix choice: proposed",
       "  - Alternate fix: Blank alternate",
     ]);
 
@@ -4564,6 +4606,144 @@ test("the reviewed round is the last done round that is not confirmation-only", 
     const latest = defined(reviewedRound(completedReviewRounds(f.session)));
 
     assert.deepEqual([latest.round, latest.generation], [4, 2]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: Summary bound and stored narrowing
+
+test("round summary keeps the whole review ID until the byte cap leaves no room, then clips it to 40 bytes", async () => {
+  for (const [length, whole] of [
+    [400, true],
+    [1200, false],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      roomy(f);
+      const target = `main..${"f".repeat(length)}`;
+
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.run = (argv) => {
+        if (argv[1] === "rev-parse") {
+          return Promise.resolve({
+            exit: 0,
+            stdout: argv.at(-1) === "main^{commit}" ? "main-id" : "head-id",
+            stderr: "",
+          });
+        }
+
+        return Promise.resolve({
+          exit: 0,
+          stdout: argv[1] === "diff" ? "src/a.ts\0" : "",
+          stderr: "",
+        });
+      };
+
+      script(f, () => CLEAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call("code", target, "low");
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+      const { review } = narrow(result.value, withFields({ review: text }));
+      const { summary } = result.output;
+
+      assert.ok(bytes(summary) <= 2048);
+      assert.equal(
+        summary.includes(`review ${review} round`),
+        whole,
+        String(length)
+      );
+
+      if (whole) {
+        // Between the old 1,021 B threshold and the byte cap the ID stays whole.
+        assert.ok(bytes(summary) > 1021, String(bytes(summary)));
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+// SECTION: Native-only prompt and stored round of an earlier version
+
+const nativeOnlyHost = (f: RoundFixture) => {
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: {
+        codex: {
+          nativeSubagentsOnly: true,
+          targets: [{ low: { model: "native", effort: "high" } }],
+        },
+      },
+      phases: {
+        "plan-review": {
+          targets: { low: 0, medium: 1 },
+          rounds: { low: 0, medium: 2 },
+        },
+      },
+    })
+  );
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  f.deps.orchestrator = {
+    platform: "codex",
+    model: "native",
+  } as typeof f.deps.orchestrator;
+};
+
+const nativeSlot = (result: { value: unknown }) =>
+  defined(
+    narrow(
+      result.value,
+      withFields({
+        pending: listOf(withFields({ promptPath: text, replyPath: text })),
+      })
+    ).pending[0]
+  );
+
+test("a native-only review prompt holds the safety scope, one reply-file exception and the read-only sentence, and forbids no write the exception allows", async () => {
+  const f = await fixture();
+
+  try {
+    nativeOnlyHost(f);
+    const pending = await f.call();
+    assert.equal(pending.output.reason, "native-pending");
+    const slot = nativeSlot(pending);
+    const prompt = fs.readFileSync(slot.promptPath, "utf-8");
+    const exception = prompt.indexOf("[REPLY FILE EXCEPTION]");
+
+    assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
+    assert.match(prompt, /\[SESSION ARTIFACTS\]/u);
+    assert.equal(prompt.split("[REPLY FILE EXCEPTION]").length, 2);
+    assert.ok(prompt.includes(`\`${slot.replyPath}\``));
+    assert.equal(prompt.split(READ_ONLY).length, 2);
+    assert.ok(prompt.indexOf(READ_ONLY) < exception);
+    assert.doesNotMatch(prompt, /Edit no files|Do not edit|write the ledger/iu);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a round file of an earlier version, with a turn target and no narrowed field, reads and resumes", async () => {
+  const f = await fixture();
+
+  try {
+    nativeOnlyHost(f);
+    const pending = await f.call();
+    assert.equal(pending.output.reason, "native-pending");
+    const slot = nativeSlot(pending);
+    const file = path.join(f.directory, "round-1", "round.json");
+    const stored = readJson(file, jsonObject);
+    assert.equal("narrowed" in stored, false);
+    fs.writeFileSync(file, JSON.stringify({ ...stored, turnTarget: 8 }));
+    fs.writeFileSync(slot.replyPath, CLEAN);
+
+    const settled = await f.call();
+
+    assert.equal(settled.exit, 0, JSON.stringify(settled.output));
+    assert.equal(readRound(f, 1).round, 1);
   } finally {
     f.cleanup();
   }

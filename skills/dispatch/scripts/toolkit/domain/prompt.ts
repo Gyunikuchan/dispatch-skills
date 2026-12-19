@@ -51,6 +51,13 @@ const clip = (value: string, limit: number) =>
 
 const head = (value: string) => value.split(/\r\n|\n|\r/u)[0] ?? "";
 
+const ROW_CLIP = 120;
+
+/** Whether the accepted row of `entry` prints its defect whole: a MUST row does, and any other row keeps its first line cut at `ROW_CLIP`. */
+export const showsDefectWhole = (entry: Settled) =>
+  entry.severity === "MUST" ||
+  (head(entry.defect) === entry.defect && entry.defect.length <= ROW_CLIP);
+
 const DUPLICATE_OF = new RegExp(
   String.raw`duplicate\s+of\s+(?<cap1>${FINDING_ID_SOURCE})`,
   "iu"
@@ -78,7 +85,7 @@ export const settledSection = (
   // Reviewers must re-read rejected and deferred text in full; accepted rows include the ruling rationale; duplicate rows need only identity.
   const row = (entry: SettledEntry) => {
     if (isDecision(entry)) {
-      return `- ${entry.id} — user decision: ${clip(head(entry.summary), 120)} — quote: "${clip(head(entry.quote), 120)}"`;
+      return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
     }
 
     const suffix =
@@ -86,11 +93,10 @@ export const settledSection = (
         ? ` (reviewed revision ${entry.revision})`
         : "";
 
-    const firstLine = entry.defect.split(/\r\n|\n|\r/u)[0] ?? "";
-    const reasonLine = entry.reason.split(/\r\n|\n|\r/u)[0] ?? "";
+    const reasonLine = head(entry.reason);
 
     if (entry.ruling === "accepted") {
-      return `- ${entry.id} ${entry.locus}: ${entry.severity === "MUST" ? entry.defect : clip(firstLine, 120)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, 120)}` : ""}${suffix}${ratingTag(entry.rating)}`;
+      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${suffix}${ratingTag(entry.rating)}`;
     }
 
     if (entry.ruling === "duplicate") {
@@ -106,7 +112,7 @@ export const settledSection = (
 
       return target !== undefined && target !== ""
         ? `- ${entry.id} ${entry.locus} — duplicate of ${target}${suffix}`
-        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, 120)}${suffix}`;
+        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}${suffix}`;
     }
 
     return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${suffix}${ratingTag(entry.rating)}`;
@@ -130,7 +136,7 @@ const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
       ]
     : ["No accepted findings since the previous round."];
 
-/** The section's text serves both prompt builders; the compact confirmation prompt has no template to carry it. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
+/** The section's text serves both prompt builders. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
 export const interRoundSection = (info: InterRound, includeAccepted = true) => {
   const list = includeAccepted
     ? acceptedLines(info.accepted)
@@ -156,7 +162,7 @@ export const delegatePrompt = (
     "",
     ...(context.trim() ? ["### Context", context.trim(), ""] : []),
     "### Evidence",
-    "Read the workspace; edit no files and launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.",
+    "Work read-only: output only your reply; launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.",
     "",
     "### Stop condition",
     `Stop once the objective is answered or evidence is exhausted; say what remains unknown.${native ? "" : " Platform delegates receive a `[DEADLINE]` line: return your final answer before it, and if a wrap-up prompt arrives before the run deadline, stop tool calls and answer from work completed so far."}`,

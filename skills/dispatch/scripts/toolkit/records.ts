@@ -8,6 +8,10 @@ import { ARTIFACT_KINDS } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { CONCERN_ID, GRADES } from "./claim-table.ts";
 import {
+  isLiteNoteKey,
+  unfilledPlaceholder,
+} from "./domain/fix-review-lite.ts";
+import {
   CEILING_ID,
   ceilingReview,
   CONCERN_SUBJECT,
@@ -657,6 +661,22 @@ const checkIncrementKey = ({ by, key, data }: Authored) => {
   }
 };
 
+/** A lite note that an agent appends must hold no unfilled skeleton field. A tool-minted skip note is exempt: its reason is the user's own text. */
+const checkLiteNotePlaceholder = ({ by, key, data }: Authored) => {
+  const found =
+    by !== "tool" && isLiteNoteKey(key) && typeof data["text"] === "string"
+      ? unfilledPlaceholder(data["text"])
+      : null;
+
+  if (found !== null) {
+    throw new ToolError(
+      1,
+      "invalid-record",
+      `data.text holds the unfilled placeholder ${found}; fill it or put literal text in backticks`
+    );
+  }
+};
+
 // SECTION: Kind registry
 // One entry per ledger kind, in `KINDS` order: data fields (or one entry per phase), optional fields, cross-field rules, authorship and key rule. Every list below and the record type derive from it.
 
@@ -698,6 +718,8 @@ interface Authorship {
   readonly after?: (record: Authored) => void;
   /** `required`: an append carries `key`; a function checks the key of an append. Stored rows skip key rules. */
   readonly key?: "required" | ((record: Authored) => void);
+  /** Rules that only an append runs, so a ledger that holds a row from an older toolkit still reads. */
+  readonly onAppend?: (record: Authored) => void;
 }
 
 interface FlatContract extends DataContract, Authorship {
@@ -799,6 +821,7 @@ const LEDGER_KINDS = {
       }
     },
     key: "required",
+    onAppend: checkLiteNotePlaceholder,
   },
   edit: {
     fields: {
@@ -1163,6 +1186,7 @@ export function validateRecord(
 
   if (!stored) {
     checkKey(contract, value);
+    contract.onAppend?.(value);
   }
 
   return record;

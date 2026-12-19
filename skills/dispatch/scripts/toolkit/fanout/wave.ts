@@ -16,6 +16,7 @@ import {
   atomic,
   mergeBlocked,
   persistDeferredMarker,
+  reportOf,
   savedOrphans,
   throwRejected,
 } from "./state.ts";
@@ -212,9 +213,7 @@ export const runNativeWave = async (
       slot: RosterSlot,
       existing: Extract<SlotOutcome, { state: "native" }>
     ) => {
-      const report = nativeFailures.find(
-        (entry) => entry.attempt === existing.attempt
-      );
+      const report = reportOf(nativeFailures, existing.attempt);
 
       if (report === undefined) {
         persistDeferredMarker(
@@ -240,9 +239,7 @@ export const runNativeWave = async (
         const existing = readSaved(slot.slot);
 
         if (existing?.state === "native") {
-          const report = nativeFailures.find(
-            (entry) => entry.attempt === existing.attempt
-          );
+          const report = reportOf(nativeFailures, existing.attempt);
 
           if (report) {
             // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
@@ -453,9 +450,7 @@ export const runNativeWave = async (
           continue;
         }
 
-        const report = nativeFailures.find(
-          (entry) => entry.attempt === saved.attempt
-        );
+        const report = reportOf(nativeFailures, saved.attempt);
 
         if (!report) {
           continue;
@@ -524,9 +519,7 @@ export const runNativeWave = async (
           // Saved native-only attempts match reports here too: a host change
           // must not replay the old attempt as pending when its BLOCKED
           // report arrived with the resume.
-          const report = nativeFailures.find(
-            (entry) => entry.attempt === saved.attempt
-          );
+          const report = reportOf(nativeFailures, saved.attempt);
 
           if (report) {
             matchedReportAttempts.add(report.attempt);
@@ -628,9 +621,7 @@ export const runNativeWave = async (
         continue;
       }
 
-      const report = nativeFailures.find(
-        (entry) => entry.attempt === saved.attempt
-      );
+      const report = reportOf(nativeFailures, saved.attempt);
 
       if (!report) {
         continue;
@@ -874,9 +865,7 @@ export const runNativeWave = async (
 
         const nativeSaved = saved;
 
-        const report = nativeFailures.find(
-          (entry) => entry.attempt === nativeSaved.attempt
-        );
+        const report = reportOf(nativeFailures, nativeSaved.attempt);
 
         if (report) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
@@ -941,9 +930,7 @@ export const runNativeWave = async (
           continue;
         }
 
-        const report = nativeFailures.find(
-          (entry) => entry.attempt === nativeSaved.attempt
-        );
+        const report = reportOf(nativeFailures, nativeSaved.attempt);
 
         if (report) {
           runFallback(

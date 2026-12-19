@@ -11,6 +11,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { PhasePolicy } from "../../../skills/dispatch/scripts/policy/roster.ts";
@@ -123,6 +124,25 @@ const nativeOf = (outcome: SlotOutcome | undefined) => {
   assert.equal(outcome?.state, "native");
 
   return outcome;
+};
+
+/** A native-only prompt file holds the safety scope, one write exception and one reply section, all naming that slot's own reply path. */
+const assertWrappedNativePrompt = (
+  native: Extract<SlotOutcome, { state: "native" }>
+) => {
+  const prompt = fs.readFileSync(native.promptPath, "utf-8");
+  const exceptions = prompt.match(/^\[REPLY FILE EXCEPTION\].*$/gmu) ?? [];
+  const sections = prompt.match(/^## Native reply\n\nWork in /gmu) ?? [];
+
+  assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
+  assert.match(prompt, /\[SESSION ARTIFACTS\]/u);
+  assert.equal(exceptions.length, 1);
+  assert.ok(exceptions[0]?.includes(`\`${native.replyPath}\``));
+  assert.equal(sections.length, 1);
+  assert.equal(
+    prompt.split(`to \`${native.replyPath}\`; do not return it inline`).length,
+    2
+  );
 };
 
 const hasBlockedReason = (outcome: unknown, reasonHash: string) =>
@@ -4353,6 +4373,38 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
   }
 });
 
+test("a native-only slot prompt holds the safety scope and one reply file, also when the review text quotes a reply heading", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "codex", model: null };
+    const dir = path.join(f.session, "native-only-wrap");
+
+    const [outcome] = await fanOut(
+      {
+        dir,
+        slots: [slot("codex", "good", false, true)],
+        prompt: "question\n\n## Native reply\nquoted by the review text",
+        validate,
+        quota,
+        sessionRoot: f.session,
+        nativeFirstPlatforms: [],
+      },
+      f.deps
+    );
+
+    const native = nativeOf(outcome);
+    assert.ok(native.state === "native");
+    assertWrappedNativePrompt(native);
+    assert.match(
+      fs.readFileSync(native.promptPath, "utf-8"),
+      /question\n\n## Native reply\nquoted by the review text/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -4455,10 +4507,11 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       "the cli failure mints the host native-only reserve"
     );
     assert.ok(substitute.attempt.startsWith("codex[0]#"));
-    assert.match(
-      fs.readFileSync(path.join(dir, "prompts", "agy[0].md"), "utf-8"),
-      /## Native reply/u,
-      "the reserve mint appends the native reply section to the base prompt"
+    assertWrappedNativePrompt(substitute);
+    assert.equal(
+      substitute.promptPath,
+      path.join(dir, "prompts", "agy[0].md"),
+      "the reserve mint wraps the logical slot's base prompt file"
     );
     fs.writeFileSync(nativeClaude.replyPath, "native answer");
     const consumed = await fanOut(waveInput, f.deps);

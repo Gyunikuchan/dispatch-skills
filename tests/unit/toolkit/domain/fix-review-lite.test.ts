@@ -10,6 +10,7 @@ import {
   nextNoteOrdinal,
   skipBlockers,
   parseLiteNote,
+  unfilledPlaceholder,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 
 const added = (...lines: string[]) =>
@@ -183,15 +184,13 @@ test("fix-review-lite consumer search builds excludes, globs and display text", 
   );
 });
 
-test("lite note skeleton renders the claim grammar with its kind for every review kind", () => {
+test("lite note skeleton renders the kind alone for every review kind", () => {
   for (const kind of ["plan", "design", "code", "sync"] as const) {
     assert.deepEqual(liteNoteSkeleton(kind, `key-${kind}`), {
       kind: "note",
       by: "orchestrator",
       key: `key-${kind}`,
-      data: {
-        text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
-      },
+      data: { text: `kind ${kind}` },
     });
   }
 });
@@ -241,23 +240,41 @@ const HASH = `sha256:${"a".repeat(64)}`;
 test("lite note skeleton prefixes the reviewed mode and hash only when it is given a hash", () => {
   assert.equal(
     liteNoteSkeleton("plan", "k", HASH).data.text,
-    `mode=reviewed; hash=${HASH}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`
+    `mode=reviewed; hash=${HASH}; kind plan`
   );
   assert.equal(
-    liteNoteSkeleton("design", "k", HASH).data.text.startsWith(
-      `mode=reviewed; hash=${HASH}; kind design;`
-    ),
-    true
+    liteNoteSkeleton("design", "k", HASH).data.text,
+    `mode=reviewed; hash=${HASH}; kind design`
   );
 });
 
+test("the skeleton of a plan or design kind parses as a filled reviewed note", () => {
+  for (const kind of ["plan", "design"] as const) {
+    assert.deepEqual(
+      parseLiteNote(liteNoteSkeleton(kind, "k", HASH).data.text),
+      { mode: "reviewed", hash: HASH }
+    );
+  }
+});
+
 test("lite note parser reads the mode and hash of a reviewed or skipped note and nothing else", () => {
-  assert.deepEqual(
-    parseLiteNote(
-      `mode=reviewed; hash=${HASH}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`
-    ),
-    { mode: "reviewed", hash: HASH }
-  );
+  const reviewed = { mode: "reviewed", hash: HASH };
+
+  for (const text of [
+    `mode=reviewed; hash=${HASH}; kind plan`,
+    `mode=reviewed; hash=${HASH}; kind design; rejected R1-F001: \`a.ts:3\` reads it`,
+    `mode=reviewed; hash=${HASH}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`,
+    `mode=reviewed; hash=${HASH}; kind plan; Map<string, T> keeps order`,
+    `mode=reviewed; hash=${HASH}; kind plan; rejected R1-F001: a\nrejected R1-F002: b`,
+    `mode=reviewed; hash=${HASH}; kind plan; `,
+  ]) {
+    assert.deepEqual(parseLiteNote(text), reviewed, text);
+  }
+
+  assert.deepEqual(parseLiteNote(`mode=skipped; hash=${HASH}; reason=<n> a`), {
+    mode: "skipped",
+    hash: HASH,
+  });
   assert.deepEqual(parseLiteNote(`mode=skipped; hash=${HASH}; reason=a; b`), {
     mode: "skipped",
     hash: HASH,
@@ -268,6 +285,10 @@ test("lite note parser reads the mode and hash of a reviewed or skipped note and
     "checked",
     `mode=reviewed; hash=${HASH}; raised 1`,
     `mode=reviewed; hash=${HASH}; kind code; raised 1`,
+    `mode=reviewed; hash=${HASH}; kind plans`,
+    `mode=reviewed; hash=${HASH}; kind plan raised 1`,
+    `mode=reviewed; hash=${HASH}; kind plan; raised <n>; confirmed <n>`,
+    `mode=reviewed; hash=${HASH}; kind plan; rejected <id: evidence | none>`,
     `mode=skipped; hash=${HASH}; kind plan; raised 1`,
     `mode=skipped; hash=${HASH}; reason=`,
     `mode=skipped; hash=${HASH}; reason=a\nb`,
@@ -278,6 +299,36 @@ test("lite note parser reads the mode and hash of a reviewed or skipped note and
     undefined,
   ]) {
     assert.equal(parseLiteNote(text), null, String(text));
+  }
+});
+
+test("a placeholder is angle-bracket text that opens at a letter or digit, closes after no space and follows no word character, outside code spans", () => {
+  for (const text of [
+    "raised <n>",
+    "hash <64 hex>",
+    "<raised>/<confirmed>",
+    "rejected <id: evidence | none>",
+    "`ok` then <n>",
+    "(<n>)",
+  ]) {
+    assert.notEqual(unfilledPlaceholder(text), null, text);
+  }
+
+  assert.equal(unfilledPlaceholder("<raised>/<confirmed>"), "<raised>");
+
+  for (const text of [
+    "Map<string, T> keeps order",
+    "took <4 ms and >3 runs",
+    "a < b and c > d",
+    "rejected `<id: evidence | none>`",
+    "see `<n>` and `<64 hex>`",
+    "<>",
+    "< n>",
+    "<n >",
+    "<-- arrow",
+    "",
+  ]) {
+    assert.equal(unfilledPlaceholder(text), null, text);
   }
 });
 

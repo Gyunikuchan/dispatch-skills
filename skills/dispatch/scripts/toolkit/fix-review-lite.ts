@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
@@ -58,6 +59,7 @@ import {
   inputDiff,
   listFiles,
   packetScope,
+  plannedNewPaths,
   resolveCitations,
   safeText,
   sensitiveScan,
@@ -84,18 +86,6 @@ import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
 
-const readText = (file: string) => {
-  try {
-    return fs.readFileSync(file, "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return null;
-    }
-
-    throw error;
-  }
-};
-
 const list = (items: readonly string[]) =>
   items.length ? items.join("\n") : "- None.";
 
@@ -119,13 +109,13 @@ const briefSources = (round: Round, artifact: string) => {
     );
   }
 
-  const specText = readText(specPath);
+  const specText = readTextIfPresent(specPath);
 
   if (specText === null) {
     throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
   }
 
-  const source = readText(artifact);
+  const source = readTextIfPresent(artifact);
 
   if (source === null) {
     throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
@@ -248,7 +238,7 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
     }
 
     // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
-    const input = readText(reviewerInputPath(reviewDir, round.number));
+    const input = readTextIfPresent(reviewerInputPath(reviewDir, round.number));
 
     if (input === governedText(source)) {
       throw new ToolError(4, "nothing-to-review", NO_CHANGE);
@@ -462,7 +452,7 @@ const planDesignCollector = async (
   if (artifactHash("spec", specText) === specHash) {
     specLine = `Governing spec: \`${specPath}\`.`;
   } else {
-    const reviewed = readText(snapshot);
+    const reviewed = readTextIfPresent(snapshot);
     specLine =
       reviewed !== null && artifactHash("spec", reviewed) === specHash
         ? `Governing spec: \`${specPath}\`, changed since the round. Reviewed spec text: \`${snapshot}\`.`
@@ -508,6 +498,7 @@ const planDesignCollector = async (
         diff: diff.stdout,
         listing,
         scope,
+        planned: kind === "plan" ? plannedNewPaths(source) : new Set<string>(),
       });
 
       const { kept, unresolved } = citations;
@@ -525,10 +516,14 @@ const planDesignCollector = async (
           "- Citations from the diff's added lines. Read each with its enclosing section or symbol:",
           "",
           list(kept),
-          "",
-          "- Unresolved citations. You may read their listed matches:",
-          "",
-          unresolved.length ? list(unresolved) : "- none",
+          ...(unresolved.length
+            ? [
+                "",
+                "- Unresolved citations. You may read their listed matches:",
+                "",
+                list(unresolved),
+              ]
+            : []),
         ].join("\n"),
         excludes: scan.excludes,
         withheld,
@@ -957,8 +952,8 @@ const codeCollector = (
   };
 };
 
-/** The quality-bar lines and grounding rules every lite brief carries, as template slots. */
-const barSlots = (ctx: HandlerContext) => {
+/** The quality-bar lines and grounding rules every lite brief carries, as template slots; a plan or design brief adds the line that sets its altitude, which a code or sync brief has no use for. */
+const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
   const grounding = artifactSections(
     fs.readFileSync(
       path.join(templatesDir(ctx.deps.skillRoot), "review-severity.md"),
@@ -975,6 +970,10 @@ const barSlots = (ctx: HandlerContext) => {
     proportionality: briefBarBullet(ctx.deps.skillRoot, "proportionality"),
     grounding,
     evidence: briefBarBullet(ctx.deps.skillRoot, "evidence"),
+    altitude:
+      kind === "plan" || kind === "design"
+        ? `\n${briefBarBullet(ctx.deps.skillRoot, kind)}`
+        : "",
   };
 };
 
@@ -1001,14 +1000,17 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
     );
 
     const slots = {
-      ...barSlots(ctx),
+      ...barSlots(ctx, collector.kind),
       subject: collected.subject,
       questions: collected.questions.join("\n"),
       repositoryRoot: safeText(
         collected.root ?? canonical(ctx.manifest.repositoryRoot)
       ),
       inputs: collected.inputs,
-      withheld: list(collected.withheld),
+      // The block stays out when no path is withheld, so the brief names no empty list.
+      withheld: collected.withheld.length
+        ? `\n\n- Withheld paths. Never read them, even as a search hit:\n\n${list(collected.withheld)}`
+        : "",
       consumerSearch: consumerSearchText(collected.excludes),
       replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
@@ -1226,11 +1228,11 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
       );
     }
 
-    const input = readText(
+    const input = readTextIfPresent(
       reviewerInputPath(reviewDirectory(ctx.session, owed.review), owed.round)
     );
 
-    const source = readText(bound.artifact);
+    const source = readTextIfPresent(bound.artifact);
 
     if (input === null || source === null) {
       throw new ToolError(

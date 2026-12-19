@@ -180,8 +180,7 @@ const SYNC_FILES = {
   "second.txt": "second\n",
 };
 
-const SYNC_SKELETON_TEXT =
-  "kind sync; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>";
+const SYNC_SKELETON_TEXT = "kind sync";
 
 // One integrated increment: the writer changes src/file.ts and the integration holds it.
 const integratedRepo = async (files: Record<string, string> = SYNC_FILES) => {

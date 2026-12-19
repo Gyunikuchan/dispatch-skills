@@ -57,7 +57,6 @@ test("code review prompt renders the bound plan line and fills the walkthrough p
       spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
       artifact: "worktree",
       scope: "Full review",
-      turnTarget: 10,
       round: 1,
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
       ...(planPath && { planPath }),
@@ -85,17 +84,13 @@ test("review-prompt.md frame orders static slots before per-round slots", () => 
   // NOTE: anchor: assembleTemplate fills these slot markers; static slots precede per-round slots for cache reuse.
   const staticOrder = [
     "<<slot:opener>>",
+    "<<slot:readonly>>",
     "<<slot:inspection>>",
     "<<slot:quality>>",
     "<<slot:closing>>",
   ].map(at);
 
-  const volatileOrder = [
-    "<<slot:rereview>>",
-    "<<slot:preregister>>",
-    "<Review Scope>",
-    "<Tool Turn Budget>",
-  ].map(at);
+  const volatileOrder = ["<<slot:rereview>>", "<Review Scope>"].map(at);
 
   assert.deepEqual(
     [...staticOrder, ...volatileOrder],
@@ -109,7 +104,6 @@ test("a rendered review prompt lists its per-round sections before the closing C
     spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
     artifact: "work.plan.md",
     scope: "Re-review round 2",
-    turnTarget: 10,
     round: 2,
     designContext: "\n\n### Approved technical-design context\nBody.\n",
     settled: [
@@ -134,7 +128,7 @@ test("a rendered review prompt lists its per-round sections before the closing C
     "Since the previous round",
     "Context",
   ]);
-  assert.match(prompt.trimEnd(), /- Advisory Tool Turn Target: 10$/u);
+  assert.match(prompt.trimEnd(), /- Scope: Re-review round 2$/u);
 });
 
 test("fix-review-lite-brief.md puts the bar placeholders above the per-round placeholders", () => {
@@ -145,7 +139,7 @@ test("fix-review-lite-brief.md puts the bar placeholders above the per-round pla
 
   // NOTE: anchor: fix-review-lite.ts fills these placeholders; static bars precede per-round inputs for cache reuse.
   const order = [
-    "{{fixBar}}\n{{proportionality}}\n{{grounding}}",
+    "{{fixBar}}\n{{proportionality}}{{altitude}}\n{{grounding}}",
     "{{evidence}}",
     "{{withheld}}",
   ].map((marker) => brief.indexOf(marker));

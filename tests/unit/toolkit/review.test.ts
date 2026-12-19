@@ -1068,7 +1068,6 @@ const seedCompletedRound = (
       hash: artifactHash("spec", fs.readFileSync(f.spec, "utf-8")),
     },
     target: artifactHash("plan", plan),
-    turnTarget: 8,
     artifactPath: fs.realpathSync.native(f.plan),
   };
 
@@ -3125,11 +3124,15 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         assert.ok(prompt.includes(expected), expected);
       }
 
-      assert.match(prompt, /read-only/iu);
-      assert.match(prompt, /Do not edit/iu);
+      assert.ok(
+        prompt.includes(
+          // NOTE: parity: the confirmation prompt holds the read-only sentence once.
+          "Work read-only: output only your reply; launch no subagents."
+        )
+      );
       assert.match(prompt, /Request ID: `R1-F001`/u);
       assert.doesNotMatch(prompt, /### Review against/u);
-      assert.doesNotMatch(prompt, /Advisory Tool Turn Target/u);
+      assert.doesNotMatch(prompt, /turn target/iu);
     } finally {
       f.cleanup();
     }
@@ -5000,40 +5003,28 @@ test("review run --note at the ceiling appends the note and still returns the ce
   }
 });
 
-test("turn target scales with the changed paths but stays within 12 and 32", async () => {
-  for (const [paths, expected] of [
-    [1, 12],
-    [4, 14],
-    [20, 32],
-  ] as const) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    const f = await fixture();
+test("a round file stores no turn target and no narrowed flag for a full round of a 20-task plan", async () => {
+  const f = await fixture();
 
-    try {
-      fs.writeFileSync(
-        f.plan,
-        taskPlan(
-          Array.from({ length: paths }, (_, index) => [
-            `T${index + 1}`,
-            `Task ${index + 1}`,
-            "Keep it small.",
-          ])
-        )
-      );
+  try {
+    fs.writeFileSync(
+      f.plan,
+      taskPlan(
+        Array.from({ length: 20 }, (_, index) => [
+          `T${index + 1}`,
+          `Task ${index + 1}`,
+          "Keep it small.",
+        ])
+      )
+    );
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await f.call("plan", f.plan);
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-      assert.equal(
-        narrow(f.read(1, "round.json"), withFields({ turnTarget: numeric }))
-          .turnTarget,
-        expected,
-        `${paths} paths`
-      );
-    } finally {
-      f.cleanup();
-    }
+    const result = await f.call("plan", f.plan);
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    const round = narrow(f.read(1, "round.json"), jsonObject);
+    assert.equal("turnTarget" in round, false);
+    assert.equal("narrowed" in round, false);
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -5099,6 +5090,51 @@ test("review run reports an earlier accepted round that has no lite note as skip
   }
 });
 
+// NOTE: the name lengths place the bare summary near 1.0 KB and near the cap, so the ~110 B owed-lite prefix fits the 2,048 B cap only for the first.
+test("review run prefixes the owed-lite warning while the summary fits the byte cap and keeps the bare summary above it", async () => {
+  for (const [length, prefixed] of [
+    [450, true],
+    [1850, false],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await acceptedRoundOne(f);
+
+      const other = path.join(
+        path.dirname(f.plan),
+        `${"o".repeat(length)}.plan.md`
+      );
+
+      fs.writeFileSync(other, planSource("Another body."));
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call("plan", other);
+      assert.equal(result.exit, 0, JSON.stringify(result));
+
+      const { summary } = f.output();
+      const size = Buffer.byteLength(summary, "utf-8");
+
+      assert.ok(size <= SUMMARY_MAX_BYTES, String(size));
+      assert.equal(
+        summary.startsWith("warning: fix-review-lite skipped"),
+        prefixed,
+        String(size)
+      );
+      assert.match(defined(runValue(f).warning), /fix-review-lite skipped/u);
+
+      if (prefixed) {
+        // The old 1,024 B bound would have dropped this prefix.
+        assert.ok(size > 1024, String(size));
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("review run keeps the adjudication hint when an earlier round was skipped", async () => {
   const f = await fixture();
 
@@ -5152,6 +5188,39 @@ test("review run --note refuses an orchestrator note that declares mode=skipped 
 
     assert.deepEqual(result, { exit: 1, reason: "invalid-input" });
     assert.deepEqual(durableState(f), before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note refuses an unfilled skeleton and writes nothing, then takes the filled note and clears the owed review", async () => {
+  const f = await fixture();
+
+  try {
+    await acceptedRoundOne(f);
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
+
+    const before = durableState(f);
+
+    const refused = await runPlan(f, "medium", [
+      "--note",
+      noteFile(
+        f,
+        `mode=reviewed; hash=${hashOfPlan(f)}; kind plan; raised <n>`
+      ),
+    ]);
+
+    assert.deepEqual(refused, { exit: 1, reason: "invalid-record" });
+    assert.deepEqual(durableState(f), before);
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
+
+    const noted = await runPlan(f, "medium", [
+      "--note",
+      noteFile(f, `mode=reviewed; hash=${hashOfPlan(f)}; kind plan`),
+    ]);
+
+    assert.equal(noted.exit, 4);
+    assert.equal(await resumeReason(f), "approval-pending");
   } finally {
     f.cleanup();
   }

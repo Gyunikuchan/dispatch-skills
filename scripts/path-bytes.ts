@@ -341,18 +341,18 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place.
   design: {
-    distinct: 55_131,
-    workload: 55_131,
-    editableDistinct: 43_945,
-    editableWorkload: 43_945,
+    distinct: 55_123,
+    workload: 55_123,
+    editableDistinct: 43_937,
+    editableWorkload: 43_937,
   },
   review: {
-    distinct: 33_822,
-    workload: 33_822,
-    editableDistinct: 23_935,
-    editableWorkload: 23_935,
+    distinct: 33_814,
+    workload: 33_814,
+    editableDistinct: 23_927,
+    editableWorkload: 23_927,
   },
   verify: {
     distinct: 19_129,
@@ -362,17 +362,17 @@ export const BASELINE: Record<PathName, Figures> = {
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_835,
-    workload: 59_835,
-    editableDistinct: 47_651,
-    editableWorkload: 47_651,
+    distinct: 59_809,
+    workload: 59_809,
+    editableDistinct: 47_643,
+    editableWorkload: 47_643,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_138,
-    workload: 61_138,
-    editableDistinct: 47_715,
-    editableWorkload: 47_715,
+    distinct: 61_130,
+    workload: 61_130,
+    editableDistinct: 47_707,
+    editableWorkload: 47_707,
   },
 };
 
@@ -990,16 +990,16 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "test-cleanup brief", portable: 5337 },
   // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the brief is one verifier lead brief with principles first and verify types as examples, so it holds no lane, assignment or test-edit text.
   { label: "verifier brief", portable: 6983 },
-  // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar.
-  { label: "fix-review-lite brief", portable: 3734 },
+  // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar, and the objective and the reading bound state each rule once, with the reply kinds in one list.
+  { label: "fix-review-lite brief", portable: 3725 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_257 },
-  // NOTE: round-1 prompts keep the `Pre-registration` line, which the plan and design figures include. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
-  { label: "review prompt (plan)", portable: 12_878 },
+  { label: "review prompt (code)", portable: 13_208 },
+  // NOTE: the shared frame states one inspection principle (judge from the spec and code first, then check callers and requirements at source) and one read-only sentence, and no round-1 prompt asks for an expected-change list. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
+  { label: "review prompt (plan)", portable: 12_664 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 12_730 },
+  { label: "review prompt (plan, native slot)", portable: 12_516 },
   // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset.
-  { label: "review prompt (design)", portable: 11_220 },
+  { label: "review prompt (design)", portable: 11_035 },
 ];
 
 export interface ReportOptions {
@@ -1185,7 +1185,6 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
           },
           artifact: layout.planPath,
           scope: REVIEW_PROMPT_INPUTS.plan["Review Scope"] ?? "",
-          turnTarget: Number(REVIEW_PROMPT_INPUTS.plan["Tool Turn Budget"]),
           round: 1,
           native: true,
         }),

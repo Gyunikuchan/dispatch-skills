@@ -1,13 +1,12 @@
 # Review prompt (shared frame)
 
-Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<<slot:NAME>>` from its kind block and the shared blocks (`qualityBar` output, `review-severity.md`).
+Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<<slot:NAME>>` from its kind block and the shared blocks (`qualityBar` output, `review-severity.md`, and the read-only, re-review and deadline sections below). The compact confirmation prompt renders `## Confirmation template` from the same read-only, request-rule and closed-decision sections.
 
 ## Prompt template
 
 Populate the template variables (kind blocks declare the rest):
 
 - `<User Focus Areas>` — structural `governing.finalFocusPaths`, or `General review` when absent or empty.
-- `<Tool Turn Budget>` — toolkit-computed advisory turn target.
 
 ````markdown
 <<slot:opener>>
@@ -16,21 +15,19 @@ Populate the template variables (kind blocks declare the rest):
 <<slot:against>>
 
 ### Inspection
-Read and search files; run read-only commands in the foreground. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
-Edit no files; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
-Read the whole spec at Spec Path first.
+<<slot:readonly>>
+Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 <<slot:inspection>>
-Findings apply to the captured revision and Scope. Inspect required callers, interfaces, host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
+Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 <<slot:quality>>
 
 ### Tags
 Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
-### Budget
-Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
+### Stop
+Stop when every governing target is judged and each finding is grounded.
 <<slot:deadline>>
-<<slot:budget>>
 
 ### Severity
 <<slot:rubric>>
@@ -52,15 +49,20 @@ Otherwise use status `FINDINGS`, every field per finding:
 
 <<slot:closing>>
 <<slot:rereview>>
-<<slot:preregister>>
 
 ### Context
 <<slot:context>>
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: <User Focus Areas>
 - Scope: <Review Scope>
-- Advisory Tool Turn Target: <Tool Turn Budget>
 ````
+
+## Read-only template
+
+```markdown
+Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
+Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
+```
 
 ## Platform deadline template
 
@@ -70,12 +72,52 @@ Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is
 
 ## Re-review template
 
-```markdown
-On re-review, `### Settled in earlier rounds` lists the earlier rulings. Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided. Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first. When Scope names changed sections or paths, raise new in-scope findings only there; `adjacent` findings may cite any locus. Stop at that blast radius. For each new finding, add `origin`: `fix-induced` when an earlier fix caused the defect, `original` when the defect predates those fixes, `unknown` when you cannot tell.
-```
-
-## Pre-registration template
+- `<Closed Decisions>` — the closed-decisions sentence below.
 
 ```markdown
-Before opening the artifact or the context map, read the code that the spec's REQs touch and list 3-5 expected changes and risks in plain text outside the JSON reply. Then judge the artifact against the spec and that list: an omitted expected change or an unexpected one is a candidate finding to verify at source.
+On re-review, `### Settled in earlier rounds` lists the earlier rulings. <Closed Decisions> Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first. When Scope names changed sections or paths, raise new in-scope findings only there; `adjacent` findings may cite any locus. Stop at that blast radius. For each new finding, add `origin`: `fix-induced` when an earlier fix caused the defect, `original` when the defect predates those fixes, `unknown` when you cannot tell.
 ```
+
+## Closed decisions template
+
+```markdown
+Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.
+```
+
+## Request rules template
+
+```markdown
+### Pending MUST rejection confirmation
+Review each original claim and the host evidence. Add `confirmations` to the JSON report with exactly `requestId` (the assigned Request ID), `decision` (`agree|disagree`), and a nonblank evidence-backed `rationale`: [{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]. Answer every assigned request exactly once. Keep the `status` and `findings` fields. A pending MUST rejection is open until explicit agreement; omission is not confirmation.
+```
+
+## Confirmation template
+
+Compact prompt of a confirmation-only round. `prompts.ts` inserts the per-round sections before `### Context`.
+
+- `<Spec Path>` — path to the settled governing spec.
+- `<Spec Hash>` — settled spec hash.
+- `<Target>` — the reviewed artifact or checkout.
+- `<Target Revision>` — the captured revision.
+- `<Kind Context>` — the checkout path, when known, and the plan, design or task rows.
+- `<Review Scope>` — the round's scope string.
+
+````markdown
+Confirm or dispute the host's evidence-backed rejection of your earlier MUST finding(s) on this unchanged target.
+
+### Inspection
+<<slot:readonly>>
+Answer only the assigned requests below; the reply holds no new findings.
+
+<<slot:requestrules>>
+Reply with one JSON object and no other text:
+{"status":"CLEAN","findings":[],"confirmations":[{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]}
+
+### Context
+- Spec Path: <Spec Path>
+- Spec Hash: <Spec Hash>
+- Target: <Target>
+- Target Revision: <Target Revision>
+<Kind Context>
+- Scope: <Review Scope>
+````

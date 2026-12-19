@@ -472,7 +472,6 @@ export const briefRenders = ({
         artifact,
         ...extra,
         scope: REVIEW_PROMPT_INPUTS[kind]["Review Scope"] ?? "",
-        turnTarget: Number(REVIEW_PROMPT_INPUTS[kind]["Tool Turn Budget"]),
         round: 1,
       })
     );

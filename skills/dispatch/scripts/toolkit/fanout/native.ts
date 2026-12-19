@@ -265,7 +265,7 @@ export const nativeVoice = (
     };
   };
 
-  // Every CLI and reserve launch rewrites the base prompt: a native-only mint appends its reply section to this file, and a CLI voice must never read it.
+  // Every CLI and reserve launch rewrites the base prompt: a native-only mint writes its wrapped prompt to this file, and a CLI voice must never read it.
   const writeBase = (slot: RosterSlot) => {
     const baseFile = basePathOf(slot.slot);
     fs.writeFileSync(baseFile, baseTextOf(slot), { mode: 0o600 });
@@ -285,20 +285,18 @@ export const nativeVoice = (
 
   // A native-only voice (the slot itself, or a native-only reserve under the
   // logical slot) never runs the CLI: its prompt is the logical slot's base
-  // text plus the reply section naming the working directory.
+  // text wrapped like a native-first prompt, with the safety scope and the one
+  // reply file it may write.
   const createNativeOnly = (
     logical: RosterSlot,
     physical: RosterSlot = logical
   ): Extract<SlotOutcome, { state: "native" }> => {
-    const baseText = baseTextOf(logical);
     const baseFile = basePathOf(logical.slot);
     const replyPath = oldReplyPathOf(logical.slot);
 
     fs.writeFileSync(
       baseFile,
-      baseText.includes("## Native reply")
-        ? baseText
-        : baseText + newNativeReply(cwd, replyPath),
+      buildNativePrompt(baseTextOf(logical), replyPath),
       { mode: 0o600 }
     );
 

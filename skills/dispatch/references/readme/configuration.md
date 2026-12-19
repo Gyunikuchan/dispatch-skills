@@ -118,7 +118,7 @@ Whenever `probeSummary.failed` is above 0, read each failed platform's `failureC
 
 ## Sandboxing and platform details
 
-Platform delegates run headless with read and write access and no approval prompt. `sandbox` (default `true`) is their optional OS containment where a platform supports one. Review, analysis, and research briefs tell the platform delegate to edit no files; the work, not the platform, sets that limit. Dispatch requests OS sandboxing by default where a platform and execution mode support it. An unpinned roster drops only a non-host platform whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected platform and mode, or set `sandbox:false` for that platform.
+Platform delegates run headless with read and write access and no approval prompt. `sandbox` (default `true`) is their optional OS containment where a platform supports one. Review and analysis briefs tell the platform delegate to work read-only, output only its reply and launch no subagents; a research brief forbids file writes, and a map brief allows only its assigned map. The work, not the platform, sets that limit. Dispatch requests OS sandboxing by default where a platform and execution mode support it. An unpinned roster drops only a non-host platform whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected platform and mode, or set `sandbox:false` for that platform.
 
 | Platform | `sandbox: true` | `sandbox: false` |
 | --- | --- | --- |

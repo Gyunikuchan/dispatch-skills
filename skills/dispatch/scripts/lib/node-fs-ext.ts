@@ -2,7 +2,20 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isEexist, isSharingRefusal } from "./fs-ext.ts";
+import { isEexist, isSharingRefusal, nodeErrorCode } from "./fs-ext.ts";
+
+/** The file's text, or `null` when it is missing; any other read error is rethrown. */
+export const readTextIfPresent = (file: string) => {
+  try {
+    return fs.readFileSync(file, "utf-8");
+  } catch (error) {
+    if (nodeErrorCode(error) === "ENOENT") {
+      return null;
+    }
+
+    throw error;
+  }
+};
 
 const writeSynced = (file: string, text: string) => {
   // Effect folders appear lazily, so the first write into one creates it.

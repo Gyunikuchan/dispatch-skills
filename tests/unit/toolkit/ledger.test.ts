@@ -688,3 +688,95 @@ test("external append refuses a mode=skipped lite note whoever the author and ke
     f.cleanup();
   }
 });
+
+const PLACEHOLDER_NOTES = [
+  [
+    "fix-review-lite:plan-work.plan:1:1",
+    `mode=reviewed; hash=sha256:${"a".repeat(64)}; kind plan; raised <n>`,
+    `mode=reviewed; hash=sha256:${"a".repeat(64)}; kind plan; took \`Map<string, T>\``,
+  ],
+  ["sync-review:merge-1:1", "kind sync; raised <n>", "kind sync"],
+] as const;
+
+test("external append refuses a lite note with an unfilled placeholder and keeps a filled one, a bracket in code and a tool-minted note", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const [key, unfilled, filled] of PLACEHOLDER_NOTES) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
+      await assert.rejects(
+        appendRecords(f.session, note(key, unfilled), f.deps),
+        (error) => {
+          const failure = narrow(error, refusal);
+          assert.equal(failure.reason, "invalid-record");
+          assert.match(failure.message ?? "", /unfilled placeholder <n>/u);
+
+          return true;
+        },
+        key
+      );
+      assert.ok(
+        !foldLedger(f.session).records.some((row) => row.key === key),
+        key
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the filled note follows its refusal
+      await appendRecords(f.session, note(key, filled), f.deps);
+    }
+
+    assert.deepEqual(
+      foldLedger(f.session).records.map((row) => row.key),
+      PLACEHOLDER_NOTES.map(([key]) => key)
+    );
+
+    // A note under another key may hold any text.
+    await appendRecords(f.session, note("other-note", "raised <n>"), f.deps);
+
+    // The toolkit mints its own notes through the internal append, which no placeholder rule covers.
+    await withLedger(f.session, f.deps, async ({ append }) => {
+      await append({
+        ...note("sync-review:merge-1:2", "kind sync; <n>"),
+        by: "tool",
+      });
+    });
+    assert.ok(
+      foldLedger(f.session).records.some(
+        (row) => row.key === "sync-review:merge-1:2"
+      )
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("external append refuses a lite note by tool and keeps the same note by orchestrator", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const [key, , filled] of PLACEHOLDER_NOTES) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
+      await assert.rejects(
+        appendRecords(f.session, { ...note(key, filled), by: "tool" }, f.deps),
+        (error) => {
+          const failure = narrow(error, refusal);
+          assert.equal(failure.reason, "invalid-input");
+          assert.match(failure.message ?? "", /by orchestrator/u);
+
+          return true;
+        },
+        key
+      );
+    }
+
+    assert.deepEqual(foldLedger(f.session).records, []);
+
+    await appendRecords(
+      f.session,
+      note(defined(PLACEHOLDER_NOTES[0])[0], defined(PLACEHOLDER_NOTES[0])[2]),
+      f.deps
+    );
+    assert.equal(foldLedger(f.session).records.length, 1);
+  } finally {
+    f.cleanup();
+  }
+});

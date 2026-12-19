@@ -7,6 +7,7 @@ import { STATE_DIR } from "../lib/session-paths.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { addedCitations, safePathspec } from "./domain/fix-review-lite.ts";
 import type { Citation } from "./domain/fix-review-lite.ts";
+import { parsePlan } from "./domain/plan-parse.ts";
 import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
@@ -113,17 +114,32 @@ export const listFiles = async (deps: GitDeps, root: string) =>
     "--exclude-standard",
   ]);
 
-/** Sorts each citation the diff adds into kept, unresolved or withheld; `unrenderable` names the listed paths to keep out of any search. */
+/** The paths that a plan creates with `[NEW]`; a plan that does not parse plans nothing. */
+export const plannedNewPaths = (source: string) => {
+  const parsed = parsePlan(source);
+
+  return new Set(
+    parsed.ok
+      ? parsed.plan.changes
+          .filter((change) => change.action === "NEW")
+          .map((change) => change.path)
+      : []
+  );
+};
+
+/** Sorts each citation the diff adds into kept, unresolved or withheld; `unrenderable` names the listed paths to keep out of any search. A missing path in `planned` is a file the plan will create, so it is none of these. */
 export const resolveCitations = ({
   root,
   diff,
   listing,
   scope,
+  planned = new Set<string>(),
 }: {
   root: string;
   diff: string;
   listing: readonly string[];
   scope: PacketScope;
+  planned?: ReadonlySet<string>;
 }) => {
   const listed = new Set(listing);
   const kept = new Set<string>();
@@ -184,6 +200,10 @@ export const resolveCitations = ({
 
     seen.add(key);
     let reason = citationReason(normalized.path);
+
+    if (reason === "no match" && planned.has(normalized.path)) {
+      continue;
+    }
 
     if (reason === "no match") {
       const matches = [...listed].filter(
@@ -294,7 +314,7 @@ export const acceptedFindings = <Finding extends object>(
       : [];
   });
 
-/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. `lean` lists only the fix choice, its defect for an alternative choice and the alternates under each id, for a reader that already holds the finding. */
+/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. `lean` serves a reader whose settled list already shows each accepted finding: it lists only a finding that differs from the proposal, with its alternative choice, that choice's defect and the alternates. */
 export const acceptedFixes = (
   fold: Fold,
   review: string,
@@ -310,10 +330,11 @@ export const acceptedFixes = (
   )) {
     // An accepted ruling always records its fix choice; only an alternative choice adds the whole defect.
     const choice = textValue(ruling.data["fix"]);
+    const alternative = isAlternativeFix(choice);
     const choiceLine = subLine(`  - Fix choice: ${line(choice)}`, 400);
 
     const defectLine =
-      isAlternativeFix(choice) && typeof finding["defect"] === "string"
+      alternative && typeof finding["defect"] === "string"
         ? subLine(`  - Defect: ${line(finding["defect"])}`, 1024)
         : "";
 
@@ -322,13 +343,18 @@ export const acceptedFixes = (
       .join("");
 
     if (lean) {
-      // The id, choice and defect fit the clip, so only trailing alternates can be cut.
-      questions.push(
-        clipBytes(
-          safeText(`- ${line(id)}`) + choiceLine + defectLine + alternates,
-          2048
-        )
-      );
+      // A "proposed" choice refers to text that the prompt does not show, so it prints no line. The id, choice and defect fit the clip, so only trailing alternates can be cut.
+      if (alternative || alternates !== "") {
+        questions.push(
+          clipBytes(
+            safeText(`- ${line(id)}`) +
+              (alternative ? choiceLine : "") +
+              defectLine +
+              alternates,
+            2048
+          )
+        );
+      }
 
       continue;
     }
@@ -372,6 +398,7 @@ export const reviewerPacket = async ({
   fold,
   review,
   findings,
+  planned,
 }: {
   deps: GitDeps;
   root: string;
@@ -382,6 +409,8 @@ export const reviewerPacket = async ({
   review: string;
   /** The findings accepted since the last review. */
   findings: readonly object[];
+  /** The paths that the reviewed plan creates, which a citation may name before they exist. */
+  planned?: ReadonlySet<string>;
 }) => {
   try {
     const lines: string[] = [];
@@ -392,6 +421,7 @@ export const reviewerPacket = async ({
         diff: patch,
         listing: await listFiles(deps, root),
         scope: packetScope(root, session),
+        ...(planned !== undefined && { planned }),
       });
 
       if (kept.length + unresolved.length + withheld.length > 0) {
@@ -410,7 +440,7 @@ export const reviewerPacket = async ({
 
     if (fixes.length > 0) {
       lines.push(
-        "Accepted-fix choices since the previous review:",
+        "Fixes that differ from the proposal, accepted since the previous review:",
         ...capped(fixes)
       );
     }

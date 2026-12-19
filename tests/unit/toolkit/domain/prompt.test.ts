@@ -50,6 +50,11 @@ import {
 } from "../../../helpers/guards.ts";
 import { designSource } from "../../../helpers/review-fixture.ts";
 
+const SKILL_ROOT = path.resolve("skills/dispatch");
+
+const occurrences = (haystack: string, part: string) =>
+  haystack.split(part).length - 1;
+
 const settledRows = (section: string) =>
   section.split("\n").filter((line) => line.startsWith("- "));
 
@@ -605,6 +610,7 @@ test("confirmation and review prompts show the refuted rating before the host re
   };
 
   const compact = confirmationPrompt("plan", {
+    skillRoot: SKILL_ROOT,
     spec: refuted.spec,
     artifact: "work.plan.md",
     target: refuted.target,
@@ -632,6 +638,7 @@ test("confirmation and review prompts show the refuted rating before the host re
 
   for (const prompt of [
     confirmationPrompt("plan", {
+      skillRoot: SKILL_ROOT,
       spec: refuted.spec,
       artifact: "work.plan.md",
       target: refuted.target,
@@ -669,6 +676,7 @@ test("full and compact prompts show each rejection request by its finding ID and
 
   const compact = (requests: RejectionRequest[]) =>
     confirmationPrompt("plan", {
+      skillRoot: SKILL_ROOT,
       spec: refutedRequest.spec,
       artifact: "work.plan.md",
       target: refutedRequest.target,
@@ -701,12 +709,17 @@ const DECISION = {
 const DECISION_ROW =
   '- ceiling:plan-x.plan:4 — user decision: re-author: Keep the compact stdout line — quote: "approve"';
 
-// NOTE: parity: confirmationPrompt and the re-review prompt emit this sentence from prompts.ts.
+// NOTE: parity: confirmationPrompt and the re-review prompt read this sentence from review-prompt.md.
 const CLOSED =
   "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 
+const READ_ONLY =
+  // NOTE: parity: the full, confirmation and delegate prompts hold this exact sentence once.
+  "Work read-only: output only your reply; launch no subagents.";
+
 const confirmation = (settled?: readonly (typeof DECISION)[]) =>
   confirmationPrompt("plan", {
+    skillRoot: SKILL_ROOT,
     spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
     artifact: "work.plan.md",
     target: { base: "b".repeat(40), head: "c".repeat(40) },
@@ -742,7 +755,7 @@ test("user decision: summary and quote keep only their first line, clipped to 12
   ]);
 });
 
-test("user decision: confirmation prompt lists decisions before inspection and stays unchanged without them", () => {
+test("user decision: confirmation prompt lists decisions before the Context block and stays unchanged without them", () => {
   const plain = confirmation();
   assert.doesNotMatch(
     plain,
@@ -751,9 +764,69 @@ test("user decision: confirmation prompt lists decisions before inspection and s
   assert.equal(confirmation([]), plain);
   assert.ok(
     confirmation([DECISION]).includes(
-      `### Settled in earlier rounds\n${DECISION_ROW}\n${CLOSED}\n\n### Inspection`
+      `### Settled in earlier rounds\n${DECISION_ROW}\n${CLOSED}\n\n### Context`
     )
   );
+});
+
+const compactPrompt = (requests: RejectionRequest[]) =>
+  confirmationPrompt("plan", {
+    skillRoot: SKILL_ROOT,
+    spec: refutedRequest.spec,
+    artifact: "work.plan.md",
+    target: refutedRequest.target,
+    scope: "Re-review round 2 (confirmation-only)",
+    requests,
+  });
+
+const REQUEST_RULES = [
+  "Review each original claim and the host evidence.",
+  "Answer every assigned request exactly once.",
+  "Keep the `status` and `findings` fields.",
+  "A pending MUST rejection is open until explicit agreement; omission is not confirmation.",
+];
+
+test("compact and full prompts share the request rules and the read-only sentence, list no forbidden writes and limit Git to inspection", () => {
+  for (const prompt of [
+    compactPrompt([refutedRequest]),
+    full([refutedRequest]),
+  ]) {
+    for (const part of [READ_ONLY, ...REQUEST_RULES]) {
+      assert.equal(occurrences(prompt, part), 1, part);
+    }
+
+    assert.match(
+      prompt,
+      /run read-only commands in the foreground, Git for inspection only\./u
+    );
+    assert.doesNotMatch(
+      prompt,
+      /Edit no files|Do not edit|write the ledger|the session/u
+    );
+  }
+
+  assert.match(
+    compactPrompt([]),
+    /Answer only the assigned requests below; the reply holds no new findings\./u
+  );
+});
+
+test("a rejected claim that quotes a template variable or a slot marker stays literal in both prompts", () => {
+  const quoting = {
+    ...refutedRequest,
+    claim: {
+      ...refutedRequest.claim,
+      defect: "Fills <Spec Path> and <<slot:quality>>",
+    },
+    rationale: "Quotes <Review Scope>, <Target> and <<slot:readonly>>",
+  };
+
+  for (const prompt of [compactPrompt([quoting]), full([quoting])]) {
+    assert.ok(prompt.includes("Fills <Spec Path> and <<slot:quality>>"));
+    assert.ok(
+      prompt.includes("Quotes <Review Scope>, <Target> and <<slot:readonly>>")
+    );
+  }
 });
 
 const templates = new URL(
@@ -775,6 +848,8 @@ const sectionBullets = (bar: string, name: string) =>
   defined(
     defined(bar.split(new RegExp(`^## ${name}$`, "mu"))[1]).split(/^## /mu)[0]
   )
+    // The prompts render a slot anchor as its text alone.
+    .replaceAll(/<!-- \/?slot:[a-z-]+ -->/gu, "")
     .split("\n")
     .filter((line) => line.startsWith("- "));
 
@@ -798,7 +873,7 @@ const lineWithAll = (criteria: string, tokens: readonly string[]) =>
     );
 
 const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
-  skillRoot: path.resolve("skills/dispatch"),
+  skillRoot: SKILL_ROOT,
   spec: {
     path: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Path"]),
     hash: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]),
@@ -811,7 +886,6 @@ const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
     taskSummary: defined(REVIEW_PROMPT_INPUTS.code["Task Summary"]),
   }),
   scope: defined(REVIEW_PROMPT_INPUTS[kind]["Review Scope"]),
-  turnTarget: 10,
   rotation,
   round: 1,
 });
@@ -870,10 +944,10 @@ test("each review kind prompt fills the spec hash and states the reviewer bar on
       prompt.includes(defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]))
     );
     assert.equal(
-      // NOTE: gate: reviewers edit no files and launch no subagents.
-      prompt.split("Edit no files; launch no subagents.").length - 1,
+      // NOTE: gate: reviewers work read-only and launch no subagents.
+      occurrences(prompt, READ_ONLY),
       1,
-      `${kind}: reviewer no-edit and subagent bar`
+      `${kind}: reviewer read-only and subagent bar`
     );
   }
 });
@@ -1930,7 +2004,7 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
       "rationale",
       "nonblank evidence-backed",
       "Answer every assigned request exactly once",
-      "Keep ordinary `status` and `findings`",
+      "Keep the `status` and `findings` fields",
       "A pending MUST rejection is open until explicit agreement",
       "omission is not confirmation",
       `Request ID: \`${request.finding}\``,
@@ -2164,18 +2238,11 @@ test("slot anchors: no consumer's quality render holds a slot marker", () => {
 
 const frameMarkdown = read(templates, "review-prompt.md");
 
-const REREVIEW_BLOCK = extractTemplate(
-  frameMarkdown,
-  "Re-review template"
-).template;
+const reReview = extractTemplate(frameMarkdown, "Re-review template");
 
-const PREREGISTER_BLOCK = extractTemplate(
-  frameMarkdown,
-  "Pre-registration template"
-).template;
-
-const occurrences = (haystack: string, part: string) =>
-  haystack.split(part).length - 1;
+const REREVIEW_BLOCK = fillTemplate(reReview.template, reReview.variables, {
+  "Closed Decisions": CLOSED,
+});
 
 const stageWith = (body: string) =>
   `## Readers and document layers
@@ -2256,22 +2323,25 @@ test("reviewPrompt renders round-conditional blocks once", () => {
       1,
       `${kind} round 1 with settled: single re-review block`
     );
+  }
+});
 
-    // Pre-registration runs for the first round of plan and design reviews only.
-    assert.equal(
-      occurrences(first, PREREGISTER_BLOCK),
-      kind === "code" ? 0 : 1,
-      `${kind} round 1`
-    );
-    assert.equal(
-      occurrences(narrowed, PREREGISTER_BLOCK),
-      0,
-      `${kind} round 2`
-    );
-    assert.equal(
-      occurrences(withSettled, PREREGISTER_BLOCK),
-      kind === "code" ? 0 : 1,
-      `${kind} round 1 with settled decisions keeps pre-registration`
+test("every review kind states the inspection principle in its static block and prints no turn target or list outside the reply", () => {
+  for (const kind of reviewKinds) {
+    const prompt = reviewPrompt(kind, { ...reviewContext(kind), round: 1 });
+    const fixed = staticBlockOf(prompt, kind);
+
+    for (const part of [
+      "judge from it and the code before reading how the artifact explains itself",
+      "verify touched callers, interfaces and requirement surfaces at source",
+    ]) {
+      assert.equal(occurrences(fixed, part), 1, `${kind}: ${part}`);
+    }
+
+    assert.doesNotMatch(
+      prompt,
+      /turn target|Tool Turn|### Budget|outside the JSON|list 3-5|<<slot:/iu,
+      kind
     );
   }
 });
@@ -2354,20 +2424,14 @@ test("review prompts: static before volatile — every static line precedes the 
       "### Review against",
       "### Inspection",
       "### Tags",
-      "### Budget",
+      "### Stop",
       "### Severity",
       "### Reply",
     ]) {
       assert.ok(staticFirst.includes(heading), `${kind}: ${heading} is static`);
     }
 
-    for (const field of [
-      "Spec Path:",
-      "Spec Hash:",
-      "- Focus:",
-      "- Scope:",
-      "Advisory Tool Turn Target",
-    ]) {
+    for (const field of ["Spec Path:", "Spec Hash:", "- Focus:", "- Scope:"]) {
       assert.ok(!staticFirst.includes(field), `${kind}: ${field} is volatile`);
       assert.ok(first.includes(field), `${kind}: ${field} renders`);
     }
@@ -2391,20 +2455,6 @@ test("review prompts: static before volatile — every static line precedes the 
       `${kind}: Context follows the static block`
     );
   }
-
-  const preregister = reviewPrompt("plan", {
-    ...reviewContext("plan"),
-    round: 1,
-    scope: FIRST_ROUND_SCOPE,
-  });
-
-  assert.ok(
-    preregister.indexOf(PREREGISTER_BLOCK) >=
-      staticBlockOf(preregister, "plan").length &&
-      preregister.indexOf(PREREGISTER_BLOCK) <
-        preregister.indexOf("### Context"),
-    "pre-registration sits between the static block and Context"
-  );
 });
 
 const beforeSince = (prompt: string) =>
@@ -2414,7 +2464,7 @@ const PACKET = [
   "Changed citations (readable and listed):",
   "- `src/a.ts:1-2`",
   "Citation check: 1 resolved, 0 unresolved, 0 withheld.",
-  "Accepted-fix choices since the previous review:",
+  "Fixes that differ from the proposal, accepted since the previous review:",
   "- R1-F001\n  - Fix choice: proposed",
 ];
 
@@ -2460,12 +2510,29 @@ const settledRow = (
   ...(rejectionConfirmed !== undefined && { rejectionConfirmed }),
 });
 
-test("packet: a Defect line repeats only when Settled does not show that finding as an accepted MUST row", () => {
+const packetEntry = (id: string, defect: string) =>
+  `- ${id}\n  - Fix choice: alternative\n  - Defect: ${defect}`;
+
+const defectRow = (
+  id: string,
+  severity: string,
+  defect: string,
+  confirmed?: boolean
+) => ({
+  ...settledRow(id, severity, confirmed),
+  defect,
+});
+
+test("packet: a Defect line repeats only when Settled cuts that defect or hides its row", () => {
+  const long = `${"Long defect ".repeat(12)}ends here`;
+  const multiline = "Defect first line\nsecond line";
+
   const packet = [
-    "Accepted-fix choices since the previous review:",
-    "- R1-F001\n  - Fix choice: alternative\n  - Defect: Shown in full\n  - Alternate fix: other",
-    "- R1-F002\n  - Fix choice: alternative\n  - Defect: Clipped in Settled",
-    "- R1-F003\n  - Fix choice: alternative\n  - Defect: Hidden in Settled",
+    packetEntry("R1-F001", "Shown in full"),
+    packetEntry("R1-F002", "Short SHOULD shown in full"),
+    packetEntry("R1-F003", long),
+    packetEntry("R1-F004", "Hidden in Settled"),
+    packetEntry("R1-F005", "Defect first line second line"),
   ];
 
   for (const kind of reviewKinds) {
@@ -2474,27 +2541,35 @@ test("packet: a Defect line repeats only when Settled does not show that finding
       round: 2,
       scope: SECOND_ROUND_SCOPE,
       settled: [
-        settledRow("R1-F001", "MUST"),
-        settledRow("R1-F002", "SHOULD"),
-        settledRow("R1-F003", "MUST", false),
+        defectRow("R1-F001", "MUST", "Shown in full"),
+        defectRow("R1-F002", "SHOULD", "Short SHOULD shown in full"),
+        defectRow("R1-F003", "SHOULD", long),
+        defectRow("R1-F004", "MUST", "Hidden in Settled", false),
+        defectRow("R1-F005", "SHOULD", multiline),
       ],
       interRound: { ...ROUND_TWO, packet },
     });
 
     assert.ok(
-      prompt.includes(
-        "- R1-F001\n  - Fix choice: alternative\n  - Alternate fix: other\n"
-      ),
-      `${kind}: shown MUST drops its Defect line`
+      prompt.includes("- R1-F001\n  - Fix choice: alternative\n- R1-F002\n"),
+      `${kind}: a MUST row shown whole and a short SHOULD row drop their Defect lines`
     );
-    assert.doesNotMatch(prompt, /Defect: Shown in full/u, kind);
-    assert.match(prompt, /Defect: Clipped in Settled/u, kind);
-    assert.match(prompt, /Defect: Hidden in Settled/u, kind);
+    assert.equal(occurrences(prompt, "Shown in full"), 1, kind);
+    assert.equal(occurrences(prompt, "Short SHOULD shown in full"), 1, kind);
+
+    for (const kept of [
+      `Defect: ${long}`,
+      "Defect: Hidden in Settled",
+      "Defect: Defect first line second line",
+    ]) {
+      assert.ok(prompt.includes(kept), `${kind}: ${kept.slice(0, 30)}`);
+    }
   }
 });
 
 test("packet: a confirmation prompt is byte-identical with and without it", () => {
   const context = {
+    skillRoot: SKILL_ROOT,
     spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
     artifact: "work.plan.md",
     target: { base: "b".repeat(40), head: "c".repeat(40) },
@@ -2566,6 +2641,7 @@ test("fix-review-lite static: the brief template puts static sections before per
   );
 
   assert.deepEqual(slotNames(staticPart), [
+    "altitude",
     "consumerSearch",
     "evidence",
     "fixBar",
@@ -2583,11 +2659,11 @@ test("fix-review-lite static: the brief template puts static sections before per
   assert.match(
     defined(staticPart.split("## Objective")[1]).split("## Reading bound")[0] ??
       "",
-    /\{\{fixBar\}\}\n\{\{proportionality\}\}\n\{\{grounding\}\}/u
+    /\{\{fixBar\}\}\n\{\{proportionality\}\}\{\{altitude\}\}\n\{\{grounding\}\}/u
   );
   assert.match(
     defined(staticPart.split("## Reading bound")[1]).split("## Reply")[0] ?? "",
-    /matches below,/u
+    /citations and matches,/u
   );
 });
 
@@ -2814,10 +2890,6 @@ test("review prompts put the design context before the Context block and drop th
       /When all requirements, invariants, and boundaries hold, return `CLEAN`/u,
       kind
     );
-
-    if (kind !== "code") {
-      assert.ok(plain.includes(PREREGISTER_BLOCK), `${kind}: pre-registration`);
-    }
   }
 });
 

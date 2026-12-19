@@ -1,9 +1,8 @@
-// Fixed review-prompt inputs per review kind: the brief fixture renders take scope, turn budget and task summary; the prompt unit tests take every field.
+// Fixed review-prompt inputs per review kind: the brief fixture renders take scope and task summary; the prompt unit tests take every field.
 
 export type ReviewPromptKind = "code" | "design" | "plan";
 
 const shared = {
-  "Tool Turn Budget": "10",
   "Review Scope": "Full review",
   "Spec Path": ".scratch/example/example.spec.md",
   "Spec Hash": `sha256:${"a".repeat(64)}`,

@@ -179,6 +179,10 @@ export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 /** The physical slot an attempt ID names. */
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
 
+/** The failure report for an attempt, if the caller sent one. */
+export const reportOf = (failures: readonly NativeFailure[], attempt: string) =>
+  failures.find((entry) => entry.attempt === attempt);
+
 /** A well-formed attempt ID's slot and 6-hex nonce, as `makeNonce` writes it; recovery trusts no other form. */
 export const parseAttemptId = (value: unknown) => {
   const groups =

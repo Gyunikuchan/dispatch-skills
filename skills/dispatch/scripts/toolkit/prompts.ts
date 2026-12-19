@@ -14,6 +14,7 @@ import {
   interRoundSection,
   qualityBar,
   settledSection,
+  showsDefectWhole,
 } from "./domain/prompt.ts";
 import type {
   InterRound,
@@ -134,19 +135,6 @@ export const designContextSection = (
 };
 
 // SECTION: MUST rejection confirmation, shared by the full and compact prompts
-const CONFIRMATION_HEADING = "### Pending MUST rejection confirmation";
-
-const confirmationFields = (requestIdNote: string) =>
-  `Review each original claim and the host evidence. Add \`confirmations\` to the JSON report with exactly \`requestId\`${requestIdNote}, \`decision\` (\`agree|disagree\`), and a nonblank evidence-backed \`rationale\``;
-
-const CONFIRMATION_ROW =
-  '{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}';
-
-const CONFIRMATION_ONCE = "Answer every assigned request exactly once.";
-
-const CONFIRMATION_OPEN =
-  "A pending MUST rejection is open until explicit agreement; omission is not confirmation.";
-
 const ratingLines = ({ claim, rating }: RejectionRequest) =>
   rating
     ? [claim, rating].map(
@@ -160,7 +148,26 @@ const DEFECT_ROW = "  - Defect: ";
 
 const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
 
-/** Packet items minus the `Defect:` sub-line of a finding that Settled already shows as an accepted MUST row: that row carries the full defect. */
+/** Where a prompt reads its templates: a round passes a memoizing reader so its slots share one read. */
+interface TemplateSource {
+  skillRoot: string;
+  /** Reads one template file by absolute path. */
+  readTemplate?: (file: string) => string;
+}
+
+/** Reads a file of the skill's `references` directory. */
+const referenceReader =
+  ({ skillRoot, readTemplate = readUtf8 }: TemplateSource) =>
+  (name: string) =>
+    readTemplate(path.join(skillRoot, "references", name));
+
+const FRAME_FILE = "templates/review-prompt.md";
+
+/** The fenced body of one section of the shared frame file. */
+const frameSection = (frame: string, name: string) =>
+  extractTemplate(frame, name).template;
+
+/** Packet items minus the `Defect:` sub-line of a finding that Settled already shows whole in an accepted row. */
 const withoutShownDefects = (
   settled: readonly SettledEntry[],
   packet: readonly string[]
@@ -169,7 +176,7 @@ const withoutShownDefects = (
     settled.flatMap((entry) =>
       "defect" in entry &&
       entry.ruling === "accepted" &&
-      entry.severity === "MUST" &&
+      showsDefectWhole(entry) &&
       settledSection([entry]) !== ""
         ? [entry.id]
         : []
@@ -225,15 +232,13 @@ const deadlineBody = (frameMarkdown: string, native = false) =>
 
 export const reviewPrompt = (
   kind: ReviewKind,
-  context: {
-    skillRoot: string;
+  context: TemplateSource & {
     spec: { path: string; hash: string };
     artifact: string;
     planPath?: string;
     designContext?: string;
     taskSummary?: string;
     scope: string;
-    turnTarget: number;
     contextMapPath?: string;
     settled?: readonly SettledEntry[];
     interRound?: InterRound;
@@ -242,21 +247,12 @@ export const reviewPrompt = (
     round: number;
     /** A native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence. */
     native?: boolean;
-    /** Reads one template file by absolute path; a round passes a memoizing reader so its slots share one read. */
-    readTemplate?: (file: string) => string;
   }
 ) => {
-  const directory = path.join(context.skillRoot, "references/templates");
-  const readFile = context.readTemplate ?? readUtf8;
-  const read = (name: string) => readFile(path.join(directory, name));
-
-  const kindBlock = read(`review-prompt-${kind}.md`);
-  const frameMarkdown = read("review-prompt.md");
-
-  const specStage = readFile(
-    path.join(context.skillRoot, "references/spec-stage.md")
-  );
-
+  const read = referenceReader(context);
+  const kindBlock = read(`templates/review-prompt-${kind}.md`);
+  const frameMarkdown = read(FRAME_FILE);
+  const specStage = read("spec-stage.md");
   const settledEntries = context.settled ?? [];
 
   const settled = settledSection(
@@ -265,24 +261,29 @@ export const reviewPrompt = (
     new Set(context.interRound?.accepted.map((entry) => entry.id))
   );
 
-  const isRereview = context.round > 1;
+  // NOTE: settled user decisions in round 1 still need the block's rule that closes them.
+  const reReview = extractTemplate(frameMarkdown, "Re-review template");
 
-  // NOTE: settled user decisions in round 1 still need the block's rule that closes them; only the pre-registration follows `isRereview`.
   const rereviewBody =
-    isRereview || settled.length > 0
-      ? extractTemplate(frameMarkdown, "Re-review template").template
-      : "";
-
-  const preregisterBody =
-    kind !== "code" && !isRereview
-      ? extractTemplate(frameMarkdown, "Pre-registration template").template
+    context.round > 1 || settled.length > 0
+      ? fillTemplate(reReview.template, reReview.variables, {
+          "Closed Decisions": frameSection(
+            frameMarkdown,
+            "Closed decisions template"
+          ),
+        })
       : "";
 
   const template = assembleTemplate(frameMarkdown, kindBlock, undefined, [
-    qualityBar(read("quality-bar.md"), kind, context.rotation ?? 0, specStage),
-    read("review-severity.md"),
+    qualityBar(
+      read("templates/quality-bar.md"),
+      kind,
+      context.rotation ?? 0,
+      specStage
+    ),
+    read("templates/review-severity.md"),
+    `## readonly\n\n${frameSection(frameMarkdown, "Read-only template")}`,
     `## rereview\n\n${rereviewBody}`,
-    `## preregister\n\n${preregisterBody}`,
     `## deadline\n\n${deadlineBody(frameMarkdown, context.native)}`,
   ]);
 
@@ -329,7 +330,6 @@ export const reviewPrompt = (
     "Spec Hash": context.spec.hash,
     "Review Scope": context.scope,
     "User Focus Areas": "General review",
-    "Tool Turn Budget": String(context.turnTarget),
     ...kindSection,
   };
 
@@ -337,7 +337,7 @@ export const reviewPrompt = (
   const aliases = requestAliases(requests);
 
   const confirmation = requests.length
-    ? `\n\n${CONFIRMATION_HEADING}\n${confirmationFields("")}: [${CONFIRMATION_ROW}]. ${CONFIRMATION_ONCE} Keep ordinary \`status\` and \`findings\`. ${CONFIRMATION_OPEN}\n${requests
+    ? `\n\n${frameSection(frameMarkdown, "Request rules template")}\n${requests
         .map(
           (request, index) =>
             `\nRequest ID: \`${present(aliases[index], "request alias").alias}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\n${[...ratingLines(request), `Host rejection: ${request.rationale}`].join("\n")}\n`
@@ -354,10 +354,10 @@ export const reviewPrompt = (
   );
 };
 
-/** A compact round that asks the assigned source slots to confirm or dispute one rejection each. */
+/** A compact round that asks the assigned source slots to confirm or dispute one rejection each; it renders the frame's `## Confirmation template`. */
 export const confirmationPrompt = (
   kind: ReviewKind,
-  context: {
+  context: TemplateSource & {
     spec: { path: string; hash: string };
     artifact: string;
     target: ReviewTarget;
@@ -370,10 +370,16 @@ export const confirmationPrompt = (
     settled?: readonly UserDecision[];
   }
 ) => {
-  const revision =
-    typeof context.target === "string"
-      ? context.target
-      : `${context.target.base}..${context.target.head}`;
+  const frameMarkdown = referenceReader(context)(FRAME_FILE);
+
+  const template = assembleTemplate(
+    frameMarkdown,
+    `## readonly\n\n${frameSection(frameMarkdown, "Read-only template")}`,
+    "Confirmation template",
+    [
+      `## requestrules\n\n${frameSection(frameMarkdown, "Request rules template")}`,
+    ]
+  );
 
   let kindContext: string[];
 
@@ -390,50 +396,46 @@ export const confirmationPrompt = (
 
   const aliases = requestAliases(context.requests);
 
-  const requests = context.requests.flatMap((request, index) => [
-    `Request ID: \`${present(aliases[index], "request alias").alias}\``,
-    `- Finding: ${request.finding}`,
-    `- Target: ${request.claim.locus}`,
-    `- Spec: ${context.spec.path}`,
-    `- Original finding: ${request.claim.defect}`,
-    `- Proposed fix: ${request.claim.proposedFix}`,
-    ...ratingLines(request).map((line) => `- ${line}`),
-    `- Host rejection: ${request.rationale}`,
-    "",
-  ]);
+  const requests = context.requests.map((request, index) =>
+    [
+      `Request ID: \`${present(aliases[index], "request alias").alias}\``,
+      `- Finding: ${request.finding}`,
+      `- Target: ${request.claim.locus}`,
+      `- Spec: ${context.spec.path}`,
+      `- Original finding: ${request.claim.defect}`,
+      `- Proposed fix: ${request.claim.proposedFix}`,
+      ...ratingLines(request).map((line) => `- ${line}`),
+      `- Host rejection: ${request.rationale}`,
+    ].join("\n")
+  );
 
-  return `${[
-    "Confirm or dispute the host's evidence-backed rejection of your earlier MUST finding(s) on this unchanged target.",
-    "",
-    "### Context",
-    `- Spec Path: ${context.spec.path}`,
-    `- Spec Hash: ${context.spec.hash}`,
-    `- Target: ${context.artifact}`,
-    `- Target Revision: ${revision}`,
-    ...(context.cwd !== undefined && context.cwd !== ""
-      ? [`- Checkout Path: ${context.cwd}`]
-      : []),
-    ...kindContext,
-    `- Scope: ${context.scope}`,
-    "",
-    ...(context.interRound ? [interRoundSection(context.interRound), ""] : []),
-    // NOTE: the compact prompt has no template, so it repeats the re-review template's closing sentence.
-    ...(context.settled !== undefined && context.settled.length > 0
-      ? [
-          settledSection(context.settled).trim(),
-          "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.",
-          "",
-        ]
-      : []),
-    "### Inspection",
-    "Inspect read-only: read files and run Git inspection commands in the foreground only. Do not edit or create files, write the ledger, launch subagents, or change the target, the session or the repository. Do not raise new findings; answer only the assigned requests below.",
-    "",
-    CONFIRMATION_HEADING,
-    `${confirmationFields(" (the assigned Request ID)")}. ${CONFIRMATION_ONCE} ${CONFIRMATION_OPEN} Reply with one JSON object and no other text:`,
-    `{"status":"CLEAN","findings":[],"confirmations":[${CONFIRMATION_ROW}]}`,
-    "",
-    ...requests,
-  ]
-    .join("\n")
-    .trimEnd()}\n`;
+  const decisions =
+    context.settled !== undefined && context.settled.length > 0
+      ? `${settledSection(context.settled).trimEnd()}\n${frameSection(frameMarkdown, "Closed decisions template")}`
+      : "";
+
+  const since = context.interRound
+    ? `\n\n${interRoundSection(context.interRound)}`
+    : "";
+
+  // Reviewer text joins after the fill, so a claim that looks like a template variable stays literal.
+  return `${beforeContext(
+    fillTemplate(template.template, template.variables, {
+      "Spec Path": context.spec.path,
+      "Spec Hash": context.spec.hash,
+      Target: context.artifact,
+      "Target Revision":
+        typeof context.target === "string"
+          ? context.target
+          : `${context.target.base}..${context.target.head}`,
+      "Kind Context": [
+        ...(context.cwd !== undefined && context.cwd !== ""
+          ? [`- Checkout Path: ${context.cwd}`]
+          : []),
+        ...kindContext,
+      ].join("\n"),
+      "Review Scope": context.scope,
+    }),
+    `${since}${decisions}${requests.length > 0 ? `\n\n${requests.join("\n\n")}` : ""}\n`
+  )}\n`;
 };

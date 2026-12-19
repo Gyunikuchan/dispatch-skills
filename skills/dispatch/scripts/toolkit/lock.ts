@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isSharingRefusal, nodeErrorCode } from "../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../lib/json.ts";
+import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { writeDb } from "../lib/session-db.ts";
 import { ToolError } from "./output.ts";
@@ -30,22 +31,10 @@ export const LOCK_WAIT_MS = 10_000;
 const transient = (error: unknown, deps: LockDeps) =>
   isSharingRefusal(error, hostOsOf(deps));
 
-const readExact = (file: string) => {
-  try {
-    return fs.readFileSync(file, "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return null;
-    }
-
-    throw error;
-  }
-};
-
 /** A transient refusal reads as not-yet-readable (`null`) so the wait loop polls again. */
 const read = (file: string, deps: LockDeps) => {
   try {
-    return readExact(file);
+    return readTextIfPresent(file);
   } catch (error) {
     if (transient(error, deps)) {
       return null;
@@ -59,7 +48,7 @@ const read = (file: string, deps: LockDeps) => {
 const release = async (file: string, bytes: string, deps: LockDeps) => {
   for (let waited = 0; ; waited += 100) {
     try {
-      if (readExact(file) === bytes) {
+      if (readTextIfPresent(file) === bytes) {
         fs.unlinkSync(file);
       }
 

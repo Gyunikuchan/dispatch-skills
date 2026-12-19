@@ -981,7 +981,10 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
 
     const nativePrompt = fs.readFileSync(native.promptPath, "utf-8");
 
-    assert.match(nativePrompt, /### Budget\nStop early when grounded/u);
+    assert.match(
+      nativePrompt,
+      /### Stop\nStop when every governing target is judged/u
+    );
     assert.doesNotMatch(nativePrompt, deadline);
 
     await f.call();

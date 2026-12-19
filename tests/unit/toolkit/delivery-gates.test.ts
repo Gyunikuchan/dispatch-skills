@@ -1362,18 +1362,21 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
       kind: "note",
       by: "orchestrator",
       key: `sync-review:${MERGE}:1`,
-      data: {
-        text: "kind sync; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>",
-      },
+      data: { text: "kind sync" },
     });
     assert.match(owed?.message ?? "", /brief fix-review-lite/u);
     assert.doesNotMatch(owed?.message ?? "", /brief explorer|raised <n>/u);
 
-    // The skeleton appended unfilled is no review.
-    await assert.rejects(
-      s.append("note", `sync-review:${MERGE}:1`, { text: "" }, "orchestrator"),
-      { reason: "invalid-record" }
-    );
+    // A blank note and a note with a placeholder are no review.
+    for (const text of ["", "kind sync; raised <n>"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
+      await assert.rejects(
+        s.append("note", `sync-review:${MERGE}:1`, { text }, "orchestrator"),
+        { reason: "invalid-record" },
+        text
+      );
+    }
+
     const unfilled = await s.readiness();
 
     assert.equal(unfilled?.reason, "sync-review-required");
@@ -1381,7 +1384,7 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
     await s.append(
       "note",
       `sync-review:${MERGE}:1`,
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: "kind sync" },
       "orchestrator"
     );
 

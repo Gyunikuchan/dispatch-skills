@@ -18,15 +18,12 @@ import { repositoryReader } from "./contained-path.ts";
 import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
-import { parseIncrementGraph } from "./domain/design.ts";
 import {
   ceilingId,
   isArtifactReviewKind,
   reviewSubject,
   INTEGRATION_REVIEW,
 } from "./domain/ids.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
-import { parsePlan } from "./domain/plan.ts";
 import type { Settled } from "./domain/prompt.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { isUnresolvedLocus, parseReport } from "./domain/report.ts";
@@ -74,7 +71,13 @@ import {
 import { foldLedger, withLedger } from "./ledger.ts";
 import { lintArtifact } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
-import { clipBytes, refuse, summaryWithItems, ToolError } from "./output.ts";
+import {
+  clipBytes,
+  refuse,
+  summaryWithItems,
+  SUMMARY_MAX_BYTES,
+  ToolError,
+} from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import {
   changedHeadings,
@@ -112,6 +115,7 @@ import type { BlockedState } from "./review-notices.ts";
 import {
   acceptedFindings,
   inputDiff,
+  plannedNewPaths,
   reviewerPacket,
 } from "./review-packet.ts";
 import {
@@ -154,23 +158,6 @@ const UNCHANGED_TARGET =
 
 const UNCHANGED_TEXT =
   "none; the governed text is unchanged since the previous round.";
-
-// SECTION: Turn targets
-// NOTE: a plan that fails lint has no parsed file entries, so its target counts zero paths; the review still reports its defects.
-const planPaths = (source: string) => {
-  const parsed = parsePlan(source);
-
-  return parsed.ok ? parsed.plan.changes.map((change) => change.path) : [];
-};
-
-const designPaths = (source: string) =>
-  parseIncrementGraph(structuralLines(source)).increments.flatMap(
-    (increment) => increment.paths
-  );
-
-// Bounded so a small round never starves its reviewers and a large diff never blows up the turn budget.
-const turnTarget = (paths: string[]) =>
-  Math.min(32, Math.max(12, 6 + 2 * new Set(paths).size));
 
 // Launching a voice, saving a CLI outcome or settling a reply rewrites a file under the fan-out directory; an unreadable listing returns a unique symbol, so it never matches and counts as work.
 const fanoutFingerprint = (dir: string) => {
@@ -874,7 +861,6 @@ const startGeneration = async (
     sameReviewCapture(previousRound.metadata, captured);
 
   let scope = "Full review";
-  let changedPaths = captured.changed;
 
   // What changed since round n-1: code names the given paths, a document its changed headings; "" when no heading changed.
   const changedSincePrevious = (codePaths: readonly string[]) => {
@@ -906,7 +892,7 @@ const startGeneration = async (
   } else if (coverage) {
     scope = `Re-review round ${n} (coverage) — changed paths: ${captured.changed.join(", ")}; comparison: ${String(baseOf(captured.target))}..${label(captured.target)}`;
   } else if (n > 1) {
-    changedPaths =
+    const changed = changedSincePrevious(
       kind === "code"
         ? await gitPaths(deps, manifest.repositoryRoot, [
             "diff",
@@ -915,9 +901,8 @@ const startGeneration = async (
             label(present(priorTargets[n - 1], "the previous round target")),
             label(captured.target),
           ])
-        : [];
-
-    const changed = changedSincePrevious(changedPaths);
+        : []
+    );
 
     scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
   } else if (kind === "code") {
@@ -935,12 +920,25 @@ const startGeneration = async (
     scope = scope.replace("(full)", "(narrowed)");
   }
 
-  const turnPaths =
-    kind === "code"
-      ? changedPaths
-      : (kind === "plan" ? planPaths : designPaths)(
-          present(captured.source, "the artifact source")
-        );
+  // A confirmation request names its source slot, which the round must still hold from its original run.
+  const savedSourceOf = (source: string) => {
+    const saved = savedSlot(view, roundState.round, source);
+
+    if (!saved) {
+      throw new ToolError(
+        4,
+        "review-confirmation-required",
+        `Missing original reviewer slot ${source}`
+      );
+    }
+
+    return saved;
+  };
+
+  const unstaffedReserves = (staffed: readonly RosterSlot[]) =>
+    roster.reserves.filter(
+      (reserve) => !staffed.some((slot) => slot.slot === reserve.slot)
+    );
 
   let slots: RosterSlot[];
 
@@ -952,47 +950,21 @@ const startGeneration = async (
     for (const source of new Set(
       requests.flatMap((request) => request.sourceSlots)
     )) {
-      const saved = savedSlot(view, roundState.round, source);
-
-      if (!saved) {
-        throw new ToolError(
-          4,
-          "review-confirmation-required",
-          `Missing original reviewer slot ${source}`
-        );
-      }
+      const saved = savedSourceOf(source);
 
       if (!resolved.some((slot) => slot.slot === source)) {
         resolved.push({ ...saved, reserve: false });
       }
     }
 
-    slots = [
-      ...resolved,
-      ...roster.reserves.filter(
-        (reserve) => !resolved.some((slot) => slot.slot === reserve.slot)
-      ),
-    ];
+    slots = [...resolved, ...unstaffedReserves(resolved)];
   } else {
-    slots = [
-      ...targets,
-      ...roster.reserves.filter(
-        (reserve) => !targets.some((slot) => slot.slot === reserve.slot)
-      ),
-    ];
+    slots = [...targets, ...unstaffedReserves(targets)];
 
     for (const request of requests) {
       for (const source of request.sourceSlots) {
         if (!slots.some((slot) => slot.slot === source && !slot.reserve)) {
-          const saved = savedSlot(view, roundState.round, source);
-
-          if (!saved) {
-            throw new ToolError(
-              4,
-              "review-confirmation-required",
-              `Missing original reviewer slot ${source}`
-            );
-          }
+          const saved = savedSourceOf(source);
 
           const existing = slots.findIndex((slot) => slot.slot === source);
 
@@ -1048,7 +1020,7 @@ const startGeneration = async (
     startSeq: view.env.cache.fold().lastSeq,
     spec: captured.spec,
     target: captured.target,
-    turnTarget: turnTarget(turnPaths),
+    ...(narrowed && !confirmationOnlyRound && { narrowed: true as const }),
     ...(contextMapPath !== undefined && { contextMapPath }),
     ...(captured.artifactPath !== undefined && {
       artifactPath: captured.artifactPath,
@@ -1077,6 +1049,10 @@ const startGeneration = async (
     const packet = confirmationOnlyRound
       ? []
       : await reviewerPacket({
+          ...(kind === "plan" &&
+            captured.source !== undefined && {
+              planned: plannedNewPaths(captured.source),
+            }),
           deps,
           root: canonical(manifest.repositoryRoot),
           session,
@@ -1497,6 +1473,8 @@ const fanOutRound = async (
     if (confirmationRound) {
       return confirmationPrompt(kind, {
         ...interRound,
+        skillRoot: deps.skillRoot,
+        readTemplate: cache.template,
         spec: round.spec,
         artifact: reviewerArtifact,
         target: round.target,
@@ -1517,7 +1495,6 @@ const fanOutRound = async (
       artifact: reviewerArtifact,
       scope: round.scope,
       taskSummary: current.taskSummary,
-      turnTarget: round.turnTarget,
       ...(round.contextMapPath !== undefined && {
         contextMapPath: round.contextMapPath,
       }),
@@ -1747,10 +1724,7 @@ const settleRound = async (
   if (
     !replies.some((reply) => reply.state === "done") &&
     round.coverage !== "open" &&
-    !(
-      review === INTEGRATION_REVIEW &&
-      /^Re-review round \d+ \(narrowed\)/u.test(round.scope)
-    )
+    !(review === INTEGRATION_REVIEW && round.narrowed === true)
   ) {
     const state = blockedStateFor(directory, n);
     const notice = blockedNotice(state.blocked, state.blockers);
@@ -2034,7 +2008,8 @@ const roundResult = (
     Buffer.byteLength(
       `${warningPrefix}review ${review}${countsAndFiles}`,
       "utf-8"
-    ) > 1021
+    ) >
+    SUMMARY_MAX_BYTES - Buffer.byteLength("…", "utf-8")
       ? clipBytes(review, 40)
       : review;
 

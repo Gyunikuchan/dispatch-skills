@@ -1,4 +1,4 @@
-Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; test assumptions. Report only reachable defects whose harm justifies the fix's cost; a speculative guard is itself a defect.
+Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; test assumptions.
 
 ### Review against
 - The governing spec's REQs and DECs and, when supplied, the plan's `## Success Criteria`: assess each applicable criterion from the selected diff and tests. A goal missed or met only on paper (a test passing without exercising it) is `intent`.
@@ -6,15 +6,15 @@ Review the implementation rigorously and in proportion. First verify that it del
 - Code review does not prove that checks ran or final gates passed; separate workflow gates do.
 - With a plan, its `## Key Decisions & Assumptions` are settled like the spec's DECs: propose no alternative as a fix; report a contradiction only as `intent`, citing the decision in `defect`.
 
-Judge quality by the criteria below. Anchor reuse findings on the new symbol, citing the existing equivalent as `path:L<line>` in `defect` (reuse searches do not count toward the target); anchor a code `spec` finding on the changed code line, citing `§ Spec: <heading>` in `defect`.
+Anchor reuse findings on the new symbol, citing the existing equivalent as `path:L<line>` in `defect`; anchor a code `spec` finding on the changed code line, citing `§ Spec: <heading>` in `defect`.
 
 ### Inspection
-Read and search files; run read-only commands in the foreground. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
-Edit no files; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
-Read the whole spec at Spec Path first.
+Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
+Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
+Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
-Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range, never `HEAD~1`. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, when the diff changes a shared invariant, contract or signature, list and inspect every caller of it in this round, so later rounds do not find them one at a time. Use the repository's code-graph index (for example CodeGraph callers) when one exists, else search.
-Findings apply to the captured revision and Scope. Inspect required callers, interfaces, host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
+Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range, never `HEAD~1`. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code-graph index (for example CodeGraph callers) when one exists, else search.
+Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
 - Skip what a tool already checks: reruns add no signal.
@@ -48,8 +48,8 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 ### Tags
 Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
-### Budget
-Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
+### Stop
+Stop when every governing target is judged and each finding is grounded.
 Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 
 ### Severity
@@ -93,4 +93,3 @@ Anchor every in-scope finding on a line the diff adds or changes; a finding anch
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: General review
 - Scope: Full review
-- Advisory Tool Turn Target: 10

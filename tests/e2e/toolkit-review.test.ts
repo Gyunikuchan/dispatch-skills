@@ -487,7 +487,6 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
           spec,
           target,
           artifacts,
-          turnTarget: 8,
           rulingSnapshot: "[]",
         });
         saveJson(path.join(dir, "findings.json"), {

@@ -31,7 +31,7 @@ import {
 } from "./ledger.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
-import { inStep, ToolError } from "./output.ts";
+import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { latest } from "./records.ts";
 import {
@@ -192,7 +192,9 @@ const withOwedLite = (
       warning,
     },
     summary:
-      Buffer.byteLength(prefixed, "utf-8") <= 1024 ? prefixed : result.summary,
+      Buffer.byteLength(prefixed, "utf-8") <= SUMMARY_MAX_BYTES
+        ? prefixed
+        : result.summary,
   };
 };
 

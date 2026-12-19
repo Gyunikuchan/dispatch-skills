@@ -1094,10 +1094,17 @@ test("review fix procedure names its calls and the fix-review-lite brief keeps i
 
   for (const call of [
     "`lint run --edit --fix-review-lite`",
+    "`brief fix-review-lite --skip --reason <text>`",
     "`review run --note`",
   ]) {
     assert.ok(rules.includes(call), call);
   }
+
+  assert.match(
+    referenceDoc("verbs/review"),
+    // NOTE: parity: a standalone plan or design review waits for the spec confirmation that a code review does not, and the review verb states it.
+    /refuses until the user confirmed the current spec/u
+  );
 
   const brief = templateDoc("fix-review-lite-brief");
 

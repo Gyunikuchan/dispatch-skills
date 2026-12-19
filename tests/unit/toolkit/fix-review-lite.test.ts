@@ -8,7 +8,9 @@ import type { TestContext } from "node:test";
 
 import {
   createSessionDb,
+  insertLedgerRows,
   readDb,
+  writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
@@ -29,7 +31,10 @@ import {
   SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import {
+  inputDiff,
+  plannedNewPaths,
+} from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   defined,
@@ -40,6 +45,7 @@ import {
   nullable,
   optional,
   readJson,
+  refusal,
   text as textCheck,
   withFields,
 } from "../../helpers/guards.ts";
@@ -190,6 +196,28 @@ const briefFiles = (f: Fixture) => {
     : [];
 };
 
+const TEMPLATES = path.resolve("skills/dispatch/references/templates");
+
+const barLine = (name: string) =>
+  `- ${slotText(fs.readFileSync(path.join(TEMPLATES, "quality-bar.md"), "utf-8"), name)}`;
+
+const GROUNDING = defined(
+  fs
+    .readFileSync(path.join(TEMPLATES, "review-severity.md"), "utf-8")
+    .split("## grounding\n")[1]
+).trim();
+
+/** The quality-bar lines of a brief in order: the altitude line sits between proportionality and grounding for a plan or design, and a code or sync brief has none. */
+const barBlock = (altitude?: "plan" | "design") =>
+  [
+    barLine("fix-bar"),
+    barLine("proportionality"),
+    ...(altitude === undefined ? [] : [barLine(altitude)]),
+    GROUNDING,
+  ].join("\n");
+
+const ALTITUDES = ["plan", "design"].map(barLine);
+
 test("fix-review-lite renders an accepted design fix and returns the design round note key", async () => {
   const f = await fixture();
 
@@ -215,6 +243,8 @@ test("fix-review-lite renders an accepted design fix and returns the design roun
     assert.equal(exit, 0, text);
     assert.match(text, /R1-F001.*Serialized writes fix it/u);
     assert.equal(value?.["noteKey"], "fix-review-lite:design-work.design:1:1");
+    assert.ok(text.includes(barBlock("design")), "design altitude");
+    assert.ok(!text.includes(defined(ALTITUDES[0])), "no plan altitude");
   } finally {
     f.cleanup();
   }
@@ -287,7 +317,7 @@ test("fix-review-lite brief: the plan subject opens the Objective and the reply 
   }
 });
 
-test("fix-review-lite brief: renders the fix bar, then proportionality, then the grounding block", async () => {
+test("fix-review-lite brief: renders the fix bar, proportionality, the altitude of its kind, then the grounding block", async () => {
   const f = await fixture();
 
   try {
@@ -297,27 +327,115 @@ test("fix-review-lite brief: renders the fix bar, then proportionality, then the
     const { exit, text } = await brief(f);
     assert.equal(exit, 0);
 
-    const templates = path.resolve("skills/dispatch/references/templates");
-
-    const barLine = (name: string) =>
-      `- ${slotText(fs.readFileSync(path.join(templates, "quality-bar.md"), "utf-8"), name)}`;
-
-    const severity = fs.readFileSync(
-      path.join(templates, "review-severity.md"),
-      "utf-8"
-    );
-
-    const grounding = defined(severity.split("## grounding\n")[1]).trim();
-
     assert.ok(
-      text.includes(
-        [barLine("fix-bar"), barLine("proportionality"), grounding].join("\n")
-      ),
-      "bars and grounding render in order"
+      text.includes(barBlock("plan")),
+      "bars, the plan altitude and grounding render in order"
     );
+    assert.ok(!text.includes(defined(ALTITUDES[1])), "no design altitude");
   } finally {
     f.cleanup();
   }
+});
+
+const citingDiff = (...lines: string[]) =>
+  `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,9 @@",
+    ...lines.map((line) => `+${line}`),
+  ].join("\n")}\n`;
+
+test("fix-review-lite citations: a path that the plan creates is neither listed nor counted, and an unplanned missing path is, also with a planned file name", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    gitStub(f, [], () => ({
+      exit: 1,
+      stderr: "",
+      stdout: citingDiff(
+        "Creates `src/work.ts:1` and `./src/work.ts`.",
+        "Misses `src/other.ts:2`, `lib/work.ts:3` and `work.ts`."
+      ),
+    }));
+
+    const { exit, output, value, text } = await brief(f);
+    assert.equal(exit, 0, text);
+    assert.equal(defined(value)["unresolved"], 3);
+    assert.ok(!text.includes("`src/work.ts"), "the planned path is left out");
+
+    for (const missing of ["src/other.ts", "lib/work.ts", "work.ts"]) {
+      assert.ok(text.includes(`\`${missing}\`: no match`), missing);
+    }
+
+    assert.match(output.summary, /0 citations, 3 unresolved, 0 withheld/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite citations: a planned path that exists is kept, and a design lists a missing path that a plan would create", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "src/work.ts");
+    gitStub(f, ["src/work.ts"], () => ({
+      exit: 1,
+      stderr: "",
+      stdout: citingDiff("Reads `src/work.ts:1`."),
+    }));
+
+    const kept = await brief(f);
+    assert.equal(kept.exit, 0, kept.text);
+    assert.equal(defined(kept.value)["citations"], 1);
+    assert.equal(defined(kept.value)["unresolved"], 0);
+  } finally {
+    f.cleanup();
+  }
+
+  const g = await fixture();
+
+  try {
+    const design = g.artifact(
+      "work.design.md",
+      designSource("Single writer.", "Design")
+    );
+
+    const opened = await g.call("design", design);
+
+    assert.equal(opened.exit, 0);
+    await g.add("ruling", {
+      subject: "review:design-work.design:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Serialized writes fix it",
+    });
+    fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
+    gitStub(g, [], () => ({
+      exit: 1,
+      stderr: "",
+      stdout: citingDiff("Cites `src/work.ts:1`."),
+    }));
+
+    const listed = await brief(g, design);
+    assert.equal(listed.exit, 0, listed.text);
+    assert.equal(defined(listed.value)["unresolved"], 1);
+  } finally {
+    g.cleanup();
+  }
+});
+
+test("planned new paths are the [NEW] paths of a plan that parses, and none otherwise", () => {
+  assert.deepEqual(plannedNewPaths(planSource()), new Set(["src/work.ts"]));
+  assert.deepEqual(
+    plannedNewPaths(planSource().replace("[NEW]", "[MODIFY]")),
+    new Set()
+  );
+  assert.deepEqual(
+    plannedNewPaths("# Work\n\n#### [NEW] src/work.ts\n"),
+    new Set()
+  );
 });
 
 test("fix-review-lite brief: cites added-line references only and withholds nothing in the repository", async () => {
@@ -874,10 +992,12 @@ test("fix-review-lite withholding: sensitive, outside, session and unlisted cita
 
     const unresolved = text
       .split("- Unresolved citations. You may read their listed matches:")[1]
-      ?.split("\n\n- Withheld paths. Do not read them:")[0];
+      ?.split(
+        "\n\n- Withheld paths. Never read them, even as a search hit:"
+      )[0];
 
     const withheld = text
-      .split("- Withheld paths. Do not read them:")[1]
+      .split("- Withheld paths. Never read them, even as a search hit:")[1]
       ?.split("\n\n## Reading bound")[0];
 
     assert.ok(
@@ -2116,16 +2236,14 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       by: "orchestrator",
       key: defined(value)["noteKey"],
       data: {
-        text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
+        text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`,
       },
     });
     assert.deepEqual(defined(value)["noteSkeleton"], skeleton);
 
     const filled = {
       ...skeleton,
-      data: {
-        text: `${skeleton.data.text.split("kind plan;")[0]}kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none; mode explorer`,
-      },
+      data: { text: `${skeleton.data.text}; rejected R1-F001: read at source` },
     };
 
     const appended = await appendRecords(f.session, filled, f.deps);
@@ -2292,7 +2410,7 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 const owedNow = (f: Fixture) => owedLiteRound(f.session, foldLedger(f.session));
 
 const reviewedText = (f: Fixture) =>
-  `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`;
+  `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`;
 
 const liteNote = async (
   f: Fixture,
@@ -2912,6 +3030,11 @@ test("fix-review-lite without a target renders the owed sync review before an ow
     assert.equal(value?.["merge"], SHA("c"));
     assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:1`);
     assert.equal(value?.["review"], undefined);
+    assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
+      text: "kind sync",
+    });
+    assert.ok(text.includes(barBlock()), "a sync brief has no altitude line");
+    assert.ok(ALTITUDES.every((line) => !text.includes(line)));
     assert.ok(text.includes(SHA("d")), "merge base is named");
     assert.ok(text.includes("`src/work.ts`"), "resolved path is named");
 
@@ -3282,7 +3405,7 @@ test("fix-review-lite without a target renders owed code debt with one diff sect
     assert.match(
       narrow(narrow(value?.["noteSkeleton"], jsonObject)["data"], withTextField)
         .text,
-      /^kind code; raised <n>;/u
+      /^kind code$/u
     );
 
     const sections = sectionLines(value);
@@ -3318,6 +3441,8 @@ test("fix-review-lite integration code brief: lists the review-fix commits with 
     assert.ok(!text.includes("Reviewed snapshot"));
     assert.ok(text.includes(rootLine(checkout)));
     assert.ok(!text.includes(rootLine(f.root)));
+    assert.ok(text.includes(barBlock()), "a code brief has no altitude line");
+    assert.ok(ALTITUDES.every((line) => !text.includes(line)));
   } finally {
     f.cleanup();
   }
@@ -4408,6 +4533,92 @@ test("owed lite round: only a reviewed note with the current hash clears the deb
   }
 });
 
+// A note that an older toolkit appended: it bypasses the append rules, so the ledger holds what a refusal now keeps out.
+const storeNote = (f: Fixture, key: string, text: string) => {
+  const seq = foldLedger(f.session).lastSeq + 1;
+
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, [
+      {
+        seq,
+        kind: "note",
+        key,
+        by: "orchestrator",
+        at: "2026-01-01T00:00:00.000Z",
+        data: { text },
+      },
+    ]);
+  });
+};
+
+test("owed lite round: a stored note with unfilled placeholders leaves the debt open for review run and status, and the next filled note clears it", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+    const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
+    const key = (n: number) => `fix-review-lite:${PLAN_REVIEW}:1:${n}`;
+    const hash = planHash(f);
+
+    // The text of the skeleton of an earlier version, with its hash.
+    storeNote(
+      f,
+      key(1),
+      `mode=reviewed; hash=${hash}; kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`
+    );
+    assert.deepEqual(owedNow(f), owed, "the unfilled note clears nothing");
+    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {
+      owed: { ...owed.owed, kind: "plan" },
+    });
+
+    await assert.rejects(
+      liteNote(
+        f,
+        PLAN_REVIEW,
+        1,
+        2,
+        `mode=reviewed; hash=${hash}; kind plan; <n>`
+      ),
+      (error) => narrow(error, refusal).reason === "invalid-record"
+    );
+    assert.deepEqual(owedNow(f), owed, "a refused note clears nothing either");
+
+    await liteNote(
+      f,
+      PLAN_REVIEW,
+      1,
+      2,
+      `mode=reviewed; hash=${hash}; kind plan`
+    );
+    assert.deepEqual(owedNow(f), {});
+    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a reviewed note clears with free text after the kind, with the old counts, and with bracketed code text", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    withoutNextRound(f);
+
+    for (const [n, tail] of [
+      [1, ""],
+      [2, "; rejected R1-F001: `Map<string, T>` is read at `src/a.ts:3`"],
+      [3, "; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none"],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each note is the newest of its round in turn
+      await liteNote(f, PLAN_REVIEW, 1, n, `${reviewedText(f)}${tail}`);
+      assert.deepEqual(owedNow(f), {}, tail);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("owed lite round: a skipped note clears the debt only when the tool authored it", async () => {
   const f = await fixture();
 
@@ -4463,7 +4674,7 @@ const skip = async (f: Fixture, target: string | null, ...more: string[]) =>
 
 const noteRows = (f: Fixture) => rowsOf(f.session, "note");
 
-test("brief fix-review-lite --skip mints a tool note for allowlisted edits, renders no brief and resolves no host", async () => {
+test("brief fix-review-lite --skip mints a tool note for allowlisted edits, also with brackets in its reason, renders no brief and resolves no host", async () => {
   const f = await fixture();
 
   try {
@@ -4476,7 +4687,14 @@ test("brief fix-review-lite --skip mints a tool note for allowlisted edits, rend
       `${fs.readFileSync(f.plan, "utf-8").replace("Driver log.", "Driver log. Ruled.")}\n## At a Glance\n- Summary.\n`
     );
 
-    const first = await skip(f, f.plan, "--reason", "Glance only; no contract");
+    // The reason is the user's own text: a bracketed word in it passes the tool's own note where an agent's append would refuse it.
+    const first = await skip(
+      f,
+      f.plan,
+      "--reason",
+      "Glance only; no contract; moved <old> to <new>"
+    );
+
     assert.equal(first.exit, 0, first.output.summary);
 
     assert.equal(first.value?.["warnings"], undefined);
@@ -4493,7 +4711,7 @@ test("brief fix-review-lite --skip mints a tool note for allowlisted edits, rend
     assert.equal(note?.by, "tool");
 
     assert.deepEqual(note?.data, {
-      text: `mode=skipped; hash=${planHash(f)}; reason=Glance only; no contract`,
+      text: `mode=skipped; hash=${planHash(f)}; reason=Glance only; no contract; moved <old> to <new>`,
     });
     assert.deepEqual(briefFiles(f), []);
     assert.deepEqual(owedNow(f), {});

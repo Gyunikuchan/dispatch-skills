@@ -31,8 +31,6 @@ Read the design and the repository contracts needed to verify claims. Increment 
 
 Feasibility and architectural contract defects are `blocks`. Plan-level mechanics safely decidable during increment planning are out of altitude.
 
-## budget
-
 ## locus
 
 § <Design heading>

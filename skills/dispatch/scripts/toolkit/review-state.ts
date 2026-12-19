@@ -7,6 +7,7 @@ import { isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
+import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import type { Underfill } from "../policy/roster.ts";
 import {
@@ -137,17 +138,11 @@ export const reviewPointer = (session: string, file: string) =>
 
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers instantiate T explicitly (readStoredJson<Round>); the parameter is load-bearing.
 export const readStoredJson = <T>(file: string) => {
-  try {
-    // SAFETY: file bytes are JSON parsed at the I/O boundary; callers instantiate T to the persisted schema they then validate.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic boundary reader; callers specify the persisted schema type
-    return JSON.parse(fs.readFileSync(file, "utf-8")) as T;
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return null;
-    }
+  const text = readTextIfPresent(file);
 
-    throw error;
-  }
+  // SAFETY: file bytes are JSON parsed at the I/O boundary; callers instantiate T to the persisted schema they then validate.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic boundary reader; callers specify the persisted schema type
+  return text === null ? null : (JSON.parse(text) as T);
 };
 
 export type ReviewTarget = string | { base: string; head: string };
@@ -243,7 +238,8 @@ export type Round = ReviewSnapshot & {
   confirmationOnly?: true;
   startSeq: number;
   underfill?: Underfill;
-  turnTarget: number;
+  /** Set on a round that runs the narrowed roster; a confirmation-only round never carries it. */
+  narrowed?: true;
   contextMapPath?: string;
   coverage?: "open" | "full";
   coverageUse?: "free" | "grant";

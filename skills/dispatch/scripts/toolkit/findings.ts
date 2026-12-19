@@ -824,65 +824,41 @@ export const reportSeqs = (session: string, review: string, round: number) =>
     ),
   ].toSorted((left, right) => left - right);
 
+/** The notes of one repository-note kind for a review, in ledger order. */
+const repositoryNotes = (
+  fold: Fold,
+  kind: "changes" | "rerun",
+  review: string
+) =>
+  fold.records.flatMap((row) => {
+    const parsed =
+      row.kind === "note" && typeof row.key === "string"
+        ? parseRepositoryNoteKey(row.key)
+        : null;
+
+    return parsed?.kind === kind && parsed.review === review
+      ? [{ row, round: parsed.round, reportSeq: parsed.reportSeq }]
+      : [];
+  });
+
+/** A rerun counts only as a quoted decision by the user. */
+const userRerunNotes = (fold: Fold, review: string) =>
+  repositoryNotes(fold, "rerun", review).filter(
+    ({ row }) => row.by === "user" && (row.quote?.trim() ?? "") !== ""
+  );
+
+const roundNotes = (notes: ReturnType<typeof repositoryNotes>, round: number) =>
+  notes
+    .filter((note) => note.round === round)
+    .map(({ row, reportSeq }) => ({ seq: row.seq, reportSeq }));
+
 /** Closing decisions for a round: per-report suffixed keys. */
-export const closingNotesFor = (fold: Fold, review: string, round: number) => {
-  const out: { seq: number; reportSeq: number }[] = [];
-
-  for (const row of fold.records) {
-    if (row.kind !== "note" || typeof row.key !== "string") {
-      continue;
-    }
-
-    const parsed = parseRepositoryNoteKey(row.key);
-
-    if (
-      !parsed ||
-      parsed.kind !== "changes" ||
-      parsed.review !== review ||
-      parsed.round !== round
-    ) {
-      continue;
-    }
-
-    out.push({ seq: row.seq, reportSeq: parsed.reportSeq });
-  }
-
-  return out;
-};
+export const closingNotesFor = (fold: Fold, review: string, round: number) =>
+  roundNotes(repositoryNotes(fold, "changes", review), round);
 
 /** Quoted user rerun decisions for a round, per-report suffixed. */
-export const rerunNotesFor = (fold: Fold, review: string, round: number) => {
-  const out: { seq: number; reportSeq: number }[] = [];
-
-  for (const row of fold.records) {
-    if (row.kind !== "note" || typeof row.key !== "string") {
-      continue;
-    }
-
-    const parsed = parseRepositoryNoteKey(row.key);
-
-    if (
-      !parsed ||
-      parsed.kind !== "rerun" ||
-      parsed.review !== review ||
-      parsed.round !== round
-    ) {
-      continue;
-    }
-
-    if (
-      row.by !== "user" ||
-      row.quote?.trim() === undefined ||
-      row.quote.trim() === ""
-    ) {
-      continue;
-    }
-
-    out.push({ seq: row.seq, reportSeq: parsed.reportSeq });
-  }
-
-  return out;
-};
+export const rerunNotesFor = (fold: Fold, review: string, round: number) =>
+  roundNotes(userRerunNotes(fold, review), round);
 
 // A suffixed note covers only its named report and needs a strictly later
 // note sequence, so an equal-seq report under a reused number stays open.
@@ -944,33 +920,8 @@ export const rerunGranted = (
 // suffixed decision grants its round. The pre-gate stays because admission
 // and isRerunRound scope the grant to one named round before binding it to
 // the current report via rerunGranted.
-export const repositoryRerunRounds = (fold: Fold, review: string) => {
-  const rounds: number[] = [];
-
-  for (const row of fold.records) {
-    if (row.kind !== "note" || typeof row.key !== "string") {
-      continue;
-    }
-
-    const parsed = parseRepositoryNoteKey(row.key);
-
-    if (!parsed || parsed.kind !== "rerun" || parsed.review !== review) {
-      continue;
-    }
-
-    if (
-      row.by !== "user" ||
-      row.quote?.trim() === undefined ||
-      row.quote.trim() === ""
-    ) {
-      continue;
-    }
-
-    rounds.push(parsed.round);
-  }
-
-  return rounds;
-};
+export const repositoryRerunRounds = (fold: Fold, review: string) =>
+  userRerunNotes(fold, review).map(({ round }) => round);
 
 // Every unacknowledged report file of one generation: the first write lands in
 // checkout-report.json and each retry in checkout-report-<k>.json, so a later

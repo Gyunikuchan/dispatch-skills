@@ -203,6 +203,22 @@ const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
     : undefined;
 };
 
+/** Stage every change and commit with one `-m` paragraph per message; the hook point follows the commit, and the new HEAD returns. */
+const commitAll = async (
+  ctx: HandlerContext,
+  cwd: string,
+  messages: readonly string[]
+) => {
+  await gitOk(ctx.deps, cwd, ["add", "-A"]);
+  await gitOk(ctx.deps, cwd, [
+    "commit",
+    ...messages.flatMap((message) => ["-m", message]),
+  ]);
+  await ctx.deps.hook?.("commit:after-commit");
+
+  return await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+};
+
 const done = async (tx: LedgerTransaction, id: string, commit: string) => {
   await tx.append({
     kind: "integrate",
@@ -520,16 +536,10 @@ export const commit = async (ctx: HandlerContext) => {
           );
         }
 
-        await gitOk(ctx.deps, cwd, ["add", "-A"]);
-        await gitOk(ctx.deps, cwd, [
-          "commit",
-          "-m",
+        hash = await commitAll(ctx, cwd, [
           fixHeader(why),
-          "-m",
           fixTrailer(ctx.manifest.safeSessionId),
         ]);
-        await ctx.deps.hook?.("commit:after-commit");
-        hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
         await tx.append({
           kind: "integrate",
@@ -615,18 +625,11 @@ export const commit = async (ctx: HandlerContext) => {
             Buffer.from(canonical).toString("base64url")
           ).join("\n");
 
-          await gitOk(ctx.deps, cwd, ["add", "-A"]);
-          await gitOk(ctx.deps, cwd, [
-            "commit",
-            "-m",
+          hash = await commitAll(ctx, cwd, [
             header,
-            "-m",
             fixTrailer(ctx.manifest.safeSessionId),
-            "-m",
             trailer,
           ]);
-          await ctx.deps.hook?.("commit:after-commit");
-          hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
         }
 
         await tx.append({
@@ -654,18 +657,11 @@ export const commit = async (ctx: HandlerContext) => {
       }
 
       if (dirty) {
-        const identity = reviewFix ? ["-m", reviewFixTrailers(reviewFix)] : [];
-        await gitOk(ctx.deps, cwd, ["add", "-A"]);
-        await gitOk(ctx.deps, cwd, [
-          "commit",
-          "-m",
+        hash = await commitAll(ctx, cwd, [
           fixHeader(why),
-          "-m",
           fixTrailer(ctx.manifest.safeSessionId),
-          ...identity,
+          ...(reviewFix ? [reviewFixTrailers(reviewFix)] : []),
         ]);
-        await ctx.deps.hook?.("commit:after-commit");
-        hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
       } else {
         if (
           cleanupTrailers.length ||

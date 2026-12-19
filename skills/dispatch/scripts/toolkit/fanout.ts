@@ -31,6 +31,7 @@ import {
   persistDeferredMarker,
   readState,
   REPLIES_DIR,
+  reportOf,
   savedOrphans,
   sessionOf,
   slotFile,
@@ -559,9 +560,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
     if (nativeSaved && route === "native-only") {
       // Native-only immediate consume, as today, plus report handling.
-      const report = nativeFailures.find(
-        (entry) => nativeSaved.attempt === entry.attempt
-      );
+      const report = reportOf(nativeFailures, nativeSaved.attempt);
 
       if (report) {
         matchedReportAttempts.add(report.attempt);
@@ -626,9 +625,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         continue;
       }
 
-      const report = nativeFailures.find(
-        (entry) => entry.attempt === nativeSaved.attempt
-      );
+      const report = reportOf(nativeFailures, nativeSaved.attempt);
 
       if (report) {
         matchedReportAttempts.add(report.attempt);
@@ -692,9 +689,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       // transition. A matching report wins over the host-change reason with its
       // BLOCKED evidence, like the wave path. A substitute never takes a second
       // reserve, and a native-only attempt with no host route saves failed.
-      const report = nativeFailures.find(
-        (entry) => entry.attempt === nativeSaved.attempt
-      );
+      const report = reportOf(nativeFailures, nativeSaved.attempt);
 
       if (report !== undefined) {
         matchedReportAttempts.add(report.attempt);

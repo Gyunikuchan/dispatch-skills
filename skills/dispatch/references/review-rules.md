@@ -31,17 +31,17 @@ Route each accepted in-scope fix to the cheapest actor that holds the context it
 The orchestrator runs steps 1–3, 7 and 8; each fixer runs steps 4–6.
 
 1. Rule every finding in the round before the first edit, so step 3 sees causes shared across findings.
-2. An accepted ruling accepts the defect, cites its governing REQ, DEC, AD or code contract, checks a fix that adds or changes behaviour against the governing AD, and judges the proposed fix against the [fix bar](templates/quality-bar.md#shared), which rejects a guard or state no reachable trigger needs: `fix: proposed` when it meets it, else `fix: alternative: <reason>`.
+2. An accepted ruling accepts the defect, cites its governing REQ, DEC, AD or code contract, checks a fix that adds or changes behaviour against the governing AD, and judges the proposed fix against the [fix bar](templates/quality-bar.md#shared): `fix: proposed` when it meets it, else `fix: alternative: <reason>`.
 3. Find a cause shared across finding groups; state one root cause per group. Resolve each group as one change, ordered by interfaces. Fix a defective predicate so every reachable failing state passes, not only the listed case, and update every print site of the changed fact.
 4. Before changing text or code, check why it exists and who uses it. Narrow or remove before growing; a fix that grows its unit states why neither meets the requirement. Name the tests that pin the change and keep every rule they pin. For each qualifier, branch or field the fix deletes or narrows, list the consumer that relied on it and confirm it still holds before the next round.
 5. Fix at the artifact's [document layer](spec-stage.md#readers-and-document-layers). Answer a request for design mechanism with a contract and route the tactics to the plan.
 6. Before writing a claim about existing code or docs, confirm at source ([map checks](grounding.md#check-and-recover)); for a data claim, find which code writes or reads it. Write each verified fact the fix depends on into the artifact.
 7. Rewrite a hot unit in `findings.json` `units`, or step back when the summary states `step-back due`, under the [step-back procedure](#step-back-procedure).
 8. After each accepted plan or design fix batch, run a lightweight fix review before the next round or report; a batch that round `n+1` re-reviews needs none.
-   - Record the edit and render the brief via `lint run --edit --fix-review-lite`; launch it on its `launchAs`. A code or sync review renders per `help brief fix-review-lite`, which holds the skip allowlist: inside it, `lint run --edit` plus `--skip --reason <text>` replaces the launch.
+   - Record the edit and render the brief via `lint run --edit --fix-review-lite`; launch it on its `launchAs`. An edit inside the skip allowlist of `help brief fix-review-lite` needs no launch: after `lint run --edit`, `brief fix-review-lite --skip --reason <text>` records the skip. A code or sync review has no skip: it renders through `brief fix-review-lite` and launches.
    - Rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed claim with the [severity rubric](templates/review-severity.md) and name the requirement or contract that a refusal protects.
    - Repeat at most once per batch, only after an accepted MUST fix or a contract fix (a claim fix that changes a REQ, interface, ownership or task boundary), through the same call.
-   - After claims settle, record one `note` per batch, repeat included, from the skeleton that call renders: fill the counts and rejected claims with source evidence. A fix other than a contract fix sets `hash` to the fixed artifact's `lint run` hash to clear the debt. Send it with the next `review run --note`, or `ledger append` it before the report.
+   - After claims settle, record one `note` per batch, repeat included: append the skeleton that call renders as rendered, and add each rejected claim with its source evidence as free text after `; `. A fix other than a contract fix sets `hash` to the fixed artifact's `lint run` hash, because only the current hash clears the debt. Send the note with the next `review run --note`, or `ledger append` it before the report.
 
 Whoever applied a code or integration fix re-reads the changed paths with the other consumers of each touched contract before the next round and resolves conflicts.
 
@@ -66,7 +66,7 @@ Level policy selects roster and round caps at round 1; a later level change move
 **Final round.** At the final completed round at or past the saved round-1 cap:
 
 - Rule each SHOULD finding by the same test and apply the accepted ones; an applied fix needs no review round solely for itself.
-- Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, commit each accepted fix via `worktree commit --review-fix` with the reviewed round's metadata, so a repeat brief diff holds it, and rerun checks. Then `ledger append` its skeleton `note`.
+- Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, commit each accepted fix via `worktree commit --review-fix` with the reviewed round's metadata, so a repeat brief diff holds it, and rerun checks; then `ledger append` the skeleton `note`.
 - An accepted MUST fix needs a later reviewed round; only a plan or design review may skip it, when the user resolves the ceiling with `close:` (un-re-reviewed).
 
 Run generators (codegen, lockfiles) inside the review-fix commits before the last review round, so no generated commit follows it.
@@ -75,7 +75,7 @@ On a slot failure load [failed-slot coverage](review-coverage.md#failed-slot-cov
 
 ### Step-back procedure
 
-Run this when the `review run` summary states `step-back due` or a finding recurs after an accepted fix. `ledger append` refuses the round's accepted rulings until a filled outcome is in the batch or the ledger. The orchestrator decides from round 2 without the user, except for `user`.
+Run this when the `review run` summary states `step-back due` or a finding recurs after an accepted fix. The orchestrator decides from round 2 without the user, except for `user`.
 
 1. Find what this round's fix-induced findings, hot units and recurring MUST units have in common; repeated patches mean the defect sits above them, such as one fact stated in several places, an ungrounded mechanism, an unsatisfiable requirement or content at the wrong document layer.
 2. Record one outcome as a `ruling` with subject `step-back:<review>:<round>` and a one-line `rationale`:

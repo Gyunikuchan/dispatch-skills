@@ -350,7 +350,8 @@ const CONTRACTS = {
       "--reason",
       "--skip",
       "--host",
-      "mode=reviewed; hash=sha256:<64 hex>; ",
+      "mode=reviewed; hash=sha256:<64 hex>; kind <kind>",
+      "free text",
       "mode=skipped; hash=sha256:<64 hex>; reason=<text>",
       "hash",
       "reason",
@@ -390,6 +391,7 @@ const CONTRACTS = {
       "nothing-to-review",
       "review-required",
       "lint-errors",
+      "invalid-record",
     ],
   }),
   "brief orchestrator": contract({

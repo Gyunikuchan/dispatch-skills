@@ -738,17 +738,8 @@ export interface AgentResponseRowValues {
 }
 
 /** A finding with its values; `code` is the heuristic id, or the retro observation id. */
-export interface FindingValues {
+export interface FindingValues extends Finding {
   code: string;
-  source: string;
-  run?: number;
-  id?: string;
-  category: Category;
-  component: string;
-  evidence: string;
-  impact: string;
-  proposedFix: string;
-  sources: FindingSources;
 }
 
 /** The Summary section: the value of each number its bullets print. `limited` marks the turn and tool cells that print `(limited)`. */

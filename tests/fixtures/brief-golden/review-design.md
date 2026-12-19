@@ -5,12 +5,12 @@ Review the design rigorously and in proportion: verify its premise and that its 
 - Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
 
 ### Inspection
-Read and search files; run read-only commands in the foreground. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
-Edit no files; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
-Read the whole spec at Spec Path first.
+Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
+Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
+Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 Read the design and the repository contracts needed to verify claims. Increment `Grounding leads:` are advisory: flag leads only if they conflict with a binding `REQ`, `DEC` or invariant, or are known dead ends; leave investigation to increment grounding.
-Findings apply to the captured revision and Scope. Inspect required callers, interfaces, host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
+Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
 - Skip what a tool already checks: reruns add no signal.
@@ -32,16 +32,16 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 - **spec** — Specs are the judging contract: apply IEEE 29148 quality (unambiguous, consistent, verifiable, feasible, singular requirements) and check completeness across behavior, interfaces, data, failure and recovery, quality requirements, assumptions and dependencies. Flag misplaced architecture or execution detail, but keep imposed design constraints. Never invent intent; report an open question that could change scope, behavior or risk as a blocking gap.
 - Visuals, summaries, and callouts: readers trust artifacts, so flag a visual or At a Glance summary that is stale, contradicts governed or collapsed `<details>` content, is decorative or duplicates a visible view; flag `> [!NOTE]` (must-know info) or `> [!IMPORTANT]` (only a user decision, as in `Decide:`) when misused or wrapping machine fields.
 
-- Shared criteria: a design flaw multiplies into every task, so at design altitude verify feasibility without requiring file-by-file plans.
-- **architecture** — An unowned contract strands its consumers, so define separation of concerns, component ownership, contracts, data flow and boundaries; each new contract names the existing code that produces each input it reads. Weigh alternatives, apply the shared simplicity order, check consistency and step order.
-- **testing** — An unobservable criterion proves nothing, so make every criterion observable and together sufficient for the goals and each increment's acceptance criteria, with a verifiable acceptance strategy.
-- **decomposition** — Oversized increments hide risk until late, so choose independently deliverable, ordered vertical slices with INVEST sizing, safe parallel work, final integration and no concentration of risk.
+- Shared criteria: a design flaw multiplies across tasks. At design altitude, verify feasibility; require no file-by-file plans.
+- **architecture** — An unowned contract strands its consumers, so define separation of concerns, component ownership, contracts, data flow and boundaries; each new contract names the existing code producing each input it reads. Weigh alternatives, apply the shared simplicity order, check consistency and step order.
+- **testing** — An unobservable criterion proves nothing, so make each observable and together sufficient for the goals and each increment's acceptance criteria, with a verifiable acceptance strategy.
+- **decomposition** — Oversized increments surface risk late: choose independently deliverable, ordered, INVEST-sized vertical slices, safe parallel work, final integration and no concentrated risk.
 
 ### Tags
 Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
-### Budget
-Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
+### Stop
+Stop when every governing target is judged and each finding is grounded.
 Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 
 ### Severity
@@ -77,7 +77,6 @@ Otherwise use status `FINDINGS`, every field per finding:
 ```
 
 Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent finding uses the nearest design heading as locus.
-Before opening the artifact or the context map, read the code that the spec's REQs touch and list 3-5 expected changes and risks in plain text outside the JSON reply. Then judge the artifact against the spec and that list: an omitted expected change or an unexpected one is a candidate finding to verify at source.
 
 ### Context
 - Design: <repo>/fixture.design.md
@@ -86,4 +85,3 @@ Before opening the artifact or the context map, read the code that the spec's RE
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: General review
 - Scope: Full review
-- Advisory Tool Turn Target: 10
