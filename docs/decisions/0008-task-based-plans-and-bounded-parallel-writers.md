@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-02
-- **Updated**: 2026-12-08
+- **Updated**: 2026-12-21
 - **Audience**: Maintainers
 
 ## Context
@@ -19,9 +19,9 @@ Group tightly coupled changes under one owner. Separate substantial independent 
 
 ### 2. Isolated writers and verified integration
 
-Give concurrent writers separate task worktrees for attribution and isolation. Writer submissions remain claims: independently inspect changes and evidence and verify interactions.
+Give concurrent writers separate task worktrees for attribution and isolation. Writer submissions remain claims: independently inspect changes and evidence and verify interactions. A writer runs on the coding tier unless its plan task declares `- Tier: utility`, which routes mechanical work to the utility tier with the same worktree, write paths and lifecycle; a heading may group `[MODIFY]` paths that take one change note, and each path keeps its own ownership.
 
-Setup and landing take one call per step. `worktree create <task> --brief --host <platform>` runs the launch-independent brief gates, creates the worktree and renders the writer brief; a render failure keeps the worktree and open launch, and a rerun renders for them. `worktree land T1,T2` lands disjoint ready tasks in the given order and stops at the first refusal with earlier tasks kept. It runs one check over the union of their automated criteria; `--no-check` defers it to one wave `check run`, and `--reuse` passes through. Deferral and reuse never lower the bar: `worktree deliver` and `report complete` still require current evidence for every criterion.
+Setup and landing take one call per step. `worktree create <task> --brief --host <platform>` runs the launch-independent brief gates, creates the worktree and renders the writer brief; a render failure keeps the worktree and open launch, and a rerun renders for them. `worktree land T1,T2` lands disjoint ready tasks in the given order and stops at the first refusal with earlier tasks kept. It runs one check over the union of their automated criteria; `--no-check` defers it to one wave `check run`, and `--no-reuse` forces the check to run every command, since the check serves a clean-tree pass by default. Deferral and reuse never lower the bar: `worktree deliver` and `report complete` still require current evidence for every criterion.
 
 A worktree holds tracked files only, so a repo that resolves packages through ignored installed files can load the parent checkout's copies, and a check can pass against code that is not delivered. The plan records the repo's setup command under `### Constraints`, which every writer brief embeds; each writer runs it in its task worktree and the orchestrator in the integration worktree before the first command that needs it, and again after recreation or a dependency change. Each worktree pays for the setup. Rejected: a `config.jsonc` hook, because configuration sits beside the skill and not in one repo, and package-manager detection, because it ties Dispatch to one toolchain and adds a check to every other repo.
 

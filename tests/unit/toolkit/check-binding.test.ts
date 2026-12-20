@@ -263,7 +263,7 @@ describe("check run on the Git model", () => {
           evidencePath(r, CONTRACT)
         );
 
-        await r.run(["check", "run"]);
+        await r.run(["check", "run", "--no-reuse"]);
 
         const after = readIndex(r);
 
@@ -466,7 +466,7 @@ describe("check run on the Git model", () => {
       );
 
       const recovered = await r.run(["check", "run"]);
-      const repeated = await r.run(["check", "run"]);
+      const repeated = await r.run(["check", "run", "--no-reuse"]);
 
       assert.equal(recovered.exit, 0, JSON.stringify(recovered));
       assert.equal(repeated.exit, 0, JSON.stringify(repeated));
@@ -571,7 +571,7 @@ describe("check run on the Git model", () => {
         // The contract command now fails too: only the waived command stays excused.
         r.script(CONTRACT, () => ({ exit: 2 }));
 
-        const second = await r.run(["check", "run"]);
+        const second = await r.run(["check", "run", "--no-reuse"]);
 
         assert.deepEqual(narrow(second.value, isCheckRun).failed, [
           failing,

@@ -118,6 +118,9 @@ export interface PlanChange {
   line: number;
 }
 
+/** Launch tier of a task's writer; an undeclared task runs on `coding`. */
+export type TaskTier = "coding" | "utility";
+
 /** One Task Map row joined to an H3 task; `line` remains the H3 source line. */
 export interface PlanTask {
   id: string;
@@ -126,6 +129,8 @@ export interface PlanTask {
   behaviour: readonly string[];
   /** Task-specific instructions for its writer; absent in older serialized plans. */
   constraints?: readonly string[];
+  /** Declared `Tier:`; omitted when the task declares none. */
+  tier?: TaskTier;
   line: number;
   prerequisites: readonly string[];
   criteria: readonly string[];

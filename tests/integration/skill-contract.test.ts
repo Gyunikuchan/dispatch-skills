@@ -711,16 +711,21 @@ test("role table names the capability tier of each role", () => {
   const roleRow = (prefix: string) =>
     roleRows.find(([cell]) => defined(cell).startsWith(prefix));
 
-  for (const [role, tier] of [
-    ["Child orchestrator", "Inherited"],
-    ["Explorer", "Utility"],
-    ["Utility worker", "Utility"],
-    ["Writer", "Coding"],
-    ["Reviewer / voice", "Reasoning"],
+  // The first tier is the default; a later one is a per-task choice.
+  for (const [role, tiers] of [
+    ["Child orchestrator", ["Inherited"]],
+    ["Explorer", ["Utility"]],
+    ["Utility worker", ["Utility"]],
+    ["Writer", ["Coding", "Utility"]],
+    ["Reviewer / voice", ["Reasoning"]],
   ] as const) {
     const row = roleRow(role);
     assert.ok(row, `missing role row: ${role}`);
-    assert.equal(row[1], tier, `${role} tier`);
+    assert.deepEqual(
+      defined(row[1]).match(/Inherited|Utility|Coding|Reasoning/gu),
+      tiers,
+      `${role} tier`
+    );
   }
 });
 
@@ -760,7 +765,7 @@ test("implement and verify guides keep the check-run calls and the approval gate
 
   for (const [step, term] of [
     [5, "`check run`"],
-    [6, "check run --reuse"],
+    [6, "`--no-reuse`"],
     [9, "verification-recheck"],
   ] as const) {
     assert.ok(
@@ -1247,7 +1252,7 @@ test("implement guide lands without checks by default, lands with checks for a d
   );
   assert.match(
     guideStep(implement, 6),
-    /`check run --reuse`[^.;]*only when verification led to a commit/u
+    /`check run` again[^.;]*only when verification led to a commit/u
   );
 });
 
@@ -1449,7 +1454,7 @@ test("check run documents the reuse evidence files and fields", () => {
   const checkRun = section(referenceDoc("toolkit"), "check run");
 
   for (const term of [
-    "`--reuse`",
+    "`--no-reuse`",
     "`.state/evidence/`",
     "`evidence/index.json`",
     "`.log`",

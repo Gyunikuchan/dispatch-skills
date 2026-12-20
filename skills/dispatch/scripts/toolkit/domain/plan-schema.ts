@@ -64,6 +64,7 @@ const PLAN_SEVERITIES = {
   "task-ownership": "defect",
   "task-criteria": "defect",
   "task-map": "defect",
+  "task-tier": "defect",
   "governing-missing": "defect",
   "design-traceability": "defect",
   "scoped-requirement-missing": "defect",

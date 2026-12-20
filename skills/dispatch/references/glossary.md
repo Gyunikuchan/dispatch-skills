@@ -7,13 +7,13 @@
 | orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and platform delegates, verifies claims and keeps decisions. | master agent |
 | child orchestrator | Subagent launched by the orchestrator on every host to drive one design increment session; its model targeting follows the host file. |  |
 | subagent | Native agent launched by the host agent with bounded permissions. | slave agent, sub-agent |
-| utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, the verifier lead and verifiers, test cleanup and mechanical edits. | lowest subagent |
-| coding tier | Level-scaled capability tier (`coding`) for plan tasks, non-mechanical fixes and substantive code or prose edits. | write subagent |
+| utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, the verifier lead and verifiers, test cleanup, mechanical edits and plan tasks that declare `- Tier: utility`. | lowest subagent |
+| coding tier | Level-scaled capability tier (`coding`) for plan tasks (the default), non-mechanical fixes and substantive code or prose edits. | write subagent |
 | reasoning tier | Level-scaled capability tier (`reasoning`) for independent reviews and dispatched analysis (`review run` / `delegate run`). | read delegate |
 | explorer | Utility-tier worker for research, triage and distillation, writing only its assigned map (a partial map when an explorer lead launched it) or returning an inline cited reply. | read-only delegate |
 | explorer lead | Explorer that the orchestrator or a child orchestrator launches; it may launch explorers when reading exceeds the split threshold, and an explorer launches nothing. | lead explorer, nested explorer |
 | utility worker | Utility-tier native worker executing assigned write-mode tasks (including test cleanup, large map corrections and mechanical fixes) within assigned paths, with no Git writes and no toolkit except `lint run` on an assigned map. |  |
-| writer | Coding-tier native worker with explicit task paths in a private worktree, or assigned paths in the base layer. |  |
+| writer | Native worker with explicit task paths in a private worktree, or assigned paths in the base layer; Coding tier by default, Utility tier when its plan task declares `- Tier: utility`. |  |
 | platform delegate | External platform agent invoked through `review run` or `delegate run` from `reasoning` (transport-agnostic: CLI today, ACP or other transports later); runs headless with read and write access, and review or analysis prompts say to work read-only, output only the reply, launch no subagents and run no test or build command. | CLI delegate, provider delegate, external delegate |
 | delegate run | Toolkit action (`delegate run`) that dispatches an ad-hoc prompt to configured `reasoning` voices and collects answers in `answers.json`. |  |
 | reviewer | Reasoning-tier agent evaluating a design, plan or code target against governing intent and quality criteria, reading directly and writing only `replyPath`. |  |

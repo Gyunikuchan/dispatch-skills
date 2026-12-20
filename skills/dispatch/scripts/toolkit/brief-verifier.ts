@@ -388,7 +388,7 @@ const creditedChecks = async (
       warnings:
         credited.length === 0 && checks.length > 0
           ? [
-              `no plan check earned credit for ${checks.length} command(s): ${why}; ${dirty ? "commit or discard the work, then run" : "run"} \`check run --reuse\``,
+              `no plan check earned credit for ${checks.length} command(s): ${why}; ${dirty ? "commit or discard the work, then run" : "run"} \`check run\``,
             ]
           : [],
     };

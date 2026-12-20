@@ -18,7 +18,7 @@ import {
 import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
 
 const splitMessage = (action: string, text: string) =>
-  `List one path per [${action}] heading; only [DELETE] may group comma-separated paths. Split "${text}".`;
+  `List one path per [${action}] heading; only [DELETE] and [MODIFY] may group comma-separated paths. Split "${text}".`;
 
 const PLAN = `# Add retry budget
 
@@ -132,8 +132,8 @@ test("presentation and traceability findings are warnings while structural findi
     [PLAN.replace("(REQ-1 · check)", "(REQ-1)"), "criterion-evidence"],
     [
       PLAN.replace(
-        "#### [MODIFY] src/fetch.ts",
-        "#### [MODIFY] src/fetch.ts, src/other.ts"
+        "#### [NEW] tests/fetch.test.ts",
+        "#### [NEW] tests/fetch.test.ts, tests/other.test.ts"
       ),
       "change-heading",
     ],
@@ -1273,7 +1273,7 @@ test("task-plan: derives summary and brief from the graph", () => {
   assert.equal(selectTaskBrief(result.plan, "T9"), null);
 });
 
-// SECTION: Grouped DELETE headings and comma rejection
+// SECTION: Grouped DELETE and MODIFY headings and comma rejection
 
 const DELETE_NOTE = "- Changes: remove the obsolete retry shims.";
 
@@ -1343,16 +1343,6 @@ test("grouped delete headings share one comma and note grammar", () => {
   );
 
   // Non-grouped headings reject comma-separated paths.
-  const modifySource = PLAN.replace(
-    "#### [MODIFY] src/fetch.ts",
-    "#### [MODIFY] src/fetch.ts, src/other.ts"
-  );
-
-  assert.deepEqual(
-    defectsOf(modifySource, "change-heading").map((item) => item.message),
-    [splitMessage("MODIFY", "src/fetch.ts, src/other.ts")]
-  );
-
   const backtickedNew = PLAN.replace(
     "#### [NEW] tests/fetch.test.ts",
     "#### [NEW] `tests/fetch.test.ts`, `tests/other.test.ts`"
@@ -1369,10 +1359,21 @@ test("grouped delete headings share one comma and note grammar", () => {
   );
 
   assert.deepEqual(defects(noPathSource), [
-    "change-heading",
+    "duplicate-change-path",
+    "duplicate-change-path",
     "task-behaviour",
     "missing-section",
   ]);
+
+  assert.deepEqual(
+    defectsOf(noPathSource, "duplicate-change-path").map(
+      (item) => item.message
+    ),
+    [
+      'Change path "src/fetch.ts" appears more than once.',
+      'Change path "tests/fetch.test.ts" appears more than once.',
+    ]
+  );
 
   const soleSource = PLAN.replace(
     /#### \[MODIFY\][\s\S]*?- Inputs: src\/fetch\.ts\n/u,
@@ -1392,6 +1393,124 @@ test("grouped delete headings share one comma and note grammar", () => {
 
   assert.deepEqual(defectsOf(repeated, "filler-note"), []);
   assert.ok(parsePlan(repeated).ok);
+});
+
+test("grouped modify headings own each path exactly like single-path headings", () => {
+  const grouped = PLAN.replace(
+    "#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.",
+    "#### [MODIFY] src/fetch.ts, `src/other.ts`\n- Changes: cap retries, in both modules."
+  );
+
+  const plan = parsed(grouped);
+  const modifies = plan.changes.filter((change) => change.action === "MODIFY");
+
+  assert.deepEqual(
+    modifies.map((change) => change.path),
+    ["src/fetch.ts", "src/other.ts"]
+  );
+  assert.deepEqual(
+    modifies.map((change) => change.note),
+    ["cap retries, in both modules.", "cap retries, in both modules."]
+  );
+  assert.deepEqual(plan.tasks[0]?.paths, [
+    "src/fetch.ts",
+    "src/other.ts",
+    "tests/fetch.test.ts",
+    "docs/api.md",
+  ]);
+
+  // Single-path headings parse as before.
+  assert.deepEqual(
+    parsed(PLAN)
+      .changes.filter((change) => change.action === "MODIFY")
+      .map((change) => change.path),
+    ["src/fetch.ts"]
+  );
+
+  // Every grouped path takes the per-path duplicate, alias, invalid and excluded checks.
+  const withGroup = (heading: string) =>
+    PLAN.replace("#### [MODIFY] src/fetch.ts", `#### [MODIFY] ${heading}`);
+
+  assert.deepEqual(
+    defectsOf(
+      withGroup("src/fetch.ts, src/fetch.ts"),
+      "duplicate-change-path"
+    ).map((item) => item.message),
+    ['Change path "src/fetch.ts" appears more than once.']
+  );
+  assert.deepEqual(
+    defectsOf(
+      withGroup("src/fetch.ts, src/Fetch.ts"),
+      "duplicate-change-path"
+    ).map((item) => item.message),
+    [
+      'Change path "src/Fetch.ts" aliases "src/fetch.ts" on case-insensitive filesystems.',
+    ]
+  );
+  assert.equal(
+    defectsOf(withGroup("src/fetch.ts, ../escape.ts"), "invalid-change-path")
+      .length,
+    1
+  );
+  assert.equal(
+    defectsOf(withGroup("src/fetch.ts, .scratch/x.ts"), "change-path-excluded")
+      .length,
+    1
+  );
+
+  // Cross-task overlap sees a grouped path like a single-path one.
+  const overlapping = TASKS.replace(
+    WRITER_ENTRY,
+    "#### [MODIFY] src/writer.ts, src/shared.ts\n- Changes: encode with the contract.\n"
+  ).replace(
+    READER_ENTRY,
+    `${READER_ENTRY}#### [MODIFY] src/shared.ts\n- Changes: add the reader lookup table.\n`
+  );
+
+  assert.deepEqual(okPlan(overlapping).plan.warnings, [
+    { kind: "overlap", tasks: ["T2", "T3"], path: "src/shared.ts" },
+  ]);
+});
+
+// SECTION: Task tier
+
+test("task tier is optional, case-insensitive and defect-checked", () => {
+  const withTier = (...lines: string[]) =>
+    PLAN.replace(
+      "### T1 — Cap fetch retries\n",
+      `### T1 — Cap fetch retries\n${lines.map((line) => `- ${line}\n`).join("")}`
+    );
+
+  assert.equal(parsed(PLAN).tasks[0]?.tier, undefined);
+  assert.equal("tier" in defined(parsed(PLAN).tasks[0]), false);
+  assert.equal(parsed(withTier("Tier: utility")).tasks[0]?.tier, "utility");
+  assert.equal(parsed(withTier("tier: CODING")).tasks[0]?.tier, "coding");
+  assert.deepEqual(parsed(withTier("Tier: utility")).tasks[0]?.behaviour, []);
+
+  // A folded Tier bullet reads like a folded Constraints bullet.
+  assert.equal(
+    parsed(
+      PLAN.replace(
+        "<summary>Worker spec & file changes</summary>\n",
+        "<summary>Worker spec & file changes</summary>\n\n- Tier: utility\n"
+      )
+    ).tasks[0]?.tier,
+    "utility"
+  );
+
+  for (const lines of [
+    ["Tier: fast"],
+    ["Tier:"],
+    ["Tier: utility", "Tier: coding"],
+    ["Tier: utility", "Tier: utility"],
+  ]) {
+    const result = parsePlan(withTier(...lines));
+
+    assert.ok(
+      !result.ok && result.defects.some((item) => item.code === "task-tier"),
+      lines.join(" / ")
+    );
+  }
 });
 
 // SECTION: Cross-task overlap

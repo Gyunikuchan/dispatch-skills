@@ -248,7 +248,7 @@ describe("worktree land on the Git model", () => {
     }
   });
 
-  test("a plain landing runs the plan commands and --reuse serves their stored passes", async () => {
+  test("a plain landing runs the plan commands, reuses their stored passes by default and re-executes them under --no-reuse", async () => {
     const r = await checkRepo();
 
     try {
@@ -264,7 +264,7 @@ describe("worktree land on the Git model", () => {
         PLAN_COMMANDS
       );
 
-      const reused = await call(r, ["worktree", "land", "T1", "--reuse"]);
+      const reused = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(reused.exit, 0, JSON.stringify(reused));
 
@@ -272,6 +272,15 @@ describe("worktree land on the Git model", () => {
 
       assert.equal(check.reused, 2);
       assert.equal(check.executed, 0);
+
+      const fresh = await call(r, ["worktree", "land", "T1", "--no-reuse"]);
+
+      assert.equal(fresh.exit, 0, JSON.stringify(fresh));
+
+      const freshCheck = defined(narrow(defined(fresh.value), landValue).check);
+
+      assert.equal(freshCheck.reused, 0);
+      assert.equal(freshCheck.executed, 2);
     } finally {
       r.cleanup();
     }

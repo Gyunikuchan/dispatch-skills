@@ -13,8 +13,8 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
 | `write-concurrency` | Optional | Maximum number of active task writers, cleanup lanes in one wave, and verifiers that a verifier lead runs at once; defaults to `5` |
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
-| `coding` | Required for your host platform | Coding tier: native writer models per level |
-| `utility` | Required for your host platform | Utility tier: one native model for explorers and utility workers, with `context-limit` (tokens); ignores the level |
+| `coding` | Required for your host platform | Coding tier: native writer models per level; the default for plan tasks |
+| `utility` | Required for your host platform | Utility tier: one native model for explorers, utility workers and plan tasks that declare `- Tier: utility`, with `context-limit` (tokens); ignores the level. A plan with a utility task refuses to launch it without this entry |
 | `phases` | Optional | Review target counts, rounds, and platform filters |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 

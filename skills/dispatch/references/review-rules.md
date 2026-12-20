@@ -4,7 +4,7 @@ Keep findings, fixes, rulings and their evidence in linked artifacts; the toolki
 
 ## Adjudicate
 
-Read `findings.md` before ruling. Check `intent` and `spec` findings first against REQs and DECs; `spec` covers governing-text defects and `testing` missing verification. A finding marked `unresolved-locus:` never matches by location; find its locus from its defect text.
+Read `findings.md` before ruling. Check `intent` and `spec` findings first against REQs and DECs; `spec` covers governing-text defects and `testing` missing verification. A finding marked `unresolved-locus:` never matches by location; find its locus from its defect text. On a large round, a Utility research explorer (`brief explorer`, no output path) may read the cited loci in one batch; verify each load-bearing claim at source and keep every ruling yours.
 
 **Accept a finding when it is real, reachable and worth its fix.** Verify the claim against current source and governing outcomes, and its reachability yourself: re-rate a `realistic` trigger that needs an internal-contract breach or an improbable hypothetical to `contrived`. Then apply [Proportionality](templates/quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding); the rationale names the trigger and weighs the harm against what the fix adds. Why: each accepted fix is a new mechanism for the next round to probe, so accepting improbable findings grows the surface they meant to shrink.
 

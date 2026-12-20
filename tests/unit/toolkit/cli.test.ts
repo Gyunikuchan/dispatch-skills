@@ -628,6 +628,15 @@ describe("toolkit CLI contract", () => {
           ["ledger", "query", "--session", f.session, "--since"],
           "Option '--since",
         ],
+        // The removed flag is no longer grammar: reuse is the default.
+        [
+          ["check", "run", "--reuse", "--session", f.session],
+          "Unknown option '--reuse'",
+        ],
+        [
+          ["worktree", "land", "T1", "--reuse", "--session", f.session],
+          "Unknown option '--reuse'",
+        ],
       ];
 
       for (const [args, detail] of cases) {
@@ -1980,19 +1989,19 @@ test("refusal names the section for a resolved action and the call table otherwi
   }
 });
 
-test("check run is registered, accepts --reuse and no other option, and verify run is unknown", async () => {
+test("check run is registered, accepts --no-reuse and no other option, and verify run is unknown", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     let seenReuse: unknown;
 
     const exit = await main(
-      ["check", "run", "--session", f.session, "--reuse"],
+      ["check", "run", "--session", f.session, "--no-reuse"],
       {
         ...f.deps,
         // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
         handler: async (ctx) => {
-          seenReuse = ctx.values["reuse"];
+          seenReuse = ctx.values["no-reuse"];
 
           return {
             ok: true,
@@ -2026,16 +2035,16 @@ test("check run is registered, accepts --reuse and no other option, and verify r
   }
 });
 
-test("rejects --reuse outside check run and worktree land", async () => {
+test("rejects --no-reuse outside check run and worktree land", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     for (const argv of [
-      ["status", "show", "--reuse", "--session", f.session],
+      ["status", "show", "--no-reuse", "--session", f.session],
       [
         "doctor",
         "run",
-        "--reuse",
+        "--no-reuse",
         "--host",
         "opencode",
         "--session",
@@ -2558,12 +2567,12 @@ describe("stepped outcomes", () => {
     }
   });
 
-  test("worktree land refuses --no-check with --reuse before any step", async () => {
+  test("worktree land refuses --no-check with --no-reuse before any step", async () => {
     const f = await boundSession();
 
     try {
       const records = foldLedger(f.session).records.length;
-      const both = await land(f, ["T1", "--no-check", "--reuse"]);
+      const both = await land(f, ["T1", "--no-check", "--no-reuse"]);
 
       assert.equal(both.exit, 1);
       assert.equal(both.out.reason, "invalid-input");

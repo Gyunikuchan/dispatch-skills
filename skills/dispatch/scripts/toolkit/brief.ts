@@ -92,6 +92,24 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   return { bind, snapshot, source, parsed, selected };
 };
 
+/** Resolves the host and refuses a `Tier: utility` task when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
+const resolveWriterHost = (
+  ctx: HandlerContext,
+  selected: ReturnType<typeof writerBriefGates>["selected"]
+) => {
+  const resolved = resolveHost(ctx);
+
+  if (selected.task.tier === "utility" && resolved.utility === undefined) {
+    throw new ToolError(
+      2,
+      "config-invalid",
+      `${selected.task.id} declares Tier: utility, but the host config has no utility entry for this platform`
+    );
+  }
+
+  return resolved;
+};
+
 export const renderBrief = async (ctx: HandlerContext) => {
   const [task] = ctx.args;
 
@@ -132,7 +150,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     gated;
 
   // An invalid config refuses here, before the first brief write or launch.
-  const resolved = resolveHost(ctx);
+  const resolved = resolveWriterHost(ctx, selected);
   const { section, criteria } = taskParts(source, selected);
 
   const worktree = path.resolve(
@@ -188,11 +206,10 @@ export const renderBrief = async (ctx: HandlerContext) => {
   const file = writerBriefFile(ctx.session, task, launch.launch);
   writeBrief(ctx, file, "writer", text);
 
-  const writerValues = codingLaunchValues(
-    resolved.config,
-    resolved.host,
-    level
-  );
+  const writerValues =
+    selected.task.tier === "utility"
+      ? resolved.launch
+      : codingLaunchValues(resolved.config, resolved.host, level);
 
   const { warnings } = resolved;
 
@@ -200,6 +217,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     path: file,
     task,
     launch: launch.launch,
+    tier: selected.task.tier ?? "coding",
     bytes: Buffer.byteLength(text),
     ...writerValues,
     ...(warnings.length > 0 && { warnings }),
@@ -228,9 +246,10 @@ export const renderBrief = async (ctx: HandlerContext) => {
 /** `worktree create`, plus the writer brief when `--brief` is set; the brief gates and host config run before any worktree or record. */
 export const createWorktree = async (ctx: HandlerContext) => {
   const created = await create(ctx, (fold, task) => {
-    writerBriefGates(fold, ctx, task);
-    // An invalid host config refuses here, before the worktree or launch record exists.
-    resolveHost(ctx);
+    const { selected } = writerBriefGates(fold, ctx, task);
+
+    // An invalid host config or a missing utility entry refuses here, before the worktree or launch record exists.
+    resolveWriterHost(ctx, selected);
   });
 
   if (ctx.values["brief"] !== true) {

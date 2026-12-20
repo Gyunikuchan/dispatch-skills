@@ -10,10 +10,10 @@ Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:29dc6d2f3ff0f9182
 
 Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
 
-1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there, never in Key Decisions); decide routine choices yourself. You own the changed outcome and its Changes; report out-of-scope paths and wrong or infeasible plan details.
+1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. You own the changed outcome and its Changes; report out-of-scope paths and wrong or infeasible plan details.
 2. Apply Quality below; local coverage is optional feedback. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
-3. Clean your production diff once against Quality before the final checks, pruning needless guards and complexity and keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts, `Shortcut:` records and exploratory tests.
-4. Run full modified test files and impacted consumers, then pass every plan check except those that `### Constraints` leaves to the host. An edit after them repeats them.
+3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, pruning needless guards and complexity and keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts, `Shortcut:` records and exploratory tests.
+4. Then run full modified test files, impacted consumers and every plan check except those that `### Constraints` leaves to the host; a later edit repeats them.
 5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`.
 
 ## Writer report

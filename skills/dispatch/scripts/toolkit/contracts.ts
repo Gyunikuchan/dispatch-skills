@@ -169,7 +169,7 @@ export const ACTION_CONTRACTS = {
   },
   "worktree land": {
     arguments:
-      "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]",
+      "worktree land <task>[,<task>...] --session <session> [--no-check | --no-reuse] [--ack-stale <rationale>]",
     handler: land,
   },
   "worktree abandon": {
@@ -177,7 +177,7 @@ export const ACTION_CONTRACTS = {
     handler: abandon,
   },
   "check run": {
-    arguments: "check run --session <session> [--reuse]",
+    arguments: "check run --session <session> [--no-reuse]",
     handler: checkRun,
     step: "check",
   },

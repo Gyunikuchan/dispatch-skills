@@ -303,6 +303,7 @@ const CONTRACTS = {
     inputs: ["--host", "--brief"],
     results: [
       "approval-chain",
+      "tier",
       "launchAs",
       "model",
       "effort",
@@ -626,6 +627,7 @@ const CONTRACTS = {
     refusals: [
       "invalid-input",
       "usage",
+      "config-invalid",
       "writer-open",
       "stale-worktree",
       "prerequisite-pending",
@@ -637,7 +639,7 @@ const CONTRACTS = {
     recovery: ["worktree create <task>", "brief render", "integrate", "done"],
   }),
   "worktree land": contract({
-    inputs: ["--no-check", "--reuse", "--ack-stale <rationale>"],
+    inputs: ["--no-check", "--no-reuse", "--ack-stale <rationale>"],
     results: [
       "finished",
       "edit",
@@ -683,7 +685,7 @@ const CONTRACTS = {
   }),
   "check run": contract({
     inputs: [
-      "--reuse",
+      "--no-reuse",
       "gitignored files",
       "external state",
       "index.json",
@@ -735,7 +737,7 @@ const CONTRACTS = {
       "no plan check earned credit",
     ],
     refusals: ["invalid-input"],
-    recovery: ["check run", "check run --reuse", "lint run"],
+    recovery: ["check run", "lint run"],
   }),
   "ledger append": contract({
     inputs: [
@@ -1017,6 +1019,7 @@ const CONTRACTS = {
       "corrections*.json",
       ".plan.md",
       "### T<n> — <title>",
+      "- Tier: utility|coding",
     ],
     results: [
       "Priority",

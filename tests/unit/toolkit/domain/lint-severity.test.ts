@@ -99,6 +99,7 @@ const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "task-overlap": "warning",
   "task-ownership": "defect",
   "task-summary": "warning",
+  "task-tier": "defect",
   "unknown-change-marker": "defect",
   "unfolded-section": "warning",
   "unknown-requirement": "defect",

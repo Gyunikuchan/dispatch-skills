@@ -3621,6 +3621,122 @@ test("worker renders with a valid config add no warning", async () => {
   }
 });
 
+// SECTION: writer launch tier
+
+const TIER_CONFIG = JSON.stringify({
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+  coding: {
+    codex: {
+      low: { model: "codex-low", effort: "low-eff" },
+      high: { model: "codex-high", effort: "high-eff" },
+    },
+  },
+  utility: {
+    codex: {
+      model: "codex-exp",
+      effort: "exp-eff",
+      "context-limit": 300_000,
+    },
+  },
+});
+
+const withTier = (tier: string) =>
+  PLAN.replace(
+    "- Constraints: Preserve the first invariant.",
+    `- Constraints: Preserve the first invariant.\n- Tier: ${tier}`
+  );
+
+/** Renders T1 at the `high` level on the codex host with the given skill config and plan. */
+const tierFixture = async (source: string, config: string) => {
+  const f = await fixture(false, source);
+  const restore = { ...f.deps };
+
+  await f.approve();
+  await f.launch();
+  await f.add("level", { level: "high" });
+  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.skillRoot = workerSkill(f, "tier-skill", config);
+
+  return {
+    f,
+    done: () => {
+      f.deps.skillRoot = restore.skillRoot;
+      f.deps.orchestrator = restore.orchestrator;
+      f.cleanup();
+    },
+  };
+};
+
+test("a utility task launches on the utility entry regardless of level; coding and undeclared tasks use the coding table", async () => {
+  const expected = [
+    [withTier("utility"), "utility", "launch: model codex-exp, effort exp-eff"],
+    [withTier("coding"), "coding", "launch: model codex-high, effort high-eff"],
+    [PLAN, "coding", "launch: model codex-high, effort high-eff"],
+  ] as const;
+
+  for (const [source, tier, launchAs] of expected) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each plan renders in its own session state
+    const { f, done } = await tierFixture(source, TIER_CONFIG);
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each plan renders in its own session state
+      const rendered = await f.call();
+
+      assert.equal(rendered.exit, 0, tier);
+
+      const value = readJson(
+        defined(rendered.output.path),
+        withFields({ tier: text, launchAs: nullable(text) })
+      );
+
+      assert.equal(value.tier, tier);
+      assert.equal(value.launchAs, launchAs);
+    } finally {
+      done();
+    }
+  }
+});
+
+test("a utility task without a utility entry refuses config-invalid before any brief or worktree, for brief render and worktree create --brief", async () => {
+  const config = JSON.stringify({
+    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+    coding: { codex: { low: { model: "codex-low" } } },
+    utility: { claude: { model: "claude-exp", "context-limit": 300_000 } },
+  });
+
+  const { f, done } = await tierFixture(withTier("utility"), config);
+
+  try {
+    const before = stored(f.session);
+    const render = await f.call();
+
+    assert.equal(render.exit, 2);
+    assert.equal(render.output.reason, "config-invalid");
+
+    f.lines.length = 0;
+
+    const create = await main(
+      [
+        "worktree",
+        "create",
+        "T1",
+        "--brief",
+        "--session",
+        f.session,
+        "--host",
+        "codex",
+      ],
+      f.deps
+    );
+
+    assert.equal(create, 2);
+    assert.equal(f.output().reason, "config-invalid");
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    done();
+  }
+});
+
 test("task markdown and brief render preserve fenced heading blocks and file entries", async () => {
   const fencedHeadingPlan = PLAN.replace(
     "- Constraints: Preserve the first invariant.",
@@ -5406,7 +5522,7 @@ const runDefaultedVerifier = async (
 
 // The bound plan of `openVerifyIntegration` holds three commands and the session holds no evidence for them.
 const NO_CREDIT =
-  "no plan check earned credit for 3 command(s): no passing check evidence is recorded (missing); run `check run --reuse`";
+  "no plan check earned credit for 3 command(s): no passing check evidence is recorded (missing); run `check run`";
 
 const assertNothingWrittenOrRecorded = (f: Fixture, records = 0) => {
   assertNothingWritten(f);

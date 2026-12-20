@@ -775,7 +775,7 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
               "no plan check earned credit for 2 command(s)"
             ) &&
             warning.endsWith(
-              `(${why}); ${why === "dirty" ? "commit or discard the work, then run" : "run"} \`check run --reuse\``
+              `(${why}); ${why === "dirty" ? "commit or discard the work, then run" : "run"} \`check run\``
             )
         ),
         name

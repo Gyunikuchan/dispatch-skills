@@ -56,6 +56,7 @@ _Optional: current behaviour a fresh reader needs, with `file:line` pointers._
 
 - Constraints: <optional task-specific constraints, including why each non-obvious prerequisite is needed>
 - Overlap: <path> — <why this unordered task also writes the path>
+- Tier: <optional: utility for mechanical work, else coding>
 
 - #### [NEW] <relative-path>
   - Purpose: Public interface and rationale.
@@ -63,7 +64,7 @@ _Optional: current behaviour a fresh reader needs, with `file:line` pointers._
 
 - #### [MODIFY] <relative-path>
   - Changes: Concrete symbol/signature and behavior changes.
-  - Invariants: Preserved pre/post-conditions; exception: <file-specific exception>.
+  - Invariants: <non-obvious pre/post-condition or exception; omit for routine edits>.
 
 - #### [DELETE] <relative-path>
   - Changes: Deleted symbols and cleanup.
@@ -141,15 +142,17 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Shared range: a [writer brief](writer-brief.md) embeds `## At a Glance`, `## Key Interfaces & Data` and `### Constraints` verbatim, the Task Map rows of the task, its direct prerequisites and dependents, then the task's `### T<n>` section, its criteria and the command list. Background, Key Decisions & Assumptions and Out of Scope stay out: put shared context in the embedded range and a binding decision in `### Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared interface outside the slice. A task names the path of each reference its writer must read first.
 
-- Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:` and `Overlap:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](quality-bar.md#plan).
+- Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:`, `Overlap:` and `Tier:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](quality-bar.md#plan).
+
+- Tier: an optional `- Tier: utility|coding` line (once per task) picks the writer's tier; omitted means `coding`, and another value or a repeat is a `task-tier` defect. Declare `utility` only for [mechanical work](../verbs/plan.md); the host config then needs a `utility` entry.
 
 - Task behaviour: start each task with one or more observable bullets that say how behaviour changes. Missing bullets, or ones with only a file count or placeholder, are `task-behaviour`.
 
 - Overlap: a write path repeated by tasks with no transitive prerequisite path is `overlap` (case variants count as one path; references never count). Order the tasks, or justify each shared path with `Overlap:`. A repeat inside one task is a `duplicate-change-path` defect.
 
-- File headings: `[DELETE]` may group comma-separated paths with one shared reason (`#### [DELETE] a.ts, b.ts`); the others use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. A task owns each generated output its change alters.
+- File headings: `[DELETE]` and `[MODIFY]` may group comma-separated paths under one shared note (`#### [MODIFY] a.ts, b.ts`), each path keeping its own ownership; group only paths that take the same change. `[NEW]` and `[GENERATED]` use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. A task owns each generated output its change alters.
 
-- Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record only the names searched and why none was reused, or `none found`; a binding decision goes in `Changes:` or `Purpose:`.
+- Reuse and Invariants: add each only when non-obvious, because a routine line costs every reader and tells a writer nothing. `Reuse:` fits `[NEW]` entries and `[MODIFY]` entries that add an exported or shared symbol, helper, module or type: apply the [quality bar's](quality-bar.md#shared) reuse order and record only the names searched and why none was reused, or `none found`. `Invariants:` names a condition a writer would break unaware. A binding decision goes in `Changes:` or `Purpose:`.
 
 - Visuals: judge each with the [visual-aid guide](../artifact-readability.md). Put common orientation in the shared range and data shapes in Key Interfaces & Data; a task view that the guide admits follows the behaviour bullets. A depicted unchanged component is context, not a writer-owned path.
 
@@ -166,7 +169,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Agent Details: one fold holds `### Constraints` (optional), `### Checks & Seams` (required) and `### Technical-Design Traceability` (design-bound plans); `## Verification Plan` holds only human `Manual Verification`, optional when empty. When the repo resolves its own packages through ignored installed or built files, a worktree can load them from the parent checkout, so a check can pass against code that is not delivered. Then record the repo's setup command under `### Constraints`: each writer runs it in its task worktree and the orchestrator in the integration worktree, each before the first command there that depends on it. Choose a command that leaves tracked files, such as a lockfile, unchanged (e.g. `npm ci`). A repo without such packages records nothing.
 
-- Checks & Seams: list each command once, alone in its bullet, because `check run` runs every listed command once on the integrated tree; a repeat or an unreadable bullet is a `checks-command` defect. The list proves every `check` criterion, so a plan with one lists a command; `- None: <reason>` is only for a plan without one. List first the fast checks that each writer can run, such as the host repository's lint and type check, then the gates that need every task. Writers run the list before submitting, so name each gate that needs every task under `### Constraints` as integration-only: writers skip it, and `check run` still proves it. `Seams:` names the public entry points that tests use; a `check` criterion with no seam or `Seams: none` is `missing-seams`. `Test paths:` is optional: it names directories or files that the standard test patterns miss, so that test cleanup may edit them and late-fix re-checks treat them as tests; each entry is a safe relative path.
+- Checks & Seams: list each command once, alone in its bullet, because `check run` runs every listed command once on the integrated tree; a repeat or an unreadable bullet is a `checks-command` defect. List no sub-check that a listed aggregate command already runs, because `check run` would run it twice. The list proves every `check` criterion, so a plan with one lists a command; `- None: <reason>` is only for a plan without one. List first the fast checks that each writer can run, such as the host repository's lint and type check, then the gates that need every task. Writers run the list before submitting, so name each gate that needs every task under `### Constraints` as integration-only: writers skip it, and `check run` still proves it. `Seams:` names the public entry points that tests use; a `check` criterion with no seam or `Seams: none` is `missing-seams`. `Test paths:` is optional: it names directories or files that the standard test patterns miss, so that test cleanup may edit them and late-fix re-checks treat them as tests; each entry is a safe relative path.
 
 - Technical-Design Traceability: increment plans only. `Increment ID and inherited contract` opens with the increment ID and summarizes its contract in your own words, because the review prompt shows the design's own `Affected contracts` and `Rollback boundary`; an empty summary is a `design-traceability` defect.
 

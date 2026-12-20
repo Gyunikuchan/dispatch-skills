@@ -341,38 +341,38 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading.
   design: {
-    distinct: 55_136,
-    workload: 55_136,
-    editableDistinct: 43_915,
-    editableWorkload: 43_915,
+    distinct: 55_404,
+    workload: 55_404,
+    editableDistinct: 44_183,
+    editableWorkload: 44_183,
   },
   review: {
-    distinct: 33_846,
-    workload: 33_846,
-    editableDistinct: 23_906,
-    editableWorkload: 23_906,
+    distinct: 34_114,
+    workload: 34_114,
+    editableDistinct: 24_174,
+    editableWorkload: 24_174,
   },
   verify: {
-    distinct: 19_315,
-    workload: 19_315,
-    editableDistinct: 17_819,
-    editableWorkload: 17_819,
+    distinct: 19_394,
+    workload: 19_394,
+    editableDistinct: 17_898,
+    editableWorkload: 17_898,
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_822,
-    workload: 59_822,
-    editableDistinct: 47_621,
-    editableWorkload: 47_621,
+    distinct: 61_130,
+    workload: 61_130,
+    editableDistinct: 48_929,
+    editableWorkload: 48_929,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_103,
-    workload: 61_103,
-    editableDistinct: 47_645,
-    editableWorkload: 47_645,
+    distinct: 61_378,
+    workload: 61_378,
+    editableDistinct: 47_920,
+    editableWorkload: 47_920,
   },
 };
 
@@ -973,12 +973,12 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: one generic subagent-brief rule, a shorter launch rule and a one-line research-explorer rule in `dispatch-rules.md` shrink the host and orchestrator renders; the verifier lead bullet in the role list stays.
-  { label: "host brief", portable: 4665 },
+  // NOTE: one generic subagent-brief rule, a shorter launch rule and a one-line research-explorer rule in `dispatch-rules.md` shrink the host and orchestrator renders; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes to each.
+  { label: "host brief", portable: 4676 },
   // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule.
-  { label: "writer brief", portable: 8727 },
+  { label: "writer brief", portable: 8719 },
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once.
-  { label: "increment orchestrator brief", portable: 5939 },
+  { label: "increment orchestrator brief", portable: 5950 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
   { label: "explorer brief (pre-spec map)", portable: 8086 },
   { label: "explorer brief (scope map)", portable: 8895 },

@@ -108,7 +108,7 @@ interface RunEnv {
   deps: CliDeps;
   cwd: string;
   runId: string;
-  /** The ledger that `--reuse` serves passes from; absent when the run executes every command. */
+  /** The ledger that reuse serves passes from; absent under `--no-reuse`, when the run executes every command. */
   reuseFrom: Fold | undefined;
 }
 
@@ -123,7 +123,7 @@ interface RunState {
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
-/** The stored pass that `--reuse` serves for `command` on the clean `tree`: its latest run must be a strict pass on that tree, and its log must still hash to the recorded value. Anything missing, unreadable or changed means no reuse, so the command executes. */
+/** The stored pass that reuse serves for `command` on the clean `tree`: its latest run must be a strict pass on that tree, and its log must still hash to the recorded value. Anything missing, unreadable or changed means no reuse, so the command executes. */
 const reusablePass = (
   session: string,
   fold: Fold,
@@ -386,7 +386,7 @@ export const checkRun = async (ctx: HandlerContext) => {
     deps,
     cwd: integration.path,
     runId: crypto.randomUUID(),
-    reuseFrom: values["reuse"] === true ? fold : undefined,
+    reuseFrom: values["no-reuse"] === true ? undefined : fold,
   };
 
   fs.mkdirSync(checkEvidenceDir(session), { recursive: true });

@@ -31,6 +31,7 @@ const TASK_FIELD =
 
 const CONSTRAINT_FIELD = /^[-*+]\s+Constraints:\s*(?<cap1>.*?)\s*$/iu;
 const OVERLAP_FIELD = /^[-*+]\s+Overlap:\s*(?<cap1>.*?)\s*$/iu;
+const TIER_FIELD = /^[-*+]\s+Tier:\s*(?<cap1>.*?)\s*$/iu;
 const MARKER_HEADING = /^####\s+\[(?<cap1>[A-Z][A-Z-]*)\]\s+\S/u;
 
 // SECTION: Proposed changes and authored tasks
@@ -174,7 +175,7 @@ const recordChange = (
   out: LintDefect[],
   changes: PlanChange[]
 ) => {
-  // Only [DELETE] lists several paths, so GENERATED inputs stay single-path.
+  // Only [DELETE] and [MODIFY] list several paths, so GENERATED inputs stay single-path.
   if (current !== null) {
     current.paths = [...current.paths, ...paths];
 
@@ -449,7 +450,43 @@ const readConstraint = (
   return true;
 };
 
-/** Task headers accept owned constraint/overlap fields folded or not; visible behaviour, tables and summaries stay before `<details>`, and Task Map fields stay outside the header. */
+const readTier = (
+  task: DraftTask,
+  entry: StructuralLine,
+  out: LintDefect[]
+) => {
+  const tier = TIER_FIELD.exec(entry.text);
+
+  if (!tier) {
+    return false;
+  }
+
+  const value = (tier[1] ?? "").trim().toLowerCase();
+
+  if (value !== "coding" && value !== "utility") {
+    out.push(
+      lint(
+        "task-tier",
+        entry.line,
+        `Task ${task.id} Tier must be "utility" or "coding", not "${tier[1]?.trim() ?? ""}".`
+      )
+    );
+  } else if (task.tier === undefined) {
+    task.tier = value;
+  } else {
+    out.push(
+      lint(
+        "task-tier",
+        entry.line,
+        `Task ${task.id} declares Tier more than once.`
+      )
+    );
+  }
+
+  return true;
+};
+
+/** Task headers accept owned constraint/overlap/tier fields folded or not; visible behaviour, tables and summaries stay before `<details>`, and Task Map fields stay outside the header. */
 const readTaskHeader = (
   task: DraftTask,
   entry: StructuralLine,
@@ -460,7 +497,11 @@ const readTaskHeader = (
     return;
   }
 
-  if (readOverlap(task, entry, out) || readConstraint(task, entry, out)) {
+  if (
+    readOverlap(task, entry, out) ||
+    readConstraint(task, entry, out) ||
+    readTier(task, entry, out)
+  ) {
     return;
   }
 

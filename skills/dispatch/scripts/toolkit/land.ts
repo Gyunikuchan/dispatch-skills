@@ -188,13 +188,13 @@ const taskList = (ctx: HandlerContext) => {
 /** Lands the tasks in the given order, then runs one `check run` over the plan checks. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
 export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const skipChecks = ctx.values["no-check"] === true;
-  const reuse = ctx.values["reuse"] === true;
+  const noReuse = ctx.values["no-reuse"] === true;
 
-  if (skipChecks && reuse) {
+  if (skipChecks && noReuse) {
     throw new ToolError(
       1,
       "invalid-input",
-      "worktree land accepts --no-check or --reuse, not both"
+      "worktree land accepts --no-check or --no-reuse, not both"
     );
   }
 
@@ -229,7 +229,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
             await checkRun({
               ...ctx,
               args: [],
-              values: reuse ? { reuse } : {},
+              values: noReuse ? { "no-reuse": true } : {},
             })
         );
 

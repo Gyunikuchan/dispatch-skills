@@ -65,7 +65,7 @@ export const excluded = (line: number, value: string) =>
 
 const LISTED_PATH = /^(?<cap1>`[^`]+`|[^\s,`]+)\s*,\s*/u;
 
-/** Paths named by a change heading; only [DELETE] may group comma-separated paths, each bare or backticked. */
+/** Paths named by a change heading; only [DELETE] and [MODIFY] may group comma-separated paths, each bare or backticked. */
 export const headingPaths = (action: ChangeAction, text: string) => {
   const parts: string[] = [];
   let rest = text.trim();
@@ -82,9 +82,9 @@ export const headingPaths = (action: ChangeAction, text: string) => {
 
   parts.push(rest);
 
-  if (parts.length > 1 && action !== "DELETE") {
+  if (parts.length > 1 && action !== "DELETE" && action !== "MODIFY") {
     return {
-      error: `List one path per [${action}] heading; only [DELETE] may group comma-separated paths. Split "${text.trim()}".`,
+      error: `List one path per [${action}] heading; only [DELETE] and [MODIFY] may group comma-separated paths. Split "${text.trim()}".`,
     };
   }
 

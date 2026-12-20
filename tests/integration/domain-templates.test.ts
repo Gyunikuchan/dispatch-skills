@@ -504,7 +504,9 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "<optional task-specific constraints, including why each non-obvious prerequisite is needed>":
           "Keep API.",
         "SC<n>[, SC<n>...]": "SC1",
-        "<file-specific exception>": "keep deprecated flag",
+        "<non-obvious pre/post-condition or exception; omit for routine edits>":
+          "keep deprecated flag",
+        "<optional: utility for mechanical work, else coding>": "utility",
         "<generator command>": "npm run generate",
         "<path> — <why this unordered task also writes the path>":
           "src/edit.ts — shares the edit with an unordered task",
@@ -562,8 +564,9 @@ test("templates: skeletons parse under layered lint", async (t) => {
       );
       assert.match(
         defined(brief.changes[1]).note,
-        /Invariants:.*exception: keep deprecated flag/u
+        /Invariants:.*keep deprecated flag/u
       );
+      assert.equal(brief.task.tier, "utility");
       assert.deepEqual(brief.task.generated, [
         { path: "src/generated.ts", inputs: ["src/edit.ts"] },
       ]);

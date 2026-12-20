@@ -78,7 +78,7 @@ const logOf = (r: CheckRepo, command: string) =>
   );
 
 describe("toolkit check reuse", () => {
-  test("serves a command's stored pass only with --reuse, appends its own record and leaves the earlier files unchanged", async () => {
+  test("serves a command's stored pass by default and re-executes it under --no-reuse, appending its own record and leaving the earlier files unchanged", async () => {
     const r = await checkRepo(appendPlan);
 
     try {
@@ -91,14 +91,7 @@ describe("toolkit check reuse", () => {
       const firstFile = evidenceFile(r, APPEND);
       const firstSnapshot = fs.readFileSync(firstFile, "utf-8");
 
-      const plain = await r.run(["check", "run"]);
-      const plainRun = narrow(plain.value, isCheckRun);
-
-      assert.equal(plainRun.executed, 2);
-      assert.equal(plainRun.reused, 0);
-      assert.equal(marks(r), "xx");
-
-      const reused = await r.run(["check", "run", "--reuse"]);
+      const reused = await r.run(["check", "run"]);
       const reusedRun = narrow(reused.value, isCheckRun);
 
       assert.equal(reused.output.ok, true);
@@ -108,11 +101,18 @@ describe("toolkit check reuse", () => {
         reused.output.summary,
         /^2 checks \(0 executed\).*; reused 2\b/u
       );
-      assert.equal(marks(r), "xx");
+      assert.equal(marks(r), "x");
 
       for (const item of reusedRun.checks) {
         assert.ok(fs.existsSync(item.logPath), item.logPath);
       }
+
+      const fresh = await r.run(["check", "run", "--no-reuse"]);
+      const freshRun = narrow(fresh.value, isCheckRun);
+
+      assert.equal(freshRun.executed, 2);
+      assert.equal(freshRun.reused, 0);
+      assert.equal(marks(r), "xx");
 
       // Every run appended one record per command; a reused result is a record of its own.
       assert.equal(rowsOf(r, "evidence").length, 6);
@@ -145,7 +145,7 @@ describe("toolkit check reuse", () => {
 
       mode("fail");
 
-      const fail = await r.run(["check", "run"]);
+      const fail = await r.run(["check", "run", "--no-reuse"]);
 
       assert.equal(fail.output.reason, "checks-failed");
       assert.equal(await sc1State(r), "missing");
@@ -166,8 +166,8 @@ describe("toolkit check reuse", () => {
         false
       );
 
-      // The older pass is never resurrected: --reuse executes the command again.
-      const reuse = await r.run(["check", "run", "--reuse"]);
+      // The older pass is never resurrected: the default run executes the command again.
+      const reuse = await r.run(["check", "run"]);
       const reuseRun = narrow(reuse.value, isCheckRun);
 
       assert.equal(reuse.output.reason, "checks-failed");
@@ -191,14 +191,14 @@ describe("toolkit check reuse", () => {
 
     try {
       const seed = async () => {
-        const run = await r.run(["check", "run"]);
+        const run = await r.run(["check", "run", "--no-reuse"]);
 
         assert.equal(run.exit, 0);
       };
 
       const expectFallback = async (label: string) => {
         const before = marks(r);
-        const run = await r.run(["check", "run", "--reuse"]);
+        const run = await r.run(["check", "run"]);
         const value = narrow(run.value, isCheckRun);
 
         assert.equal(run.output.ok, true, label);
@@ -261,7 +261,7 @@ describe("toolkit check reuse", () => {
       // A commit moves the clean tree: the stored passes belong to the old tree.
       r.commitInIntegration("src/other.ts");
 
-      const movedRun = await r.run(["check", "run", "--reuse"]);
+      const movedRun = await r.run(["check", "run"]);
       const moved = narrow(movedRun.value, isCheckRun);
 
       assert.equal(moved.executed, 2);
@@ -269,14 +269,14 @@ describe("toolkit check reuse", () => {
 
       fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
 
-      const dirty = await r.run(["check", "run", "--reuse"]);
+      const dirty = await r.run(["check", "run"]);
 
       // The refusal starts no command and stores no evidence, so it serves nothing and costs nothing.
       assert.equal(dirty.output.reason, "integration-dirty");
 
       fs.rmSync(path.join(r.integration, "dirty.txt"));
 
-      const cleanRun = await r.run(["check", "run", "--reuse"]);
+      const cleanRun = await r.run(["check", "run"]);
       const clean = narrow(cleanRun.value, isCheckRun);
 
       // The refused run left each command's latest pass in place, so the clean tree serves both.
@@ -312,7 +312,7 @@ describe("toolkit check reuse", () => {
         assert.equal(first.output.reason, reason, label);
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-        const second = await bad.run(["check", "run", "--reuse"]);
+        const second = await bad.run(["check", "run"]);
 
         // A mutating command leaves its change in the checkout, so the next run refuses before it starts a command.
         assert.equal(second.output.reason, next, label);

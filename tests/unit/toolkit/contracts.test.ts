@@ -610,10 +610,10 @@ describe("contracts and help call table", () => {
         "fix-review-lite",
         "helper-cleanup",
         "no-check",
+        "no-reuse",
         "probe",
         "relaunch",
         "resume",
-        "reuse",
         "skip",
         "solo",
       ]
@@ -729,13 +729,13 @@ describe("contracts and help call table", () => {
   test("worktree land is the only owner of --ack-stale, --no-check and its task list", () => {
     const grammar =
       // NOTE: parity: the call table renders the contract grammar into toolkit.md.
-      "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]";
+      "worktree land <task>[,<task>...] --session <session> [--no-check | --no-reuse] [--ack-stale <rationale>]";
 
     assert.equal(ACTION_CONTRACTS["worktree land"]?.arguments, grammar);
     assert.deepEqual(FLAG_GRAMMAR.get("ack-stale")?.actions, ["worktree land"]);
     assert.deepEqual(FLAG_GRAMMAR.get("no-check")?.actions, ["worktree land"]);
     assert.equal(
-      FLAG_GRAMMAR.get("reuse")?.actions.includes("worktree land"),
+      FLAG_GRAMMAR.get("no-reuse")?.actions.includes("worktree land"),
       true
     );
     assert.ok(
