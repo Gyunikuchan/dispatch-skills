@@ -671,7 +671,7 @@ describe("unified payload input reader and handlers", () => {
       const render = async (cycle: string) =>
         await renderVerifierBrief(
           makeContext(f, [], {
-            json: `{"checkoutPath":"chk","base":"abc","specPath":"verifier.spec.md","cycle":${cycle},"focus":"Check SC1"}`,
+            json: `{"checkoutPath":"chk","base":"abc","specPath":"verifier.spec.md","cycle":${cycle},"constraints":"Check SC1"}`,
           })
         );
 
@@ -1099,7 +1099,7 @@ describe("CLI payload forms", () => {
             base: "abc",
             specPath: "verifier.spec.md",
             cycle: "1",
-            focus: "Check CLI inputs",
+            constraints: "Check CLI inputs",
           },
           marker: "Check CLI inputs",
           // The bound plan holds commands, and the session has no credited check.

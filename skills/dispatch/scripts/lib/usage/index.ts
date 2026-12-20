@@ -42,6 +42,13 @@ import type {
 const hostRoleOf = (role: UsageRow["role"]) =>
   role === "subagent" ? "subagent" : "host";
 
+// A verifier-lead turn belongs to verification wherever the clock puts it, since its re-checks also run inside implementation and code review.
+const effectiveStageOf = (row: {
+  stage: HostStage;
+  dispatchRole?: DispatchRole;
+}): HostStage =>
+  row.dispatchRole === "verifier-lead" ? "verification" : row.stage;
+
 /** Response labels already used by earlier host sessions of one report, per role. */
 export interface AliasSerials {
   host: number;
@@ -107,10 +114,11 @@ const foldHostRows = (
     const role = hostRoleOf(r.role);
     const agent = r.copilot ? aliases.get(r.responseActor ?? "") : undefined;
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
-    const gKey = `${r.stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}`;
+    const stage = effectiveStageOf(r);
+    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}`;
 
     const group = groups.get(gKey) ?? {
-      stage: r.stage,
+      stage,
       phase,
       role,
       rows: [],
@@ -325,7 +333,9 @@ const foldHostResponses = (
     }
 
     const { role } = row;
-    const stage = row.atMs >= firstMilestone ? row.stage : "unattributed";
+
+    const stage =
+      row.atMs >= firstMilestone ? effectiveStageOf(row) : "unattributed";
 
     const actor =
       row.responseActor === undefined

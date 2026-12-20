@@ -7,7 +7,6 @@ import { DEFAULT_LEVEL, isLevel } from "../lib/level.ts";
 import {
   briefQuality,
   briefShortPath,
-  codingLaunchValues,
   dispatchRulesFor,
   prepareBriefDirectory,
   publishUtilityBrief,
@@ -60,9 +59,10 @@ import {
   verifiedReqScope,
 } from "./verification-record.ts";
 
-const VERIFIER_REQUIRED_VALUES = ["focus"] as const;
+const VERIFIER_REQUIRED_VALUES = [] as const;
 
 const VERIFIER_OPTIONAL_VALUES = [
+  "constraints",
   "checkoutPath",
   "base",
   "specPath",
@@ -418,19 +418,23 @@ const carriedList = (rows: readonly ClaimRow[]) => {
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const { focus, ...given } = validateValues(
-    readJsonPayload(ctx, {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "focus", key: "focus" },
-        { flag: "cycle", key: "cycle", optional: true },
-        { flag: "checkout-path", key: "checkoutPath", optional: true },
-        { flag: "base", key: "base", optional: true },
-        { flag: "spec-path", key: "specPath", optional: true },
-      ],
-      label: "verifier values",
-    }),
+  const payload = readJsonPayload(ctx, {
+    positional: "values",
+    inlineFlag: "json",
+    optional: true,
+    direct: [
+      { flag: "constraints", key: "constraints", optional: true },
+      { flag: "cycle", key: "cycle", optional: true },
+      { flag: "checkout-path", key: "checkoutPath", optional: true },
+      { flag: "base", key: "base", optional: true },
+      { flag: "spec-path", key: "specPath", optional: true },
+    ],
+    label: "verifier values",
+  });
+
+  // Strict `undefined` only: a JSON `null` stays a malformed payload.
+  const { constraints, ...given } = validateValues(
+    payload === undefined ? {} : payload,
     VERIFIER_REQUIRED_VALUES,
     VERIFIER_OPTIONAL_VALUES
   );
@@ -465,12 +469,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
   const recorded = selectedLevel(fold);
-
-  const launch = codingLaunchValues(
-    resolved.config,
-    resolved.host,
-    isLevel(recorded) ? recorded : DEFAULT_LEVEL
-  );
+  const level = isLevel(recorded) ? recorded : DEFAULT_LEVEL;
 
   const template = fs.readFileSync(
     path.join(templatesDir(ctx.deps.skillRoot), "verifier-brief.md"),
@@ -482,6 +481,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["dispatch-rules", dispatchRules !== ""],
       ["revision", revision !== undefined],
       ["no-revision", revision === undefined],
+      // NOTE: `constraints` applies before `scope`; applied later, its close marker would take the newline that dropping `scope` leaves after the header.
+      ["constraints", constraints !== undefined],
       ["scope", scope.reqs !== undefined],
       ["credited", credit.credited.length > 0],
       ["no-credited", credit.credited.length === 0],
@@ -489,10 +490,15 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ["retired", carried.retired.length > 0],
       ["recheckTests", recheck.files.length > 0],
       ["recheckLimit", recheck.limited],
+      ["contextLimit", resolved.utility !== undefined],
     ],
     slots: {
       ...values,
-      focus,
+      constraints: constraints ?? "",
+      level,
+      contextLimit: resolved.utility
+        ? `${resolved.utility.contextLimit.toLocaleString("en-US")} tokens`
+        : "",
       revision: revision ?? "",
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
       credited: credit.credited.join("; "),
@@ -539,7 +545,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "verifier-lead",
     text,
     { evidenceDir },
-    { ...resolved, launch },
+    resolved,
     warnings
   );
 

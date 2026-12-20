@@ -139,7 +139,7 @@ const briefReply = withFields({
   briefPath: text,
   bytes: numeric,
   evidenceDir: text,
-  model: nullable(text),
+  model: nullable(listOf(text)),
   effort: nullable(text),
   launchAs: nullable(text),
   warnings: optional(listOf(text)),
@@ -190,7 +190,7 @@ const values = (f: Fixture, extra: VerifierValues = {}) =>
     base: "base",
     specPath: f.artifact("work.spec.md", SPEC),
     cycle: "1",
-    focus: "Verify the change.",
+    constraints: "Verify the change.",
     ...extra,
   }) satisfies VerifierValues;
 
@@ -332,11 +332,184 @@ test("the brief states the principles first and shows verify types as examples",
   try {
     const { brief } = await render(f, values(f));
 
-    const principle = brief.indexOf("Give the strongest proof that the");
+    const principle = brief.indexOf("Give the strongest proofs that the");
 
     assert.ok(principle !== -1 && principle < brief.indexOf("## Verify types"));
     assert.match(brief, /examples of proof, never steps/u);
     assert.match(brief, /at most \d+ at once/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: utility launch, optional constraints, run level and context limit
+
+const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/** Copies the skill's references into a test skill root that holds `config`, and points the fixture's deps at it and at the codex host. */
+const configureSkill = (f: Fixture, config: JsonObject) => {
+  const source = f.deps.skillRoot;
+  const skill = path.join(f.root, "configured-skill");
+
+  const copy = (from: string, to: string) => {
+    fs.mkdirSync(to, { recursive: true });
+
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        copy(path.join(from, entry.name), path.join(to, entry.name));
+      } else {
+        fs.copyFileSync(path.join(from, entry.name), path.join(to, entry.name));
+      }
+    }
+  };
+
+  copy(path.join(source, "references"), path.join(skill, "references"));
+  fs.copyFileSync(path.join(source, "SKILL.md"), path.join(skill, "SKILL.md"));
+  fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
+  f.deps.skillRoot = skill;
+  f.deps.orchestrator = { platform: "codex", model: null };
+};
+
+const CODING_BY_LEVEL = Object.fromEntries(
+  LEVELS.map((level) => [level, { model: `codex-${level}` }])
+);
+
+const CONFIG = {
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+  coding: { codex: CODING_BY_LEVEL },
+};
+
+const launchReply = withFields({ launchAs: nullable(text) });
+
+test("the verifier lead launches on the utility tier at every run level, never on the coding tier", async () => {
+  for (const level of LEVELS) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      configureSkill(f, {
+        ...CONFIG,
+        utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+      });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each level renders in its own fixture
+      await appendRecords(
+        f.session,
+        recordInput({
+          kind: "level",
+          by: "user",
+          key: `level:${level}`,
+          quote: `Run it at ${level}.`,
+          data: { level },
+        }),
+        f.deps
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each level renders in its own fixture
+      const { exit, out, brief } = await render(f, values(f));
+
+      assert.equal(exit, 0, `${level}: ${out.summary}`);
+
+      assert.equal(
+        readJson(defined(out.path), launchReply).launchAs,
+        "launch: model codex-exp, no effort set",
+        level
+      );
+
+      assert.ok(brief.includes(`Run level: \`${level}\`.`), level);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("a brief without a recorded level names the default level and the configured utility context limit", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    configureSkill(f, {
+      ...CONFIG,
+      utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+    });
+
+    const { exit, brief } = await render(f, values(f));
+
+    assert.equal(exit, 0);
+    assert.ok(brief.includes("Run level: `medium`."), brief);
+    assert.match(
+      brief,
+      /context saved \(staying under 300,000 tokens\) exceeds/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a brief with no utility entry leaves the context-limit clause out whole", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    configureSkill(f, CONFIG);
+
+    const { exit, brief } = await render(f, values(f));
+
+    assert.equal(exit, 0);
+    assert.match(brief, /context saved exceeds startup cost/u);
+    assert.doesNotMatch(brief, /staying under|unconfigured|contextLimit/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("constraints render as one clause and an omitted value renders none", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const given = await render(
+      f,
+      values(f, { constraints: "Run no network calls" })
+    );
+
+    assert.equal(given.exit, 0);
+    assert.ok(given.brief.includes("Constraints: Run no network calls. "));
+    assert.match(given.brief, /\n## Principles\n/u);
+
+    const omitted = await render(f, values(f, { constraints: undefined }));
+
+    assert.equal(omitted.exit, 0);
+    assert.doesNotMatch(omitted.brief, /Constraints:/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the brief carries the proof-gap, anti-bloat, concern, instruction-trial, narrow re-check and parallel launch rules and the verifier quality lenses", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, brief } = await render(f, values(f));
+
+    assert.equal(exit, 0);
+
+    for (const term of [
+      "Give the strongest proofs that the change",
+      "reserve `observed` probes for the proof gap",
+      "no speculative bulk fuzzing",
+      "unless a governing REQ demands it",
+      "concern only for a reachable defect",
+      "real entry point with its real tools",
+      "Launch parallel `utility` `verifier` subagents",
+      "- **reliability** —",
+      "- **security** —",
+      "- **compatibility** —",
+      "- **usability** —",
+      "- Proportionality:",
+      "- Skip what a tool already checks:",
+    ]) {
+      assert.ok(brief.includes(term), term);
+    }
+
+    // The writer-only testing rules never reach the verifier.
+    assert.equal(brief.includes("**testing**"), false);
   } finally {
     f.cleanup();
   }
@@ -513,18 +686,21 @@ test("a recorded pass on the exact clean tree is credited with its evidence path
   }
 });
 
-test("the words checks passed in the focus change nothing about the credit", async () => {
+test("the words checks passed in the constraints change nothing about the credit", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await bindPlan(f, PLAN);
     await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json");
 
-    const plain = await render(f, values(f, { focus: "Verify the change." }));
+    const plain = await render(
+      f,
+      values(f, { constraints: "Verify the change." })
+    );
 
     const said = await render(
       f,
-      values(f, { focus: "Verify it. checks passed." })
+      values(f, { constraints: "Verify it. checks passed." })
     );
 
     assert.equal(
@@ -773,8 +949,9 @@ test("carried rows keep their IDs, claims and grades in the brief, and retired c
     );
 
     assert.equal(exit, 0, out.summary);
-    assert.match(brief, /Carried rows .*already cover their REQs/u);
+    assert.match(brief, /Carried rows .*cover their REQs/u);
     assert.match(brief, /re-grade only the rows/u);
+    assert.match(brief, /Grade a narrow fix[^.]*without re-probing/u);
     assert.ok(brief.includes("- A1.1 REQ-1 failed: carried first"), brief);
     assert.match(brief, /Retired claims `A1\.2` stay closed/u);
     assert.equal(brief.includes("- A1.2 "), false);
@@ -1081,7 +1258,7 @@ test("a re-check render lists the Test paths and conventional test files that it
     assert.ok(
       brief.includes(
         // NOTE: anchor: the re-check line that tells the verifier which test files to read.
-        "Re-check: the covered fix commits changed these test files; read them before you grade the claims they cover: `checks/declared.check.ts`, `tests/unit/other.test.ts`."
+        "Re-check: the covered fix commits changed these test files; read them before you grade their claims: `checks/declared.check.ts`, `tests/unit/other.test.ts`."
       ),
       brief
     );
@@ -1164,7 +1341,7 @@ test("a re-check whose Git read fails renders no list and a limit line without r
     assert.ok(
       brief.includes(
         // NOTE: anchor: the re-check limit line that renders when Git cannot list the files.
-        "Re-check: report as a limit that Git could not list the test files of the covered fix commits."
+        "Re-check: report as a limit that Git could not list the covered fix commits' test files."
       ),
       brief
     );

@@ -79,13 +79,13 @@ const SHARED_FAMILY_AUDIENCE = [
   ["intent", "code,plan,design,writer"],
   ["maintainability", "code,plan,design,writer"],
   ["correctness", "code,plan,design,writer,verifier"],
-  ["reliability", "code,plan,design,writer"],
+  ["reliability", "code,plan,design,writer,verifier"],
   ["security", "design,plan"],
-  ["security", "code,writer"],
+  ["security", "code,writer,verifier"],
   ["performance", "code,plan,design,writer"],
-  ["compatibility", "code,plan,design,writer"],
+  ["compatibility", "code,plan,design,writer,verifier"],
   ["operability", "code,plan,design"],
-  ["usability", "code,plan,design,writer"],
+  ["usability", "code,plan,design,writer,verifier"],
 ] as const;
 
 function sharedBarLines() {
@@ -1580,7 +1580,7 @@ const RULE_READERS: readonly (readonly [
   [
     "tool-check rule",
     /\bSkip\b[^.;]*\btool already checks\b/u,
-    ["code", "plan", "design"],
+    ["code", "plan", "design", "verifier"],
   ],
   ["writer focus label", /Writer focus/u, []],
   [
@@ -1619,11 +1619,17 @@ test("the plan slice holds one testing family bullet and no test-pruning rule", 
   assert.doesNotMatch(plan, /^\s+[1-4]\. |^- (?:Prune|Shape):|\bprun/mu);
 });
 
-test("verifier quality renders the shared slice only and requires correctness alone", () => {
+test("verifier quality renders the shared slice only and requires the five shared families", () => {
   const bar = read(templates, "quality-bar.md");
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
 
-  assert.deepEqual(bareFamilies(verifier), ["correctness"]);
+  assert.deepEqual(bareFamilies(verifier), [
+    "correctness",
+    "reliability",
+    "security",
+    "compatibility",
+    "usability",
+  ]);
   assert.ok(verifier.includes("- Precedence:"));
 
   // NOTE: gate: a verifier writes no test, so the test-authoring rules never reach it.
@@ -1713,7 +1719,7 @@ test("quality bar: a bullet's wrapped continuation lines are hidden with the bul
   assert.doesNotMatch(verifier, /wrapped shape tail|Shape:|Gate one/u);
 });
 
-test("security rule: every author and reviewer slice holds one bullet naming STRIDE and OWASP/CWE, and utility actors and explorers hold none", () => {
+test("security rule: every author, reviewer and verifier slice holds one bullet naming STRIDE and OWASP/CWE, and the cleanup worker and explorers hold none", () => {
   const bar = read(templates, "quality-bar.md");
 
   const securityBullets = (consumer: QualityConsumer) =>
@@ -1728,12 +1734,16 @@ test("security rule: every author and reviewer slice holds one bullet naming STR
     assert.match(defined(bullets[0]), /OWASP\/CWE/u, consumer);
   }
 
-  for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
+  const verifier = securityBullets("verifier");
+  assert.equal(verifier.length, 1);
+  assert.match(defined(verifier[0]), /STRIDE/u);
+
+  for (const consumer of ["cleanup", "explorer"] as const) {
     assert.deepEqual(securityBullets(consumer), [], consumer);
   }
 });
 
-test("proportionality and conflicts rules: author and reviewer slices hold proportionality once and utility actors and explorers none, while only the writer and utility actors hold the conflicts rule", () => {
+test("proportionality and conflicts rules: author, reviewer and verifier slices hold proportionality once and the cleanup worker and explorers none, while only the writer and utility actors hold the conflicts rule", () => {
   const bar = read(templates, "quality-bar.md");
 
   const count = (consumer: QualityConsumer, label: string) =>
@@ -1742,7 +1752,9 @@ test("proportionality and conflicts rules: author and reviewer slices hold propo
       .filter((line) => line.startsWith(label)).length;
 
   for (const consumer of qualityConsumers) {
-    const reaches = ["code", "plan", "design", "writer"].includes(consumer);
+    const reaches = ["code", "plan", "design", "writer", "verifier"].includes(
+      consumer
+    );
 
     assert.equal(
       count(consumer, "- Proportionality:"),
@@ -1766,6 +1778,15 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
 
   const keptByBoth = ["- Precedence:", "- Conflicts:", "- Evidence:"];
 
+  const keptByVerifierOnly = [
+    "- **reliability** —",
+    "- **security** —",
+    "- **compatibility** —",
+    "- **usability** —",
+    "- Proportionality:",
+    "- Skip what a tool already checks:",
+  ];
+
   const keptByCleanupOnly = [
     "- Shape:",
     "- Prune:",
@@ -1775,16 +1796,11 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
 
   const keptByNeither = [
     "- Altitude:",
-    "- **reliability** —",
     "- **intent** —",
     "- **maintainability** —",
-    "- **security** —",
     "- **performance** —",
-    "- **compatibility** —",
     "- **operability** —",
-    "- **usability** —",
     "- Fix bar:",
-    "- Proportionality:",
   ];
 
   for (const consumer of ["cleanup", "verifier"] as const) {
@@ -1808,6 +1824,14 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
 
     for (const rule of keptByNeither) {
       assert.ok(!rendered.includes(rule), `${consumer} drops ${rule}`);
+    }
+
+    for (const rule of keptByVerifierOnly) {
+      assert.equal(
+        rendered.includes(rule),
+        consumer === "verifier",
+        `${consumer}: ${rule}`
+      );
     }
 
     for (const rule of keptByCleanupOnly) {

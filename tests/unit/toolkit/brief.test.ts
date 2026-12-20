@@ -1791,18 +1791,18 @@ test("agy briefs carry the host-neutral launch line", async () => {
 
     assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
 
-    // The verifier lead runs in the coding tier, so its launch line is the writer's, not the utility entry's. It renders last: its Git reads would trip the writer fixture's no-Git guard.
+    // The verifier lead runs in the utility tier, like the explorer. It renders last: its Git reads would trip the writer fixture's no-Git guard.
     const verifier = await brief("verifier", {
       checkoutPath: "checkout",
       base: "base",
       specPath: "mission.spec.md",
       cycle: "1",
-      focus: "Cycle 1. Check the proof.",
+      constraints: "Cycle 1. Check the proof.",
     });
 
     assert.doesNotMatch(verifier.summary, /TypeName/u);
 
-    assert.equal(verifier.launchAs, writerLaunch);
+    assert.equal(verifier.launchAs, utilityLaunch);
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
@@ -1810,7 +1810,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
   }
 });
 
-test("the codex verifier lead brief carries the coding tier launch line", async () => {
+test("the codex verifier lead brief carries the utility tier launch line", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1844,7 +1844,7 @@ test("the codex verifier lead brief carries the coding tier launch line", async 
         base: "base",
         specPath: f.artifact("spec.md", specWithCriteria(1)),
         cycle: "1",
-        focus: "Cycle 1. Check the proof.",
+        constraints: "Cycle 1. Check the proof.",
       })
     );
 
@@ -1862,7 +1862,7 @@ test("the codex verifier lead brief carries the coding tier launch line", async 
       withFields({ launchAs: nullable(text) })
     );
 
-    assert.equal(launch.launchAs, "launch: model codex-writer, no effort set");
+    assert.equal(launch.launchAs, "launch: model codex-exp, no effort set");
   } finally {
     f.cleanup();
   }
@@ -3265,6 +3265,7 @@ test("brief results name the host model and effort", async () => {
     assert.deepEqual(cleanOpen.model, ["exp/model"]);
     assert.equal(cleanOpen.launchAs, "launch: model exp/model, effort exp-eff");
     assert.ok(cleanOpen.summary.includes(cleanOpen.launchAs));
+    // The verifier lead shares the utility entry, never the writer's coding entry.
     const verifierValuesPath = path.join(f.session, "verifier-opencode.json");
     fs.writeFileSync(
       verifierValuesPath,
@@ -3273,7 +3274,7 @@ test("brief results name the host model and effort", async () => {
         base: "a".repeat(40),
         specPath: f.artifact("verifier.spec.md", specWithCriteria(1)),
         cycle: "2",
-        focus: "Cycle 2. Re-check the proof.",
+        constraints: "Cycle 2. Re-check the proof.",
       })
     );
     f.lines.length = 0;
@@ -3301,11 +3302,11 @@ test("brief results name the host model and effort", async () => {
     );
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.deepEqual(verifier.model, openLow.model);
+    assert.deepEqual(verifier.model, cleanOpen.model);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(verifier.effort, openLow.effort);
+    assert.equal(verifier.effort, "exp-eff");
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(verifier.launchAs, openLow.launchAs);
+    assert.equal(verifier.launchAs, cleanOpen.launchAs);
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.ok(verifierOut.summary.includes(verifier.launchAs));
     const cleanMissing = await cleanupValue("copilot");
@@ -3449,7 +3450,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
           base: "base",
           specPath: f.artifact("spec.md", specWithCriteria(1)),
           cycle: "1",
-          focus: "Cycle 1. Re-check the proof. No test edits.",
+          constraints: "Cycle 1. Re-check the proof. No test edits.",
         }),
       ],
     ],
@@ -3654,7 +3655,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
   }
 });
 
-test("verifier brief refuses a blank focus before any write, then renders the cycle, focus and evidence paths", async () => {
+test("verifier brief refuses blank constraints before any write, then renders the cycle, constraints and evidence paths", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3663,11 +3664,11 @@ test("verifier brief refuses a blank focus before any write, then renders the cy
       base: "base",
       specPath: f.artifact("spec.md", specWithCriteria(1)),
       cycle: "2",
-      focus: "Cycle 2. Re-check the proof. No test edits.",
+      constraints: "Cycle 2. Re-check the proof. No test edits.",
     };
 
     const file = path.join(f.session, "values.json");
-    fs.writeFileSync(file, JSON.stringify({ ...values, focus: " " }));
+    fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
     assert.equal(
       await main(
         ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
@@ -3712,13 +3713,13 @@ test("verifier brief refuses a blank focus before any write, then renders the cy
       "the cycle directory is named"
     );
 
-    // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the focus interpolates verbatim.
-    for (const phrase of ["NEEDS_APPROVAL", values.focus]) {
+    // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the constraints interpolate verbatim.
+    for (const phrase of ["NEEDS_APPROVAL", values.constraints]) {
       assert.ok(brief.includes(phrase), phrase);
     }
 
     const before = fs.readdirSync(path.join(f.session, ".state", "briefs"));
-    fs.writeFileSync(file, JSON.stringify({ ...values, focus: " " }));
+    fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
     assert.equal(
       await main(
         ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
@@ -3747,7 +3748,7 @@ test("verifier brief names the claims file of its cycle directory", async () => 
         base: "base",
         specPath: f.artifact("spec.md", specWithCriteria(1)),
         cycle: "3",
-        focus: "Cycle 3. Re-check the proof. checks passed.",
+        constraints: "Cycle 3. Re-check the proof. checks passed.",
       })
     );
 
@@ -3997,7 +3998,7 @@ interface VerifierExtra {
   base?: string;
   checkoutPath?: string;
   cycle?: string;
-  focus?: string;
+  constraints?: string;
   specPath?: string;
 }
 
@@ -4013,7 +4014,7 @@ const runVerifierBrief = async (
       base: "base",
       specPath: f.artifact("default.spec.md", specWithCriteria(1)),
       cycle: "1",
-      focus: "Cycle 1. Re-check the proof. No test edits.",
+      constraints: "Cycle 1. Re-check the proof. No test edits.",
       ...extra,
     },
     flags
@@ -4062,7 +4063,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
   try {
     const { exit, value, out } = await runVerifierBrief(f, {
       cycle: "3",
-      focus: "Cycle 7. Re-check the proof. No test edits.",
+      constraints: "Cycle 7. Re-check the proof. No test edits.",
     });
 
     assert.equal(exit, 0, out.summary);
@@ -4093,7 +4094,7 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
       checkoutPath: "checkout",
       base: "base",
       specPath: f.artifact("spec.md", specWithCriteria(1)),
-      focus: "Cycle 2. Re-check the proof.",
+      constraints: "Cycle 2. Re-check the proof.",
     };
 
     const missing = await runVerifierValues(f, base);
@@ -5238,20 +5239,33 @@ test("brief value refusals name the accepted form", async () => {
       cycle: "1",
     };
 
-    const focus = await runVerifierValues(f, {
+    const constraints = await runVerifierValues(f, {
       ...verifierBase,
-      focus: ["one", "two"],
+      constraints: ["one", "two"],
     });
 
-    assert.equal(focus.exit, 1);
-    assert.match(focus.out.summary, /^Malformed value focus/u);
-    assert.match(focus.out.summary, /focus is one string/u);
+    assert.equal(constraints.exit, 1);
+    assert.match(constraints.out.summary, /^Malformed value constraints/u);
+    assert.match(constraints.out.summary, /constraints is one string/u);
 
-    const absentFocus = await runVerifierValues(f, verifierBase);
+    // The removed `focus` value, a JSON null and a blank flag each refuse as invalid input before any write.
+    const removed = await runVerifierValues(f, {
+      ...verifierBase,
+      focus: "Check it.",
+    });
 
-    assert.equal(absentFocus.exit, 1);
-    assert.match(absentFocus.out.summary, /^Missing value focus/u);
-    assert.match(absentFocus.out.summary, /focus is one string/u);
+    assert.equal(removed.exit, 1);
+    assert.equal(removed.out.reason, "invalid-input");
+    assert.match(removed.out.summary, /^Unknown value focus/u);
+
+    const nulled = await runVerifierValues(f, null);
+    assert.equal(nulled.exit, 1);
+    assert.equal(nulled.out.reason, "invalid-input");
+
+    const blank = await runVerifierValues(f, undefined, ["--constraints", " "]);
+    assert.equal(blank.exit, 1);
+    assert.equal(blank.out.reason, "invalid-input");
+    assertNothingWritten(f);
   } finally {
     f.cleanup();
   }
@@ -5388,12 +5402,7 @@ const runDefaultedVerifier = async (
   f: Fixture,
   values: JsonObject = {},
   flags: readonly string[] = []
-) =>
-  await runVerifierValues(
-    f,
-    { focus: "Re-check the proof. No test edits.", ...values },
-    flags
-  );
+) => await runVerifierValues(f, values, flags);
 
 // The bound plan of `openVerifyIntegration` holds three commands and the session holds no evidence for them.
 const NO_CREDIT =
@@ -5434,6 +5443,24 @@ test("verifier values: an omitted value comes from the open integration and the 
     assert.ok(givenBrief.includes("d".repeat(40)));
     assert.equal(givenBrief.includes(INTEGRATION_BASE), false);
     assert.equal(briefRecords(f).at(-1)?.data["cycle"], 4);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier values: a call with no input renders on the session defaults and states no constraints", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const bare = await runVerifierValues(f, undefined);
+    assert.equal(bare.exit, 0, bare.out.summary);
+
+    const brief = fs.readFileSync(defined(bare.value).briefPath, "utf-8");
+    assert.ok(brief.includes(BOUND_SPEC), brief);
+    assert.doesNotMatch(brief, /Constraints:/u);
+    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 1);
   } finally {
     f.cleanup();
   }
@@ -5494,9 +5521,13 @@ test("verifier flags render the same brief as the JSON values, and flags beside 
   try {
     await openVerifyIntegration(f);
 
-    const focus = "Re-check the proof. No test edits.";
-    const viaJson = await runVerifierValues(f, { focus });
-    const viaFlags = await runVerifierValues(f, undefined, ["--focus", focus]);
+    const constraints = "Re-check the proof. No test edits.";
+    const viaJson = await runVerifierValues(f, { constraints });
+
+    const viaFlags = await runVerifierValues(f, undefined, [
+      "--constraints",
+      constraints,
+    ]);
 
     assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
 
@@ -5506,8 +5537,8 @@ test("verifier flags render the same brief as the JSON values, and flags beside 
     );
 
     const all = await runVerifierValues(f, undefined, [
-      "--focus",
-      focus,
+      "--constraints",
+      constraints,
       "--cycle",
       "4",
       "--base",
@@ -5530,21 +5561,21 @@ test("verifier flags render the same brief as the JSON values, and flags beside 
   try {
     await openVerifyIntegration(refusing);
 
-    const both = await runVerifierValues(refusing, { focus: "f" }, [
-      "--focus",
+    const both = await runVerifierValues(refusing, { constraints: "f" }, [
+      "--constraints",
       "f",
     ]);
 
     assert.equal(both.exit, 1);
     assert.match(both.out.summary, /accepts only one input form/u);
 
-    const noFocus = await runVerifierValues(refusing, undefined, [
-      "--cycle",
-      "2",
+    const removed = await runVerifierValues(refusing, undefined, [
+      "--focus",
+      "f",
     ]);
 
-    assert.equal(noFocus.exit, 1);
-    assert.match(noFocus.out.summary, /missing --focus/u);
+    assert.equal(removed.exit, 1);
+    assert.equal(removed.out.reason, "usage");
     assertNothingWrittenOrRecorded(refusing, 2);
   } finally {
     refusing.cleanup();

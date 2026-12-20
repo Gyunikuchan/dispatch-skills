@@ -68,7 +68,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 - Writer (Coding): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).
-- Verifier lead (Coding): may launch verifiers; writes only under the session verification directory.
+- Verifier lead (Utility): may launch verifiers; writes only under the session verification directory.
 
 ## Claude Code
 

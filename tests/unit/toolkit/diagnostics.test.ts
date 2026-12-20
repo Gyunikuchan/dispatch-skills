@@ -18,6 +18,7 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -65,7 +66,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { usageFs } from "../../helpers/usage-fs.ts";
+import { query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
   captureRuns,
@@ -5687,7 +5688,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
           base: "base",
           specPath: f.artifact("spec.md", specSource()),
           cycle: "1",
-          focus: "Cycle 1. Re-check the proof.",
+          constraints: "Cycle 1. Re-check the proof.",
         })
       );
 
@@ -6254,7 +6255,7 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
           base: "abc",
           specPath: "mission.spec.md",
           cycle: "1",
-          focus: "Check the first increment goal",
+          constraints: "Check the first increment goal",
         }),
         "--session",
         f.session,
@@ -6399,6 +6400,75 @@ test("dispatch role: the allowlist keeps the role of a subagent usage row and dr
   assert.deepEqual(
     facts.hostUsages?.[0]?.rows.map((row) => row.dispatchRole),
     ["writer", undefined, undefined]
+  );
+});
+
+// A query's own session id would name the session and bypass the env lookup under test.
+const { sessionId: _queryId, ...unnamedQuery } = query;
+
+const verifierLeadRow = (stage: "implementation" | "code review") => ({
+  stage,
+  role: "subagent" as const,
+  model: "m",
+  effort: null,
+  input: 100,
+  output: 10,
+  atMs: 2000,
+  depth: 1,
+  reasoningInOutput: false,
+  turns: 1,
+  responseActor: "v",
+  dispatchRole: "verifier-lead" as const,
+});
+
+test("verifier-lead usage across implementation and code review rolls up to verification stage and utility tier", () => {
+  const hostUsage = readHostUsage(
+    "claude",
+    { ...unnamedQuery, env: () => "host" },
+    usageFs({}),
+    {
+      claude: {
+        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
+        read: () => ({
+          rows: [
+            verifierLeadRow("implementation"),
+            verifierLeadRow("code review"),
+          ],
+          response: { basis: "claude-assistant-message" },
+        }),
+      },
+    }
+  );
+
+  const { model } = renderDiagnostics([
+    {
+      phases: [],
+      reviews: [],
+      invocations: [],
+      hostUsages: [hostUsage],
+    },
+  ]);
+
+  assert.equal(model.truncated, false);
+
+  if (model.truncated) {
+    return;
+  }
+
+  // The host row is a read gap with no tokens; only the verifier-lead tokens carry a tier.
+  const tiers = model.tiers.filter((t) => t.tokens.state === "exact");
+
+  assert.deepEqual(
+    tiers.map((t) => [t.tier, t.tokens]),
+    [["utility", { state: "exact", value: 220 }]]
+  );
+  assert.deepEqual(
+    model.tokensByStage.map((r) => r.stage),
+    ["verification"]
+  );
+  assert.deepEqual(
+    model.stages.map((r) => r.stage),
+    ["verification"]
   );
 });
 

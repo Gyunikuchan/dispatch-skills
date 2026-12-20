@@ -183,7 +183,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief verifier": {
     arguments:
-      "brief verifier [<values.json|->] [--json <json|->] [--focus <text> [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>]] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session> --host <platform>",
     handler: renderVerifierBrief,
   },
   "ledger append": {

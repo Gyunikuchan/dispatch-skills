@@ -13,6 +13,8 @@ import {
   decodeAgyGenMetadata,
   readAgySqliteGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
+import type { HostUsageAdapter } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
@@ -1236,4 +1238,82 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
     ]
   );
   assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
+});
+
+type AdapterRow = ReturnType<HostUsageAdapter["read"]>["rows"][number];
+
+// A query's own session id would name the session and bypass the env lookup under test.
+const { sessionId: _queryId, ...unnamedQuery } = query;
+
+const stagedAgent = (
+  actor: string,
+  stage: AdapterRow["stage"],
+  atMs: number,
+  dispatchRole?: "verifier-lead" | "writer"
+): AdapterRow => ({
+  stage,
+  role: "subagent",
+  model: "m",
+  effort: null,
+  input: 10,
+  output: 2,
+  depth: 1,
+  reasoningInOutput: false,
+  turns: 1,
+  atMs,
+  responseActor: actor,
+  ...(dispatchRole !== undefined && { dispatchRole }),
+});
+
+const stagesOf = (
+  entries: readonly { stage: string; dispatchRole?: string; role: string }[]
+) =>
+  entries
+    .map((e) => `${e.role}/${e.dispatchRole ?? "-"}/${e.stage}`)
+    .toSorted();
+
+test("verifier-lead rows fold into verification in rows and responses, and nothing else changes stage", () => {
+  const result = readHostUsage(
+    "claude",
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [{ stage: "spec", atMs: 1000 }],
+    },
+    usageFs({}),
+    {
+      claude: {
+        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
+        read: () => ({
+          rows: [
+            stagedAgent("v", "implementation", 2000, "verifier-lead"),
+            stagedAgent("v", "code review", 3000, "verifier-lead"),
+            stagedAgent("v", "spec", 500, "verifier-lead"),
+            stagedAgent("w", "implementation", 2000, "writer"),
+            stagedAgent("u", "code review", 3000),
+            { ...stagedAgent("h", "code review", 3000), role: "host" },
+          ],
+          response: { basis: "claude-assistant-message" },
+        }),
+      },
+    }
+  );
+
+  assert.deepEqual(stagesOf(result.rows), [
+    "host/-/code review",
+    "subagent/unknown/code review",
+    "subagent/verifier-lead/verification",
+    "subagent/writer/implementation",
+  ]);
+  assert.equal(
+    result.rows.find((r) => r.dispatchRole === "verifier-lead")?.input,
+    30
+  );
+  assert.deepEqual(stagesOf(defined(result.responses)), [
+    "host/-/code review",
+    "subagent/unknown/code review",
+    "subagent/verifier-lead/unattributed",
+    "subagent/verifier-lead/verification",
+    "subagent/writer/implementation",
+  ]);
 });

@@ -545,7 +545,7 @@ export const briefRenders = ({
               base: FIXTURE.commit,
               specPath: layout.specPath,
               cycle: FIXTURE.verifier.cycle,
-              focus: FIXTURE.verifier.focus,
+              constraints: FIXTURE.verifier.constraints,
             }),
           ],
           "briefPath"

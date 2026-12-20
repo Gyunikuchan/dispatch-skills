@@ -656,9 +656,9 @@ const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
 const EXPLORER_MARKER =
   /<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope|nesting|solo)\s*-->/gu;
 
-// Verifier selectors: `revision` and `no-revision` pick the revision clause, `scope` keeps or drops the scope clause, `credited` and `no-credited` pick the credit paragraph, `carried`, `retired`, `recheckTests` and `recheckLimit` keep or drop the continuation paragraphs, `dispatch-rules` keeps or drops the shell rules; each marker may sit inside a line.
+// Verifier selectors: `revision` and `no-revision` pick the revision clause, `scope` keeps or drops the scope clause, `credited` and `no-credited` pick the credit paragraph, `carried`, `retired`, `recheckTests` and `recheckLimit` keep or drop the continuation paragraphs, `constraints` and `contextLimit` keep or drop one clause, `dispatch-rules` keeps or drops the shell rules; each marker may sit inside a line.
 const VERIFIER_MARKER =
-  /<!--\s*\/?(?:revision|no-revision|scope|credited|no-credited|carried|retired|recheckTests|recheckLimit|dispatch-rules)\s*-->/gu;
+  /<!--\s*\/?(?:revision|no-revision|scope|credited|no-credited|carried|retired|recheckTests|recheckLimit|constraints|contextLimit|dispatch-rules)\s*-->/gu;
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
@@ -697,14 +697,42 @@ test("templates: the verifier brief states its principles first, offers verify t
   assert.match(text, /You write only under `\{\{evidenceDir\}\}`/u);
 
   // The lead names what could break before probing, the type list is open, a baseline is credited, and a rejection batch is answered once.
-  assert.match(text, /name for each claim what could break/u);
+  assert.match(text, /Name for each claim what could break/u);
   assert.match(text, /rules may add types/u);
   // A fresh lead may continue the rows of a lost lead of the same cycle.
   assert.match(text, /lost lead of this cycle/u);
-  assert.match(text, /credit that run like a recorded pass/u);
   assert.match(text, /withdraw each, or uphold/u);
   assert.match(text, /uphold it with evidence/u);
   assert.match(text, /Run no Git write commands/u);
+
+  // The proportionality, concern, instruction-trial, re-check and parallel-launch rules.
+  assert.match(text, /Give the strongest proofs that the change/u);
+  assert.match(text, /Run level: `\{\{level\}\}`/u);
+  assert.match(text, /scaled to the run level/u);
+  assert.match(text, /proof gap that credited checks cannot prove/u);
+  assert.match(text, /finish on credited `tested` or `inspected` rows/u);
+
+  assert.match(text, /no speculative bulk fuzzing/u);
+  assert.match(text, /unless a governing REQ demands it/u);
+
+  assert.match(text, /concern only for a reachable defect/u);
+  assert.match(text, /no hypothetical future schemas/u);
+
+  assert.match(text, /real entry point with its real tools/u);
+  assert.match(text, /tool-gated step is a limit/u);
+
+  assert.match(text, /Grade a narrow fix[^.]*without re-probing/u);
+
+  assert.match(text, /Launch parallel `utility` `verifier` subagents/u);
+  assert.match(
+    text,
+    /<!-- contextLimit --> \(staying under \{\{contextLimit\}\}\)<!-- \/contextLimit -->/u
+  );
+
+  assert.match(
+    text,
+    /<!-- constraints -->Constraints: \{\{constraints\}\}\. <!-- \/constraints -->/u
+  );
   assert.doesNotMatch(text, /testEdits|assignment file|\blane brief\b/u);
 });
 

@@ -186,7 +186,10 @@ export const BRIEF_GOLDEN_INPUTS = {
     walkthroughFile: "docs/i01.walkthrough.md",
     note: "Keep the fixture state pure.",
   },
-  verifier: { cycle: "1", focus: "The first module serves the fixture state." },
+  verifier: {
+    cycle: "1",
+    constraints: "The first module serves the fixture state.",
+  },
   delegate: {
     question: "Which module owns the fixture state?",
     context: "The fixture has one module.",

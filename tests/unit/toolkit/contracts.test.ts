@@ -647,7 +647,7 @@ describe("contracts and help call table", () => {
     const verifier = ["brief verifier"];
 
     for (const [flag, actions] of [
-      ["focus", verifier],
+      ["constraints", verifier],
       ["checkout-path", verifier],
       ["spec-path", verifier],
       ["cycle", ["brief verifier", "lint run"]],

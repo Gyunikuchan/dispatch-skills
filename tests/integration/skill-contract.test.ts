@@ -1177,7 +1177,7 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
   const integrate = section(toolkit, "integrate");
 
   for (const term of [
-    "--focus <text>",
+    "`--constraints`",
     "`--cycle`",
     "`--checkout-path`",
     "`--base`",
@@ -1188,6 +1188,10 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
 
   assert.ok(guideStep(implement, 9).includes("`<cycle>`"));
   assert.ok(brief.includes("`cycle`"));
+  assert.ok(
+    brief.includes("`constraints`") && !brief.includes("`focus` (required)")
+  );
+  assert.ok(!guideStep(verify, 3).includes("--focus"));
 
   for (const term of [
     "verification-brief",
@@ -1535,7 +1539,7 @@ test("verifier brief states the headline principle, the touched-claims limit and
   const brief = templateDoc("verifier-brief");
 
   for (const term of [
-    "Give the strongest proof that the change",
+    "Give the strongest proofs that the change",
     "re-grade only the rows that",
     "Run the repository's own checks once",
   ]) {

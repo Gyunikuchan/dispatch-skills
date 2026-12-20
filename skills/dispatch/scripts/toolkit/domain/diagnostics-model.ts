@@ -744,7 +744,7 @@ const TIER_BY_DISPATCH_ROLE: Partial<Record<DispatchRole, DispatchTier>> = {
   writer: "coding",
   reviewer: "reasoning",
   "child-orchestrator": "orchestrator",
-  "verifier-lead": "coding",
+  "verifier-lead": "utility",
 };
 
 // The role whose usage gap lands in a tier's counts.

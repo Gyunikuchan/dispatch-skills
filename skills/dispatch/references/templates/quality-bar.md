@@ -16,7 +16,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
 
-<!-- for: code,plan,design -->
+<!-- for: code,plan,design,verifier -->
 
 - Skip what a tool already checks: reruns add no signal.
 
@@ -32,7 +32,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - <!-- slot:fix-bar -->Fix bar: remove the cause for every reachable trigger with the smallest change, deletion first, at the right layer, since a patched symptom returns; keep consumers working.<!-- /slot:fix-bar -->
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - <!-- slot:proportionality -->Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its code, test and reading cost. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.<!-- /slot:proportionality -->
 
@@ -52,11 +52,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **correctness** — Wrong results fail the ask: state invariants in and across increments; check formulas, transitions, units, runtime behaviour.
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency, races.
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - **security** — Attackers exploit the unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
 
@@ -64,7 +64,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index filter or sort columns if that load needs it.
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law) and persisted and rendered formats working through migrations, rollback and version skew, and portable across supported OS, shells, paths, encodings.
 
@@ -72,7 +72,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration and a no-redeploy kill switch for a risky live change.
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
 

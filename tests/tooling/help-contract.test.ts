@@ -708,12 +708,12 @@ const CONTRACTS = {
   "brief verifier": contract({
     inputs: [
       "--json",
-      "focus",
+      "constraints",
       "cycle",
       "checkoutPath",
       "base",
       "specPath",
-      "--focus",
+      "--constraints",
       "--cycle",
       "--checkout-path",
       "--base",

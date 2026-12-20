@@ -341,38 +341,38 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes.
   design: {
-    distinct: 55_098,
-    workload: 55_098,
-    editableDistinct: 43_931,
-    editableWorkload: 43_931,
+    distinct: 55_136,
+    workload: 55_136,
+    editableDistinct: 43_915,
+    editableWorkload: 43_915,
   },
   review: {
-    distinct: 33_808,
-    workload: 33_808,
-    editableDistinct: 23_922,
-    editableWorkload: 23_922,
+    distinct: 33_846,
+    workload: 33_846,
+    editableDistinct: 23_906,
+    editableWorkload: 23_906,
   },
   verify: {
-    distinct: 19_125,
-    workload: 19_125,
-    editableDistinct: 17_629,
-    editableWorkload: 17_629,
+    distinct: 19_315,
+    workload: 19_315,
+    editableDistinct: 17_819,
+    editableWorkload: 17_819,
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_784,
-    workload: 59_784,
-    editableDistinct: 47_637,
-    editableWorkload: 47_637,
+    distinct: 59_822,
+    workload: 59_822,
+    editableDistinct: 47_621,
+    editableWorkload: 47_621,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 60_859,
-    workload: 60_859,
-    editableDistinct: 47_455,
-    editableWorkload: 47_455,
+    distinct: 61_103,
+    workload: 61_103,
+    editableDistinct: 47_645,
+    editableWorkload: 47_645,
   },
 };
 
@@ -988,8 +988,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "explorer brief (solo research)", portable: 1428 },
   // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses; the reply is two counts, and the brief holds no criterion mapping.
   { label: "test-cleanup brief", portable: 5262 },
-  // NOTE: the lint command names the CLI, the durable-test clause and the grade-field keys rule; the brief is one verifier lead brief with principles first and verify types as examples, so it holds no lane, assignment or test-edit text.
-  { label: "verifier brief", portable: 6888 },
+  // NOTE: the figure carries the run level, the proof-gap, concern-bar and parallel-launch rules, and the verifier quality lenses (reliability, security, compatibility, usability, proportionality and the tool-check skip); the template drops the verify types that those lenses now cover.
+  { label: "verifier brief", portable: 8347 },
   // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar, and the objective and the reading bound state each rule once, with the reply kinds in one list.
   { label: "fix-review-lite brief", portable: 3725 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.

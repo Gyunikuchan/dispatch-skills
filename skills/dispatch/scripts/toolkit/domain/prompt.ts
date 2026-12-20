@@ -365,7 +365,13 @@ export const REQUIRED_RULES_BY_CONSUMER = {
     "decomposition",
   ],
   cleanup: ["testing"],
-  verifier: ["correctness"],
+  verifier: [
+    "correctness",
+    "reliability",
+    "security",
+    "compatibility",
+    "usability",
+  ],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 

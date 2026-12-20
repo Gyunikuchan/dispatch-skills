@@ -240,8 +240,8 @@ export const valueForm = (key: string) => {
     return "a positive integer or a digit string without leading zeros is required";
   }
 
-  return key === "focus"
-    ? "a non-blank string is required; focus is one string"
+  return key === "constraints"
+    ? "a non-blank string is required; constraints is one string"
     : "a non-blank string is required";
 };
 

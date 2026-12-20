@@ -586,11 +586,11 @@ test("the verifier lead render names its launch, await, fallback and write rules
   );
 });
 
-test("the host and child orchestrator write boundaries name the verifier lead as a Coding role that writes only in the verification directory", () => {
+test("the host and child orchestrator write boundaries name the verifier lead as a Utility role that writes only in the verification directory", () => {
   for (const role of ["host", "child-orchestrator"] as const) {
     assert.match(
       render(role),
-      /Verifier lead \(Coding\): may launch verifiers/u,
+      /Verifier lead \(Utility\): may launch verifiers/u,
       role
     );
   }

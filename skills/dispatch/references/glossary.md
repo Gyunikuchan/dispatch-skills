@@ -7,8 +7,8 @@
 | orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and platform delegates, verifies claims and keeps decisions. | master agent |
 | child orchestrator | Subagent launched by the orchestrator on every host to drive one design increment session; its model targeting follows the host file. |  |
 | subagent | Native agent launched by the host agent with bounded permissions. | slave agent, sub-agent |
-| utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, verifiers, test cleanup and mechanical edits. | lowest subagent |
-| coding tier | Level-scaled capability tier (`coding`) for the verifier lead, plan tasks, non-mechanical fixes and substantive code or prose edits. | write subagent |
+| utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, the verifier lead and verifiers, test cleanup and mechanical edits. | lowest subagent |
+| coding tier | Level-scaled capability tier (`coding`) for plan tasks, non-mechanical fixes and substantive code or prose edits. | write subagent |
 | reasoning tier | Level-scaled capability tier (`reasoning`) for independent reviews and dispatched analysis (`review run` / `delegate run`). | read delegate |
 | explorer | Utility-tier worker for research, triage and distillation, writing only its assigned map (a partial map when an explorer lead launched it) or returning an inline cited reply. | read-only delegate |
 | explorer lead | Explorer that the orchestrator or a child orchestrator launches; it may launch explorers when reading exceeds the split threshold, and an explorer launches nothing. | lead explorer, nested explorer |
@@ -34,7 +34,7 @@
 | runtime verification | Proof from exercising delivered behaviour, planned and judged by the verifier lead. |  |
 | verify type | Kind of proof, such as static checks, unit, integration or end-to-end tests, live use, visual states, edge values, permissions, performance, compatibility or instruction trial; an example for the verifier lead, never a required step. |  |
 | lane | One verifier's share of a verification cycle; it may cover several verify types. |  |
-| verifier lead | Coding-tier native agent that did not build the change: it plans proof from the spec and diff, runs small jobs itself, may launch verifiers, judges the evidence and returns one report and claims file, writing only under the session verification directory. |  |
+| verifier lead | Utility-tier native agent that did not build the change: it plans proof from the spec and diff, runs small jobs itself, may launch verifiers, judges the evidence and returns one report and claims file, writing only under the session verification directory. |  |
 | verifier | Utility-tier native worker that a verifier lead launches for one lane; it launches nothing and writes only under the cycle's verification directory. |  |
 | handoff | Delivered behavior, verification status, concerns and retained artifact paths. |  |
 
