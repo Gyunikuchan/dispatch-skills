@@ -1626,3 +1626,49 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
     await run;
   }
 });
+
+const quotaSpec = (sessionId: string | null) => ({
+  ...makeNudgeSpec(sessionId),
+  parse: () => ({
+    status: "fail" as const,
+    cls: "quota" as const,
+    detail: "quota",
+  }),
+});
+
+const runQuotaFailure = async (
+  sessionId: string | null,
+  resume: string | null
+) => {
+  const h = harness(posix);
+
+  const pending = runDelegate(
+    quotaSpec(sessionId),
+    { ...req, resume },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok());
+  const result = await pending;
+
+  return result.outcome;
+};
+
+test("a failed launch names the session it reported", async () => {
+  const outcome = await runQuotaFailure("sess-a", null);
+  assert.equal(outcome.status, "fail");
+  assert.equal(outcome.status === "fail" && outcome.sessionId, "sess-a");
+});
+
+test("a failed resumed launch that reports no session names the session it resumed", async () => {
+  const outcome = await runQuotaFailure(null, "sess-b");
+  assert.equal(outcome.status === "fail" && outcome.sessionId, "sess-b");
+});
+
+test("a failed fresh launch that reports no session names none", async () => {
+  const outcome = await runQuotaFailure(null, null);
+  assert.equal(outcome.status, "fail");
+  assert.ok(outcome.status === "fail" && !("sessionId" in outcome));
+});

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   listDocs,
   putDoc,
@@ -11,8 +12,12 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
-import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type {
+  Invocation,
+  ModeId,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { PhasePolicy } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
@@ -1502,7 +1507,13 @@ test("no-report resume retries the session report, defers other verdicts, resets
       );
       assert.deepEqual(
         f.launches.map((launch) => launch.request.resume),
-        [null, "first-session", "first-session", "first-session", null]
+        [
+          null,
+          "first-session",
+          "first-session",
+          "first-session",
+          "first-session",
+        ]
       );
       assert.deepEqual(
         f.launches.map((launch) => launch.request.resumesUsed),
@@ -11125,5 +11136,372 @@ test("an unflagged part-way round keeps its saved results and evidence", async (
     } finally {
       f.cleanup();
     }
+  }
+});
+
+// SECTION: alias session handoff
+
+interface Step {
+  status: "fail";
+  cls: "quota" | "context-overflow" | "auth";
+  sessionId?: string;
+}
+
+const failStep = (cls: Step["cls"], sessionId?: string): Step => ({
+  status: "fail",
+  cls,
+  ...(sessionId !== undefined && { sessionId }),
+});
+
+const handoffRun = async (
+  platform: "codex" | "copilot",
+  models: string[],
+  steps: Record<string, Step | "ok">,
+  extra: {
+    cooldown?: string;
+    modes?: ModeId[];
+    dirName?: string;
+  } = {}
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    if (extra.modes) {
+      const { modes } = extra;
+      f.deps.modes = () => modes;
+    }
+
+    const seen: {
+      model: string | null;
+      resume: string | null;
+      inlineNudge: boolean;
+      resumesUsed: number;
+      prompt: string;
+      promptPath: string;
+      priorUsage: number | undefined;
+      usageBaseline: string;
+    }[] = [];
+
+    const usageRow = (model: string | null, input: number): Invocation => ({
+      platform,
+      model,
+      mode: "cli",
+      effort: null,
+      launched: true,
+      outcome: "fail",
+      usage: {
+        input,
+        output: 1,
+        scope: "invocation",
+        provenance: "stdout",
+        inputSemantics: "uncached",
+      },
+      usageBaseline: "cumulative",
+    });
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      seen.push({
+        model: req.model,
+        resume: req.resume,
+        inlineNudge: req.inlineNudge === true,
+        resumesUsed: req.resumesUsed ?? 0,
+        prompt: fs.readFileSync(req.promptPath, "utf-8"),
+        promptPath: req.promptPath,
+        priorUsage: req.priorUsage?.input,
+        usageBaseline: req.usageBaseline ?? "",
+      });
+      // Each scripted failure fires once; later launches of that model answer.
+      const step = steps[req.model ?? ""] ?? "ok";
+      steps[req.model ?? ""] = "ok";
+
+      if (step === "ok") {
+        return {
+          outcome: { status: "ok", text: "answer", sessionId: "S" },
+          invocations: [],
+        };
+      }
+
+      const rows = [usageRow(req.model, seen.length * 10)];
+
+      for (const row of rows) {
+        req.onInvocation?.(row);
+      }
+
+      return {
+        outcome: {
+          status: "fail",
+          cls: step.cls,
+          detail: "x",
+          ...(step.sessionId !== undefined && { sessionId: step.sessionId }),
+        },
+        invocations: rows,
+      };
+    };
+
+    const dir = path.join(f.session, extra.dirName ?? "handoff");
+
+    const cooldown =
+      extra.cooldown === undefined
+        ? quota
+        : {
+            ...quota,
+            decisions: [
+              {
+                key: { platform, model: extra.cooldown, mode: "cli" },
+                generation: null,
+                skipped: true,
+                reason: "quota-cooldown" as const,
+                observedAt: 0,
+                expiresAt: 1000,
+              },
+            ],
+          };
+
+    const outcomes = await fanOut(
+      {
+        dir,
+        slots: [slot(platform, models)],
+        prompt: "question",
+        validate,
+        quota: cooldown,
+      },
+      f.deps
+    );
+
+    return { outcomes, seen, dir };
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("alias handoff: the next alias resumes the failed alias's session with its own model and the continue nudge", async () => {
+  for (const cls of ["quota", "context-overflow"] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const { outcomes, seen } = await handoffRun("codex", ["a", "b"], {
+      a: failStep(cls, "S"),
+    });
+
+    assert.deepEqual(
+      seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+      [
+        ["a", null, false],
+        ["b", "S", true],
+      ],
+      cls
+    );
+    assert.equal(seen[1]?.resumesUsed, 0);
+    assert.equal(seen[1]?.prompt, CONTINUE_PROMPT);
+    assert.equal(seen[1]?.priorUsage, 10);
+    assert.equal(seen[1]?.usageBaseline, "cumulative");
+    assert.equal(outcomes[0]?.state, "done");
+    assert.equal(
+      outcomes[0]?.state === "done" && outcomes[0].responder?.model,
+      "b"
+    );
+  }
+});
+
+test("alias handoff: no session means a fresh full-brief launch, also for a mode change after a skipped handoff", async () => {
+  const none = await handoffRun("codex", ["a", "b"], {
+    a: failStep("quota"),
+  });
+
+  assert.deepEqual(
+    none.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    [
+      ["a", null, false],
+      ["b", null, false],
+    ]
+  );
+  assert.equal(none.seen[1]?.promptPath, none.seen[0]?.promptPath);
+
+  const mode = await handoffRun(
+    "copilot",
+    ["a", "b"],
+    { a: failStep("quota", "S") },
+    { cooldown: "b", modes: ["cli", "desktop"], dirName: "handoff-mode" }
+  );
+
+  assert.deepEqual(
+    mode.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    [
+      ["a", null, false],
+      ["a", null, false],
+    ]
+  );
+  assert.equal(mode.seen[1]?.promptPath, mode.seen[0]?.promptPath);
+});
+
+test("alias handoff: the session carries past a failed handoff and a quota-cooldown skip", async () => {
+  const failed = await handoffRun("codex", ["a", "b", "c"], {
+    a: failStep("quota", "S"),
+    b: failStep("auth"),
+  });
+
+  assert.deepEqual(
+    failed.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    [
+      ["a", null, false],
+      ["b", "S", true],
+      ["c", "S", true],
+    ]
+  );
+
+  const skipped = await handoffRun(
+    "codex",
+    ["a", "b", "c"],
+    { a: failStep("quota", "S") },
+    { cooldown: "b", dirName: "handoff-skip" }
+  );
+
+  assert.deepEqual(
+    skipped.seen.map((row) => [row.model, row.resume, row.inlineNudge]),
+    [
+      ["a", null, false],
+      ["c", "S", true],
+    ]
+  );
+  assert.equal(skipped.seen[1]?.prompt, CONTINUE_PROMPT);
+});
+
+test("alias handoff: a rerun after the handoff checkpoint resumes on the new alias, and its failure continues the cascade with the session", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "handoff-rerun");
+    const statePath = path.join(dir, "logs", "codex[0].state.json");
+    const seen: [string | null, string | null, number, boolean][] = [];
+    let interrupted = false;
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      seen.push([
+        req.model,
+        req.resume,
+        req.resumesUsed ?? 0,
+        req.inlineNudge === true,
+      ]);
+
+      if (req.model === "a") {
+        return {
+          outcome: {
+            status: "fail",
+            cls: "quota",
+            detail: "x",
+            sessionId: "S",
+          },
+          invocations: [],
+        };
+      }
+
+      if (req.model === "b" && !interrupted) {
+        interrupted = true;
+        const state: unknown = JSON.parse(fs.readFileSync(statePath, "utf-8"));
+
+        assert.ok(isRecord(state));
+        assert.equal(state["sessionId"], "S");
+        assert.deepEqual(state["position"], { model: 1, mode: 0 });
+        assert.equal(state["handoff"], true);
+
+        throw new Error("interrupted");
+      }
+
+      if (req.model === "b") {
+        return {
+          outcome: { status: "fail", cls: "quota", detail: "x" },
+          invocations: [],
+        };
+      }
+
+      return {
+        outcome: { status: "ok", text: "answer", sessionId: "S" },
+        invocations: [],
+      };
+    };
+
+    const run = async () =>
+      await fanOut(
+        {
+          dir,
+          slots: [slot("codex", ["a", "b", "c"])],
+          prompt: "question",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+
+    await run().catch(() => null);
+    const second = await run();
+
+    assert.deepEqual(seen.slice(2), [
+      ["b", "S", 0, true],
+      ["c", "S", 0, true],
+    ]);
+    assert.equal(second[0]?.state, "done");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("alias handoff: a restored handoff that is skipped for quota cooldown gives the next mode a fresh launch", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.modes = () => ["cli", "desktop"];
+    const dir = path.join(f.session, "handoff-rerun-mode");
+    const logs = path.join(dir, "logs");
+
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(
+      path.join(logs, "copilot[0].state.json"),
+      JSON.stringify({
+        physicalSlot: "copilot[0]",
+        platform: "copilot",
+        model: "b",
+        position: { model: 1, mode: 0 },
+        pending: "stall",
+        resumesUsed: 0,
+        reportResumes: 0,
+        sessionId: "S",
+        handoff: true,
+      })
+    );
+    const seen: unknown[] = [];
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      seen.push([req.model, req.resume, req.inlineNudge === true]);
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("copilot", ["a", "b"])],
+        prompt: "question",
+        validate,
+        quota: {
+          ...quota,
+          decisions: [
+            {
+              key: { platform: "copilot", model: "b", mode: "cli" },
+              generation: null,
+              skipped: true,
+              reason: "quota-cooldown" as const,
+              observedAt: 0,
+              expiresAt: 1000,
+            },
+          ],
+        },
+      },
+      f.deps
+    );
+
+    assert.deepEqual(seen, [["a", null, false]]);
+  } finally {
+    f.cleanup();
   }
 });

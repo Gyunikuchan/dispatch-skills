@@ -363,12 +363,28 @@ const runAttempts = async (
   let wrapUpPrev: ProcessResult | null = null;
 
   const finish = (outcome: RunOutcome, result: ProcessResult | null) => ({
-    outcome,
+    outcome: withFailedSession(outcome, result),
     result,
     attempts,
     briefFile: current.briefFile,
     invocations,
   });
+
+  // A failed launch names its session so the caller can resume it on another model.
+  const withFailedSession = (
+    outcome: RunOutcome,
+    result: ProcessResult | null
+  ): RunOutcome => {
+    if (outcome.status !== "fail" || result === null) {
+      return outcome;
+    }
+
+    const sessionId =
+      reportedSession(result.stdout, attemptIds(result, current)) ??
+      validSessionId(current.resume);
+
+    return sessionId === null ? outcome : { ...outcome, sessionId };
+  };
 
   const wrapUpTimeout = (prev: ProcessResult | null) =>
     finish(

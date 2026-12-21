@@ -157,6 +157,8 @@ export type RunOutcome =
       detail: string;
       retryAfterMs?: number;
       retryWithoutEffort?: boolean;
+      /** The session the failed launch created or resumed, so a caller can resume it on another model. */
+      sessionId?: string;
     };
 
 export const LIFECYCLE_STEPS = [

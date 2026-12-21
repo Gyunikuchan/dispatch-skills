@@ -386,6 +386,8 @@ export const cliVoice = (
     );
 
     let crossRun = false;
+    // The launch continues the session a failed alias left; the next alias keeps it.
+    let handoff = false;
     let pending: "stall" | "report" = "stall";
     let restart: string | undefined;
     // The open launch stays in the state file until its row is recorded; a continuation passes its saved start once.
@@ -401,6 +403,8 @@ export const cliVoice = (
       usageBaseline = "cumulative";
       usageWindowEndMs = undefined;
       pending = "stall";
+      handoff = false;
+      crossRun = false;
     };
 
     interface SlotState {
@@ -412,6 +416,7 @@ export const cliVoice = (
       resumesUsed: number;
       reportResumes: number;
       sessionId: string | null;
+      handoff?: boolean;
       sessionUsage?: DiagnosticUsage;
       usageBaseline?: UsageBaseline;
       usageWindowEndMs?: number;
@@ -539,6 +544,7 @@ export const cliVoice = (
           usageBaseline = validBaseline ?? "none";
           usageWindowEndMs = validWindowEnd;
           crossRun = true;
+          handoff = saved.handoff === true;
           openLaunch = validOpenLaunch(saved.openLaunch);
           pendingOpenLaunch = openLaunch;
         }
@@ -573,6 +579,7 @@ export const cliVoice = (
           resumesUsed,
           reportResumes,
           sessionId: resumeSessionId,
+          ...(handoff && { handoff }),
           usageBaseline,
           ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
           ...(openLaunch !== undefined && { openLaunch }),
@@ -686,9 +693,10 @@ export const cliVoice = (
           }
 
           leftover = "";
-          const continued = crossRun && pending === "stall";
+          const continued = (crossRun || handoff) && pending === "stall";
+          const launchedHandoff = handoff;
 
-          if (continued) {
+          if (crossRun && !handoff && pending === "stall") {
             resumesUsed += 1;
           }
 
@@ -844,14 +852,16 @@ export const cliVoice = (
               ).length;
           }
 
-          if (result.outcome.status === "ok") {
-            resumeSessionId =
-              validSessionId(result.outcome.sessionId) ?? resumeSessionId;
-          }
+          resumeSessionId =
+            validSessionId(result.outcome.sessionId) ?? resumeSessionId;
 
           checkpoint(model);
 
-          if (crossRun && result.outcome.status === "fail") {
+          if (
+            crossRun &&
+            !launchedHandoff &&
+            result.outcome.status === "fail"
+          ) {
             crossRun = false;
             restart = `failed cross-run resume: ${result.outcome.cls}`;
             openLaunch = undefined;
@@ -860,6 +870,7 @@ export const cliVoice = (
           }
 
           crossRun = false;
+          handoff = false;
 
           if (result.outcome.status === "ok") {
             const checked = input.validate(result.outcome.text, logicalSlot);
@@ -966,7 +977,16 @@ export const cliVoice = (
 
       if (cascade.kind === "next-model" || cascade.kind === "next-mode") {
         ({ position } = cascade);
-        resetSession();
+
+        if (cascade.kind === "next-model" && resumeSessionId !== null) {
+          resumesUsed = 0;
+          reportResumes = 0;
+          pending = "stall";
+          handoff = true;
+        } else {
+          resetSession();
+        }
+
         continue;
       }
 
