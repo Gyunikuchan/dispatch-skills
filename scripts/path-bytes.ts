@@ -68,7 +68,7 @@ const conditional = (when: string) =>
   }) satisfies LinkEntry;
 
 const TOOLKIT = "references/toolkit.md";
-const BAR = "references/templates/quality-bar.md";
+const BAR = "references/quality-bar.md";
 const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
 
 // NOTE: Design and plan always reach the approval gate, the review and the revision step that the lifecycle section links, so each hop is unconditional.
@@ -267,7 +267,7 @@ export const SKILL_LINKS = {
     review: true,
     verify: true,
   },
-  "references/templates/quality-bar.md#shared": {
+  "references/quality-bar.md#shared": {
     design: false,
     plan: false,
     implement: true,
@@ -341,38 +341,38 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading. The bar now reads from its generated copy, which drops the 1,196 B of audience tags and slot anchors and shortens each link to it by ten bytes, so the design, review, plan and implement readings fall by 1,189 to 1,270 bytes and the verify reading by 10.
   design: {
-    distinct: 55_071,
-    workload: 55_071,
-    editableDistinct: 43_850,
-    editableWorkload: 43_850,
+    distinct: 53_852,
+    workload: 53_852,
+    editableDistinct: 43_706,
+    editableWorkload: 43_706,
   },
   review: {
-    distinct: 33_781,
-    workload: 33_781,
-    editableDistinct: 23_841,
-    editableWorkload: 23_841,
+    distinct: 32_592,
+    workload: 32_592,
+    editableDistinct: 23_731,
+    editableWorkload: 23_731,
   },
   verify: {
-    distinct: 19_061,
-    workload: 19_061,
-    editableDistinct: 17_565,
-    editableWorkload: 17_565,
+    distinct: 19_051,
+    workload: 19_051,
+    editableDistinct: 17_555,
+    editableWorkload: 17_555,
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 60_797,
-    workload: 60_797,
-    editableDistinct: 48_596,
-    editableWorkload: 48_596,
+    distinct: 59_585,
+    workload: 59_585,
+    editableDistinct: 48_455,
+    editableWorkload: 48_455,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_045,
-    workload: 61_045,
-    editableDistinct: 47_587,
-    editableWorkload: 47_587,
+    distinct: 59_775,
+    workload: 59_775,
+    editableDistinct: 47_487,
+    editableWorkload: 47_487,
   },
 };
 

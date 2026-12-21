@@ -587,7 +587,7 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
   assert.ok(text.includes("`help diagnostics render`"), text);
   assert.ok(
     text.includes(
-      `](<${path.join(skillRoot, "references", "templates", "quality-bar.md")}#shared>)`
+      `](<${path.join(skillRoot, "references", "quality-bar.md")}#shared>)`
     ),
     text
   );

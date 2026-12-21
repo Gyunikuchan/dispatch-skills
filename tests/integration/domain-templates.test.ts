@@ -739,7 +739,7 @@ test("templates: the verifier brief states its principles first, offers verify t
   assert.doesNotMatch(text, /testEdits|assignment file|\blane brief\b/u);
 });
 
-test("templates: kept templates hold only audience, selector and role comment markers", () => {
+test("templates: kept templates hold only audience, selector, role and maintainer comment markers", () => {
   for (const name of KEPT) {
     let text = readFileSync(new URL(name, root), "utf-8");
 
@@ -753,7 +753,10 @@ test("templates: kept templates hold only audience, selector and role comment ma
       assert.deepEqual(names(""), names("/"));
       assert.equal(new Set(names("")).size, names("").length);
 
-      const unslotted = text.replaceAll(SLOT_MARKER, "");
+      // The one maintainer note sits before the first section and never reaches the generated copy.
+      const unslotted = text
+        .replaceAll(SLOT_MARKER, "")
+        .replace(/^<!-- Maintainers: [^>]+ -->\n/mu, "");
 
       const stripped = unslotted
         .split("\n")

@@ -8,7 +8,7 @@ metadata:
 
 # Optimise Tests
 
-You, the lead, reduce reported leaf tests and suite wall time while maintaining a green suite where every surviving test earns its keep under Dispatch's [testing quality bar](../../../skills/dispatch/references/templates/quality-bar.md#testing).
+You, the lead, reduce reported leaf tests and suite wall time while maintaining a green suite where every surviving test earns its keep under Dispatch's [testing quality bar](../../../skills/dispatch/references/quality-bar.md#testing).
 
 Fix `<run>` once at the start as local `yyyy-mm-dd-hhmm`; `<work>` is `.scratch/optimise-tests/<run>`. Keep shared helpers and fixtures (`tests/helpers/**`, `tests/fixtures/**`, `tests/unit/*/fixtures/**`), cross-file moves/tier downgrades, and production files (including test-only production helpers) strictly lead-owned. Coverage is informational feedback only.
 
@@ -62,7 +62,7 @@ Launch parallel read-only recon scouts using `utility[<platform>].launchAs` (or 
 
 - **Stale tests** guarding removed, moved, or superseded specs or code (_the past_).
 - **Over-tiered tests** observable at a cheaper layer (unit over integration over e2e).
-- **Low-signal tests** that fail the keep burden of the [testing quality bar](../../../skills/dispatch/references/templates/quality-bar.md#testing).
+- **Low-signal tests** that fail the keep burden of the [testing quality bar](../../../skills/dispatch/references/quality-bar.md#testing).
 - **Slow or test-dense files** needing splitting, rewriting, or consolidation.
 - **Test-only production helpers** referenced only by deleted or candidate tests.
 
@@ -77,7 +77,7 @@ Launch up to `writeConcurrency` cleanup subagents in parallel using `utility[<pl
 ```text
 Optimise these test files: <assigned test file paths>.
 Baseline failures in scope (preserve untouched pending lead/user disposition): <file:test-title list from <work>/before/inventory.json and <work>/before/npm-test.log, or none>.
-Standard: read skills/dispatch/references/templates/quality-bar.md#testing and aggressively delete, merge, rewrite, or downgrade every in-scope test that does not earn its place under it.
+Standard: read skills/dispatch/references/quality-bar.md#testing and aggressively delete, merge, rewrite, or downgrade every in-scope test that does not earn its place under it.
 Boundaries: edit only your assigned test files; keep listed baseline-failing tests and lead-owned exclusions (tests/helpers/**, tests/fixtures/**, tests/unit/*/fixtures/**) untouched; run no Git write commands and no Dispatch toolkit commands.
 Verify: run the focused Node test command from AGENTS.md § Verification Details over your surviving assigned test files (account for any whole-file deletions in the report).
 Report: changed and deleted paths, deleted/merged/rewritten counts, test pass/fail output, and any proposed cross-file moves, cross-layer tier downgrades, shared helper/fixture edits, or test-only production helpers for the lead.
@@ -110,6 +110,6 @@ Run `npm run test:e2e` as well when e2e tests, toolkit, Git, or subprocess behav
 
 Completion requires a green `npm test` (and `npm run test:e2e` when applicable) after the last edit with zero new regressions; if any pre-existing failure blocks those required completion commands, report the run incomplete/blocked until resolved, while preserving and accounting for unrelated baseline failures outside the required suite in the handoff.
 
-Audit the final diff against [testing quality bar](../../../skills/dispatch/references/templates/quality-bar.md#testing) to verify deletions, downgrades, and surviving tests satisfy the bar. Hand off in `AGENTS.md` § Long-Running Work and Handoff format, linking `<work>/after/delta.md` with measured leaf-test, file-count, and wall-clock duration deltas, baseline vs. after failure status, informational coverage changes, removed test-only helpers, and any unmet objective or blocker.
+Audit the final diff against [testing quality bar](../../../skills/dispatch/references/quality-bar.md#testing) to verify deletions, downgrades, and surviving tests satisfy the bar. Hand off in `AGENTS.md` § Long-Running Work and Handoff format, linking `<work>/after/delta.md` with measured leaf-test, file-count, and wall-clock duration deltas, baseline vs. after failure status, informational coverage changes, removed test-only helpers, and any unmet objective or blocker.
 
 **Done when:** the final green verification, audit, and handoff are complete.

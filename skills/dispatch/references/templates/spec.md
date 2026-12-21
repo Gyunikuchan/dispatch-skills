@@ -90,7 +90,7 @@ _Optional when empty._
 
 ## Field notes
 
-- Layout: follow [authoring rules](quality-bar.md#spec).
+- Layout: follow [authoring rules](../quality-bar.md#spec).
 - Orientation: include current-system context needed to understand intent, with a visual when the [visual-aid guide](../artifact-readability.md) admits one.
 - Location and identity: the spec lives at `<session>/<slug>.spec.md`, one per session. Its hash is the canonical hash that `lint run` reports; it ignores formatting-only differences, and Parent pins use that hash.
 - Required sections: every spec includes `At a Glance`, `Intent & Problem`, `Requirements`, `Non-goals` and `Constraints`, plus `Decisions` when it holds a DEC. `Background`, `Open Questions`, `Decisions` (with no DEC) and `Discussion Record` may be absent when empty. Keep the headings in the order above: a missing required section is `missing-section`, an out-of-order one a `section-order` warning.
@@ -100,6 +100,6 @@ _Optional when empty._
 - Discussion Record: fold only dated, intent-settling exchanges that produced no DEC under `Discussion log`. Omit the section when no qualifying exchange exists.
 - Constraints: fold the body under `Spec constraints`; omitting the fold is an `unfolded-section` warning.
 - Decisions: keep Choice and Rationale visible; fold Context, Options and User quote under `Options & audit`. Record each rejected option's reason inline as `(rejected: <why>)`, with no separate list. Present options as bullets or one table, never both. Keep a verbatim user quote in the DEC beside a `(user)` choice.
-- Before `AUTHORED`, check completeness as the [quality bar's spec section](quality-bar.md#spec) lists it. Include only applicable content in existing sections; do not add headings or applicability tables.
+- Before `AUTHORED`, check completeness as the [quality bar's spec section](../quality-bar.md#spec) lists it. Include only applicable content in existing sections; do not add headings or applicability tables.
 - Record spec-level assumptions under Constraints with the `(assumption)` tag. List a material unconfirmed assumption under Open Questions, adding the section if absent.
 - Acceptance bullets may use EARS form (`WHEN <trigger>, the system SHALL <response>`) where it improves verifiability. EARS is optional and unlinted.

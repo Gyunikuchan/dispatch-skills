@@ -5,7 +5,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { maintain, renderContractRegions } from "../../scripts/maintain.ts";
+import {
+  maintain,
+  qualityBarCopy,
+  renderContractRegions,
+} from "../../scripts/maintain.ts";
 import {
   ACTION_CONTRACTS,
   stripGeneratedMarkers,
@@ -168,4 +172,85 @@ test("H8 cites the toolkit module that exports each action's handler", async () 
       );
     })
   );
+});
+
+test("quality bar copy drops comment lines with their blank line, keeps inline text and rebases relative links", () => {
+  const source = [
+    "# Quality bar",
+    "",
+    "<!-- Maintainers: edit the source. -->",
+    "",
+    "## shared",
+    "",
+    "<!-- for: all -->",
+    "",
+    "- Evidence: <!-- slot:evidence -->claim<!-- /slot:evidence --> stays.",
+    "- Layers: see [layers](../spec-stage.md#readers-and-document-layers) and [settled](review-severity.md#grounding).",
+    "- Same: [anchor](#shared), [web](https://example.com/bar) and [mail](mailto:a@example.com).",
+    "<!-- for: code -->",
+    "",
+    "- Last.",
+    "",
+  ].join("\n");
+
+  assert.equal(
+    qualityBarCopy(source),
+    [
+      "# Quality bar",
+      "",
+      "## shared",
+      "",
+      "- Evidence: claim stays.",
+      "- Layers: see [layers](spec-stage.md#readers-and-document-layers) and [settled](templates/review-severity.md#grounding).",
+      "- Same: [anchor](#shared), [web](https://example.com/bar) and [mail](mailto:a@example.com).",
+      "- Last.",
+      "",
+    ].join("\n")
+  );
+});
+
+test("maintain reports a stale or missing quality bar copy and writes it only in generation mode", () => {
+  const source = path.join(OVERLAY_ROOT, root);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maintain-copy-"));
+
+  try {
+    fs.cpSync(path.join(source, "references"), path.join(dir, "references"), {
+      recursive: true,
+    });
+    fs.copyFileSync(path.join(source, "SKILL.md"), path.join(dir, "SKILL.md"));
+
+    const copyFile = path.join(dir, "references/quality-bar.md");
+    const committed = fs.readFileSync(copyFile, "utf-8");
+    const stale = `${committed}\nstale\n`;
+
+    const reported =
+      /references\/quality-bar\.md: generated copy .*node scripts\/maintain\.ts/u;
+
+    assert.equal(
+      committed,
+      qualityBarCopy(
+        fs.readFileSync(
+          path.join(dir, "references/templates/quality-bar.md"),
+          "utf-8"
+        )
+      )
+    );
+    assert.deepEqual(maintain(dir, true), []);
+
+    fs.writeFileSync(copyFile, stale);
+    assert.match(maintain(dir, true).join("\n"), reported);
+    assert.equal(fs.readFileSync(copyFile, "utf-8"), stale);
+
+    assert.deepEqual(maintain(dir, false), []);
+    assert.equal(fs.readFileSync(copyFile, "utf-8"), committed);
+
+    fs.rmSync(copyFile);
+    assert.match(maintain(dir, true).join("\n"), reported);
+    assert.equal(fs.existsSync(copyFile), false);
+
+    assert.deepEqual(maintain(dir, false), []);
+    assert.equal(fs.readFileSync(copyFile, "utf-8"), committed);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -450,7 +450,8 @@ test("reference prose lines stay within the line byte cap", () => {
         (file) =>
           file.endsWith(".md") &&
           !file.startsWith("references/readme/") &&
-          file !== "references/templates/quality-bar.md"
+          file !== "references/templates/quality-bar.md" &&
+          file !== "references/quality-bar.md"
       ),
   ];
 

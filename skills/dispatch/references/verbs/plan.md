@@ -4,7 +4,7 @@ No current spec: run the [spec authoring sequence](../spec-authoring.md#resolve-
 
 Follow the [scope round](../grounding.md#phases) rule.
 
-Apply the [shared](../templates/quality-bar.md#shared), [spec](../templates/quality-bar.md#spec) and [plan](../templates/quality-bar.md#plan) quality criteria when authoring. Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers), plus the governing design when present. Use the [plan template](../templates/plan.md). A standalone Parent pins the spec; an increment Parent pins its design increment. Ground the increment with any `Grounding leads:`; the plan owns tactics, so adopt, adapt or discard them without a design amendment. Criteria trace to REQs. Bind decisions per the plan standard.
+Apply the [shared](../quality-bar.md#shared), [spec](../quality-bar.md#spec) and [plan](../quality-bar.md#plan) quality criteria when authoring. Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers), plus the governing design when present. Use the [plan template](../templates/plan.md). A standalone Parent pins the spec; an increment Parent pins its design increment. Ground the increment with any `Grounding leads:`; the plan owns tactics, so adopt, adapt or discard them without a design amendment. Criteria trace to REQs. Bind decisions per the plan standard.
 
 A slow gate taxes every writer, so list fast affected-file checks first in Agent Details > Checks & Seams, and mark all-task gates integration-only in `### Constraints`. List no sub-check that a listed aggregate command already runs. A private seam breaks on refactor, so choose existing public test seams, or `Seams: none`, and check each command against them.
 
@@ -21,6 +21,6 @@ Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the plan; b
 | Spec, only when absent | [spec authoring](../spec-authoring.md#resolve-and-author) |
 | Scope round | [phases](../grounding.md#phases) |
 | Author plan | [plan template](../templates/plan.md) |
-| Plan quality | [plan criteria](../templates/quality-bar.md#plan) |
+| Plan quality | [plan criteria](../quality-bar.md#plan) |
 | Lifecycle | [artifact lifecycle](../spec-stage.md#artifact-lifecycle) |
 | Review | [review rules](../review-rules.md) |

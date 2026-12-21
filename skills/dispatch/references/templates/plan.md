@@ -134,7 +134,7 @@ _No reviews conducted yet._
 
 Codes in backticks are lint codes; each is a warning unless called a defect.
 
-- Layout: follow [authoring rules](quality-bar.md#spec) and the skeleton's section order (`section-order`). Omit empty optional sections; keep required machine sections and exact commands. Write no second human plan; set no word limit. Fold worker and machine bodies under labeled `<details>` blocks, tags on their own lines; a designated fold left out (task worker spec, `## Agent Details`) is an `unfolded-section` warning.
+- Layout: follow [authoring rules](../quality-bar.md#spec) and the skeleton's section order (`section-order`). Omit empty optional sections; keep required machine sections and exact commands. Write no second human plan; set no word limit. Fold worker and machine bodies under labeled `<details>` blocks, tags on their own lines; a designated fold left out (task worker spec, `## Agent Details`) is an `unfolded-section` warning.
 
 - At a Glance: a table that repeats Task Map IDs is `glance-restates-task-map`; link `## Task Map` instead.
 
@@ -142,7 +142,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Shared range: a [writer brief](writer-brief.md) embeds `## At a Glance`, `## Key Interfaces & Data` and `### Constraints` verbatim, the Task Map rows of the task, its direct prerequisites and dependents, then the task's `### T<n>` section, its criteria and the command list. Background, Key Decisions & Assumptions and Out of Scope stay out: put shared context in the embedded range and a binding decision in `### Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared interface outside the slice. A task names the path of each reference its writer must read first.
 
-- Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:`, `Overlap:` and `Tier:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](quality-bar.md#plan).
+- Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:`, `Overlap:` and `Tier:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](../quality-bar.md#plan).
 
 - Tier: an optional `- Tier: utility|coding` line (once per task) picks the writer's tier; omitted means `coding`, and another value or a repeat is a `task-tier` defect. Declare `utility` only for [mechanical work](../verbs/plan.md); the host config then needs a `utility` entry.
 
@@ -152,7 +152,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - File headings: `[DELETE]` and `[MODIFY]` may group comma-separated paths under one shared note (`#### [MODIFY] a.ts, b.ts`), each path keeping its own ownership; group only paths that take the same change. `[NEW]` and `[GENERATED]` use one heading per path. `[GENERATED]` names the Command and Inputs that reproduce the output; a task producing an Input is a (transitive) prerequisite. Run the generator before verification. A task owns each generated output its change alters.
 
-- Reuse and Invariants: add each only when non-obvious, because a routine line costs every reader and tells a writer nothing. `Reuse:` fits `[NEW]` entries and `[MODIFY]` entries that add an exported or shared symbol, helper, module or type: apply the [quality bar's](quality-bar.md#shared) reuse order and record only the names searched and why none was reused, or `none found`. `Invariants:` names a condition a writer would break unaware. A binding decision goes in `Changes:` or `Purpose:`.
+- Reuse and Invariants: add each only when non-obvious, because a routine line costs every reader and tells a writer nothing. `Reuse:` fits `[NEW]` entries and `[MODIFY]` entries that add an exported or shared symbol, helper, module or type: apply the [quality bar's](../quality-bar.md#shared) reuse order and record only the names searched and why none was reused, or `none found`. `Invariants:` names a condition a writer would break unaware. A binding decision goes in `Changes:` or `Purpose:`.
 
 - Visuals: judge each with the [visual-aid guide](../artifact-readability.md). Put common orientation in the shared range and data shapes in Key Interfaces & Data; a task view that the guide admits follows the behaviour bullets. A depicted unchanged component is context, not a writer-owned path.
 

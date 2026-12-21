@@ -557,7 +557,7 @@ const files = (dir: string, names: readonly string[], ext: string) =>
 export const COMPONENTS: ReadonlySet<string> = new Set([
   // BEGIN GENERATED: diagnostic components
   "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","review-coverage","review-rules","self-build","spec-authoring","spec-stage","toolkit","worktree-cleanup"], ".md"),
+  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","quality-bar","review-coverage","review-rules","self-build","spec-authoring","spec-stage","toolkit","worktree-cleanup"], ".md"),
   ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),

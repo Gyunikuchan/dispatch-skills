@@ -40,7 +40,7 @@ Two writers never share a worktree: each lands as one task's change.
 
 ## Write boundaries
 
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)). You launch:
+Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.

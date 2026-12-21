@@ -14,7 +14,7 @@ On `native-pending`:
 4. Save a complete reply that arrives inline to `replyPath`, whether the host required it or the agent returned it unasked. Report a launch failure as `--native-failed '<attempt>=<reason>'`; an explicit report wins over any file at `replyPath`, which is kept as `.invalid-<n>`. A same-platform voice that returns `BLOCKED: <reason>` inline without writing `replyPath` is reported as `--native-failed '<attempt>=BLOCKED: <reason>'` with the prefix retained; the voice then takes its reserve or saves `failed`.
 5. Rerun the consume call, which serves replies not yet on disk, only after every retained handle finished or was reported and each complete reply is in `replyPath`.
 
-Native subagents may run host read tools that create or update only the tool's own cache or index, such as a code index, unless a stricter host rule forbids it; otherwise each keeps its [routing](../SKILL.md#routing) write boundary and [the Git-write boundary](templates/quality-bar.md#shared).
+Native subagents may run host read tools that create or update only the tool's own cache or index, such as a code index, unless a stricter host rule forbids it; otherwise each keeps its [routing](../SKILL.md#routing) write boundary and [the Git-write boundary](quality-bar.md#shared).
 
 ## Shared platform controls
 

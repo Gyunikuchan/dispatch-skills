@@ -16,7 +16,7 @@ Each actor also needs a focused context pack that holds only the rules for its t
 
 ### One quality bar, host rules first
 
-Keep shared, code, plan and design criteria in one [quality bar](../../skills/dispatch/references/templates/quality-bar.md). Prompts and authoring guidance point to the applicable criteria rather than keep separate copies.
+Keep shared, code, plan and design criteria in one [quality bar](../../skills/dispatch/references/templates/quality-bar.md). Prompts and authoring guidance point to the applicable criteria rather than keep separate copies. The source's audience tags and slot anchors serve only the toolkit, which renders each reader's slice from it. Agents that read the bar directly load `references/quality-bar.md`, a copy that `npm run maintain` generates without HTML comments, because direct reads would pay for about 1.2 KB of markup they cannot use. Maintainers edit only the source; `maintain --check` fails while the copy is stale.
 
 The bar's `- Precedence:` and `- Form` bullets state one order per kind of rule. Substance (correctness, robustness, security, the simplicity floor) follows host rules, then the bar. Form (naming style, structure, idioms, error-handling pattern) follows host rules, then established surrounding or similar code, then the bar. Why: the bar's defaults for form would otherwise override local style, which breaks consistency in the host repository and contradicts the reviewer rule that a pattern matching local convention is no finding. A writer follows a defective convention within scope and reports it once. Host precedence does not expand approved scope or relax write, verification and safety boundaries. Writers, verifiers and test cleanup report conflicts between host rules and their brief for adjudication (the `Conflicts` bullet). Reviewers get no such bullet: `Precedence` already makes them judge against host rules instead of a Dispatch default, and an instruction to drop these conflicts could hide an artifact that contradicts a host rule. The quality bar owns the local-convention and tool-check rules, so the review prompt restates neither.
 
@@ -60,5 +60,6 @@ Structural ceilings require cutting or consolidating first. A genuine new behavi
 ## Consequences
 
 - Authors, writers and reviewers share one standard while host repositories keep their conventions. Applicable criteria add reading cost; fewer fix rounds are an intended benefit, not a measured result.
+- The generated copy ships beside its source, and `maintain --check`, which `npm test` runs, fails while the copy is stale or missing, so a source edit without `npm run maintain` cannot ship.
 - Subagent and platform delegate packs render deterministically from one canonical rule source under fail-closed byte budgets, and reviewers never re-read duplicate findings history.
 - Template assembly details belong to the toolkit implementation; this record owns standards, precedence and pack boundaries.

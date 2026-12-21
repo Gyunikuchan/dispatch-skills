@@ -105,6 +105,7 @@ export const copyDispatchRulesSources = (skill: string, skillRoot: string) => {
   for (const file of [
     "templates/dispatch-rules.md",
     "templates/quality-bar.md",
+    "quality-bar.md",
     "diagnostics.md",
     ...fs
       .readdirSync(path.join(skillRoot, "references", "hosts"))

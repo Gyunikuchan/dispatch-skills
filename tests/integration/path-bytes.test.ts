@@ -564,7 +564,7 @@ test("one-hop declarations validate against the linking section", () => {
 
 test("review bar sections are conditional by kind", () => {
   const { links } = MANIFEST.review;
-  const bar = "references/templates/quality-bar.md";
+  const bar = "references/quality-bar.md";
 
   const expected = {
     shared: ["unconditional", undefined],
@@ -652,7 +652,7 @@ test("measure counts each read once and reads no toolkit section", () => {
       "SKILL.md": "S".repeat(100),
       "references/verbs/p.md": "G".repeat(200),
       "references/a.md": "A".repeat(300),
-      "references/templates/quality-bar.md": file(["plan", 50]),
+      "references/quality-bar.md": file(["plan", 50]),
       "references/toolkit.md": file(
         ["call table", 10],
         ["do it", 20],
@@ -669,7 +669,7 @@ test("measure counts each read once and reads no toolkit section", () => {
       links: {
         "references/a.md": { class: "unconditional" },
         "references/skipped.md": { class: "conditional", when: "x" },
-        "references/templates/quality-bar.md#plan": { class: "unconditional" },
+        "references/quality-bar.md#plan": { class: "unconditional" },
         "references/toolkit.md#do-it": { class: "unconditional" },
         "references/toolkit.md": { class: "owner" },
       },
@@ -1014,7 +1014,7 @@ const showIncompleteCommit = (args: string[]) => {
 
   const text = readFile(rel);
 
-  return rel === "references/templates/quality-bar.md"
+  return rel === "references/quality-bar.md"
     ? text.replace("\n## plan\n", "\n## removed\n")
     : text;
 };

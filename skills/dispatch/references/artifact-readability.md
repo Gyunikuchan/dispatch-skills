@@ -1,6 +1,6 @@
 # Visual-aid & readability guide
 
-Read this when you author or review a visual in a canonical document (`spec`, `design`, `plan`, `walkthrough` or `diagnostics`). The [authoring rules](templates/quality-bar.md#spec) state the principle; this guide gives the method and worked examples.
+Read this when you author or review a visual in a canonical document (`spec`, `design`, `plan`, `walkthrough` or `diagnostics`). The [authoring rules](quality-bar.md#spec) state the principle; this guide gives the method and worked examples.
 
 ## Decide
 

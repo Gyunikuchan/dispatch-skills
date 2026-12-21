@@ -14,6 +14,11 @@ import { validatePathLinks } from "./path-bytes.ts";
 
 const TOOLKIT = "references/toolkit.md";
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
+const QUALITY_BAR = "references/templates/quality-bar.md";
+const QUALITY_BAR_COPY = "references/quality-bar.md";
+const COMMENT_ONLY_LINE = /^<!--(?:(?!-->).)*-->$/u;
+const INLINE_COMMENT = /<!--.*?-->/gu;
+const RELATIVE_LINK = /\]\((?<target>[^)\s]+)\)/gu;
 
 const TOOL_MODULE_REGION =
   /(?<start> {2}\/\/ BEGIN GENERATED: tool modules)(?<eol>\r?\n)[\s\S]*?(?<end> {2}\/\/ END GENERATED: tool modules)/u;
@@ -288,15 +293,90 @@ const refreshToolModules = async (skillDir: string, check: boolean) => {
   return [];
 };
 
-/** Checks the checkout, writing only an updated contract in generation mode. */
+/** Rebases a relative link from the templates directory to the directory of the copy; same-document and external targets stay. */
+const rebaseLink = (target: string) => {
+  if (target.startsWith("#") || /^[a-z][a-z0-9+.-]*:/iu.test(target)) {
+    return target;
+  }
+
+  const hash = target.indexOf("#");
+  const file = hash === -1 ? target : target.slice(0, hash);
+  const anchor = hash === -1 ? "" : target.slice(hash);
+  const resolved = path.posix.join(path.posix.dirname(QUALITY_BAR), file);
+
+  return (
+    path.posix.relative(path.posix.dirname(QUALITY_BAR_COPY), resolved) + anchor
+  );
+};
+
+/** The agent-read copy of the quality bar: no HTML comment, and each relative link rebased to the copy's directory. */
+export const qualityBarCopy = (source: string) => {
+  const kept: string[] = [];
+  const lines = source.split(/\r?\n/u);
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+
+    if (COMMENT_ONLY_LINE.test(line)) {
+      if (lines[index + 1]?.trim() === "") {
+        index += 1;
+      }
+
+      continue;
+    }
+
+    kept.push(line.replaceAll(INLINE_COMMENT, ""));
+  }
+
+  return kept
+    .join("\n")
+    .replace(/\n*$/u, "\n")
+    .replaceAll(
+      RELATIVE_LINK,
+      (_match, target: string) => `](${rebaseLink(target)})`
+    );
+};
+
+/** Writes the copy in generation mode; check mode reports it when it differs from the source or is missing. */
+const syncQualityBarCopy = (skillDir: string, check: boolean) => {
+  const file = path.join(skillDir, QUALITY_BAR_COPY);
+
+  const expected = qualityBarCopy(
+    fs.readFileSync(path.join(skillDir, QUALITY_BAR), "utf-8")
+  );
+
+  const current = fs.existsSync(file)
+    ? fs.readFileSync(file, "utf-8")
+    : undefined;
+
+  if (current === expected) {
+    return [];
+  }
+
+  if (check) {
+    return [
+      `${QUALITY_BAR_COPY}: generated copy is stale or missing; run node scripts/maintain.ts`,
+    ];
+  }
+
+  fs.writeFileSync(file, expected);
+
+  return [];
+};
+
+/** Checks the checkout, writing only an updated contract or copy in generation mode. */
 export const maintain = (skillDir: string, check: boolean) => {
   const read = (relative: string) =>
     fs.readFileSync(path.join(skillDir, relative), "utf-8");
+
+  // The copy is written first so that the links to it resolve in the same run that creates it.
+  const copyErrors = syncQualityBarCopy(skillDir, check);
 
   const markdown = read(TOOLKIT);
   const result = renderContractRegions(markdown);
 
   const errors = [
+    ...copyErrors,
     ...result.errors,
     ...validatePathLinks(read),
     ...(check ? result.drift : []),

@@ -92,7 +92,7 @@ _No reviews conducted yet._
 
 ## Field notes
 
-- Layout and orientation: follow the [authoring rules](quality-bar.md#spec) and [visual-aid guide](../artifact-readability.md); show existing structure and proposed boundaries.
+- Layout and orientation: follow the [authoring rules](../quality-bar.md#spec) and [visual-aid guide](../artifact-readability.md); show existing structure and proposed boundaries.
 - Risks and rollback: when material, explain reversibility, affected consumers and effects that persist.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
@@ -100,4 +100,4 @@ _No reviews conducted yet._
 - Grounding leads: phrase tentative hints as questions or leads; omit unverified `path:line` citations.
 - Alternatives & Decisions: a missing AD trade-offs fold, or contract fields outside their fold, is `unfolded-section`.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.
-- Judge design quality against the [quality bar](quality-bar.md#design). A present section out of the template order is a `section-order` warning. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.
+- Judge design quality against the [quality bar](../quality-bar.md#design). A present section out of the template order is a `section-order` warning. Group each component under its own heading in Architecture & Boundaries, with outcome, interface and ownership beneath. State shared constraints once; keep exceptions beside affected contracts.

@@ -1,6 +1,6 @@
 # Quality bar
 
-Each audience tag selects bullets for review prompts and write briefs; authors read the same file. Keep judging criteria here.
+<!-- Maintainers: audience tags select bullets for review prompts and write briefs; edit only this source, and npm run maintain writes the agent-read copy references/quality-bar.md. Keep judging criteria here. -->
 
 ## shared
 
