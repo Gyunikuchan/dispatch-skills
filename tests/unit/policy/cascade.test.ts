@@ -38,6 +38,7 @@ test("delegates-failure-classes: every class has a disposition; integrity and co
     "no-report",
     "blocked",
     "truncated",
+    "launch-error",
     "integrity",
     "config",
   ];
@@ -51,7 +52,7 @@ test("delegates-failure-classes: every class has a disposition; integrity and co
   assert.equal(dispositions["config"], "terminal-run");
   assert.equal(
     classes.filter((cls) => dispositions[cls] === "cascade").length,
-    15
+    16
   );
   assert.deepEqual(nextVoice("config", { model: 0, mode: 0 }, agy), {
     kind: "terminal",

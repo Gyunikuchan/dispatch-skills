@@ -11156,7 +11156,7 @@ const failStep = (cls: Step["cls"], sessionId?: string): Step => ({
 const handoffRun = async (
   platform: "codex" | "copilot",
   models: string[],
-  steps: Record<string, Step | "ok">,
+  steps: Record<string, Step | "ok" | "throw">,
   extra: {
     cooldown?: string;
     modes?: ModeId[];
@@ -11215,6 +11215,10 @@ const handoffRun = async (
       const step = steps[req.model ?? ""] ?? "ok";
       steps[req.model ?? ""] = "ok";
 
+      if (step === "throw") {
+        throw new Error("spawn");
+      }
+
       if (step === "ok") {
         return {
           outcome: { status: "ok", text: "answer", sessionId: "S" },
@@ -11269,7 +11273,7 @@ const handoffRun = async (
       f.deps
     );
 
-    return { outcomes, seen, dir };
+    return { outcomes, seen, dir, fallbacks: fallbacksOf(dir) };
   } finally {
     f.cleanup();
   }
@@ -11365,83 +11369,150 @@ test("alias handoff: the session carries past a failed handoff and a quota-coold
   assert.equal(skipped.seen[1]?.prompt, CONTINUE_PROMPT);
 });
 
-test("alias handoff: a rerun after the handoff checkpoint resumes on the new alias, and its failure continues the cascade with the session", async () => {
-  const f = sessionFixture({ memory: true });
+test("alias handoff: a launch that throws fails its alias, so the next alias resumes the session; at the last alias the throw propagates", async () => {
+  const { outcomes, seen, fallbacks } = await handoffRun(
+    "codex",
+    ["a", "b", "c"],
+    { a: failStep("quota", "S"), b: "throw" },
+    { dirName: "handoff-throw" }
+  );
 
-  try {
-    const dir = path.join(f.session, "handoff-rerun");
-    const statePath = path.join(dir, "logs", "codex[0].state.json");
-    const seen: [string | null, string | null, number, boolean][] = [];
-    let interrupted = false;
+  assert.deepEqual(
+    seen.map((row) => [
+      row.model,
+      row.resume,
+      row.inlineNudge,
+      row.resumesUsed,
+    ]),
+    [
+      ["a", null, false, 0],
+      ["b", "S", true, 0],
+      ["c", "S", true, 0],
+    ]
+  );
+  assert.equal(seen[2]?.prompt, CONTINUE_PROMPT);
+  assert.equal(
+    outcomes[0]?.state === "done" && outcomes[0].responder?.model,
+    "c"
+  );
+  assert.deepEqual(
+    fallbacks[0]?.failed.map((entry) => [entry.model, entry.cls, entry.reason]),
+    [
+      ["a", "quota", "x"],
+      ["b", "launch-error", "spawn"],
+    ]
+  );
 
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      seen.push([
-        req.model,
-        req.resume,
-        req.resumesUsed ?? 0,
-        req.inlineNudge === true,
-      ]);
+  await assert.rejects(
+    handoffRun("codex", ["a", "b"], { a: failStep("quota", "S"), b: "throw" }),
+    /spawn/u
+  );
+});
 
-      if (req.model === "a") {
-        return {
-          outcome: {
-            status: "fail",
-            cls: "quota",
-            detail: "x",
-            sessionId: "S",
-          },
-          invocations: [],
-        };
-      }
+test("alias handoff: a rerun after the handoff checkpoint resumes on the new alias, and its failure or throw continues the cascade with the session", async () => {
+  for (const rerunB of ["fail", "throw"] as const) {
+    const f = sessionFixture({ memory: true });
 
-      if (req.model === "b" && !interrupted) {
-        interrupted = true;
-        const state: unknown = JSON.parse(fs.readFileSync(statePath, "utf-8"));
+    try {
+      const dir = path.join(f.session, `handoff-rerun-${rerunB}`);
+      const statePath = path.join(dir, "logs", "codex[0].state.json");
+      const seen: [string | null, string | null, number, boolean][] = [];
+      let interrupted = false;
+      // The run stops at its next clock read, as a killed process would, before any later checkpoint.
+      let stopped = false;
 
-        assert.ok(isRecord(state));
-        assert.equal(state["sessionId"], "S");
-        assert.deepEqual(state["position"], { model: 1, mode: 0 });
-        assert.equal(state["handoff"], true);
+      f.deps.clock = () => {
+        if (stopped) {
+          throw new Error("interrupted");
+        }
 
-        throw new Error("interrupted");
-      }
-
-      if (req.model === "b") {
-        return {
-          outcome: { status: "fail", cls: "quota", detail: "x" },
-          invocations: [],
-        };
-      }
-
-      return {
-        outcome: { status: "ok", text: "answer", sessionId: "S" },
-        invocations: [],
+        return 0;
       };
-    };
 
-    const run = async () =>
-      await fanOut(
-        {
-          dir,
-          slots: [slot("codex", ["a", "b", "c"])],
-          prompt: "question",
-          validate,
-          quota,
-        },
-        f.deps
+      f.deps.delegate = async (_p, req) => {
+        await Promise.resolve();
+        seen.push([
+          req.model,
+          req.resume,
+          req.resumesUsed ?? 0,
+          req.inlineNudge === true,
+        ]);
+
+        if (req.model === "a") {
+          return {
+            outcome: {
+              status: "fail",
+              cls: "quota",
+              detail: "x",
+              sessionId: "S",
+            },
+            invocations: [],
+          };
+        }
+
+        if (req.model === "b" && !interrupted) {
+          interrupted = true;
+
+          const state: unknown = JSON.parse(
+            fs.readFileSync(statePath, "utf-8")
+          );
+
+          assert.ok(isRecord(state));
+          assert.equal(state["sessionId"], "S");
+          assert.deepEqual(state["position"], { model: 1, mode: 0 });
+          assert.equal(state["handoff"], true);
+
+          stopped = true;
+          throw new Error("interrupted");
+        }
+
+        if (req.model === "b" && rerunB === "throw") {
+          throw new Error("spawn");
+        }
+
+        if (req.model === "b") {
+          return {
+            outcome: { status: "fail", cls: "quota", detail: "x" },
+            invocations: [],
+          };
+        }
+
+        return {
+          outcome: { status: "ok", text: "answer", sessionId: "S" },
+          invocations: [],
+        };
+      };
+
+      const run = async () =>
+        await fanOut(
+          {
+            dir,
+            slots: [slot("codex", ["a", "b", "c"])],
+            prompt: "question",
+            validate,
+            quota,
+          },
+          f.deps
+        );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(run(), /interrupted/u);
+      stopped = false;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await run();
+
+      assert.deepEqual(
+        seen.slice(2),
+        [
+          ["b", "S", 0, true],
+          ["c", "S", 0, true],
+        ],
+        rerunB
       );
-
-    await run().catch(() => null);
-    const second = await run();
-
-    assert.deepEqual(seen.slice(2), [
-      ["b", "S", 0, true],
-      ["c", "S", 0, true],
-    ]);
-    assert.equal(second[0]?.state, "done");
-  } finally {
-    f.cleanup();
+      assert.equal(second[0]?.state, "done", rerunB);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 

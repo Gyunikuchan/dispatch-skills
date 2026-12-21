@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode } from "../../lib/fs-ext.ts";
+import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
 import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
@@ -825,6 +825,18 @@ export const cliVoice = (
               mode
             );
           } catch (error) {
+            // A handoff that throws fails its alias, so the next alias still resumes the session.
+            if (launchedHandoff && position.model + 1 < models.length) {
+              crossRun = false;
+              openLaunch = undefined;
+              failure = {
+                ok: false,
+                cls: "launch-error",
+                reason: errorMessage(error),
+              };
+              break;
+            }
+
             if (!crossRun) {
               throw error;
             }

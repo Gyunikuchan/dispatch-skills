@@ -48,7 +48,8 @@ export const failureDisposition = (cls: FailureClass) => {
     case "refusal":
     case "no-report":
     case "blocked":
-    case "truncated": {
+    case "truncated":
+    case "launch-error": {
       return "cascade";
     }
 

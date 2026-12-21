@@ -17,6 +17,7 @@ export const FAILURE_CLASSES = [
   "no-report",
   "blocked",
   "truncated",
+  "launch-error",
   "integrity",
   "config",
 ] as const;
