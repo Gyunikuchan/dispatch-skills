@@ -695,37 +695,46 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
   );
 });
 
-test("role table names the capability tier of each role", () => {
-  const skill = read(`${root}SKILL.md`);
+test("routing table is one Tier | Cost | Roles | Work table whose rows map each role to its tier", () => {
+  const routing = headingBody(read(`${root}SKILL.md`), "Routing");
 
-  const roleRows = skill
+  const tableRows = routing
     .split("\n")
-    .filter((line) => line.startsWith("| "))
+    .filter((line) => line.startsWith("|"))
     .map((line) =>
       line
         .split("|")
+        .slice(1, -1)
         .map((cell) => cell.trim())
-        .filter(Boolean)
     );
 
-  const roleRow = (prefix: string) =>
-    roleRows.find(([cell]) => defined(cell).startsWith(prefix));
+  const [header, separator, ...rows] = tableRows;
 
-  // The first tier is the default; a later one is a per-task choice.
+  assert.deepEqual(header, ["Tier", "Cost", "Roles", "Work"]);
+  assert.ok(
+    defined(separator).every((cell) => /^-+$/u.test(cell)),
+    "a dashed separator row follows the header"
+  );
+  assert.deepEqual(
+    rows.map((row) => defined(row[0])),
+    ["Utility", "Coding", "Reasoning"]
+  );
+
+  // The writer is Coding by default and Utility for a task that declares it; the child orchestrator keeps its tier rule in `hostRules`.
+  const tiersOf = (role: string) =>
+    rows
+      .filter((row) => defined(row[2]).toLowerCase().includes(role))
+      .map((row) => defined(row[0]));
+
   for (const [role, tiers] of [
-    ["Child orchestrator", ["Inherited"]],
-    ["Explorer", ["Utility"]],
-    ["Utility worker", ["Utility"]],
-    ["Writer", ["Coding", "Utility"]],
-    ["Reviewer / voice", ["Reasoning"]],
+    ["explorer", ["Utility"]],
+    ["verifier", ["Utility"]],
+    ["utility worker", ["Utility"]],
+    ["writer", ["Utility", "Coding"]],
+    ["reviewer", ["Reasoning"]],
+    ["voice", ["Reasoning"]],
   ] as const) {
-    const row = roleRow(role);
-    assert.ok(row, `missing role row: ${role}`);
-    assert.deepEqual(
-      defined(row[1]).match(/Inherited|Utility|Coding|Reasoning/gu),
-      tiers,
-      `${role} tier`
-    );
+    assert.deepEqual(tiersOf(role), tiers, role);
   }
 });
 
@@ -830,7 +839,7 @@ test("verify guide states the skip, rejection, approval, re-check and record rul
   assert.match(guideStep(verify, 5), /before the cycle's record/u);
   assert.match(guideStep(verify, 6), /`REQ gaps`/u);
 
-  // The nesting fallback lives in SKILL.md only.
+  // The cannot-launch fallback lives in the dispatch rules only.
   assert.doesNotMatch(verify, /launch tool|inline under/u);
 
   // The user gate for an upheld rejection.

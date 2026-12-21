@@ -341,38 +341,38 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading.
   design: {
-    distinct: 55_404,
-    workload: 55_404,
-    editableDistinct: 44_183,
-    editableWorkload: 44_183,
+    distinct: 55_071,
+    workload: 55_071,
+    editableDistinct: 43_850,
+    editableWorkload: 43_850,
   },
   review: {
-    distinct: 34_114,
-    workload: 34_114,
-    editableDistinct: 24_174,
-    editableWorkload: 24_174,
+    distinct: 33_781,
+    workload: 33_781,
+    editableDistinct: 23_841,
+    editableWorkload: 23_841,
   },
   verify: {
-    distinct: 19_394,
-    workload: 19_394,
-    editableDistinct: 17_898,
-    editableWorkload: 17_898,
+    distinct: 19_061,
+    workload: 19_061,
+    editableDistinct: 17_565,
+    editableWorkload: 17_565,
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 61_130,
-    workload: 61_130,
-    editableDistinct: 48_929,
-    editableWorkload: 48_929,
+    distinct: 60_797,
+    workload: 60_797,
+    editableDistinct: 48_596,
+    editableWorkload: 48_596,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 61_378,
-    workload: 61_378,
-    editableDistinct: 47_920,
-    editableWorkload: 47_920,
+    distinct: 61_045,
+    workload: 61_045,
+    editableDistinct: 47_587,
+    editableWorkload: 47_587,
   },
 };
 
@@ -973,8 +973,8 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: one generic subagent-brief rule, a shorter launch rule and a one-line research-explorer rule in `dispatch-rules.md` shrink the host and orchestrator renders; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes to each.
-  { label: "host brief", portable: 4676 },
+  // NOTE: the host render holds the cannot-launch fallback that moved here from `SKILL.md`, so every host reads it at start; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes.
+  { label: "host brief", portable: 4795 },
   // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule.
   { label: "writer brief", portable: 8719 },
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once.

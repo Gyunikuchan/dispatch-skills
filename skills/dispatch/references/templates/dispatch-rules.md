@@ -54,9 +54,9 @@ Retain handles until run end or host drop. Follow-ups reply inline without files
 Treat replies as claims; verify load-bearing ones at source.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
-<!-- role: explorer, verifier-lead -->
-{{fallback}}
-<!-- /role: explorer, verifier-lead -->
+<!-- role: host, explorer, verifier-lead -->
+If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+<!-- /role: host, explorer, verifier-lead -->
 
 <!-- role: child-orchestrator -->
 Return `blocked` when you cannot launch native subagents in your own context; the parent then runs this increment itself.

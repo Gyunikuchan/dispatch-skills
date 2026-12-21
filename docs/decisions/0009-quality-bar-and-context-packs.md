@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-15
-- **Updated**: 2026-12-20
+- **Updated**: 2026-12-21
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0017 (per-actor context packs with byte budgets)
 
@@ -43,7 +43,7 @@ The [test-cleanup brief](../../skills/dispatch/references/templates/test-cleanup
 ### Per-actor context packs
 
 - **Audience-tagged quality bar:** Each actor-facing quality rule has one canonical home in the quality bar and declares its audience with `<!-- for: ... -->` tags (`code`, `plan`, `design`, `writer`, `cleanup`, `explorer`, `verifier`, `all`, plus `author` for human and orchestrator readers). Selection validates expected tag counts fail-closed, so an unknown consumer, unknown tag or count mismatch throws rather than emitting unfiltered text. The `shared`, `spec` and `testing` sections require a tag on every bullet (`TAGGED_SECTIONS` in `domain/prompt.ts`), so an untagged `spec` bullet throws instead of reaching every reader; the `spec` bullets carry `plan,design` or `author`.
-- **One orchestrator-side home per rule:** A normative orchestrator rule lives in the reference its actor loads at the step where it applies: toolkit behaviour in `toolkit.md`, gates in `decision-frame.md`, roles in the `SKILL.md` role table, verb steps in that verb's guide. Other sites link to that home. A template or quality-bar section the toolkit renders into a brief or prompt is that actor's own home, so it stays self-contained.
+- **One orchestrator-side home per rule:** A normative orchestrator rule lives in the reference its actor loads at the step where it applies: toolkit behaviour in `toolkit.md`, gates in `decision-frame.md`, roles in the `SKILL.md` routing table, verb steps in that verb's guide. Other sites link to that home. A template or quality-bar section the toolkit renders into a brief or prompt is that actor's own home, so it stays self-contained.
 - **Single-source review tags and stripped inputs:** Review tags come from one per-kind allowlist (`REVIEW_TAGS_BY_KIND` in `domain/report.ts`), checked against rendered quality families plus `standards` and `adjacent`. Plan and design reviewers read governed text from `.state/reviews/<review>/round-<n>.input.md` with `Review Findings & Resolutions` stripped, so `### Settled in earlier rounds` is the single source of prior rulings.
 - **Mode-only brief text:** A brief renders only text its recipient can apply. A native review or delegate slot reads no `[DEADLINE]` line, so `reviewPrompt` and `delegatePrompt` take `native` and omit the platform-delegate deadline sentence for it, while CLI slots keep it. The verifier lead brief renders its credited-check or baseline block, never both, and its carried, retired and re-check blocks only when the cycle has them.
 - **Self-contained rendered briefs:** The toolkit renders writer, explorer, `fix-review-lite`, `test-cleanup` and [runtime verifier](../../skills/dispatch/references/templates/verifier-brief.md) briefs under `.state/briefs/` after it validates all required placeholders, with no unresolved relative links.

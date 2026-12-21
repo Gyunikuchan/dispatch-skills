@@ -28,6 +28,8 @@ Retain handles until run end or host drop. Follow-ups reply inline without files
 
 Treat replies as claims; verify load-bearing ones at source.
 
+If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
+
 ## Explorer leads
 
 An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.

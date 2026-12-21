@@ -258,7 +258,7 @@ test("the template keeps each rule under the roles that get it", () => {
       "Replies and fallback": [
         "child-orchestrator",
         "child-orchestrator,explorer,host,verifier-lead",
-        "explorer,verifier-lead",
+        "explorer,host,verifier-lead",
       ],
       "Explorer leads": ["child-orchestrator,explorer,host"],
       "Two writers": ["child-orchestrator,host"],
@@ -331,23 +331,25 @@ test("Antigravity maps research explorers to the research type and write-capable
 const fallback = (role: DispatchRulesRole) =>
   renderedSection(render(role), "Replies and fallback");
 
-/** The fallback sentence that `SKILL.md` marks for the explorer and verifier lead roles. */
-const SKILL_FALLBACK = (
-  /<!-- role: explorer, verifier-lead -->\n(?<body>[^<]+)<!-- \/role: explorer, verifier-lead -->/u.exec(
-    fs
-      .readFileSync(path.join(skillRoot, "SKILL.md"), "utf-8")
-      .replaceAll("\r\n", "\n")
+/** The fallback sentence that the template marks for the host, explorer and verifier lead roles. */
+const FALLBACK = (
+  /<!-- role: host, explorer, verifier-lead -->\n(?<body>[^<]+)<!-- \/role: host, explorer, verifier-lead -->/u.exec(
+    TEMPLATE_SOURCE
   )?.groups?.["body"] ?? ""
 ).trim();
 
-test("the explorer and verifier lead copy the fallback from SKILL.md; the host render holds no copy and the child orchestrator returns blocked", () => {
+test("the host, explorer and verifier lead renders hold the fallback; the child orchestrator holds none and returns blocked", () => {
   assert.match(
-    SKILL_FALLBACK,
+    FALLBACK,
     /\bcannot launch subagents\b[^.;]*\bdo the work yourself\b/u
   );
-  assert.ok(fallback("explorer").includes(SKILL_FALLBACK));
-  assert.ok(fallback("verifier-lead").includes(SKILL_FALLBACK));
-  assert.ok(!render("host").includes(SKILL_FALLBACK));
+
+  for (const role of ["host", "explorer", "verifier-lead"] as const) {
+    assert.ok(fallback(role).includes(FALLBACK), role);
+  }
+
+  assert.ok(!fallback("child-orchestrator").includes(FALLBACK));
+  assert.doesNotMatch(render("child-orchestrator"), /do the work yourself/u);
 
   // NOTE: parity: the child orchestrator returns the `blocked` status that the increment routes on, so its parent can run the increment with independent agents.
   assert.match(
@@ -355,57 +357,23 @@ test("the explorer and verifier lead copy the fallback from SKILL.md; the host r
     /`blocked`[^.;]*\bcannot launch\b/u
   );
 
-  for (const role of ["host", "child-orchestrator"] as const) {
-    assert.doesNotMatch(render(role), /do the work yourself/u, role);
-  }
-
   for (const role of ["explorer", "verifier-lead"] as const) {
     assert.ok(!fallback(role).includes("`blocked`"), role);
   }
 });
 
-test("the copied fallback is the marked block of SKILL.md only, never the text around it", () => {
+test("the renders read no SKILL.md: a missing copy changes no role's render", () => {
   const root = skillCopy();
 
   try {
-    fs.writeFileSync(
-      path.join(root, "SKILL.md"),
-      "Unmarked text.\n\n<!-- role: explorer, verifier-lead -->\nOnly this.\n<!-- /role: explorer, verifier-lead -->\n\n<!-- role: child-orchestrator -->\nNot for the explorer.\n<!-- /role: child-orchestrator -->\n"
-    );
+    const before = ROLES.map((role) => render(role, { skillRoot: root }));
 
-    for (const role of ["explorer", "verifier-lead"] as const) {
-      const text = render(role, { skillRoot: root });
-
-      assert.ok(text.includes("Only this."), role);
-      assert.doesNotMatch(text, /Unmarked text|Not for the explorer/u, role);
-    }
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("a missing SKILL.md refuses a non-host render and leaves the host render alone", () => {
-  const root = skillCopy();
-
-  try {
     fs.rmSync(path.join(root, "SKILL.md"));
 
-    assert.ok(render("host", { skillRoot: root }).length > 0);
-
-    for (const role of [
-      "child-orchestrator",
-      "explorer",
-      "verifier-lead",
-    ] as const) {
-      assert.throws(
-        () => render(role, { skillRoot: root }),
-        (error: unknown) =>
-          error instanceof ToolError &&
-          error.message.includes("Dispatch rules source") &&
-          error.message.includes(path.join(root, "SKILL.md")),
-        role
-      );
-    }
+    assert.deepEqual(
+      ROLES.map((role) => render(role, { skillRoot: root })),
+      before
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -575,11 +543,11 @@ test("sandbox recovery renders for the host and child orchestrator only", () => 
 test("the verifier lead render names its launch, await, fallback and write rules and holds no host-only text", () => {
   const text = render("verifier-lead", { platform: null });
 
-  // NOTE: anchor: the role-block markers select the launch line, the `{{utilityLaunch}}` slot and the `SKILL.md` fallback for the verifier lead.
+  // NOTE: anchor: the role-block markers select the launch line, the `{{utilityLaunch}}` slot and the template fallback for the verifier lead.
   assert.match(text, /`launchAs` line/u);
   assert.match(text, /Utility tier for this host/u);
   assert.match(text, /Await completion notices: polling\b/u);
-  assert.ok(text.includes(SKILL_FALLBACK));
+  assert.ok(text.includes(FALLBACK));
   assert.doesNotMatch(
     text,
     /--pins|retro\.json|host-sandboxed|Child orchestrator|Retain handles/u

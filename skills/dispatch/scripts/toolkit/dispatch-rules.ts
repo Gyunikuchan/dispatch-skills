@@ -45,16 +45,6 @@ const selectRoleBlocks = (text: string, role: DispatchRulesRole) =>
     listsRole(roles, role) ? body : ""
   );
 
-/** The bodies of the blocks marked for `role`, never the unmarked text around them. */
-const markedBlocks = (text: string, role: DispatchRulesRole) =>
-  [...text.matchAll(ROLE_BLOCK)]
-    .flatMap(({ groups }) =>
-      listsRole(groups?.["roles"] ?? "", role)
-        ? [(groups?.["body"] ?? "").trim()]
-        : []
-    )
-    .join("\n\n");
-
 const readSource = (file: string) => {
   try {
     return fs.readFileSync(file, "utf-8").replaceAll("\r\n", "\n");
@@ -136,21 +126,11 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     role
   ).body;
 
-  // NOTE: the host reads `SKILL.md` itself, so only a lead brief copies its marked fallback.
-  const fallback =
-    role === "host"
-      ? ""
-      : absoluteLinks(
-          markedBlocks(readSource(path.join(skillRoot, "SKILL.md")), role),
-          skillRoot
-        );
-
   const dispatchRules = renderTemplate(
     "dispatch-rules",
     absoluteLinks(template, templates),
     {
       slots: {
-        fallback,
         utilityLaunch: entry
           ? `Utility tier for this host — ${entry.launchAs}.`
           : UNCONFIGURED,

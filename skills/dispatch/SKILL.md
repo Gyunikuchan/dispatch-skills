@@ -43,19 +43,11 @@ On `native-pending`, follow `help native-slot replies` and [native slots](refere
 
 Keep on the orchestrator the judgment it must own at any size (rulings, spec and plan authoring, inspecting submitted changes), reading what it rules on, and work that costs less inline than a launch (a cited range, index query, small read or known mechanical edit). Offload the rest by tier, bounded by role.
 
-| Tier | Cost | Work |
-| --- | --- | --- |
-| Utility | $ | Grunt work: grounding, heavy reading, triage, verification, test cleanup, mechanical edits, plan tasks that declare `- Tier: utility` |
-| Coding | $$ | Plan tasks, substantive code or prose edits, non-mechanical fixes |
-| Reasoning | $$$ | Independent reviews, dispatched analysis (`review run` / `delegate run`) |
-
-| Role | Tier |
-| --- | --- |
-| Child orchestrator | Inherited |
-| Explorer lead / explorer / verifier lead / verifier | Utility |
-| Utility worker | Utility |
-| Writer | Coding (Utility when the task declares it) |
-| Reviewer / voice | Reasoning |
+| Tier | Cost | Roles | Work |
+| --- | --- | --- | --- |
+| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Grunt work: grounding, heavy reading, triage, verification, test cleanup, mechanical edits |
+| Coding | $$ | Writer | Plan tasks, substantive code or prose edits, non-mechanical fixes |
+| Reasoning | $$$ | Reviewer, voice | Independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup (brief, rules, reconnaissance), since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
 
@@ -64,10 +56,6 @@ At any step, launch a research explorer with `brief explorer` and no output path
 ## Launch and continue
 
 Follow `hostRules` for every launch, continuation, reply and write boundary.
-
-<!-- role: explorer, verifier-lead -->
-If you cannot launch subagents, do the work yourself, one part at a time, and say so, since no other agent checks it.
-<!-- /role: explorer, verifier-lead -->
 
 ## Invariants and recovery
 

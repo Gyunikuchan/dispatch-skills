@@ -68,17 +68,17 @@ test("toolkit stays within the structural size budgets", () => {
     KINDS.length <= 15,
     `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
   );
-  // NOTE: a raise needs a reason in the handoff. `SKILL.md` carries the one fallback for an agent that cannot launch subagents, which every branch needs and an explorer brief copies, and the role and tier tables name the verifier, the verifier lead and the utility-tier plan task; the grounding and native-slot text sits in gated links.
+  // NOTE: a raise needs a reason in the handoff. `SKILL.md` holds one routing table that names each role's tier and no HTML comment; the figure equals its measured size after the table merge and the fallback moved to `hostRules`.
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 6914,
-    `SKILL.md bytes ${bytes} exceeds 6914 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 6581,
+    `SKILL.md bytes ${bytes} exceeds 6581 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
-  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The figure holds the verifier lead bullet in the write-boundary list, which every host must know to bound the lead, the two writer tiers and one shared subagent-brief rule.
+  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The figure holds the verifier lead bullet in the write-boundary list, which every host must know to bound the lead, the two writer tiers, one shared subagent-brief rule and the cannot-launch fallback, which moved here from `SKILL.md` so every host reads it.
   assert.ok(
-    hostRulesBytes <= 4650,
-    `hostRules ${hostRulesBytes} bytes exceed the 4650 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+    hostRulesBytes <= 4769,
+    `hostRules ${hostRulesBytes} bytes exceed the 4769 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
