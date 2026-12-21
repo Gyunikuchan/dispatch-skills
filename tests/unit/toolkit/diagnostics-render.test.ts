@@ -27,7 +27,10 @@ import {
   normalizeUsage,
   sanitizeFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import {
+  efficiencyOf,
+  unitsOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   InvocationFacts,
@@ -1435,15 +1438,241 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
     assert.match(
       markdown,
-      /\| review-0123456789abcdef \| 1 \| codex\[0\] → claude\[0\] \| [^|]+ \| ✓ \|/u
+      /\| review-0123456789abcdef \| 1 \| codex\[0\] → claude\[0\] \| <1s \| <1s \| <1s \| ✓ \|/u
     );
     assert.match(
       markdown,
-      /\| review-0123456789abcdef \| 1 \| native\[0\] \| [^|]+ \| — \|/u
+      /\| review-0123456789abcdef \| 1 \| native\[0\] \| <1s \| <1s \| <1s \| — \|/u
     );
   } finally {
     f.cleanup();
   }
+});
+
+const TIMING_REVIEW = "review-0123456789abcdef";
+
+/** The one round of `slots`, rendered once: its Markdown, its JSON and its efficiency span. */
+const timedRound = (
+  slots: NonNullable<RunFacts["roundTiming"]>[number]["slots"]
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const facts: RunFacts = {
+      outcome: "complete",
+      phases: [],
+      invocations: [],
+      reviews: [],
+      roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
+    };
+
+    const { path: markdown } = writeDiagnosticsPair(f.session, facts);
+
+    const json: unknown = JSON.parse(
+      fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
+    );
+
+    return {
+      markdown: fs.readFileSync(markdown, "utf-8"),
+      json: isRecord(json) ? json : {},
+      span: efficiencyOf([sanitizeFacts(facts)]).criticalPath[0],
+    };
+  } finally {
+    f.cleanup();
+  }
+};
+
+const timingRows = (json: JsonObject) =>
+  Array.isArray(json["roundTiming"])
+    ? json["roundTiming"].filter(isRecord)
+    : [];
+
+const roundWall = (json: JsonObject) => {
+  const health = json["reviewHealth"];
+
+  const rows =
+    isRecord(health) && Array.isArray(health["roundRows"])
+      ? health["roundRows"]
+      : [];
+
+  return isRecord(rows[0]) ? rows[0] : {};
+};
+
+test("round timing marks a lower-bound critical slot and names each unmeasured slot's reason", () => {
+  const { markdown, json, span } = timedRound([
+    {
+      slot: "codex[0]",
+      attempts: [{ surface: "cli", startMs: 1000, endMs: 4000, outcome: "ok" }],
+    },
+    {
+      slot: "claude[0]",
+      attempts: [
+        {
+          surface: "cli",
+          startMs: 1000,
+          outcome: "timeout",
+          wrapUp: true,
+        },
+      ],
+    },
+    {
+      slot: "gemini[0]",
+      attempts: [{ surface: "cli", startMs: 2000, outcome: "ok" }],
+    },
+    { slot: "agy[0]", attempts: [] },
+    { slot: "native[0]", attempts: [{ surface: "native" }] },
+  ]);
+
+  const cell = (slot: string, ...cells: string[]) =>
+    new RegExp(
+      `\\| ${TIMING_REVIEW} \\| 1 \\| ${slot.replaceAll(/[[\]]/gu, "\\$&")} \\| ${cells.join(" \\| ")} \\|`,
+      "u"
+    );
+
+  assert.match(
+    markdown,
+    cell("codex[0]", "<1s", "3s", "<1s", "✓ \\(lower bound\\)")
+  );
+  assert.match(markdown, cell("claude[0]", "—", "—", "—", "killed"));
+  assert.match(markdown, cell("gemini[0]", "—", "—", "—", "no end"));
+  assert.match(markdown, cell("agy[0]", "—", "—", "—", "not launched"));
+  assert.match(
+    markdown,
+    cell("native[0]", "—", "—", "—", "native without timing")
+  );
+  assert.match(
+    markdown,
+    new RegExp(`\\| ${TIMING_REVIEW} \\| 1/1 \\| 3s \\(lower bound\\) \\|`, "u")
+  );
+
+  const rows = timingRows(json);
+
+  assert.deepEqual(
+    rows.map((row) => [
+      row["slot"],
+      row["critical"],
+      row["lowerBound"],
+      row["unmeasured"],
+    ]),
+    [
+      ["codex[0]", true, true, { state: "notApplicable" }],
+      ["claude[0]", false, false, { state: "value", value: "killed" }],
+      ["gemini[0]", false, false, { state: "value", value: "no end" }],
+      ["agy[0]", false, false, { state: "value", value: "not launched" }],
+      [
+        "native[0]",
+        false,
+        false,
+        { state: "value", value: "native without timing" },
+      ],
+    ]
+  );
+  assert.deepEqual(roundWall(json)["wallMs"], { state: "exact", value: 3000 });
+  assert.equal(roundWall(json)["lowerBound"], true);
+  assert.deepEqual(span, {
+    review: TIMING_REVIEW,
+    round: 1,
+    elapsedMs: null,
+    finishingSlot: null,
+  });
+});
+
+test("round timing measures a slot by its valid attempt and times a native slot from its subagent", () => {
+  const { markdown, json, span } = timedRound([
+    {
+      slot: "codex[0]",
+      attempts: [
+        { surface: "cli", startMs: 1000, outcome: "timeout", wrapUp: true },
+        { surface: "cli", startMs: 2000, endMs: 3000, outcome: "ok" },
+      ],
+    },
+    {
+      slot: "claude[0]",
+      attempts: [
+        { surface: "native" },
+        { surface: "cli", startMs: 1000, endMs: 4000, outcome: "ok" },
+      ],
+    },
+    {
+      slot: "native[0]",
+      attempts: [
+        { surface: "native", startMs: 1000, endMs: 6000 },
+        { surface: "native" },
+      ],
+    },
+  ]);
+
+  assert.doesNotMatch(markdown, /\(lower bound\)/u);
+  assert.match(
+    markdown,
+    new RegExp(
+      `\\| ${TIMING_REVIEW} \\| 1 \\| native\\[0\\] \\| <1s \\| 5s \\| <1s \\| ✓ \\|`,
+      "u"
+    )
+  );
+  assert.match(
+    markdown,
+    new RegExp(
+      `\\| ${TIMING_REVIEW} \\| 1 \\| codex\\[0\\] \\| 1s \\| 1s \\| 3s \\| — \\|`,
+      "u"
+    )
+  );
+
+  assert.deepEqual(
+    timingRows(json).map((row) => [
+      row["slot"],
+      row["critical"],
+      row["slackMs"],
+    ]),
+    [
+      ["codex[0]", false, { state: "exact", value: 3000 }],
+      ["claude[0]", false, { state: "exact", value: 2000 }],
+      ["native[0]", true, { state: "exact", value: 0 }],
+    ]
+  );
+  assert.deepEqual(roundWall(json)["wallMs"], { state: "exact", value: 5000 });
+  assert.equal(roundWall(json)["lowerBound"], false);
+  assert.deepEqual(span, {
+    review: TIMING_REVIEW,
+    round: 1,
+    elapsedMs: 5000,
+    finishingSlot: "native[0]",
+  });
+});
+
+test("a killed attempt keeps its outcome and wrap-up through the sanitize round trip", () => {
+  const attempt = {
+    surface: "cli",
+    startMs: 5,
+    outcome: "timeout",
+    wrapUp: true,
+  };
+
+  const sanitized = sanitizeFacts({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    roundTiming: [
+      {
+        review: TIMING_REVIEW,
+        round: 1,
+        slots: [
+          {
+            slot: "codex[0]",
+            attempts: [
+              attempt,
+              { ...attempt, outcome: "Bad Value", wrapUp: 1 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.deepEqual(sanitized.roundTiming?.[0]?.slots[0]?.attempts, [
+    attempt,
+    { surface: "cli", startMs: 5 },
+  ]);
 });
 
 /** The reply value, which the result file at the reply `path` holds. */
@@ -2396,7 +2625,7 @@ test("json write: each render writes diagnostics.json beside diagnostics.md from
       withFields({ schemaVersion: numeric })
     );
 
-    assert.equal(json.schemaVersion, 2);
+    assert.equal(json.schemaVersion, 3);
     assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
   } finally {
     f.cleanup();
@@ -2537,7 +2766,7 @@ test("json write: a re-render after an interrupted write repairs the pair", asyn
         renderedJsonPath(f.session),
         withFields({ schemaVersion: numeric })
       ).schemaVersion,
-      2
+      3
     );
   } finally {
     f.cleanup();
@@ -2614,9 +2843,46 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     assert.equal(
       parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      2
+      3
     );
     assert.equal(written.includes("canary"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("reconcile: a failed check warns in both files and the pair still writes", () => {
+  const f = jsonWriteFixture();
+
+  try {
+    const key = "review-0123456789abcdef/1/g1/R1-F001";
+
+    // The yield fold holds no row for the finding, so the findings files and the yield rows disagree.
+    const run: RunFacts = {
+      phases: [{ key: "review", name: "review", outcome: "complete" }],
+      invocations: [],
+      reviews: [],
+      reviewYield: {
+        rows: [],
+        issues: [{ key, canonical: key, severity: "MUST", rows: [] }],
+      },
+      yieldIssues: { distinct: 1, unresolved: 0 },
+    };
+
+    const written = toolkitDiagnostics.writeDiagnosticsPair(
+      f.session,
+      run,
+      undefined
+    );
+
+    const warning = "- Coverage warning: reconcile yield-total: 1 != 0";
+    const json = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
+
+    assert.ok(fs.readFileSync(written.path, "utf-8").includes(warning));
+    assert.ok(json.includes(JSON.stringify(warning)));
+    assert.ok(
+      json.includes('{"check":"yield-total","passed":false,"values":[1,0]}')
+    );
   } finally {
     f.cleanup();
   }

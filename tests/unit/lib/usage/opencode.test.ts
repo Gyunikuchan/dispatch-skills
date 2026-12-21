@@ -89,6 +89,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
   assert.deepEqual(result.rows, [
     {
       stage: "spec",
+      agent: "host-1",
       role: "host",
       model: "opencode-go/deepseek-v4.1-flash",
       turns: 1,
@@ -111,6 +112,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
     },
     {
       stage: "plan",
+      agent: "host-1",
       role: "host",
       model: "",
       turns: 1,
@@ -122,6 +124,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
     },
     {
       stage: "plan",
+      agent: "host-1",
       role: "host",
       model: "lmstudio/qwen3.8-27b@iq4_xs",
       turns: 1,
@@ -133,6 +136,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
     },
     {
       stage: "plan",
+      agent: "subagent-1",
       role: "subagent",
       model: "anthropic/claude-opus",
       turns: 1,
@@ -146,6 +150,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
     },
     {
       stage: "plan",
+      agent: "subagent-2",
       role: "subagent",
       model: "openai/gpt-5",
       turns: 1,

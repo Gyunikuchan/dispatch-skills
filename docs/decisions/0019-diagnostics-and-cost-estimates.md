@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-18
+- **Updated**: 2026-12-21
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -35,10 +35,19 @@ Session and comparison reports share coverage calculations and separate unpriced
 
 `renderDiagnostics` builds one compacted report model; `diagnostics.md` and `diagnostics.json` are two formatters of it. The JSON serialiser reads no run facts, so a JSON number is the model value that the table cell formats.
 
-- **Schema version 2:** holds the full model: provenance, warnings, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. Version 2 makes no compatibility promise across versions; a reader skips version 1. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
+- **Schema version 3:** holds the full model: provenance, warnings, reconciliation results, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. Version 3 makes no compatibility promise across versions; a reader skips versions 1 and 2. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
 - **Value states:** a lower bound, an unavailable value and a not-applicable value are separate explicit states, never a formatted string or a bare `0`.
 - **Write order and failure rule:** each render removes an earlier `diagnostics.json`, writes the report, then writes the JSON, each through a temporary file and a rename. A failed JSON write keeps the new report, leaves no JSON and returns the warning `diagnostics.json not written (<code>)`, which holds no path. A failed removal writes nothing, so the earlier pair remains. A report write that fails after the removal writes nothing more. No JSON from an earlier render stays beside a newer report.
 - **Byte cut:** the report keeps its byte cut as a guard. Lists that compaction cannot fold have caps that print an omitted count, so the cut does not fire for the measured fixtures. If it fires, the JSON holds only `schemaVersion` and `truncated: true`.
+
+### Attribution, yield and reconciliation
+
+- **Count once:** a design report holds the design run and each increment run. The design run's host read skips each completed increment's capture window, and the increment run reads its own window, so a host or subagent usage row counts in one run. Render also counts raw rows found in more than one run's set and keeps only that count.
+- **Agent, role and tier:** each unit carries a run-qualified agent label (`host-<n>`, `subagent-<n>`, or `delegate-<n>` for a CLI invocation), a Dispatch role (`host` for host rows) and a tier. An advisor call keeps its parent's agent, role and tier, adds `advisor`, and stays a separate group, so it shows its own model and no turns. `Cost drivers` ranks every agent, stage, model and effort group, prints up to 10 groups or the rows to 80% cumulative share (5 to 12), and names the remainder's cost per tier; the JSON keeps every group.
+- **Reviewer yield:** one row per platform, model and effort counts distinct issues (`Unique`, `Exclusive`, `Shared`), their M/S/C, rulings, runtime and cost. An issue key is run-unique. A finding merged from several sources credits each source, and a finding ruled `duplicate` credits its raiser with the original issue, taken from the first finding id in the rationale; a duplicate that names no id counts as unresolved. The `Total` row counts each distinct issue once.
+- **Critical slot:** one function marks, per review round, the slot that ends last; a round with an unmeasured slot marks it a lower bound and names each unmeasured slot's reason.
+- **Reconciliation:** render checks five identities between independent sources (usage counted once, drivers plus remainder equal the priced total, yield Total equals the distinct issues in the findings files, no unresolved duplicate, a critical slot or reason per round). A failed check adds a Coverage warning with both values to both files and never blocks the render, because a telemetry gap must not lose the report; `diagnostics.json` records every result in `reconcile`.
+- **No usage persistence:** diagnostics adds no SQLite table and stores no usage snapshot. A snapshot helps only a re-render after the host's transcript retention, which no retained session has reached, and cannot hold fold dimensions added later. `diagnostics.json` already gives agents every value, and the maintainer triage script slices it.
 
 ### Tier rollup and delegate-only phases
 
@@ -61,6 +70,7 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
 - Maintainers compare estimated dollar cost across phases, platforms, roles, models and efforts, and see every pricing approximation or telemetry gap.
 - Agents read rows, numbers, value states and findings as data without parsing Markdown; each finding lists the reviews and attempts it cites.
 - A reader must not use `diagnostics.json` after an unknown `schemaVersion` or when `truncated` is `true`.
+- A re-render after the host deleted old transcripts loses host spend; a longer host transcript retention keeps old sessions re-renderable.
 - Roles on Codex, and roles of agents that a child orchestrator launched in its own session, show `unknown` in the parent report; the increment session's report shows the role it recorded. Older captures hold no launch records, so their agents show `unknown` and their no-label count is a lower bound.
 - `diagnostics.json` is at most 1,048,576 bytes, eight times the report limit; no run-time cap is added.
 - Residual: a secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.

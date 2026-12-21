@@ -1088,6 +1088,42 @@ test("dispatch role: a native prompt name with an index bracket stays part of th
   );
 });
 
+const sonnetAt = (id: string, ms: number) => ({
+  ...sonnetMessage(id, 1),
+  timestamp: new Date(ms).toISOString(),
+});
+
+test("subagent spans: a subagent that names a launched file reports its first and last message time", () => {
+  const file = ".state/reviews/r1/prompts/reviewer[0].md";
+
+  const read = (launches: { role: "reviewer"; file: string }[]) =>
+    claudeCode.read(
+      {
+        ...query,
+        budget: { remaining: 100_000 },
+        sessionName: "design-session",
+        launches,
+      },
+      usageFs({
+        "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
+        "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(
+          launchPrompt(`Prompt design-session/${file}`),
+          sonnetAt("s1", 2000),
+          sonnetAt("s2", 2600)
+        ),
+        "/home/.claude/projects/p/host/subagents/agent-2.jsonl": lines(
+          launchPrompt("Prompt design-session/.state/other.md"),
+          sonnetAt("s3", 2200)
+        ),
+      })
+    ).subagentSpans;
+
+  assert.deepEqual(read([{ role: "reviewer", file: briefDigest(file) }]), [
+    { files: [briefDigest(file)], startMs: 2000, endMs: 2600 },
+  ]);
+  assert.equal(read([]), undefined);
+});
+
 test("dispatch role: a path in another session folder gives unknown", () => {
   assert.deepEqual(
     subagentRoles(

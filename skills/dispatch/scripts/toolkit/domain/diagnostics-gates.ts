@@ -68,6 +68,9 @@ import type {
   RetroRejection,
   RunFacts,
   Usage,
+  YieldFacts,
+  YieldIssueFacts,
+  YieldRowFacts,
 } from "./diagnostics-types.ts";
 import { REVIEW_KINDS } from "./ids.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
@@ -1188,6 +1191,7 @@ const hostUsageDetails = (value: JsonObject) => {
         effort: token(v["effort"]) ?? null,
         ...opt("copilot", copilotOf(v["copilot"])),
         ...opt("agent", responseAgent(v["agent"])),
+        ...(v["advisor"] === true && { advisor: true as const }),
         ...opt("parent", responseAgent(v["parent"])),
         ...opt(
           "dispatchRole",
@@ -1386,20 +1390,16 @@ const sanitizeConfigEntry = (key: string, value: JsonValue) =>
 const nonzeroCount = (value: number | undefined) =>
   value !== undefined && value !== 0 ? value : undefined;
 
-const slotYieldEffortOf = (value: JsonObject) =>
-  value["effort"] === null || value["effort"] === undefined
-    ? null
-    : (token(value["effort"]) ?? DASH);
+const yieldIssueKey = match(
+  /^review-[0-9a-f]{16}\/[0-9]{1,6}\/g[0-9]{1,6}\/[A-Za-z0-9._-]{1,40}$/u
+);
 
-const slotYieldAttemptsOf = (value: unknown) =>
+const yieldAttemptsOf = (value: unknown) =>
   Array.isArray(value)
     ? value.filter(record).map((a) => {
         const usage = usageOf(a["usage"], false);
 
         return {
-          platform: token(a["platform"]) ?? DASH,
-          model: modelName(a["model"]) ?? DASH,
-          effort: slotYieldEffortOf(a),
           ...opt("usage", usage),
           ...opt(
             "usageSource",
@@ -1407,9 +1407,96 @@ const slotYieldAttemptsOf = (value: unknown) =>
           ),
           ...reportedModelsOf(a, usage),
           ...opt("coverage", coverageOf(a["coverage"])),
+          ...opt("startMs", millis(a["startMs"])),
+          ...opt("endMs", millis(a["endMs"])),
         };
       })
+    : [];
+
+const yieldIssueCountsOf = (value: unknown) =>
+  record(value)
+    ? {
+        distinct: count(value["distinct"]) ?? 0,
+        unresolved: count(value["unresolved"]) ?? 0,
+      }
     : undefined;
+
+/** Rows keep their positions in `remap`, so an issue's row indices follow the rows that survive. */
+const yieldFactsOf = (value: unknown): YieldFacts | undefined => {
+  if (!record(value)) {
+    return undefined;
+  }
+
+  const rows: YieldRowFacts[] = [];
+  const remap = new Map<number, number>();
+
+  for (const [index, v] of (Array.isArray(value["rows"])
+    ? value["rows"]
+    : []
+  ).entries()) {
+    if (!record(v)) {
+      continue;
+    }
+
+    const kind = (["platform", "native", "tool"] as const).find(
+      (name) => name === v["kind"]
+    );
+
+    const platform = token(v["platform"]);
+
+    if (kind === undefined || platform === undefined) {
+      continue;
+    }
+
+    remap.set(index, rows.length);
+    rows.push({
+      kind,
+      platform,
+      model: kind === "tool" ? null : (modelName(v["model"]) ?? DASH),
+      effort: kind === "tool" ? null : (token(v["effort"]) ?? null),
+      attempts: yieldAttemptsOf(v["attempts"]),
+    });
+  }
+
+  const issues = (Array.isArray(value["issues"]) ? value["issues"] : [])
+    .filter(record)
+    .flatMap((v): YieldIssueFacts[] => {
+      const key = yieldIssueKey(v["key"]);
+      const canonical = yieldIssueKey(v["canonical"]);
+
+      const severity = (["MUST", "SHOULD", "CONSIDER"] as const).find(
+        (name) => name === v["severity"]
+      );
+
+      if (key === undefined || canonical === undefined || !severity) {
+        return [];
+      }
+
+      const ruling = (["accepted", "rejected"] as const).find(
+        (name) => name === v["ruling"]
+      );
+
+      return [
+        {
+          key,
+          canonical,
+          severity,
+          ...opt("ruling", ruling),
+          rows: (Array.isArray(v["rows"]) ? v["rows"] : [])
+            .map((index: unknown) => remap.get(Number(index)))
+            .filter((index): index is number => index !== undefined),
+        },
+      ];
+    });
+
+  // NOTE: an issue whose canonical issue is gone would count under a key no row can hold, so the report drops it.
+  const keys = new Set(issues.map((issue) => issue.key));
+
+  return {
+    rows,
+    issues: issues.filter((issue) => keys.has(issue.canonical)),
+  };
+};
 
 const sanitizeRecoverySelectionsOf = (value: unknown) =>
   Array.isArray(value)
@@ -1579,6 +1666,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
     ...opt("launches", launchesOf(r["launches"])),
     ...opt("hostUsages", hostUsagesOf(r["hostUsages"])),
     ...opt("unreadHostSessions", count(r["unreadHostSessions"])),
+    ...opt("usageCountedOnce", count(r["usageCountedOnce"])),
     ...opt("startedAt", isoDate(r["startedAt"])),
     ...opt("startedAtInstant", isoInstant(r["startedAtInstant"])),
     ...opt("hosts", sanitizeHostsOf(r["hosts"])),
@@ -1740,6 +1828,10 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                                 (surface) => surface === a["surface"]
                               )
                             ),
+                            ...opt("outcome", token(a["outcome"])),
+                            ...(a["wrapUp"] === true && {
+                              wrapUp: true as const,
+                            }),
                           }
                         : {}
                     )
@@ -1839,59 +1931,8 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
             })
         : undefined
     ),
-    ...opt(
-      "slotYield",
-      Array.isArray(r["slotYield"])
-        ? r["slotYield"].filter(record).flatMap((v) => {
-            const kind = (["platform", "native", "tool"] as const).find(
-              (name) => name === v["kind"]
-            );
-
-            const platform = token(v["platform"]);
-
-            if (kind === undefined || platform === undefined) {
-              return [];
-            }
-
-            const raised = record(v["raised"]) ? v["raised"] : {};
-
-            const fixInduced = count(v["fixInduced"]);
-            const priorLaunches = count(v["priorLaunches"]);
-
-            const attempts = slotYieldAttemptsOf(v["attempts"]);
-
-            return [
-              {
-                kind,
-                platform,
-                model:
-                  kind === "platform" ? (modelName(v["model"]) ?? null) : null,
-                raised: {
-                  MUST: count(raised["MUST"]) ?? 0,
-                  SHOULD: count(raised["SHOULD"]) ?? 0,
-                  CONSIDER: count(raised["CONSIDER"]) ?? 0,
-                },
-                accepted: count(v["accepted"]) ?? 0,
-                rejected: count(v["rejected"]) ?? 0,
-                deferred: count(v["deferred"]) ?? 0,
-                duplicate: count(v["duplicate"]) ?? 0,
-                unruled: count(v["unruled"]) ?? 0,
-                ...opt("tokens", count(v["tokens"])),
-                ...opt("fixInduced", nonzeroCount(fixInduced)),
-                measured: count(v["measured"]) ?? 0,
-                launched: count(v["launched"]) ?? 0,
-                ...opt("priorLaunches", nonzeroCount(priorLaunches)),
-                ...opt(
-                  "attempts",
-                  attempts !== undefined && attempts.length > 0
-                    ? attempts
-                    : undefined
-                ),
-              },
-            ];
-          })
-        : undefined
-    ),
+    ...opt("reviewYield", yieldFactsOf(r["reviewYield"])),
+    ...opt("yieldIssues", yieldIssueCountsOf(r["yieldIssues"])),
     ...opt("observations", r["observations"]),
   };
 };

@@ -36,6 +36,9 @@
 | lane | One verifier's share of a verification cycle; it may cover several verify types. |  |
 | verifier lead | Utility-tier native agent that did not build the change: it plans proof from the spec and diff, runs small jobs itself, may launch verifiers, judges the evidence and returns one report and claims file, writing only under the session verification directory. |  |
 | verifier | Utility-tier native worker that a verifier lead launches for one lane; it launches nothing and writes only under the cycle's verification directory. |  |
+| unique issue | One distinct issue of a review, counted once across slots, rounds and generations; a finding ruled `duplicate` maps to its original, so each raiser still earns the issue. The responder-yield `Unique` column counts a row's unique issues. |  |
+| exclusive issue | Unique issue that only one responder-yield row raised (`Exclusive`); `Shared` counts the unique issues another row also raised. |  |
+| critical slot lower bound | The latest-ending measured slot of a review round that also has an unmeasured slot; the unmeasured slot may end later, so the round's wall is at least that span. |  |
 | handoff | Delivered behavior, verification status, concerns and retained artifact paths. |  |
 
 The [toolkit contract](toolkit.md) owns operational shapes and arguments.

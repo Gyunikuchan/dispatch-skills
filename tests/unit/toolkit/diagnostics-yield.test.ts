@@ -13,6 +13,10 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import type {
+  RunFacts,
+  YieldRowFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import {
@@ -120,7 +124,13 @@ const attempt = (
   }),
 });
 
-const ruling = (seq: number, review: string, id: string, value: string) => ({
+const ruling = (
+  seq: number,
+  review: string,
+  id: string,
+  value: string,
+  rationale = "Recorded."
+) => ({
   seq,
   key: `ruling-${seq}`,
   at: `2026-01-01T00:00:0${seq}Z`,
@@ -129,7 +139,7 @@ const ruling = (seq: number, review: string, id: string, value: string) => ({
   data: {
     subject: `review:${review}:${id}`,
     ruling: value,
-    rationale: "Recorded.",
+    rationale,
   },
 });
 
@@ -178,44 +188,55 @@ const saveRound = (input: {
   }
 };
 
-test("review yield renders per slot outcomes", () => {
+/** Each issue as `[key, canonical, severity, ruling, rows]`; keys drop the review hash and round so one review reads at a glance. */
+const shortKey = (key: string) => key.split("/").slice(2).join("/");
+
+const issueView = (facts: RunFacts) => {
+  const { rows, issues } = defined(facts.reviewYield);
+
+  return issues.map((issue) => [
+    shortKey(issue.key),
+    shortKey(issue.canonical),
+    issue.severity,
+    issue.ruling ?? "unruled",
+    issue.rows.map((index) => rowLabel(defined(rows[index]))).toSorted(),
+  ]);
+};
+
+const rowLabel = (row: YieldRowFacts) =>
+  `${row.kind}:${row.platform}/${row.model ?? "-"}/${row.effort ?? "-"}`;
+
+const rowLabels = (facts: RunFacts) =>
+  defined(facts.reviewYield).rows.map(rowLabel).toSorted();
+
+const reportOf = (session: string, facts: RunFacts) =>
+  fs.readFileSync(writeDiagnosticsPair(session, facts).path, "utf-8");
+
+const done = (slot: string, platform: string, model: string, body = "ok") => ({
+  slot,
+  state: "done",
+  text: body,
+  responder: { slot, platform, model, native: false },
+});
+
+const failureReport = (...defects: string[]) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: defects.map((defect) => ({
+      impact: "blocks",
+      trigger: "realistic",
+      locus: "§ Work",
+      tag: "correctness",
+      defect,
+      proposedFix: "Revise the section to close the gap",
+    })),
+  });
+
+test("review yield credits every source of an issue and counts each issue once", () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const review = "plan-yield";
-    const must = finding("F1", { severity: "MUST", sources: ["claude[0]"] });
-
-    const should = finding("F2", {
-      severity: "SHOULD",
-      sources: ["claude[0]"],
-    });
-
-    const consider = finding("F3", {
-      severity: "CONSIDER",
-      sources: ["codex[0]"],
-    });
-
-    const duplicate = finding("F4", {
-      severity: "MUST",
-      sources: ["codex[0]"],
-    });
-
-    const shared = finding("F5", {
-      severity: "SHOULD",
-      sources: ["claude[0]", "codex[0]"],
-    });
-
-    const nativeFinding = finding("F6", {
-      severity: "MUST",
-      sources: ["native[0]"],
-    });
-
-    const toolFinding = finding("F7", { severity: "MUST", sources: ["tool"] });
-
-    const unruledFinding = finding("F8", {
-      severity: "MUST",
-      sources: ["claude[0]"],
-    });
 
     saveRound({
       session: f.session,
@@ -228,28 +249,8 @@ test("review yield renders per slot outcomes", () => {
         rosterSlot("native[0]", "codex", { native: true }),
       ],
       outcomes: [
-        {
-          slot: "claude[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "model-a",
-            native: false,
-          },
-        },
-        {
-          slot: "codex[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "model-b",
-            native: false,
-          },
-        },
+        done("claude[0]", "claude", "model-a"),
+        done("codex[0]", "codex", "model-b"),
         { slot: "agy[0]", state: "done", text: "ok" },
         {
           slot: "native[0]",
@@ -264,14 +265,17 @@ test("review yield renders per slot outcomes", () => {
         },
       ],
       findings: [
-        must,
-        should,
-        consider,
-        duplicate,
-        shared,
-        nativeFinding,
-        toolFinding,
-        unruledFinding,
+        finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+        finding("R1-F002", { severity: "SHOULD", sources: ["claude[0]"] }),
+        finding("R1-F003", { severity: "CONSIDER", sources: ["codex[0]"] }),
+        finding("R1-F004", { severity: "SHOULD", sources: ["codex[0]"] }),
+        finding("R1-F005", {
+          severity: "SHOULD",
+          sources: ["claude[0]", "codex[0]"],
+        }),
+        finding("R1-F006", { severity: "MUST", sources: ["native[0]"] }),
+        finding("R1-F007", { severity: "MUST", sources: ["tool"] }),
+        finding("R1-F008", { severity: "MUST", sources: ["claude[0]"] }),
       ],
     });
     const subject = roundSubject(f.session, review, 1);
@@ -294,136 +298,118 @@ test("review yield renders per slot outcomes", () => {
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const fold = {
       records: [
-        ruling(1, review, "F1", "accepted"),
-        ruling(2, review, "F2", "rejected"),
-        ruling(3, review, "F3", "deferred"),
-        ruling(4, review, "F4", "duplicate"),
-        ruling(5, review, "F5", "accepted"),
-        ruling(6, review, "F6", "accepted"),
-        ruling(7, review, "F7", "accepted"),
+        ruling(1, review, "R1-F001", "accepted"),
+        ruling(2, review, "R1-F002", "rejected"),
+        ruling(3, review, "R1-F003", "deferred"),
+        ruling(
+          4,
+          review,
+          "R1-F004",
+          "duplicate",
+          "Duplicate of R1-F001, raised by another model."
+        ),
+        ruling(5, review, "R1-F005", "accepted"),
+        ruling(6, review, "R1-F006", "accepted"),
+        ruling(7, review, "R1-F007", "accepted"),
       ],
       lastSeq: 7,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
 
-    const row = (platform: string, kind = "platform") =>
-      defined(
-        defined(facts.slotYield).find(
-          (value) => value.platform === platform && value.kind === kind
-        )
-      );
-
-    assert.deepEqual(row("claude"), {
-      kind: "platform",
-      platform: "claude",
-      model: "model-a",
-      raised: { MUST: 2, SHOULD: 2, CONSIDER: 0 },
-      accepted: 2,
-      rejected: 1,
-      deferred: 0,
-      duplicate: 0,
-      unruled: 1,
-      tokens: 1000,
-      measured: 1,
-      launched: 1,
-      attempts: [
-        {
-          platform: "claude",
-          model: "model-a",
-          effort: null,
-          usage: { input: 1000, output: 0 },
-        },
+    assert.deepEqual(rowLabels(facts), [
+      "native:codex/model-a/-",
+      "platform:agy/model-c/-",
+      "platform:claude/model-a/-",
+      "platform:codex/model-b/-",
+      "tool:tool/-/-",
+    ]);
+    assert.deepEqual(issueView(facts), [
+      [
+        "g1/R1-F001",
+        "g1/R1-F001",
+        "MUST",
+        "accepted",
+        ["platform:claude/model-a/-"],
       ],
-    });
-    assert.deepEqual(row("codex"), {
-      kind: "platform",
-      platform: "codex",
-      model: "model-b",
-      raised: { MUST: 1, SHOULD: 1, CONSIDER: 1 },
-      accepted: 1,
-      rejected: 0,
-      deferred: 1,
-      duplicate: 1,
-      unruled: 0,
-      tokens: 500,
-      measured: 1,
-      launched: 1,
-      attempts: [
-        {
-          platform: "codex",
-          model: "model-b",
-          effort: null,
-          usage: { input: 500, output: 0 },
-        },
+      [
+        "g1/R1-F002",
+        "g1/R1-F002",
+        "SHOULD",
+        "rejected",
+        ["platform:claude/model-a/-"],
       ],
-    });
-    assert.deepEqual(row("agy"), {
-      kind: "platform",
-      platform: "agy",
-      model: "model-c",
-      raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
-      accepted: 0,
-      rejected: 0,
-      deferred: 0,
-      duplicate: 0,
-      unruled: 0,
-      measured: 0,
-      launched: 1,
-      attempts: [{ platform: "agy", model: "model-c", effort: null }],
-    });
-    assert.deepEqual(row("codex", "native"), {
-      kind: "native",
-      platform: "codex",
-      model: null,
-      raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
-      accepted: 1,
-      rejected: 0,
-      deferred: 0,
-      duplicate: 0,
-      unruled: 0,
-      measured: 0,
-      launched: 0,
-    });
-    assert.deepEqual(row("tool", "tool"), {
-      kind: "tool",
-      platform: "tool",
-      model: null,
-      raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
-      accepted: 1,
-      rejected: 0,
-      deferred: 0,
-      duplicate: 0,
-      unruled: 0,
-      measured: 0,
-      launched: 0,
-    });
+      [
+        "g1/R1-F003",
+        "g1/R1-F003",
+        "CONSIDER",
+        "unruled",
+        ["platform:codex/model-b/-"],
+      ],
+      // A duplicate credits its raiser with the original's issue and ruling.
+      [
+        "g1/R1-F004",
+        "g1/R1-F001",
+        "MUST",
+        "accepted",
+        ["platform:codex/model-b/-"],
+      ],
+      [
+        "g1/R1-F005",
+        "g1/R1-F005",
+        "SHOULD",
+        "accepted",
+        ["platform:claude/model-a/-", "platform:codex/model-b/-"],
+      ],
+      [
+        "g1/R1-F006",
+        "g1/R1-F006",
+        "MUST",
+        "accepted",
+        ["native:codex/model-a/-"],
+      ],
+      ["g1/R1-F007", "g1/R1-F007", "MUST", "accepted", ["tool:tool/-/-"]],
+      [
+        "g1/R1-F008",
+        "g1/R1-F008",
+        "MUST",
+        "unruled",
+        ["platform:claude/model-a/-"],
+      ],
+    ]);
+    assert.deepEqual(facts.yieldIssues, { distinct: 7, unresolved: 0 });
 
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
-      "utf-8"
-    );
+    const report = reportOf(f.session, facts);
 
     assert.match(report, /### Responder yield/u);
     assert.match(
       report,
-      /^\| claude \| model-a \| 2\/2\/0 \| 2 \| 1 \| 0 \| — \| — \| none \|$/mu
+      /^\| Platform \| Model \| Effort \| Unique \| Exclusive \| Shared \| M\/S\/C \| Accepted \| Rejected \| Runtime \| Cost \| Cost \/ accepted \| Notes \|$/mu
+    );
+    // Total Unique equals the collector's distinct issue count, not the sum of the rows.
+    assert.match(
+      report,
+      /^\| Total \| — \| — \| 7 \| — \| — \| — \| 4 \| 1 \|/mu
     );
     assert.match(
       report,
-      /^\| codex \| model-b \| 1\/1\/1 \| 1 \| 0 \| 1 \| — \| — \| none \|$/mu
+      /^\| claude \| model-a \| — \| 4 \| 2 \| 2 \| 2\/2\/0 \| 2 \| 1 \|/mu
     );
     assert.match(
       report,
-      /^\| agy \| model-c \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
+      /^\| codex \| model-b \| — \| 3 \| 1 \| 2 \| 1\/1\/1 \| 2 \| 0 \|/mu
     );
     assert.match(
       report,
-      /^\| codex \| native \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| none \|$/mu
+      /^\| agy \| model-c \| — \| 0 \| 0 \| 0 \| 0\/0\/0 \| 0 \| 0 \|/mu
     );
     assert.match(
       report,
-      /^\| tool \| n\/a \| 1\/0\/0 \| 1 \| 0 \| 0 \| n\/a \| n\/a \| none \|$/mu
+      /^\| codex \(native\) \| model-a \| — \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \|/mu
+    );
+    assert.match(
+      report,
+      /^\| tool \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
@@ -475,11 +461,12 @@ test("unconfigured native responder renders unavailable instead of the roster mo
   }
 });
 
-test("review yield counts every reserve alias attempt", () => {
+test("review yield credits the model of the answering attempt when a reserve serves a slot", () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const review = "plan-reserve-alias";
+
     saveRound({
       session: f.session,
       review,
@@ -493,32 +480,12 @@ test("review yield counts every reserve alias attempt", () => {
         }),
       ],
       outcomes: [
-        {
-          slot: "claude[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "copilot[0]",
-            platform: "copilot",
-            model: "model-r",
-            native: false,
-          },
-        },
-        {
-          slot: "codex[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "copilot[0]",
-            platform: "copilot",
-            model: "model-r",
-            native: false,
-          },
-        },
+        done("claude[0]", "copilot", "model-r"),
+        done("codex[0]", "copilot", "model-r"),
       ],
       findings: [
-        finding("F1", { severity: "MUST", sources: ["claude[0]"] }),
-        finding("F2", { severity: "MUST", sources: ["codex[0]"] }),
+        finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+        finding("R1-F002", { severity: "MUST", sources: ["codex[0]"] }),
       ],
     });
     const subject = roundSubject(f.session, review, 1);
@@ -559,69 +526,47 @@ test("review yield counts every reserve alias attempt", () => {
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const fold = {
       records: [
-        ruling(1, review, "F1", "accepted"),
-        ruling(2, review, "F2", "accepted"),
+        ruling(1, review, "R1-F001", "accepted"),
+        ruling(2, review, "R1-F002", "accepted"),
       ],
       lastSeq: 2,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
-    assert.deepEqual(facts.slotYield, [
-      {
-        kind: "platform",
-        platform: "copilot",
-        model: "model-r",
-        raised: { MUST: 2, SHOULD: 0, CONSIDER: 0 },
-        accepted: 2,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        tokens: 900,
-        measured: 4,
-        launched: 4,
-        attempts: [
-          {
-            platform: "claude",
-            model: "model-a",
-            effort: null,
-            usage: { input: 100, output: 0 },
-          },
-          {
-            platform: "copilot",
-            model: "model-r",
-            effort: null,
-            usage: { input: 300, output: 0 },
-          },
-          {
-            platform: "copilot",
-            model: "model-r",
-            effort: null,
-            usage: { input: 300, output: 0 },
-          },
-          {
-            platform: "copilot",
-            model: "model-r",
-            effort: null,
-            usage: { input: 200, output: 0 },
-          },
-        ],
-      },
-    ]);
+
+    // The failed first attempt keeps its own row and its spend; the answering model gets the issues.
+    assert.deepEqual(
+      defined(facts.reviewYield).rows.map((row) => [
+        rowLabel(row),
+        row.attempts.map((a) => a.usage?.input),
+      ]),
+      [
+        ["platform:claude/model-a/-", [100]],
+        ["platform:copilot/model-r/-", [300, 300, 200]],
+      ]
+    );
+    assert.deepEqual(
+      issueView(facts).map((view) => [view[0], view[4]]),
+      [
+        ["g1/R1-F001", ["platform:copilot/model-r/-"]],
+        ["g1/R1-F002", ["platform:copilot/model-r/-"]],
+      ]
+    );
     assert.match(
-      fs.readFileSync(writeDiagnosticsPair(f.session, facts).path, "utf-8"),
-      /^\| copilot \| model-r \| 2\/0\/0 \| 2 \| 0 \| 0 \| — \| — \| none \|$/mu
+      reportOf(f.session, facts),
+      /^\| copilot \| model-r \| — \| 2 \| 2 \| 0 \| 2\/0\/0 \| 2 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
   }
 });
 
-test("review yield credits the last attempted responder across captures", () => {
+test("review yield keeps a row per attempted model and counts its cost and runtime without issues", () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const review = "plan-retry-capture";
+
     saveRound({
       session: f.session,
       review,
@@ -675,165 +620,359 @@ test("review yield credits the last attempted responder across captures", () => 
       "complete"
     );
 
-    assert.deepEqual(facts.slotYield, [
-      {
-        kind: "platform",
-        platform: "claude",
-        model: "model-a",
-        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
-        accepted: 0,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        tokens: 600,
-        measured: 3,
-        launched: 3,
-        attempts: [
-          {
-            platform: "claude",
-            model: "model-a",
-            effort: null,
-            usage: { input: 100, output: 0 },
-          },
-          {
-            platform: "claude",
-            model: "model-b",
-            effort: null,
-            usage: { input: 200, output: 0 },
-          },
-          {
-            platform: "claude",
-            model: "model-a",
-            effort: null,
-            usage: { input: 300, output: 0 },
-          },
-        ],
-      },
-    ]);
+    assert.deepEqual(
+      defined(facts.reviewYield).rows.map((row) => [
+        rowLabel(row),
+        row.attempts.map((a) => a.usage?.input),
+      ]),
+      [
+        ["platform:claude/model-a/-", [100, 300]],
+        ["platform:claude/model-b/-", [200]],
+      ]
+    );
+    assert.equal(facts.yieldIssues, undefined);
     assert.match(
-      fs.readFileSync(writeDiagnosticsPair(f.session, facts).path, "utf-8"),
-      /^\| claude \| model-a \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
+      reportOf(f.session, facts),
+      /^\| claude \| model-a \| — \| 0 \| 0 \| 0 \| 0\/0\/0 \| 0 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
   }
 });
 
-test("review yield responder change across rounds", () => {
+test("review yield reads earlier generations from slot texts and folds a repeat into the current issue", () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const review = "plan-change";
-    saveRound({
-      session: f.session,
-      review,
-      round: 1,
-      generation: 2,
-      roster: [rosterSlot("claude[0]", "claude", { model: "model-a" })],
-      outcomes: [
-        {
-          slot: "claude[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "model-a",
-            native: false,
-          },
-        },
-      ],
-      findings: [finding("F1", { severity: "MUST", sources: ["claude[0]"] })],
-    });
+    const review = "plan-rerun";
+    const reviewDir = path.join(f.session, ".state", "reviews", review);
+    const repeated = "the work section never states how a retry stops";
+    const earlierOnly = "the review scope omits the migration step";
+
     saveRound({
       session: f.session,
       review,
       round: 2,
-      roster: [rosterSlot("claude[0]", "codex", { model: "model-b" })],
-      outcomes: [
+      generation: 2,
+      roster: [
+        rosterSlot("claude[0]", "claude", { model: "model-a" }),
+        rosterSlot("codex[0]", "codex", { model: "model-b" }),
+      ],
+      outcomes: [done("claude[0]", "claude", "model-a")],
+      findings: [
         {
-          slot: "claude[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "claude[0]",
-            platform: "codex",
-            model: "model-b",
-            native: false,
-          },
+          ...finding("R2-F001", { severity: "MUST", sources: ["claude[0]"] }),
+          locus: "§ Work",
+          defect: repeated,
         },
       ],
-      findings: [finding("F2", { severity: "MUST", sources: ["claude[0]"] })],
     });
-    fs.mkdirSync(
-      path.join(f.session, ".state", "reviews", review, "round-1", "gen-1"),
-      { recursive: true }
-    );
+
+    // The earlier generation reuses R2-F001 for a different defect; only the current one is ruled.
+    for (const [slot, platform, model, defect] of [
+      ["claude[0]", "claude", "model-a", earlierOnly],
+      ["codex[0]", "codex", "model-b", repeated],
+    ] as const) {
+      writeJson(
+        slotFile(reviewDir, 2, slot, 1),
+        done(slot, platform, model, failureReport(defect))
+      );
+    }
+
     captureRuns(f.session, [
-      attempt(roundSubject(f.session, review, 1, 1), {
+      attempt(roundSubject(f.session, review, 2, 1), {
         slot: "claude[0]",
         platform: "claude",
         model: "model-a",
         tokens: 900,
       }),
-      attempt(roundSubject(f.session, review, 1, 2), {
+      attempt(roundSubject(f.session, review, 2, 1), {
+        slot: "codex[0]",
+        platform: "codex",
+        model: "model-b",
+        tokens: 400,
+      }),
+      attempt(roundSubject(f.session, review, 2, 2), {
         slot: "claude[0]",
         platform: "claude",
         model: "model-a",
         attempt: 2,
         tokens: 100,
       }),
-      attempt(roundSubject(f.session, review, 2), {
+    ]);
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    const fold = {
+      records: [ruling(1, review, "R2-F001", "accepted")],
+      lastSeq: 1,
+    } as Fold;
+
+    const facts = sessionFacts(f.session, fold, "complete");
+
+    assert.deepEqual(issueView(facts), [
+      [
+        "g2/R2-F001",
+        "g2/R2-F001",
+        "MUST",
+        "accepted",
+        ["platform:claude/model-a/-"],
+      ],
+      [
+        "g1/R2-F001",
+        "g1/R2-F001",
+        "MUST",
+        "unruled",
+        ["platform:claude/model-a/-"],
+      ],
+      // The codex find of the same defect folds into the current issue and keeps codex credited.
+      [
+        "g1/R2-F002",
+        "g2/R2-F001",
+        "MUST",
+        "accepted",
+        ["platform:codex/model-b/-"],
+      ],
+    ]);
+    assert.deepEqual(facts.yieldIssues, { distinct: 2, unresolved: 0 });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review yield folds an earlier-generation repeat into the current issue through the current finding's alternate tags", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const review = "plan-rerun";
+    const reviewDir = path.join(f.session, ".state", "reviews", review);
+    const repeated = "the work section never states how a retry stops";
+    const earlierOnly = "the review scope omits the migration step";
+
+    saveRound({
+      session: f.session,
+      review,
+      round: 2,
+      generation: 2,
+      roster: [
+        rosterSlot("claude[0]", "claude", { model: "model-a" }),
+        rosterSlot("codex[0]", "codex", { model: "model-b" }),
+      ],
+      outcomes: [done("claude[0]", "claude", "model-a")],
+      findings: [
+        {
+          ...finding("R2-F001", { severity: "MUST", sources: ["claude[0]"] }),
+          locus: "§ Work",
+          defect: repeated,
+          category: "style",
+          alternateTags: ["correctness"],
+        },
+      ],
+    });
+
+    // The earlier generation reuses R2-F001 for a different defect; only the current one is ruled.
+    for (const [slot, platform, model, defect] of [
+      ["claude[0]", "claude", "model-a", earlierOnly],
+      ["codex[0]", "codex", "model-b", repeated],
+    ] as const) {
+      writeJson(
+        slotFile(reviewDir, 2, slot, 1),
+        done(slot, platform, model, failureReport(defect))
+      );
+    }
+
+    captureRuns(f.session, [
+      attempt(roundSubject(f.session, review, 2, 1), {
         slot: "claude[0]",
+        platform: "claude",
+        model: "model-a",
+        tokens: 900,
+      }),
+      attempt(roundSubject(f.session, review, 2, 1), {
+        slot: "codex[0]",
         platform: "codex",
         model: "model-b",
-        tokens: 200,
+        tokens: 400,
+      }),
+      attempt(roundSubject(f.session, review, 2, 2), {
+        slot: "claude[0]",
+        platform: "claude",
+        model: "model-a",
+        attempt: 2,
+        tokens: 100,
       }),
     ]);
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const fold = {
-      records: [
-        ruling(1, review, "F1", "accepted"),
-        ruling(2, review, "F2", "accepted"),
-      ],
-      lastSeq: 2,
+      records: [ruling(1, review, "R2-F001", "accepted")],
+      lastSeq: 1,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
+
     assert.deepEqual(
-      facts.slotYield
-        ?.map((row) => [
-          row.platform,
-          row.model,
-          row.tokens,
-          row.accepted,
-          row.measured,
-          row.launched,
-        ])
-        .toSorted(),
+      issueView(facts).map(([key, canonical]) => [key, canonical]),
       [
-        ["claude", "model-a", 100, 1, 1, 1],
-        ["codex", "model-b", 200, 1, 1, 1],
+        ["g2/R2-F001", "g2/R2-F001"],
+        ["g1/R2-F001", "g1/R2-F001"],
+        ["g1/R2-F002", "g2/R2-F001"],
       ]
     );
+    assert.deepEqual(facts.yieldIssues, { distinct: 2, unresolved: 0 });
+  } finally {
+    f.cleanup();
+  }
+});
 
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
-      "utf-8"
-    );
+test("review yield counts one issue for a defect two sources raised in an earlier generation", () => {
+  const f = sessionFixture({ memory: true });
 
-    assert.match(
-      report,
-      /^\| claude \| model-a \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| 1 prior-generation launches excluded \|$/mu
+  try {
+    const review = "plan-merged";
+    const reviewDir = path.join(f.session, ".state", "reviews", review);
+    const defect = "the work section never states how a retry stops";
+
+    saveRound({
+      session: f.session,
+      review,
+      round: 1,
+      generation: 2,
+      roster: [
+        rosterSlot("claude[0]", "claude", { model: "model-a" }),
+        rosterSlot("codex[0]", "codex", { model: "model-b" }),
+      ],
+      outcomes: [done("claude[0]", "claude", "model-a")],
+    });
+
+    for (const [slot, platform, model] of [
+      ["claude[0]", "claude", "model-a"],
+      ["codex[0]", "codex", "model-b"],
+    ] as const) {
+      writeJson(
+        slotFile(reviewDir, 1, slot, 1),
+        done(slot, platform, model, failureReport(defect))
+      );
+    }
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    const fold = { records: [], lastSeq: 0 } as Fold;
+    const facts = sessionFacts(f.session, fold, "complete");
+
+    assert.deepEqual(issueView(facts), [
+      [
+        "g1/R1-F001",
+        "g1/R1-F001",
+        "MUST",
+        "unruled",
+        ["platform:claude/model-a/-", "platform:codex/model-b/-"],
+      ],
+    ]);
+    assert.deepEqual(facts.yieldIssues, { distinct: 1, unresolved: 0 });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a duplicate without a resolvable original counts as unresolved and keeps its own issue", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const review = "plan-dup";
+
+    saveRound({
+      session: f.session,
+      review,
+      round: 1,
+      roster: [
+        rosterSlot("claude[0]", "claude"),
+        rosterSlot("codex[0]", "codex", { model: "model-b" }),
+      ],
+      outcomes: [
+        done("claude[0]", "claude", "model-a"),
+        done("codex[0]", "codex", "model-b"),
+      ],
+      findings: [
+        finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+        finding("R1-F002", { severity: "SHOULD", sources: ["codex[0]"] }),
+        finding("R1-F003", { severity: "SHOULD", sources: ["codex[0]"] }),
+        finding("R1-F004", { severity: "SHOULD", sources: ["codex[0]"] }),
+      ],
+    });
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    const fold = {
+      records: [
+        ruling(1, review, "R1-F001", "accepted"),
+        ruling(2, review, "R1-F002", "duplicate", "Duplicate of R1-F001."),
+        ruling(
+          3,
+          review,
+          "R1-F003",
+          "duplicate",
+          "Same as an earlier finding."
+        ),
+        ruling(4, review, "R1-F004", "duplicate", "Duplicate of R1-F099."),
+      ],
+      lastSeq: 4,
+    } as Fold;
+
+    const facts = sessionFacts(f.session, fold, "complete");
+
+    assert.deepEqual(
+      issueView(facts).map(([key, canonical]) => [key, canonical]),
+      [
+        ["g1/R1-F001", "g1/R1-F001"],
+        ["g1/R1-F002", "g1/R1-F001"],
+        ["g1/R1-F003", "g1/R1-F003"],
+        ["g1/R1-F004", "g1/R1-F004"],
+      ]
     );
+    assert.deepEqual(facts.yieldIssues, { distinct: 3, unresolved: 2 });
     assert.match(
-      report,
-      /^\| codex \| model-b \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| none \|$/mu
+      reportOf(f.session, facts),
+      /^\| Total \| — \| — \| 3 \| — \| — \| — \| 1 \| 0 \| — \| — \| — \| 2 unresolved duplicates \|$/mu
     );
   } finally {
     f.cleanup();
+  }
+});
+
+test("two runs that each raise R1-F001 in code-integration round 1 count two issues", () => {
+  const sessions = [
+    sessionFixture({ memory: true }),
+    sessionFixture({ memory: true }),
+  ];
+
+  try {
+    const runs = sessions.map((f) => {
+      saveRound({
+        session: f.session,
+        review: "code-integration",
+        round: 1,
+        roster: [rosterSlot("claude[0]", "claude")],
+        outcomes: [done("claude[0]", "claude", "model-a")],
+        findings: [
+          finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+        ],
+      });
+
+      return sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
+    });
+
+    const keys = runs.flatMap((run) =>
+      defined(run.reviewYield).issues.map((issue) => issue.key)
+    );
+
+    assert.equal(
+      new Set(keys).size,
+      2,
+      `review keys are run-unique: ${keys.join(", ")}`
+    );
+    assert.match(renderDiagnostics(runs).text, /^\| Total \| — \| — \| 2 \|/mu);
+  } finally {
+    for (const f of sessions) {
+      f.cleanup();
+    }
   }
 });
 
@@ -1053,69 +1192,6 @@ test("Claude per model reasoning survives the observer capture", async () => {
   }
 });
 
-test("origin: a nonzero fix-induced count renders the column", () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const review = "plan-origin";
-    saveRound({
-      session: f.session,
-      review,
-      round: 2,
-      roster: [rosterSlot("claude[0]", "claude", { model: "model-a" })],
-      outcomes: [
-        {
-          slot: "claude[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "claude[0]",
-            platform: "claude",
-            model: "model-a",
-            native: false,
-          },
-        },
-      ],
-      findings: [
-        { ...finding("F1", { severity: "MUST" }), origin: "fix-induced" },
-        { ...finding("F2", { severity: "SHOULD" }), origin: "original" },
-        { ...finding("F3", { severity: "SHOULD" }), origin: "fix-induced" },
-      ],
-    });
-    captureRuns(f.session, [
-      attempt(roundSubject(f.session, review, 2), {
-        slot: "claude[0]",
-        platform: "claude",
-        model: "model-a",
-        tokens: 100,
-      }),
-    ]);
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const fold = { records: [], lastSeq: 0 } as Fold;
-    const facts = sessionFacts(f.session, fold, "complete");
-    assert.equal(
-      facts.slotYield?.find((row) => row.platform === "claude")?.fixInduced,
-      2
-    );
-
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
-      "utf-8"
-    );
-
-    assert.match(
-      report,
-      /^\| Platform \| Model \| M\/S\/C \| Fix-induced \| Accepted /mu
-    );
-    assert.match(
-      report,
-      /^\| claude \| model-a \| 1\/2\/0 \| 2 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("review yield prices an observed route and keeps redacted mixed usage in the partial subtotal", () => {
   const f = sessionFixture({ memory: true });
 
@@ -1137,7 +1213,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
           responder: { platform: "opencode", model: configured, native: false },
         },
       ],
-      findings: [finding("F1", { sources: ["opencode[0]"] })],
+      findings: [finding("R1-F001", { sources: ["opencode[0]"] })],
     });
 
     const raw = attempt(subject, {
@@ -1167,7 +1243,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const fold = {
-      records: [ruling(1, review, "F1", "accepted")],
+      records: [ruling(1, review, "R1-F001", "accepted")],
       lastSeq: 1,
     } as Fold;
 
@@ -1175,7 +1251,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     assert.equal(facts.invocations[1]?.reportedModelAmbiguous, true);
     assert.deepEqual(facts.invocations[1]?.reportedModels, [observed]);
     assert.equal(
-      facts.slotYield?.[0]?.attempts?.[1]?.reportedModelAmbiguous,
+      facts.reviewYield?.rows[0]?.attempts[1]?.reportedModelAmbiguous,
       true
     );
 
@@ -1209,38 +1285,52 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
   }
 });
 
-test("count value: a tool row prints n/a for Model, Cost and Cost / accepted and none for notes", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const { text } = renderDiagnostics([
-    {
-      phases: [],
-      invocations: [],
-      reviews: [],
-      slotYield: [
+const handBuilt = (
+  rows: YieldRowFacts[],
+  issues: [number[], "accepted" | "rejected" | undefined][]
+): RunFacts => ({
+  phases: [],
+  invocations: [],
+  reviews: [],
+  reviewYield: {
+    rows,
+    issues: issues.map(([held, verdict], index) => {
+      const key = `review-0123456789abcdef/1/g1/R1-F${String(index + 1).padStart(3, "0")}`;
+
+      return {
+        key,
+        canonical: key,
+        severity: "MUST",
+        ...(verdict !== undefined && { ruling: verdict }),
+        rows: held,
+      };
+    }),
+  },
+});
+
+test("count value: a tool row prints n/a for Model, Effort, Runtime, Cost and Cost / accepted", () => {
+  const { text: rendered } = renderDiagnostics([
+    handBuilt(
+      [
         {
           kind: "tool",
           platform: "tool",
           model: null,
-          raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
-          accepted: 1,
-          rejected: 0,
-          deferred: 0,
-          duplicate: 0,
-          unruled: 0,
-          measured: 0,
-          launched: 0,
+          effort: null,
+          attempts: [],
         },
       ],
-    },
+      [[[0], "accepted"]]
+    ),
   ]);
 
   assert.match(
-    text,
-    /^\| tool \| n\/a \| 1\/0\/0 \| 1 \| 0 \| 0 \| n\/a \| n\/a \| none \|$/mu
+    rendered,
+    /^\| tool \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \| n\/a \| n\/a \| n\/a \| none \|$/mu
   );
 });
 
-test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cells", () => {
+test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per model and effort", () => {
   const pricer = defined(
     resolvePricing(
       {
@@ -1254,71 +1344,83 @@ test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cell
     )
   );
 
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const { text } = renderDiagnostics(
+  const { text: rendered } = renderDiagnostics(
     [
-      {
-        phases: [],
-        invocations: [],
-        reviews: [],
-        slotYield: [
+      handBuilt(
+        [
           {
             kind: "platform",
             platform: "claude",
             model: "alpha",
-            raised: { MUST: 2, SHOULD: 0, CONSIDER: 0 },
-            accepted: 2,
-            rejected: 0,
-            deferred: 0,
-            duplicate: 0,
-            unruled: 0,
-            tokens: 1_000_000,
-            measured: 1,
-            launched: 2,
-            attempts: [
-              {
-                platform: "claude",
-                model: "alpha",
-                effort: "high",
-                usage: { input: 1_000_000, output: 0 },
-              },
-              { platform: "claude", model: "alpha", effort: "high" },
-            ],
+            effort: "high",
+            attempts: [{ usage: { input: 1_000_000, output: 0 } }, {}],
           },
           {
             kind: "platform",
-            platform: "codex",
+            platform: "claude",
             model: "alpha",
-            raised: { MUST: 0, SHOULD: 1, CONSIDER: 0 },
-            accepted: 0,
-            rejected: 1,
-            deferred: 0,
-            duplicate: 0,
-            unruled: 0,
-            tokens: 1_000_000,
-            measured: 1,
-            launched: 1,
-            attempts: [
-              {
-                platform: "codex",
-                model: "alpha",
-                effort: "low",
-                usage: { input: 1_000_000, output: 0 },
-              },
-            ],
+            effort: "low",
+            attempts: [{ usage: { input: 1_000_000, output: 0 } }],
           },
         ],
-      },
+        [
+          [[0], "accepted"],
+          [[0], "accepted"],
+          [[1], "rejected"],
+        ]
+      ),
     ],
     pricer
   );
 
   assert.match(
-    text,
-    /^\| claude \| alpha \| 2\/0\/0 \| 2 \| 0 \| 0 \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
+    rendered,
+    /^\| claude \| alpha \| high \| 2 \| 2 \| 0 \| 2\/0\/0 \| 2 \| 0 \| [^|]+ \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
   );
   assert.match(
-    text,
-    /^\| codex \| alpha \| 0\/1\/0 \| 0 \| 1 \| 0 \| ~\$2\.00 \| 0 accepted \| none \|$/mu
+    rendered,
+    /^\| claude \| alpha \| low \| 1 \| 1 \| 0 \| 1\/0\/0 \| 0 \| 1 \| [^|]+ \| ~\$2\.00 \| 0 accepted \| none \|$/mu
   );
+});
+
+const alphaHighRow = (attempts: YieldRowFacts["attempts"]): YieldRowFacts => ({
+  kind: "platform",
+  platform: "claude",
+  model: "alpha",
+  effort: "high",
+  attempts,
+});
+
+test("review yield merges launch timing and usage across runs for one model and effort", () => {
+  const pricer = defined(
+    resolvePricing(
+      {
+        asOf: "2026-11-16",
+        source: ["https://example.test/pricing"],
+        models: { alpha: { rates: { input: 2, output: 10 } } },
+      },
+      undefined
+    )
+  );
+
+  const { text: rendered } = renderDiagnostics(
+    [
+      handBuilt(
+        [alphaHighRow([{ usage: { input: 1_000_000, output: 0 } }])],
+        [[[0], "accepted"]]
+      ),
+      handBuilt(
+        [alphaHighRow([{ startMs: 1000, endMs: 4000 }])],
+        [[[0], "accepted"]]
+      ),
+    ],
+    pricer
+  );
+
+  const line = defined(
+    rendered.split("\n").find((l) => l.startsWith("| claude | alpha | high"))
+  );
+
+  assert.match(line, /≥3s/u, line);
+  assert.match(line, /partial/u, line);
 });

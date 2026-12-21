@@ -267,71 +267,48 @@ export interface RoundWorkload {
   kind?: ReviewKind;
 }
 
-export type SlotYieldAttempt = Pick<
+/** One launch of a reviewer row: usage and span, with the row's own platform, model and effort. */
+export type YieldAttempt = Pick<
   InvocationFacts,
-  | "platform"
-  | "model"
   | "usage"
   | "usageSource"
   | "reportedModels"
   | "reportedModelAmbiguous"
   | "coverage"
-> & { effort: string | null };
+  | "startMs"
+  | "endMs"
+>;
 
-/** Per-responder review yield: findings raised and ruled, plus the slot's measured token cost. */
-export interface SlotYieldFacts {
+/** A reviewer row: one platform, model and effort, with every launch it ran in the run's review rounds. A tool row has no model, effort or launch. */
+export interface YieldRowFacts {
   kind: "platform" | "native" | "tool";
   platform: string;
   model: string | null;
-  raised: { MUST: number; SHOULD: number; CONSIDER: number };
-  accepted: number;
-  rejected: number;
-  deferred: number;
-  duplicate: number;
-  unruled: number;
-  tokens?: number;
-  measured: number;
-  launched: number;
-  attempts?: SlotYieldAttempt[];
-  priorLaunches?: number;
-  /** Findings whose origin is `fix-induced`; present only when nonzero. */
-  fixInduced?: number;
+  effort: string | null;
+  attempts: YieldAttempt[];
 }
 
-/** Adds one responder's yield to another's; absent tokens stay absent. */
-export const addYield = (current: SlotYieldFacts, row: SlotYieldFacts) => {
-  for (const severity of ["MUST", "SHOULD", "CONSIDER"] as const) {
-    current.raised[severity] += row.raised[severity];
-  }
+/**
+ * One finding of a round generation. `canonical` is the key of the issue it counts under: its own key, its original's when it is a duplicate, or a later generation's issue that repeats it.
+ * `severity` and `ruling` are the canonical issue's; `ruling` is absent unless accepted or rejected. `rows` index `YieldFacts.rows`.
+ */
+export interface YieldIssueFacts {
+  key: string;
+  canonical: string;
+  severity: "MUST" | "SHOULD" | "CONSIDER";
+  ruling?: "accepted" | "rejected";
+  rows: number[];
+}
 
-  for (const key of [
-    "accepted",
-    "rejected",
-    "deferred",
-    "duplicate",
-    "unruled",
-    "measured",
-    "launched",
-  ] as const) {
-    current[key] += row[key];
-  }
+export interface YieldFacts {
+  rows: YieldRowFacts[];
+  issues: YieldIssueFacts[];
+}
 
-  if (row.tokens !== undefined) {
-    current.tokens = (current.tokens ?? 0) + row.tokens;
-  }
-
-  if (row.attempts !== undefined && row.attempts.length > 0) {
-    current.attempts = [...(current.attempts ?? []), ...row.attempts];
-  }
-
-  if (row.priorLaunches !== undefined && row.priorLaunches > 0) {
-    current.priorLaunches = (current.priorLaunches ?? 0) + row.priorLaunches;
-  }
-
-  if (row.fixInduced !== undefined && row.fixInduced > 0) {
-    current.fixInduced = (current.fixInduced ?? 0) + row.fixInduced;
-  }
-};
+/** The run-independent identity of a reviewer row. */
+export const yieldRowKey = (
+  row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
+) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");
 
 export interface RecoveryExecution {
   ref: string;
@@ -350,6 +327,8 @@ export interface RunFacts {
   hostUsages?: HostUsageFacts[];
   /** Host sessions the render could not read; adds to the coverage reason `host sessions unread`. */
   unreadHostSessions?: number;
+  /** Raw usage rows this run holds that another run of the same report also holds; absent when none. */
+  usageCountedOnce?: number;
   startedAt?: string;
   /** Full UTC ISO instant of `startedAt`'s source; the date-only `startedAt` stays the pricing day. */
   startedAtInstant?: string;
@@ -409,7 +388,9 @@ export interface RunFacts {
   invocations: InvocationFacts[];
   reviews: ReviewFacts[];
   reviewChoices?: ReviewChoiceFacts[];
-  slotYield?: SlotYieldFacts[];
+  reviewYield?: YieldFacts;
+  /** Distinct canonical issues of the run's findings, and the `duplicate` rulings that name no finding. */
+  yieldIssues?: { distinct: number; unresolved: number };
   roundTiming?: {
     review: string;
     round: number;
@@ -423,6 +404,8 @@ export interface RunFacts {
         startMs?: number;
         endMs?: number;
         surface?: "cli" | "native";
+        outcome?: string;
+        wrapUp?: true;
       }[];
     }[];
   }[];
@@ -547,6 +530,11 @@ export const LIST_CAPS = {
   entriesPerLine: 16,
   hosts: 16,
   osValues: 8,
+  /** Cost drivers: a report of this many groups or fewer prints all of them; a longer one prints rows to the cumulative share, bounded by the row counts. */
+  driversAll: 10,
+  driversShare: 0.8,
+  driversMin: 5,
+  driversMax: 12,
 } as const;
 
 const files = (dir: string, names: readonly string[], ext: string) =>
@@ -610,11 +598,14 @@ export type CountValue =
   | { state: "unavailable" }
   | { state: "notApplicable" };
 
+/** The Dispatch role cell of a group: a host group reads `host`, which no launch record names. */
+export type RoleLabel = DispatchRole | "host";
+
 /** A labelled agent of a run: its Dispatch role, and its cost where every counted record is priced. */
 export interface AgentRow {
   run: number;
   id: string;
-  dispatchRole: DispatchRole;
+  dispatchRole: RoleLabel;
   cost?: Cost;
   /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
   costPartial: boolean;
@@ -693,16 +684,21 @@ export interface InvocationRowValues {
   outcome: string;
 }
 
-/** One listed cost driver; `share` is the printed integer percentage of the driver's basis. */
+/** One cost driver; `share` and `cumulativeShare` are the printed integer percentages of the driver's basis, in rank order. `agent` is the run-qualified agent label, `—` for an unlabelled group. */
 export interface CostDriverValues {
   stage: string;
   platform: string;
   role: string;
+  agent: string;
+  dispatchRole: RoleLabel;
+  tier: DispatchTier;
   model: string;
   effort: string;
   configured: boolean;
+  advisor: boolean;
   cost: CostValue;
   share: CountValue;
+  cumulativeShare: CountValue;
   tokens: CountValue;
   cacheHit: RatioValue;
   llmTurns: CountValue;
@@ -712,7 +708,7 @@ export interface CostDriverValues {
 export interface AgentRowValues {
   run: number;
   id: string;
-  dispatchRole: DispatchRole;
+  dispatchRole: RoleLabel;
   cost?: CostValue;
   costPartial: boolean;
 }
@@ -723,12 +719,11 @@ export interface AgentResponseRowValues {
   role: string;
   basis: string;
   agent: TextValue;
-  dispatchRole: DispatchRole;
+  dispatchRole: RoleLabel;
   observed: CountValue;
   coverage: string;
   matchedObserved: CountValue;
   matchedUncachedInput: CountValue;
-  uncachedInputPerResponse: RatioValue;
   /** Uncached input plus cache writes per matched turn. */
   newInputPerTurn: RatioValue;
   model: TextValue;
@@ -778,14 +773,14 @@ export interface SummaryValues {
   };
 }
 
-/** One round row of the review-health table. `wallMs` is the round's span; `cliOnly` marks a span that excludes native rounds. */
+/** One round row of the review-health table. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
 export interface ReviewRoundRowValues {
   run: number;
   review: string;
   round: number;
   totalRounds: number;
   wallMs: CountValue;
-  cliOnly: boolean;
+  lowerBound: boolean;
   hostTurns: CountValue;
   reviewerTurns: CountValue;
   accepted: CountValue;
@@ -793,21 +788,32 @@ export interface ReviewRoundRowValues {
   recurring: CountValue;
 }
 
-/** One row of the responder-yield table. */
+/** One row of the responder-yield table. `platform` reads `<platform> (native)` for a native row; the counts are over the row's unique issues. */
 export interface ReviewYieldRowValues {
   platform: string;
   model: string;
+  effort: string;
+  unique: number;
+  exclusive: number;
+  shared: number;
   raised: { MUST: number; SHOULD: number; CONSIDER: number };
-  fixInduced: number;
   accepted: number;
   rejected: number;
-  duplicate: number;
+  /** The summed wall time of the row's launches; a lower bound when a launch has no span. */
+  runtimeMs: CountValue;
   cost: CostValue | { state: "notApplicable" };
   /** The `partial` suffix of the Cost and Cost / accepted cells; set only on a priced row. */
   costPartial: boolean;
   /** `notApplicable` on a tool row and on a row with no accepted finding; the cell prints `0 accepted` when `accepted` is 0, else `n/a`. */
   costPerAccepted: CostValue | { state: "notApplicable" };
-  priorLaunchesExcluded: number;
+}
+
+/** The responder-yield Total row: each distinct issue of the report once, with its canonical issue's ruling. */
+export interface ReviewYieldTotalValues {
+  unique: number;
+  accepted: number;
+  rejected: number;
+  unresolvedDuplicates: number;
 }
 
 /** One `Rounds past cap` line; `omittedEntries` is the entry cap's count for that line. */
@@ -844,6 +850,7 @@ export interface ReviewHealthValues {
   reviewerTurns: CountValue;
   roundRows: ReviewRoundRowValues[];
   yields: ReviewYieldRowValues[];
+  yieldTotal: ReviewYieldTotalValues;
   pastCap: PastCapRowValues[];
   choices: ReviewChoiceRowValues[];
 }
@@ -993,13 +1000,25 @@ export interface RecoveryValues {
   reviewChurn: ReviewChurnValues;
 }
 
+/** Why a slot has no wall time; `unmeasured` on a timing row holds it as text. */
+export type UnmeasuredReason =
+  | "native without timing"
+  | "not launched"
+  | "no end"
+  | "killed";
+
 export interface RoundTimingRowValues {
   run: number;
   review: string;
   round: number;
   slot: string;
+  startOffsetMs: CountValue;
   wallMs: CountValue;
-  criticalPath: boolean;
+  slackMs: CountValue;
+  critical: boolean;
+  /** The critical slot of a round with an unmeasured slot: the round's true critical slot may be an unmeasured one. */
+  lowerBound: boolean;
+  unmeasured: TextValue;
 }
 
 export interface RoundWorkloadRowValues {
@@ -1013,6 +1032,21 @@ export interface RoundWorkloadRowValues {
   reviewerTurns: CountValue;
 }
 
+/** The identity a reconciliation check compares between two independent sources. */
+export type ReconcileId =
+  | "usage-counted-once"
+  | "drivers-sum"
+  | "yield-total"
+  | "yield-unresolved"
+  | "round-critical";
+
+/** One reconciliation check: `values` are the two numbers it compares, in the units its id names (cents for `drivers-sum`). */
+export interface ReconcileValues {
+  check: ReconcileId;
+  passed: boolean;
+  values: [number, number];
+}
+
 /** The compacted report model that `renderDiagnostics` returns beside the text: the values the text prints, after the fold. Value cells never hold a bare `null`. */
 export type ReportModel =
   | {
@@ -1020,6 +1054,7 @@ export type ReportModel =
       provenance: ProvenanceValues;
       /** The report's warning lines, shared by the Markdown and the JSON. */
       warnings: string[];
+      reconcile: ReconcileValues[];
       summary: SummaryValues;
       reviewHealth: ReviewHealthValues;
       roles: RoleRowValues[];
@@ -1042,9 +1077,10 @@ export type ReportModel =
       invocations: InvocationRowValues[];
       omitted: ListOmitted & {
         findings: number;
-        // The `N more` row of the cost-driver table: its drivers, and how many of them are unpriced.
+        // The `N more` row of the cost-driver table: its drivers, how many of them are unpriced, and its cost per tier.
         costDrivers: number;
         costDriversUnpriced: number;
+        remainderByTier: { tier: DispatchTier; cost: CostValue }[];
         tableRows: Partial<Record<string, number>>;
       };
     }

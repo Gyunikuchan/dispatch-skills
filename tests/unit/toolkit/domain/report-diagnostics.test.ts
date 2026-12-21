@@ -22,6 +22,7 @@ import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolki
 import {
   efficiencyOf,
   FOLD_ORDER,
+  reconcileChecks,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import {
   costPerAcceptedText,
@@ -40,6 +41,7 @@ import type {
   RatioValue,
   RunFacts,
   Usage,
+  YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   CATEGORIES,
@@ -86,6 +88,50 @@ const bare = (overrides: Partial<InvocationFacts> = {}) => {
   const { usage: _usage, ...rest } = invocation(overrides);
 
   return rest;
+};
+
+const YIELD_REVIEW = "review-1234567890abcdef";
+
+interface YieldSeed {
+  row: Pick<YieldRowFacts, "platform"> & Partial<YieldRowFacts>;
+  /** Each issue only this row found, as severity and ruling. */
+  issues?: [
+    "MUST" | "SHOULD" | "CONSIDER",
+    "accepted" | "rejected" | undefined,
+  ][];
+}
+
+/** Yield facts for reviewer rows that each found their own issues. */
+const yieldFacts = (
+  seeds: readonly YieldSeed[]
+): Pick<RunFacts, "reviewYield"> => {
+  let ordinal = 0;
+
+  return {
+    reviewYield: {
+      rows: seeds.map(({ row }) => ({
+        kind: "platform",
+        model: null,
+        effort: null,
+        attempts: [],
+        ...row,
+      })),
+      issues: seeds.flatMap(({ issues = [] }, index) =>
+        issues.map(([severity, ruling]) => {
+          ordinal += 1;
+          const key = `${YIELD_REVIEW}/1/g1/R1-F${String(ordinal).padStart(3, "0")}`;
+
+          return {
+            key,
+            canonical: key,
+            severity,
+            ...(ruling !== undefined && { ruling }),
+            rows: [index],
+          };
+        })
+      ),
+    },
+  };
 };
 
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
@@ -1654,7 +1700,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
 
     const text = render([facts({ roundTiming: timing })]);
     assert.match(text, /review-1234567890abcdef/u);
-    assert.match(text, /claude\[0\].*✓/u);
+    assert.match(text, /claude\[0\].*✓ \|/u);
 
     const unknown = render([
       sanitizeFacts({
@@ -1671,7 +1717,8 @@ test("review timing renders attempts, gaps and compaction without leaking names"
       }),
     ]);
 
-    assert.doesNotMatch(unknown, /✓/u);
+    assert.match(unknown, /claude\[0\].*✓ \(lower bound\)/u);
+    assert.match(unknown, /native\[0\].*not launched/u);
     const review = "review-1234567890abcdef";
 
     const native = { surface: "native" as const };
@@ -1705,9 +1752,16 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     const health = defined(cliText.split("## Review health")[1]);
     assert.match(
       health,
-      /\| review-1234567890abcdef \| 1\/4 \| 7s \(CLI only\) \|/u
+      /\| review-1234567890abcdef \| 1\/4 \| 7s \(lower bound\) \|/u
     );
-    assert.match(cliText, /\| 1 \| codex\[0\] \| — \| — \|/u);
+    assert.match(
+      cliText,
+      /\| 1 \| empty\[0\] \| — \| — \| — \| not launched \|/u
+    );
+    assert.match(
+      cliText,
+      /\| 1 \| native\[0\] \| — \| — \| — \| native without timing \|/u
+    );
   }
 
   // review timing includes retry gaps, ties and invalid endpoints
@@ -1747,21 +1801,22 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     const text = render([sanitizeFacts({ ...facts(), roundTiming: rounds })]);
     assert.match(
       text,
-      /\| review-1234567890abcdef \| 1 \| a\[0\] \| 5s \| ✓ \|/u
+      /\| review-1234567890abcdef \| 1 \| a\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u
     );
     assert.match(
       text,
-      /\| review-1234567890abcdef \| 1 \| b\[0\] \| 1s \| — \|/u
+      /\| review-1234567890abcdef \| 1 \| b\[0\] \| 4s \| 1s \| <1s \| — \|/u
     );
+    // An invalid retry endpoint leaves the slot to its valid attempt.
     assert.match(
       text,
-      /\| review-1234567890abcdef \| 2 \| a\[0\] \| — \| — \|/u
+      /\| review-1234567890abcdef \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u
     );
     assert.match(
       text,
       /\| review-1234567890abcdef \| 3 \| native\[0\] \| — \| — \|/u
     );
-    assert.equal((text.match(/✓/gu) ?? []).length, 1);
+    assert.equal((text.match(/✓/gu) ?? []).length, 2);
     assert.doesNotMatch(text, /slot removal|remove.*slot/iu);
   }
 
@@ -1849,7 +1904,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
       }),
     ]);
 
-    assert.doesNotMatch(text, /private\/path|✓/u);
+    assert.doesNotMatch(text, /private\/path/u);
 
     const timing = defined(
       defined(text.split("### Review round timing")[1]).split(
@@ -1857,8 +1912,12 @@ test("review timing renders attempts, gaps and compaction without leaking names"
       )[0]
     );
 
-    assert.equal((timing.match(/\| — \| — \| — \|/gu) ?? []).length, 2);
-    assert.match(text, /\| a\[0\] \| — \| — \|/u);
+    assert.equal((timing.match(/\| not launched \|/gu) ?? []).length, 2);
+    assert.match(text, /\| a\[0\] \| <1s \| <1s \| <1s \| — \|/u);
+    assert.match(
+      text,
+      /\| b\[0\] \| <1s \| <1s \| <1s \| ✓ \(lower bound\) \|/u
+    );
   }
 });
 
@@ -2213,7 +2272,7 @@ test("response tables reconcile matched input while retaining partial and zero e
   );
   assert.match(
     text,
-    /\| plan review \| host \| host-1 \| unknown \| — \| — \| claude-assistant-message \| 1 \| complete \| 1 \| 80 \| 80\.00 \|/u
+    /\| plan review \| host \| host-1 \| host \| — \| — \| claude-assistant-message \| 1 \| complete \| 1 \| 80 \| 80\.00 \|/u
   );
   assert.match(
     text,
@@ -2643,38 +2702,44 @@ const multiRoundFixture = () => {
         reviewerTurns: 5,
       },
     ],
-    slotYield: [
+    ...yieldFacts([
       {
-        kind: "platform",
-        platform: "codex",
-        model: "gpt-6-sol",
-        raised: { MUST: 2, SHOULD: 3, CONSIDER: 1 },
-        accepted: 5,
-        rejected: 1,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        tokens: 207_000,
-        measured: 2,
-        launched: 2,
-        attempts: [
-          {
-            platform: "codex",
-            model: "gpt-6-sol",
-            effort: "medium",
-            usageSource: "session",
-            usage: { input: 20_000, cacheRead: 60_000, output: 2000, turns: 4 },
-          },
-          {
-            platform: "codex",
-            model: "gpt-6-sol",
-            effort: "medium",
-            usageSource: "session",
-            usage: { input: 30_000, cacheRead: 90_000, output: 3000, turns: 5 },
-          },
+        row: {
+          platform: "codex",
+          model: "gpt-6-sol",
+          effort: "medium",
+          attempts: [
+            {
+              usageSource: "session",
+              usage: {
+                input: 20_000,
+                cacheRead: 60_000,
+                output: 2000,
+                turns: 4,
+              },
+            },
+            {
+              usageSource: "session",
+              usage: {
+                input: 30_000,
+                cacheRead: 90_000,
+                output: 3000,
+                turns: 5,
+              },
+            },
+          ],
+        },
+        issues: [
+          ["MUST", "accepted"],
+          ["MUST", "accepted"],
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+          ["CONSIDER", "rejected"],
         ],
       },
-    ],
+    ]),
+    yieldIssues: { distinct: 6, unresolved: 0 },
   });
 };
 
@@ -2994,7 +3059,7 @@ test("legend: the headers name tokens, cache-read share and source and rate note
   );
   assert.match(
     text,
-    /^\| Stage \| Platform \| Role \| Model \| Effort \| Cost \| Share \| Tokens \(all classes\) \| Cache hit \| LLM turns \| Source and rate notes \|$/mu
+    /^\| Stage \| Platform \| Role \| Agent \| Dispatch role \| Tier \| Model \| Effort \| Cost \| Share \| Cumulative \| Tokens \(all classes\) \| Cache hit \| LLM turns \| Source and rate notes \|$/mu
   );
 });
 
@@ -3167,7 +3232,7 @@ test("Review health consolidates round timing and responder yield and omits empt
   const pricer = testPricer();
 
   const empty = renderDiagnostics(
-    [facts({ reviews: [], roundTiming: [], roundWorkload: [], slotYield: [] })],
+    [facts({ reviews: [], roundTiming: [], roundWorkload: [] })],
     pricer
   ).text;
 
@@ -3201,31 +3266,26 @@ test("Review health consolidates round timing and responder yield and omits empt
             reviewerTurnsUnmeasured: 1,
           },
         ],
-        slotYield: [
+        ...yieldFacts([
           {
-            kind: "platform",
-            platform: "codex",
-            model: "gpt-6-sol",
-            raised: { MUST: 1, SHOULD: 1, CONSIDER: 1 },
-            accepted: 2,
-            rejected: 1,
-            deferred: 0,
-            duplicate: 0,
-            unruled: 0,
-            tokens: 1000,
-            measured: 1,
-            launched: 1,
-            attempts: [
-              {
-                platform: "codex",
-                model: "gpt-6-sol",
-                effort: "medium",
-                usageSource: "session",
-                usage: { input: 900, output: 100, turns: 3 },
-              },
+            row: {
+              platform: "codex",
+              model: "gpt-6-sol",
+              effort: "medium",
+              attempts: [
+                {
+                  usageSource: "session",
+                  usage: { input: 900, output: 100, turns: 3 },
+                },
+              ],
+            },
+            issues: [
+              ["MUST", "accepted"],
+              ["SHOULD", "accepted"],
+              ["CONSIDER", "rejected"],
             ],
           },
-        ],
+        ]),
       }),
     ],
     pricer
@@ -3236,7 +3296,12 @@ test("Review health consolidates round timing and responder yield and omits empt
   );
 
   assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
-  assert.ok(health.includes("| Platform | Model | M/S/C |"));
+  assert.ok(
+    health.includes(
+      "| Platform | Model | Effort | Unique | Exclusive | Shared | M/S/C |"
+    )
+  );
+  assert.ok(health.includes("| Total | — | — | 3 |"));
   assert.match(health, /1\/1\/1/u);
   assert.doesNotMatch(withReview, /### Review CLI attempt spans/u);
 });
@@ -3357,7 +3422,7 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
   assert.match(
     defined(shared.split("## Cost drivers")[1]),
-    /\| code review \| codex \| delegate \| gpt-6-sol \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| 3 \|/u
+    /\| code review \| codex \| delegate \| delegate-1 \| unknown \| reasoning \| gpt-6-sol \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| 3 \|/u
   );
 
   // Root-A / Child-B different models: root gpt-6-sol, child-only claude-haiku-5 with known-zero root turns
@@ -3486,8 +3551,8 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
 });
 
-// NOTE: 17 bytes above the former 14_074 for `verifier-lead` in the utility-tier legend line.
-const BASELINE_MULTI_ROUND_BYTES = 14_091;
+// NOTE: 14_091 bytes before the cost-driver table gained its Agent, Dispatch role, Tier and Cumulative columns; the timing table then gained Start and Slack; the yield table then gained Effort, Unique, Exclusive, Shared, Runtime and a Total row.
+const BASELINE_MULTI_ROUND_BYTES = 14_700;
 
 test("multi-round report stays within its byte ceiling", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
@@ -3582,21 +3647,12 @@ test("folds Tier-2 details before Tier-1 yield and keeps Summary and Cost driver
           round: i + 1,
           calls: { total: 4950, phases },
         })),
-        slotYield: [
+        ...yieldFacts([
           {
-            kind: "platform",
-            platform: "codex",
-            model: "gpt-6-sol",
-            raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
-            accepted: 1,
-            rejected: 0,
-            deferred: 0,
-            duplicate: 0,
-            unruled: 0,
-            measured: 1,
-            launched: 1,
+            row: { platform: "codex", model: "gpt-6-sol" },
+            issues: [["MUST", "accepted"]],
           },
-        ],
+        ]),
       }),
     ],
     testPricer()
@@ -3612,22 +3668,13 @@ test("folds Tier-2 details before Tier-1 yield and keeps Summary and Cost driver
 });
 
 test("yield-heavy overflow folds Tier-2 first and then folds Responder yield last-resort", () => {
-  const slotYield = Array.from({ length: 3500 }, (_, i) => ({
-    kind: "platform" as const,
-    platform: `p${i}`,
-    model: `model-${i}`,
-    raised: { MUST: 1, SHOULD: 2, CONSIDER: 3 },
-    accepted: 1,
-    rejected: 0,
-    deferred: 0,
-    duplicate: 0,
-    unruled: 0,
-    tokens: 1000,
-    measured: 1,
-    launched: 1,
+  const seeds = Array.from({ length: 3500 }, (_, i) => ({
+    row: { platform: `p${i}`, model: `model-${i}` },
+    // SAFETY: the literal tuple widens to string[] without the assertion.
+    issues: [["MUST", "accepted"]] as NonNullable<YieldSeed["issues"]>,
   }));
 
-  const { text } = renderDiagnostics([facts({ slotYield })], testPricer());
+  const { text } = renderDiagnostics([facts(yieldFacts(seeds))], testPricer());
   assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
   assert.match(text, /## Summary/u);
   assert.match(text, /### Spend & Turns by Role/u);
@@ -4036,7 +4083,7 @@ test("Cache hit distinguishes missing vs zero, waste qualifies incomplete denomi
   assert.match(text, /Waste \/ recovery:.*\(partial\)/u);
 });
 
-test("Review health shows per-round rows, CLI-only native span qualifier, unmeasured hostTurns, and uncompacted empty phases", () => {
+test("Review health shows per-round rows, a measured native-then-CLI span, unmeasured hostTurns, and uncompacted empty phases", () => {
   const review = "review-1234567890abcdef";
 
   const { text } = renderDiagnostics(
@@ -4104,7 +4151,7 @@ test("Review health shows per-round rows, CLI-only native span qualifier, unmeas
   );
   assert.match(
     text,
-    /\| review-1234567890abcdef \| 2\/2 \| 3s \(CLI only\) \| — \| 1 \| 0 \| 1 \| — \|/u
+    /\| review-1234567890abcdef \| 2\/2 \| 3s \| — \| 1 \| 0 \| 1 \| — \|/u
   );
   assert.match(text, /\| plan \| ok \| <1s \|/u);
   assert.match(text, /\| delegate \| ok \| <1s \|/u);
@@ -4570,7 +4617,7 @@ test("count value: two runs without a host read share one unavailable response r
   // A gap-only group has no measured unit, so countOf returns UNAVAILABLE and the cell prints `—`; the two units stay in the row count.
   assert.match(
     text,
-    /^\| unattributed \| host \| unavailable \| — \| unavailable \| — \| — \| — \| — \| — \|$/mu
+    /^\| unattributed \| host \| unavailable \| — \| unavailable \| — \| — \| — \| — \|$/mu
   );
 });
 
@@ -6202,6 +6249,7 @@ const tableRowsAfter = (text: string, heading: string) => {
 const JSON_SECTIONS = [
   "provenance",
   "warnings",
+  "reconcile",
   "summary",
   "reviewHealth",
   "roles",
@@ -6224,7 +6272,7 @@ const JSON_SECTIONS = [
 const compactLimit = (text: string) =>
   Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
 
-test("diagnostics json: a full report serialises schema version 2 with the listed sections only", () => {
+test("diagnostics json: a full report serialises schema version 3 with the listed sections only", () => {
   const { model, text } = renderDiagnostics(
     [multiRoundFixture()],
     testPricer()
@@ -6232,7 +6280,7 @@ test("diagnostics json: a full report serialises schema version 2 with the liste
 
   const json = serializeJson(model);
 
-  assert.equal(json.schemaVersion, 2);
+  assert.equal(json.schemaVersion, 3);
   assert.equal(json.truncated, false);
   assert.deepEqual(
     Object.keys(json).toSorted(),
@@ -6487,33 +6535,43 @@ test("diagnostics json: review health numbers, rows and line caps equal the Revi
       assert.equal(cells[7], cellFormatters.countText(expected.recurring));
     }
 
+    // The last row is the Total row, which counts each distinct issue once.
     const yieldRows = tableRowsAfter(text, "### Responder yield");
+    const total = defined(yieldRows.pop());
 
     assert.equal(yieldRows.length, health.yields.length);
 
+    assert.deepEqual(
+      [total[0], total[3], total[7], total[8]],
+      [
+        "Total",
+        String(health.yieldTotal.unique),
+        String(health.yieldTotal.accepted),
+        String(health.yieldTotal.rejected),
+      ]
+    );
+
     for (const [index, cells] of yieldRows.entries()) {
       const expected = defined(health.yields[index]);
-      // The Fix-induced column is present only when a row has fix-induced launches; its absence shifts the counts one cell left.
-      const shift = cells.length === 10 ? 1 : 0;
 
       assert.equal(cells[0], expected.platform);
       assert.equal(cells[1], expected.model);
+      assert.equal(cells[2], expected.effort);
+      assert.equal(cells[3], String(expected.unique));
+      assert.equal(cells[4], String(expected.exclusive));
+      assert.equal(cells[5], String(expected.shared));
+      assert.equal(expected.exclusive + expected.shared, expected.unique);
       assert.equal(
-        cells[2],
+        cells[6],
         `${expected.raised.MUST}/${expected.raised.SHOULD}/${expected.raised.CONSIDER}`
       );
-      assert.equal(cells[3 + shift], String(expected.accepted));
-      assert.equal(cells[4 + shift], String(expected.rejected));
-      assert.equal(cells[5 + shift], String(expected.duplicate));
-      assert.equal(expected.priorLaunchesExcluded, 0);
+      assert.equal(cells[7], String(expected.accepted));
+      assert.equal(cells[8], String(expected.rejected));
       assert.equal(
-        cells[6 + shift],
+        cells[10],
         cellFormatters.yieldCostText(expected.cost, expected.costPartial)
       );
-      assert.equal(
-        cells[7 + shift],
-        cellFormatters.costPerAcceptedText(expected)
-      );
+      assert.equal(cells[11], cellFormatters.costPerAcceptedText(expected));
 
       if ("low" in expected.cost && "low" in expected.costPerAccepted) {
         assert.equal(
@@ -6662,93 +6720,65 @@ const stateFixture = () =>
       }),
     ],
     reviews: [],
-    slotYield: [
+    ...yieldFacts([
       {
-        kind: "platform",
-        platform: "codex",
-        model: "gpt-6-sol",
-        raised: { MUST: 2, SHOULD: 3, CONSIDER: 1 },
-        accepted: 5,
-        rejected: 1,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        fixInduced: 1,
-        priorLaunches: 2,
-        measured: 1,
-        launched: 2,
-        attempts: [
-          {
-            platform: "codex",
-            model: "gpt-6-sol",
-            effort: "medium",
-            usageSource: "session",
-            usage: { input: 20_000, cacheRead: 60_000, output: 2000, turns: 4 },
-          },
+        row: {
+          platform: "codex",
+          model: "gpt-6-sol",
+          effort: "medium",
+          attempts: [
+            {
+              usageSource: "session",
+              usage: {
+                input: 20_000,
+                cacheRead: 60_000,
+                output: 2000,
+                turns: 4,
+              },
+            },
+            {},
+          ],
+        },
+        issues: [
+          ["MUST", "accepted"],
+          ["MUST", "accepted"],
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+          ["CONSIDER", "rejected"],
         ],
       },
       {
-        kind: "platform",
-        platform: "claude",
-        model: "unpriced-model",
-        raised: { MUST: 0, SHOULD: 1, CONSIDER: 0 },
-        accepted: 2,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        measured: 1,
-        launched: 1,
-        attempts: [
-          {
-            platform: "claude",
-            model: "unpriced-model",
-            effort: "medium",
-            usageSource: "session",
-            usage: { input: 5000, output: 500, turns: 2 },
-          },
+        row: {
+          platform: "claude",
+          model: "unpriced-model",
+          effort: "medium",
+          attempts: [
+            {
+              usageSource: "session",
+              usage: { input: 5000, output: 500, turns: 2 },
+            },
+          ],
+        },
+        issues: [
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
         ],
       },
       {
-        kind: "native",
-        platform: "host",
-        model: null,
-        raised: { MUST: 0, SHOULD: 0, CONSIDER: 1 },
-        accepted: 0,
-        rejected: 1,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        measured: 0,
-        launched: 0,
+        row: { kind: "native", platform: "host", model: "native-model" },
+        issues: [["CONSIDER", "rejected"]],
       },
+      { row: { kind: "tool", platform: "toolkit" } },
       {
-        kind: "tool",
-        platform: "toolkit",
-        model: null,
-        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
-        accepted: 0,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        measured: 0,
-        launched: 0,
+        row: { kind: "tool", platform: "review" },
+        issues: [
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+          ["SHOULD", "accepted"],
+        ],
       },
-      {
-        kind: "tool",
-        platform: "review",
-        model: null,
-        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
-        accepted: 3,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        measured: 0,
-        launched: 0,
-      },
-    ],
+    ]),
   });
 
 test("diagnostics json: each yield and role state holds the value its report cell formats", () => {
@@ -6757,9 +6787,8 @@ test("diagnostics json: each yield and role state holds the value its report cel
   const { yields } = json.reviewHealth;
 
   const yieldCells = tableRowsAfter(text, "### Responder yield");
-  const shift = defined(yieldCells[0]).length === 10 ? 1 : 0;
 
-  assert.equal(yieldCells.length, yields.length);
+  assert.equal(yieldCells.length, yields.length + 1);
 
   // Each row is found by its platform and model, so a missing or reordered state fails by name.
   const yieldOf = (platform: string, modelText: string) => {
@@ -6772,7 +6801,7 @@ test("diagnostics json: each yield and role state holds the value its report cel
     return { row: defined(yields[index]), cells: defined(yieldCells[index]) };
   };
 
-  // A priced row: the partial suffix, the prior-generation count and the quotient of the cost by accepted.
+  // A priced row: the partial suffix, a launch with no usage and the quotient of the cost by accepted.
   const priced = yieldOf("codex", "gpt-6-sol");
   const pricedCost = priced.row.cost;
 
@@ -6780,22 +6809,16 @@ test("diagnostics json: each yield and role state holds the value its report cel
   assert.ok("low" in priced.row.costPerAccepted);
   assert.equal(priced.row.costPerAccepted.low, pricedCost.low / 5);
   assert.equal(priced.row.costPartial, true);
-  assert.equal(priced.row.priorLaunchesExcluded, 2);
-  assert.equal(priced.cells[3 + shift], "5");
+  assert.equal(priced.cells[7], "5");
   assert.equal(
-    priced.cells[6 + shift],
+    priced.cells[10],
     cellFormatters.yieldCostText(priced.row.cost, true)
   );
   assert.equal(
-    priced.cells[7 + shift],
+    priced.cells[11],
     cellFormatters.costPerAcceptedText(priced.row)
   );
-  assert.ok(defined(priced.cells[7 + shift]).endsWith(" partial"));
-  assert.ok(
-    defined(priced.cells[8 + shift]).includes(
-      "2 prior-generation launches excluded"
-    )
-  );
+  assert.ok(defined(priced.cells[11]).endsWith(" partial"));
 
   // An unpriced row: `unavailable` prints `—` in both cost cells.
   const unpriced = yieldOf("claude", "unpriced-model");
@@ -6803,29 +6826,30 @@ test("diagnostics json: each yield and role state holds the value its report cel
   assert.deepEqual(unpriced.row.cost, { state: "unavailable" });
   assert.deepEqual(unpriced.row.costPerAccepted, { state: "unavailable" });
   assert.equal(unpriced.row.costPartial, false);
-  assert.equal(unpriced.cells[6 + shift], "—");
-  assert.equal(unpriced.cells[7 + shift], "—");
+  assert.equal(unpriced.cells[10], "—");
+  assert.equal(unpriced.cells[11], "—");
 
-  // A native row with no accepted finding prints `0 accepted`, not `n/a`.
-  const native = yieldOf("host", "native");
+  // A native row with no accepted finding prints `0 accepted`, not `n/a`; its launch has no span.
+  const native = yieldOf("host (native)", "native-model");
 
   assert.equal(native.row.accepted, 0);
   assert.deepEqual(native.row.costPerAccepted, { state: "notApplicable" });
-  assert.equal(native.cells[7 + shift], "0 accepted");
+  assert.equal(native.cells[11], "0 accepted");
 
   // Tool rows: `0 accepted` wins over `n/a` on a row with no accepted finding, and `n/a` otherwise.
   const noAccepted = yieldOf("toolkit", "n/a");
   const withAccepted = yieldOf("review", "n/a");
 
   assert.deepEqual(noAccepted.row.cost, { state: "notApplicable" });
-  assert.equal(noAccepted.cells[6 + shift], "n/a");
-  assert.equal(noAccepted.cells[7 + shift], "0 accepted");
+  assert.deepEqual(noAccepted.row.runtimeMs, { state: "notApplicable" });
+  assert.equal(noAccepted.cells[10], "n/a");
+  assert.equal(noAccepted.cells[11], "0 accepted");
 
   assert.equal(withAccepted.row.accepted, 3);
   assert.deepEqual(withAccepted.row.costPerAccepted, {
     state: "notApplicable",
   });
-  assert.equal(withAccepted.cells[7 + shift], "n/a");
+  assert.equal(withAccepted.cells[11], "n/a");
 
   // Role rows: the limited marker, the unpriced unit and the two usage sources come from their fields.
   const roleTable = tableRowsAfter(text, "### Spend & Turns by Role");
@@ -6872,6 +6896,47 @@ test("diagnostics json: each yield and role state holds the value its report cel
     defined(delegate.cells[9]).startsWith("1 session, 1 stdout"),
     delegate.cells[9]
   );
+});
+
+test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remainder's cost per tier", () => {
+  // Group i takes 500k input tokens at $2 per million: $(30 - i), written to the cent.
+  const { text, model } = renderDiagnostics(
+    [
+      facts({
+        invocations: Array.from({ length: 30 }, (_, i) =>
+          invocation({
+            effort: `e${String(i).padStart(2, "0")}`,
+            dispatchRole: i % 2 === 0 ? "writer" : "explorer",
+            usage: { input: (30 - i) * 500_000, output: 0 },
+          })
+        ),
+      }),
+    ],
+    testPricer()
+  );
+
+  const json = serializeJson(model);
+  const printed = tableRowsAfter(text, "## Cost drivers");
+
+  assert.equal(json.costDrivers.length, 30);
+  assert.equal(json.omitted.costDrivers, 18);
+  assert.equal(printed.length, 13);
+  assert.deepEqual(json.costDrivers.map((d) => d.effort).slice(0, 3), [
+    "e00",
+    "e01",
+    "e02",
+  ]);
+
+  const share = (index: number) =>
+    defined(json.costDrivers[index]).cumulativeShare;
+
+  assert.deepEqual(share(29), { state: "exact", value: 100 });
+
+  // The remainder holds groups 12 to 29: writers $18 down to $2 and explorers $17 down to $1.
+  assert.deepEqual(json.omitted.remainderByTier, [
+    { tier: "utility", cost: { low: 81, high: 81 } },
+    { tier: "coding", cost: { low: 90, high: 90 } },
+  ]);
 });
 
 test("diagnostics json: invocation rows equal the appendix rows the text prints", () => {
@@ -6935,23 +7000,31 @@ test("diagnostics json: cost-driver and agent-table numbers equal their cells on
     const driverRows = tableRowsAfter(text, "## Cost drivers");
 
     assert.ok(drivers.length > 0, "the fixture lists cost drivers");
+    // The JSON holds every group; the text prints the first rows and one remainder row for the rest.
+    const printed = drivers.length - json.omitted.costDrivers;
+
     assert.equal(
       driverRows.length,
-      drivers.length + (json.omitted.costDrivers > 0 ? 1 : 0)
+      printed + (printed < drivers.length ? 1 : 0)
     );
 
-    for (const [index, cells] of driverRows
-      .slice(0, drivers.length)
-      .entries()) {
+    for (const [index, cells] of driverRows.slice(0, printed).entries()) {
       const driver = defined(drivers[index]);
 
       assert.equal(cells[0], driver.stage);
       assert.equal(cells[1], driver.platform);
       assert.equal(cells[2], driver.role);
-      assert.equal(cells[4], driver.effort);
-      assert.equal(cells[7], cellFormatters.countText(driver.tokens));
-      assert.equal(cells[8], cellFormatters.ratioText(driver.cacheHit));
-      assert.equal(cells[9], cellFormatters.countText(driver.llmTurns));
+      assert.equal(cells[3], driver.agent);
+      assert.equal(cells[4], driver.dispatchRole);
+      assert.equal(cells[5], driver.tier);
+      assert.equal(cells[7], driver.effort);
+      assert.equal(
+        cells[10],
+        `${cellFormatters.countText(driver.cumulativeShare)}%`
+      );
+      assert.equal(cells[11], cellFormatters.countText(driver.tokens));
+      assert.equal(cells[12], cellFormatters.ratioText(driver.cacheHit));
+      assert.equal(cells[13], cellFormatters.countText(driver.llmTurns));
     }
 
     const agentRows = tableRowsAfter(
@@ -6994,10 +7067,9 @@ test("diagnostics json: cost-driver and agent-table numbers equal their cells on
         cells[10],
         cellFormatters.countText(expected.matchedUncachedInput)
       );
-      assert.equal(cells[11], perTurnCell(expected.uncachedInputPerResponse));
-      assert.equal(cells[12], perTurnCell(expected.newInputPerTurn));
+      assert.equal(cells[11], perTurnCell(expected.newInputPerTurn));
       assert.equal(
-        cells[13],
+        cells[12],
         cellFormatters.toolCellOf(expected.toolCalls, expected.toolTurns)
       );
     }
@@ -7033,7 +7105,7 @@ test("diagnostics json: a render forced through the byte cut keeps only schemaVe
   const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
 
   assert.deepEqual(serializeDiagnostics(cut.model), {
-    schemaVersion: 2,
+    schemaVersion: 3,
     truncated: true,
   });
   assert.throws(() =>
@@ -7427,6 +7499,228 @@ test("H11: one agent holding most of the run cost across two stages fires with a
   assert.equal(defined(agentLeg[0]).component, "references/verbs/implement.md");
 });
 
+// SECTION: Reconciliation checks
+
+const reconcileOf = (runs: RunFacts[]) => {
+  const { model, text } = renderDiagnostics(runs, testPricer());
+  const { reconcile, warnings } = whole(model);
+
+  return {
+    text,
+    warnings: warnings.filter((w) => w.includes("reconcile ")),
+    failed: reconcile.filter((c) => !c.passed),
+    all: reconcile,
+  };
+};
+
+const rerunKey = (generation: number) =>
+  `${YIELD_REVIEW}/2/g${generation}/R2-F001`;
+
+/** The multi-group fixture plus a round that ran twice: an earlier-generation issue folds into the current one and the slot retried. */
+const rerunFixture = () => {
+  const base = multiRoundFixture();
+  const { rows, issues } = defined(base.reviewYield);
+
+  return {
+    ...base,
+    reviewYield: {
+      rows,
+      issues: [
+        ...issues,
+        ...[1, 2].map((generation) => ({
+          key: rerunKey(generation),
+          canonical: rerunKey(2),
+          severity: "MUST" as const,
+          ruling: "accepted" as const,
+          rows: [0],
+        })),
+      ],
+    },
+    yieldIssues: { distinct: 7, unresolved: 0 },
+    roundTiming: defined(base.roundTiming).map((round) => ({
+      ...round,
+      slots: round.slots.map((timed) => ({
+        ...timed,
+        attempts: [
+          ...timed.attempts,
+          { surface: "cli" as const, startMs: 120_000, endMs: 130_000 },
+        ],
+      })),
+    })),
+  };
+};
+
+test("reconcile: a consistent multi-group fixture with a re-run round records every check passed and prints no warning", () => {
+  const { all, failed, warnings, text } = reconcileOf([rerunFixture()]);
+
+  assert.deepEqual(
+    all.map(({ check, passed }) => [check, passed]),
+    [
+      ["usage-counted-once", true],
+      ["drivers-sum", true],
+      ["yield-total", true],
+      ["yield-unresolved", true],
+      ["round-critical", true],
+    ]
+  );
+  assert.deepEqual([failed, warnings], [[], []]);
+  assert.equal(text.includes("reconcile"), false);
+});
+
+test("reconcile: a usage row found in two runs warns usage-counted-once with both values", () => {
+  const { failed, warnings, text } = reconcileOf([
+    facts({ usageCountedOnce: 2 }),
+  ]);
+
+  assert.deepEqual(failed, [
+    { check: "usage-counted-once", passed: false, values: [2, 0] },
+  ]);
+  assert.deepEqual(warnings, [
+    "- Coverage warning: reconcile usage-counted-once: 2 != 0",
+  ]);
+  assert.ok(text.includes(defined(warnings[0])));
+});
+
+test("reconcile: a yield fold that drops a finding warns yield-total with both values", () => {
+  const base = rerunFixture();
+
+  const { failed, warnings } = reconcileOf([
+    { ...base, yieldIssues: { distinct: 8, unresolved: 0 } },
+  ]);
+
+  assert.deepEqual(failed, [
+    { check: "yield-total", passed: false, values: [8, 7] },
+  ]);
+  assert.deepEqual(warnings, [
+    "- Coverage warning: reconcile yield-total: 8 != 7",
+  ]);
+});
+
+test("reconcile: a duplicate with no finding id warns only yield-unresolved", () => {
+  const base = rerunFixture();
+
+  const { failed } = reconcileOf([
+    { ...base, yieldIssues: { distinct: 7, unresolved: 2 } },
+  ]);
+
+  assert.deepEqual(
+    failed.map(({ check, values }) => [check, values]),
+    [["yield-unresolved", [2, 0]]]
+  );
+});
+
+test("reconcile: a round with no critical slot and no reason warns round-critical", () => {
+  const { failed } = reconcileOf([
+    facts({ roundTiming: [{ review: YIELD_REVIEW, round: 1, slots: [] }] }),
+  ]);
+
+  assert.deepEqual(failed, [
+    { check: "round-critical", passed: false, values: [1, 0] },
+  ]);
+});
+
+test("reconcile: the check function fails drivers that miss the priced total by a cent", () => {
+  const clean = {
+    usageCountedOnce: 0,
+    driverCents: [100, 100],
+    yieldIssues: [3, 3],
+    yieldUnresolved: 0,
+    roundsWithoutCritical: 0,
+  } as const;
+
+  assert.deepEqual(
+    reconcileChecks(clean).filter((c) => !c.passed),
+    []
+  );
+  assert.deepEqual(
+    reconcileChecks({ ...clean, driverCents: [99, 100] }).filter(
+      (c) => !c.passed
+    ),
+    [{ check: "drivers-sum", passed: false, values: [99, 100] }]
+  );
+});
+
+test("context efficiency tables print no Uncached input / turn column", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.equal(text.includes("Uncached input / turn"), false);
+  assert.ok(text.includes("New input / turn"));
+});
+
+// One run whose writer agents each hold `input` tokens of the run's only spend, as host rows and as response entries.
+const writerRun = (agents: readonly string[], input = 100_000) =>
+  facts({
+    startedAt: "2026-11-23T12:00:00Z",
+    invocations: [],
+    hostUsages: [
+      hostUsageWith(
+        agents.map((agent) =>
+          hostAgent({
+            agent,
+            dispatchRole: "writer",
+            models: { "claude-opus-5-5": { input, output: 0 } },
+          })
+        ),
+        {
+          rows: agents.map((agent) => ({
+            stage: "implementation",
+            role: "subagent",
+            agent,
+            dispatchRole: "writer",
+            model: "claude-opus-5-5",
+            effort: null,
+            input,
+            output: 0,
+          })),
+        }
+      ),
+    ],
+  });
+
+test("H11: one agent that dominates both its group and the agent total yields one finding citing both", () => {
+  const found = findingsOf([writerRun(["subagent-1"], 200_000)], "H11");
+
+  assert.equal(found.length, 1);
+  assert.deepEqual(defined(found[0]).sources, {
+    state: "listed",
+    attempts: [],
+    reviews: [],
+    agents: [{ run: 1, id: "subagent-1" }],
+    omitted: { state: "exact", value: 0 },
+    recordKind: "host usage",
+  });
+  assert.match(
+    defined(found[0]).evidence,
+    /claude subagent[^\n]*writer agent subagent-1/u
+  );
+});
+
+test("H11: a two-run report merges a group with the agent row of its own run only", () => {
+  const found = findingsOf(
+    [writerRun(["subagent-1"], 1000), writerRun(["subagent-1"], 200_000)],
+    "H11"
+  );
+
+  assert.equal(found.length, 1);
+  assert.equal(defined(found[0]).run, 2);
+  const { sources } = defined(found[0]);
+
+  assert.deepEqual("agents" in sources && sources.agents, [
+    { run: 2, id: "subagent-1" },
+  ]);
+});
+
+test("H11: a group of several agents keeps its own finding beside each agent finding", () => {
+  const found = findingsOf([writerRun(["subagent-1", "subagent-2"])], "H11");
+
+  const groupOnly = found.filter((f) => !("agents" in f.sources));
+  const agentOnly = found.filter((f) => !("recordKind" in f.sources));
+
+  assert.equal(found.length, 3);
+  assert.equal(groupOnly.length, 1);
+  assert.equal(agentOnly.length, 2);
+});
+
 test("H12: review churn past the cap fires per run and cites the reviews; the other run stays silent", () => {
   const quiet = churnFacts({
     reviews: [1, 2].map((round) => ({
@@ -7642,11 +7936,6 @@ test("response tables: New input / turn adds cache writes to uncached input, and
   const exact = responseRowOf("complete");
   const partial = responseRowOf("partial");
 
-  assert.deepEqual(exact.uncachedInputPerResponse, {
-    state: "exact",
-    value: 10,
-    partial: false,
-  });
   assert.deepEqual(exact.newInputPerTurn, {
     state: "exact",
     value: 15,

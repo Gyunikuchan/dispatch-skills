@@ -23,6 +23,7 @@ import type {
   InvocationFacts,
   RecordKind,
   ReviewFacts,
+  RoleLabel,
   RunFacts,
 } from "./diagnostics-types.ts";
 import { plural } from "./sanitize.ts";
@@ -729,7 +730,9 @@ export interface CostGroup {
   role: string;
   model: string;
   effort: string;
-  dispatchRole: DispatchRole;
+  dispatchRole: RoleLabel;
+  /** The run-qualified agent label, set only when every unit of the group shares it. */
+  agent?: string;
   cost: Cost;
 }
 
@@ -752,8 +755,8 @@ const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
 };
 
 /** The Dispatch file that routes a role's work; host, utility and unmatched roles route through the skill itself. */
-const costComponentOf = (role: DispatchRole) =>
-  COST_COMPONENTS[role] ?? "SKILL.md";
+const costComponentOf = (role: RoleLabel) =>
+  role === "host" ? "SKILL.md" : (COST_COMPONENTS[role] ?? "SKILL.md");
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -772,25 +775,58 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const evidenceOf = (label: string, cost: Cost) =>
     `${label}: ${formatCost(cost)} of ${formatCost(costs.total)} priced run cost (${pct(midOf(cost) / totalMid)}).`;
 
+  const heavyAgents = costs.agents.filter(
+    (a) => a.cost !== undefined && heavy(a.cost)
+  );
+
+  const merged = new Set<AgentRow>();
+
   for (const g of costs.groups.filter((group) => heavy(group.cost))) {
+    const groupEvidence = evidenceOf(
+      `${g.platform} ${g.role} ${g.model} (${g.effort}) in ${g.stage}`,
+      g.cost
+    );
+
+    // NOTE: The group's agent label is run-qualified in a multi-run report; the agent row names its run beside its id.
+    const same = heavyAgents.find(
+      (a) =>
+        !merged.has(a) &&
+        (g.agent === a.id || g.agent === `run ${a.run} ${a.id}`)
+    );
+
+    if (same?.cost === undefined) {
+      add({
+        source: "H11",
+        category: "token-economy",
+        component: costComponentOf(g.dispatchRole),
+        evidence: groupEvidence,
+        impact:
+          "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
+        proposedFix:
+          "Narrow what that role reads and repeats, lower its effort, or route that work to a cheaper model.",
+        sources: { recordKind: "host usage" },
+      });
+
+      continue;
+    }
+
+    merged.add(same);
+
     add({
       source: "H11",
       category: "token-economy",
       component: costComponentOf(g.dispatchRole),
-      evidence: evidenceOf(
-        `${g.platform} ${g.role} ${g.model} (${g.effort}) in ${g.stage}`,
-        g.cost
-      ),
+      evidence: `${groupEvidence} ${evidenceOf(`${same.dispatchRole} agent ${same.id}`, same.cost)}`,
       impact:
-        "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
+        "One agent dominates the run's priced spend, in its group and across its stages; its brief, context or turn count likely drives most of it.",
       proposedFix:
-        "Narrow what that role reads and repeats, lower its effort, or route that work to a cheaper model.",
-      sources: { recordKind: "host usage" },
+        "Narrow that agent's brief and scope, lower its effort, cap its turns, or assign it a cheaper model.",
+      sources: { agents: [same.id], recordKind: "host usage" },
     });
   }
 
-  for (const a of costs.agents) {
-    if (a.cost === undefined || !heavy(a.cost)) {
+  for (const a of heavyAgents.filter((agent) => !merged.has(agent))) {
+    if (a.cost === undefined) {
       continue;
     }
 

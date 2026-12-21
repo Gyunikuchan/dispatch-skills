@@ -1,6 +1,10 @@
 import type { readOpencodeMessages } from "../opencode-db.ts";
 import type { PlatformId } from "../platform-registry.ts";
-import type { DispatchRole, LaunchRecord } from "./dispatch-role.ts";
+import type {
+  DispatchRole,
+  LaunchRecord,
+  LaunchScope,
+} from "./dispatch-role.ts";
 
 export const HOST_ROLES = ["host", "subagent"] as const;
 
@@ -214,6 +218,8 @@ export type UsageRow = Counters & {
   copilot?: CopilotEvidence;
   skipResponse?: true;
   dispatchRole?: DispatchRole;
+  /** A call of the advisor model that the main model made inside its own turn. */
+  advisor?: true;
 };
 
 export type HostUsageRow = {
@@ -233,6 +239,7 @@ export type HostUsageRow = {
     parent?: string;
     copilot?: CopilotEvidence;
     dispatchRole?: DispatchRole;
+    advisor?: true;
   };
 
 export type HostUnavailable = (typeof HOST_UNAVAILABLE)[number];
@@ -275,6 +282,8 @@ export interface HostUsageQuery {
   // The launch records of the rendered session and its folder name match each subagent's launch prompt.
   launches?: readonly LaunchRecord[];
   sessionName?: string;
+  /** The design session of an increment: its folder name and `child-orchestrator` records also match a subagent's launch prompt. */
+  parentLaunches?: LaunchScope | undefined;
   sessionId: string;
   startMs: number;
   endMs: number;
@@ -283,6 +292,14 @@ export interface HostUsageQuery {
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
   budget: ReadBudget;
+}
+
+/** The span of one host session that another run of the same report already counts. */
+export interface HostWindow {
+  platform: PlatformId | null;
+  hostId: string;
+  startMs: number;
+  endMs: number;
 }
 
 export interface DelegateQuery {
@@ -313,6 +330,8 @@ export interface HostUsageResult {
   rows: (UsageRow & { stage: HostStage })[];
   /** Raw platform ids of the descendant sessions this read covered; in memory only, so a dedup can drop them from the report. */
   childSessionIds?: string[];
+  /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
+  subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
   response?: { basis: HostResponseBasis; limited?: true };
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;

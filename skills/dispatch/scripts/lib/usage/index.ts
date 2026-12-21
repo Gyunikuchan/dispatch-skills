@@ -9,7 +9,11 @@ import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { readAgySqliteGenMetadata } from "./agy.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
-import type { DispatchRole, LaunchRecord } from "./dispatch-role.ts";
+import type {
+  DispatchRole,
+  LaunchRecord,
+  LaunchScope,
+} from "./dispatch-role.ts";
 import { MAX_TOTAL_BYTES, phaseAt, readErrorReason } from "./read.ts";
 import {
   mergeCopilot,
@@ -32,6 +36,7 @@ import type {
   HostUsageFs,
   HostUsageRow,
   HostUsageResult,
+  HostWindow,
   Milestone,
   PhaseMilestone,
   ToolTally,
@@ -87,7 +92,6 @@ const foldHostRows = (
 
   for (const r of rows) {
     if (
-      r.copilot &&
       hasText(r.responseActor) &&
       !aliases.has(r.responseActor) &&
       aliases.size < room
@@ -106,22 +110,25 @@ const foldHostRows = (
       role: HostRole;
       rows: UsageRow[];
       agent?: string;
+      advisor: boolean;
     }
   >();
 
   for (const r of rows) {
     const phase = phaseAt(phases, r.atMs);
     const role = hostRoleOf(r.role);
-    const agent = r.copilot ? aliases.get(r.responseActor ?? "") : undefined;
+    const agent = aliases.get(r.responseActor ?? "");
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
     const stage = effectiveStageOf(r);
-    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}`;
+    const advisor = r.advisor === true;
+    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}\0${advisor}`;
 
     const group = groups.get(gKey) ?? {
       stage,
       phase,
       role,
       rows: [],
+      advisor,
       ...(agent !== undefined && { agent }),
     };
 
@@ -246,6 +253,7 @@ const foldHostRows = (
         ...(!(maxDepth === undefined) && { maxDepth }),
         stage: group.stage,
         ...(group.agent !== undefined && { agent: group.agent }),
+        ...(group.advisor && { advisor: true as const }),
         ...(parent !== undefined && group.agent !== undefined && { parent }),
         ...(copilot !== undefined && { copilot }),
         ...(!(group.phase === undefined) && { phase: group.phase }),
@@ -446,6 +454,10 @@ interface HostUsageInput {
   phases?: readonly PhaseMilestone[];
   launches?: readonly LaunchRecord[];
   sessionName?: string;
+  /** The design session of an increment: its `child-orchestrator` launches also match. */
+  parentLaunches?: LaunchScope | undefined;
+  /** Spans of host sessions that other runs of the report already count; this read drops the rows inside them. */
+  excludeWindows?: readonly HostWindow[] | undefined;
   /** Read this host session instead of the one the environment names; the same id checks apply. */
   sessionId?: string;
   /** Labels earlier host sessions of the same report already used; this read numbers its labels after them. */
@@ -471,7 +483,14 @@ export const readHostRaw = (
   fsPort: HostUsageFs,
   adapters: HostAdapters = USAGE_ADAPTERS
 ): HostUsageResult => {
-  const { sessionId: namedSession, aliasStart, roundPhases, ...query } = input;
+  const {
+    sessionId: namedSession,
+    aliasStart,
+    roundPhases,
+    excludeWindows = [],
+    ...query
+  } = input;
+
   const adapter = platform ? adapters[platform] : undefined;
 
   if (!adapter) {
@@ -494,7 +513,7 @@ export const readHostRaw = (
   }
 
   try {
-    return adapter.read(
+    const result = adapter.read(
       {
         ...query,
         sessionId,
@@ -503,6 +522,21 @@ export const readHostRaw = (
       },
       fsPort
     );
+
+    // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
+    const owned = (row: UsageRow) =>
+      excludeWindows.some(
+        (window) =>
+          window.platform === platform &&
+          (window.hostId === sessionId ||
+            window.hostId === row.responseActor) &&
+          row.atMs >= window.startMs &&
+          row.atMs <= window.endMs
+      );
+
+    return excludeWindows.length > 0
+      ? { ...result, rows: result.rows.filter((row) => !owned(row)) }
+      : result;
   } catch (error) {
     return { rows: [], unavailable: readErrorReason(error) };
   }

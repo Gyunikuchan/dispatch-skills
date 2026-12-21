@@ -484,7 +484,8 @@ export const collectCopilotUsage: (
         dispatchRole: dispatchRoleOf(
           hasText(actor) ? launchPrompts.get(actor) : undefined,
           query.sessionName,
-          query.launches
+          query.launches,
+          query.parentLaunches
         ),
       }),
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),

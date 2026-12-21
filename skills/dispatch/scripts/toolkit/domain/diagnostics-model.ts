@@ -38,17 +38,18 @@ import {
 } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
 import {
-  addYield,
   completeDelegateResponses,
   DASH,
   DELEGATE_CHILD_PREFIX,
   isSessionDelegate,
   LIST_CAPS,
   NA,
+  yieldRowKey,
 } from "./diagnostics-types.ts";
 import type {
   AgentRow,
   AgentResponseRowValues,
+  RoleLabel,
   CollectionHealthValues,
   ProvenanceValues,
   RecoveryValues,
@@ -58,6 +59,7 @@ import type {
   InvocationRowValues,
   PhaseRowValues,
   RoundTimingRowValues,
+  UnmeasuredReason,
   RoundWorkloadRowValues,
   TokenPlatformRowValues,
   TokenStageRowValues,
@@ -67,6 +69,9 @@ import type {
   ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
+  ReviewYieldTotalValues,
+  ReconcileId,
+  ReconcileValues,
   RoleCoverageValues,
   SummaryValues,
   TextValue,
@@ -84,10 +89,10 @@ import type {
   ReportModel,
   RetroObservation,
   RunFacts,
-  SlotYieldAttempt,
-  SlotYieldFacts,
   TurnRowValues,
   Usage,
+  YieldIssueFacts,
+  YieldRowFacts,
 } from "./diagnostics-types.ts";
 import { plural } from "./sanitize.ts";
 
@@ -254,6 +259,7 @@ const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
 
 const UNAVAILABLE_RATIO: RatioValue = { state: "unavailable" };
 const UNAVAILABLE_TEXT: TextValue = { state: "unavailable" };
+const NOT_APPLICABLE_TEXT: TextValue = { state: "notApplicable" };
 const NOT_APPLICABLE_RATIO: RatioValue = { state: "notApplicable" };
 
 export const cacheHitOf = (
@@ -336,6 +342,10 @@ export interface Unit {
   cost: Cost | undefined;
   row: boolean;
   dispatchRole?: DispatchRole;
+  /** The run-qualified label the agent table prints; absent when the source names no agent. */
+  agent?: string;
+  /** A call of the advisor model inside its parent agent's turn; the unit keeps its parent's role and tier. */
+  advisor?: true;
 }
 
 /** The usage samples of the units that report usage; token columns and cost read the same units. */
@@ -430,7 +440,15 @@ const delegateFallbackUsage = (i: {
     : delegateFallbackUsageFor({ ...i, usage: i.usage });
 
 const invocationUnits = (
-  i: Omit<SlotYieldAttempt, "effort" | "usage"> & {
+  i: Pick<
+    InvocationFacts,
+    | "platform"
+    | "model"
+    | "usageSource"
+    | "reportedModels"
+    | "reportedModelAmbiguous"
+    | "coverage"
+  > & {
     dispatchRole?: DispatchRole | undefined;
     effort?: string | null | undefined;
     usage?: Usage | undefined;
@@ -439,7 +457,8 @@ const invocationUnits = (
   stage: string,
   phase: string | undefined,
   pricer: Pricer | undefined,
-  onDate: string | undefined
+  onDate: string | undefined,
+  agent?: string
 ) => {
   const out: Unit[] = [];
   const { usage } = i;
@@ -464,6 +483,7 @@ const invocationUnits = (
       configured,
       ...(cleanPart && { usage: cleanPart }),
       ...opt("dispatchRole", i.dispatchRole),
+      ...opt("agent", agent),
       ...(!(usage?.reasoningInOutput === undefined) && {
         reasoningInOutput: usage.reasoningInOutput,
       }),
@@ -533,8 +553,20 @@ const pricedCostOf = (run: RunFacts, i: InvocationFacts, pricer: Pricer) => {
     : undefined;
 };
 
-export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
+/** The label prefix that keeps the same agent label of different runs apart; empty for a single run. */
+const runPrefixOf = (index: number, runCount: number) =>
+  runCount > 1 ? `run ${index + 1} ` : "";
+
+/** The units of one run; its agent labels carry the run prefix of a multi-run report. */
+export const unitsOf = (
+  run: RunFacts,
+  pricer: Pricer | undefined,
+  runPrefix = ""
+) => {
   const out: Unit[] = [];
+  // NOTE: An invocation gets the label `registerResponse` gives its first non-child response: `<role>-<n>` in first-seen order per role, one label for every unit of the invocation.
+  const labels = new Map<string, string>();
+  const ordinals = new Map<string, number>();
 
   for (const record of run.hostUsages ?? []) {
     for (const h of record.rows) {
@@ -548,6 +580,8 @@ export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
         configured: false,
         usage: h,
         ...opt("dispatchRole", h.dispatchRole),
+        ...(hasText(h.agent) && { agent: `${runPrefix}${h.agent}` }),
+        ...(h.advisor === true && { advisor: true as const }),
         ...(!(h.reasoningInOutput === undefined) && {
           reasoningInOutput: h.reasoningInOutput,
         }),
@@ -562,19 +596,44 @@ export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
       continue;
     }
 
+    const named = i.responses?.find(
+      (r) => hasText(r.agent) && !r.agent.startsWith(DELEGATE_CHILD_PREFIX)
+    );
+
+    let label: string | undefined;
+
+    if (named?.agent !== undefined) {
+      const ordinal = (ordinals.get(named.role) ?? 0) + 1;
+
+      label = labels.get(named.agent);
+
+      if (label === undefined) {
+        label = `${named.role}-${ordinal}`;
+        labels.set(named.agent, label);
+        ordinals.set(named.role, ordinal);
+      }
+    }
+
     out.push(
       ...invocationUnits(
         { ...i, usage: measured(i) },
         stageForPhase(run, i.phase),
         i.phase,
         pricer,
-        run.startedAt
+        run.startedAt,
+        label === undefined ? undefined : `${runPrefix}${label}`
       )
     );
   }
 
   return out;
 };
+
+/** Each run's units, with agent labels qualified by run as the agent table prints them. */
+const runUnitsOf = (runs: readonly RunFacts[], pricer: Pricer | undefined) =>
+  runs.map((run, index) =>
+    unitsOf(run, pricer, runPrefixOf(index, runs.length))
+  );
 
 /** Unified turn rows across host, subagents, delegates, and delegate-child responses without duplicating cost/tokens. */
 // oxlint-disable-next-line eslint/complexity -- rows branch per unit usage, response role and coverage.
@@ -688,18 +747,6 @@ const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
   ...(agentRow.cost?.priced === true && { cost: costValueOf(agentRow.cost) }),
   costPartial: agentRow.costPartial,
 });
-
-const yieldModelOf = (
-  kind: string,
-  model: string | null | undefined,
-  isToolRow: boolean
-) => {
-  if (kind === "native") {
-    return "native";
-  }
-
-  return isToolRow ? NA : (model ?? DASH);
-};
 
 const ROLE_LABELS = {
   host: "Host",
@@ -905,7 +952,7 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
 export const costCoverage = (
   runs: readonly RunFacts[],
   pricer: Pricer | undefined,
-  units: readonly Unit[] = runs.flatMap((run) => unitsOf(run, pricer))
+  units: readonly Unit[] = runUnitsOf(runs, pricer).flat()
 ) => {
   const costs = costsOf(units);
 
@@ -1174,7 +1221,7 @@ const registerResponse = (
       }
     : {
         ...rest,
-        agent: runCount > 1 ? `run ${index + 1} ${label}` : label,
+        agent: `${runPrefixOf(index, runCount)}${label}`,
         run: index + 1,
         id: label,
       };
@@ -1442,12 +1489,17 @@ const groupResponses = (
     ...responseTotals(entries),
   }));
 
-/** The one Dispatch role of a group's records; records that disagree, or lack the field, give `unknown`. */
+/** The one Dispatch role of a group's records, `host` for host records; records that disagree, or lack the field, give `unknown`. */
 const groupDispatchRole = (
-  entries: readonly { dispatchRole?: DispatchRole | undefined }[]
-): DispatchRole => {
-  const roles = new Set(
-    entries.map((entry) => entry.dispatchRole ?? "unknown")
+  entries: readonly {
+    role?: string;
+    dispatchRole?: DispatchRole | undefined;
+  }[]
+): RoleLabel => {
+  const roles = new Set<RoleLabel>(
+    entries.map((entry) =>
+      entry.role === "host" ? "host" : (entry.dispatchRole ?? "unknown")
+    )
   );
 
   const [only] = roles;
@@ -1665,7 +1717,6 @@ const hasPartialCost = (unit: Unit) =>
 
 /** The review keys of a run with their round numbers, records and cap; the last recorded cap wins, as in H2, and round.json supplies it even when no findings.json exists. */
 const reviewRoundsOf = (run: RunFacts) => {
-  const crit = criticalPathOf([run]);
   const timing = run.roundTiming ?? [];
   const workload = run.roundWorkload ?? [];
 
@@ -1679,12 +1730,9 @@ const reviewRoundsOf = (run: RunFacts) => {
     const reviews = run.reviews.filter((r) => (r.phase ?? DASH) === key);
     const timed = timing.filter((t) => t.review === key);
     const worked = workload.filter((w) => w.review === key);
-    const critical = crit.filter((c) => c.review === key);
 
     const rounds = [
-      ...new Set(
-        [...reviews, ...worked, ...timed, ...critical].map((r) => r.round)
-      ),
+      ...new Set([...reviews, ...worked, ...timed].map((r) => r.round)),
     ].toSorted((a, b) => a - b);
 
     const cap = [...reviews, ...timed]
@@ -1692,7 +1740,7 @@ const reviewRoundsOf = (run: RunFacts) => {
       .toSorted((a, b) => a.round - b.round)
       .at(-1)?.cap;
 
-    return { key, reviews, timed, worked, critical, rounds, cap };
+    return { key, reviews, timed, worked, rounds, cap };
   });
 };
 
@@ -1956,7 +2004,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     collectionCoverage = "observed";
   }
 
-  const runUnits = runs.map((run) => unitsOf(run, pricer));
+  const runUnits = runUnitsOf(runs, pricer);
   const allUnits = runUnits.flat();
   const totalCost = sumCost(costsOf(allUnits));
   const wasteSum = sumCost(costsOf(wasteUnits));
@@ -2048,50 +2096,6 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
   return finishRecovery();
 };
 
-const criticalPathOf = (runs: readonly RunFacts[]) =>
-  runs.flatMap((run) =>
-    (run.roundTiming ?? []).map(({ review, round, slots }) => {
-      let first = Infinity;
-      let last = -Infinity;
-      let finishingSlot: string | null = null;
-
-      for (const { slot, attempts } of slots) {
-        if (slot === DASH) {
-          return { review, round, elapsedMs: null, finishingSlot: null };
-        }
-
-        for (const { surface, startMs, endMs } of attempts) {
-          if (surface === "native") {
-            continue;
-          }
-
-          if (
-            surface !== "cli" ||
-            startMs === undefined ||
-            endMs === undefined ||
-            endMs < startMs
-          ) {
-            return { review, round, elapsedMs: null, finishingSlot: null };
-          }
-
-          first = Math.min(first, startMs);
-
-          if (endMs > last) {
-            last = endMs;
-            finishingSlot = slot;
-          }
-        }
-      }
-
-      return {
-        review,
-        round,
-        elapsedMs: finishingSlot === null ? null : last - first,
-        finishingSlot,
-      };
-    })
-  );
-
 /** Efficiency from sanitized observations. Ratios use only events with paired input. */
 export const efficiencyOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
   const { rows: responses, unlabelled } = responseEvidence(runs);
@@ -2126,7 +2130,19 @@ export const efficiencyOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
       noLabel: noLabelCountOf(unlabelled),
     },
     recovery: recoveryOf(runs, pricer),
-    criticalPath: criticalPathOf(runs),
+    criticalPath: runs.flatMap((run) =>
+      (run.roundTiming ?? []).map((round) => {
+        const { critical, wallMs, lowerBound } = roundSpanOf(round);
+        const exact = critical !== undefined && !lowerBound;
+
+        return {
+          review: round.review,
+          round: round.round,
+          elapsedMs: exact ? defined(wallMs) : null,
+          finishingSlot: exact ? critical.name : null,
+        };
+      })
+    ),
     reviewOutcomes: rounds.length
       ? {
           rounds: rounds.length,
@@ -2232,10 +2248,6 @@ const agentResponseValuesOf = (
   coverage: g.coverage,
   matchedObserved: countOf([g.matchedObserved ?? undefined]),
   matchedUncachedInput: countOf([g.matchedUncachedInput ?? undefined]),
-  uncachedInputPerResponse: perTurnRatio(
-    g.uncachedInputPerResponse,
-    g.coverage
-  ),
   newInputPerTurn: perTurnRatio(g.newInputPerResponse, g.coverage),
   model: g.model,
   cost: costValueOf(g.cost),
@@ -2256,6 +2268,21 @@ const overviewPhase = (p: PhaseFacts) => {
 /** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
 const reviewLabel = (run: RunFacts, key: string) =>
   reviewSubjectKey(key) ?? phaseName(run, key);
+
+/** A row's runtime: the summed span of its launches, a lower bound when some launch has none, unavailable when none has. */
+const yieldRuntimeOf = (
+  launches: number,
+  untimed: number,
+  ms: number
+): CountValue => {
+  if (untimed === launches) {
+    return UNAVAILABLE_COUNT;
+  }
+
+  return untimed
+    ? { state: "lowerBound", value: ms, unmeasured: untimed }
+    : { state: "exact", value: ms };
+};
 
 /** The value of the `Cost / accepted` cell: no meaning on a tool row or with no accepted finding. */
 const costPerAcceptedValueOf = (
@@ -2377,10 +2404,6 @@ const isGrounding = (o: RetroObservation) => o.id.startsWith("grounding-");
 /** The phase timing columns, in table order. */
 const PHASE_TIMING_KEYS = ["wallMs", "driverMs", "hostMs", "userMs"] as const;
 
-/** One review-yield row per kind, platform and model. */
-const yieldKey = (row: SlotYieldFacts) =>
-  [row.kind, row.platform, row.model ?? ""].join("\0");
-
 const unitGroupOf = (u: Unit, key: string) => {
   const units: Unit[] = [];
 
@@ -2392,13 +2415,14 @@ const unitGroupOf = (u: Unit, key: string) => {
     model: u.model,
     effort: u.effort,
     configured: u.configured,
+    advisor: u.advisor === true,
     units,
     tokens: 0,
   };
 };
 
-/** Row units grouped by stage, platform, role, model, effort and configured flag, in first-seen order. */
-const unitGroupsOf = (units: readonly Unit[]) => {
+/** Row units grouped by stage, platform, role, model, effort, configured flag and advisor flag, in first-seen order; `byAgent` also splits them by agent and Dispatch role. */
+const unitGroupsOf = (units: readonly Unit[], byAgent = false) => {
   const groups = new Map<string, ReturnType<typeof unitGroupOf>>();
 
   for (const u of units) {
@@ -2413,6 +2437,8 @@ const unitGroupsOf = (units: readonly Unit[]) => {
       u.model,
       u.effort,
       String(u.configured),
+      String(u.advisor === true),
+      ...(byAgent ? [u.agent ?? "", u.dispatchRole ?? ""] : []),
     ].join("\0");
 
     const group = groups.get(key) ?? unitGroupOf(u, key);
@@ -2428,16 +2454,36 @@ const unitGroupsOf = (units: readonly Unit[]) => {
   return [...groups.values()];
 };
 
-/** Ranked cost-driver groups: up to 5 listed groups plus one remainder row, with their shares; `null` with no priced cost or tokens. */
+/** The sum of a remainder's printed shares; a remainder with no numeric share keeps the state its groups share. */
+const sharesSumOf = (
+  shares: readonly (number | typeof NA | null)[]
+): number | typeof NA | null => {
+  const parts = shares.filter((s) => typeof s === "number");
+
+  if (parts.length > 0) {
+    return parts.reduce((n, s) => n + s, 0);
+  }
+
+  return shares.includes(NA) ? NA : null;
+};
+
+/** Every cost-driver group by agent, ranked by cost with unpriced groups last by tokens, plus the rows the table prints: all of up to `driversAll` groups, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
-  const all = unitGroupsOf(units).map((g) => {
+  const all = unitGroupsOf(units, true).map((g) => {
     const cost = sumCost(costsOf(g.units));
+    const first = defined(g.units[0]);
+
+    const dispatchRole: RoleLabel =
+      first.role === "host" ? "host" : (first.dispatchRole ?? "unknown");
 
     return {
       ...g,
       cost,
       mid: cost.priced ? midOf(cost) : 0,
       hasUsage: g.units.some((u) => u.usage),
+      agent: first.agent ?? DASH,
+      dispatchRole,
+      tier: tierOf(first),
     };
   });
 
@@ -2459,49 +2505,80 @@ export const costDriversOf = (units: readonly Unit[]) => {
     ...all.filter((g) => !g.cost.priced).toSorted(byTokens),
   ];
 
-  const listed = ordered.slice(0, 5);
-  const rest = ordered.slice(5);
-  const display = [...listed];
+  const shares = computeShares(ordered);
+  let running = 0;
 
-  const restUnpriced = hasPriced
-    ? rest.filter((g) => !g.cost.priced).length
-    : 0;
+  const cumulative = shares.map((share) =>
+    typeof share === "number" ? (running += share) : share
+  );
 
-  if (rest.length > 0) {
-    const label = restUnpriced
-      ? `${rest.length} more (${restUnpriced} unpriced)`
-      : `${rest.length} more`;
+  const reached = cumulative.findIndex(
+    (c) => typeof c === "number" && c / 100 >= LIST_CAPS.driversShare
+  );
 
-    display.push({
-      key: "\u00FF",
-      stage: label,
-      platform: NA,
-      role: NA,
-      model: NA,
-      effort: NA,
-      configured: false,
-      units: rest.flatMap((g) => g.units),
-      tokens: rest.reduce((n, g) => n + g.tokens, 0),
-      cost: sumCost(costsOf(rest.flatMap((g) => g.units))),
-      mid: 0,
-      hasUsage: rest.some((g) => g.hasUsage),
-    });
-  }
+  const printed =
+    ordered.length <= LIST_CAPS.driversAll
+      ? ordered.length
+      : Math.min(
+          LIST_CAPS.driversMax,
+          Math.max(
+            LIST_CAPS.driversMin,
+            reached === -1 ? ordered.length : reached + 1
+          )
+        );
 
-  const shares = computeShares(display);
+  const rest = ordered.slice(printed);
+  const restUnits = rest.flatMap((g) => g.units);
+  const restShare = sharesSumOf(shares.slice(printed));
+  const unpriced = rest.filter((g) => !g.cost.priced).length;
+
+  const remainder =
+    rest.length === 0
+      ? []
+      : [
+          {
+            group: {
+              stage: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
+              platform: NA,
+              role: NA,
+              agent: NA,
+              dispatchRole: NA,
+              tier: NA,
+              model: NA,
+              effort: NA,
+              configured: false,
+              advisor: false,
+              units: restUnits,
+              tokens: rest.reduce((n, g) => n + g.tokens, 0),
+              cost: sumCost(costsOf(restUnits)),
+              hasUsage: rest.some((g) => g.hasUsage),
+            },
+            share: restShare,
+            cumulative: typeof restShare === "number" ? running : restShare,
+          },
+        ];
 
   return {
-    display,
-    shares,
-    drivers: listed.map((g, idx): CostDriverValues => ({
+    display: [...ordered.slice(0, printed), ...remainder.map((r) => r.group)],
+    shares: [...shares.slice(0, printed), ...remainder.map((r) => r.share)],
+    cumulative: [
+      ...cumulative.slice(0, printed),
+      ...remainder.map((r) => r.cumulative),
+    ],
+    drivers: ordered.map((g, idx): CostDriverValues => ({
       stage: g.stage,
       platform: g.platform,
       role: g.role,
+      agent: g.agent,
+      dispatchRole: g.dispatchRole,
+      tier: g.tier,
       model: g.model,
       effort: g.effort,
       configured: g.configured,
+      advisor: g.advisor,
       cost: costValueOf(g.cost),
       share: shareValueOf(shares[idx] ?? null),
+      cumulativeShare: shareValueOf(cumulative[idx] ?? null),
       tokens: g.hasUsage
         ? { state: "exact", value: g.tokens }
         : { state: "unavailable" },
@@ -2510,7 +2587,17 @@ export const costDriversOf = (units: readonly Unit[]) => {
     })),
     more:
       rest.length > 0
-        ? { count: rest.length, unpriced: restUnpriced }
+        ? {
+            count: rest.length,
+            unpriced,
+            byTier: TIERS.flatMap((tier) => {
+              const own = restUnits.filter((u) => tierOf(u) === tier);
+
+              return own.length > 0
+                ? [{ tier, cost: sumCost(costsOf(own)) }]
+                : [];
+            }),
+          }
         : undefined,
   };
 };
@@ -2538,13 +2625,16 @@ type PlatformRow = Foldable & {
 
 export const configuredModelOf = (
   model: string,
-  configured: boolean | undefined
+  configured: boolean | undefined,
+  advisor?: boolean
 ) => {
   if (model === DASH) {
     return DASH;
   }
 
-  return configured === true ? `${model} (configured)` : model;
+  const label = configured === true ? `${model} (configured)` : model;
+
+  return advisor === true ? `${label} (advisor)` : label;
 };
 
 export const unique = (values: readonly string[]) =>
@@ -2608,41 +2698,79 @@ export const costNotesOf = (r: TokenRow) => [
 
 type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
 
-/** Each slot of a round: its label, its wall span (`undefined` when an attempt has no valid span), and whether it ends last. */
-export const timingSlotsOf = (round: RoundTiming) => {
-  const spans = round.slots.map((slot) => {
-    const invalid =
-      slot.attempts.length === 0 ||
-      slot.attempts.some(
-        (a) =>
-          a.startMs === undefined ||
-          a.endMs === undefined ||
-          a.endMs < a.startMs
-      );
+/** Why a slot with no valid attempt is unmeasured: a native slot without a matched span, else a killed, unended or unlaunched CLI attempt. */
+const unmeasuredReasonOf = (
+  attempts: RoundTiming["slots"][number]["attempts"]
+): UnmeasuredReason => {
+  if (attempts.some((a) => a.surface === "native")) {
+    return "native without timing";
+  }
 
-    return invalid
-      ? undefined
-      : {
-          start: Math.min(...slot.attempts.map((a) => defined(a.startMs))),
-          end: Math.max(...slot.attempts.map((a) => defined(a.endMs))),
-        };
+  const started = attempts.filter((a) => a.startMs !== undefined);
+
+  if (started.some((a) => a.wrapUp === true || a.outcome === "timeout")) {
+    return "killed";
+  }
+
+  return started.length > 0 ? "no end" : "not launched";
+};
+
+/**
+ * The one critical-path computation. A slot spans its earliest valid start to its latest valid end; the slot that ends last is critical,
+ * and a round with an unmeasured slot marks it a lower bound. Offsets run from the round's first start, slack to the critical end.
+ */
+export const timingSlotsOf = (round: RoundTiming) => {
+  const spans = round.slots.map(({ attempts }) => {
+    const valid = attempts.flatMap((a) =>
+      a.startMs !== undefined && a.endMs !== undefined && a.endMs >= a.startMs
+        ? [{ start: a.startMs, end: a.endMs }]
+        : []
+    );
+
+    return valid.length
+      ? {
+          start: Math.min(...valid.map((v) => v.start)),
+          end: Math.max(...valid.map((v) => v.end)),
+        }
+      : undefined;
   });
 
-  const latest = spans.every(Boolean)
-    ? spans.findIndex(
-        (span) =>
-          defined(span).end === Math.max(...spans.map((x) => defined(x).end))
-      )
-    : -1;
+  const timed = spans.flatMap((span) => span ?? []);
+  const first = Math.min(...timed.map((span) => span.start));
+  const last = Math.max(...timed.map((span) => span.end));
+  const latest = spans.findIndex((span) => span?.end === last);
 
-  return round.slots.map((slot, i) => ({
-    slot:
-      slot.responder === undefined
-        ? slot.slot
-        : `${slot.slot} → ${slot.responder}`,
-    wallMs: spans[i] && spans[i].end - spans[i].start,
-    critical: i === latest,
-  }));
+  return round.slots.map((slot, i) => {
+    const span = spans[i];
+    const critical = i === latest;
+
+    return {
+      slot:
+        slot.responder === undefined
+          ? slot.slot
+          : `${slot.slot} → ${slot.responder}`,
+      name: slot.slot,
+      startOffsetMs: span && span.start - first,
+      wallMs: span && span.end - span.start,
+      slackMs: span && last - span.end,
+      critical,
+      lowerBound: critical && timed.length < spans.length,
+      unmeasured: span ? undefined : unmeasuredReasonOf(slot.attempts),
+    };
+  });
+};
+
+/** A round's critical slot and its wall (first start to critical end); `lowerBound` when any slot is unmeasured. */
+const roundSpanOf = (round: RoundTiming) => {
+  const slots = timingSlotsOf(round);
+  const critical = slots.find((slot) => slot.critical);
+
+  return {
+    critical,
+    wallMs:
+      critical && defined(critical.startOffsetMs) + defined(critical.wallMs),
+    lowerBound: slots.some((slot) => slot.unmeasured !== undefined),
+  };
 };
 
 const countCell = (n: number | undefined): CountValue =>
@@ -2884,6 +3012,7 @@ export const sectionsOf = (
       model: DASH,
       effort: DASH,
       configured: false,
+      advisor: false,
       samples: rest.flatMap((r) => r.samples),
       measured: 0,
       launched: 0,
@@ -2898,75 +3027,147 @@ export const sectionsOf = (
     };
   };
 
-  // Review health data
-  const yields = new Map<string, SlotYieldFacts>();
-  const yieldUnits = new Map<string, Unit[]>();
+  // Review health data: issue keys are run-unique, so the runs' yield facts merge by union.
+  const yieldBuckets = new Map<
+    string,
+    {
+      row: YieldRowFacts;
+      units: Unit[];
+      held: Set<string>;
+      runtimeMs: number;
+      untimed: number;
+      attempts: YieldRowFacts["attempts"][number][];
+    }
+  >();
+
+  const yieldIssues = new Map<string, YieldIssueFacts>();
 
   for (const run of runs) {
-    for (const yRow of run.slotYield ?? []) {
-      const key = yieldKey(yRow);
+    const buckets = (run.reviewYield?.rows ?? []).map((row) => {
+      const key = yieldRowKey(row);
 
-      const units = (yRow.attempts ?? []).flatMap((a) =>
-        invocationUnits(a, "code review", undefined, pricer, run.startedAt)
-      );
+      const bucket = yieldBuckets.get(key) ?? {
+        row,
+        units: [],
+        held: new Set<string>(),
+        runtimeMs: 0,
+        untimed: 0,
+        attempts: [],
+      };
 
-      if (units.length) {
-        yieldUnits.set(key, [...(yieldUnits.get(key) ?? []), ...units]);
+      yieldBuckets.set(key, bucket);
+      bucket.attempts.push(...row.attempts);
+
+      for (const attempt of row.attempts) {
+        bucket.units.push(
+          ...invocationUnits(
+            {
+              ...attempt,
+              platform: row.platform,
+              model: row.model ?? DASH,
+              effort: row.effort,
+            },
+            "code review",
+            undefined,
+            pricer,
+            run.startedAt
+          )
+        );
+
+        const span =
+          attempt.startMs === undefined || attempt.endMs === undefined
+            ? -1
+            : attempt.endMs - attempt.startMs;
+
+        if (span < 0) {
+          bucket.untimed += 1;
+        } else {
+          bucket.runtimeMs += span;
+        }
       }
 
-      const current = yields.get(key);
+      return bucket;
+    });
 
-      if (!current) {
-        yields.set(key, {
-          ...yRow,
-          raised: { ...yRow.raised },
-          ...(yRow.attempts && { attempts: [...yRow.attempts] }),
-        });
-        continue;
+    for (const issue of run.reviewYield?.issues ?? []) {
+      yieldIssues.set(issue.canonical, issue);
+
+      for (const index of issue.rows) {
+        buckets[index]?.held.add(issue.canonical);
       }
-
-      addYield(current, yRow);
     }
   }
 
-  const yieldRows = [...yields.values()].toSorted(
-    (a, b) =>
-      a.kind.localeCompare(b.kind) ||
-      a.platform.localeCompare(b.platform) ||
-      (a.model ?? "").localeCompare(b.model ?? "")
-  );
+  const holders = new Map<string, number>();
 
-  const yieldEntries = yieldRows.map((entry) => {
-    const units = yieldUnits.get(yieldKey(entry)) ?? [];
-    const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
-    const isToolRow = entry.kind === "tool";
+  for (const { held } of yieldBuckets.values()) {
+    for (const key of held) {
+      holders.set(key, (holders.get(key) ?? 0) + 1);
+    }
+  }
 
-    const costPartial =
-      entry.measured < entry.launched ||
-      units.some((u) => (u.coverage?.length ?? 0) > 0) ||
-      units.some((u) => u.cost !== undefined && !u.cost.priced);
+  const rulingCount = (
+    keys: Iterable<string>,
+    ruling: "accepted" | "rejected"
+  ) =>
+    [...keys].filter((key) => yieldIssues.get(key)?.ruling === ruling).length;
 
-    // A tool row has no launch and no cost, so its cost cells are `n/a` through the value.
-    const value: ReviewYieldRowValues = {
-      platform: entry.platform,
-      model: yieldModelOf(entry.kind, entry.model, isToolRow),
-      raised: entry.raised,
-      fixInduced: entry.fixInduced ?? 0,
-      accepted: entry.accepted,
-      rejected: entry.rejected,
-      duplicate: entry.duplicate,
-      cost: isToolRow ? { state: "notApplicable" } : costValueOf(totalCost),
-      costPartial: totalCost.priced && costPartial,
-      costPerAccepted: costPerAcceptedValueOf(
-        entry.accepted,
-        isToolRow,
-        totalCost
-      ),
-      priorLaunchesExcluded: entry.priorLaunches ?? 0,
-    };
+  const yieldEntries = [...yieldBuckets.values()]
+    .map(({ row, units, held, runtimeMs, untimed, attempts }) => {
+      const isToolRow = row.kind === "tool";
+      const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
+      const raised = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
+      const accepted = rulingCount(held, "accepted");
+      const exclusive = [...held].filter((key) => holders.get(key) === 1);
 
-    return { entry, units, totalCost, value };
-  });
+      for (const key of held) {
+        raised[defined(yieldIssues.get(key)).severity] += 1;
+      }
+
+      const costPartial =
+        attempts.some((a) => a.usage === undefined) ||
+        units.some((u) => (u.coverage?.length ?? 0) > 0) ||
+        units.some((u) => u.cost !== undefined && !u.cost.priced);
+
+      const value: ReviewYieldRowValues = {
+        platform:
+          row.kind === "native" ? `${row.platform} (native)` : row.platform,
+        model: isToolRow ? NA : (row.model ?? DASH),
+        effort: row.effort ?? (isToolRow ? NA : DASH),
+        unique: held.size,
+        exclusive: exclusive.length,
+        shared: held.size - exclusive.length,
+        raised,
+        accepted,
+        rejected: rulingCount(held, "rejected"),
+        runtimeMs: isToolRow
+          ? { state: "notApplicable" }
+          : yieldRuntimeOf(attempts.length, untimed, runtimeMs),
+        cost: isToolRow ? { state: "notApplicable" } : costValueOf(totalCost),
+        costPartial: totalCost.priced && costPartial,
+        costPerAccepted: costPerAcceptedValueOf(accepted, isToolRow, totalCost),
+      };
+
+      return { units, totalCost, value };
+    })
+    .toSorted(
+      (a, b) =>
+        b.value.unique - a.value.unique ||
+        b.value.accepted - a.value.accepted ||
+        a.value.platform.localeCompare(b.value.platform) ||
+        a.value.model.localeCompare(b.value.model) ||
+        a.value.effort.localeCompare(b.value.effort)
+    );
+
+  const yieldTotal: ReviewYieldTotalValues = {
+    unique: holders.size,
+    accepted: rulingCount(holders.keys(), "accepted"),
+    rejected: rulingCount(holders.keys(), "rejected"),
+    unresolvedDuplicates: runs.reduce(
+      (n, run) => n + (run.yieldIssues?.unresolved ?? 0),
+      0
+    ),
+  };
 
   const timing = runs.flatMap((run, idx) =>
     (run.roundTiming ?? []).map((t) => ({ ...t, run: idx + 1 }))
@@ -2982,7 +3183,7 @@ export const sectionsOf = (
     reviews.length > 0 ||
     timing.length > 0 ||
     workload.length > 0 ||
-    yieldRows.length > 0 ||
+    yieldEntries.length > 0 ||
     runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
 
   const pastCapRows: PastCapRowValues[] = [];
@@ -2994,7 +3195,7 @@ export const sectionsOf = (
     round: number;
     totalRounds: number;
     wallMs: number | undefined;
-    cliOnly: boolean;
+    lowerBound: boolean;
     hostTurns?: number;
     reviewerTurns?: number;
     reviewerTurnsUnmeasured?: number;
@@ -3009,7 +3210,6 @@ export const sectionsOf = (
       reviews: rList,
       timed: tList,
       worked: wList,
-      critical: cList,
       rounds: roundNums,
       cap,
     } of reviewRoundsOf(run)) {
@@ -3041,20 +3241,15 @@ export const sectionsOf = (
         const rev = rList.find((r) => r.round === rn);
         const wl = wList.find((w) => w.round === rn);
         const tm = tList.find((t) => t.round === rn);
-        const cp = cList.find((c) => c.round === rn);
-
-        const hasNativeUntimed =
-          tm?.slots.some((s) =>
-            s.attempts.some((a) => a.surface === "native")
-          ) ?? false;
+        const span = tm && roundSpanOf(tm);
 
         roundEntries.push({
           run: runIndex + 1,
           review,
           round: rn,
           totalRounds,
-          wallMs: cp?.elapsedMs ?? undefined,
-          cliOnly: hasNativeUntimed,
+          wallMs: span?.wallMs,
+          lowerBound: span?.lowerBound ?? false,
           ...opt("hostTurns", wl?.hostTurns),
           ...opt("reviewerTurns", wl?.reviewerTurns),
           ...opt("reviewerTurnsUnmeasured", wl?.reviewerTurnsUnmeasured),
@@ -3130,7 +3325,7 @@ export const sectionsOf = (
     round: e.round,
     totalRounds: e.totalRounds,
     wallMs: countOf([e.wallMs]),
-    cliOnly: e.cliOnly,
+    lowerBound: e.lowerBound,
     hostTurns: countOf([e.hostTurns]),
     reviewerTurns: reviewerCountOf([e]),
     accepted: countOf([e.accepted]),
@@ -3162,6 +3357,7 @@ export const sectionsOf = (
     platformRows,
     mergePlatforms,
     yieldEntries,
+    yieldTotal,
     timing,
     workload,
     hasReviewHealth,
@@ -3174,6 +3370,7 @@ export const sectionsOf = (
       ...reviewHeader,
       roundRows: roundRows.slice(0, fold.health),
       yields: yieldEntries.slice(0, fold.yield).map((y) => y.value),
+      yieldTotal,
       pastCap: pastCapCut.kept,
       choices: choiceLines.flatMap((line) =>
         keptChoices.has(line) ? [line.row] : []
@@ -3201,7 +3398,7 @@ export const sectionsOf = (
         stage: r.stage,
         platform: r.platform,
         role: r.role,
-        model: configuredModelOf(r.model, r.configured),
+        model: configuredModelOf(r.model, r.configured, r.advisor),
         effort:
           r.effort === DASH
             ? UNAVAILABLE_TEXT
@@ -3245,8 +3442,14 @@ export const sectionsOf = (
           review: round.review,
           round: round.round,
           slot: slot.slot,
+          startOffsetMs: countCell(slot.startOffsetMs),
           wallMs: countCell(slot.wallMs),
-          criticalPath: slot.critical,
+          slackMs: countCell(slot.slackMs),
+          critical: slot.critical,
+          lowerBound: slot.lowerBound,
+          unmeasured: slot.unmeasured
+            ? { state: "value", value: slot.unmeasured }
+            : NOT_APPLICABLE_TEXT,
         }))
       ),
     workloadValues: (fold: Fold): RoundWorkloadRowValues[] =>
@@ -3347,6 +3550,42 @@ export const effectiveDayText = (days: readonly (string | null)[]) => {
   return labels.join(", ") || undefined;
 };
 
+/** A group names an agent only when every unit of it carries the same label. */
+const agentOf = (units: readonly Unit[]) => {
+  const [agent, ...rest] = new Set(units.map((u) => u.agent));
+
+  return agent !== undefined && rest.length === 0 ? { agent } : {};
+};
+
+/** What the five reconciliation checks compare; each `expected` pair holds two numbers that independent sources must agree on. */
+export interface ReconcileInput {
+  usageCountedOnce: number;
+  /** Cents: the printed driver rows plus the remainder, and the run's priced total. */
+  driverCents: readonly [number, number];
+  /** The distinct issues the findings files hold, and the Total Unique the yield rows build. */
+  yieldIssues: readonly [number, number];
+  yieldUnresolved: number;
+  roundsWithoutCritical: number;
+}
+
+const checkOf = (
+  check: ReconcileId,
+  values: readonly [number, number]
+): ReconcileValues => ({
+  check,
+  passed: values[0] === values[1],
+  values: [values[0], values[1]],
+});
+
+/** The reconciliation identities: a usage row counted in one run, drivers that sum to the total, a yield Total that matches the findings files, no unresolved duplicate, and a critical slot or reason in every round. */
+export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
+  checkOf("usage-counted-once", [input.usageCountedOnce, 0]),
+  checkOf("drivers-sum", input.driverCents),
+  checkOf("yield-total", input.yieldIssues),
+  checkOf("yield-unresolved", [input.yieldUnresolved, 0]),
+  checkOf("round-critical", [input.roundsWithoutCritical, 0]),
+];
+
 /** Every value of the report before compaction, from each run's sanitized facts. */
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
 export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
@@ -3364,7 +3603,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       .map((o) => ({ ...o, run: index + 1 }))
   );
 
-  const runUnits = runs.map((run) => unitsOf(run, pricer));
+  const runUnits = runUnitsOf(runs, pricer);
   const allUnits = runUnits.flat();
 
   const turnRowsByRun = runs.map((run, idx) =>
@@ -3391,6 +3630,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           model: g.model,
           effort: g.effort,
           dispatchRole: groupDispatchRole(g.units),
+          ...agentOf(g.units),
           cost: sumCost(costsOf(g.units)),
         })),
       agents: efficiency.agents.rows.filter((a) => a.run === idx + 1),
@@ -3737,6 +3977,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   };
 
   const sections = sectionsOf(runs, efficiency, grounding, runUnits, pricer);
+  const drivers = costDriversOf(allUnits);
   const copilotRows = copilotRowsOf(runs);
   const hostCut = capList(hosts, LIST_CAPS.hosts);
 
@@ -3771,6 +4012,29 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
   );
 
+  const centsOf = (costs: readonly Cost[]) =>
+    Math.round(100 * costs.reduce((n, c) => n + (c.priced ? midOf(c) : 0), 0));
+
+  const reconcile = reconcileChecks({
+    usageCountedOnce: sum(runs.map((run) => run.usageCountedOnce)) ?? 0,
+    driverCents: [
+      centsOf((drivers?.display ?? []).map((g) => g.cost)),
+      centsOf([total]),
+    ],
+    yieldIssues: [
+      sum(runs.map((run) => run.yieldIssues?.distinct)) ?? 0,
+      sections.yieldTotal.unique,
+    ],
+    yieldUnresolved: sections.yieldTotal.unresolvedDuplicates,
+    roundsWithoutCritical: sections.timing.filter((round) => {
+      const slots = timingSlotsOf(round);
+
+      return !slots.some(
+        (slot) => slot.critical || slot.unmeasured !== undefined
+      );
+    }).length,
+  });
+
   // The warning lines print as bullets; the Markdown and the JSON share them.
   const warnings = [
     ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
@@ -3782,6 +4046,13 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ...(scope.partial
       ? [`- Coverage warning: partial (${scope.reasons.join(", ")})`]
       : []),
+    ...reconcile.flatMap((r) =>
+      r.passed
+        ? []
+        : [
+            `- Coverage warning: reconcile ${r.check}: ${r.values[0]} != ${r.values[1]}`,
+          ]
+    ),
     ...(runs.some((r) =>
       (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
     )
@@ -3864,6 +4135,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     collectionCounts,
     retroStates,
     warnings,
+    reconcile,
     provenance,
     recoveryValues,
     efficiency,
@@ -3878,7 +4150,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     stageGroups,
     stageShares: computeShares(stageGroups),
     summaryValues,
-    drivers: costDriversOf(allUnits),
+    drivers,
     sections,
     copilotRows,
     pricer,
@@ -3918,6 +4190,7 @@ export const reportModel = (
     truncated: false,
     provenance: data.provenance,
     warnings: data.warnings,
+    reconcile: data.reconcile,
     summary: data.summaryValues,
     reviewHealth: sections.reviewHealthValues(fold),
     roles: data.roleGroups.map((g, i) => ({
@@ -3985,6 +4258,10 @@ export const reportModel = (
       findings: findings.length - shown.keep,
       costDrivers: drivers?.more?.count ?? 0,
       costDriversUnpriced: drivers?.more?.unpriced ?? 0,
+      remainderByTier: (drivers?.more?.byTier ?? []).map(({ tier, cost }) => ({
+        tier,
+        cost: costValueOf(cost),
+      })),
       tableRows,
     },
   };

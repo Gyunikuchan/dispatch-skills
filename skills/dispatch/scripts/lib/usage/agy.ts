@@ -498,7 +498,8 @@ const collectAgyUsage: (
         hostRow.dispatchRole = dispatchRoleOf(
           launchPrompt,
           query.sessionName,
-          query.launches
+          query.launches,
+          query.parentLaunches
         );
       }
 

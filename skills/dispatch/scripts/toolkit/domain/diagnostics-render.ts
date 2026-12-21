@@ -55,6 +55,7 @@ import type {
   PastCapRowValues,
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
+  ReviewYieldTotalValues,
   CountValue,
   CostValue,
   Finding,
@@ -304,7 +305,11 @@ const liftedRateNote = (units: readonly Unit[]) => {
     : undefined;
 };
 
-/** Ranked `## Cost drivers` section (up to 5 stage/platform/role/model/effort groups plus remainder). */
+/** The cumulative share cell: the running percentage, or the state that prints `n/a` or `—`. */
+const cumulativeText = (percent: number | typeof NA | null) =>
+  typeof percent === "number" ? `${percent}%` : (percent ?? DASH);
+
+/** Ranked `## Cost drivers` section: every group of up to 10, else the rows to 80% cumulative share (5 to 12) and one remainder row with its cost per tier. */
 const costDriverLines = (
   drivers: ReturnType<typeof costDriversOf>,
   units: readonly Unit[]
@@ -314,6 +319,7 @@ const costDriverLines = (
   }
 
   const note = liftedRateNote(units);
+  const { more } = drivers;
 
   return [
     "## Cost drivers",
@@ -322,10 +328,14 @@ const costDriverLines = (
       "Stage",
       "Platform",
       "Role",
+      "Agent",
+      "Dispatch role",
+      "Tier",
       "Model",
       "Effort",
       ":Cost",
       "Share",
+      ":Cumulative",
       ":Tokens (all classes)",
       ":Cache hit",
       ":LLM turns",
@@ -336,15 +346,25 @@ const costDriverLines = (
         g.stage,
         g.platform,
         g.role,
-        configuredModelOf(g.model, g.configured),
+        g.agent,
+        g.dispatchRole,
+        g.tier,
+        configuredModelOf(g.model, g.configured, g.advisor),
         g.effort,
         formatCost(g.cost),
         shareBar(drivers.shares[idx] ?? null),
+        cumulativeText(drivers.cumulative[idx] ?? null),
         g.hasUsage ? num(g.tokens) : DASH,
         ratioText(cacheHitOf(g.units)),
         countText(countOf(g.units.map((u) => u.usage?.turns))),
-        [...knownSourceNotes(g.units), ...rateNotes(g.units)].join(", ") ||
-          "none",
+        [
+          // NOTE: the remainder row is the last row; it names its cost per tier.
+          ...(more !== undefined && idx === drivers.display.length - 1
+            ? more.byTier.map((t) => `${t.tier} ${formatCost(t.cost)}`)
+            : []),
+          ...knownSourceNotes(g.units),
+          ...rateNotes(g.units),
+        ].join(", ") || "none",
       ])
     ),
     ...(note === undefined || note === "" ? [] : ["", note]),
@@ -364,7 +384,6 @@ const responseCells = (
   entry.coverage === "unknown" ? "unavailable" : entry.coverage,
   observedNumber(entry.matchedObserved),
   observedNumber(entry.matchedUncachedInput),
-  perTurnText(entry.uncachedInputPerResponse),
   perTurnText(entry.newInputPerResponse),
   toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
@@ -415,6 +434,15 @@ const churnLines = (churn: ReviewChurnValues) =>
 const labelled = (label: string, value: TextValue) =>
   value.state === "value" ? [`${label}: ${value.value}`] : [];
 
+/** The critical cell of a measured slot; a lower bound names that the slot is the latest of the measured ones only. */
+const criticalMarkOf = (slot: { critical: boolean; lowerBound: boolean }) => {
+  if (!slot.critical) {
+    return DASH;
+  }
+
+  return slot.lowerBound ? "✓ (lower bound)" : "✓";
+};
+
 const roundTimingLines = (
   rounds: NonNullable<RunFacts["roundTiming"]>,
   limit: number | undefined
@@ -424,7 +452,15 @@ const roundTimingLines = (
   const lines = [
     "### Review round timing",
     "",
-    ...tableHeader(["Review", ":Round", "Slot", ":Wall", "Critical path"]),
+    ...tableHeader([
+      "Review",
+      ":Round",
+      "Slot",
+      ":Start",
+      ":Wall",
+      ":Slack",
+      "Critical path",
+    ]),
   ];
 
   for (const round of kept) {
@@ -434,8 +470,10 @@ const roundTimingLines = (
           round.review,
           String(round.round),
           slot.slot,
+          formatDuration(slot.startOffsetMs),
           formatDuration(slot.wallMs),
-          slot.critical ? "✓" : DASH,
+          formatDuration(slot.slackMs),
+          slot.unmeasured ?? criticalMarkOf(slot),
         ])
       );
     }
@@ -478,10 +516,10 @@ export const costPerAcceptedText = (
     ? "0 accepted"
     : yieldCostText(yieldValue.costPerAccepted, yieldValue.costPartial);
 
-/** A round's wall-span cell; `(CLI only)` marks a span that excludes native rounds. */
-const spanTextOf = (wallMs: CountValue, cliOnly: boolean) =>
+/** A round's wall-span cell; `(lower bound)` marks a span that excludes an unmeasured slot. */
+const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
   wallMs.state === "exact"
-    ? `${formatDuration(wallMs.value)}${cliOnly ? " (CLI only)" : ""}`
+    ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
     : DASH;
 
 const TIMING_COLS = ["Wall", "Driver", "Host", "User wait"] as const;
@@ -503,15 +541,28 @@ const responseColumns = [
   "Coverage",
   ":Matched turns",
   ":Matched uncached input",
-  ":Uncached input / turn",
   ":New input / turn",
   ":Tool calls (tool turns)",
 ];
 
-const yieldLineOf = (
-  { entry, units, totalCost, value }: Sections["yieldEntries"][number],
-  showFixInduced: boolean
-) => {
+/** A yield runtime cell: the summed span, `≥` when a launch has no span, `—` when none has, `n/a` on a tool row. */
+const runtimeText = (value: CountValue) => {
+  if (value.state === "exact") {
+    return formatDuration(value.value);
+  }
+
+  if (value.state === "lowerBound") {
+    return `≥${formatDuration(value.value)}`;
+  }
+
+  return value.state === "unavailable" ? DASH : NA;
+};
+
+const yieldLineOf = ({
+  units,
+  totalCost,
+  value,
+}: Sections["yieldEntries"][number]) => {
   const models = [
     ...new Set(
       units
@@ -527,27 +578,47 @@ const yieldLineOf = (
       ...totalCost.reasons,
       ...rateNotes(units),
       ...knownSourceNotes(units),
-      ...(models.length && models.some((m) => m !== entry.model)
+      ...(models.length && models.some((m) => m !== value.model)
         ? [`reported: ${models.join(", ")}`]
-        : []),
-      ...(value.priorLaunchesExcluded > 0
-        ? [`${value.priorLaunchesExcluded} prior-generation launches excluded`]
         : []),
     ].join(", ") || "none";
 
   return row([
-    entry.platform,
+    value.platform,
     value.model,
-    `${entry.raised.MUST}/${entry.raised.SHOULD}/${entry.raised.CONSIDER}`,
-    ...(showFixInduced ? [String(entry.fixInduced ?? 0)] : []),
+    value.effort,
+    String(value.unique),
+    String(value.exclusive),
+    String(value.shared),
+    `${value.raised.MUST}/${value.raised.SHOULD}/${value.raised.CONSIDER}`,
     String(value.accepted),
     String(value.rejected),
-    String(value.duplicate),
+    runtimeText(value.runtimeMs),
     yieldCostText(value.cost, value.costPartial),
     costPerAcceptedText(value),
     costNotes,
   ]);
 };
+
+/** The Total row counts each distinct issue once; its Exclusive, Shared, M/S/C, Runtime and cost cells have no total. */
+const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
+  row([
+    "Total",
+    DASH,
+    DASH,
+    String(total.unique),
+    DASH,
+    DASH,
+    DASH,
+    String(total.accepted),
+    String(total.rejected),
+    DASH,
+    DASH,
+    DASH,
+    total.unresolvedDuplicates > 0
+      ? plural(total.unresolvedDuplicates, "unresolved duplicate")
+      : "none",
+  ]);
 
 /** The sections below the Summary, formatted from `sectionsOf` per fold. */
 // oxlint-disable-next-line eslint/complexity -- section text branches per run count, fault presence, and fold state.
@@ -571,11 +642,7 @@ const sectionText = (
     s.phaseRows.some((r) => r.timing[idx] !== undefined)
   );
 
-  const showFixInduced = s.yieldEntries.some(
-    ({ entry }) => (entry.fixInduced ?? 0) > 0
-  );
-
-  const yieldLines = s.yieldEntries.map((y) => yieldLineOf(y, showFixInduced));
+  const yieldLines = s.yieldEntries.map(yieldLineOf);
 
   const pastCapLineOf = (line: PastCapRowValues) =>
     `- Rounds past cap: ${singleRun ? "" : `run ${line.run} `}${line.review} (cap ${line.cap}): ${cappedText({ kept: line.rounds.map((r) => `R${r.round} ${r.cause}`), omitted: line.omittedEntries })}`;
@@ -601,7 +668,7 @@ const sectionText = (
       ...(singleRun ? [] : [String(v.run)]),
       v.review,
       `${v.round}/${v.totalRounds}`,
-      spanTextOf(v.wallMs, v.cliOnly),
+      spanTextOf(v.wallMs, v.lowerBound),
       countText(v.hostTurns),
       countText(v.reviewerTurns),
       countText(v.accepted),
@@ -653,16 +720,20 @@ const sectionText = (
         ...tableHeader([
           "Platform",
           "Model",
+          "Effort",
+          ":Unique",
+          ":Exclusive",
+          ":Shared",
           "M/S/C",
-          ...(showFixInduced ? [":Fix-induced"] : []),
           ":Accepted",
           ":Rejected",
-          ":Dup",
+          ":Runtime",
           ":Cost",
           ":Cost / accepted",
           "Notes",
         ]),
         ...yieldLines.slice(0, fold.yield),
+        yieldTotalLineOf(s.yieldTotal),
         ...foldNote(fold.yield, yieldLines.length, "yield rows"),
         ""
       );
@@ -739,7 +810,7 @@ const sectionText = (
               entry.stage,
               entry.platform,
               entry.role,
-              configuredModelOf(entry.model, entry.configured),
+              configuredModelOf(entry.model, entry.configured, entry.advisor),
               entry.effort,
               ...sampleCells(entry.samples),
               coverageRow(entry),

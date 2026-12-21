@@ -59,7 +59,27 @@ const DEFAULT_DIR = ".scratch/dispatch-skills";
 const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+
+/** Section keys that name more than one stored value; any other key names the top-level `reportData` key of the same name. */
+const SECTION_MAP = new Map<string, (report: JsonRecord) => JsonValue>([
+  [
+    "yield",
+    (report) => {
+      const health = report["reviewHealth"];
+
+      return isRecord(health)
+        ? {
+            yields: health["yields"] ?? null,
+            yieldTotal: health["yieldTotal"] ?? null,
+          }
+        : null;
+    },
+  ],
+  ["drivers", (report) => report["costDrivers"] ?? null],
+  ["timing", (report) => report["roundTiming"] ?? null],
+  ["reconcile", (report) => report["reconcile"] ?? null],
+]);
 
 const FOLDER_TIME_RE =
   /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
@@ -162,7 +182,15 @@ const parseFinding = (value: unknown, index: number) => {
   } satisfies TriageFinding;
 };
 
-const parseSession = (folder: string, text: string): Session => {
+interface Skipped {
+  folder: string;
+  skipped: string;
+}
+
+type ReportEntry = { folder: string; report: JsonRecord } | Skipped;
+
+/** Parses a stored report that this script can read: an object of the current schema that is not truncated. */
+const parseReport = (folder: string, text: string): ReportEntry => {
   let parsed: unknown;
 
   try {
@@ -189,6 +217,17 @@ const parseSession = (folder: string, text: string): Session => {
     };
   }
 
+  return { folder, report: parsed };
+};
+
+const parseSession = (folder: string, text: string): Session => {
+  const entry = parseReport(folder, text);
+
+  if ("skipped" in entry) {
+    return entry;
+  }
+
+  const parsed = entry.report;
   const { findings } = parsed;
 
   if (!Array.isArray(findings)) {
@@ -210,27 +249,133 @@ const parseSession = (folder: string, text: string): Session => {
   }
 };
 
-/** Reads `<dir>/<session>/diagnostics.json` for every session folder; a folder that cannot yield findings becomes a skipped entry. */
-export const loadSessions = (ports: Ports, dir: string): Session[] =>
+const readEach = <T extends Skipped | object>(
+  ports: Ports,
+  targets: { folder: string; file: string }[],
+  parse: (folder: string, text: string) => T
+): (T | Skipped)[] =>
+  targets.map(({ folder, file }) => {
+    let text: string | null;
+
+    try {
+      text = ports.readText(file);
+    } catch (error) {
+      return {
+        folder,
+        skipped: `unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+
+    return text === null
+      ? { folder, skipped: "no diagnostics.json" }
+      : parse(folder, text);
+  });
+
+const sessionTargets = (ports: Ports, dir: string) =>
   ports
     .listDirs(dir)
     .toSorted()
-    .map((folder) => {
-      let text: string | null;
+    .map((folder) => ({
+      folder,
+      file: `${dir}/${folder}/diagnostics.json`,
+    }));
 
-      try {
-        text = ports.readText(`${dir}/${folder}/diagnostics.json`);
-      } catch (error) {
-        return {
-          folder,
-          skipped: `unreadable: ${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
+/** Reads `<dir>/<session>/diagnostics.json` for every session folder; a folder that cannot yield findings becomes a skipped entry. */
+export const loadSessions = (ports: Ports, dir: string): Session[] =>
+  readEach(ports, sessionTargets(ports, dir), parseSession);
 
-      return text === null
-        ? { folder, skipped: "no diagnostics.json" }
-        : parseSession(folder, text);
-    });
+/** Reads the stored reports of one session folder (`session`) or of every session under `dir`. */
+export const loadReports = (
+  ports: Ports,
+  dir: string,
+  session?: string
+): ReportEntry[] => {
+  if (session === undefined) {
+    return readEach(ports, sessionTargets(ports, dir), parseReport);
+  }
+
+  const folder = session.replaceAll("\\", "/").replace(/\/+$/u, "");
+
+  return readEach(
+    ports,
+    [
+      {
+        folder: folder.split("/").pop() ?? folder,
+        file: `${folder}/diagnostics.json`,
+      },
+    ],
+    parseReport
+  );
+};
+
+/** The section of one stored report, or `null` when that report lacks it. */
+export const sectionOf = (report: JsonRecord, key: string): JsonValue =>
+  SECTION_MAP.get(key)?.(report) ?? report[key] ?? null;
+
+/** Rejects a section key that no map entry or loaded report names; returns the error text. */
+const unknownSection = (key: string, entries: ReportEntry[]) => {
+  const topLevel = new Set(
+    entries.flatMap((entry) =>
+      "report" in entry ? Object.keys(entry.report) : []
+    )
+  );
+
+  if (SECTION_MAP.has(key) || topLevel.has(key)) {
+    return null;
+  }
+
+  return `Unknown section "${key}"; section keys: ${[...SECTION_MAP.keys()].join(", ")}; top-level keys: ${[...topLevel].toSorted().join(", ")}\n`;
+};
+
+/** Prints one section per session: a heading, then the section as JSON; a skipped session prints one skip line. */
+export const renderSections = (entries: ReportEntry[], key: string) =>
+  entries
+    .map((entry) =>
+      "skipped" in entry
+        ? `## ${entry.folder}\nskipped: ${entry.skipped}\n`
+        : `## ${entry.folder}\n${JSON.stringify(sectionOf(entry.report, key), null, 2)}\n`
+    )
+    .join("\n");
+
+interface FailedCheck {
+  check: string;
+  values: JsonValue[];
+}
+
+const failedChecks = (report: JsonRecord): FailedCheck[] => {
+  const { reconcile } = report;
+
+  return Array.isArray(reconcile)
+    ? reconcile.flatMap((item) =>
+        isRecord(item) && item["passed"] === false && isText(item["check"])
+          ? [
+              {
+                check: item["check"],
+                values: Array.isArray(item["values"]) ? item["values"] : [],
+              },
+            ]
+          : []
+      )
+    : [];
+};
+
+/** Lists each session's failed reconciliation checks; a session with none prints nothing, a skipped one prints its skip line. */
+export const renderReconcile = (entries: ReportEntry[]) => {
+  const lines = entries.flatMap((entry) => {
+    if ("skipped" in entry) {
+      return [`${entry.folder}: skipped: ${entry.skipped}`];
+    }
+
+    return failedChecks(entry.report).map(
+      ({ check, values }) =>
+        `${entry.folder}: reconcile ${check}: ${values.map(String).join(" != ")}`
+    );
+  });
+
+  return lines.length === 0
+    ? "No failed reconciliation checks.\n"
+    : `${lines.join("\n")}\n`;
+};
 
 const newestRunEnd = (ends: (Date | null)[]) => {
   if (ends.length === 0 || ends.includes(null)) {
@@ -466,9 +611,73 @@ const defaultPorts: Ports = {
   },
 };
 
-/** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`. */
+/** Prints `--section` or `--view` over the stored reports; returns the exit code. */
+const printSlice = (
+  ports: Ports,
+  values: {
+    dir?: string;
+    json?: boolean;
+    section?: string;
+    session?: string;
+  }
+) => {
+  let entries: ReportEntry[];
+
+  try {
+    entries = loadReports(ports, values.dir ?? DEFAULT_DIR, values.session);
+  } catch (error) {
+    ports.stderr(
+      `Cannot read sessions directory: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+
+    return 1;
+  }
+
+  const key = values.section;
+
+  if (key === undefined) {
+    ports.stdout(renderReconcile(entries));
+
+    return 0;
+  }
+
+  const problem = unknownSection(key, entries);
+
+  if (problem !== null) {
+    ports.stderr(problem);
+
+    return 2;
+  }
+
+  ports.stdout(
+    values.json === true
+      ? `${JSON.stringify(
+          entries.map((entry) =>
+            "skipped" in entry
+              ? entry
+              : { folder: entry.folder, section: sectionOf(entry.report, key) }
+          ),
+          null,
+          2
+        )}\n`
+      : renderSections(entries, key)
+  );
+
+  return 0;
+};
+
+const USAGE =
+  "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile";
+
+/** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`; `--section` and `--view` print slices of the stored reports instead. */
 export const main = (argv: string[], ports: Ports = defaultPorts) => {
-  let values: { dir?: string; json?: boolean };
+  let values: {
+    dir?: string;
+    json?: boolean;
+    section?: string;
+    session?: string;
+    view?: string;
+  };
 
   try {
     ({ values } = parseArgs({
@@ -476,15 +685,38 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
       options: {
         dir: { type: "string" },
         json: { type: "boolean" },
+        section: { type: "string" },
+        session: { type: "string" },
+        view: { type: "string" },
       },
       strict: true,
     }));
+
+    if (values.section !== undefined && values.view !== undefined) {
+      throw new Error("--section and --view exclude each other");
+    }
+
+    if (values.view !== undefined && values.view !== "reconcile") {
+      throw new Error(`unknown view "${values.view}"; views: reconcile`);
+    }
+
+    if (
+      values.session !== undefined &&
+      values.section === undefined &&
+      values.view === undefined
+    ) {
+      throw new Error("--session needs --section or --view");
+    }
   } catch (error) {
     ports.stderr(
-      `Usage: node triage.ts [--dir <sessions>] [--json]; ${error instanceof Error ? error.message : String(error)}\n`
+      `${USAGE}; ${error instanceof Error ? error.message : String(error)}\n`
     );
 
     return 2;
+  }
+
+  if (values.section !== undefined || values.view !== undefined) {
+    return printSlice(ports, values);
   }
 
   let sessions: Session[];

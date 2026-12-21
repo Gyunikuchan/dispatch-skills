@@ -3,7 +3,7 @@ import path from "node:path";
 import { hasText } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import { boundModels } from "./bands.ts";
-import { dispatchRoleOf } from "./dispatch-role.ts";
+import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
 import {
   cacheSplit,
   count,
@@ -147,12 +147,15 @@ export const collectClaudeUsage = (
         return;
       }
 
+      const prompt = role === "subagent" ? launchPromptOf(text) : undefined;
+
       const dispatchRole =
         role === "subagent"
           ? dispatchRoleOf(
-              launchPromptOf(text),
+              prompt,
               query.sessionName,
-              query.launches
+              query.launches,
+              query.parentLaunches
             )
           : undefined;
 
@@ -306,6 +309,8 @@ export const collectClaudeUsage = (
       }
 
       let hits = 0;
+      let firstAt = Infinity;
+      let lastAt = -Infinity;
 
       for (const [id, entry] of messages) {
         if (
@@ -316,6 +321,8 @@ export const collectClaudeUsage = (
         }
 
         hits += 1;
+        firstAt = Math.min(firstAt, entry.firstAt);
+        lastAt = Math.max(lastAt, entry.at);
         const tracker = toolUseById.get(id);
         const toolCalls = tracker ? tracker.ids.size + tracker.unnamed : 0;
         const stage = stageAt(query.stages, entry.at);
@@ -375,8 +382,30 @@ export const collectClaudeUsage = (
             hostRow.skipResponse = true;
           }
 
+          if (call.advisor) {
+            hostRow.advisor = true;
+          }
+
           result.rows.push(hostRow);
         }
+      }
+
+      // A native reviewer's wall span: the subagent whose first prompt names a launched prompt file.
+      const files = [
+        ...new Set(
+          launchesIn(prompt ?? "", {
+            sessionName: query.sessionName,
+            launches: query.launches,
+          }).map((launch) => launch.file)
+        ),
+      ];
+
+      if (hits > 0 && files.length > 0) {
+        (result.subagentSpans ??= []).push({
+          files,
+          startMs: firstAt,
+          endMs: lastAt,
+        });
       }
 
       if (role === "host" && !hits && !result.unavailable) {

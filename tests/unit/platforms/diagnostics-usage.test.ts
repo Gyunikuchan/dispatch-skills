@@ -13,6 +13,10 @@ import {
   decodeAgyGenMetadata,
   readAgySqliteGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import {
+  dispatchRoleOf,
+  launchDigest,
+} from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageAdapter } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
@@ -1316,4 +1320,170 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
     "subagent/verifier-lead/verification",
     "subagent/writer/implementation",
   ]);
+});
+
+// SECTION: exclusion windows, parent launch scope and advisor rows
+
+const stubAdapter = (rows: AdapterRow[]) => ({
+  sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
+  read: () => ({
+    rows,
+    response: { basis: "claude-assistant-message" as const },
+  }),
+});
+
+const readStub = (
+  platform: "claude" | "codex",
+  rows: AdapterRow[],
+  excludeWindows: {
+    platform: "claude" | "codex" | null;
+    hostId: string;
+    startMs: number;
+    endMs: number;
+  }[]
+) =>
+  readHostUsage(
+    platform,
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [{ stage: "spec", atMs: 0 }],
+      excludeWindows,
+    },
+    usageFs({}),
+    { [platform]: stubAdapter(rows) }
+  );
+
+const inputOf = (result: ReturnType<typeof readStub>) =>
+  result.rows.reduce((sum, row) => sum + row.input, 0);
+
+test("an exclusion window drops rows of its host session at both edges and keeps the rest", () => {
+  const rows = [999, 1000, 1500, 2000, 2001].map((at) =>
+    stagedAgent("a", "spec", at)
+  );
+
+  const window = {
+    platform: "claude" as const,
+    hostId: "host",
+    startMs: 1000,
+    endMs: 2000,
+  };
+
+  assert.equal(inputOf(readStub("claude", rows, [])), 50);
+  // Rows at 999 and 2001 stay; the edges 1000 and 2000 and the row between belong to the window.
+  assert.equal(inputOf(readStub("claude", rows, [window])), 20);
+  assert.equal(
+    inputOf(readStub("claude", rows, [{ ...window, hostId: "other" }])),
+    50
+  );
+  assert.equal(
+    inputOf(readStub("claude", rows, [{ ...window, platform: "codex" }])),
+    50
+  );
+});
+
+test("an exclusion window also names a descendant session by its actor id", () => {
+  const rows = [
+    { ...stagedAgent("child", "spec", 1500), role: "host" as const },
+    stagedAgent("grandchild", "spec", 1500),
+    stagedAgent("child", "spec", 3000),
+  ];
+
+  const result = readStub("codex", rows, [
+    { platform: "codex", hostId: "child", startMs: 1000, endMs: 2000 },
+  ]);
+
+  // The window drops the row of the child at 1500 only; the grandchild and the later child row stay.
+  assert.deepEqual(
+    result.rows
+      .map((row) => row.agent)
+      .toSorted((a, b) => String(a).localeCompare(String(b))),
+    ["subagent-1", "subagent-2"]
+  );
+  assert.equal(inputOf(result), 20);
+});
+
+test("a role matches a launch in the parent or own scope and nothing else", () => {
+  const own = [
+    {
+      role: "writer" as const,
+      file: launchDigest(".state/briefs/writer-1.md"),
+    },
+  ];
+
+  const parent = {
+    sessionName: "design-folder",
+    launches: [
+      {
+        role: "child-orchestrator" as const,
+        file: launchDigest(".state/briefs/orch.md"),
+      },
+    ],
+  };
+
+  const roleOf = (prompt: string) =>
+    dispatchRoleOf(prompt, "inc-folder", own, parent);
+
+  assert.equal(
+    roleOf("Read design-folder/.state/briefs/orch.md"),
+    "child-orchestrator"
+  );
+  assert.equal(roleOf("Read inc-folder/.state/briefs/writer-1.md"), "writer");
+  assert.equal(roleOf("Read inc-folder/.state/briefs/orch.md"), "unknown");
+  assert.equal(
+    roleOf(
+      "Read design-folder/.state/briefs/orch.md and inc-folder/.state/briefs/writer-1.md"
+    ),
+    "unknown"
+  );
+  // A bound design path is lower case on a case-insensitive OS; the brief path keeps its case.
+  assert.equal(
+    roleOf("Read DESIGN-FOLDER/.state/briefs/orch.md"),
+    "child-orchestrator"
+  );
+  assert.equal(
+    dispatchRoleOf(
+      "Read design-folder/.state/briefs/orch.md",
+      "inc-folder",
+      own
+    ),
+    "unknown"
+  );
+});
+
+test("codex rows label host and subagent roles and keep an advisor row apart under its parent agent", () => {
+  const advisor: AdapterRow = {
+    ...stagedAgent("w", "spec", 1500, "writer"),
+    model: "advisor-model",
+    turns: 0,
+    advisor: true,
+    skipResponse: true,
+  };
+
+  const result = readStub(
+    "codex",
+    [
+      { ...stagedAgent("h", "spec", 1000), role: "host" },
+      stagedAgent("w", "spec", 1400, "writer"),
+      advisor,
+    ],
+    []
+  );
+
+  assert.deepEqual(
+    result.rows
+      .map((row) => [
+        row.agent,
+        row.model,
+        row.dispatchRole,
+        row.turns,
+        row.advisor,
+      ])
+      .toSorted((a, b) => String(a[1]).localeCompare(String(b[1]))),
+    [
+      ["subagent-1", "advisor-model", "writer", 0, true],
+      ["host-1", "m", undefined, 1, undefined],
+      ["subagent-1", "m", "writer", 1, undefined],
+    ]
+  );
 });

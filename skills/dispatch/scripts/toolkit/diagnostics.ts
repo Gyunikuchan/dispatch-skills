@@ -12,7 +12,8 @@ import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { readManifest } from "../lib/session.ts";
-import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
+import { launchDigest } from "../lib/usage/dispatch-role.ts";
+import type { LaunchRecord, LaunchScope } from "../lib/usage/dispatch-role.ts";
 import {
   foldHostUsage,
   readHostRaw,
@@ -21,14 +22,21 @@ import {
 } from "../lib/usage/index.ts";
 import type { AliasSerials } from "../lib/usage/index.ts";
 import { readErrorReason, stageAt } from "../lib/usage/read.ts";
-import { addCounters, STAGE_ORDER, usageKey } from "../lib/usage/rows.ts";
+import {
+  addCounters,
+  COUNTER_KEYS,
+  STAGE_ORDER,
+  usageKey,
+} from "../lib/usage/rows.ts";
 import type {
   HostStage,
   HostUsageFacts,
   HostUsageResult,
   HostUsageRow,
+  HostWindow,
   Milestone,
   PhaseMilestone,
+  UsageRow,
 } from "../lib/usage/rows.ts";
 import {
   CAPTURE_FAILURE_SUFFIX,
@@ -48,8 +56,8 @@ import { billedTokens } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
 import {
   completeDelegateResponses,
-  addYield,
   reviewKey,
+  yieldRowKey,
 } from "./domain/diagnostics-types.ts";
 import type {
   InvocationFacts,
@@ -57,16 +65,26 @@ import type {
   ReviewChoiceFacts,
   RoundWorkload,
   RunFacts,
-  SlotYieldFacts,
+  YieldRowFacts,
 } from "./domain/diagnostics-types.ts";
 import {
+  FINDING_ID_SOURCE,
   liteNoteKeyPrefix,
   reviewKindOf,
   reviewSubject,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
+import {
+  collectFindings,
+  identityKey,
+  matchFinding,
+  parseReport,
+} from "./domain/report.ts";
+import { isOmittedRating } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import type { Severity } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";
@@ -80,10 +98,12 @@ import {
   isFindingsFile,
   isRoundFile,
   isSlotOutcome,
+  readStored,
   readStoredJson,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewRoundDirectory,
+  reviewSlotsDirectory,
   scanReviews,
 } from "./review-state.ts";
 import type { ReviewRound, StoredJson } from "./review-state.ts";
@@ -308,246 +328,345 @@ const reviewChoiceFacts = (
   });
 };
 
-/** A round plus every generation directory, so superseded invocations still map to their review. */
+/** A round plus every generation directory, so superseded invocations still map to their review. `slots` holds each generation's slot outcomes. */
 type YieldRound = ReviewRound & {
-  generations: { generation: number; subject: string }[];
+  generations: { generation: number; subject: string; slots: SlotOutcome[] }[];
 };
 
-const emptyRaised = () => ({ MUST: 0, SHOULD: 0, CONSIDER: 0 });
+/** The first finding id a `duplicate` ruling's rationale names. */
+const RATIONALE_FINDING = new RegExp(FINDING_ID_SOURCE, "u");
 
-const raise = (raised: ReturnType<typeof emptyRaised>, severity: unknown) => {
-  if (severity === "MUST" || severity === "SHOULD" || severity === "CONSIDER") {
-    raised[severity] += 1;
-  }
-};
+const SEVERITIES = ["MUST", "SHOULD", "CONSIDER"] as const;
 
-/** Per-responder yield from current-generation findings, rulings and slot token cost. */
-// oxlint-disable-next-line eslint/complexity -- yield fold branches per ruling value, generation subject, and slot/roster match.
-const slotYieldFacts = (
+/** A finding of one round generation, before its duplicate ruling or a later generation settles the issue it counts under. */
+interface IssueDraft {
+  key: string;
+  severity: Severity;
+  ruling?: "accepted" | "rejected";
+  identity?: Parameters<typeof matchFinding>[0];
+  rows: Set<string>;
+  /** The issue this one repeats: its original when ruled `duplicate`, else the matching issue of a later generation. */
+  next?: IssueDraft;
+}
+
+const modelName = (model: unknown) =>
+  typeof model === "string" && model.trim() ? model : "unavailable";
+
+/**
+ * Reviewer rows and issues. A row is one platform, model and effort that launched or answered in a review round; an issue is one finding of one round generation.
+ * Credit follows the attempt that answered: each source slot maps to its generation's responder, so a reserve or fallback credits its own model.
+ */
+// oxlint-disable-next-line eslint/complexity -- the fold branches per generation, ruling value, source kind and responder shape.
+const reviewYieldFacts = (
   rounds: readonly YieldRound[],
   invocations: readonly InvocationFacts[],
-  fold: Fold
-) => {
-  const rows = new Map<string, SlotYieldFacts>();
+  fold: Fold,
+  reviewKeys: ReadonlyMap<string, string>
+): Pick<RunFacts, "reviewYield" | "yieldIssues"> => {
+  const rows = new Map<string, YieldRowFacts>();
 
-  const add = (value: SlotYieldFacts) => {
-    const key = [value.kind, value.platform, value.model ?? ""].join("\0");
-    const current = rows.get(key);
+  const rowOf = (row: Omit<YieldRowFacts, "attempts">) => {
+    const found = rows.get(yieldRowKey(row)) ?? { ...row, attempts: [] };
 
-    if (!current) {
-      rows.set(key, value);
+    rows.set(yieldRowKey(row), found);
 
-      return;
-    }
-
-    addYield(current, value);
+    return found;
   };
 
-  const tally = (
-    target: {
-      accepted: number;
-      rejected: number;
-      deferred: number;
-      duplicate: number;
-      unruled: number;
-    },
-    subject: string
-  ) => {
-    const value: unknown = fold.records.findLast(
-      (record) => record.kind === "ruling" && record.data["subject"] === subject
-    )?.data["ruling"];
+  const subjects = new Set(
+    rounds.flatMap((round) => round.generations.map((g) => g.subject))
+  );
 
-    if (value === "accepted") {
-      target.accepted += 1;
-    } else if (value === "rejected") {
-      target.rejected += 1;
-    } else if (value === "deferred") {
-      target.deferred += 1;
-    } else if (value === "duplicate") {
-      target.duplicate += 1;
-    } else {
-      target.unruled += 1;
-    }
-  };
+  for (const i of invocations) {
+    const native = i.surface === "native";
 
-  const tool = {
-    raised: emptyRaised(),
-    accepted: 0,
-    rejected: 0,
-    deferred: 0,
-    duplicate: 0,
-    unruled: 0,
-  };
-
-  for (const round of rounds) {
-    const current = round.generations.find(
-      (entry) => entry.generation === round.generation
-    )?.subject;
-
-    const slots = new Map(round.slots.map((slot) => [slot.slot, slot]));
-    // NOTE: a reserve logs its own slot but serves its target slot; map per invocation.
-    const logical = new Map<string, InvocationFacts[]>();
-
-    for (const row of invocations) {
-      if (!round.generations.some((entry) => entry.subject === row.subject)) {
-        continue;
-      }
-
-      const target = row.targetSlot ?? row.slot;
-
-      if (target !== undefined && target !== "") {
-        logical.set(target, [...(logical.get(target) ?? []), row]);
-      }
+    if (
+      i.subject === undefined ||
+      !subjects.has(i.subject) ||
+      !(native ? i.nativeState === "completed" : i.launched)
+    ) {
+      continue;
     }
 
-    for (const source of new Set([...slots.keys(), ...logical.keys()])) {
-      const outcome = slots.get(source);
-      const roster = round.roster.find((slot) => slot.slot === source);
+    const {
+      usage,
+      usageSource,
+      reportedModels,
+      reportedModelAmbiguous,
+      coverage,
+      startMs,
+      endMs,
+    } = i;
 
-      const attempts = logical.get(source) ?? [];
-      const recent = attempts.filter((row) => row.subject === current);
-
-      const last = (recent.length ? recent : attempts).at(-1);
-
-      const responder =
-        outcome?.state === "done" ? outcome.responder : undefined;
-
-      const native =
-        responder?.native === true ||
-        (!responder &&
-          (outcome?.state === "native" || roster?.native === true));
-
-      const platform =
-        responder?.platform ?? last?.platform ?? roster?.platform;
-
-      if (platform === undefined || platform === "") {
-        continue;
-      }
-
-      const rosterModel =
-        typeof roster?.model === "string"
-          ? roster.model
-          : (roster?.model?.[0] ?? null);
-
-      const recentCli = recent.filter(
-        (row) => row.surface === "cli" && row.launched
-      );
-
-      const priorLaunches = attempts.filter(
-        (row) =>
-          row.subject !== current && row.surface === "cli" && row.launched
-      ).length;
-
-      const value: SlotYieldFacts = {
-        kind: native ? "native" : "platform",
-        platform,
-        model: native ? null : (responder?.model ?? last?.model ?? rosterModel),
-        raised: emptyRaised(),
-        accepted: 0,
-        rejected: 0,
-        deferred: 0,
-        duplicate: 0,
-        unruled: 0,
-        measured: recentCli.filter((row) => row.usage).length,
-        launched: recentCli.length,
-        ...(priorLaunches && { priorLaunches }),
-        ...(recentCli.length && {
-          attempts: recentCli.map(
-            ({
-              platform: platformName,
-              model,
-              effort,
-              usage,
-              usageSource,
-              reportedModels,
-              reportedModelAmbiguous,
-              coverage,
-            }) => ({
-              platform: platformName,
-              model,
-              effort: effort ?? null,
-              ...(usage && { usage }),
-              ...(usageSource && { usageSource }),
-              ...(reportedModels && { reportedModels }),
-              ...(reportedModelAmbiguous && { reportedModelAmbiguous }),
-              ...(coverage && { coverage }),
-            })
-          ),
-        }),
-      };
-
-      let fixInduced = 0;
-      let tokens: number | undefined;
-
-      for (const row of recentCli) {
-        if (!row.usage) {
-          continue;
-        }
-
-        tokens =
-          (tokens ?? 0) + billedTokens(row.usage, row.usage.reasoningInOutput);
-      }
-
-      if (tokens !== undefined) {
-        value.tokens = tokens;
-      }
-
-      for (const item of round.findings?.findings ?? []) {
-        if (item.sources?.includes(source) !== true) {
-          continue;
-        }
-
-        raise(value.raised, item.severity);
-
-        if (item.origin === "fix-induced") {
-          fixInduced += 1;
-        }
-
-        tally(value, reviewSubject(round.review, item.id));
-      }
-
-      if (fixInduced) {
-        value.fixInduced = fixInduced;
-      }
-
-      add(value);
-    }
-
-    for (const item of round.findings?.findings ?? []) {
-      if (item.sources?.includes("tool") !== true) {
-        continue;
-      }
-
-      raise(tool.raised, item.severity);
-
-      tally(tool, reviewSubject(round.review, item.id));
-    }
-  }
-
-  if (
-    tool.accepted +
-      tool.rejected +
-      tool.deferred +
-      tool.duplicate +
-      tool.unruled >
-    0
-  ) {
-    add({
-      kind: "tool",
-      platform: "tool",
-      model: null,
-      ...tool,
-      measured: 0,
-      launched: 0,
+    rowOf({
+      kind: native ? "native" : "platform",
+      platform: i.platform,
+      model: i.model,
+      effort: i.effort ?? null,
+    }).attempts.push({
+      ...(usage && { usage }),
+      ...(usageSource && { usageSource }),
+      ...(reportedModels && { reportedModels }),
+      ...(reportedModelAmbiguous && { reportedModelAmbiguous }),
+      ...(coverage && { coverage }),
+      ...(startMs !== undefined && { startMs }),
+      ...(endMs !== undefined && { endMs }),
     });
   }
 
-  return [...rows.values()].toSorted(
-    (a, b) =>
-      a.kind.localeCompare(b.kind) ||
-      a.platform.localeCompare(b.platform) ||
-      (a.model ?? "").localeCompare(b.model ?? "")
-  );
+  const toolRow = () =>
+    yieldRowKey(
+      rowOf({ kind: "tool", platform: "tool", model: null, effort: null })
+    );
+
+  // NOTE: a reserve serves its target slot, so the answering row follows the responder, not the slot's first model.
+  // oxlint-disable-next-line eslint/complexity -- the answering row branches per responder, native flag, served attempt and roster fallback.
+  const voiceOf = (
+    round: YieldRound,
+    generation: YieldRound["generations"][number],
+    slot: string
+  ) => {
+    const outcome = generation.slots.find((value) => value.slot === slot);
+    const responder = outcome?.state === "done" ? outcome.responder : undefined;
+    const target = round.roster.find((value) => value.slot === slot);
+
+    const native = responder
+      ? responder.native
+      : outcome?.state === "native" || target?.native === true;
+
+    const served = native
+      ? undefined
+      : invocations.findLast(
+          (i) =>
+            i.subject === generation.subject &&
+            i.surface === "cli" &&
+            i.launched &&
+            (i.targetSlot ?? i.slot) === slot &&
+            (responder === undefined ||
+              (i.platform === responder.platform &&
+                (responder.model === null || i.model === responder.model)))
+        );
+
+    const platform =
+      responder?.platform ?? served?.platform ?? target?.platform;
+
+    if (platform === undefined || platform === "") {
+      return [];
+    }
+
+    const rosterModel =
+      typeof target?.model === "string" ? target.model : target?.model?.[0];
+
+    return [
+      yieldRowKey(
+        rowOf({
+          kind: native ? "native" : "platform",
+          platform,
+          model: modelName(
+            responder
+              ? (responder.model ?? served?.model)
+              : (served?.model ?? rosterModel)
+          ),
+          effort: served?.effort ?? responder?.effort ?? null,
+        })
+      ),
+    ];
+  };
+
+  const issues: IssueDraft[] = [];
+  const current = new Map<string, IssueDraft>();
+  const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
+
+  for (const round of rounds) {
+    const base = present(reviewKeys.get(round.review), "review key");
+    const kind = reviewKindOf(round.review);
+    const newer: IssueDraft[] = [];
+
+    const rowsOf = (
+      generation: YieldRound["generations"][number],
+      sources: readonly string[]
+    ) =>
+      new Set(
+        sources.flatMap((name) =>
+          name === "tool" ? [toolRow()] : voiceOf(round, generation, name)
+        )
+      );
+
+    for (const generation of round.generations.toSorted(
+      (a, b) => b.generation - a.generation
+    )) {
+      const keyOf = (id: string) =>
+        `${base}/${round.round}/g${generation.generation}/${id}`;
+
+      if (generation.generation === round.generation) {
+        for (const item of round.findings?.findings ?? []) {
+          const severity = SEVERITIES.find((name) => name === item.severity);
+
+          if (severity === undefined) {
+            continue;
+          }
+
+          const subject = reviewSubject(round.review, item.id);
+
+          const ruled = fold.records.findLast(
+            (record) =>
+              record.kind === "ruling" && record.data["subject"] === subject
+          )?.data;
+
+          const verdict = ruled?.["ruling"];
+          const rationale = ruled?.["rationale"];
+
+          const issue: IssueDraft = {
+            key: keyOf(item.id),
+            severity,
+            rows: rowsOf(generation, item.sources ?? []),
+            ...((verdict === "accepted" || verdict === "rejected") && {
+              ruling: verdict,
+            }),
+            ...(isRecord(item) &&
+              typeof item["locus"] === "string" &&
+              typeof item["category"] === "string" &&
+              typeof item["defect"] === "string" && {
+                identity: {
+                  locus: item["locus"],
+                  category: item["category"],
+                  text: item["defect"],
+                  ...(Array.isArray(item["alternateTags"]) &&
+                    item["alternateTags"].every(
+                      (tag) => typeof tag === "string"
+                    ) && { alternateTags: item["alternateTags"] }),
+                },
+              }),
+          };
+
+          if (verdict === "duplicate") {
+            const original = RATIONALE_FINDING.exec(
+              typeof rationale === "string" ? rationale : ""
+            )?.[0];
+
+            duplicates.push({
+              issue,
+              original:
+                original === undefined
+                  ? undefined
+                  : reviewSubject(round.review, original),
+            });
+          }
+
+          current.set(subject, issue);
+          issues.push(issue);
+          newer.push(issue);
+        }
+
+        continue;
+      }
+
+      // An earlier generation's findings exist only in its slot texts; the same filters as `finalizeRound` keep them.
+      const collected = collectFindings(
+        round.round,
+        generation.slots.flatMap((outcome) => {
+          // NOTE: `isSlotOutcome` checks no field but the state, so a stored text may be missing.
+          if (
+            outcome.state !== "done" ||
+            kind === undefined ||
+            typeof outcome.text !== "string"
+          ) {
+            return [];
+          }
+
+          const parsed = parseReport({
+            kind,
+            source: outcome.slot,
+            text: outcome.text,
+          });
+
+          return parsed.ok ? parsed.findings : [];
+        })
+      );
+
+      const kept = new Set(
+        collected
+          .filter((f) => !isOmittedRating(f.impact, f.trigger, f.category))
+          .map((f) => f.dupOf ?? f.id)
+      );
+
+      const earlier = collected
+        .filter((f) => f.dupOf === undefined && kept.has(f.id))
+        .map((f): IssueDraft => {
+          const identity = identityKey(f);
+
+          const next = newer.find(
+            (candidate) =>
+              candidate.identity !== undefined &&
+              matchFinding(identity, candidate.identity)
+          );
+
+          return {
+            key: keyOf(f.id),
+            severity: f.severity,
+            identity,
+            rows: rowsOf(generation, f.sources),
+            ...(next && { next }),
+          };
+        });
+
+      issues.push(...earlier);
+      newer.push(...earlier);
+    }
+  }
+
+  let unresolved = 0;
+
+  for (const { issue, original } of duplicates) {
+    const next = original === undefined ? undefined : current.get(original);
+
+    if (next === undefined || next === issue) {
+      unresolved += 1;
+    } else {
+      issue.next = next;
+    }
+  }
+
+  const canonicalOf = (issue: IssueDraft) => {
+    const seen = new Set<IssueDraft>();
+    let end = issue;
+
+    while (end.next && !seen.has(end)) {
+      seen.add(end);
+      end = end.next;
+    }
+
+    return end;
+  };
+
+  const sorted = [...rows].toSorted(([a], [b]) => a.localeCompare(b));
+  const index = new Map(sorted.map(([key], position) => [key, position]));
+
+  const facts = issues.map((issue) => {
+    const canonical = canonicalOf(issue);
+
+    return {
+      key: issue.key,
+      canonical: canonical.key,
+      severity: canonical.severity,
+      ...(canonical.ruling && { ruling: canonical.ruling }),
+      rows: [...issue.rows]
+        .map((key) => present(index.get(key), "yield row"))
+        .toSorted((a, b) => a - b),
+    };
+  });
+
+  return {
+    ...(rows.size > 0 && {
+      reviewYield: { rows: sorted.map(([, row]) => row), issues: facts },
+    }),
+    ...(facts.length > 0 && {
+      yieldIssues: {
+        distinct: new Set(facts.map((issue) => issue.canonical)).size,
+        unresolved,
+      },
+    }),
+  };
 };
 
 const REVIEW_STAGES = STAGE_ORDER.filter(
@@ -1000,6 +1119,52 @@ interface HostSession {
   captures: RunFacts[];
 }
 
+/** What one run's host read leaves for a report that holds several runs. Fingerprints stay in memory and never render. */
+export interface HostReadLog {
+  /** The span of each host session the read consumed in full. */
+  windows: HostWindow[];
+  /** The run-independent identity of each raw row the run keeps. */
+  fingerprints: Set<string>;
+}
+
+export const newHostReadLog = (): HostReadLog => ({
+  windows: [],
+  fingerprints: new Set(),
+});
+
+/** One raw row's identity across runs: its platform, its actor (a transcript or thread; the session when the platform names none), time, model, effort and counters. */
+const fingerprintOf = (
+  platform: PlatformId | null,
+  hostId: string | undefined,
+  row: UsageRow
+) =>
+  JSON.stringify([
+    platform,
+    row.responseActor ?? hostId,
+    row.atMs,
+    row.model,
+    row.effort,
+    ...COUNTER_KEYS.map((key) => row[key]),
+  ]);
+
+/** Per run, how many of its rows another run also holds. */
+export const rowsInSeveralRuns = (logs: readonly HostReadLog[]) => {
+  const holders = new Map<string, number>();
+
+  for (const { fingerprints } of logs) {
+    for (const fingerprint of fingerprints) {
+      holders.set(fingerprint, (holders.get(fingerprint) ?? 0) + 1);
+    }
+  }
+
+  return logs.map(
+    ({ fingerprints }) =>
+      [...fingerprints].filter(
+        (fingerprint) => (holders.get(fingerprint) ?? 0) > 1
+      ).length
+  );
+};
+
 interface SessionUsage {
   session: HostSession;
   facts: HostUsageFacts;
@@ -1139,6 +1304,41 @@ interface HostSlot {
   unreadable?: SessionUsage;
 }
 
+/** Logs what the slots read for a report of several runs: each window, and the fingerprints of its rows unless a parent absorbed the slot. A session whose read failed owns no row, so a later run keeps its spend. */
+const logReads = (
+  log: HostReadLog | undefined,
+  slots: readonly HostSlot[],
+  startMs: number,
+  absorbed: ReadonlyMap<number, number>
+) => {
+  if (log === undefined) {
+    return;
+  }
+
+  for (const [index, { session, endMs, raw, unreadable }] of slots.entries()) {
+    if (
+      unreadable !== undefined ||
+      raw.unavailable !== undefined ||
+      session.id === undefined
+    ) {
+      continue;
+    }
+
+    log.windows.push({
+      platform: session.platform,
+      hostId: session.id,
+      startMs,
+      endMs,
+    });
+
+    if (!absorbed.has(index)) {
+      for (const row of raw.rows) {
+        log.fingerprints.add(fingerprintOf(session.platform, session.id, row));
+      }
+    }
+  }
+};
+
 /**
  * Reads the host sessions and folds the kept ones in order, so a later session's response labels start after the earlier ones' labels.
  * A session that an other session of its platform lists as a descendant is absorbed: its transcript already sits in that parent's read, so it is not a host session of its own.
@@ -1153,6 +1353,9 @@ const readHostSessions = (
     phases: readonly PhaseMilestone[];
     launches: readonly LaunchRecord[];
     sessionName: string;
+    parentLaunches?: LaunchScope | undefined;
+    excludeWindows?: readonly HostWindow[] | undefined;
+    log?: HostReadLog | undefined;
     roundPhases: readonly PhaseMilestone[];
   }
 ) => {
@@ -1164,6 +1367,8 @@ const readHostSessions = (
       phases: run.phases,
       launches: run.launches,
       sessionName: run.sessionName,
+      parentLaunches: run.parentLaunches,
+      excludeWindows: run.excludeWindows,
       ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
       ...(session.kind === "known" &&
         session.id !== undefined && {
@@ -1319,6 +1524,8 @@ const readHostSessions = (
 
   let aliasStart: AliasSerials = { host: 0, subagent: 0 };
 
+  logReads(run.log, slots, run.startMs, parentOf);
+
   const reads = slots.flatMap(
     ({ session, endMs, raw, unreadable }, index): SessionUsage[] => {
       if (unreadable !== undefined) {
@@ -1348,7 +1555,12 @@ const readHostSessions = (
     ])
   );
 
-  return { reads, absorbed };
+  // An absorbed session's subagents already sit in its root's read.
+  const spans = slots.flatMap(({ raw }, index) =>
+    parentOf.has(index) ? [] : (raw.subagentSpans ?? [])
+  );
+
+  return { reads, absorbed, spans };
 };
 
 /** Host sessions that recorded work but yielded no host usage: hash-only or host-only captures, and captured ids whose transcript is missing or unreadable. */
@@ -1606,7 +1818,97 @@ export interface HostRenderContext {
   manifest: HandlerContext["manifest"];
   deps: CliDeps;
   envOnly?: true;
+  /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
+  excludeWindows?: readonly HostWindow[];
+  /** Filled with what this run read, for a report that holds several runs. */
+  readLog?: HostReadLog;
 }
+
+/** The launch scope of an increment's design session: the `child-orchestrator` records of its captures under the design folder name; `undefined` for any other session or an unreadable design. */
+const designScopeOf = (
+  fold: Fold,
+  { manifest }: HostRenderContext
+): LaunchScope | undefined => {
+  const bound = latest(fold, "bind")?.data["design"];
+
+  if (manifest.increment === undefined || typeof bound !== "string" || !bound) {
+    return undefined;
+  }
+
+  const dir = path.dirname(path.resolve(manifest.repositoryRoot, bound));
+
+  try {
+    const orchestrations = listCaptureRows(dir).flatMap(({ body }) =>
+      isCaptureShape(body)
+        ? (sanitizeFacts(body).launches ?? []).filter(
+            (launch) => launch.role === "child-orchestrator"
+          )
+        : []
+    );
+
+    return orchestrations.length > 0
+      ? { sessionName: path.basename(dir), launches: orchestrations }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Writes onto each native slot's invocation the span of the one host subagent whose first prompt names the slot's prompt file; zero or several matches leave the slot untimed. */
+const nativeSpansOf = (
+  session: string,
+  rounds: readonly YieldRound[],
+  spans: readonly { files: string[]; startMs: number; endMs: number }[],
+  invocations: InvocationFacts[]
+) => {
+  for (const round of rounds) {
+    const generation = reviewGenerationDirectory(
+      reviewRoundDirectory(reviewDirectory(session, round.review), round.round),
+      round.generation
+    );
+
+    const subject = diagnosticSubject(generation);
+
+    for (const { slot } of round.roster) {
+      const files = new Set(
+        ["md", "native.md"].map((suffix) =>
+          launchDigest(
+            toPosixPath(
+              path.relative(
+                session,
+                path.join(generation, "prompts", `${slot}.${suffix}`)
+              )
+            )
+          )
+        )
+      );
+
+      const named = spans.filter((span) =>
+        span.files.some((file) => files.has(file))
+      );
+
+      const [only] = named;
+
+      if (named.length !== 1 || only === undefined) {
+        continue;
+      }
+
+      for (const [index, row] of invocations.entries()) {
+        if (
+          row.surface === "native" &&
+          row.subject === subject &&
+          (row.targetSlot ?? row.slot) === slot
+        ) {
+          invocations[index] = {
+            ...row,
+            startMs: only.startMs,
+            endMs: only.endMs,
+          };
+        }
+      }
+    }
+  }
+};
 
 /** Builds optional facts independently of the strict walkthrough reader. */
 // oxlint-disable-next-line eslint/complexity -- collection branches per review-directory walk, read failure class, and host-context presence.
@@ -1658,6 +1960,26 @@ export const sessionFacts = (
   };
 
   const scan = scanReviews(session);
+
+  // Earlier generations hold the findings of a re-run round; `scanReviews` reads only the current one.
+  const earlierSlots = (roundDir: string, generation: number) => {
+    const directory = reviewSlotsDirectory(roundDir, generation);
+
+    try {
+      return entriesOrEmpty(directory)
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+        .toSorted((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) => {
+          const slot = counted(readStored(path.join(directory, entry.name)));
+
+          return isSlotOutcome(slot) ? [slot] : [];
+        });
+    } catch {
+      issue("unreadable");
+
+      return [];
+    }
+  };
 
   for (const _ of scan.unreadable) {
     issue("unreadable");
@@ -1720,6 +2042,10 @@ export const sessionFacts = (
         subject: diagnosticSubject(
           reviewGenerationDirectory(scanned.dir, generation)
         ),
+        slots:
+          generation === round.generation
+            ? slots
+            : earlierSlots(scanned.dir, generation),
       })),
     });
   }
@@ -2157,77 +2483,6 @@ export const sessionFacts = (
 
   const startedAt = startedAtInstant?.slice(0, 10);
 
-  const slotYield = slotYieldFacts(rounds, invocations, fold);
-
-  const roundTiming = rounds.map((round) => {
-    const subject = round.generations.find(
-      (g) => g.generation === round.generation
-    )?.subject;
-
-    return {
-      review: present(reviewKeys.get(round.review), "review key"),
-      round: round.round,
-      cap: round.cap,
-      slots: round.roster
-        .filter((slot) => slot.reserve !== true)
-        .map((slot) => {
-          const slotOutcome = round.slots.find(
-            (value) => value.slot === slot.slot
-          );
-
-          const slotNative =
-            slotOutcome?.state === "native" ||
-            (slotOutcome?.state === "done" &&
-              slotOutcome.responder?.native === true) ||
-            invocations.some(
-              (i) =>
-                i.subject === subject &&
-                i.surface === "native" &&
-                (i.targetSlot ?? i.slot) === slot.slot
-            );
-
-          const attempts = invocations.flatMap((i) =>
-            i.subject === subject &&
-            i.launched &&
-            (i.targetSlot ?? i.slot) === slot.slot
-              ? [
-                  {
-                    surface: i.surface,
-                    ...(!(i.startMs === undefined) && { startMs: i.startMs }),
-                    ...(!(i.endMs === undefined) && { endMs: i.endMs }),
-                  },
-                ]
-              : []
-          );
-
-          // A saved done outcome is authoritative; invocation history only fills in when none exists.
-          const served = invocations.findLast(
-            (i) =>
-              i.subject === subject &&
-              i.launched &&
-              (i.targetSlot ?? i.slot) === slot.slot
-          );
-
-          const historyResponder =
-            served?.targetSlot === undefined ? undefined : served.slot;
-
-          const responder =
-            slotOutcome?.state === "done"
-              ? slotOutcome.responder?.slot
-              : historyResponder;
-
-          return {
-            slot: slot.slot,
-            ...(responder !== undefined &&
-              responder !== slot.slot && { responder }),
-            attempts: slotNative
-              ? [...attempts, { surface: "native" as const }]
-              : attempts,
-          };
-        }),
-    };
-  });
-
   const workload = roundTimeline(
     rounds,
     measured,
@@ -2275,7 +2530,7 @@ export const sessionFacts = (
       envOnly
     );
 
-    const { reads, absorbed } = readHostSessions(sessions.order, {
+    const { reads, absorbed, spans } = readHostSessions(sessions.order, {
       deps,
       startMs,
       stages: Number.isFinite(startMs)
@@ -2284,10 +2539,14 @@ export const sessionFacts = (
       phases: phaseMilestones,
       launches: measured.flatMap((capture) => capture.launches ?? []),
       sessionName: path.basename(session),
+      parentLaunches: designScopeOf(fold, hostContext),
+      excludeWindows: hostContext.excludeWindows,
+      log: hostContext.readLog,
       roundPhases: workload.roundPhases,
     });
 
     hostUsages = reads.map((usage) => usage.facts);
+    nativeSpansOf(session, rounds, spans, invocations);
     unreadHostSessions = envOnly ? 0 : unreadHostSessionCount(reads);
 
     const keptOf = (owned: HostSession) => absorbed.get(owned) ?? owned;
@@ -2302,6 +2561,80 @@ export const sessionFacts = (
       sessions.envSession && keptOf(sessions.envSession)
     );
   }
+
+  const yieldFacts = reviewYieldFacts(rounds, invocations, fold, reviewKeys);
+
+  const roundTiming = rounds.map((round) => {
+    const subject = round.generations.find(
+      (g) => g.generation === round.generation
+    )?.subject;
+
+    return {
+      review: present(reviewKeys.get(round.review), "review key"),
+      round: round.round,
+      cap: round.cap,
+      slots: round.roster
+        .filter((slot) => slot.reserve !== true)
+        .map((slot) => {
+          const slotOutcome = round.slots.find(
+            (value) => value.slot === slot.slot
+          );
+
+          const slotNative =
+            slotOutcome?.state === "native" ||
+            (slotOutcome?.state === "done" &&
+              slotOutcome.responder?.native === true) ||
+            invocations.some(
+              (i) =>
+                i.subject === subject &&
+                i.surface === "native" &&
+                (i.targetSlot ?? i.slot) === slot.slot
+            );
+
+          const attempts = invocations.flatMap((i) =>
+            i.subject === subject &&
+            (i.launched ||
+              (i.surface === "native" && i.startMs !== undefined)) &&
+            (i.targetSlot ?? i.slot) === slot.slot
+              ? [
+                  {
+                    surface: i.surface,
+                    ...(!(i.startMs === undefined) && { startMs: i.startMs }),
+                    ...(!(i.endMs === undefined) && { endMs: i.endMs }),
+                    ...(i.outcome !== "" && { outcome: i.outcome }),
+                    ...(i.wrapUp === true && { wrapUp: true as const }),
+                  },
+                ]
+              : []
+          );
+
+          // A saved done outcome is authoritative; invocation history only fills in when none exists.
+          const served = invocations.findLast(
+            (i) =>
+              i.subject === subject &&
+              i.launched &&
+              (i.targetSlot ?? i.slot) === slot.slot
+          );
+
+          const historyResponder =
+            served?.targetSlot === undefined ? undefined : served.slot;
+
+          const responder =
+            slotOutcome?.state === "done"
+              ? slotOutcome.responder?.slot
+              : historyResponder;
+
+          return {
+            slot: slot.slot,
+            ...(responder !== undefined &&
+              responder !== slot.slot && { responder }),
+            attempts: slotNative
+              ? [...attempts, { surface: "native" as const }]
+              : attempts,
+          };
+        }),
+    };
+  });
 
   const reviewChoices = reviewChoiceFacts(
     fold,
@@ -2346,7 +2679,7 @@ export const sessionFacts = (
         : [];
     }),
     ...(reviewChoices.length && { reviewChoices }),
-    ...(slotYield.length && { slotYield }),
+    ...yieldFacts,
     ...(roundTiming.length && { roundTiming }),
     ...(roundWorkload.length && { roundWorkload }),
     ...(hostUsages.length > 0 && { hostUsages }),
@@ -2412,17 +2745,48 @@ export const writeDiagnosticsPair = (
   }
 };
 
+/** The other runs of one report, each with its host read log, and the windows they own. */
+export interface SiblingRuns {
+  runs: readonly RunFacts[];
+  logs: readonly HostReadLog[];
+  windows: readonly HostWindow[];
+}
+
+const NO_SIBLINGS: SiblingRuns = { runs: [], logs: [], windows: [] };
+
 export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
   host?: HostRenderContext,
-  siblings: readonly RunFacts[] = []
+  siblings: SiblingRuns = NO_SIBLINGS
 ): DiagnosticsWritten | undefined => {
   try {
+    // A report of one run has no second run to repeat a row, so it logs nothing.
+    const readLog = siblings.runs.length > 0 ? newHostReadLog() : undefined;
+
+    const own = sessionFacts(
+      session,
+      fold,
+      outcome,
+      host && {
+        ...host,
+        excludeWindows: siblings.windows,
+        ...(readLog && { readLog }),
+      }
+    );
+
+    const shared = readLog
+      ? rowsInSeveralRuns([readLog, ...siblings.logs])
+      : [];
+
     return writeDiagnosticsPair(
       session,
-      [sessionFacts(session, fold, outcome, host), ...siblings],
+      [own, ...siblings.runs].map((run, index) => {
+        const repeated = shared[index] ?? 0;
+
+        return repeated > 0 ? { ...run, usageCountedOnce: repeated } : run;
+      }),
       host && loadPricing(host.deps.skillRoot)
     );
   } catch {
@@ -2500,7 +2864,7 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
   const bound = latest(fold, "bind")?.data["design"];
 
   if (manifest.increment !== undefined || typeof bound !== "string" || !bound) {
-    return { runs: [], warnings: [] };
+    return { runs: [], logs: [], windows: [], warnings: [] };
   }
 
   // A repeated `completed` record replaces the session of its increment and keeps the increment's place.
@@ -2516,23 +2880,32 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
   }
 
   const runs: RunFacts[] = [];
+  const logs: HostReadLog[] = [];
+  const windows: HostWindow[] = [];
   const warnings: string[] = [];
 
   for (const [id, dir] of dirs) {
+    const readLog = newHostReadLog();
+
     try {
-      // NOTE: An increment reads only its own captured host sessions; the design's env session would count its usage again.
+      // NOTE: An increment reads only its own captured host sessions, and the earliest-completed increment owns a row that parallel windows share. The design run drops every window read here, so one run counts each row.
       runs.push(
         sessionFacts(dir, foldLedger(dir), "rendered", {
           manifest: readManifest(dir),
           deps: { ...deps, env: {} },
+          excludeWindows: [...windows],
+          readLog,
         })
       );
+
+      logs.push(readLog);
+      windows.push(...readLog.windows);
     } catch {
       warnings.push(`increment ${id} session unreadable; omitted from report`);
     }
   }
 
-  return { runs, warnings };
+  return { runs, logs, windows, warnings };
 };
 
 // NOTE: Render is not captured as a tool observation, so it cannot describe its own run.
@@ -2569,7 +2942,7 @@ export const diagnosticsRender = async ({
     fold,
     "rendered",
     host,
-    increments.runs
+    increments
   );
 
   if (written === undefined) {

@@ -64,7 +64,8 @@ const buildRow = (
     hostRow.dispatchRole = dispatchRoleOf(
       launchText,
       query.sessionName,
-      query.launches
+      query.launches,
+      query.parentLaunches
     );
   }
 

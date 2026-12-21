@@ -1604,11 +1604,7 @@ test("Efficiency measures keep their denominators and evidence", () => {
       round: 1,
       generation: 2,
       cap: 4,
-      roster: [
-        { slot: "claude[0]" },
-        { slot: "native[0]" },
-        { slot: "empty[0]" },
-      ],
+      roster: [{ slot: "claude[0]" }, { slot: "native[0]" }],
     });
     writeJson(path.join(roundDir, "gen-2", "slots", "native.json"), {
       slot: "native[0]",

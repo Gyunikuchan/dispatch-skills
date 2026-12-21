@@ -26,6 +26,8 @@ import {
   observeTool,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
+  newHostReadLog,
+  rowsInSeveralRuns,
   sessionFacts,
   stageMilestones,
   writeDiagnosticsPair,
@@ -36,6 +38,7 @@ import {
   uncached,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   RunFacts,
@@ -3190,15 +3193,16 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
 
       assert.equal(facts.startedAt, "2026-12-05");
       assert.deepEqual(facts.hosts, ["claude", "agy"]);
-      assert.equal(facts.slotYield?.length, 1);
-      const row = defined(facts.slotYield[0]);
-      assert.equal(row.tokens, 360);
-      assert.equal(row.attempts?.length, 2);
       assert.deepEqual(
-        row.attempts?.map((a) => [a.platform, a.model, a.effort]),
+        facts.reviewYield?.rows.map((row) => [
+          row.platform,
+          row.model,
+          row.effort,
+          row.attempts.length,
+        ]),
         [
-          ["opencode", "model-a", "low"],
-          ["opencode", "model-a", null],
+          ["opencode", "model-a", null, 1],
+          ["opencode", "model-a", "low", 1],
         ]
       );
 
@@ -5987,6 +5991,128 @@ test("launch record: a capture stores the role and a digest of each launched fil
   }
 });
 
+test("a native slot takes its span from the one host subagent that names its prompt file", () => {
+  const promptFile =
+    ".state/reviews/plan-a/round-1/gen-1/prompts/native[0].native.md";
+
+  const spanOf = (
+    subagents: readonly (readonly [string, number, number])[]
+  ) => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const roundDir = path.join(
+        f.session,
+        ".state",
+        "reviews",
+        "plan-a",
+        "round-1"
+      );
+
+      writeJson(path.join(roundDir, "round.json"), {
+        round: 1,
+        generation: 1,
+        cap: 4,
+        level: "high",
+        roster: [
+          {
+            slot: "native[0]",
+            platform: "native",
+            index: 0,
+            native: true,
+            reserve: false,
+            model: "m",
+          },
+        ],
+        scope: "Full review",
+        startSeq: 0,
+        spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
+        target: { base: "a".repeat(40), head: "b".repeat(40) },
+      });
+      writeJson(path.join(roundDir, "gen-1", "slots", "native[0].json"), {
+        slot: "native[0]",
+        state: "native",
+      });
+      writeCapture(f.session, "run.json", {
+        capture: { state: "completed", start: 1000, end: 1100 },
+        phases: [],
+        invocations: [],
+        reviews: [],
+        launches: [{ role: "reviewer", file: launchDigest(promptFile) }],
+      });
+
+      const named = JSON.stringify({
+        type: "user",
+        timestamp: new Date(0).toISOString(),
+        message: {
+          role: "user",
+          content: `Read ${path.basename(f.session)}/${promptFile}`,
+        },
+      });
+
+      const files = new Map([
+        ["/home/.claude/projects/p/host-1.jsonl", usageLine("h", 1050, 1, 1)],
+      ]);
+
+      for (const [index, [prompt, first, last]] of subagents.entries()) {
+        files.set(
+          `/home/.claude/projects/p/host-1/subagents/agent-${index}.jsonl`,
+          [
+            prompt === "named" ? named : "{}",
+            usageLine(`s${index}a`, first, 1, 1),
+            usageLine(`s${index}b`, last, 1, 1),
+          ].join("\n")
+        );
+      }
+
+      const facts = sessionFacts(
+        f.session,
+        { records: [], lastSeq: 0 },
+        "complete",
+        {
+          manifest: {
+            ...readManifest(f.session),
+            createdAt: new Date(100).toISOString(),
+          },
+          deps: {
+            ...f.deps,
+            clock: () => 2000,
+            orchestrator: { platform: "claude" as const, model: "m" },
+            env: {
+              CLAUDE_CODE_SESSION_ID: "host-1",
+              HOME: "/home",
+              USERPROFILE: "/home",
+            },
+            hostUsageFs: usageFs(Object.fromEntries(files)),
+          },
+        }
+      );
+
+      return defined(facts.roundTiming?.[0]?.slots[0]).attempts.flatMap((a) =>
+        a.startMs === undefined ? [] : [[a.startMs, a.endMs]]
+      );
+    } finally {
+      f.cleanup();
+    }
+  };
+
+  assert.deepEqual(
+    spanOf([
+      ["named", 1100, 1300],
+      ["other", 1200, 1900],
+    ]),
+    [[1100, 1300]]
+  );
+  assert.deepEqual(spanOf([["other", 1200, 1900]]), []);
+  assert.deepEqual(
+    spanOf([
+      ["named", 1100, 1300],
+      ["named", 1200, 1900],
+    ]),
+    []
+  );
+});
+
 test("launch record: a disabled capture opens no observer and writes no record", () => {
   const f = sessionFixture({ memory: true });
 
@@ -7208,4 +7334,25 @@ test("uncached tokens add reasoning only where the platform counts it apart from
   assert.equal(uncached(usage, false), 22);
   assert.equal(uncached(usage, true), 17);
   assert.equal(uncached(usage, undefined), 17);
+});
+
+const readLogOf = (...fingerprints: string[]) => ({
+  ...newHostReadLog(),
+  fingerprints: new Set(fingerprints),
+});
+
+test("reconcile: a usage row found in two runs' sets fails usage-counted-once and a disjoint pair passes", () => {
+  const counted = (...logs: ReturnType<typeof readLogOf>[]) =>
+    reconcileChecks({
+      usageCountedOnce: rowsInSeveralRuns(logs).reduce((n, c) => n + c, 0),
+      driverCents: [0, 0],
+      yieldIssues: [0, 0],
+      yieldUnresolved: 0,
+      roundsWithoutCritical: 0,
+    }).filter((c) => !c.passed);
+
+  assert.deepEqual(counted(readLogOf("a", "b"), readLogOf("b", "c")), [
+    { check: "usage-counted-once", passed: false, values: [2, 0] },
+  ]);
+  assert.deepEqual(counted(readLogOf("a", "b"), readLogOf("c")), []);
 });

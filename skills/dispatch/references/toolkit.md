@@ -355,7 +355,7 @@ With `--fix-review-lite` (needs `--edit`, `--json` or the direct edit flags; no 
 ### diagnostics render
 
 Arguments: <!-- GENERATED: action:diagnostics-render -->`diagnostics render --session <session>`<!-- END GENERATED: action:diagnostics-render -->. Takes no positional arguments.
-Result path: `diagnostics.md` in the session folder, rendered from the whole session as `report complete` renders it. In a design session (no `increment` in its manifest, latest `bind` holds a `design`), the report also covers each completed increment's session, so Runs counts the design plus each readable increment. An increment session that is gone or unreadable adds one `warnings` entry naming its ID and the render still succeeds. With diagnostics off, no increment session is read.
+Result path: `diagnostics.md` in the session folder, rendered from the whole session as `report complete` renders it. In a design session (no `increment` in its manifest, latest `bind` holds a `design`), the report also covers each completed increment's session, so Runs counts the design plus each readable increment; a usage row counts in one run only. An increment session that is gone or unreadable adds one `warnings` entry naming its ID and the render still succeeds. With diagnostics off, no increment session is read.
 Format: [diagnostics format](diagnostics-format.md).
 Refusals: positional arguments. `diagnostics-failed` (exit 4) leaves an existing `diagnostics.md` unchanged; a failed removal of an earlier `diagnostics.json` also leaves that file, and a failed report write after the removal leaves no `diagnostics.json`. Treat it as a non-blocking note.
 

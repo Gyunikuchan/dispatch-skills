@@ -811,7 +811,12 @@ test("response overflow keeps the observed count and same-subset input by stage"
     responses.reduce((sum, r) => sum + (r.observed ?? 0), 0),
     34
   );
-  assert.equal(result.rows[0]?.input, 136);
+  // The 32 aliased agents keep a row each; the two past the cap share one row without a label.
+  assert.equal(result.rows.length, 33);
+  assert.equal(
+    result.rows.reduce((sum, r) => sum + r.input, 0),
+    136
+  );
 });
 
 test("readHostUsage computes subagentCount across 40 distinct subagents before 32-alias cap and tracks maxSubagentDepth", () => {
@@ -870,11 +875,25 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
   assert.deepEqual(result.userTurnsByStage, { plan: 2 });
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.equal(result.responses?.filter((r) => r.agent).length, 32);
-  const subSummary = result.rows.find((r) => r.role === "subagent");
-  assert.equal(subSummary?.turns, 40);
-  assert.equal(subSummary?.toolCalls, 40);
-  assert.equal(subSummary?.toolTurns, 40);
-  assert.equal(subSummary?.maxDepth, 3);
+  const subRowsOut = result.rows.filter((r) => r.role === "subagent");
+
+  const sumOf = (
+    pick: (r: (typeof subRowsOut)[number]) => number | undefined
+  ) => subRowsOut.reduce((sum, r) => sum + (pick(r) ?? 0), 0);
+
+  assert.equal(
+    sumOf((r) => r.turns),
+    40
+  );
+  assert.equal(
+    sumOf((r) => r.toolCalls),
+    40
+  );
+  assert.equal(
+    sumOf((r) => r.toolTurns),
+    40
+  );
+  assert.equal(Math.max(...subRowsOut.map((r) => r.maxDepth ?? 0)), 3);
   assert.doesNotMatch(JSON.stringify(result), /private-/u);
 
   const { responseActor: _omitActor, ...subWithoutActor } = defined(subRows[0]);
@@ -1138,7 +1157,7 @@ test("dispatch role: each subagent response record takes the role of its agent a
   );
 });
 
-test("dispatch role: usage rows of one stage and model stay apart per role and merge within a role", () => {
+test("dispatch role: usage rows of one stage and model stay apart per agent and role", () => {
   const { rows } = readHostUsage(
     "codex",
     { ...input, env: () => "host" },
@@ -1154,8 +1173,9 @@ test("dispatch role: usage rows of one stage and model stay apart per role and m
   assert.deepEqual(
     rows.map((row) => [row.dispatchRole, row.input]),
     [
-      ["explorer", 5],
+      ["explorer", 1],
       ["writer", 2],
+      ["explorer", 4],
       ["unknown", 8],
     ]
   );
@@ -1380,9 +1400,15 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
   const noResponse = readHostUsage("claude", base, usageFs({}), {
     claude: {
       sessionEnv: ["HOST"],
-      read: () => ({
-        rows: [{ ...namedRow("host", "h", 2500), stage: "plan" }],
-      }),
+      read: () => {
+        const { responseActor: _actor, ...unlabelled } = namedRow(
+          "host",
+          "h",
+          2500
+        );
+
+        return { rows: [{ ...unlabelled, stage: "plan" }] };
+      },
     },
   });
 

@@ -1803,13 +1803,13 @@ test("review timing joins current generation and reserve attempts", async () => 
     assert.deepEqual(facts.roundTiming?.[1]?.slots, [
       {
         slot: "codex[0]",
-        attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+        attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
       },
       {
         slot: "native[0]",
         responder: "claude[0]",
         attempts: [
-          { surface: "cli", startMs: 0, endMs: 30 },
+          { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
           { surface: "native" },
         ],
       },
@@ -1818,7 +1818,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       {
         slot: "codex[0]",
         responder: "claude[0]",
-        attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+        attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
       },
     ]);
   } finally {
@@ -1906,8 +1906,8 @@ test("review timing drops a reserve responder once the target retries", async ()
       {
         slot: "codex[0]",
         attempts: [
-          { surface: "cli", startMs: 0, endMs: 30 },
-          { surface: "cli", startMs: 0, endMs: 30 },
+          { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
+          { surface: "cli", startMs: 0, endMs: 30, outcome: "ok" },
         ],
       },
     ]);
@@ -2001,7 +2001,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
     assert.deepEqual(facts.roundTiming?.[0]?.slots, [
       {
         slot: "codex[0]",
-        attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+        attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
       },
     ]);
   } finally {
@@ -2086,7 +2086,7 @@ test("review timing takes the responder from a saved done outcome without a rese
       {
         slot: "codex[0]",
         responder: "claude[0]",
-        attempts: [{ surface: "cli", startMs: 0, endMs: 30 }],
+        attempts: [{ surface: "cli", startMs: 0, endMs: 30, outcome: "ok" }],
       },
     ]);
   } finally {
@@ -2094,7 +2094,7 @@ test("review timing takes the responder from a saved done outcome without a rese
   }
 });
 
-test("native substitution preserves the legacy gap and the measured CLI span", () => {
+test("native substitution keeps the measured CLI span", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2152,7 +2152,7 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
 
     for (const round of defined(facts.roundTiming)) {
       assert.deepEqual(defined(round.slots[0]).attempts, [
-        { surface: "cli", startMs: 0, endMs: 1000 },
+        { surface: "cli", startMs: 0, endMs: 1000, outcome: "timeout" },
         { surface: "native" },
       ]);
     }
@@ -2162,22 +2162,16 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
       "utf-8"
     );
 
-    assert.match(report, /codex\[0\] \| — \| —/u);
-    assert.doesNotMatch(report, /✓/u);
-    assert.match(
-      report,
-      /\| review-[a-f0-9]{16} \| 1\/2 \| 1s \(CLI only\) \|/u
-    );
-    assert.match(
-      report,
-      /\| review-[a-f0-9]{16} \| 2\/2 \| 1s \(CLI only\) \|/u
-    );
+    assert.match(report, /codex\[0\][^|]* \| <1s \| 1s \| <1s \| ✓ \|/u);
+    assert.doesNotMatch(report, /\(lower bound\)/u);
+    assert.match(report, /\| review-[a-f0-9]{16} \| 1\/2 \| 1s \|/u);
+    assert.match(report, /\| review-[a-f0-9]{16} \| 2\/2 \| 1s \|/u);
   } finally {
     f.cleanup();
   }
 });
 
-test("failed native reserve remains unmeasured after terminal failure", () => {
+test("failed native reserve keeps the measured CLI spans", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2249,7 +2243,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
     );
 
     assert.deepEqual(facts.roundTiming?.[0]?.slots[0]?.attempts, [
-      { surface: "cli", startMs: 0, endMs: 1000 },
+      { surface: "cli", startMs: 0, endMs: 1000, outcome: "timeout" },
       { surface: "native" },
     ]);
 
@@ -2258,12 +2252,9 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
       "utf-8"
     );
 
-    assert.match(report, /codex\[0\] \| — \| —/u);
-    assert.doesNotMatch(report, /✓/u);
-    assert.match(
-      report,
-      /\| review-[a-f0-9]{16} \| 1\/1 \| 5s \(CLI only\) \|/u
-    );
+    assert.match(report, /claude\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u);
+    assert.match(report, /codex\[0\] \| <1s \| 1s \| 4s \| — \|/u);
+    assert.match(report, /\| review-[a-f0-9]{16} \| 1\/1 \| 5s \|/u);
   } finally {
     f.cleanup();
   }

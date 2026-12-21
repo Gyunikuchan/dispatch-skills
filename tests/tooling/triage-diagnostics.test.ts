@@ -40,7 +40,7 @@ const ok = (
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
-    schemaVersion: 2,
+    schemaVersion: 3,
     truncated: false,
     summary: { captureSpanMs: { state: "exact", value: 60_000 } },
     findings,
@@ -186,7 +186,7 @@ test("triage counts a design report's copy of an increment finding once", () => 
 });
 
 test("triage reads a finding without a run number as run 1", () => {
-  const report = { schemaVersion: 2, truncated: false };
+  const report = { schemaVersion: 3, truncated: false };
   const base = { code: "H8", component: "a.ts", evidence: "refused once" };
 
   const { ports } = fakePorts({
@@ -237,7 +237,7 @@ test("triage ranks groups by runs then findings", () => {
 test("triage reads the run start from provenance and falls back to the folder time", () => {
   const withProvenance = (startedAt: unknown) =>
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 3,
       truncated: false,
       provenance: { startedAt },
       summary: { captureSpanMs: { state: "exact", value: 60_000 } },
@@ -298,13 +298,13 @@ test("triage lists skipped sessions with reasons", () => {
         finding("H8", "scripts/toolkit/brief.ts"),
       ]),
       "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
-        schemaVersion: 2,
+        schemaVersion: 3,
         truncated: true,
       }),
       "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
       "root/20261201T0300Z-broken/diagnostics.json": "{not json",
       "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
-        schemaVersion: 2,
+        schemaVersion: 3,
         truncated: false,
         findings: [{ code: "H8" }],
       }),
@@ -455,6 +455,115 @@ test("triage asks Git for the short sha of a commit after the run end", () => {
     /\| H8 \| scripts\/toolkit\/brief\.ts \| 1 \| 1 \| yes \(abc1234\) \|/u
   );
   assert.match(text, /\| H8 \| \.\.\/escape\.ts \| 1 \| 1 \| n\/a \|/u);
+});
+
+const sectionReport = (reconcile: unknown[], total: number) =>
+  JSON.stringify({
+    schemaVersion: 3,
+    truncated: false,
+    findings: [],
+    reviewHealth: {
+      yields: [{ platform: "codex", model: "m", unique: total }],
+      yieldTotal: { unique: total },
+      other: "kept out",
+    },
+    costDrivers: [{ cost: 1 }],
+    reconcile,
+  });
+
+test("triage --section yield prints only that session's yield rows and Total", () => {
+  const { ports, out, err } = fakePorts({
+    files: {
+      "root/20261201T0000Z-a/diagnostics.json": sectionReport([], 2),
+      "root/20261201T0100Z-b/diagnostics.json": sectionReport([], 7),
+    },
+  });
+
+  assert.equal(
+    main(
+      [
+        "--dir",
+        "root",
+        "--section",
+        "yield",
+        "--session",
+        "root/20261201T0000Z-a",
+      ],
+      ports
+    ),
+    0
+  );
+
+  const text = out.join("");
+
+  assert.match(text, /^## 20261201T0000Z-a\n/u);
+  assert.deepEqual(JSON.parse(text.slice(text.indexOf("{"))), {
+    yields: [{ platform: "codex", model: "m", unique: 2 }],
+    yieldTotal: { unique: 2 },
+  });
+  assert.doesNotMatch(text, /20261201T0100Z-b|kept out/u);
+  assert.equal(err.join(""), "");
+});
+
+test("triage --section reads every session and a top-level key by name", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/20261201T0000Z-a/diagnostics.json": sectionReport([], 2),
+      "root/20261201T0100Z-b/diagnostics.json": JSON.stringify({
+        schemaVersion: 2,
+        truncated: false,
+        findings: [],
+      }),
+    },
+  });
+
+  assert.equal(
+    main(["--dir", "root", "--section", "costDrivers", "--json"], ports),
+    0
+  );
+  assert.deepEqual(JSON.parse(out.join("")), [
+    { folder: "20261201T0000Z-a", section: [{ cost: 1 }] },
+    {
+      folder: "20261201T0100Z-b",
+      skipped: "malformed: unsupported schemaVersion 2",
+    },
+  ]);
+});
+
+test("triage --section exits non-zero for an unknown key and lists the keys", () => {
+  const { ports, err } = fakePorts({
+    files: { "root/20261201T0000Z-a/diagnostics.json": sectionReport([], 2) },
+  });
+
+  assert.equal(main(["--dir", "root", "--section", "nope"], ports), 2);
+  assert.match(
+    err.join(""),
+    /section keys: yield, drivers, timing, reconcile; top-level keys: .*costDrivers/u
+  );
+});
+
+test("triage --view reconcile lists failed checks per session", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/20261201T0000Z-a/diagnostics.json": sectionReport(
+        [
+          { check: "usage-counted-once", passed: true, values: [0, 0] },
+          { check: "yield-total", passed: false, values: [4, 5] },
+        ],
+        2
+      ),
+      "root/20261201T0100Z-b/diagnostics.json": sectionReport(
+        [{ check: "drivers-sum", passed: true, values: [1, 1] }],
+        2
+      ),
+    },
+  });
+
+  assert.equal(main(["--dir", "root", "--view", "reconcile"], ports), 0);
+  assert.equal(
+    out.join(""),
+    "20261201T0000Z-a: reconcile yield-total: 4 != 5\n"
+  );
 });
 
 test("triage skill maps to plan and is user-invoked only", () => {
