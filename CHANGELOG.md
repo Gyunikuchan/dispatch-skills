@@ -6,11 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-22
+
+Finish any open session, including an open test cleanup, on the version that started it: some older plans and session records no longer read on this version.
+
 - Every run grounds first with explorers, or with earlier grounding that still holds, before it answers or proposes, standalone review included.
-- Verification is led by one fresh verifier lead that works out from the spec and the diff what could still break, picks the proof that fits (live use, edge cases, permissions, compatibility and more), and returns one report. It reruns no check that already passed on the tested code, and it brings in cheaper helpers only when a job is worth sharing out. The stage is skipped only for a change that affects neither runtime behaviour nor instructions that agents or users follow.
+- Verification is led by one fresh verifier lead, on the utility tier, that works out from the spec and the diff what could still break, picks the proof that fits, and returns one report. It reruns no check that already passed on the tested code. The stage is skipped only for a change that affects neither runtime behaviour nor instructions that agents or users follow.
 - Your agent sends every issue it rejects back to the verifier lead in one message. If the lead still disagrees after one reply, you decide before delivery. After a fix, the same lead re-checks only what the fix touched.
-- **Breaking:** The verifier no longer adds tests. It reports a missing test or static check, and a writer adds it once your agent accepts it. `brief verifier` no longer takes `testEdits`, and the `assignment.json` file, its lanes and the lane guide are gone; the verifier lead plans its own claims. The words `checks passed` in the focus no longer do anything: the brief lists the checks that passed on the tested tree.
-- `write-concurrency` now bounds active writers and the verifiers that a verifier lead runs at once.
+- **Breaking:** The verifier no longer adds tests. It reports a missing test or static check, and a writer adds it once your agent accepts it. `brief verifier` drops `testEdits`, `--focus` and the `assignment.json` lanes, and `write-concurrency` now bounds active writers and the verifiers that a verifier lead runs at once.
+- **Breaking:** A plan lists each check command once, and one check run proves them all. Plans in the old format fail lint, so write them again.
+- **Breaking:** `check run` and `worktree land` reuse a passing check on the same clean tree by default. `--reuse` is removed; use `--no-reuse` to run every command.
+- **Breaking:** The `model-effort:` review grant is now `upgrade-review:`, and a new `extend:` grant adds 2 rounds at the same level, model and effort.
+- Plan tasks can name `Tier: utility` to run mechanical work on a cheaper model.
+- When a model in a config model array fails, the next one resumes its session, so its work is kept.
+- Lower token cost: shorter agent guides, review prompts and base instructions.
+- Review prefers simple fixes: it rates speculative findings as contrived and resists defensive bloat.
+- A design session resumes at its open design review step instead of asking for approval again.
+- Diagnostics costs are more exact: nested agents and host usage count once, advisor and compaction calls count, cache writes are priced, and the report adds spend by tier and responder yield. **Breaking:** `diagnostics.json` uses a new schema, and triage reads no version 1 report.
+- Fixes: a session working directory inside a worktree no longer breaks cleanup on Windows, an OpenCode step without a token record no longer discards usage, and test files are detected by naming style in any language.
 
 ## [0.9.1] - 2026-12-16
 
