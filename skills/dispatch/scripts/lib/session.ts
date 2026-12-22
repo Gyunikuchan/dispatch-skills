@@ -20,6 +20,7 @@ import {
   writeManifestBody,
 } from "./session-db.ts";
 import type { SeedRow } from "./session-db.ts";
+import { statePath } from "./session-paths.ts";
 import { ToolError } from "./tool-error.ts";
 
 const waitForClaim = (
@@ -382,7 +383,7 @@ export const recordHost = (sessionDir: string, host: string) => {
   }
 };
 
-/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds `withSessionClaim`, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
+/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then creates the scratch folder that the host rules and briefs name and writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds `withSessionClaim`, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
 export const createSession = (
   root: string,
   baseName: string,
@@ -404,6 +405,7 @@ export const createSession = (
     }
 
     try {
+      fs.mkdirSync(statePath(dir, "scratch"), { recursive: true });
       createSessionDb(dir, { manifest: { ...manifest(name) }, records });
     } catch (error) {
       // A folder without a committed database would stay unreadable beside later sessions.

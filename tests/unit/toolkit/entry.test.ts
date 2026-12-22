@@ -613,6 +613,9 @@ const sessionReplyCheck = withFields({
 const hostBriefFile = (session: string) =>
   path.join(session, ".state", "briefs", "host.md");
 
+const scratchFolder = (session: string) =>
+  path.join(session, ".state", "scratch");
+
 const recoveryInstructions = (session: string) =>
   `Ground first unless earlier grounding still holds. Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
 
@@ -699,6 +702,7 @@ const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
     assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
     assertHostRulesCopy(rules, file, false);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
+    assert.deepEqual(fs.readdirSync(scratchFolder(created.path)), []);
 
     // A retried init reuses the session and rewrites the brief, now with the diagnostics rules.
     fs.writeFileSync(file, "stale");
@@ -1999,6 +2003,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
     assert.equal(codex.ok, true);
 
     const kept = parseJson(defined(f.lines[0]), seedReplyCheck);
+    assert.deepEqual(fs.readdirSync(scratchFolder(kept.path)), []);
 
     assert.equal(kept.reused, false);
     assert.equal(kept.briefPath, undefined);
