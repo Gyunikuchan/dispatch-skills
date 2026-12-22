@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { on } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
@@ -482,15 +482,19 @@ describe("toolkit session flow", () => {
 
       const started = path.join(signal, "started");
 
-      const watcher = fs.watch(signal, { signal: AbortSignal.timeout(15_000) });
+      const watcher = fs.watch(signal);
+
+      const deadline = AbortSignal.timeout(15_000);
 
       const ready = (async () => {
-        await once(watcher, "change");
-
-        assert.ok(
-          fs.existsSync(started),
-          "verification command signaled readiness"
-        );
+        // NOTE: macOS can first report the earlier mkdir, so wait for the file itself.
+        for await (const _change of on(watcher, "change", {
+          signal: deadline,
+        })) {
+          if (fs.existsSync(started)) {
+            break;
+          }
+        }
       })();
 
       const verify = f.concurrent(["check", "run"]);

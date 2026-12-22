@@ -387,78 +387,87 @@ describe("toolkit delivery cleanup against OS semantics", () => {
     }
   });
 
-  it("keeps changed writer bytes after a locked cleanup retry", async () => {
-    const r = await toolkitRepo();
+  it(
+    "keeps changed writer bytes after a locked cleanup retry",
+    {
+      skip:
+        process.platform === "win32"
+          ? false
+          : "only Windows locks a held working directory",
+    },
+    async () => {
+      const r = await toolkitRepo();
 
-    let holder: Awaited<ReturnType<typeof holdCwd>> | undefined;
+      let holder: Awaited<ReturnType<typeof holdCwd>> | undefined;
 
-    try {
-      await r.level();
+      try {
+        await r.level();
 
-      const made = await r.run(["worktree", "create", "T1"]);
+        const made = await r.run(["worktree", "create", "T1"]);
 
-      const madeValue = narrow(made.value, createdGuard);
+        const madeValue = narrow(made.value, createdGuard);
 
-      const relative = madeValue.path;
+        const relative = madeValue.path;
 
-      const writer = path.join(r.session, relative);
+        const writer = path.join(r.session, relative);
 
-      fs.writeFileSync(path.join(writer, "src/file.ts"), "preserved\n");
+        fs.writeFileSync(path.join(writer, "src/file.ts"), "preserved\n");
 
-      const abandoned = await r.run([
-        "worktree",
-        "abandon",
-        "T1",
-        "--reason",
-        "preserve snapshot",
-      ]);
+        const abandoned = await r.run([
+          "worktree",
+          "abandon",
+          "T1",
+          "--reason",
+          "preserve snapshot",
+        ]);
 
-      assert.equal(abandoned.exit, 0);
+        assert.equal(abandoned.exit, 0);
 
-      const closed = await r.run(["worktree", "close", "--reason", "stop"]);
+        const closed = await r.run(["worktree", "close", "--reason", "stop"]);
 
-      assert.equal(closed.exit, 0);
+        assert.equal(closed.exit, 0);
 
-      const abandonedRefName = abandonedRef("test", "T1", 1);
+        const abandonedRefName = abandonedRef("test", "T1", 1);
 
-      const saved = r.git(["rev-parse", abandonedRefName]);
+        const saved = r.git(["rev-parse", abandonedRefName]);
 
-      holder = await holdCwd(writer);
+        holder = await holdCwd(writer);
 
-      const locked = await r.run(["worktree", "cleanup"]);
+        const locked = await r.run(["worktree", "cleanup"]);
 
-      assert.equal(locked.exit, 2);
+        assert.equal(locked.exit, 2);
 
-      await defined(holder, "holder").release();
+        await defined(holder, "holder").release();
 
-      fs.writeFileSync(
-        path.join(writer, "src/file.ts"),
-        "changed after interruption\n"
-      );
+        fs.writeFileSync(
+          path.join(writer, "src/file.ts"),
+          "changed after interruption\n"
+        );
 
-      const retry = await r.run(["worktree", "cleanup"]);
+        const retry = await r.run(["worktree", "cleanup"]);
 
-      assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.ok(fs.existsSync(writer));
-      assert.equal(
-        fs.readFileSync(path.join(writer, "src/file.ts"), "utf-8"),
-        "changed after interruption\n"
-      );
-      assert.ok(
-        narrow(retry.value, cleanupGuard).kept.some(
-          (row) =>
-            row.path === relative &&
-            row.reason === "unpreserved" &&
-            (row.paths ?? []).includes("src/file.ts")
-        )
-      );
-      assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
-      assert.ok(registered(r, writer));
-    } finally {
-      await holder?.release();
-      r.cleanup();
+        assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.ok(fs.existsSync(writer));
+        assert.equal(
+          fs.readFileSync(path.join(writer, "src/file.ts"), "utf-8"),
+          "changed after interruption\n"
+        );
+        assert.ok(
+          narrow(retry.value, cleanupGuard).kept.some(
+            (row) =>
+              row.path === relative &&
+              row.reason === "unpreserved" &&
+              (row.paths ?? []).includes("src/file.ts")
+          )
+        );
+        assert.equal(r.git(["rev-parse", abandonedRefName]), saved);
+        assert.ok(registered(r, writer));
+      } finally {
+        await holder?.release();
+        r.cleanup();
+      }
     }
-  });
+  );
 
   it("retries removal of a deregistered worktree remnant without following links", async () => {
     const { r, writer } = await prepared();
