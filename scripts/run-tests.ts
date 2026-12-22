@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { run } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { directGitFolder } from "./direct-git.ts";
 import reporter from "./test-reporter.ts";
 import { E2E_TIER, isE2eFile } from "./test-tiers.ts";
 
@@ -56,6 +57,16 @@ export const suiteFiles = (patterns: readonly string[]) =>
     .toSorted((a, b) => b.size - a.size)
     .map(({ file }) => file);
 
+/** Puts the direct `git.exe` first in the `PATH` that e2e test processes inherit. */
+const preferDirectGit = () => {
+  const folder = directGitFolder();
+
+  if (folder !== undefined) {
+    process.env["PATH"] =
+      `${folder}${path.delimiter}${process.env["PATH"] ?? ""}`;
+  }
+};
+
 /** Runs one suite in-process through `run()`, which keeps the file order that `node --test` would sort. */
 const runSuite = (mode: keyof typeof SUITES) => {
   const { concurrency, patterns } = SUITES[mode];
@@ -63,6 +74,8 @@ const runSuite = (mode: keyof typeof SUITES) => {
   // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
   if (mode === "default") {
     process.env["NODE_COMPILE_CACHE"] ??= path.resolve(COMPILE_CACHE_DIR);
+  } else {
+    preferDirectGit();
   }
 
   const stream = run({
@@ -97,6 +110,10 @@ if (
     runSuite(mode ?? "default");
   } else if (mode === "--file") {
     const e2e = rest.some(isE2eFile);
+
+    if (e2e) {
+      preferDirectGit();
+    }
 
     const child = spawnSync(process.execPath, fileArgv(rest), {
       env: e2e
