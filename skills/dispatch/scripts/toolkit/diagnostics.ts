@@ -1190,6 +1190,7 @@ const newHostSession = (
 
 /**
  * Resolves the host sessions of a render: the env session, sessions named by a captured id, and sessions only a hash or platform names, which cannot be read.
+ * The env session counts only when it owns a capture or no capture names a host, so a re-render from another conversation adds none of that conversation's cost.
  * Records follow that order, with named sessions by first capture start.
  */
 const hostSessionsOf = (
@@ -1277,8 +1278,8 @@ const hostSessionsOf = (
 
   const withEnv =
     envOnly ||
-    env.id !== undefined ||
-    !captures.some((c) => c.host !== undefined);
+    !captures.some((c) => c.host !== undefined) ||
+    (env.id !== undefined && envSession.captures.length > 0);
 
   const order = envOnly
     ? [envSession]

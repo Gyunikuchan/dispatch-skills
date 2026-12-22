@@ -341,18 +341,18 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading. The bar now reads from its generated copy, which drops the 1,196 B of audience tags and slot anchors and shortens each link to it by ten bytes, so the design, review, plan and implement readings fall by 1,189 to 1,270 bytes and the verify reading by 10.
+  // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading. The bar now reads from its generated copy, which drops the 1,196 B of audience tags and slot anchors and shortens each link to it by ten bytes, so the design, review, plan and implement readings fall by 1,189 to 1,270 bytes and the verify reading by 10. The one fix-coverage rule for every round, the utility worker's `inspect` scenario allowance and the plan template's produced-artifact note then raise the design, review, plan and implement readings; the writer reply rules, the bounded delta read, the utility-worker artifact production and the host commit rules for delivery raise the implement reading further.
   design: {
-    distinct: 53_852,
-    workload: 53_852,
-    editableDistinct: 43_706,
-    editableWorkload: 43_706,
+    distinct: 53_992,
+    workload: 53_992,
+    editableDistinct: 43_846,
+    editableWorkload: 43_846,
   },
   review: {
-    distinct: 32_592,
-    workload: 32_592,
-    editableDistinct: 23_731,
-    editableWorkload: 23_731,
+    distinct: 32_732,
+    workload: 32_732,
+    editableDistinct: 23_871,
+    editableWorkload: 23_871,
   },
   verify: {
     distinct: 19_051,
@@ -362,17 +362,17 @@ export const BASELINE: Record<PathName, Figures> = {
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 59_585,
-    workload: 59_585,
-    editableDistinct: 48_455,
-    editableWorkload: 48_455,
+    distinct: 60_062,
+    workload: 60_062,
+    editableDistinct: 48_932,
+    editableWorkload: 48_932,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
   implement: {
-    distinct: 59_775,
-    workload: 59_775,
-    editableDistinct: 47_487,
-    editableWorkload: 47_487,
+    distinct: 61_004,
+    workload: 61_004,
+    editableDistinct: 48_716,
+    editableWorkload: 48_716,
   },
 };
 
@@ -973,12 +973,12 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: the host render holds the cannot-launch fallback that moved here from `SKILL.md`, so every host reads it at start; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes.
-  { label: "host brief", portable: 4795 },
-  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule.
-  { label: "writer brief", portable: 8719 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once.
-  { label: "increment orchestrator brief", portable: 5950 },
+  // NOTE: the host render holds the cannot-launch fallback that moved here from `SKILL.md`, so every host reads it at start; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes. The utility worker's allowance to run an `inspect` scenario's toolkit commands on a disposable session copy then raises it.
+  { label: "host brief", portable: 5021 },
+  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule. The rule that a writer ends every process it started before any reply then raises it.
+  { label: "writer brief", portable: 8882 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once. The utility worker's `inspect` scenario allowance in the embedded write boundaries then raises it.
+  { label: "increment orchestrator brief", portable: 6176 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
   { label: "explorer brief (pre-spec map)", portable: 8086 },
   { label: "explorer brief (scope map)", portable: 8895 },

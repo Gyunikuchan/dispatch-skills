@@ -3284,10 +3284,11 @@ const workloadCapture = (
   capture: { start: number; end?: number },
   phase: string | undefined,
   invocations: unknown[] = [],
-  meta: { host?: string; hostThread?: string } = {}
+  meta: { host?: string; hostId?: string; hostThread?: string } = {}
 ) => {
   writeCapture(session, `${name}.json`, {
     ...(!(meta.host === undefined) && { host: meta.host }),
+    ...(!(meta.hostId === undefined) && { hostId: meta.hostId }),
     ...(!(meta.hostThread === undefined) && { hostThread: meta.hostThread }),
     capture: {
       state: capture.end === undefined ? "opened" : "completed",
@@ -6755,9 +6756,11 @@ const hostCapture = (
 const familyFacts = (
   f: ReturnType<typeof sessionFixture>,
   hostFs: ReturnType<typeof claudeFamilyFs>,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  scope: { envOnly?: true } = {}
 ) =>
   sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete", {
+    ...scope,
     manifest: {
       ...readManifest(f.session),
       createdAt: new Date(100).toISOString(),
@@ -7030,6 +7033,89 @@ test("a round keeps the parent's host tokens when the rendering session is its a
   } finally {
     f.cleanup();
   }
+});
+
+/** Renders from `env-b` a session that holds one `host-a` capture and, when given, one round capture with `round`'s host fields. */
+const renderFromEnvB = (
+  round: ((session: string) => Parameters<typeof workloadCapture>[5]) | null,
+  render: { env?: Record<string, string>; envOnly?: true } = {}
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    hostCapture(f, "host-a", 1000, 1100);
+
+    if (round) {
+      workloadRound(f.session, "plan-a", 1);
+      workloadCapture(
+        f.session,
+        "run",
+        { start: 2000, end: 2100 },
+        "review-run-plan",
+        [reviewRun(roundSubject(f.session, "plan-a", 1))],
+        round(f.session)
+      );
+    }
+
+    const hostFs = claudeFamilyFs({
+      "host-a": { lines: [usageLine("a1", 1050, 10, 1)] },
+      "env-b": { lines: [usageLine("b1", 2050, 20, 2)] },
+    });
+
+    const facts = familyFacts(
+      f,
+      hostFs,
+      render.env ?? { CLAUDE_CODE_SESSION_ID: "env-b" },
+      render.envOnly ? { envOnly: true } : {}
+    );
+
+    return {
+      inputs: (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
+      roundTokens: facts.roundWorkload?.[0]?.hostTokens,
+      reads: hostFs.reads,
+    };
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("a render from a conversation that owns no capture adds no host row and reads none of its usage", () => {
+  const { inputs, reads } = renderFromEnvB(null);
+
+  assert.deepEqual(inputs, [10]);
+  assert.deepEqual(reads, ["host-a.jsonl"]);
+});
+
+test("the rendering session keeps its host row and round tokens when it owns a capture by id, host thread or fallback", () => {
+  const owned = [
+    () => ({ host: "claude", hostId: "env-b" }),
+    (session: string) => ({
+      host: "claude",
+      hostThread: hostThreadOf("claude", "env-b", session),
+    }),
+    () => ({}),
+  ];
+
+  for (const round of owned) {
+    const { inputs, roundTokens } = renderFromEnvB(round);
+
+    assert.deepEqual(inputs, [20, 10]);
+    assert.equal(roundTokens, 22);
+  }
+});
+
+test("an env-only render reads the rendering session although it owns no capture", () => {
+  const { inputs, reads } = renderFromEnvB(null, { envOnly: true });
+
+  assert.deepEqual(inputs, [20]);
+  assert.deepEqual(reads, ["env-b.jsonl"]);
+});
+
+test("a render outside any host adds no row for host-less captures beside host-named ones", () => {
+  const { inputs, roundTokens } = renderFromEnvB(() => ({}), { env: {} });
+
+  assert.deepEqual(inputs, [10]);
+  assert.equal(roundTokens, undefined);
 });
 
 test("review facts record fix-induced counts and invocations record their review round", () => {

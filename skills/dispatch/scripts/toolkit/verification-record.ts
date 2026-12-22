@@ -111,16 +111,21 @@ interface SpecIdentity {
   notes: string[];
 }
 
-/** The spec's hash and its REQ gaps. */
+/** The spec's hash and its REQ gaps; an unreadable spec refuses, since rows stored under a wrong path never carry. */
 const specIdentity = (
   session: string,
+  fold: Fold,
   spec: string,
   scoped: ScopedRows
 ): SpecIdentity => {
   const read = readSpec(readManifest(session).repositoryRoot, spec);
 
   if (read === null) {
-    return { notes: [`spec ${spec} cannot be read; REQ gaps not computed`] };
+    const bound = latest(fold, "bind")?.data["spec"];
+
+    return refuseRecord(
+      `data.spec ${spec} cannot be read; ${isNonBlank(bound) ? `the bound spec is ${bound}` : "no spec is bound"}`
+    );
   }
 
   if (read.reqIds === undefined) {
@@ -464,7 +469,7 @@ export const prepareVerification = (
 
   const identity: SpecIdentity =
     typeof spec === "string"
-      ? specIdentity(session, spec, scoped)
+      ? specIdentity(session, fold, spec, scoped)
       : { notes: [] };
 
   const gaps = identity.gaps ?? [];

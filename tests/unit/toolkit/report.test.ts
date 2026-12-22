@@ -37,6 +37,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
+import { seedRows } from "./helpers/ledger-row.ts";
 import { sessionFixture, writeCapture } from "./helpers/session.ts";
 
 const gitOutput = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
@@ -2602,25 +2603,54 @@ const addRuling = async (
     f.deps
   );
 
-// A value outside the ruling set cannot append, so the row is stored as an older toolkit stored it.
-const seedRuling = (f: Fixture, subject: string, value: string) => {
+// An append refuses these rows, so they are stored as an older toolkit stored them.
+const seedRecord = (
+  f: Fixture,
+  row: { kind: string; key: string; data: JsonObject }
+) => {
   const seq = foldLedger(f.session).lastSeq + 1;
 
   writeDb(f.session, (tx) => {
-    insertLedgerRows(tx, [
-      {
-        seq,
-        kind: "ruling",
-        by: "orchestrator",
-        key: `ruling:${subject}:${value}`,
-        at: "2026-01-01T00:00:00.000Z",
-        data: {
-          subject,
-          ruling: value,
-          rationale: "checked against the evidence",
-        },
-      },
-    ]);
+    insertLedgerRows(
+      tx,
+      seedRows([
+        { ...row, seq, by: "orchestrator", at: "2026-01-01T00:00:00.000Z" },
+      ])
+    );
+  });
+};
+
+// A value outside the ruling set cannot append.
+const seedRuling = (f: Fixture, subject: string, value: string) => {
+  seedRecord(f, {
+    kind: "ruling",
+    key: `ruling:${subject}:${value}`,
+    data: {
+      subject,
+      ruling: value,
+      rationale: "checked against the evidence",
+    },
+  });
+};
+
+// A spec path that is no readable file cannot append.
+const seedMissingSpec = (f: Fixture, noOp: boolean) => {
+  seedRecord(f, {
+    kind: "integrate",
+    key: "verification:missing-spec",
+    data: {
+      phase: "verification",
+      cycle: 1,
+      outcome: noOp ? "no-op" : "partial",
+      head: HEAD,
+      reason: "cycle 1 reason",
+      open: [],
+      spec: "missing.spec.md",
+      ...(!noOp && {
+        report: "verification/report.txt",
+        rows: [inspectedRow("A1", "REQ-1", { cycle: 1, evidence: [] })],
+      }),
+    },
   });
 };
 
@@ -2876,16 +2906,21 @@ test("report render proof warnings name each spec form and stay silent for a no-
   assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }), [
     "spec brief.spec.md has no readable REQ list; REQ gaps not computed",
   ]);
-  assert.deepEqual(await warningsOf({ spec: "missing.spec.md" }), [
-    "spec missing.spec.md cannot be read; REQ gaps not computed",
-  ]);
   assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }, true), []);
-  assert.deepEqual(await warningsOf({ spec: "missing.spec.md" }, true), [
-    "spec missing.spec.md cannot be read; REQ gaps not computed",
-  ]);
   assert.deepEqual(await warningsOf({}, true), [
     "no spec named; REQ gaps not computed",
   ]);
+
+  for (const noOp of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withProof(async (f) => {
+      seedMissingSpec(f, noOp);
+
+      assert.deepEqual(warningLines(await renderedProof(f)), [
+        "spec missing.spec.md cannot be read; REQ gaps not computed",
+      ]);
+    });
+  }
 });
 
 test("report render proof warnings judge concern rulings per output and join concerns of either target", async () => {

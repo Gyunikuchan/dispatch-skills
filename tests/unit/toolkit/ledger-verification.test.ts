@@ -1282,26 +1282,47 @@ test("spec identity stores the governed hash of a bound spec and of a session-au
   });
 });
 
-test("spec identity warns and stores only the path for a missing spec and for a directory", async () => {
-  for (const spec of ["docs/missing.spec.md", "docs"]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await withFixture(async (f) => {
-      fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
-      put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+// A no-op record names no claims file and no report.
+const NO_OP = { outcome: "no-op", claims: undefined, report: undefined };
 
-      assert.deepEqual(await warned(f, { spec }), [
-        `spec ${spec} cannot be read; REQ gaps not computed`,
-      ]);
-      assert.deepEqual(specFields(f), {
-        spec,
-        specHash: undefined,
-        gaps: undefined,
-      });
-    });
-  }
+test("spec identity refuses a missing spec or a directory and names the bound spec", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(1));
+    putRoot(f, "docs/verified.plan.md", "# Plan\n");
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        key: "bind-spec",
+        by: "orchestrator",
+        data: { spec: SPEC_PATH, plan: "docs/verified.plan.md" },
+      },
+      f.deps
+    );
+
+    for (const spec of ["docs/missing.spec.md", "docs"]) {
+      for (const data of [{ spec }, { ...NO_OP, spec }]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture's ledger
+        await refused(f, data, "invalid-record", spec, SPEC_PATH);
+      }
+    }
+  });
 });
 
-test("spec identity warns for a link that resolves outside the repository root", async () => {
+test("spec identity refuses an unreadable spec path while no spec is bound", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    const spec = "docs/missing.spec.md";
+
+    for (const data of [{ spec }, { ...NO_OP, spec }]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one fixture's ledger
+      await refused(f, data, "invalid-record", spec, "no spec is bound");
+    }
+  });
+});
+
+test("spec identity refuses a link that resolves outside the repository root", async () => {
   await withFixture(async (f) => {
     const outside = sessionFixture();
 
@@ -1314,10 +1335,12 @@ test("spec identity warns for a link that resolves outside the repository root",
       );
       put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
 
-      assert.deepEqual(await warned(f, { spec: "linked/out.spec.md" }), [
-        "spec linked/out.spec.md cannot be read; REQ gaps not computed",
-      ]);
-      assert.equal(specFields(f).specHash, undefined);
+      await refused(
+        f,
+        { spec: "linked/out.spec.md" },
+        "invalid-record",
+        "linked/out.spec.md"
+      );
     } finally {
       outside.cleanup();
     }
@@ -3150,6 +3173,8 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
   const OTHER_SPEC = "docs/other.spec.md";
 
   await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(1));
+    putRoot(f, OTHER_SPEC, specSource(1));
     // two records of another tree on one spec carry across cycles
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
     await append(f, { target: "other", spec: SPEC_PATH });
@@ -3220,6 +3245,8 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
 
   // an integration record with another spec carries nothing
   await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(1));
+    putRoot(f, OTHER_SPEC, specSource(1));
     put(f, "verification/1/claims.json", claims(SAMPLE.observed));
     await append(f, { outcome: "proved", spec: SPEC_PATH });
     put(

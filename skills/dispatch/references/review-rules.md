@@ -33,7 +33,7 @@ The orchestrator runs steps 1–3, 7 and 8; each fixer runs steps 4–6.
 1. Rule every finding in the round before the first edit, so step 3 sees causes shared across findings.
 2. An accepted ruling accepts the defect, cites its governing REQ, DEC, AD or code contract, checks a fix that adds or changes behaviour against the governing AD, and judges the proposed fix against the [fix bar](quality-bar.md#shared): `fix: proposed` when it meets it, else `fix: alternative: <reason>`.
 3. Find a cause shared across finding groups; state one root cause per group. Resolve each group as one change, ordered by interfaces. Fix a defective predicate so every reachable failing state passes, not only the listed case, and update every print site of the changed fact.
-4. Before changing text or code, check why it exists and who uses it. Narrow or remove before growing; a fix that grows its unit states why neither meets the requirement. Name the tests that pin the change and keep every rule they pin. For each qualifier, branch or field the fix deletes or narrows, list the consumer that relied on it and confirm it still holds before the next round.
+4. Before changing text or code, check why it exists and who uses it. Narrow or remove before growing; a fix that grows its unit states why neither meets the requirement. Name the tests that pin the change and keep every rule they pin. For each field, function, rule or interface the fix changes, list its callers and test readers before the edit, and confirm they still hold before the next round.
 5. Fix at the artifact's [document layer](spec-stage.md#readers-and-document-layers). Answer a request for design mechanism with a contract and route the tactics to the plan.
 6. Before writing a claim about existing code or docs, confirm at source ([map checks](grounding.md#check-and-recover)); for a data claim, find which code writes or reads it. Write each verified fact the fix depends on into the artifact.
 7. Rewrite a hot unit in `findings.json` `units`, or step back when the summary states `step-back due`, under the [step-back procedure](#step-back-procedure).
@@ -57,6 +57,10 @@ Adjacent work and optional findings outside approved scope need user opt-in, whi
 
 After edits, choose continued coverage from changed paths, accepted fixes and disputed claims; never attribute newer bytes to an earlier review.
 
+An accepted SHOULD or CONSIDER fix from any round needs no further full round once a fix-review-lite pass covers it; an accepted MUST fix needs a later reviewed round.
+
+Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under [Fix](#fix) step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, commit each accepted fix via `worktree commit --review-fix` with the reviewed round's metadata, so a repeat brief diff holds it, and rerun checks; then `ledger append` the skeleton `note`.
+
 A sync merge (record `synced`) or sync repair needs no review round; the lite review (`help worktree deliver`) covers it.
 
 The delivery review gate holds when the reviewed round (the latest finalized round with a `done` slot; confirmation-only rounds excluded, `help review run`) reviewed HEAD or every later first-parent commit is a recorded fix or sync commit that the `worktree deliver` late-fix rule covers, every MUST finding is settled, and no escalation is open. A confirmed rejection settles a finding; an accepted ruling settles it once a reviewed round on a changed head, begun after the ruling, did not re-report it and no fix for it followed that round's start.
@@ -65,9 +69,8 @@ Level policy selects roster and round caps at round 1; a later level change move
 
 **Final round.** At the final completed round at or past the saved round-1 cap:
 
-- Rule each SHOULD and CONSIDER finding by the same test and apply the accepted ones; such a fix needs no round of its own.
-- Every applied fix that no later round re-reviews gets a lite review and a recorded verification: plan and design fixes under step 8; code fixes before `worktree deliver` in implementation, or before the report in a standalone code review, through `brief fix-review-lite <review-id>`, ruling its claims as in step 8. In implementation, commit each accepted fix via `worktree commit --review-fix` with the reviewed round's metadata, so a repeat brief diff holds it, and rerun checks; then `ledger append` the skeleton `note`.
-- An accepted MUST fix needs a later reviewed round; only a plan or design review may skip it, when the user resolves the ceiling with `close:` (un-re-reviewed).
+- Rule each SHOULD and CONSIDER finding by the same test and apply the accepted ones.
+- Only a plan or design review may skip the later round of an accepted MUST fix, when the user resolves the ceiling with `close:` (un-re-reviewed).
 
 Run generators (codegen, lockfiles) inside the review-fix commits before the last review round, so no generated commit follows it.
 
