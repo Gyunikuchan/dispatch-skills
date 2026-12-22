@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-import { setSessionDbFactory } from "../../skills/dispatch/scripts/lib/session-db.ts";
+import {
+  fileSessionDbFactory,
+  setSessionDbFactory,
+} from "../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SessionDbFactory } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { getSqlite } from "../../skills/dispatch/scripts/lib/sqlite.ts";
 import { ToolError } from "../../skills/dispatch/scripts/lib/tool-error.ts";
@@ -15,7 +18,7 @@ const keyOf = (session: string) => {
   let resolved = path.resolve(session);
 
   try {
-    resolved = fs.realpathSync(resolved);
+    resolved = fs.realpathSync.native(resolved);
   } catch {
     // NOTE: a path that does not exist yet keeps its resolved form.
   }
@@ -31,6 +34,23 @@ const isInside = (root: string, key: string) => {
     !relative.startsWith(`..${path.sep}`) &&
     !path.isAbsolute(relative)
   );
+};
+
+/** The file factory with a 1 ms busy timeout, so a lock-held test does not wait out the production timeout. */
+export const impatientFileSessionDbFactory: SessionDbFactory = {
+  ...fileSessionDbFactory,
+  open: (session, mode) => {
+    const db = fileSessionDbFactory.open(session, mode);
+    const exec = db.exec.bind(db);
+
+    db.exec = (sql) => {
+      exec(
+        sql.startsWith("PRAGMA busy_timeout") ? "PRAGMA busy_timeout = 1" : sql
+      );
+    };
+
+    return db;
+  },
 };
 
 /** One in-memory database per session path; `drop` closes the databases under one root and `dispose` closes every database. */

@@ -16,7 +16,10 @@ import type {
   LeaseOwner,
   LockDeps,
 } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
-import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import {
+  impatientFileSessionDbFactory,
+  useMemorySessionDb,
+} from "../../helpers/session-db.ts";
 
 const HOST = "host-a";
 const NAME = "review";
@@ -208,11 +211,12 @@ describe("lease on a database file", () => {
   let session = "";
 
   beforeEach(() => {
-    setSessionDbFactory(null);
+    setSessionDbFactory(impatientFileSessionDbFactory);
     session = fs.mkdtempSync(path.join(os.tmpdir(), "lease-file-"));
   });
 
   afterEach(() => {
+    setSessionDbFactory(null);
     fs.rmSync(session, { recursive: true, force: true });
   });
 

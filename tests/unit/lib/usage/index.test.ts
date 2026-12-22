@@ -1521,7 +1521,7 @@ test("readHostUsage reports a missing named session as unavailable without throw
   assert.deepEqual(failing.rows, []);
 });
 
-test("readHostUsage reports a missing named session with a reason the stored-fact gate keeps", () => {
+test("stored facts keep an allowlisted host unavailable reason with no rows", () => {
   const facts = sanitizeFacts({
     hostUsages: [
       {

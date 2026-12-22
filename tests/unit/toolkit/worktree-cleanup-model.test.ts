@@ -51,8 +51,9 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
-  for (const mode of ["writer", "delivered"]) {
-    it(`removes merged worktrees without preservation checks (${mode})`, async () => {
+  // oxlint-disable eslint/no-await-in-loop -- each mode builds its own world; the modes run in turn
+  it("removes merged worktrees without preservation checks, for a writer and for a delivered integration", async () => {
+    for (const mode of ["writer", "delivered"]) {
       const { w, writer } = await landed();
 
       try {
@@ -73,13 +74,14 @@ describe("worktree cleanup on the Git model", () => {
         assert.ok(!JSON.stringify(cleaned.value).includes("unpreserved"), mode);
 
         if (mode === "delivered") {
-          assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+          assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined, mode);
         }
       } finally {
         w.f.cleanup();
       }
-    });
-  }
+    }
+  });
+  // oxlint-enable eslint/no-await-in-loop
 
   it("restores a missing registered control link before cleanup checks", async () => {
     const { w, writer } = await landed();
@@ -236,8 +238,9 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
-  for (const failure of ["head", "tree-diff"]) {
-    it(`reports a path-specific Git read fault and removes independent writers (${failure})`, async () => {
+  // oxlint-disable eslint/no-await-in-loop -- each mode builds its own world; the modes run in turn
+  it("reports a path-specific Git read fault and removes independent writers, for a HEAD read and a tree-diff read", async () => {
+    for (const failure of ["head", "tree-diff"]) {
       const w = await world();
 
       try {
@@ -311,8 +314,9 @@ describe("worktree cleanup on the Git model", () => {
       } finally {
         w.f.cleanup();
       }
-    });
-  }
+    }
+  });
+  // oxlint-enable eslint/no-await-in-loop
 
   it("continues cleanup when the missing integration branch probe throws", async () => {
     const { w, writer } = await landed();
@@ -360,8 +364,31 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
-  for (const mode of ["active-writer", "moved-integration"]) {
-    it(`keeps deregistered remnants of unmerged work (${mode})`, async () => {
+  it("removes the remnant and branch of a delivered integration after an interrupted cleanup", async () => {
+    const { w } = await landed();
+
+    try {
+      await w.deliver();
+      await w.git(w.root, "worktree", "remove", "--force", w.integration);
+      fs.mkdirSync(w.integration);
+      fs.writeFileSync(
+        path.join(w.integration, "interrupted.tmp"),
+        "left over"
+      );
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(!fs.existsSync(w.integration));
+      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  // oxlint-disable eslint/no-await-in-loop -- each mode builds its own world; the modes run in turn
+  it("keeps deregistered remnants of unmerged work, for an active writer and for a moved integration", async () => {
+    for (const mode of ["active-writer", "moved-integration"]) {
       const w = await world();
 
       try {
@@ -398,8 +425,9 @@ describe("worktree cleanup on the Git model", () => {
       } finally {
         w.f.cleanup();
       }
-    });
-  }
+    }
+  });
+  // oxlint-enable eslint/no-await-in-loop
 
   it("lists an ignored folder once and a lone ignored file by its path", async () => {
     const w = await world();

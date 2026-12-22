@@ -182,7 +182,13 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     }
 
     try {
-      const pending = nodeDeps().delegate("opencode", request, "cli");
+      const pending = nodeDeps().delegate(
+        "opencode",
+        scenario === "unsupported"
+          ? { ...request, collectLifecycle: true }
+          : request,
+        "cli"
+      );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await flush();
@@ -251,6 +257,14 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
       }
 
       assert.equal(run.invocations[0]?.launched, false);
+      assert.deepEqual(
+        run.invocations[0]?.lifecycleSteps?.map((step) => [
+          step.step,
+          step.outcome,
+        ]),
+        scenario === "unsupported" ? [["debug-config", "failed"]] : undefined,
+        "preflight steps ride on the unlaunched row only when requested"
+      );
       assert.equal(launches.filter((argv) => argv[0] !== "taskkill").length, 1);
       assert.deepEqual(launches[0]?.slice(-3), [
         "--standalone",

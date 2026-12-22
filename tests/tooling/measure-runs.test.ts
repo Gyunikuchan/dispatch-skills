@@ -41,6 +41,7 @@ import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
+import { useMemorySessionDb } from "../helpers/session-db.ts";
 
 const CREATED = "2020-01-01T00:00:00.000Z";
 const E0 = Date.parse(CREATED);
@@ -94,11 +95,13 @@ const cliDeps = (ports: Partial<CliDeps>) => ({
   ...ports,
 });
 
-const fixture = () => {
+/** A temporary repository with in-memory session databases; `files` keeps real ones for a test that needs the bytes or a nested connection. */
+const fixture = ({ files = false }: { files?: boolean } = {}) => {
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "measure-runs-"))
   );
 
+  const restoreDb = files ? undefined : useMemorySessionDb(root);
   const claudeConfig = path.join(root, "claude-config");
 
   return {
@@ -106,6 +109,7 @@ const fixture = () => {
     claudeConfig,
     env: { CLAUDE_CONFIG_DIR: claudeConfig },
     cleanup: () => {
+      restoreDb?.();
       fs.rmSync(root, { recursive: true, force: true });
     },
   };
@@ -1577,7 +1581,7 @@ test("two legacy sides leave a pair with no measured side, listed and not compar
 });
 
 test("a refusal other than legacy-session still aborts the run", () => {
-  const fx = fixture();
+  const fx = fixture({ files: true });
 
   try {
     const notDatabase = sessionFolder(fx, "20200101T0008Z-plan-corrupt");
@@ -2186,7 +2190,7 @@ test("whole-run wall clock ends at the latest ledger, capture or result activity
 });
 
 test("whole-run wall clock lists missing and unusable evidence as limits", () => {
-  const fx = fixture();
+  const fx = fixture({ files: true });
 
   try {
     interface Case {

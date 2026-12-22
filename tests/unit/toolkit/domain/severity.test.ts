@@ -194,7 +194,7 @@ describe("findingRulings", () => {
 });
 
 describe("isOmittedRating", () => {
-  test("holds for exactly the two contrived low-impact cells of the table in every other category", () => {
+  test("holds for exactly the two contrived low-impact cells in reliability, intent, adjacent and uncategorized, and never in standards or maintainability", () => {
     for (const category of [
       "reliability",
       "intent",
@@ -213,9 +213,7 @@ describe("isOmittedRating", () => {
         category
       );
     }
-  });
 
-  test("never holds for the standards or maintainability categories", () => {
     for (const category of ["standards", "maintainability"]) {
       for (const impact of IMPACTS) {
         for (const trigger of TRIGGERS) {

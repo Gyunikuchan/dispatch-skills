@@ -34,8 +34,6 @@ import {
 } from "../../helpers/review-fixture.ts";
 import { leaseNames, patchManifest } from "./helpers/session.ts";
 
-// SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
-
 test("review rounds capture dedupe clusters scope caps and design prompts", async () => {
   const f = await fixture();
 
@@ -753,7 +751,7 @@ test("review voices receive prompts rotated by roster position", async () => {
   }
 });
 
-test("review rounds exclusive lease and late native replies stay isolated", async () => {
+test("review rounds hold an exclusive lease while a run is in flight", async () => {
   const f = await fixture();
 
   try {
@@ -817,7 +815,9 @@ test("review rounds exclusive lease and late native replies stay isolated", asyn
   } finally {
     f.cleanup();
   }
+});
 
+test("a late native reply to a superseded generation is ignored and the new generation stays pending", async () => {
   const n = await fixture();
 
   try {
@@ -1975,7 +1975,7 @@ test("review run does not read a round with only omitted findings as unanswered"
 
 // SECTION: Refusals that must precede fan-out and publication
 
-test("integration review refuses an unloadable bound plan before any reviewer launches", async () => {
+test("integration review refuses a lint-failing bound plan before any reviewer launches and runs once it passes", async () => {
   const f = await fixture();
 
   try {

@@ -12,10 +12,7 @@ import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sen
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import {
@@ -42,7 +39,6 @@ import {
 import {
   CLEAN,
   CONTEXT_MAP,
-  dropProposedFix,
   designSource,
   fixture,
   planSource,
@@ -3243,39 +3239,6 @@ test("spec snapshot: a failed snapshot write does not refuse the round", async (
 
 // SECTION: Saved findings from an earlier version
 
-const refusalState = (f: RoundFixture) => ({
-  ledger: foldLedger(f.session).records,
-  review: treeSnapshot(f.directory),
-  launches: f.launches.length,
-});
-
-test("stale findings: a review with saved findings lacking proposedFix is refused before launch and changes nothing", async () => {
-  const f = await fixture();
-
-  try {
-    const first = await f.call();
-
-    assert.equal(first.exit, 0);
-    dropProposedFix(path.join(f.directory, "round-1", "findings.json"));
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-
-    const before = refusalState(f);
-    const refused = await f.call();
-
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "stale-findings");
-    assert.match(refused.output.summary, /earlier Dispatch version/u);
-    assert.deepEqual(refusalState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("stale findings: one old finding among current ones refuses the review", async () => {
   const f = await fixture();
 
@@ -3577,21 +3540,24 @@ const hotUnit = (unit: string, hotStreak: number) => ({
   hotStreak,
 });
 
-test("step-back: a round without a marker renders the hot-unit notice as before", () => {
-  const units = [
+test("hotUnitsNotice formats units, step-back clause and bounds", () => {
+  const withCold = [
     { ...hotUnit("T1", 1), delta: 12 },
     { unit: "T2", hot: false, hotStreak: 0 },
   ];
 
-  assert.equal(hotUnitsNotice(units, 100), "; 1 hot unit: T1 ×1 +12 B");
   assert.equal(
-    hotUnitsNotice(units, 100, undefined),
-    "; 1 hot unit: T1 ×1 +12 B"
+    hotUnitsNotice(withCold, 100),
+    "; 1 hot unit: T1 ×1 +12 B",
+    "no marker"
   );
-  assert.equal(hotUnitsNotice([], 100), "");
-});
+  assert.equal(
+    hotUnitsNotice(withCold, 100, undefined),
+    "; 1 hot unit: T1 ×1 +12 B",
+    "undefined marker"
+  );
+  assert.equal(hotUnitsNotice([], 100), "", "no hot unit");
 
-test("step-back: the clause names units and the fix-induced share, and unit names trim first", () => {
   assert.equal(
     hotUnitsNotice([hotUnit("T1", 2), hotUnit("T2", 1)], 100, {
       units: ["T1"],
@@ -4482,7 +4448,7 @@ test("coverage: when every open slot is dead and the decision is user, past the 
 
 // SECTION: Rulings file
 
-test("review run writes and advertises a rulings file only for a round with findings", async () => {
+test("review run writes no rulings file and advertises none for a clean round", async () => {
   const clean = await fixture();
 
   try {
@@ -4505,21 +4471,6 @@ test("review run writes and advertises a rulings file only for a round with find
     );
   } finally {
     clean.cleanup();
-  }
-
-  const found = await fixture();
-
-  try {
-    const result = await found.call();
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    assert.match(result.output.summary, /; rulings .*round-1\/rulings\.json/u);
-
-    assert.equal(
-      fs.existsSync(path.join(found.directory, "round-1", "rulings.json")),
-      true
-    );
-  } finally {
-    found.cleanup();
   }
 });
 

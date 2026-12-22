@@ -18,8 +18,6 @@ import {
   planSource,
 } from "../../helpers/review-fixture.ts";
 
-// SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
-
 test("plan and design review launch without a sibling context map", async () => {
   const f = await fixture();
 
@@ -206,16 +204,9 @@ test("resumed round reuses the same input path and bytes", async () => {
   const f = await fixture();
 
   try {
-    f.deps.hook = async () => {
-      await Promise.resolve();
-      throw new Error("Interrupted");
-    };
-
-    const hookPoint = "review:after-pending";
-    const wrapped = f.deps.hook;
-    f.deps.hook = async (point: string) => {
-      if (point === hookPoint) {
-        await wrapped(point);
+    f.deps.hook = (point: string) => {
+      if (point === "review:after-pending") {
+        throw new Error("Interrupted");
       }
     };
 

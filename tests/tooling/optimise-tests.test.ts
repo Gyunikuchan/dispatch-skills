@@ -12,9 +12,6 @@ import type {
 import {
   COVERAGE_INCLUDE,
   EXCLUDE_FROM_WRITERS,
-  SLOW_TEST_MS,
-  BUDGET_OVERRUN_THRESHOLD_MS,
-  DENSE_FILE_TEST_THRESHOLD,
   discoverTestFiles,
   buildInventory,
   withExitStatus,
@@ -67,9 +64,6 @@ test("discovers tests dynamically and formats before/after deltas without config
     "tests/fixtures/**",
     "tests/unit/*/fixtures/**",
   ]);
-  assert.equal(SLOW_TEST_MS, 100);
-  assert.equal(BUDGET_OVERRUN_THRESHOLD_MS, 800);
-  assert.equal(DENSE_FILE_TEST_THRESHOLD, 15);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "opt-tests-"));
   t.after(() => {

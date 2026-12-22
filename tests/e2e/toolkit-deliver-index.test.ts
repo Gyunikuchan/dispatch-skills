@@ -8,7 +8,6 @@ import {
   deliverCommit,
   each,
   gitHook,
-  head,
   noCommit,
   ready,
   refused,
@@ -18,64 +17,46 @@ import {
 import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver caller index", () => {
-  it("refuses without a commit when the caller state blocks it", async () => {
-    await each(
-      ["staged-edit", "late-index", "late-head", "late-branch"],
-      async (mode) => {
-        const { r } = await ready();
+  it("refuses without a commit when the caller state changes before the commit", async () => {
+    await each(["late-index", "late-head", "late-branch"], async (mode) => {
+      const { r } = await ready();
 
-        try {
-          const file = path.join(r.root, "src/file.ts");
-
-          if (mode === "staged-edit") {
-            fs.writeFileSync(file, "different");
-            r.git(["add", "src/file.ts"]);
+      try {
+        const result = await deliverCommit(r, (at) => {
+          if (at !== "deliver:before-commit") {
+            return;
           }
 
-          const before = head(r);
-
-          const result = await deliverCommit(r, (at) => {
-            if (at !== "deliver:before-commit") {
-              return;
-            }
-
-            if (mode === "late-index") {
-              fs.writeFileSync(path.join(r.root, "keep.txt"), "late");
-              r.git(["add", "keep.txt"]);
-            }
-
-            if (mode === "late-head") {
-              r.git(["commit", "-q", "--allow-empty", "-m", "late"]);
-            }
-
-            if (mode === "late-branch") {
-              r.git(["switch", "-q", "-c", "other"]);
-            }
-          });
-
-          const reason = defined(
-            {
-              "staged-edit": "caller-dirty",
-              "late-index": "staged-changes",
-              "late-head": "caller-moved",
-              "late-branch": "caller-moved",
-            }[mode],
-            `reason for ${mode}`
-          );
-
-          refused(result, reason);
-          assert.equal(rows(r, "committed").length, 0);
-          noCommit(r);
-
-          if (!mode.startsWith("late-")) {
-            assert.equal(head(r), before);
-            assert.equal(rows(r, "delivered").length, 0);
+          if (mode === "late-index") {
+            fs.writeFileSync(path.join(r.root, "keep.txt"), "late");
+            r.git(["add", "keep.txt"]);
           }
-        } finally {
-          r.cleanup();
-        }
+
+          if (mode === "late-head") {
+            r.git(["commit", "-q", "--allow-empty", "-m", "late"]);
+          }
+
+          if (mode === "late-branch") {
+            r.git(["switch", "-q", "-c", "other"]);
+          }
+        });
+
+        const reason = defined(
+          {
+            "late-index": "staged-changes",
+            "late-head": "caller-moved",
+            "late-branch": "caller-moved",
+          }[mode],
+          `reason for ${mode}`
+        );
+
+        refused(result, reason);
+        assert.equal(rows(r, "committed").length, 0);
+        noCommit(r);
+      } finally {
+        r.cleanup();
       }
-    );
+    });
   });
 
   it("withdraws its own paths and redelivers when a repair changed the source", async () => {

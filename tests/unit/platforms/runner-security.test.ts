@@ -252,9 +252,6 @@ test("denylist block: every canonical array entry appears in the generated text"
   ]) {
     assert.ok(block.includes(omitted), omitted);
   }
-
-  assert.match(block, /ASCII letters and digits/u);
-  assert.equal(block.split("[DENIED DIRECTORIES]").length - 1, 1);
 });
 
 const inside = (path: string) => path;

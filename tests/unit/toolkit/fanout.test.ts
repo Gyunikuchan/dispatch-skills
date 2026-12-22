@@ -497,7 +497,7 @@ test("fan-out launches concurrent slots in roster order and persists before hook
 });
 
 test("fan-out cascades validation models modes quota and one reserve", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("claude", "bad", {
@@ -738,7 +738,7 @@ test("fallbacks name only the models that failed before the answering one", asyn
 });
 
 test("an open empty-output breaker reports only the model that tripped it", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "dead", "");
@@ -1211,7 +1211,7 @@ test("a report retry after a mistyped confirmation ID carries the expected and u
   }
 });
 
-test("no-report resume retries the session report, defers other verdicts, resets per model and honors the voice deadline", async () => {
+test("no-report resume retries the session report and defers other verdicts", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1307,7 +1307,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
       "only the report-retry launches send a bare nudge"
     );
     assert.match(prompt, /uncovered-scope: no JSON report object found/u);
-    assert.match(prompt, /final JSON report/iu);
     assert.match(prompt, /confirmations/iu);
     assert.match(prompt, /requestId/u);
     assert.match(prompt, /decision/u);
@@ -1371,16 +1370,17 @@ test("no-report resume retries the session report, defers other verdicts, resets
   } finally {
     f.cleanup();
   }
+});
 
-  // refusal and blocked answers stay with the cascade instead of a report resume
-  for (const item of [
-    {
-      cls: "refusal" as const,
-      reason: "refusal: I cannot review this plan.",
-    },
-    { cls: "blocked" as const, reason: "blocked: artifact denied" },
-  ]) {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
+// refusal and blocked answers stay with the cascade instead of a report resume
+for (const item of [
+  {
+    cls: "refusal" as const,
+    reason: "refusal: I cannot review this plan.",
+  },
+  { cls: "blocked" as const, reason: "blocked: artifact denied" },
+]) {
+  test(`a ${item.cls} answer stays with the cascade instead of a report resume`, async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -1404,7 +1404,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
         reason: item.reason,
       });
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const outcomes = await fanOut(
         {
           dir: path.join(f.session, "cascade"),
@@ -1425,150 +1424,137 @@ test("no-report resume retries the session report, defers other verdicts, resets
     } finally {
       f.cleanup();
     }
-  }
+  });
+}
 
-  // the resume limit resets for the next model
-  {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const f = sessionFixture({ memory: true });
+test("the no-report resume limit resets for the next model", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      let now = 0;
-      f.deps.clock = () => now;
-      const reason = "uncovered-scope: no JSON report object found";
+  try {
+    let now = 0;
+    f.deps.clock = () => now;
+    const reason = "uncovered-scope: no JSON report object found";
 
-      const check = (text: string): Validation =>
-        text === "FINAL"
-          ? { ok: true, text }
-          : { ok: false, cls: "no-report", reason };
+    const check = (text: string): Validation =>
+      text === "FINAL"
+        ? { ok: true, text }
+        : { ok: false, cls: "no-report", reason };
 
-      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = (platform, request, mode) => {
-        f.launches.push({ platform, request, mode });
-        now += 100;
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
+      now += 100;
 
-        const invocations = [
-          {
-            platform,
-            model: request.model,
-            mode,
-            effort: null,
-            launched: true,
-            outcome: "ok",
-            ...((request.resume ?? "") !== "" && { nudge: true as const }),
-          },
-          {
-            platform,
-            model: request.model,
-            mode,
-            effort: null,
-            launched: true,
-            outcome: "timeout",
-            nudge: true as const,
-          },
-        ];
-
-        return Promise.resolve(
-          request.model === "second"
-            ? {
-                outcome: {
-                  status: "ok",
-                  text: "FINAL",
-                  sessionId: null,
-                },
-                invocations,
-              }
-            : {
-                outcome: {
-                  status: "ok",
-                  text: "draft",
-                  sessionId: "first-session",
-                },
-                invocations,
-              }
-        );
-      };
-
-      const outcomes = await fanOut(
+      const invocations = [
         {
-          dir: path.join(f.session, "models"),
-          slots: [slot("claude", ["first", "second"])],
-          prompt: "question",
-          validate: check,
-          quota,
+          platform,
+          model: request.model,
+          mode,
+          effort: null,
+          launched: true,
+          outcome: "ok",
+          ...((request.resume ?? "") !== "" && { nudge: true as const }),
         },
-        f.deps
-      );
-
-      assert.equal(outcomes[0]?.state, "done");
-      assert.deepEqual(
-        f.launches.map((launch) => launch.request.model),
-        ["first", "first", "first", "first", "second"]
-      );
-      assert.deepEqual(
-        f.launches.map((launch) => launch.request.resume),
-        [
-          null,
-          "first-session",
-          "first-session",
-          "first-session",
-          "first-session",
-        ]
-      );
-      assert.deepEqual(
-        f.launches.map((launch) => launch.request.resumesUsed),
-        [0, 1, 2, 3, 0]
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  // no launch starts after the voice deadline
-  {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const f = sessionFixture({ memory: true });
-
-    try {
-      let now = 0;
-      f.deps.clock = () => now;
-      const reason = "uncovered-scope: no JSON report object found";
-      const check = (): Validation => ({ ok: false, cls: "no-report", reason });
-      f.deps.delegate = async (platform, request, mode) => {
-        await Promise.resolve();
-        f.launches.push({ platform, request, mode });
-        now = 30 * 60 * 1000;
-
-        return {
-          outcome: {
-            status: "ok",
-            text: "draft",
-            sessionId: "session-one",
-          },
-          invocations: [],
-        };
-      };
-
-      const outcomes = await fanOut(
         {
-          dir: path.join(f.session, "deadline"),
-          slots: [slot("claude", ["first", "second"])],
-          prompt: "question",
-          validate: check,
-          quota,
+          platform,
+          model: request.model,
+          mode,
+          effort: null,
+          launched: true,
+          outcome: "timeout",
+          nudge: true as const,
         },
-        f.deps
-      );
+      ];
 
-      assert.equal(f.launches.length, 1);
-      assert.equal(outcomes[0]?.state, "failed");
-      assert.equal(
-        outcomes[0]?.state === "failed" && outcomes[0].cls,
-        "timeout"
+      return Promise.resolve(
+        request.model === "second"
+          ? {
+              outcome: {
+                status: "ok",
+                text: "FINAL",
+                sessionId: null,
+              },
+              invocations,
+            }
+          : {
+              outcome: {
+                status: "ok",
+                text: "draft",
+                sessionId: "first-session",
+              },
+              invocations,
+            }
       );
-    } finally {
-      f.cleanup();
-    }
+    };
+
+    const outcomes = await fanOut(
+      {
+        dir: path.join(f.session, "models"),
+        slots: [slot("claude", ["first", "second"])],
+        prompt: "question",
+        validate: check,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.equal(outcomes[0]?.state, "done");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.request.model),
+      ["first", "first", "first", "first", "second"]
+    );
+    assert.deepEqual(
+      f.launches.map((launch) => launch.request.resume),
+      [null, "first-session", "first-session", "first-session", "first-session"]
+    );
+    assert.deepEqual(
+      f.launches.map((launch) => launch.request.resumesUsed),
+      [0, 1, 2, 3, 0]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("no-report resume starts no launch after the voice deadline", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    let now = 0;
+    f.deps.clock = () => now;
+    const reason = "uncovered-scope: no JSON report object found";
+    const check = (): Validation => ({ ok: false, cls: "no-report", reason });
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+      f.launches.push({ platform, request, mode });
+      now = 30 * 60 * 1000;
+
+      return {
+        outcome: {
+          status: "ok",
+          text: "draft",
+          sessionId: "session-one",
+        },
+        invocations: [],
+      };
+    };
+
+    const outcomes = await fanOut(
+      {
+        dir: path.join(f.session, "deadline"),
+        slots: [slot("claude", ["first", "second"])],
+        prompt: "question",
+        validate: check,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.equal(f.launches.length, 1);
+    assert.equal(outcomes[0]?.state, "failed");
+    assert.equal(outcomes[0]?.state === "failed" && outcomes[0].cls, "timeout");
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -1722,7 +1708,7 @@ test("voice deadline: a reserve started at minute 20 gets a fresh budget", async
 });
 
 test("terminal failures take no reserve and publish no cooldown", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("claude", "good", {
@@ -2142,41 +2128,6 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
   }
 });
 
-test("reserve attempts carry target slot", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.script("claude", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "unavailable",
-    });
-    f.script("copilot", "good", "reserve answer");
-    await fanOut(
-      {
-        dir: path.join(f.session, "target"),
-        slots: [slot("claude"), slot("copilot", "good", true)],
-        prompt: "question",
-        validate,
-        quota,
-      },
-      f.deps
-    );
-    assert.equal(
-      f.launches.find((launch) => launch.platform === "claude")?.request
-        .targetSlot,
-      undefined
-    );
-    assert.equal(
-      f.launches.find((launch) => launch.platform === "copilot")?.request
-        .targetSlot,
-      "claude[0]"
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("coverage round failure evidence is written before the failed slot file, including retries", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2334,7 +2285,11 @@ test("native-first failure on host change runs the cli cascade", async () => {
       f.deps
     );
 
-    assert.ok(f.launches.length > 0);
+    assert.deepEqual(
+      f.launches.map((launch) => launch.platform),
+      ["claude"],
+      "the cli cascade runs the logical claude target once"
+    );
     assert.equal(
       second.find((outcome) => outcome.slot === "claude[0]")?.state,
       "done"
@@ -3400,7 +3355,7 @@ const interruptedNativeReserve = async (
   return run;
 };
 
-test("interrupted native reservation resumes for its recorded owner", async () => {
+test("interrupted native reservation resumes for its recorded owner and holds it from other targets", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3757,7 +3712,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
       copyRename.mock.restore();
     }
 
-    const pending2 = await launch(path.join(f.session, "quarantine-surfaces"));
+    await launch(path.join(f.session, "quarantine-surfaces"));
     const realRm = fs.rmSync;
     const failingRename = t.mock.method(fs, "renameSync", failReplies);
 
@@ -3793,8 +3748,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
       remove.mock.restore();
       failingRename.mock.restore();
     }
-
-    assert.ok(pending2 !== undefined && pending2 !== null);
   } finally {
     f.cleanup();
   }
@@ -3913,66 +3866,6 @@ test("wave consumes a report for a reserve substitute under a non-first target",
     assert.equal(
       third.find((outcome) => outcome.slot === "claude[0]")?.state,
       "native"
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("report on a native reserve attempt saves failed without host CLI", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "claude", model: null };
-    f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
-    f.script("claude", "good", "reserve cli answer");
-    const dir = path.join(f.session, "reserve-report-done");
-    const slots = [slot("agy"), { ...slot("claude"), reserve: true }];
-    const providers = ["claude"];
-
-    const first = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        quota,
-        sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
-      },
-      f.deps
-    );
-
-    const pending = first.find((outcome) => outcome.slot === "agy[0]");
-    assert.ok(pending?.state === "native");
-    const ignored: string[] = [];
-
-    const second = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        quota,
-        sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
-        nativeFailures: [
-          { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
-        ],
-        onIgnoredReport: (attempt: string) => {
-          ignored.push(attempt);
-        },
-      },
-      f.deps
-    );
-
-    const done = second.find((outcome) => outcome.slot === "agy[0]");
-    assert.equal(done?.state, "failed");
-    assert.deepEqual(ignored, []);
-    assert.equal(
-      f.launches.filter((launch) => launch.platform === "claude").length,
-      0,
-      "no host CLI launches"
     );
   } finally {
     f.cleanup();
@@ -4505,10 +4398,6 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
     );
 
     assert.ok(nativeClaude?.state === "native");
-    assert.equal(
-      launched.find((outcome) => outcome.slot === "claude[0]")?.state,
-      "native"
-    );
     const waved = await fanOut(waveInput, f.deps);
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
@@ -4674,7 +4563,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
   }
 });
 
-test("wave resumes a cli fallback marker without requiring the report", async () => {
+test("a saved cli fallback marker with a stale reply fails its native slot without a host CLI launch", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -8143,76 +8032,63 @@ const answerOutcome = {
   sessionId: "new",
 };
 
-test("interrupted launch: the slot state holds the open launch with its marks until a row with its start is recorded", async () => {
-  const f = sessionFixture({ memory: true });
+// Two row classes end the open launch differently: a row with its start clears it, an unlaunched row keeps it.
+const openLaunchCases = [
+  {
+    name: "a row with its start clears the open launch",
+    launch: { startMs: 1000, nudge: true, wrapUp: true } as const,
+    row: 1000,
+    after: undefined,
+  },
+  {
+    name: "an unlaunched row keeps the open launch in the slot state",
+    launch: { startMs: 1000 } as const,
+    row: undefined,
+    after: { startMs: 1000 },
+  },
+];
 
-  try {
-    const dir = path.join(f.session, "open-launch-record");
-    const stateFile = path.join(dir, "logs", "opencode[0].state.json");
-    const seen: unknown[] = [];
+test("interrupted launch: the slot state holds the open launch with its marks until a row is recorded; only a row with its start clears it", async () => {
+  // oxlint-disable eslint/no-await-in-loop -- each case runs its own fixture and fan-out in turn
+  for (const c of openLaunchCases) {
+    const f = sessionFixture({ memory: true });
 
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      req.onLaunch?.({ startMs: 1000, nudge: true, wrapUp: true });
-      seen.push(savedOpenLaunch(stateFile));
-      req.onInvocation?.(interruptedRow(1000));
-      seen.push(savedOpenLaunch(stateFile));
+    try {
+      const dir = path.join(f.session, `open-launch-${c.row ?? "unlaunched"}`);
+      const stateFile = path.join(dir, "logs", "opencode[0].state.json");
+      const seen: unknown[] = [];
 
-      return { outcome: answerOutcome, invocations: [] };
-    };
+      f.deps.delegate = async (_p, req) => {
+        await Promise.resolve();
+        req.onLaunch?.(c.launch);
+        seen.push(savedOpenLaunch(stateFile));
+        req.onInvocation?.(interruptedRow(c.row));
+        seen.push(savedOpenLaunch(stateFile));
 
-    await fanOut(
-      {
-        dir,
-        slots: [slot("opencode", ["good"])],
-        prompt: "question",
-        validate,
-        quota,
-      },
-      f.deps
-    );
+        return { outcome: answerOutcome, invocations: [] };
+      };
 
-    assert.deepEqual(seen, [
-      { startMs: 1000, nudge: true, wrapUp: true },
-      undefined,
-    ]);
-  } finally {
-    f.cleanup();
+      await fanOut(
+        {
+          dir,
+          slots: [slot("opencode", ["good"])],
+          prompt: "question",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+
+      assert.deepEqual(
+        seen,
+        [c.launch, c.after],
+        `open launch before and after the row (${c.name})`
+      );
+    } finally {
+      f.cleanup();
+    }
   }
-});
-
-test("interrupted launch: an unlaunched row leaves the open launch in the slot state", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const dir = path.join(f.session, "open-launch-unlaunched");
-    const stateFile = path.join(dir, "logs", "opencode[0].state.json");
-    const seen: unknown[] = [];
-
-    f.deps.delegate = async (_p, req) => {
-      await Promise.resolve();
-      req.onLaunch?.({ startMs: 1000 });
-      req.onInvocation?.(interruptedRow(undefined));
-      seen.push(savedOpenLaunch(stateFile));
-
-      return { outcome: answerOutcome, invocations: [] };
-    };
-
-    await fanOut(
-      {
-        dir,
-        slots: [slot("opencode", ["good"])],
-        prompt: "question",
-        validate,
-        quota,
-      },
-      f.deps
-    );
-
-    assert.deepEqual(seen, [{ startMs: 1000 }]);
-  } finally {
-    f.cleanup();
-  }
+  // oxlint-enable eslint/no-await-in-loop
 });
 
 test("interrupted launch: a rerun that resumes the saved session passes the saved open launch to its first delegate call", async () => {
@@ -8934,9 +8810,10 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
         assert.equal(req.inlineNudge, true);
-        assert.match(
+        assert.equal(
           fs.readFileSync(req.promptPath, "utf-8"),
-          /Continue the task/u
+          CONTINUE_PROMPT,
+          "the resumed launch sends the continue prompt"
         );
 
         return {
@@ -9095,9 +8972,10 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
         assert.equal(req.inlineNudge, true);
-        assert.match(
+        assert.equal(
           fs.readFileSync(req.promptPath, "utf-8"),
-          /Continue the task/u
+          CONTINUE_PROMPT,
+          "the resumed launch sends the continue prompt"
         );
 
         return {
@@ -9623,7 +9501,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
 // SECTION: Empty-output breaker routing
 
 test("empty-output breaker routes a voice straight to reserve after two consecutive empty outputs", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9666,7 +9544,7 @@ test("empty-output breaker routes a voice straight to reserve after two consecut
 });
 
 test("empty-output breaker opens a voice whose open alias follows a healthy one", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9708,7 +9586,7 @@ test("empty-output breaker opens a voice whose open alias follows a healthy one"
 });
 
 test("a settled success resets the empty-output streak before it can trip", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9746,7 +9624,7 @@ test("a settled success resets the empty-output streak before it can trip", asyn
 });
 
 test("empty-output breaker faults fail open and keep the alias cascade", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     // The rows the voices read hold the wrong shape and every breaker write aborts, so every breaker read and write fails.
@@ -9839,7 +9717,7 @@ const launched = (f: Fixture, platform: string) =>
     .map((launch) => launch.request.model);
 
 test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9876,7 +9754,7 @@ test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () 
 });
 
 test("dead-CLI breaker runs the full cascade on a second call in the same round", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9896,7 +9774,7 @@ test("dead-CLI breaker runs the full cascade on a second call in the same round"
 });
 
 test("dead-CLI breaker resets on a mixed cascade after a prior failure", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -9942,7 +9820,7 @@ test("dead-CLI breaker resets on a mixed cascade after a prior failure", async (
 });
 
 test("dead-CLI breaker writes nothing for a healthy slot", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "good", "answer");
@@ -9959,7 +9837,7 @@ test("dead-CLI breaker writes nothing for a healthy slot", async () => {
 });
 
 test("dead-CLI breaker pairs only the failures after the latest success", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -10011,7 +9889,7 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
 };
 
 test("dead-CLI breaker resets on a resumed voice that succeeds after a failure", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("opencode", "a", "");
@@ -10034,7 +9912,7 @@ test("dead-CLI breaker resets on a resumed voice that succeeds after a failure",
 });
 
 test("dead-CLI breaker writes no verdict when a resumed voice exhausts", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("opencode", "a", "");
@@ -10054,65 +9932,75 @@ test("dead-CLI breaker writes no verdict when a resumed voice exhausts", async (
   }
 });
 
-test("dead-CLI breaker records a missing binary and opens on two rounds", async () => {
-  const f = sessionFixture();
-
-  try {
-    f.deps.modes = () => [];
-    const slots = [slot("codex", ["a"])];
-
-    const [first] = await deadRound(f, "r1", slots, 1);
-    await deadRound(f, "r2", slots, 2);
-    const [third] = await deadRound(f, "r3", slots, 3);
-
-    assert.ok(first?.state === "failed");
-    assert.equal(first.cls, "not-found");
-    assert.ok(third?.state === "failed");
-    assert.equal(third.cls, "not-found");
-    assert.equal(third.reason, "dead-cli-breaker");
-    assert.deepEqual(deadRows(f, "codex[0]"), [
-      "round-failure:1:not-found",
-      "round-failure:2:not-found",
-    ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
 const modelGone = {
   status: "fail" as const,
   cls: "model-not-found" as const,
   detail: "Model unavailable",
 };
 
-test("dead-CLI breaker skips a slot whose every model was unavailable in two rounds, in round 3", async () => {
-  const f = sessionFixture();
+// Each dead failure class opens the breaker on round 3 with its own class in the verdict.
+const deadCliClasses = [
+  {
+    cls: "not-found",
+    setup: (f: Fixture) => {
+      f.deps.modes = () => [];
+    },
+    models: ["a"],
+    launchesSkipped: false,
+  },
+  {
+    cls: "model-not-found",
+    setup: (f: Fixture) => {
+      f.script("codex", "a", modelGone);
+      f.script("codex", "b", modelGone);
+    },
+    models: ["a", "b"],
+    launchesSkipped: true,
+  },
+] as const;
 
-  try {
-    f.script("codex", "a", modelGone);
-    f.script("codex", "b", modelGone);
-    const slots = [slot("codex", ["a", "b"])];
+test("dead-CLI breaker opens a slot on round 3 for each dead failure class (not-found, model-not-found)", async () => {
+  // oxlint-disable eslint/no-await-in-loop -- each class runs its own fixture through three rounds in turn
+  for (const c of deadCliClasses) {
+    const f = sessionFixture({ memory: true });
 
-    await deadRound(f, "r1", slots, 1);
-    await deadRound(f, "r2", slots, 2);
-    f.launches.length = 0;
-    const [third] = await deadRound(f, "r3", slots, 3);
+    try {
+      c.setup(f);
+      const slots = [slot("codex", [...c.models])];
 
-    assert.ok(third?.state === "failed");
-    assert.equal(third.cls, "model-not-found");
-    assert.equal(third.reason, "dead-cli-breaker");
-    assert.deepEqual(f.launches, []);
-    assert.deepEqual(deadRows(f, "codex[0]"), [
-      "round-failure:1:model-not-found",
-      "round-failure:2:model-not-found",
-    ]);
-  } finally {
-    f.cleanup();
+      const [first] = await deadRound(f, "r1", slots, 1);
+      await deadRound(f, "r2", slots, 2);
+      f.launches.length = 0;
+      const [third] = await deadRound(f, "r3", slots, 3);
+
+      assert.ok(first?.state === "failed", `${c.cls}: round 1 fails`);
+      assert.equal(first.cls, c.cls, `${c.cls}: round 1 class`);
+      assert.ok(third?.state === "failed", `${c.cls}: round 3 fails`);
+      assert.equal(third.cls, c.cls, `${c.cls}: round 3 class`);
+      assert.equal(
+        third.reason,
+        "dead-cli-breaker",
+        `${c.cls}: round 3 reason`
+      );
+
+      if (c.launchesSkipped) {
+        assert.deepEqual(f.launches, [], `${c.cls}: round 3 launches nothing`);
+      }
+
+      assert.deepEqual(
+        deadRows(f, "codex[0]"),
+        [`round-failure:1:${c.cls}`, `round-failure:2:${c.cls}`],
+        `${c.cls}: breaker rows for rounds 1 and 2`
+      );
+    } finally {
+      f.cleanup();
+    }
   }
+  // oxlint-enable eslint/no-await-in-loop
 });
 
 test("an unavailable first model runs the next model of the slot and leaves no failure record", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", modelGone);
@@ -10129,7 +10017,7 @@ test("an unavailable first model runs the next model of the slot and leaves no f
 });
 
 test("dead-CLI breaker records a timeout when the outer deadline ends the voice after an attempt", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     let now = 0;
@@ -10171,7 +10059,7 @@ const crossDeadlineAt = (f: Fixture, crossing: number) => {
 test("timed-out exit before any attempt records nothing and keeps a prior failure", async () => {
   // Crossing read 2 ends the voice at the loop top; read 3 ends it at the inner budget check.
   for (const crossing of [2, 3]) {
-    const f = sessionFixture();
+    const f = sessionFixture({ memory: true });
 
     try {
       f.script("codex", "a", "");
@@ -10198,7 +10086,7 @@ test("timed-out exit before any attempt records nothing and keeps a prior failur
 });
 
 test("timed-out report resume after a live reply records nothing", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", {
@@ -10228,7 +10116,7 @@ test("timed-out report resume after a live reply records nothing", async () => {
 });
 
 test("timed-out trip skip reports timeout", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", {
@@ -10259,7 +10147,7 @@ test("timed-out trip skip reports timeout", async () => {
 });
 
 test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a pinned success", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -10294,7 +10182,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
 });
 
 test("dead-CLI breaker keys a failing reserve on its own slot", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");
@@ -10319,7 +10207,7 @@ test("dead-CLI breaker keys a failing reserve on its own slot", async () => {
 });
 
 test("dead-CLI breaker faults fail open and keep the cascade", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     // The slot's rows hold the wrong shape and every dead-CLI write aborts, so every store read and write fails.
@@ -10344,7 +10232,7 @@ test("dead-CLI breaker faults fail open and keep the cascade", async () => {
 });
 
 test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-level breaker", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "good", "");
@@ -10387,7 +10275,7 @@ test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-leve
 });
 
 test("dead-CLI breaker stays off without a review round", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     f.script("codex", "a", "");

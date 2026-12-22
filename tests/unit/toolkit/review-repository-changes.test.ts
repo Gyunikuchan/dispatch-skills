@@ -52,6 +52,19 @@ const completeRound = async (t: Task, source: string, reply = CLEAN) => {
   return await t.finish();
 };
 
+/** A native round whose only voice fails; the edit lands while the voices work. Returns the wave to answer. */
+const allFailedRound = async (t: Task) => {
+  answerWith(t.f, "fail");
+  await t.launch();
+
+  const waved = await t.wave();
+
+  t.edit("change before all-failed\n");
+  answer(waved, "INVALID REPORT");
+
+  return waved;
+};
+
 test("repository changes report an unavailable check and keep replies when the task worktree is absent", async () => {
   const t = await nativeTask(2);
 
@@ -103,13 +116,7 @@ test("repository changes keep review-failed and name paths for an all-failed rou
   const t = await nativeTask(2);
 
   try {
-    answerWith(t.f, "fail");
-    await t.launch();
-
-    const waved = await t.wave();
-
-    t.edit("change before all-failed\n");
-    answer(waved, "INVALID REPORT");
+    const waved = await allFailedRound(t);
 
     const failed = await t.run();
 
@@ -136,39 +143,26 @@ test("repository changes keep review-failed and name paths for an all-failed rou
   }
 });
 
-const captureFailure = async (
-  mode: "missing-worktree" | "corrupt-baseline"
-) => {
+// The absent-worktree case is the first test in this file; this one covers a corrupt stored baseline.
+test("repository changes report unavailable when the baseline capture fails and keep replies", async () => {
   const t = await nativeTask(2);
 
   try {
-    if (mode === "missing-worktree") {
-      fs.rmSync(t.worktree, { recursive: true, force: true });
-    }
-
     await t.launch();
 
     const waved = await t.wave();
 
-    if (mode === "corrupt-baseline") {
-      t.edit("edit before corrupt baseline\n");
-      fs.writeFileSync(t.baselineFile(reviewName(waved)), "null");
-    }
-
+    t.edit("edit before corrupt baseline\n");
+    fs.writeFileSync(t.baselineFile(reviewName(waved)), "null");
     answer(waved);
 
     const done = await t.finish();
 
-    assert.equal(done.result.repositoryCheck?.state, "unavailable", mode);
-    assert.equal(done.result.repositoryChanges, undefined, mode);
+    assert.equal(done.result.repositoryCheck?.state, "unavailable");
+    assert.equal(done.result.repositoryChanges, undefined);
   } finally {
     t.close();
   }
-};
-
-test("repository changes report unavailable when the baseline capture fails and keep replies", async () => {
-  await captureFailure("missing-worktree");
-  await captureFailure("corrupt-baseline");
 });
 
 const denied = () => {
@@ -336,6 +330,16 @@ test("repository changes stay open after an interrupted failed check until a clo
     fs.rmSync(defined(done.output.path), { force: true });
 
     assert.equal(await t.hasOpenCheck(), true);
+
+    await t.note(
+      "orchestrator",
+      "changes",
+      reviewName(waved),
+      1,
+      defined(t.checkoutReport(reviewName(waved)).asOfSeq, "asOfSeq")
+    );
+
+    assert.equal(await t.hasOpenCheck(), false);
   } finally {
     t.close();
   }
@@ -698,14 +702,7 @@ test("a retry after all-failed uses no host CLI and keeps the first report until
   const t = await nativeTask(2);
 
   try {
-    answerWith(t.f, "fail");
-    await t.launch();
-
-    const waved = await t.wave();
-    const review = reviewName(waved);
-
-    t.edit("change before all-failed\n");
-    answer(waved, "INVALID REPORT");
+    const review = reviewName(await allFailedRound(t));
 
     const failed = await t.run();
 
@@ -773,14 +770,7 @@ test("a quoted rerun for an all-failed report starts a fresh whole-target round"
   const t = await nativeTask(2);
 
   try {
-    answerWith(t.f, "fail");
-    await t.launch();
-
-    const waved = await t.wave();
-    const review = reviewName(waved);
-
-    t.edit("change before all-failed\n");
-    answer(waved, "INVALID REPORT");
+    const review = reviewName(await allFailedRound(t));
 
     const failed = await t.run();
 
@@ -908,13 +898,7 @@ test("an all-failed round surfaces a checkout write failure instead of a quiet r
   const task = await nativeTask(2);
 
   try {
-    answerWith(task.f, "fail");
-    await task.launch();
-
-    const waved = await task.wave();
-
-    task.edit("change before all-failed\n");
-    answer(waved, "INVALID REPORT");
+    const waved = await allFailedRound(task);
 
     // A persistence failure must stay explicit: the thrown review-failed names the unwritten report instead of implying durable repository evidence.
     const realOpen = fs.openSync;

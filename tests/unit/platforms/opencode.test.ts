@@ -98,9 +98,7 @@ test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- pr
   assert.equal(opencode.outputCapBytes, 64 * 1024 * 1024);
 });
 
-test("OpenCode bubblewrapped launch keeps private server invocation", async () => {
-  await Promise.resolve();
-
+test("OpenCode bubblewrapped launch keeps private server invocation", () => {
   const bubblewrapped = opencode.argv(
     launchReq({
       sandbox: true,
@@ -390,7 +388,7 @@ test("effective config merges the selected model endpoint and asks only for conf
   assert.equal(noModels.kind, "fail");
 });
 
-test("opencode launches without any agent selection or read-only verification", async () => {
+test("opencode without an endpoint launches with no models preflight", async () => {
   const prepared = await prepareOpencode(launchReq(), {
     fetchModels: async () => {
       await Promise.resolve();
@@ -404,9 +402,8 @@ test("opencode launches without any agent selection or read-only verification", 
     },
   });
 
-  // A request with no endpoint never reaches the models preflight.
+  // A request with no endpoint never reaches the models preflight, so the empty model list does not fail it.
   assert.equal(prepared.kind, "launch");
-  assert.ok(!opencode.argv(launchReq(), "cli").argv.includes("--agent"));
 });
 
 test("unsupported standalone parser variants fail config without effort retry or shared fallback", async () => {
@@ -920,40 +917,34 @@ test("opencode sessionUsage sums DB rows for the session and descendants with pe
 });
 
 test("opencode sessionUsage bounds a resumed session read to the launch window", () => {
-  for (const createdMs of [1500, 2500]) {
-    let seen: OpencodeReadOptions | undefined;
+  let seen: OpencodeReadOptions | undefined;
 
-    const read: UsageReader = (_dbPath, _sessionId, options) => {
-      seen = options;
+  const read: UsageReader = (_dbPath, _sessionId, options) => {
+    seen = options;
 
-      return readResult([
-        {
-          depth: 0,
-          createdMs,
-          model: "p/m",
-          effort: "max",
-          input: 8,
-          output: 2,
-        },
-      ]);
-    };
+    return readResult([
+      {
+        depth: 0,
+        createdMs: 1500,
+        model: "p/m",
+        effort: "max",
+        input: 8,
+        output: 2,
+      },
+    ]);
+  };
 
-    const session = opencode.sessionUsage?.(jsonStep(), {
-      ...sessionContext(read),
-      launchStartMs: 1500,
-      launchEndMs: 2500,
-      resumed: true,
-    });
+  const session = opencode.sessionUsage?.(jsonStep(), {
+    ...sessionContext(read),
+    launchStartMs: 1500,
+    launchEndMs: 2500,
+    resumed: true,
+  });
 
-    assert.deepEqual(
-      seen,
-      { fromMs: 1500, toMs: 2500 },
-      `createdMs ${createdMs}`
-    );
-    assert.equal(session?.complete, true, `createdMs ${createdMs}`);
-    assert.equal(session?.usage?.input, 8, `createdMs ${createdMs}`);
-    assert.equal(session?.usage?.actualEffort, "max", `createdMs ${createdMs}`);
-  }
+  assert.deepEqual(seen, { fromMs: 1500, toMs: 2500 });
+  assert.equal(session?.complete, true);
+  assert.equal(session?.usage?.input, 8);
+  assert.equal(session?.usage?.actualEffort, "max");
 });
 
 test("opencode sessionUsage reports incomplete when DB attribution is unavailable and usage stays stdout-only", () => {

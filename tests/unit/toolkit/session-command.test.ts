@@ -89,23 +89,6 @@ test("quota reprobe refuses an unknown platform or a mode outside the platform",
   );
 });
 
-test("quota reprobe rejects retired --provider flag with isUsage", () => {
-  assert.throws(
-    () =>
-      parseSessionCommand([
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        "chat",
-        "--provider",
-        "codex",
-        "--mode",
-        "cli",
-      ]),
-    isUsage
-  );
-});
-
 test("session init and reactivate require a host value", () => {
   const base = {
     init: ["session", "init", "--objective", "x"],

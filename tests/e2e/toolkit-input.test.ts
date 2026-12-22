@@ -141,14 +141,12 @@ describe("CLI payload matrix and shell quoting", () => {
   });
 
   test(
-    "Windows PowerShell 5.1 non-ASCII UTF-8 stdin and inline quoting",
+    "Windows PowerShell 5.1 stdin keeps non-ASCII UTF-8 bytes through ledger append -",
     { skip: HAS_POWERSHELL ? false : "powershell.exe unavailable" },
     async () => {
-      const f = fixture({ responses: [{ text: "ps answer" }] });
       const r = await toolkitRepo();
 
       try {
-        // 1. PowerShell UTF-8 $OutputEncoding stdin byte-equality on a stdin payload (the same readStdin path as `worktree deliver --commit -`)
         await r.approve();
         await r.level("low");
 
@@ -192,6 +190,22 @@ describe("CLI payload matrix and shell quoting", () => {
             ?.data["text"],
           utf8Msg
         );
+      } finally {
+        r.cleanup();
+      }
+    }
+  );
+
+  test(
+    "Windows PowerShell 5.1 inline quoting reaches delegate run --text and lint run --json",
+    { skip: HAS_POWERSHELL ? false : "powershell.exe unavailable" },
+    async () => {
+      const f = fixture({ responses: [{ text: "ps answer" }] });
+      const r = await toolkitRepo();
+
+      try {
+        await r.approve();
+        await r.level("low");
 
         // 2. PowerShell inline quoting for --text (delegate run) and --json (lint run) with spaces and quotes
         const initRes = await f.launch([

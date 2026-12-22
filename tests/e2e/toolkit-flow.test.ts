@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { on } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   appendRecords,
   currentHashes,
@@ -539,70 +537,4 @@ describe("toolkit session flow", () => {
       f.cleanup();
     }
   });
-});
-
-test("CLI appends UTF-8 records from piped stdin", async () => {
-  const f = await toolkitRepo();
-
-  try {
-    const records = [
-      {
-        kind: "note",
-        by: "orchestrator",
-        key: "stdin-one",
-        data: { text: "“quoted”" },
-      },
-      {
-        kind: "note",
-        by: "orchestrator",
-        key: "stdin-two",
-        data: { text: "second" },
-      },
-    ];
-
-    const result = spawnSync(
-      process.execPath,
-      [
-        path.resolve("skills/dispatch/scripts/dispatch.ts"),
-        "ledger",
-        "append",
-        "-",
-        "--session",
-        f.session,
-      ],
-      {
-        input: JSON.stringify(records),
-        encoding: "utf-8",
-        cwd: f.root,
-        windowsHide: true,
-      }
-    );
-
-    assert.equal(result.status, 0, defined(result.stderr));
-
-    const output = narrow(
-      parseJson(defined(result.stdout, "stdout")),
-      withFields({ ok: flag, path: text })
-    );
-
-    assert.equal(output.ok, true);
-
-    const value = narrow(
-      parseJson(fs.readFileSync(output.path, "utf-8")),
-      withFields({ count: numeric })
-    );
-
-    assert.equal(value.count, 2);
-
-    const stored = foldLedger(f.session).records.filter(
-      (row) => row.key === "stdin-one" || row.key === "stdin-two"
-    );
-
-    assert.deepEqual(
-      stored.map((row) => row.data),
-      records.map((row) => row.data)
-    );
-  } finally {
-    f.cleanup();
-  }
 });

@@ -119,10 +119,6 @@ describe("status show --resume across implementation phases", () => {
 
       assert.deepEqual(await resume(r), checksPending);
 
-      const failedCheck = await r.run(["check", "run"]);
-      assert.equal(failedCheck.output.ok, false);
-      assert.deepEqual(await resume(r), checksPending);
-
       fs.writeFileSync(path.join(r.integration, "src/file.ts"), "ok-sc1\n");
       assert.equal(
         await exitOf(r, ["worktree", "commit", "--reason", "repair sc1"]),

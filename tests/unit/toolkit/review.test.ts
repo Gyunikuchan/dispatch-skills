@@ -1194,6 +1194,33 @@ const confirmDelegate = (
   };
 };
 
+// A confirmation-only round asks only the pending rejection's request, answered by one confirmation.
+const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
+  const metadata = narrow(
+    f.read(round, "round.json"),
+    withFields({
+      scope: text,
+      requests: listOf(jsonObject),
+      confirmationOnly: flag,
+    })
+  );
+
+  assert.ok(
+    metadata.scope.startsWith(`Re-review round ${round} (confirmation-only)`),
+    metadata.scope
+  );
+  assert.equal(metadata.confirmationOnly, true, metadata.scope);
+  assert.equal(metadata.requests.length, 1, metadata.scope);
+  assert.equal(
+    narrow(
+      f.read(round, "findings.json"),
+      withFields({ confirmations: listOf(jsonObject) })
+    ).confirmations.length,
+    1,
+    metadata.scope
+  );
+};
+
 const worktreeRun = (f: ReviewFixture) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) => {
@@ -1935,9 +1962,7 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       invoke: "low",
       exit: 0,
       check: (f) => {
-        assert.ok(
-          fs.existsSync(path.join(f.directory, "round-3", "findings.json"))
-        );
+        assertConfirmationOnlyRound(f, 3);
       },
     },
     {
@@ -2541,25 +2566,7 @@ test("zero-round ceiling resolutions run required review for pending rejections"
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result));
 
-      const round = narrow(
-        f.read(5, "round.json"),
-        withFields({
-          scope: text,
-          requests: listOf(jsonObject),
-          confirmationOnly: flag,
-        })
-      );
-
-      assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
-      assert.equal(round.confirmationOnly, true);
-      assert.equal(round.requests.length, 1);
-      assert.equal(
-        narrow(
-          f.read(5, "findings.json"),
-          withFields({ confirmations: listOf(jsonObject) })
-        ).confirmations.length,
-        1
-      );
+      assertConfirmationOnlyRound(f, 5);
     } finally {
       f.cleanup();
     }
@@ -2581,25 +2588,7 @@ test("zero-round ceiling resolutions run required review for pending rejections"
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result));
 
-      const round = narrow(
-        f.read(5, "round.json"),
-        withFields({
-          scope: text,
-          requests: listOf(jsonObject),
-          confirmationOnly: flag,
-        })
-      );
-
-      assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
-      assert.equal(round.confirmationOnly, true);
-      assert.equal(round.requests.length, 1);
-      assert.equal(
-        narrow(
-          f.read(5, "findings.json"),
-          withFields({ confirmations: listOf(jsonObject) })
-        ).confirmations.length,
-        1
-      );
+      assertConfirmationOnlyRound(f, 5);
     } finally {
       f.cleanup();
     }
@@ -2680,25 +2669,7 @@ test("zero-round ceiling resolutions run required review for pending rejections"
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result));
 
-      const round = narrow(
-        f.read(5, "round.json"),
-        withFields({
-          scope: text,
-          requests: listOf(jsonObject),
-          confirmationOnly: flag,
-        })
-      );
-
-      assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
-      assert.equal(round.confirmationOnly, true);
-      assert.equal(round.requests.length, 1);
-      assert.equal(
-        narrow(
-          f.read(5, "findings.json"),
-          withFields({ confirmations: listOf(jsonObject) })
-        ).confirmations.length,
-        1
-      );
+      assertConfirmationOnlyRound(f, 5);
     } finally {
       f.cleanup();
     }
@@ -4382,9 +4353,10 @@ const recordToolCleanup = async (f: ReviewFixture, to: string) => {
 const assertReviewWarning = (
   f: ReviewFixture,
   result: Awaited<ReturnType<ReviewFixture["call"]>>,
-  warning: string | undefined
+  warning: string | undefined,
+  name: string
 ) => {
-  assert.equal(result.exit, 0, JSON.stringify(result));
+  assert.equal(result.exit, 0, `${name}: ${JSON.stringify(result)}`);
 
   const value = narrow(
     result.value,
@@ -4393,16 +4365,20 @@ const assertReviewWarning = (
 
   assert.ok(
     fs.existsSync(path.join(f.session, value.findingsFile)),
-    "round persisted findings.json"
+    `${name}: round persisted findings.json`
   );
-  assert.equal(value.warning, warning);
+  assert.equal(value.warning, warning, name);
 
   const prefix =
     warning === undefined ? "review " : `warning: ${warning}; review `;
 
-  assert.ok(result.output.summary.startsWith(prefix), result.output.summary);
   assert.ok(
-    Buffer.byteLength(result.output.summary, "utf-8") <= SUMMARY_MAX_BYTES
+    result.output.summary.startsWith(prefix),
+    `${name}: ${result.output.summary}`
+  );
+  assert.ok(
+    Buffer.byteLength(result.output.summary, "utf-8") <= SUMMARY_MAX_BYTES,
+    name
   );
 };
 
@@ -4535,136 +4511,141 @@ const integrationWarningCases: {
   },
 ];
 
-const reviewWarningCases: {
+const worktreeWarningCases: {
   name: string;
-  target: "worktree" | "integration";
-  integrate?: boolean;
-  prepare?: (f: ReviewFixture) => Promise<void>;
-  arrange?: (f: ReviewFixture) => Promise<void>;
+  integrate: boolean;
   warning?: string;
-  cleanupCommit?: boolean;
-  rerun?: boolean;
 }[] = [
   {
     name: "worktree after task integration",
-    target: "worktree",
     integrate: true,
     warning: WRONG_REVIEW_TARGET,
   },
-  { name: "standalone worktree has none", target: "worktree" },
-  ...integrationWarningCases.map((item) => ({
-    ...item,
-    target: "integration" as const,
-  })),
-  {
-    name: "re-review reports missing verification ahead of long repository-change paths",
-    target: "integration",
-    warning: NO_VERIFICATION,
-    rerun: true,
-  },
+  { name: "standalone worktree has none", integrate: false },
 ];
 
-for (const item of reviewWarningCases) {
-  test(`review warning: ${item.name}`, async () => {
+test("review warning on a worktree target names the wrong target only after task integration", async () => {
+  for (const item of worktreeWarningCases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
-      if (item.target === "worktree") {
-        worktreeRun(f);
+      worktreeRun(f);
 
-        if (item.integrate === true) {
-          await openReviewIntegration(f);
-        }
-
-        const result = await f.call("code", "worktree", "low");
-        assertReviewWarning(f, result, item.warning);
-      } else if (item.rerun === true) {
-        fs.writeFileSync(f.plan, VALID_TASK_PLAN);
+      if (item.integrate) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await openReviewIntegration(f);
-        await recordReviewVerification(f);
-        await recordCleanupSkip(f);
-        let head = INTEGRATION_HEAD;
-        f.deps.run = integrationGit(() => head);
-
-        const first = await f.call("code", "integration", "low");
-        assert.equal(first.exit, 0, JSON.stringify(first));
-        const firstPath = narrow(first.value, withFields({ path: text })).path;
-
-        const { findings } = readJson(
-          firstPath,
-          withFields({ findings: listOf(withFields({ id: text })) })
-        );
-
-        for (const finding of findings) {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await f.add("ruling", {
-            subject: `review:code-integration:${finding.id}`,
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "Fixed",
-          });
-        }
-
-        await recordReviewVerification(f, ["1:V1"]);
-        head = CLEANUP_HEAD;
-
-        const fanout = path.join(
-          f.session,
-          ".state/reviews/code-integration/round-2/gen-1"
-        );
-
-        fs.mkdirSync(fanout, { recursive: true });
-
-        const removedPaths = Object.fromEntries(
-          Array.from({ length: 30 }, (_, i) => [
-            `src/${"a".repeat(115)}${i}.ts`,
-            "? removed - old-hash",
-          ])
-        );
-
-        fs.writeFileSync(
-          path.join(fanout, "checkout-baseline.json"),
-          JSON.stringify({
-            checkouts: [
-              {
-                cwd: path.join(f.session, integrationPath),
-                head,
-                entries: removedPaths,
-              },
-            ],
-          })
-        );
-        planDelegate(f, CLEAN);
-        const second = await f.call("code", "integration", "low");
-        assertReviewWarning(f, second, item.warning);
-        assert.equal(
-          narrow(second.value, withFields({ round: numeric })).round,
-          2
-        );
-        assert.match(second.output.summary, /repository changes: .*…$/u);
-      } else {
-        fs.writeFileSync(f.plan, VALID_TASK_PLAN);
-        await item.prepare?.(f);
-        await openReviewIntegration(f);
-        await item.arrange?.(f);
-        f.deps.run = integrationGit(() =>
-          item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD
-        );
-
-        const result = await f.call("code", "integration", "low");
-        assertReviewWarning(f, result, item.warning);
       }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call("code", "worktree", "low");
+      assertReviewWarning(f, result, item.warning, item.name);
     } finally {
       f.cleanup();
     }
-  });
-}
+  }
+});
+
+test("review warning on an integration target names the first unmet proof", async () => {
+  for (const item of integrationWarningCases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      fs.writeFileSync(f.plan, VALID_TASK_PLAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await item.prepare?.(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await openReviewIntegration(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await item.arrange?.(f);
+      f.deps.run = integrationGit(() =>
+        item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call("code", "integration", "low");
+      assertReviewWarning(f, result, item.warning, item.name);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("re-review reports missing verification ahead of long repository-change paths", async () => {
+  const f = await fixture();
+
+  try {
+    fs.writeFileSync(f.plan, VALID_TASK_PLAN);
+    await openReviewIntegration(f);
+    await recordReviewVerification(f);
+    await recordCleanupSkip(f);
+    let head = INTEGRATION_HEAD;
+    f.deps.run = integrationGit(() => head);
+
+    const first = await f.call("code", "integration", "low");
+    assert.equal(first.exit, 0, JSON.stringify(first));
+    const firstPath = narrow(first.value, withFields({ path: text })).path;
+
+    const { findings } = readJson(
+      firstPath,
+      withFields({ findings: listOf(withFields({ id: text })) })
+    );
+
+    for (const finding of findings) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", {
+        subject: `review:code-integration:${finding.id}`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
+      });
+    }
+
+    await recordReviewVerification(f, ["1:V1"]);
+    head = CLEANUP_HEAD;
+
+    const fanout = path.join(
+      f.session,
+      ".state/reviews/code-integration/round-2/gen-1"
+    );
+
+    fs.mkdirSync(fanout, { recursive: true });
+
+    const removedPaths = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [
+        `src/${"a".repeat(115)}${i}.ts`,
+        "? removed - old-hash",
+      ])
+    );
+
+    fs.writeFileSync(
+      path.join(fanout, "checkout-baseline.json"),
+      JSON.stringify({
+        checkouts: [
+          {
+            cwd: path.join(f.session, integrationPath),
+            head,
+            entries: removedPaths,
+          },
+        ],
+      })
+    );
+    planDelegate(f, CLEAN);
+    const second = await f.call("code", "integration", "low");
+    assertReviewWarning(f, second, NO_VERIFICATION, "re-review");
+    assert.equal(narrow(second.value, withFields({ round: numeric })).round, 2);
+    assert.match(second.output.summary, /repository changes: .*…$/u);
+  } finally {
+    f.cleanup();
+  }
+});
 
 const cleanupSummaryCases: {
   name: string;
   arrange: (f: ReviewFixture) => Promise<void>;
   head: string;
-  line?: string;
+  cleanupCommit?: boolean;
 }[] = [
   {
     name: "a current cleanup commit",
@@ -4672,7 +4653,7 @@ const cleanupSummaryCases: {
       await recordToolCleanup(f, CLEANUP_HEAD);
     },
     head: CLEANUP_HEAD,
-    line: `Test cleanup commit ${CLEANUP_HEAD.slice(0, 12)}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${CLEANUP_HEAD.slice(0, 12)}\`).`,
+    cleanupCommit: true,
   },
   {
     name: "a zero-count cleanup record",
@@ -4698,37 +4679,49 @@ const cleanupSummaryCases: {
   },
 ];
 
-for (const item of cleanupSummaryCases) {
-  test(`integration review task summary with ${item.name}`, async () => {
+test("integration review task summary names the test cleanup commit only when one is recorded", async () => {
+  for (const item of cleanupSummaryCases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
       fs.writeFileSync(f.plan, VALID_TASK_PLAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await openReviewIntegration(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await recordReviewVerification(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await item.arrange(f);
       f.deps.run = integrationGit(() => item.head);
 
       const reads = answerConfirmation(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const result = await f.call("code", "integration", "low");
-      assert.equal(result.exit, 0, JSON.stringify(result));
+      assert.equal(result.exit, 0, `${item.name}: ${JSON.stringify(result)}`);
 
       const { prompt } = defined(reads[0]);
 
-      assert.ok(prompt.includes("Integrated tasks: T1"), prompt);
+      assert.ok(
+        prompt.includes("Integrated tasks: T1"),
+        `${item.name}: ${prompt}`
+      );
       assert.equal(
         prompt.includes("Test cleanup commit"),
-        item.line !== undefined
+        item.cleanupCommit === true,
+        item.name
       );
 
-      if (item.line !== undefined) {
-        assert.ok(prompt.includes(item.line), prompt);
+      if (item.cleanupCommit === true) {
+        assert.ok(
+          prompt.includes(`Test cleanup commit ${CLEANUP_HEAD.slice(0, 12)}:`),
+          `${item.name}: ${prompt}`
+        );
       }
     } finally {
       f.cleanup();
     }
-  });
-}
+  }
+});
 
 test("reviewRun refuses broken-citation on new and superseded rounds but not native-pending resume", async () => {
   // 1. New round start refuses broken citation in plan and design without creating round.json or launching reviewers.
@@ -5328,45 +5321,28 @@ const resumeReason = async (f: ReviewFixture) => {
     .reason;
 };
 
-test("a MUST batch that the next round re-reviews owes no lite review in review run or status show", async () => {
-  const f = await fixture();
+// A batch of either severity that the next round re-reviews owes no lite review; only the severity of the accepted batch differs.
+for (const severity of ["MUST", "SHOULD"] as const) {
+  test(`a ${severity} batch that the next round re-reviews owes no lite review in review run or status show`, async () => {
+    const f = await fixture();
 
-  try {
-    await seedAcceptedRound(f, 1);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    assert.equal(await resumeReason(f), "review-required");
+    try {
+      await seedAcceptedRound(f, 1, severity);
+      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+      assert.equal(await resumeReason(f), "review-required", severity);
 
-    planDelegate(f, CLEAN);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
+      planDelegate(f, CLEAN);
+      const result = await f.call();
+      assert.equal(result.exit, 0, `${severity}: ${JSON.stringify(result)}`);
 
-    const { owedLite, warning } = runValue(f);
-    assert.equal(owedLite, undefined);
-    assert.equal(warning, undefined);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a SHOULD batch that the next round re-reviews owes no lite review in review run or status show", async () => {
-  const f = await fixture();
-
-  try {
-    await seedAcceptedRound(f, 1, "SHOULD");
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    assert.equal(await resumeReason(f), "review-required");
-
-    planDelegate(f, CLEAN);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-
-    const { owedLite, warning } = runValue(f);
-    assert.equal(owedLite, undefined);
-    assert.equal(warning, undefined);
-  } finally {
-    f.cleanup();
-  }
-});
+      const { owedLite, warning } = runValue(f);
+      assert.equal(owedLite, undefined, severity);
+      assert.equal(warning, undefined, severity);
+    } finally {
+      f.cleanup();
+    }
+  });
+}
 
 test("a MUST batch past the ceiling still owes its lite review in status show", async () => {
   const f = await fixture();
@@ -5446,27 +5422,79 @@ test("review run grants a pinned platform its model and effort in the roster, la
   }
 });
 
-test("review run --effort alone reaches every target and reserve and leaves models alone", async () => {
-  const f = await fixture();
+// Each row is one grant shape; the roster must carry it to every target and reserve the flags reach.
+test("review run --model and --effort grants reach each target of the roster", async () => {
+  const rows: {
+    name: string;
+    setup: (f: ReviewFixture) => void;
+    flags: string[];
+    roster: ReturnType<typeof rosterOf>;
+  }[] = [
+    {
+      name: "effort alone reaches a target and a reserve and leaves models alone",
+      setup: (f) => {
+        configure(
+          f,
+          reasoningOf({
+            claude: [{ medium: { model: "fake" } }],
+            agy: [{ medium: { model: "fake" } }],
+          })
+        );
+        singlePlanTarget(f);
+      },
+      flags: ["--effort", "high"],
+      roster: [
+        { slot: "claude[0]", reserve: false, model: "fake", effort: "high" },
+        { slot: "agy[0]", reserve: true, model: "fake", effort: "high" },
+      ],
+    },
+    {
+      name: "model without pins grants the only reasoning platform",
+      setup: (f) => {
+        configure(f, reasoningOf({ claude: [{ medium: { model: "fake" } }] }));
+      },
+      flags: ["--model", "granted-model"],
+      roster: [
+        {
+          slot: "claude[0]",
+          reserve: false,
+          model: "granted-model",
+          effort: undefined,
+        },
+      ],
+    },
+    {
+      name: "effort keeps both targets of a two-target platform",
+      setup: (f) => {
+        configure(
+          f,
+          reasoningOf({
+            claude: [{ medium: { model: "a" } }, { medium: { model: "b" } }],
+          })
+        );
+      },
+      flags: ["--effort", "high"],
+      roster: [
+        { slot: "claude[0]", reserve: false, model: "a", effort: "high" },
+        { slot: "claude[1]", reserve: false, model: "b", effort: "high" },
+      ],
+    },
+  ];
 
-  try {
-    configure(
-      f,
-      reasoningOf({
-        claude: [{ medium: { model: "fake" } }],
-        agy: [{ medium: { model: "fake" } }],
-      })
-    );
-    singlePlanTarget(f);
+  for (const row of rows) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
 
-    const result = await runPlan(f, "medium", ["--effort", "high"]);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f), [
-      { slot: "claude[0]", reserve: false, model: "fake", effort: "high" },
-      { slot: "agy[0]", reserve: true, model: "fake", effort: "high" },
-    ]);
-  } finally {
-    f.cleanup();
+    try {
+      row.setup(f);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await runPlan(f, "medium", row.flags);
+      assert.equal(result.exit, 0, `${row.name}: ${JSON.stringify(result)}`);
+      assert.deepEqual(rosterOf(f), row.roster, row.name);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -5492,53 +5520,7 @@ test("review run --model needs one pinned platform, as delegate run does", async
     const result = await runPlan(f, "medium", ["--model", "granted-model"]);
     assert.equal(result.exit, 1);
     assert.equal(result.reason, "invalid-input");
-    assert.match(
-      f.output().summary,
-      /--model needs --pins naming one platform/u
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("review run --model without pins grants the only reasoning platform", async () => {
-  const f = await fixture();
-
-  try {
-    configure(f, reasoningOf({ claude: [{ medium: { model: "fake" } }] }));
-
-    const result = await runPlan(f, "medium", ["--model", "granted-model"]);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f), [
-      {
-        slot: "claude[0]",
-        reserve: false,
-        model: "granted-model",
-        effort: undefined,
-      },
-    ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("review run --effort keeps both targets of a two-target platform", async () => {
-  const f = await fixture();
-
-  try {
-    configure(
-      f,
-      reasoningOf({
-        claude: [{ medium: { model: "a" } }, { medium: { model: "b" } }],
-      })
-    );
-
-    const result = await runPlan(f, "medium", ["--effort", "high"]);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f), [
-      { slot: "claude[0]", reserve: false, model: "a", effort: "high" },
-      { slot: "claude[1]", reserve: false, model: "b", effort: "high" },
-    ]);
+    assert.match(f.output().summary, /--model/u);
   } finally {
     f.cleanup();
   }

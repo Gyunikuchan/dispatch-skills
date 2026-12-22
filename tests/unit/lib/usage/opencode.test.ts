@@ -396,9 +396,7 @@ test("opencode compaction record adds tokens to its model with no turn or tool c
   });
 });
 
-test("opencode usage row fields carry time, depth and reasoning semantics", async () => {
-  await Promise.resolve();
-
+test("opencode usage row fields carry time, depth and reasoning semantics", () => {
   const result = opencode.read(
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({
@@ -425,9 +423,7 @@ test("opencode usage row fields carry time, depth and reasoning semantics", asyn
   );
 });
 
-test("opencode extracts unified turns, user turns by stage, and tool calls when present", async () => {
-  await Promise.resolve();
-
+test("opencode extracts unified turns, user turns by stage, and tool calls when present", () => {
   const result = opencode.read(
     {
       ...input,
@@ -460,9 +456,7 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
   );
 });
 
-test("opencode omits userTurns when userTurnsTruncated is true while preserving assistant turns", async () => {
-  await Promise.resolve();
-
+test("opencode omits userTurns when userTurnsTruncated is true while preserving assistant turns", () => {
   const result = opencode.read(
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({

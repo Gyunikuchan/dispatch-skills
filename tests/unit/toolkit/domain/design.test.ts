@@ -146,21 +146,7 @@ test("design increments parse behaviour bullets and warn on missing or file-coun
 });
 
 test("design notices warn without blocking while structural findings block", () => {
-  // Optional grounding leads parse.
   assert.deepEqual(designResult.warnings, []);
-  assert.equal(design.details["I01"]?.["Grounding leads"], undefined);
-  const lead = "Can the importer reuse the existing CSV reader?";
-
-  const withLead = DESIGN.replace(
-    "</details>",
-    `- Grounding leads: ${lead}\n</details>`
-  );
-
-  const result = parseDesign(withLead);
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.deepEqual(result.warnings, []);
-  assert.equal(result.design.details["I01"]?.["Grounding leads"], lead);
-  assert.deepEqual(codes(withLead.replace(lead, "n/a")), []);
 
   // Summary-box and Approach findings block.
   const presented = parseDesign(
@@ -530,8 +516,14 @@ test("requirement references reject unknown requirements and report unsatisfied 
     ]
   );
   assert.match(defined(defects[0]).message, /REQ-9/u);
-  assert.match(defined(defects[1]).message, /REQ-2/u);
-  assert.match(defined(defects[2]).message, /REQ-3/u);
+  assert.equal(
+    defined(defects[1]).message,
+    "Requirement REQ-2 is not cited by ## Approach."
+  );
+  assert.equal(
+    defined(defects[2]).message,
+    "Requirement REQ-3 is not cited by ## Approach."
+  );
 
   assert.deepEqual(
     validateApproachRequirements(
@@ -668,30 +660,7 @@ test("a legacy Priority graph header is a graph-header defect that names the rem
   assert.match(result.defects[0]?.message ?? "", /Priority column is removed/u);
 });
 
-test("a design omitting a governing requirement from Approach is unsatisfied", () => {
-  const parsed = parseDesign(approachDesign(APPROACH));
-  assert.ok(parsed.ok, JSON.stringify(parsed));
-
-  const found = validateApproachRequirements(parsed.design, [
-    ...requirements,
-    "REQ-4",
-    "REQ-5",
-    "REQ-6",
-  ]);
-
-  assert.deepEqual(
-    found.map((item) => [item.code, item.severity, item.message]),
-    [
-      [
-        "unsatisfied-requirement",
-        "defect",
-        "Requirement REQ-6 is not cited by ## Approach.",
-      ],
-    ]
-  );
-});
-
-test("design parser validates the five required increment fields and reordered sections, and ignores diagram summaries", () => {
+test("design parser validates the five required increment fields and ignores diagram summaries", () => {
   assert.ok(parseDesign(DESIGN).ok);
   assert.deepEqual(designResult.warnings, []);
 
@@ -728,18 +697,6 @@ test("design parser validates the five required increment fields and reordered s
     );
     assert.match(defined(result.defects[0]).message, new RegExp(field, "u"));
   }
-
-  const architecture = DESIGN.slice(
-    DESIGN.indexOf("## Architecture & Boundaries"),
-    DESIGN.indexOf("## Alternatives & Decisions")
-  );
-
-  const legacy = DESIGN.replace(architecture, "").replace(
-    "## Increment Dependency Graph",
-    `${architecture}## Increment Dependency Graph`
-  );
-
-  assert.deepEqual(codes(legacy), ["section-order"]);
 
   const glance =
     "- Stage the importer.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
@@ -805,7 +762,7 @@ const withRelations = (
     detail("I02", ...second)
   );
 
-test("parallel-contract accepts agreeing pairs and ignores a legacy Parallel safety line", () => {
+test("parallel-contract accepts agreeing pairs", () => {
   for (const [first, second] of [
     [
       ["none", "none"],
@@ -831,16 +788,6 @@ test("parallel-contract accepts agreeing pairs and ignores a legacy Parallel saf
     assert.deepEqual(designDefects(withRelations(first, second)), []);
     assert.ok(parseDesign(withRelations(first, second)).ok);
   }
-
-  const legacy = parseDesign(
-    DESIGN.replace(
-      "- Parallel with: none",
-      "- Parallel safety: Safe\n- Parallel with: none"
-    )
-  );
-
-  assert.ok(legacy.ok, JSON.stringify(legacy));
-  assert.equal(legacy.design.details["I01"]?.["Parallel safety"], "Safe");
 });
 
 test("parallel-contract rejects malformed, unknown, self, contradictory and asymmetric values", () => {

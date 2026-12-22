@@ -1007,40 +1007,44 @@ const subagentRoles = (
     .rows.filter((row) => row.role === "subagent")
     .map((row) => row.dispatchRole);
 
-test("dispatch role: a subagent whose first record names a brief of its session takes that launch role", () => {
-  assert.deepEqual(
-    subagentRoles(
-      lines(
-        launchPrompt("Read design-session/.state/briefs/explorer-2.md first."),
-        sonnetMessage("s1", 2)
-      ),
-      explorerLaunch
-    ),
-    ["explorer"]
-  );
-});
-
 const explorerRoleOf = (text: string) =>
   subagentRoles(
     lines(launchPrompt(text), sonnetMessage("s1", 2)),
     explorerLaunch
   );
 
-test("dispatch role: a sentence mark after the path keeps the match, and a longer file name does not match", () => {
-  assert.deepEqual(
-    explorerRoleOf("Read design-session/.state/briefs/explorer-2.md."),
-    ["explorer"]
-  );
-  assert.deepEqual(
-    explorerRoleOf("Brief design-session/.state/briefs/explorer-2.md: line 1"),
-    ["explorer"]
-  );
-  assert.deepEqual(
-    explorerRoleOf(
-      "Read design-session/.state/briefs/explorer-2.md.bak first."
-    ),
-    ["unknown"]
-  );
+test("dispatch role: a brief path in the launch prompt matches its own file name and never a longer one", () => {
+  const rows: [name: string, text: string, role: string][] = [
+    [
+      "space after the path",
+      "Read design-session/.state/briefs/explorer-2.md first.",
+      "explorer",
+    ],
+    [
+      "sentence mark after the path",
+      "Read design-session/.state/briefs/explorer-2.md.",
+      "explorer",
+    ],
+    [
+      "colon after the path",
+      "Brief design-session/.state/briefs/explorer-2.md: line 1",
+      "explorer",
+    ],
+    [
+      "longer file name",
+      "Read design-session/.state/briefs/explorer-2.md.bak first.",
+      "unknown",
+    ],
+    [
+      "non-markdown session path before the brief path",
+      "Worktree design-session/.state/worktrees/work-a and brief design-session/.state/briefs/explorer-2.md",
+      "explorer",
+    ],
+  ];
+
+  for (const [name, text, role] of rows) {
+    assert.deepEqual(explorerRoleOf(text), [role], `case: ${name}`);
+  }
 });
 
 test("dispatch role: Windows backslash paths in the decoded prompt match the record", () => {
@@ -1049,21 +1053,6 @@ test("dispatch role: Windows backslash paths in the decoded prompt match the rec
       lines(
         launchPrompt(
           "Brief: C:\\work\\design-session\\.state\\briefs\\explorer-2.md"
-        ),
-        sonnetMessage("s1", 2)
-      ),
-      explorerLaunch
-    ),
-    ["explorer"]
-  );
-});
-
-test("dispatch role: a session path that is not a markdown file does not hide the brief path after it", () => {
-  assert.deepEqual(
-    subagentRoles(
-      lines(
-        launchPrompt(
-          "Worktree design-session/.state/worktrees/work-a and brief design-session/.state/briefs/explorer-2.md"
         ),
         sonnetMessage("s1", 2)
       ),

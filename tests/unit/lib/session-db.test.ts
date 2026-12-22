@@ -36,7 +36,10 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { memorySessionDbFactory } from "../../helpers/session-db.ts";
+import {
+  impatientFileSessionDbFactory,
+  memorySessionDbFactory,
+} from "../../helpers/session-db.ts";
 
 const manifest = { id: "s1", title: "demo" };
 
@@ -94,7 +97,7 @@ const memorySession = (t: TestContext) => {
 
 const fileSession = (t: TestContext) => {
   const session = fs.mkdtempSync(path.join(os.tmpdir(), "session-db-"));
-  const wrapped = counting(fileSessionDbFactory);
+  const wrapped = counting(impatientFileSessionDbFactory);
 
   setSessionDbFactory(wrapped.factory);
   t.after(() => {

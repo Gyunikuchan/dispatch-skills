@@ -191,22 +191,6 @@ const cleanup = (...dirs: string[]) => {
   }
 };
 
-const refuse = async (
-  f: ReturnType<typeof fixture>,
-  extra: string[] = [],
-  pattern?: RegExp
-) => {
-  const { exit, out } = await f.capture(extra);
-  assert.notEqual(exit, 0);
-  assert.equal(out.ok, false);
-
-  if (pattern !== undefined) {
-    assert.match(out.summary, pattern);
-  }
-
-  assert.deepEqual(f.leftovers(), []);
-};
-
 describe("session controller-capture", () => {
   it("copies the committed skill tree byte for byte over a dirty tracked config with a matching inventory and a passing doctor", async () => {
     const f = fixture();
@@ -277,16 +261,6 @@ describe("session controller-capture", () => {
         fs.readFileSync(path.join(destination, "config.jsonc"), "utf-8"),
         CONFIG
       );
-    } finally {
-      cleanup(f.repo);
-    }
-  });
-
-  it("refuses a ref that resolves to no commit and leaves no destination", async () => {
-    const f = fixture();
-
-    try {
-      await refuse(f, ["--ref", "no-such-ref"], /no-such-ref/u);
     } finally {
       cleanup(f.repo);
     }

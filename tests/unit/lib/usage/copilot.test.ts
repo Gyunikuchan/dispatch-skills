@@ -353,52 +353,45 @@ const accounted = (
     cost: 2,
   });
 
-test("Copilot conflicting sequences for one source receipt remain unmeasured", () => {
-  const result = collectCopilotUsage(
-    query,
-    usageFs({
-      "/home/.copilot/session-state/host/events.jsonl": lines(
+test("Copilot conflicting accounting identities for one source receipt remain unmeasured", () => {
+  const cases: [name: string, records: string][] = [
+    [
+      "one usage id under two sequences",
+      lines(
         accounted(1, 1, "reused"),
         accounted(2, 2, "reused"),
         accounted(3, 3, "unrelated")
       ),
-    })
-  );
-
-  assert.equal(result.rows.length, 1);
-  assert.equal(result.rows[0]?.input, 100);
-  assert.equal(result.rows[0]?.output, 30);
-  assert.equal(result.rows[0]?.copilot?.tokenCoverage, "partial");
-  assert.equal(result.rows[0]?.copilot?.billing.coverage, "partial");
-  assert.ok(
-    result.notes?.host?.["unverified candidates"] !== undefined &&
-      result.notes?.host?.["unverified candidates"] !== null &&
-      result.notes?.host?.["unverified candidates"] !== 0
-  );
-});
-
-test("Copilot conflicting usage IDs for one source sequence remain unmeasured", () => {
-  const result = collectCopilotUsage(
-    query,
-    usageFs({
-      "/home/.copilot/session-state/host/events.jsonl": lines(
+    ],
+    [
+      "one sequence under two usage ids",
+      lines(
         accounted(1, 1, "first"),
         accounted(2, 1, "second"),
         accounted(3, 3, "unrelated")
       ),
-    })
-  );
+    ],
+  ];
 
-  assert.equal(result.rows.length, 1);
-  assert.equal(result.rows[0]?.input, 100);
-  assert.equal(result.rows[0]?.output, 30);
-  assert.equal(result.rows[0]?.copilot?.tokenCoverage, "partial");
-  assert.equal(result.rows[0]?.copilot?.billing.coverage, "partial");
-  assert.ok(
-    result.notes?.host?.["unverified candidates"] !== undefined &&
-      result.notes?.host?.["unverified candidates"] !== null &&
-      result.notes?.host?.["unverified candidates"] !== 0
-  );
+  for (const [name, records] of cases) {
+    const result = collectCopilotUsage(
+      query,
+      usageFs({
+        "/home/.copilot/session-state/host/events.jsonl": records,
+      })
+    );
+
+    assert.equal(result.rows.length, 1, name);
+    assert.equal(result.rows[0]?.input, 100, name);
+    assert.equal(result.rows[0]?.output, 30, name);
+    assert.equal(result.rows[0]?.copilot?.tokenCoverage, "partial", name);
+    assert.equal(result.rows[0]?.copilot?.billing.coverage, "partial", name);
+    assert.notEqual(
+      result.notes?.host?.["unverified candidates"] ?? 0,
+      0,
+      name
+    );
+  }
 });
 
 test("Copilot malformed envelope actors retain unnamed partial subagent usage", () => {

@@ -67,6 +67,14 @@ import {
   sessionFixture,
 } from "./helpers/session.ts";
 
+/** Points a fixture at a skill root with no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test; the first test keeps the shipped root. */
+const leanSkill = (f: ReturnType<typeof sessionFixture>) => {
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  copyDispatchRulesSources(skill, f.deps.skillRoot);
+  f.deps.skillRoot = skill;
+};
+
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
@@ -158,16 +166,6 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
         defined(created.path),
         "--platform",
         "unknown",
-        "--mode",
-        "cli",
-      ],
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        defined(created.path),
-        "--provider",
-        "codex",
         "--mode",
         "cli",
       ],
@@ -409,6 +407,7 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
 test("session actions record the declared host, replace it and refuse a missing or unknown host", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
   const invoke = async (args: string[]) => {
@@ -504,6 +503,7 @@ test("ambiguous session identity exposes choices without changing retained work"
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
+    leanSkill(f);
 
     const deps = {
       ...f.deps,
@@ -733,6 +733,7 @@ const idOriginCheck = withFields({
 test("session init reports where the session id came from", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
 
   const session = async (args: string[], env: Record<string, string> = {}) => {
     f.lines.length = 0;
@@ -1544,6 +1545,7 @@ test("help refuses an unreadable toolkit contract as a fault", async () => {
 test("session refusals name the section to read", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
   try {
@@ -1622,6 +1624,7 @@ const sessionListCheck = withFields({
 test("session init stores the objective, session list reports it and a bad limit is a usage refusal", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
   const run = async (args: string[], exit = 0) => {
@@ -1681,6 +1684,7 @@ const seed = (design: string) => [
 test("session seed-increment names its refusal reason through the entry", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
   fs.writeFileSync(path.join(f.root, "work.design.md"), "design");
   const deps = { ...f.deps, cwd: () => f.root };
@@ -1804,6 +1808,7 @@ const TWO_INCREMENT_DESIGN = [
 test("status show --resume on a design session lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
   fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
   const deps = { ...f.deps, cwd: () => f.root };
@@ -2048,6 +2053,7 @@ const hintCheck = withFields({
 test("session init hints at grounding for a new session; init of a reused session and reactivate hint at resume", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
+  leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
 
   const init = async () => {

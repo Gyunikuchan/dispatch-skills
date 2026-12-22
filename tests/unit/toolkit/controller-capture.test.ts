@@ -470,7 +470,7 @@ describe("session controller-capture over a modelled repository", () => {
       await f.refuse(["--host", "claude"], /Doctor refused.*claude/u, "fault");
 
       f.commit("second", { stale: true });
-      await f.refuse([], /integrity/u, "fault");
+      await f.refuse([], /Doctor refused.*integrity/u, "fault");
     } finally {
       f.cleanup();
     }
@@ -483,7 +483,7 @@ describe("session controller-capture over a modelled repository", () => {
       f.commit("first");
       f.writeConfig("config.local.jsonc", "{ not json");
       f.ignored.add(`${SKILL}/config.local.jsonc`);
-      await f.refuse([], /config/u, "fault");
+      await f.refuse([], /config\.local\.jsonc/u, "fault");
     } finally {
       f.cleanup();
     }

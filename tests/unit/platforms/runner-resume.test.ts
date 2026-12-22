@@ -1291,9 +1291,9 @@ test("POSIX owned-group checks distinguish missing groups, permission failure an
     Object.getOwnPropertyDescriptor(process, "platform")
   );
 
+  // settleGroup reports unconfirmed on win32, so the POSIX branch needs the platform faked.
   Object.defineProperty(process, "platform", { ...descriptor, value: "linux" });
   t.after(() => Object.defineProperty(process, "platform", descriptor));
-  t.mock.timers.enable();
 
   for (const scenario of [
     "gone",
@@ -1338,25 +1338,11 @@ test("POSIX owned-group checks distinguish missing groups, permission failure an
     );
 
     try {
-      const pending = defined(nodeProcess.settleGroup)(50, 1000);
-      t.mock.timers.tick(500);
-
-      for (let i = 0; i < 4; i += 1) {
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.resolve();
-      }
-
-      t.mock.timers.tick(500);
-
-      for (let i = 0; i < 4; i += 1) {
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.resolve();
-      }
-
-      // eslint-disable-next-line no-await-in-loop
+      // A 20 ms budget keeps the real escalation waits short; the oracle is the outcome and signal sequence, not timing.
+      // eslint-disable-next-line no-await-in-loop -- scenarios run one after another over the same process mock.
+      const settled = await defined(nodeProcess.settleGroup)(50, 20);
       assert.equal(
-        // eslint-disable-next-line eslint/no-await-in-loop -- intentional test pattern.
-        await pending,
+        settled,
         !["permission", "unconfirmed"].includes(scenario),
         scenario
       );

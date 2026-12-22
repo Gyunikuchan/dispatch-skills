@@ -942,65 +942,71 @@ test("readOpencodeMessages omits tool counts from every message when no parts ta
   assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
 });
 
-test("readOpencodeMessages omits tool counts when part is the only parts table and has an unexpected shape", (t) => {
-  const dbPath = databasePath(t);
-  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
-  execSql(dbPath, ["CREATE TABLE part (id TEXT, data TEXT)"]);
+test("readOpencodeMessages omits tool counts when the only parts table is unusable", (t) => {
+  const cases = [
+    {
+      label: "part has an unexpected shape",
+      statements: ["CREATE TABLE part (id TEXT, data TEXT)"],
+    },
+    {
+      label: "session_part has an unexpected shape",
+      statements: ["CREATE TABLE session_part (id TEXT, message_id TEXT)"],
+    },
+    {
+      label: "a part row cannot be parsed",
+      statements: [
+        "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+        "INSERT INTO part VALUES ('p1', 'a1', 'not json')",
+      ],
+    },
+  ];
 
-  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+  for (const { label, statements } of cases) {
+    const dbPath = databasePath(t);
+    seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+    execSql(dbPath, statements);
 
-  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+    const read = readOpencodeMessages(dbPath, "root", {
+      fromMs: 0,
+      toMs: 5000,
+    });
+
+    assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts, label);
+  }
 });
 
-test("readOpencodeMessages omits tool counts when session_part is the only parts table and has an unexpected shape", (t) => {
-  const dbPath = databasePath(t);
-  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
-  execSql(dbPath, ["CREATE TABLE session_part (id TEXT, message_id TEXT)"]);
+test("readOpencodeMessages omits tool counts for every message when one parts table is unusable beside a readable one", (t) => {
+  const cases = [
+    {
+      label: "part has an unexpected shape",
+      statements: [
+        "CREATE TABLE part (id TEXT, data TEXT)",
+        "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+        "INSERT INTO session_part VALUES ('s1', 'a2', 'tool')",
+      ],
+    },
+    {
+      label: "session_part has an unexpected shape",
+      statements: [
+        "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+        `INSERT INTO part VALUES ('p1', 'a1', '{"type":"tool"}')`,
+        "CREATE TABLE session_part (id TEXT, message_id TEXT)",
+      ],
+    },
+  ];
 
-  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+  for (const { label, statements } of cases) {
+    const dbPath = databasePath(t);
+    seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+    execSql(dbPath, statements);
 
-  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
-});
+    const read = readOpencodeMessages(dbPath, "root", {
+      fromMs: 0,
+      toMs: 5000,
+    });
 
-test("readOpencodeMessages omits tool counts when a row of the only parts table cannot be parsed", (t) => {
-  const dbPath = databasePath(t);
-  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
-  execSql(dbPath, [
-    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
-    "INSERT INTO part VALUES ('p1', 'a1', 'not json')",
-  ]);
-
-  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
-
-  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
-});
-
-test("readOpencodeMessages omits tool counts for every message when part has an unexpected shape beside a readable parts table", (t) => {
-  const dbPath = databasePath(t);
-  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
-  execSql(dbPath, [
-    "CREATE TABLE part (id TEXT, data TEXT)",
-    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
-    "INSERT INTO session_part VALUES ('s1', 'a2', 'tool')",
-  ]);
-
-  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
-
-  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
-});
-
-test("readOpencodeMessages omits tool counts for every message when session_part has an unexpected shape beside a readable parts table", (t) => {
-  const dbPath = databasePath(t);
-  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
-  execSql(dbPath, [
-    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
-    `INSERT INTO part VALUES ('p1', 'a1', '{"type":"tool"}')`,
-    "CREATE TABLE session_part (id TEXT, message_id TEXT)",
-  ]);
-
-  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
-
-  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+    assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts, label);
+  }
 });
 
 test("readOpencodeMessages counts zero tool calls for assistant messages with no tool part in any parts table", (t) => {

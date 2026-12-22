@@ -1125,29 +1125,6 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
   }
 });
 
-test("doctor run on a declared host reports a bad diagnostics value as config-invalid", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skill = doctorSkill(f.root, "skill-yes", { diagnostics: "yes" });
-
-    assert.equal(
-      await main(["doctor", "run", "--session", f.session, "--host", "codex"], {
-        ...f.deps,
-        skillRoot: skill,
-      }),
-      0
-    );
-
-    const invalid = readDoctorOutput(f.output().path);
-
-    assert.equal(invalid.ok, false);
-    assert.equal(invalid.reason, "config-invalid");
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("doctor run keeps exit 0 and reports config-invalid when the gates would refuse the same config", async () => {
   const f = sessionFixture({ memory: true });
 

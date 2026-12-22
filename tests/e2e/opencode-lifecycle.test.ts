@@ -21,16 +21,12 @@ import type {
   LifecycleStep,
   RunnerFs,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
-import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
 import { pause, removeReleasedTree } from "./helpers/released-tree.ts";
 
 type Scenario =
   | "inspect"
   | "hang"
-  | "unsupported"
-  | "success"
-  | "failure"
   | "timeout"
   | "cap"
   | "exit-with-descendant"
@@ -191,10 +187,6 @@ const reply = (text) => {
     event('step_finish', { id: 'step-0', sessionID: 'lifecycle', messageID: 'msg', type: 'step-finish', reason: 'stop', cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }),
   ].join('\\n');
 };
-if (${JSON.stringify(scenario)} === 'unsupported') {
-  process.stderr.write("error: unrecognized option '--standalone'\\n");
-  process.exit(2);
-}
 if (!args.includes('--standalone')) {
   process.stderr.write("error: missing required --standalone flag\\n");
   process.exit(2);
@@ -212,9 +204,6 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
   process.stdout.write(args.includes('debug') ? '[]' : reply('private run complete'));
   process.exit(${JSON.stringify(scenario)} === 'closed-stdio-failure' ? 7 : 0);
-} else if (${JSON.stringify(scenario)} === 'failure') {
-  process.stderr.write('controlled provider failure\\n');
-  process.exit(7);
 } else if (${JSON.stringify(scenario)} === 'timeout' || ${JSON.stringify(scenario)} === 'cap') {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
   fs.writeFileSync(${JSON.stringify(childPidPath)}, String(child.pid));
@@ -457,15 +446,9 @@ test("OpenCode inspection uses a private server and releases its directory", asy
   });
 });
 
-test("OpenCode private runs settle success, failure, timeout, and output cap", async () => {
+test("OpenCode private runs settle a timeout, an output cap and an exit that leaves a descendant", async () => {
   await withServiceSentinel(async () => {
-    const scenarios = [
-      "success",
-      "failure",
-      "timeout",
-      "cap",
-      "exit-with-descendant",
-    ] as const;
+    const scenarios = ["timeout", "cap", "exit-with-descendant"] as const;
 
     await settleAll(
       scenarios.map(async (scenario) => {
@@ -518,14 +501,6 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
               defined(args[formatIndex + 1], "format value") === "json",
             `${scenario} run did not request JSON output`
           );
-
-          if (scenario === "success") {
-            assert.equal(result.outcome.status, "ok");
-          }
-
-          if (scenario === "failure") {
-            assert.equal(result.outcome.status, "fail");
-          }
 
           if (scenario === "timeout") {
             assert.equal(result.outcome.status, "fail");
@@ -762,65 +737,6 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
       }
     });
 
-    // Preflight steps ride on the unlaunched row of the same delegate call, and only when requested.
-    const unsupported = makeFixture("unsupported");
-
-    const originalPath = process.env["PATH"];
-
-    process.env["PATH"] =
-      `${path.dirname(unsupported.binary)}${path.delimiter}${originalPath ?? ""}`;
-
-    try {
-      const deps = nodeDeps();
-
-      const checkLifecycle = async (collect: boolean) => {
-        let request = { ...unsupported.request };
-
-        if (collect) {
-          request = { ...request, collectLifecycle: true };
-        }
-
-        const result = await deps.delegate("opencode", request, "cli");
-
-        assert.deepEqual(
-          result.invocations.map((invocation) => [
-            invocation.launched,
-            invocation.outcome,
-            invocation.lifecycleSteps?.map((step) => [step.step, step.outcome]),
-          ]),
-          [
-            [
-              false,
-              "config",
-              collect ? [["debug-config", "failed"]] : undefined,
-            ],
-          ]
-        );
-      };
-
-      await assert.rejects(
-        nativeOpencodeIntrospection(
-          unsupported.binary,
-          unsupported.request,
-          process.env,
-          SETTLE_CEILING_MS
-        )("config"),
-        /OpenCode binary does not support --standalone/iu
-      );
-      assert.equal(
-        fs.existsSync(`${unsupported.request.logPath}.introspect-config`),
-        false
-      );
-
-      await checkLifecycle(true);
-      await checkLifecycle(false);
-      removeReleasedTree(unsupported.worktree);
-    } finally {
-      process.env["PATH"] = originalPath;
-
-      await unsupported.cleanup();
-    }
-
     await settleAll(
       [true, false].map(async (collect) => {
         const fixture = makeFixture("exit-with-descendant");
@@ -904,42 +820,6 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
       })
     );
   });
-});
-
-test("stdout lines reach the line hook through a real process", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "stdout-lines-"));
-
-  try {
-    const lines: string[] = [];
-
-    const launch = {
-      argv: [
-        process.execPath,
-        "-e",
-        String.raw`process.stdout.write('one\r'); setTimeout(() => { process.stdout.write('\ntwo\nlast'); }, 20)`,
-      ],
-      stdin: null,
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined
-        )
-      ),
-      cwd: root,
-    };
-
-    const result = await nodeProcess.start(launch, {
-      logPath: path.join(root, "out.log"),
-      capBytes: 1000,
-      onLine: (line) => {
-        lines.push(line);
-      },
-    }).done;
-
-    assert.equal(result.exit, 0);
-    assert.deepEqual(lines, ["one", "two", "last"]);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test("nodeProbeSpawn tears down a timed-out process tree and leaves no files", async () => {

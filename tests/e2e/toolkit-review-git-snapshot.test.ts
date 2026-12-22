@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -99,257 +98,246 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
   return fixture;
 };
 
-test("toolkit worktree review excludes unignored session state and preserves committed session blobs", async () => {
-  const f = await toolkitRepo();
+type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-  try {
-    fs.writeFileSync(path.join(f.root, ".gitignore"), "");
-    fs.writeFileSync(
-      path.join(f.session, "tracked.txt"),
-      "committed session bytes\n"
-    );
-    f.git(["add", "."]);
-    f.git(["commit", "-qm", "tracked session"]);
-    fs.writeFileSync(
-      path.join(f.session, "tracked.txt"),
-      "changed session bytes\n"
-    );
-    fs.writeFileSync(
-      path.join(f.session, "untracked.txt"),
-      "untracked session bytes\n"
-    );
-    fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
+const codexRound = (f: Repo) => {
+  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
+    reasoning: {
+      codex: {
+        nativeSubagentsOnly: true,
+        targets: [{ low: { model: "native", effort: "high" } }],
       },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.orchestrator = { platform: "codex", model: "native" };
-    f.deps.liveness = {};
+    },
+    phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
+  });
+  f.deps.orchestrator = { platform: "codex", model: "native" };
+  f.deps.liveness = {};
+};
 
-    const run = async (expected: number) => {
-      const result = await f.run([
-        "review",
-        "run",
-        "worktree",
-        "--kind",
-        "code",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-        "--host",
-        "codex",
-      ]);
+const runWorktreeReview = async (f: Repo, expected: number) => {
+  const result = await f.run([
+    "review",
+    "run",
+    "worktree",
+    "--kind",
+    "code",
+    "--spec",
+    "work.spec.md",
+    "--level",
+    "low",
+    "--host",
+    "codex",
+  ]);
 
-      assert.equal(result.exit, expected, JSON.stringify(result.output));
+  assert.equal(result.exit, expected, JSON.stringify(result.output));
 
-      for (const key of ["v", "run", "reply", "await", "at"]) {
-        assert.equal(Object.hasOwn(result.output, key), false, key);
+  return result;
+};
+
+// Round folders are named by the HEAD they review, so the test finds them by prefix instead of re-deriving the hash.
+const worktreeRounds = (session: string) =>
+  fs
+    .readdirSync(path.join(session, ".state/reviews"))
+    .filter((name) => name.startsWith("code-worktree-"))
+    .toSorted();
+
+interface SessionRow {
+  name: string;
+  // Stages the session state of one row, committed or not, before the review.
+  prepare: (f: Repo, session: string) => void;
+  // Edits the session after the commit, so the round sees a change in each row.
+  edit: (session: string) => void;
+  // The unignored row also checks that a second round after a commit reviews its own HEAD.
+  secondRound: boolean;
+}
+
+const sessionRows: SessionRow[] = [
+  {
+    name: "unignored session",
+    prepare: (f, session) => {
+      fs.writeFileSync(path.join(f.root, ".gitignore"), "");
+      fs.writeFileSync(
+        path.join(session, "tracked.txt"),
+        "committed session bytes\n"
+      );
+      f.git(["add", "."]);
+      f.git(["commit", "-qm", "tracked session"]);
+    },
+    edit: (session) => {
+      fs.writeFileSync(
+        path.join(session, "untracked.txt"),
+        "untracked session bytes\n"
+      );
+    },
+    secondRound: true,
+  },
+  {
+    name: "gitignored session",
+    prepare: (f, session) => {
+      const top = defined(
+        path.relative(f.root, session).split(path.sep)[0],
+        "top"
+      );
+
+      fs.writeFileSync(path.join(f.root, ".gitignore"), `${top}/\n`);
+      fs.writeFileSync(
+        path.join(session, "tracked.txt"),
+        "committed session bytes\n"
+      );
+      fs.writeFileSync(
+        path.join(session, "deleted.txt"),
+        "deleted session bytes\n"
+      );
+      f.git(["add", ".gitignore"]);
+      f.git(["add", "-f", "--", path.relative(f.root, session)]);
+      f.git(["commit", "-qm", "ignore session"]);
+    },
+    edit: (session) => {
+      fs.rmSync(path.join(session, "deleted.txt"));
+    },
+    secondRound: false,
+  },
+];
+
+test("a worktree review excludes session state from the diff and keeps committed session blobs", async () => {
+  await Promise.all(
+    sessionRows.map(async (row) => {
+      const f = await toolkitRepo();
+
+      try {
+        row.prepare(f, f.session);
+        fs.writeFileSync(
+          path.join(f.session, "tracked.txt"),
+          "changed session bytes\n"
+        );
+        row.edit(f.session);
+        fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
+        codexRound(f);
+
+        const pending = await runWorktreeReview(f, 4);
+
+        assert.equal(pending.output.reason, "native-pending", row.name);
+        assert.equal(pendingRun(pending).pending.length, 1, row.name);
+
+        const rounds = worktreeRounds(f.session);
+
+        assert.equal(
+          rounds.length,
+          1,
+          `${row.name} round folders: ${rounds.join(", ")}`
+        );
+
+        const [slug] = rounds;
+
+        const metadata = path.join(
+          f.session,
+          ".state/reviews",
+          defined(slug, "round folder"),
+          "round-1/round.json"
+        );
+
+        const before = readJson(metadata, RoundFileGuard);
+
+        await Promise.all(
+          pendingRun(pending).pending.map(async (slot) => {
+            await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
+          })
+        );
+
+        const clean = await runWorktreeReview(f, 0);
+
+        assert.deepEqual(
+          narrow(
+            parseJson(
+              fs.readFileSync(
+                narrow(defined(reviewResult(clean).path, "path"), text),
+                "utf-8"
+              )
+            ),
+            withFields({ findings: listOf(text) })
+          ).findings,
+          [],
+          row.name
+        );
+
+        const after = readJson(metadata, RoundFileGuard);
+
+        assert.equal(after.target.head, before.target.head, row.name);
+
+        const sessionRel = path
+          .relative(f.root, f.session)
+          .split(path.sep)
+          .join("/");
+
+        const changed = f
+          .git([
+            "diff",
+            "--name-only",
+            `${before.target.base}..${before.target.head}`,
+          ])
+          .split(/\r?\n/u);
+
+        assert.ok(
+          changed.includes("src/file.ts"),
+          `${row.name}: ${changed.join(", ")}`
+        );
+        assert.deepEqual(
+          changed.filter((file) => file.startsWith(`${sessionRel}/`)),
+          [],
+          `${row.name} session files reach the diff`
+        );
+        assert.equal(
+          f.git(["show", `${before.target.head}:${sessionRel}/tracked.txt`]),
+          "committed session bytes",
+          `${row.name} committed session blob`
+        );
+        assert.equal(
+          fs.readFileSync(path.join(f.session, "tracked.txt"), "utf-8"),
+          "changed session bytes\n",
+          `${row.name} working session bytes`
+        );
+
+        if (row.secondRound) {
+          assert.equal(
+            fs.readFileSync(path.join(f.session, "untracked.txt"), "utf-8"),
+            "untracked session bytes\n",
+            `${row.name} untracked session bytes`
+          );
+          f.git(["add", "src/file.ts"]);
+          f.git(["commit", "-qm", "reviewed change"]);
+          fs.writeFileSync(path.join(f.root, "src/file.ts"), "next change\n");
+
+          const nextPending = await runWorktreeReview(f, 4);
+
+          assert.equal(nextPending.output.reason, "native-pending", row.name);
+
+          const next = worktreeRounds(f.session).find((name) => name !== slug);
+
+          assert.equal(
+            fs.existsSync(
+              path.join(
+                f.session,
+                ".state/reviews",
+                defined(next, "next round folder"),
+                "round-1/round.json"
+              )
+            ),
+            true,
+            `${row.name} second round reviews the new HEAD`
+          );
+          assert.equal(
+            fs.existsSync(
+              path.join(f.session, ".state/reviews", slug ?? "", "round-2")
+            ),
+            false,
+            `${row.name} first round stays at one round`
+          );
+        }
+      } finally {
+        f.cleanup();
       }
-
-      return result;
-    };
-
-    const pending = await run(4);
-
-    assert.equal(pending.output.reason, "native-pending");
-    assert.equal(pendingRun(pending).pending.length, 1);
-
-    const slug = `code-worktree-${crypto
-      .createHash("sha256")
-      .update(`worktree@${f.git(["rev-parse", "HEAD"]).trim()}`)
-      .digest("hex")}`;
-
-    const metadata = path.join(
-      f.session,
-      ".state/reviews",
-      slug,
-      "round-1/round.json"
-    );
-
-    const before = readJson(metadata, RoundFileGuard);
-
-    await Promise.all(
-      pendingRun(pending).pending.map(async (slot) => {
-        await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
-      })
-    );
-
-    const clean = await run(0);
-
-    assert.deepEqual(
-      narrow(
-        parseJson(
-          fs.readFileSync(
-            narrow(defined(reviewResult(clean).path, "path"), text),
-            "utf-8"
-          )
-        ),
-        withFields({ findings: listOf(text) })
-      ).findings,
-      []
-    );
-
-    const after = readJson(metadata, RoundFileGuard);
-
-    assert.equal(after.target.head, before.target.head);
-
-    const changed = f
-      .git([
-        "diff",
-        "--name-only",
-        `${before.target.base}..${before.target.head}`,
-      ])
-      .split(/\r?\n/u);
-
-    assert.ok(changed.includes("src/file.ts"));
-    assert.equal(
-      changed.some((file) => file.startsWith(`${path.basename(f.session)}/`)),
-      false
-    );
-    assert.equal(
-      f.git([
-        "diff",
-        "--name-only",
-        `${before.target.base}..${before.target.head}`,
-        "--",
-        path.basename(f.session),
-      ]),
-      ""
-    );
-    assert.equal(
-      f.git([
-        "show",
-        `${before.target.head}:${path.basename(f.session)}/tracked.txt`,
-      ]),
-      "committed session bytes"
-    );
-    assert.equal(
-      fs.readFileSync(path.join(f.session, "tracked.txt"), "utf-8"),
-      "changed session bytes\n"
-    );
-    assert.equal(
-      fs.readFileSync(path.join(f.session, "untracked.txt"), "utf-8"),
-      "untracked session bytes\n"
-    );
-    f.git(["add", "src/file.ts"]);
-    f.git(["commit", "-qm", "reviewed change"]);
-    fs.writeFileSync(path.join(f.root, "src/file.ts"), "next change\n");
-
-    const nextPending = await run(4);
-
-    assert.equal(nextPending.output.reason, "native-pending");
-
-    const next = `code-worktree-${crypto
-      .createHash("sha256")
-      .update(`worktree@${f.git(["rev-parse", "HEAD"]).trim()}`)
-      .digest("hex")}`;
-
-    assert.equal(
-      fs.existsSync(
-        path.join(f.session, ".state/reviews", next, "round-1/round.json")
-      ),
-      true
-    );
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state/reviews", slug, "round-2")),
-      false
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("toolkit worktree review snapshots a gitignored session without failing on its exclusion", async () => {
-  const f = await toolkitRepo();
-
-  try {
-    const top = defined(
-      path.relative(f.root, f.session).split(path.sep)[0],
-      "top"
-    );
-
-    fs.writeFileSync(path.join(f.root, ".gitignore"), `${top}/\n`);
-    fs.writeFileSync(
-      path.join(f.session, "tracked.txt"),
-      "committed session bytes\n"
-    );
-    fs.writeFileSync(
-      path.join(f.session, "deleted.txt"),
-      "deleted session bytes\n"
-    );
-    f.git(["add", ".gitignore"]);
-    f.git(["add", "-f", "--", path.relative(f.root, f.session)]);
-    f.git(["commit", "-qm", "ignore session"]);
-    fs.writeFileSync(
-      path.join(f.session, "tracked.txt"),
-      "changed session bytes\n"
-    );
-    fs.rmSync(path.join(f.session, "deleted.txt"));
-    fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
-      },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.orchestrator = { platform: "codex", model: "native" };
-    f.deps.liveness = {};
-
-    const result = await f.run([
-      "review",
-      "run",
-      "worktree",
-      "--kind",
-      "code",
-      "--spec",
-      "work.spec.md",
-      "--level",
-      "low",
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(
-      result.output.reason,
-      "native-pending",
-      JSON.stringify(result.output)
-    );
-
-    const slug = `code-worktree-${crypto
-      .createHash("sha256")
-      .update(`worktree@${f.git(["rev-parse", "HEAD"]).trim()}`)
-      .digest("hex")}`;
-
-    const { target } = readJson(
-      path.join(f.session, ".state/reviews", slug, "round-1/round.json"),
-      RoundFileGuard
-    );
-
-    assert.deepEqual(
-      f
-        .git(["diff", "--name-only", `${target.base}..${target.head}`])
-        .split(/\r?\n/u),
-      ["src/file.ts"]
-    );
-    assert.equal(
-      f.git([
-        "show",
-        `${target.head}:${path.relative(f.root, f.session).split(path.sep).join("/")}/tracked.txt`,
-      ]),
-      "committed session bytes"
-    );
-  } finally {
-    f.cleanup();
-  }
+    })
+  );
 });
 
 test("repository changes list a moved HEAD diff in a plan review including both rename sides", async () => {

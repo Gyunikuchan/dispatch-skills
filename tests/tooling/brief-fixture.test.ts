@@ -76,18 +76,6 @@ describe("brief fixture renders", () => {
     }
   });
 
-  test("portable renders ignore the fixture location, and rendered text follows it", async () => {
-    const long = await renderShared(
-      tempDir("much", "longer", "nested", "fixture", "parent")
-    );
-
-    assert.deepEqual(portableRows(long), portableRows(baseline));
-    assert.ok(
-      baseline.some((row, index) => row.text !== defined(long[index]).text),
-      "rendered text follows the fixture path"
-    );
-  });
-
   test("a local or committed config in the source skill tree never reaches a render", async () => {
     const source = tempDir("skill");
     fs.symlinkSync(

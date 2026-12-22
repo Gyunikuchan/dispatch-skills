@@ -27,6 +27,7 @@ import {
 } from "../../helpers/guards.ts";
 import { CLEAN, fixture } from "../../helpers/review-fixture.ts";
 import { gitModel } from "./helpers/git-model.ts";
+import { writeConfig } from "./helpers/review-model-fixture.ts";
 
 type ReviewFixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -68,31 +69,6 @@ const FindingsFile = withFields({
 });
 
 const CheckoutReport = withFields({ asOfSeq: numeric });
-
-const writeConfig = (
-  f: ReviewFixture,
-  platforms: readonly string[],
-  model: string,
-  phase: { targets: number; rounds: number }
-) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: Object.fromEntries(
-        platforms.map((platform) => [
-          platform,
-          { targets: [{ low: { model } }] },
-        ])
-      ),
-      phases: {
-        "code-review": {
-          targets: { low: phase.targets },
-          rounds: { low: phase.rounds },
-        },
-      },
-    })
-  );
-};
 
 const cleanDelegate = (f: ReviewFixture) => {
   f.deps.delegate = async (platform, request, mode) => {

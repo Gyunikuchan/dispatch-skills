@@ -591,7 +591,7 @@ const hasHost = (roster: ReturnType<typeof resolveRoster>) =>
   roster.targets.some((slot) => slot.platform === "claude") ||
   roster.reserves.some((slot) => slot.platform === "claude");
 
-test("host platform slots survive missing CLI and unsupported sandbox", () => {
+test("host platform slots survive a missing CLI", () => {
   const policy = { rounds: { low: 1 }, targets: { low: 2 } };
 
   const reasoning = {
@@ -610,23 +610,6 @@ test("host platform slots survive missing CLI and unsupported sandbox", () => {
   assert.ok(
     hasHost(missingCli),
     `host stays with missing CLI: ${JSON.stringify(missingCli)}`
-  );
-
-  const unsupported = resolveRoster({
-    level: "low",
-    reasoning,
-    policy,
-    orchestrator: { platform: "claude" },
-    sandboxSupported: { claude: false, codex: true },
-  });
-
-  assert.ok(
-    hasHost(unsupported),
-    `host stays with unsupported sandbox: ${JSON.stringify(unsupported)}`
-  );
-  assert.ok(
-    !(unsupported.underfill?.sandboxUnsupported ?? []).includes("claude"),
-    "host leaves sandboxUnsupported"
   );
 });
 

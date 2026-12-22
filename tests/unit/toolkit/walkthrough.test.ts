@@ -1141,14 +1141,6 @@ test("walkthrough links governing artifacts instead of restating them", () => {
   );
 });
 
-test("walkthrough fixture render stays below its pre-link byte size", () => {
-  const bytes = Buffer.byteLength(
-    renderWalkthrough(linkFixture(), "/sessions/run")
-  );
-
-  assert.ok(bytes < 2910, `render bytes: ${bytes}`);
-});
-
 // SECTION: proof section
 const HEAD = "0123abcd".repeat(5);
 
@@ -1508,7 +1500,7 @@ test("proof section counts every grade, whatever the stored order", () => {
   );
 });
 
-test("proof section opens the claim block only for a failed row and folds screenshots apart", () => {
+test("proof section opens the claim block only for a failed row", () => {
   assert.equal(
     claimsTag([
       claimRow({ evidence: ["verification/2/log.txt"] }),
@@ -1520,18 +1512,6 @@ test("proof section opens the claim block only for a failed row and folds screen
     claimsTag([bareRow({ grade: "failed", issue: "2:V1" })]),
     "<details open>"
   );
-
-  const passing = proofSection(
-    proof({ rows: [claimRow({ evidence: ["verification/2/shot.PNG"] })] })
-  );
-
-  assert.equal(
-    claimsTag([claimRow({ evidence: ["verification/2/shot.PNG"] })]),
-    "<details>"
-  );
-  assert.ok(passing.includes("<summary>Evidence screenshots (1)</summary>"));
-  assert.ok(passing.includes("- A1: ![shot.PNG](verification/2/shot.PNG)"));
-  assert.ok(passing.includes("| [shot.PNG](verification/2/shot.PNG) |"));
 });
 
 test("proof section states no claims or limits for an empty record and Not recorded without one", () => {

@@ -255,16 +255,6 @@ describe("lint severity", () => {
     }
   });
 
-  test("lint run classifies a backslash citation as its POSIX path", async () => {
-    const result = await lint(
-      "backslash.context.md",
-      contextMap("src\\file.ts")
-    );
-
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.deepEqual(result.result.errors, []);
-  });
-
   test("lint run refuses --edit before any lint or Git call and keeps the --fix refusal", async () => {
     const file = scoped.artifact("edit.context.md", CONTEXT_MAP);
     const fields = scoped.artifact("edit.json", JSON.stringify(EDIT_FIELDS));

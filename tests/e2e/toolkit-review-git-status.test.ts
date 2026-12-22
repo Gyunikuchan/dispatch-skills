@@ -115,306 +115,128 @@ const submitOnly = async (
     handler: submit,
   });
 
-test("repository changes list a tracked edit and rename made during a native round and keep every reply", async () => {
+type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
+
+// Sets up a native review round for T1 with one clean reviewer and one review level.
+const nativeRound = async (f: Repo) => {
+  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
+    reasoning: {
+      claude: { targets: [{ low: { model: "native-model" } }] },
+    },
+    phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
+  });
+  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.liveness = { claude: true };
+  f.deps.delegate = async () => {
+    await Promise.resolve();
+
+    return {
+      outcome: {
+        status: "ok",
+        text: JSON.stringify(CLEAN),
+        sessionId: null,
+      },
+      invocations: [],
+    };
+  };
+
+  await f.level("low");
+  await f.approve();
+};
+
+// Creates T1 with a candidate edit to src/file.ts, then submits it without integrating; returns the task worktree.
+const submitCandidate = async (f: Repo) => {
+  const made = await f.run(["worktree", "create", "T1"]);
+
+  assert.equal(made.exit, 0, JSON.stringify(made.output));
+
+  const worktree = path.resolve(f.session, createdPath(made));
+
+  fs.writeFileSync(path.join(worktree, "src/file.ts"), "candidate\n");
+
+  const submitted = await submitOnly(f);
+
+  assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
+
+  return worktree;
+};
+
+const reviewRun = async (f: Repo, target: string) =>
+  await f.run([
+    "review",
+    "run",
+    target,
+    "--kind",
+    "code",
+    "--spec",
+    "work.spec.md",
+    "--level",
+    "low",
+  ]);
+
+// Launches a native round and waves it to pending; the caller edits the repository, then calls finishNativeRound.
+const launchNativeRound = async (f: Repo, target: string) => {
+  const launched = await reviewRun(f, target);
+
+  assert.equal(launched.output.reason, "native-pending");
+
+  const waved = await reviewRun(f, target);
+
+  assert.equal(waved.output.reason, "native-pending");
+
+  return waved;
+};
+
+const finishNativeRound = async (
+  f: Repo,
+  target: string,
+  waved: { value: JsonValue }
+) => {
+  await Promise.all(
+    pendingRun(waved).pending.map(async (slot) => {
+      await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
+    })
+  );
+
+  const done = await reviewRun(f, target);
+
+  assert.equal(done.exit, 0, JSON.stringify(done.output));
+
+  return done;
+};
+
+test("a native-round review lists each class of repository change and skips ignored and session files", async () => {
   const f = await toolkitRepo();
 
   try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      reasoning: {
-        claude: { targets: [{ low: { model: "native-model" } }] },
-      },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.orchestrator = { platform: "claude", model: null };
-    f.deps.liveness = { claude: true };
-    f.deps.delegate = async () => {
-      await Promise.resolve();
+    await nativeRound(f);
+    await submitCandidate(f);
 
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
+    // Each class edits its own tracked file, committed before the round so that the round sees it as a change.
+    fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked base\n");
+    fs.writeFileSync(path.join(f.root, "src/doomed.ts"), "doomed base\n");
+    fs.writeFileSync(path.join(f.root, "src/hidden.ts"), "hidden base\n");
+    fs.writeFileSync(path.join(f.root, "src/mode.sh"), "echo hi\n");
+    fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
+    f.git(["add", "src"]);
+    f.git(["commit", "-qm", "round fixtures"]);
+    f.git(["update-index", "--assume-unchanged", "src/hidden.ts"]);
 
-    await f.level("low");
-    await f.approve();
+    const waved = await launchNativeRound(f, "T1");
 
-    const made = await f.run(["worktree", "create", "T1"]);
-
-    assert.equal(made.exit, 0, JSON.stringify(made.output));
-    fs.writeFileSync(
-      path.resolve(f.session, createdPath(made), "src/file.ts"),
-      "candidate\n"
-    );
-
-    const submitted = await submitOnly(f);
-
-    assert.equal(submitted.exit, 0);
-
-    const run = async () =>
-      await f.run([
-        "review",
-        "run",
-        "T1",
-        "--kind",
-        "code",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-      ]);
-
-    const launched = await run();
-
-    assert.equal(launched.output.reason, "native-pending");
-
-    const waved = await run();
-
-    assert.equal(waved.output.reason, "native-pending");
-    fs.writeFileSync(
-      path.join(f.root, "src/file.ts"),
-      "native edit during round\n"
-    );
     f.git(["mv", "src/file.ts", "src/renamed.ts"]);
-
-    await Promise.all(
-      pendingRun(waved).pending.map(async (slot) => {
-        await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
-      })
-    );
-
-    const done = await run();
-
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-    assert.ok(
-      Array.isArray(reviewResult(done).repositoryChanges),
-      "result lists repositoryChanges"
-    );
-
-    const listed = new Set(
-      repositoryPaths(defined(reviewResult(done).repositoryChanges, "changes"))
-    );
-
-    assert.ok(
-      listed.has("src/file.ts") && listed.has("src/renamed.ts"),
-      `tracked edit and rename are listed: ${JSON.stringify(reviewResult(done).repositoryChanges)}`
-    );
-
-    const persisted = narrow(
-      parseJson(
-        fs.readFileSync(
-          narrow(defined(reviewResult(done).path, "path"), text),
-          "utf-8"
-        )
-      ),
-      withFields({ repositoryChanges: listOf(RepoChangeEntryGuard) })
-    );
-
-    assert.deepEqual(
-      persisted.repositoryChanges,
-      reviewResult(done).repositoryChanges
-    );
-
-    const status = await f.run(["status", "show"]);
-
-    assert.ok(Array.isArray(statusChanges(status)));
-    assert.ok(
-      openChanges(defined(statusChanges(status), "changes")).some(
-        (entry) =>
-          entry.review ===
-          narrow(defined(reviewResult(done).review, "review"), text)
-      )
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("repository changes skip ignored and session files while listing untracked and deleted paths", async () => {
-  const f = await toolkitRepo();
-
-  try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      reasoning: {
-        claude: { targets: [{ low: { model: "native-model" } }] },
-      },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.orchestrator = { platform: "claude", model: null };
-    f.deps.liveness = { claude: true };
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    await f.level("low");
-    await f.approve();
-
-    const made = await f.run(["worktree", "create", "T1"]);
-
-    assert.equal(made.exit, 0);
+    fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked edit\n");
+    fs.rmSync(path.join(f.root, "src/doomed.ts"));
     fs.writeFileSync(
-      path.resolve(f.session, createdPath(made), "src/file.ts"),
-      "candidate\n"
+      path.join(f.root, "src/hidden.ts"),
+      "assume-unchanged edit\n"
     );
-
-    const submitted = await submitOnly(f);
-
-    assert.equal(submitted.exit, 0);
-
-    const run = async () =>
-      await f.run([
-        "review",
-        "run",
-        "T1",
-        "--kind",
-        "code",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-      ]);
-
-    const launched = await run();
-
-    assert.equal(launched.output.reason, "native-pending");
-
-    const waved = await run();
-
-    assert.equal(waved.output.reason, "native-pending");
-    fs.writeFileSync(path.join(f.root, "ignored"), "ignored edit\n");
-    fs.writeFileSync(
-      path.join(f.session, "untracked-session.txt"),
-      "session edit\n"
-    );
+    f.git(["update-index", "--chmod=+x", "src/mode.sh"]);
     fs.writeFileSync(path.join(f.root, "src/new-untracked.ts"), "untracked\n");
     fs.mkdirSync(path.join(f.root, "src", "newdir"), { recursive: true });
     fs.writeFileSync(
       path.join(f.root, "src", "newdir", "inner.ts"),
       "untracked inner\n"
-    );
-    fs.rmSync(path.join(f.root, "src/file.ts"));
-
-    await Promise.all(
-      pendingRun(waved).pending.map(async (slot) => {
-        await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
-      })
-    );
-
-    const done = await run();
-
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
-
-    const listed = repositoryPaths(
-      defined(reviewResult(done).repositoryChanges, "changes")
-    );
-
-    assert.ok(
-      listed.includes("src/new-untracked.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-    assert.ok(
-      listed.includes("src/newdir/inner.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-    assert.ok(
-      listed.includes("src/file.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-    assert.ok(
-      !listed.includes("ignored"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-    assert.ok(
-      !listed.some((entry) => entry.includes("untracked-session")),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("repository changes list a mode change and an assume-unchanged edit", async () => {
-  const f = await toolkitRepo();
-
-  try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      reasoning: {
-        claude: { targets: [{ low: { model: "native-model" } }] },
-      },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-    });
-    f.deps.orchestrator = { platform: "claude", model: null };
-    f.deps.liveness = { claude: true };
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    await f.level("low");
-    await f.approve();
-
-    const made = await f.run(["worktree", "create", "T1"]);
-
-    assert.equal(made.exit, 0);
-    fs.writeFileSync(
-      path.resolve(f.session, createdPath(made), "src/file.ts"),
-      "candidate\n"
-    );
-
-    const submitted = await submitOnly(f);
-
-    assert.equal(submitted.exit, 0);
-    fs.writeFileSync(path.join(f.root, "src/mode.sh"), "echo hi\n");
-    fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
-    f.git(["add", "src/mode.sh", "src/staged.ts"]);
-    f.git(["commit", "-qm", "mode file"]);
-    f.git(["update-index", "--assume-unchanged", "src/file.ts"]);
-
-    const run = async () =>
-      await f.run([
-        "review",
-        "run",
-        "T1",
-        "--kind",
-        "code",
-        "--spec",
-        "work.spec.md",
-        "--level",
-        "low",
-      ]);
-
-    const launched = await run();
-
-    assert.equal(launched.output.reason, "native-pending");
-
-    const waved = await run();
-
-    assert.equal(waved.output.reason, "native-pending");
-    f.git(["update-index", "--chmod=+x", "src/mode.sh"]);
-    fs.writeFileSync(
-      path.join(f.root, "src/file.ts"),
-      "assume-unchanged edit\n"
     );
     fs.writeFileSync(
       path.join(f.root, "src", "untracked-mode.sh"),
@@ -427,35 +249,103 @@ test("repository changes list a mode change and an assume-unchanged edit", async
     );
     f.git(["add", "src/staged.ts"]);
     fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
-
-    await Promise.all(
-      pendingRun(waved).pending.map(async (slot) => {
-        await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
-      })
+    fs.writeFileSync(path.join(f.root, "ignored"), "ignored edit\n");
+    fs.writeFileSync(
+      path.join(f.session, "untracked-session.txt"),
+      "session edit\n"
     );
 
-    const done = await run();
+    const done = await finishNativeRound(f, "T1", waved);
 
-    assert.equal(done.exit, 0, JSON.stringify(done.output));
+    const changes = defined(reviewResult(done).repositoryChanges, "changes");
+    const listed = new Set(repositoryPaths(changes));
+    const dump = JSON.stringify(changes);
 
-    const listed = new Set(
-      repositoryPaths(defined(reviewResult(done).repositoryChanges, "changes"))
+    const expectListed = (file: string, cls: string) => {
+      assert.ok(listed.has(file), `${cls} ${file} is listed: ${dump}`);
+    };
+
+    expectListed("src/file.ts", "rename source");
+    expectListed("src/renamed.ts", "rename target");
+    expectListed("src/tracked.ts", "tracked edit");
+    expectListed("src/doomed.ts", "deletion");
+    expectListed("src/new-untracked.ts", "untracked file");
+    expectListed("src/newdir/inner.ts", "untracked nested file");
+    expectListed("src/mode.sh", "mode change");
+    expectListed("src/untracked-mode.sh", "untracked mode file");
+    expectListed("src/staged.ts", "staged change");
+    expectListed("src/hidden.ts", "assume-unchanged edit");
+    assert.ok(!listed.has("ignored"), `ignored file is skipped: ${dump}`);
+    assert.ok(
+      ![...listed].some((entry) => entry.includes("untracked-session")),
+      `session file is skipped: ${dump}`
     );
+
+    const persisted = narrow(
+      parseJson(
+        fs.readFileSync(
+          narrow(defined(reviewResult(done).path, "path"), text),
+          "utf-8"
+        )
+      ),
+      withFields({ repositoryChanges: listOf(RepoChangeEntryGuard) })
+    );
+
+    assert.deepEqual(persisted.repositoryChanges, changes);
+
+    const status = await f.run(["status", "show"]);
 
     assert.ok(
-      listed.has("src/mode.sh"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
+      openChanges(defined(statusChanges(status), "changes")).some(
+        (entry) =>
+          entry.review ===
+          narrow(defined(reviewResult(done).review, "review"), text)
+      )
     );
-    assert.ok(
-      listed.has("src/file.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("integration-root changes list an edit made during a native round", async () => {
+  const f = await toolkitRepo();
+
+  try {
+    await nativeRound(f);
+
+    const made = await f.run(["worktree", "create", "T1"]);
+
+    assert.equal(made.exit, 0, JSON.stringify(made));
+    fs.writeFileSync(
+      path.resolve(f.session, createdPath(made), "src/file.ts"),
+      "candidate\n"
     );
-    assert.ok(
-      listed.has("src/untracked-mode.sh"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
+
+    const landed = await f.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+
+    const waved = await launchNativeRound(f, "integration");
+
+    fs.writeFileSync(
+      path.join(f.integration, "src/file.ts"),
+      "integration edit during round\n"
     );
+
+    const done = await finishNativeRound(f, "integration", waved);
+
     assert.ok(
-      listed.has("src/staged.ts"),
+      reviewResult(done).repositoryChanges !== undefined,
+      JSON.stringify(done.value)
+    );
+
+    const entry = narrow(
+      defined(reviewResult(done).repositoryChanges, "changes"),
+      listOf(RepoChangeEntryGuard)
+    ).find((row) => path.resolve(row.cwd) === path.resolve(f.integration));
+
+    assert.ok(
+      defined(entry, "integration entry").paths.includes("src/file.ts"),
       JSON.stringify(reviewResult(done).repositoryChanges)
     );
   } finally {
@@ -463,187 +353,33 @@ test("repository changes list a mode change and an assume-unchanged edit", async
   }
 });
 
-test("repository changes list task worktree and nested integration changes from their own roots", async () => {
-  {
-    const f = await toolkitRepo();
+test("task-worktree changes list an edit made during a native round from the worktree root", async () => {
+  const f = await toolkitRepo();
 
-    try {
-      f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        reasoning: {
-          claude: { targets: [{ low: { model: "native-model" } }] },
-        },
-        phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-      });
-      f.deps.orchestrator = { platform: "claude", model: null };
-      f.deps.liveness = { claude: true };
-      f.deps.delegate = async () => {
-        await Promise.resolve();
+  try {
+    await nativeRound(f);
 
-        return {
-          outcome: {
-            status: "ok",
-            text: JSON.stringify(CLEAN),
-            sessionId: null,
-          },
-          invocations: [],
-        };
-      };
+    const worktree = await submitCandidate(f);
+    const waved = await launchNativeRound(f, "T1");
 
-      await f.level("low");
-      await f.approve();
+    fs.writeFileSync(
+      path.join(worktree, "src/file.ts"),
+      "worktree edit during round\n"
+    );
 
-      const made = await f.run(["worktree", "create", "T1"]);
+    const done = await finishNativeRound(f, "T1", waved);
 
-      assert.equal(made.exit, 0, JSON.stringify(made));
-      fs.writeFileSync(
-        path.resolve(f.session, createdPath(made), "src/file.ts"),
-        "candidate\n"
-      );
+    const entry = narrow(
+      defined(reviewResult(done).repositoryChanges, "changes"),
+      listOf(RepoChangeEntryGuard)
+    ).find((row) => path.resolve(row.cwd) === worktree);
 
-      const landed = await f.run(["worktree", "land", "T1"]);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-      const run = async () =>
-        await f.run([
-          "review",
-          "run",
-          "integration",
-          "--kind",
-          "code",
-          "--spec",
-          "work.spec.md",
-          "--level",
-          "low",
-        ]);
-
-      const launched = await run();
-
-      assert.equal(launched.output.reason, "native-pending");
-
-      const waved = await run();
-
-      assert.equal(waved.output.reason, "native-pending");
-      fs.writeFileSync(
-        path.join(f.integration, "src/file.ts"),
-        "integration edit during round\n"
-      );
-
-      for (const slot of pendingRun(waved).pending) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
-
-      const done = await run();
-
-      assert.equal(done.exit, 0, JSON.stringify(done.output));
-      assert.ok(
-        reviewResult(done).repositoryChanges !== undefined,
-        JSON.stringify(done.value)
-      );
-
-      const entry = narrow(
-        defined(reviewResult(done).repositoryChanges, "changes"),
-        listOf(RepoChangeEntryGuard)
-      ).find((row) => path.resolve(row.cwd) === path.resolve(f.integration));
-
-      const resolved = defined(entry, "entry");
-
-      assert.ok(
-        resolved.paths.includes("src/file.ts"),
-        JSON.stringify(reviewResult(done).repositoryChanges)
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  {
-    const f = await toolkitRepo();
-
-    try {
-      f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        reasoning: {
-          claude: { targets: [{ low: { model: "native-model" } }] },
-        },
-        phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-      });
-      f.deps.orchestrator = { platform: "claude", model: null };
-      f.deps.liveness = { claude: true };
-      f.deps.delegate = async () => {
-        await Promise.resolve();
-
-        return {
-          outcome: {
-            status: "ok",
-            text: JSON.stringify(CLEAN),
-            sessionId: null,
-          },
-          invocations: [],
-        };
-      };
-
-      await f.level("low");
-      await f.approve();
-
-      const made = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(made.exit, 0);
-
-      const worktree = path.resolve(f.session, createdPath(made));
-
-      fs.writeFileSync(path.join(worktree, "src/file.ts"), "candidate\n");
-
-      const submitted = await submitOnly(f);
-
-      assert.equal(submitted.exit, 0);
-
-      const run = async () =>
-        await f.run([
-          "review",
-          "run",
-          "T1",
-          "--kind",
-          "code",
-          "--spec",
-          "work.spec.md",
-          "--level",
-          "low",
-        ]);
-
-      const launched = await run();
-
-      assert.equal(launched.output.reason, "native-pending");
-
-      const waved = await run();
-
-      assert.equal(waved.output.reason, "native-pending");
-      fs.writeFileSync(
-        path.join(worktree, "src/file.ts"),
-        "worktree edit during round\n"
-      );
-
-      for (const slot of pendingRun(waved).pending) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
-
-      const done = await run();
-
-      assert.equal(done.exit, 0, JSON.stringify(done.output));
-
-      const entry = narrow(
-        defined(reviewResult(done).repositoryChanges, "changes"),
-        listOf(RepoChangeEntryGuard)
-      ).find((row) => path.resolve(row.cwd) === worktree);
-
-      const resolved = defined(entry, "entry");
-
-      assert.ok(
-        resolved.paths.includes("src/file.ts"),
-        JSON.stringify(reviewResult(done).repositoryChanges)
-      );
-    } finally {
-      f.cleanup();
-    }
+    assert.ok(
+      defined(entry, "worktree entry").paths.includes("src/file.ts"),
+      JSON.stringify(reviewResult(done).repositoryChanges)
+    );
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -704,74 +440,18 @@ test("repository changes report unavailable for a dirty submodule re-edit with i
         path.join(f.root, "submod", "file.txt"),
         "dirty before\n"
       );
-      f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        reasoning: {
-          claude: { targets: [{ low: { model: "native-model" } }] },
-        },
-        phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
-      });
-      f.deps.orchestrator = { platform: "claude", model: null };
-      f.deps.liveness = { claude: true };
-      f.deps.delegate = async () => {
-        await Promise.resolve();
+      await nativeRound(f);
+      await submitCandidate(f);
 
-        return {
-          outcome: {
-            status: "ok",
-            text: JSON.stringify(CLEAN),
-            sessionId: null,
-          },
-          invocations: [],
-        };
-      };
+      const waved = await launchNativeRound(f, "T1");
 
-      await f.level("low");
-      await f.approve();
-
-      const made = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(made.exit, 0);
-      fs.writeFileSync(
-        path.resolve(f.session, createdPath(made), "src/file.ts"),
-        "candidate\n"
-      );
-
-      const submitted = await submitOnly(f);
-
-      assert.equal(submitted.exit, 0);
-
-      const run = async () =>
-        await f.run([
-          "review",
-          "run",
-          "T1",
-          "--kind",
-          "code",
-          "--spec",
-          "work.spec.md",
-          "--level",
-          "low",
-        ]);
-
-      const launched = await run();
-
-      assert.equal(launched.output.reason, "native-pending");
-
-      const waved = await run();
-
-      assert.equal(waved.output.reason, "native-pending");
       fs.writeFileSync(
         path.join(f.root, "submod", "file.txt"),
         "dirty after\n"
       );
 
-      for (const slot of pendingRun(waved).pending) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
+      const done = await finishNativeRound(f, "T1", waved);
 
-      const done = await run();
-
-      assert.equal(done.exit, 0, JSON.stringify(done.output));
       assert.ok(
         reviewResult(done).repositoryCheck?.state === "unavailable",
         JSON.stringify(done.value)

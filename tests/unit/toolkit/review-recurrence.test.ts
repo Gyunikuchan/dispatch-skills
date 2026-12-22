@@ -24,8 +24,6 @@ import {
   taskPlan,
 } from "../../helpers/review-fixture.ts";
 
-// SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
-
 test("review recurrence marks a finding without opening an escalation", async () => {
   for (const variant of ["accepted", "unchanged", "rejected", "late"]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

@@ -108,6 +108,7 @@ test("strict validation rejects unknown and retired keys naming config.sample.js
     "write-subagents",
     "read-delegates",
     "explore-subagents",
+    "read-commands",
   ]) {
     const retiredProblems = validateConfig({
       ...minimal,
@@ -122,6 +123,11 @@ test("strict validation rejects unknown and retired keys naming config.sample.js
         "u"
       ),
       retired
+    );
+    assert.doesNotMatch(
+      defined(retiredProblems[0]),
+      new RegExp(`Valid tables:[^(]*${retired}`, "u"),
+      `${retired} is not listed as a valid table`
     );
   }
 
@@ -398,19 +404,6 @@ test("config rejects removed nativeSubagents via standard unrecognized-key valid
   });
 
   assert.match(effortProblems.join(" "), /omit it for the platform default/u);
-});
-
-// SECTION: Removed keys
-
-test("read-commands is an unrecognized top-level key", () => {
-  const problems = validateConfig({ ...minimal, "read-commands": ["rg"] });
-
-  assert.equal(problems.length, 1);
-  assert.match(
-    problems[0] ?? "",
-    /Unrecognized top-level key "read-commands"/u
-  );
-  assert.doesNotMatch(problems[0] ?? "", /Valid tables: [^(]*read-commands/u);
 });
 
 // SECTION: Pricing override
