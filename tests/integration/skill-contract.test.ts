@@ -677,7 +677,7 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
 
   assert.notEqual(marked("phase: scope"), "", "scope block is marked");
 
-  for (const slot of ["{{dispatchRules}}", "{{splitAt}}"]) {
+  for (const slot of ["{{dispatchRules}}", "{{budget}}"]) {
     assert.ok(kept("phase: scope").includes(slot), slot);
   }
 

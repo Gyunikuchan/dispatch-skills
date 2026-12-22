@@ -754,7 +754,7 @@ export const runNativeWave = async (
       );
     };
 
-    /** Consumes a native-only reply file; true while the slot stays pending. A BLOCKED reply from another platform is recorded as blocked only with `recordBlocked`; otherwise it fails validation. */
+    /** Consumes a native-only reply file; true while the slot stays pending. A text-marker BLOCKED reply from another platform is recorded as blocked only with `recordBlocked`; otherwise it fails validation. */
     const consumeNativeOnlyReply = async (
       slot: RosterSlot,
       nativeSaved: Extract<SlotOutcome, { state: "native" }>,
@@ -763,17 +763,21 @@ export const runNativeWave = async (
       const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
       const { isBlocked, raw } = parseBlockedReply(text);
 
-      if (isBlocked && isCurrentHost(nativeSaved.platform)) {
+      const settleBlocked = async (reason: string) => {
         const outcome = await settleHostBlocked(
           slot,
           nativeSaved,
-          raw,
+          reason,
           attemptOf(slot, nativeSaved)
         );
 
         outcomes.set(slot.slot, outcome);
 
         return outcome.state === "native";
+      };
+
+      if (isBlocked && isCurrentHost(nativeSaved.platform)) {
+        return await settleBlocked(raw);
       }
 
       if (isBlocked && recordBlocked) {
@@ -813,6 +817,10 @@ export const runNativeWave = async (
         );
 
         return false;
+      }
+
+      if (checked.blocked && isCurrentHost(nativeSaved.platform)) {
+        return await settleBlocked(checked.blocked.reason);
       }
 
       emitNativeValidation(slot, nativeSaved, checked);

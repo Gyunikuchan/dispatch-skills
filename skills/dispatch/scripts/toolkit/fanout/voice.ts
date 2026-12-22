@@ -157,7 +157,7 @@ const reportResumePromptPath = (promptPath: string) =>
 
 // One line, so a Windows launch passes it inline instead of spilling it to a file; the runner adds the guardrail reminder.
 const reportResumePrompt = (reason: string) =>
-  `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request). Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
+  `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request), or {"status":"BLOCKED","reason":"<what you could not read, and why>"} if you cannot read the target or the governing spec. Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
 
 export const cliVoice = (
   input: Pick<

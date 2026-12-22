@@ -959,7 +959,7 @@ describe("explorer brief", () => {
     }
   });
 
-  test("explorer brief renders the limit, split threshold and utility launch values", async () => {
+  test("explorer brief renders the reading budget and utility launch values", async () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
@@ -1009,13 +1009,15 @@ describe("explorer brief", () => {
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(value.briefPath, "utf-8");
 
-      assert.match(brief, /150,000/u);
+      assert.match(
+        brief,
+        /Reading budget for this host: 150 KB of file and command output\./u
+      );
       assert.match(
         brief,
         /launch: model cheap-a, effort medium, else cheap-b/u
       );
-      // The split threshold derives from the 150,000-token limit.
-      assert.match(brief, /112,500 tokens/u);
+      assert.match(brief, /never ends coverage early/u);
 
       const splitResearchValues = path.join(
         f.session,
@@ -1052,7 +1054,34 @@ describe("explorer brief", () => {
         "utf-8"
       );
 
-      assert.match(splitResearchBrief, /112,500 tokens/u);
+      assert.match(splitResearchBrief, /150 KB of file and command output/u);
+
+      // Another host's limit changes the figure with no text edit.
+      f.lines.length = 0;
+      assert.equal(
+        await main(
+          [
+            "brief",
+            "explorer",
+            splitResearchValues,
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+          ],
+          f.deps
+        ),
+        0
+      );
+
+      assert.match(
+        fs.readFileSync(
+          readJson(defined(f.output().path), withFields({ briefPath: text }))
+            .briefPath,
+          "utf-8"
+        ),
+        /300 KB of file and command output/u
+      );
 
       // Unresolved entry gives contextLimit null and states not configured
       f.lines.length = 0;
@@ -1144,7 +1173,10 @@ describe("explorer brief", () => {
       const brief = fs.readFileSync(value.briefPath, "utf-8");
 
       // Token limit and 8,192 byte reply limit
-      assert.match(brief, /150,000/u);
+      assert.match(
+        brief,
+        /Reading budget for this host: 150 KB of file and command output\./u
+      );
       assert.match(brief, /8,192 UTF-8 bytes/u);
 
       // Launch model and effort
@@ -1340,7 +1372,7 @@ const LEAD_SENTENCE = /`node [^`]+ lint run [^`\s]+ --session [^`]+`/u;
 
 // Text only a non-solo render holds: the split rule, the hand-off cost, consolidation, partial maps, the explorer lead and the launch rules.
 const NESTING_TEXT = [
-  /Split threshold/u,
+  /only decides whether to split/u,
   /startup cost/u,
   /Consolidate the partial maps|Consolidate their replies/u,
   /Launch each subagent as its `launchAs`/u,
@@ -1392,7 +1424,6 @@ describe("explorer map brief selection", () => {
         path: /the map path/u,
         lint: /the lint status/u,
         counts: /counts of `Surprises` and `Not covered`/u,
-        overrun: /expected overrun/u,
         explorers: /the model and tokens of each explorer/u,
         delta: /no material delta/u,
       };
@@ -1544,12 +1575,12 @@ describe("explorer map brief selection", () => {
         assert.doesNotMatch(solo.brief, /<!--/u, name);
         assert.match(
           solo.brief,
-          /Token limit for this host: .+ Finish the topic whole/u,
+          /Reading budget for this host: .+ Finish the topic whole .+ past the budget/u,
           name
         );
         assert.match(solo.brief, /launch no subagent/u, name);
-        assert.match(full.brief, /expected overrun/u, name);
-        assert.match(solo.brief, /expected overrun/u, name);
+        assert.doesNotMatch(full.brief, /overrun/u, name);
+        assert.doesNotMatch(solo.brief, /overrun/u, name);
         assert.ok(solo.brief.length < full.brief.length, name);
       }
 

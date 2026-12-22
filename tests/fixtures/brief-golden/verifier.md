@@ -24,7 +24,7 @@ Verify types are examples of proof, never steps or a required set: use none, sev
 
 ## Verifiers
 
-Do small jobs yourself. Launch parallel `utility` `verifier` subagents, at most 5 at once, when the wall-clock time or context saved (staying under 150,000 tokens) exceeds startup cost; lanes changing one resource run in turn. Give each verifier its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before you grade.
+Do small jobs yourself. Launch parallel `utility` `verifier` subagents, at most 5 at once, when the wall-clock time or context saved (staying under 150 KB read) exceeds startup cost; lanes changing one resource run in turn. Give each verifier its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before you grade.
 
 You write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 

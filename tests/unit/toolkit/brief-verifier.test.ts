@@ -435,10 +435,7 @@ test("a brief without a recorded level names the default level and the configure
 
     assert.equal(exit, 0);
     assert.ok(brief.includes("Run level: `medium`."), brief);
-    assert.match(
-      brief,
-      /context saved \(staying under 300,000 tokens\) exceeds/u
-    );
+    assert.match(brief, /context saved \(staying under 300 KB read\) exceeds/u);
   } finally {
     f.cleanup();
   }

@@ -64,6 +64,7 @@ Spec Hash is lint's identity, not a raw-file hash.
 ```markdown
 Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
+If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.
 ```
 
 ## Platform deadline template

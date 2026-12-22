@@ -135,6 +135,23 @@ test("a rendered review prompt lists its per-round sections before the closing C
   assert.match(prompt.trimEnd(), /- Scope: Re-review round 2$/u);
 });
 
+test("each review prompt names the blocked reply once", () => {
+  for (const kind of ["code", "plan", "design"] as const) {
+    for (const native of [false, true]) {
+      const prompt = reviewPrompt(kind, {
+        skillRoot: path.resolve("skills/dispatch"),
+        spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
+        artifact: "work.md",
+        scope: "Full review",
+        round: 1,
+        native,
+      });
+
+      assert.equal(prompt.split('"status":"BLOCKED"').length, 2, kind);
+    }
+  }
+});
+
 test("fix-review-lite-brief.md puts the bar placeholders above the per-round placeholders", () => {
   const brief = readFileSync(
     new URL("fix-review-lite-brief.md", root),
@@ -733,7 +750,7 @@ test("templates: the verifier brief states its principles first, offers verify t
   assert.match(text, /Launch parallel `utility` `verifier` subagents/u);
   assert.match(
     text,
-    /<!-- contextLimit --> \(staying under \{\{contextLimit\}\}\)<!-- \/contextLimit -->/u
+    /<!-- contextLimit --> \(staying under \{\{contextLimit\}\} read\)<!-- \/contextLimit -->/u
   );
 
   assert.match(
@@ -986,8 +1003,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     Object.entries({
       objective: "Map a shared interface change.",
       questions: "- Which callers and tests cover the interface?",
-      limit: "150,000 tokens",
-      splitAt: "112,500 tokens",
+      budget: "150 KB of file and command output",
       dispatchRules: "Dispatch-rules section for the explorer role.",
       replyLimit: "8,192",
       outputPath: ".scratch/session/work.spec.context.md",

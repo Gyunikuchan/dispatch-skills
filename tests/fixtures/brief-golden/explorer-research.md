@@ -13,13 +13,13 @@ Answer the questions, not a general survey.
 
 ## Limit and nesting rules
 
-Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
+Reading budget for this host: 150 KB of file and command output.
 
-Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
+Work solo by default. Add up the file and command output that you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the budget: finish it whole.
 
 ## Launch
 
@@ -66,7 +66,6 @@ Write no files. Reply inline within 8,192 UTF-8 bytes, because the caller reads 
 - the distilled answer
 - the cited sources
 - open items: any unread remainder and unresolved dynamic dispatch
-- the expected overrun, when you read past the limit
 - the model and tokens of each explorer you launched, or `unavailable`
 
 Each explorer you launch replies inline to you within the same limit. Consolidate their replies into your one reply and preserve their citations.

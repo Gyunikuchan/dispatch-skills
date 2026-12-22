@@ -1311,6 +1311,7 @@ test("no-report resume retries the session report and defers other verdicts", as
     assert.match(prompt, /requestId/u);
     assert.match(prompt, /decision/u);
     assert.match(prompt, /rationale/u);
+    assert.match(prompt, /"status":"BLOCKED"/u);
 
     for (const key of ["sandbox", "cwd", "model", "effort"] as const) {
       assert.deepEqual(
@@ -11462,5 +11463,96 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
     assert.deepEqual(seen, [["a", null, false]]);
   } finally {
     f.cleanup();
+  }
+});
+
+test("a JSON blocked reply from a host native-only slot leaves the round", async () => {
+  const blockedJson = JSON.stringify({ status: "BLOCKED", reason: "no read" });
+
+  const check = (text: string): Validation =>
+    text === blockedJson
+      ? {
+          ok: false,
+          cls: "blocked",
+          reason: "blocked: no read",
+          blocked: { reason: "no read", reasonHash: "rh-json" },
+        }
+      : validate(text);
+
+  for (const wave of [true, false]) {
+    for (const withReserve of [true, false]) {
+      const label = `wave ${wave}, reserve ${withReserve}`;
+      const f = sessionFixture({ memory: true });
+
+      try {
+        f.deps.orchestrator = { platform: "codex", model: null };
+        f.script("claude", "good", "cli answer");
+        f.script("copilot", "good", "reserve answer");
+        const validations: string[] = [];
+
+        f.deps.diagnostics = (event) => {
+          if (
+            event.kind === "validation" &&
+            event.surface === "native" &&
+            event.slot === "codex[0]"
+          ) {
+            validations.push(event.outcome);
+          }
+        };
+
+        const native = slot("codex", "good", false, true);
+
+        const input = {
+          dir: path.join(f.session, "json-blocked"),
+          slots: [
+            native,
+            { ...native, slot: "codex[1]", index: 1 },
+            ...(wave ? [slot("claude")] : []),
+            ...(withReserve ? [slot("copilot", "good", true)] : []),
+          ],
+          prompt: "question",
+          validate: check,
+          quota,
+          sessionRoot: f.session,
+          nativeFirstPlatforms: [],
+        } satisfies FanOutInput;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const minted = await fanOut(input, f.deps);
+
+        const replyPathOf = (id: string) =>
+          nativeOf(minted.find((outcome) => outcome.slot === id)).replyPath;
+
+        const blockedPath = replyPathOf("codex[0]");
+        const answeredPath = replyPathOf("codex[1]");
+
+        if (wave) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+          await fanOut(input, f.deps);
+        }
+
+        fs.writeFileSync(blockedPath, blockedJson);
+        fs.writeFileSync(answeredPath, "native answer");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const consumed = await fanOut(input, f.deps);
+
+        const blocked = consumed.find((outcome) => outcome.slot === "codex[0]");
+        const other = consumed.find((outcome) => outcome.slot === "codex[1]");
+
+        if (withReserve) {
+          assert.equal(blocked?.state, "done", label);
+          assert.equal(blocked.text, "reserve answer", label);
+        } else {
+          assert.equal(blocked?.state, "failed", label);
+          assert.equal(blocked.reason, "blocked: no read", label);
+        }
+
+        assert.equal(other?.state, "done", label);
+        assert.equal(other.text, "native answer", label);
+        assert.deepEqual(validations, ["blocked"], label);
+      } finally {
+        f.cleanup();
+      }
+    }
   }
 });

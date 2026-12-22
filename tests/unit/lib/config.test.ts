@@ -162,7 +162,7 @@ test("utility validates entries, requires context-limit, and rejects context-lim
 
   assert.deepEqual(validateConfig(valid), []);
 
-  // Shipped sample limit values: 150,000 for claude and 300,000 for every other listed platform
+  // Shipped sample limit values: 200,000 for claude and 300,000 for every other listed platform
   const sample = parseJsonc(
     fs.readFileSync(
       new URL("../../../skills/dispatch/config.sample.jsonc", import.meta.url),
@@ -173,7 +173,7 @@ test("utility validates entries, requires context-limit, and rejects context-lim
   assert.ok(isObject(sample));
   const utilitySample = sample["utility"];
   assert.ok(isObject(utilitySample), "sample has utility");
-  assert.equal(contextLimit(utilitySample["claude"]), 150_000);
+  assert.equal(contextLimit(utilitySample["claude"]), 200_000);
 
   for (const [platform, entry] of Object.entries(utilitySample)) {
     if (platform !== "claude") {

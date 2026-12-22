@@ -346,10 +346,10 @@ export const SKILL_LINKS = {
 export const BASELINE: Record<PathName, Figures> = {
   // NOTE: `SKILL.md` links only the grounding sections that a launch needs and reads native-slot text only on `native-pending`, and each rule keeps one home, so every verb reads less. The design guide, the spec-stage approval text and the toolkit contract now state each rule once, which cuts 10 to 120 bytes from the design, review, verify and implement readings. The review rules then drop the fix-bar rider and the step-back refusal sentence, which the quality bar and the refusal itself state, and name the skip call of a lite review in their place. The verify guide then grows 190 bytes for the optional `--constraints` text and the narrow re-check rule, which the verify and implement readings both carry; the glossary, toolkit contract and dispatch-rule edits shift the other figures by at most 54 bytes. The per-task `Tier:`, grouped `[MODIFY]` and default check-reuse text then add 79 to 1,308 bytes, most to the plan reading. The merged `SKILL.md` routing table and the fallback moved into `hostRules` then cut 333 bytes from every reading. The bar now reads from its generated copy, which drops the 1,196 B of audience tags and slot anchors and shortens each link to it by ten bytes, so the design, review, plan and implement readings fall by 1,189 to 1,270 bytes and the verify reading by 10. The one fix-coverage rule for every round, the utility worker's `inspect` scenario allowance and the plan template's produced-artifact note then raise the design, review, plan and implement readings; the writer reply rules, the bounded delta read, the utility-worker artifact production and the host commit rules for delivery raise the implement reading further. The named-commit lite rule in the review rules then raises the design, review and plan readings, and the overlapped verification and review order raises the verify and implement readings.
   design: {
-    distinct: 54_218,
-    workload: 54_218,
-    editableDistinct: 44_072,
-    editableWorkload: 44_072,
+    distinct: 54_217,
+    workload: 54_217,
+    editableDistinct: 44_071,
+    editableWorkload: 44_071,
   },
   review: {
     distinct: 32_958,
@@ -365,17 +365,17 @@ export const BASELINE: Record<PathName, Figures> = {
   },
   // NOTE: the plan template states each rule once and holds no sample diagram, and the plan reads no `testing` slice from the quality bar, because the test-pruning rules apply to code and cleanup only; a criterion is one line and one command list replaces the folded fields, so the template and guide shrink.
   plan: {
-    distinct: 60_288,
-    workload: 60_288,
-    editableDistinct: 49_158,
-    editableWorkload: 49_158,
+    distinct: 60_287,
+    workload: 60_287,
+    editableDistinct: 49_157,
+    editableWorkload: 49_157,
   },
   // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here. The scratch-folder permission in `writer-brief.md` then adds 45 bytes.
   implement: {
-    distinct: 62_172,
-    workload: 62_172,
-    editableDistinct: 49_884,
-    editableWorkload: 49_884,
+    distinct: 62_147,
+    workload: 62_147,
+    editableDistinct: 49_859,
+    editableWorkload: 49_859,
   },
 };
 
@@ -983,27 +983,27 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once. The utility worker's `inspect` scenario allowance in the embedded write boundaries then raises it. The scratch-folder rule in those write boundaries raises it again.
   { label: "increment orchestrator brief", portable: 6360 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
-  { label: "explorer brief (pre-spec map)", portable: 8086 },
-  { label: "explorer brief (scope map)", portable: 8895 },
-  // NOTE: the research explorer brief keeps one `Reply` section with the inline limit, the list of fields (the expected overrun among them) and the nesting rule, so no reply rule repeats elsewhere in the brief.
-  { label: "explorer brief (research)", portable: 3287 },
+  { label: "explorer brief (pre-spec map)", portable: 8002 },
+  { label: "explorer brief (scope map)", portable: 8811 },
+  // NOTE: the research explorer brief keeps one `Reply` section with the inline limit, the list of fields and the nesting rule, so no reply rule repeats elsewhere in the brief.
+  { label: "explorer brief (research)", portable: 3221 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the explorer lead research brief.
-  { label: "explorer brief (solo research)", portable: 1428 },
+  { label: "explorer brief (solo research)", portable: 1420 },
   // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses; the reply is two counts, and the brief holds no criterion mapping. The scratch-folder path for temporary files then raises it.
   { label: "test-cleanup brief", portable: 5367 },
   // NOTE: the figure carries the run level, the proof-gap, concern-bar and parallel-launch rules, and the verifier quality lenses (reliability, security, compatibility, usability, proportionality and the tool-check skip); the template drops the verify types that those lenses now cover.
-  { label: "verifier brief", portable: 8347 },
+  { label: "verifier brief", portable: 8344 },
   // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar, and the objective and the reading bound state each rule once, with the reply kinds in one list.
   { label: "fix-review-lite brief", portable: 3725 },
   // NOTE: each review prompt carries the fixture's small diff packet and one sentence that says how to read it; a real packet varies with the change and has its own 12,288 B runtime cap.
-  // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_530 },
-  // NOTE: the shared frame states one inspection principle (judge from the spec and code first, then check callers and requirements at source) and one read-only sentence, and no round-1 prompt asks for an expected-change list. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
-  { label: "review prompt (plan)", portable: 12_986 },
-  // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 12_838 },
-  // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset.
-  { label: "review prompt (design)", portable: 11_357 },
+  // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator. The sentence that names the `BLOCKED` reply then raises it.
+  { label: "review prompt (code)", portable: 13_761 },
+  // NOTE: the shared frame states one inspection principle (judge from the spec and code first, then check callers and requirements at source) and one read-only sentence, and no round-1 prompt asks for an expected-change list. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open. The sentence that names the `BLOCKED` reply then raises it.
+  { label: "review prompt (plan)", portable: 13_217 },
+  // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence. The sentence that names the `BLOCKED` reply then raises it.
+  { label: "review prompt (plan, native slot)", portable: 13_069 },
+  // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset. The sentence that names the `BLOCKED` reply then raises it.
+  { label: "review prompt (design)", portable: 11_588 },
 ];
 
 export interface ReportOptions {

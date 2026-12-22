@@ -594,13 +594,19 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       if (fs.existsSync(nativeSaved.replyPath)) {
         const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
         const { isBlocked, raw } = parseBlockedReply(text);
+        const checked = input.validate(text, slot.slot);
+        const jsonReason = checked.ok ? undefined : checked.blocked?.reason;
+        const blockedReason = isBlocked ? raw : jsonReason;
 
-        if (isBlocked && isCurrentHost(nativeSaved.platform)) {
+        if (
+          blockedReason !== undefined &&
+          isCurrentHost(nativeSaved.platform)
+        ) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
           const outcome = await settleHostBlocked(
             slot,
             nativeSaved,
-            raw,
+            blockedReason,
             attemptOf(slot, nativeSaved)
           );
 
@@ -609,7 +615,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
           continue;
         }
 
-        const checked = input.validate(text, slot.slot);
         emitNativeValidation(slot, nativeSaved, checked);
         emit(attemptOf(slot, nativeSaved), {
           kind: "native",

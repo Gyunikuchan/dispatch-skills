@@ -19,6 +19,7 @@ import { cliPathFor } from "./brief-utility.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
+import { readingBudget } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupScope,
@@ -497,7 +498,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       constraints: constraints ?? "",
       level,
       contextLimit: resolved.utility
-        ? `${resolved.utility.contextLimit.toLocaleString("en-US")} tokens`
+        ? readingBudget(resolved.utility.contextLimit)
         : "",
       revision: revision ?? "",
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),

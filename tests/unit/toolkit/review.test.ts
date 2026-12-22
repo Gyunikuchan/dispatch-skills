@@ -3139,8 +3139,46 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         )
       );
       assert.match(prompt, /Request ID: `R1-F001`/u);
+      assert.equal(prompt.split('"status":"BLOCKED"').length, 2, prompt);
       assert.doesNotMatch(prompt, /### Review against/u);
       assert.doesNotMatch(prompt, /turn target/iu);
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // A blocked confirmation reply hands the request to the reserve.
+  {
+    const f = await fixture();
+
+    try {
+      configureAssignable(f);
+      await rejectedMustRound(f, f.plan, "plan");
+      answerConfirmation(f);
+      const answer = f.deps.delegate;
+
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = (platform, request, mode) => {
+        if (platform !== "agy") {
+          return defined(answer)(platform, request, mode);
+        }
+
+        f.launches.push({ platform, request, mode });
+
+        return reply(blockedReport("Cannot read the target"));
+      };
+
+      f.launches.length = 0;
+      const second = await f.call();
+      assert.equal(second.exit, 0, JSON.stringify(second));
+      assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
+      assert.equal(
+        narrow(
+          f.read(2, "findings.json"),
+          withFields({ confirmations: listOf(jsonObject) })
+        ).confirmations.length,
+        1
+      );
     } finally {
       f.cleanup();
     }

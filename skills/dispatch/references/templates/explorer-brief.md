@@ -21,16 +21,16 @@ Answer the questions, not a general survey.
 ## Limit
 <!-- /solo -->
 
-Token limit for this host: {{limit}}.<!-- nesting --> Split threshold: {{splitAt}}.
-<!-- /nesting --><!-- solo --> Finish the topic whole in this explorer and launch no subagent.
+Reading budget for this host: {{budget}}.<!-- solo --> Finish the topic whole in this explorer, even past the budget, and launch no subagent.
 <!-- /solo -->
 
 <!-- nesting -->
-Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
+Work solo by default. Add up the file and command output that you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four.
+
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the budget: finish it whole.
 
 {{dispatchRules}}
 
@@ -90,7 +90,6 @@ After you write the map, run `node "{{cliPath}}" lint run "{{outputPath}}" --ses
 - the map path
 - the lint status
 - the counts of `Surprises` and `Not covered` entries
-- the expected overrun (tokens above the limit), when you read past it
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 <!-- /nesting -->
@@ -114,7 +113,6 @@ Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the call
 - the distilled answer
 - the cited sources
 - open items: any unread remainder and unresolved dynamic dispatch
-- the expected overrun, when you read past the limit
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 

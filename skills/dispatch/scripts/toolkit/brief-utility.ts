@@ -30,6 +30,7 @@ import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
   MAP_HARD_LIMIT,
+  readingBudget,
 } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
@@ -106,14 +107,9 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
 
   const contextLimit = entry ? entry.contextLimit : null;
 
-  const limit = entry
-    ? `${entry.contextLimit.toLocaleString("en-US")} tokens`
+  const budget = entry
+    ? `${readingBudget(entry.contextLimit)} of file and command output`
     : "utility entry not configured; the orchestrator reports a blocker";
-
-  // 75% margin: an explorer cannot count the tokens its tool output and reasoning add.
-  const splitAt = entry
-    ? `${Math.floor(entry.contextLimit * 0.75).toLocaleString("en-US")} tokens`
-    : limit;
 
   const templateText = fs.readFileSync(
     path.join(templates, "explorer-brief.md"),
@@ -123,8 +119,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   const slots = {
     objective: values.objective,
     questions: values.questions,
-    limit,
-    splitAt,
+    budget,
     dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""

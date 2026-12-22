@@ -14,7 +14,7 @@ Each phase uses one map explorer. Its linted map survives compaction, shows stal
 
 ## Launch
 
-Render the [explorer brief](templates/explorer-brief.md) with `brief explorer` at its [phase](#phases) map path and launch it on the `utility` entry of the session doctor. Rerun `doctor run` only after a config change, because the level never changes that entry. The explorer scopes in reconnaissance and decides there whether to nest, so a map brief omits `--solo` unless named files below the split threshold already bound its topic. Name in the objective the spec and any earlier map with its fresh `lint run` findings, and tell a narrowed request phase to keep each map entry that still holds. Continue the retained explorer for a later phase unless it exceeded its limit.
+Render the [explorer brief](templates/explorer-brief.md) with `brief explorer` at its [phase](#phases) map path and launch it on the session doctor's `utility` entry. Rerun `doctor run` only after a config change: the level never changes that entry. The explorer decides in reconnaissance whether to nest, so a map brief omits `--solo` unless named files within the reading budget already bound its topic. Name in the objective the spec and any earlier map with its fresh `lint run` findings, and tell a narrowed request phase to keep map entries that still hold. Continue the retained explorer in later phases unless its launch notice shows more tokens than `context-limit`.
 
 Relaunch a failed, timed-out or lint-failing explorer once with its error and lint result; for a size error, ask it to compress wording and keep every entry. With no map after the retry, write it yourself to the same brief and path.
 

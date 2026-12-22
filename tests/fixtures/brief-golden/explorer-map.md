@@ -15,13 +15,13 @@ Answer the questions, not a general survey.
 
 ## Limit and nesting rules
 
-Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
+Reading budget for this host: 150 KB of file and command output.
 
-Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
+Work solo by default. Add up the file and command output that you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four.
 
-If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole.
+If no independent sub-topic qualifies, coherent single-topic work stays solo past the budget: finish it whole.
 
 ## Launch
 
@@ -96,7 +96,6 @@ After you write the map, run `node "<skill-root>/scripts/dispatch.ts" lint run "
 - the map path
 - the lint status
 - the counts of `Surprises` and `Not covered` entries
-- the expected overrun (tokens above the limit), when you read past it
 - the model and tokens of each explorer you launched, or `unavailable`
 - for a scope round with a spec-phase map: the entries added, corrected and removed and new `Surprises`, or "no material delta"
 
