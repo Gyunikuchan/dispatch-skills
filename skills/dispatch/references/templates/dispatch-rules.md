@@ -41,11 +41,12 @@ Await completion notices: polling, rereading or sleep loops only cost.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, child-orchestrator, verifier-lead -->
-Continue a retained agent when a follow-up reuses its paid-for reading; it keeps its model, write boundary and reply rules.
+Continue a retained agent only for an immediate same-stage follow-up; it keeps its model, write boundary and reply rules.
 <!-- /role: host, child-orchestrator, verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
-Retain handles until run end or host drop. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch) or for a new review round; keep paid-for work over redoing it for fresh context.
+Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
+Launch fresh on a compact brief for a later stage, late fix, new topic or review round, or if continuing fails (reconcile first): a resumed agent repays its history. Verifier leads and child orchestrators continue across stages for their IDs and records. Failed `utility` writers escalate to `coding`.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
@@ -77,7 +78,7 @@ Two writers never share a worktree: each lands as one task's change.
 ## Write boundaries
 
 <!-- role: host, child-orchestrator -->
-Keep your temporary files (helper scripts, intermediate data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
+Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
 
 Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](../quality-bar.md#shared)). You launch:
 

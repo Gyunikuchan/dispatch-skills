@@ -6,6 +6,7 @@ import {
   contextCommit,
   isValidCommit,
   lintContextMap,
+  mapEntries,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -189,6 +190,33 @@ test("contextCommit and isValidCommit read the metadata line and the 7 to 64 hex
   ] as const) {
     assert.equal(isValidCommit(commit), valid, String(commit));
   }
+});
+
+test("mapEntries returns each entry with its section, line, text and references", () => {
+  const source = [
+    "## Map",
+    "- a — `src\\a.ts:2-4`",
+    "## Coverage",
+    "- b — `README.md`, `Makefile`",
+  ].join("\n");
+
+  assert.deepEqual(mapEntries(source), [
+    {
+      section: "Map",
+      line: 2,
+      text: "- a — `src\\a.ts:2-4`",
+      refs: [{ path: "src/a.ts", start: 2, end: 4 }],
+    },
+    {
+      section: "Coverage",
+      line: 4,
+      text: "- b — `README.md`, `Makefile`",
+      refs: [
+        { path: "README.md", start: null, end: null },
+        { path: "Makefile", start: null, end: null },
+      ],
+    },
+  ]);
 });
 
 test("citedPaths lists each safe cited path once in POSIX form", () => {

@@ -772,6 +772,190 @@ describe("writer brief", () => {
   });
 });
 
+const CITED_SPEC = [
+  "# Mission",
+  "",
+  "> **Status:** draft",
+  "",
+  "## Requirements",
+  "",
+  "### REQ-10 — Ten",
+  "Ten body.",
+  "",
+  "### REQ-1 — Works",
+  "One body.",
+  "",
+  "```md",
+  "### REQ-2 — Fenced",
+  "Fenced body.",
+  "```",
+  "",
+  "## Decisions",
+  "",
+  "### DEC-3 — Choice",
+  "Choice body.",
+  "",
+].join("\n");
+
+const CITING = PLAN.replace(
+  "- Constraints: Preserve the first invariant.",
+  "- Constraints: Preserve DEC-3, REQ-2 and REQ-99.\n- Overlap: src/shared.ts — read only\n- Overlap: src/dir/ — read only"
+);
+
+/** A writer launch on `plan` with `spec` confirmed and approved; `render` returns the brief text. */
+const scenario = async (plan: string, spec: string) => {
+  const f = await fixture(false, plan);
+  const specFile = path.join(f.root, "mission.spec.md");
+  const mapFile = path.join(f.root, "work.plan.context.md");
+  const original = fs.readFileSync(specFile, "utf-8");
+
+  const respec = async (source: string) => {
+    fs.writeFileSync(specFile, source);
+
+    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+
+    await f.add(
+      "confirm",
+      { spec: defined(hashes.spec) },
+      { by: "user", quote: "Approved" }
+    );
+    await f.add("approval", hashes, { by: "user", quote: "Approved" });
+  };
+
+  await respec(spec);
+  await f.launch();
+
+  const render = async () => {
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    return fs.readFileSync(result.value.path, "utf-8");
+  };
+
+  const restore = () => {
+    fs.writeFileSync(specFile, original);
+    fs.rmSync(mapFile, { force: true });
+    f.cleanup();
+  };
+
+  return { ...f, render, respec, restore, mapFile };
+};
+
+/** The text of the `## <title>` block, up to the next `##` heading of the brief. */
+const block = (brief: string, title: string) =>
+  brief.split(`\n## ${title}\n\n`)[1]?.split(/\n\n## /u)[0] ?? null;
+
+const padded = (bytes: number) =>
+  `${CITED_SPEC}${"x".repeat(bytes - Buffer.byteLength(CITED_SPEC) - 1)}\n`;
+
+describe("writer brief added context", () => {
+  test("only a spec above the whole-read size quotes the whole section of each cited ID", async () => {
+    const f = await scenario(CITING, padded(WHOLE_SPEC_MAX_BYTES));
+
+    try {
+      const small = await f.render();
+      assert.equal(block(small, "Spec excerpts"), null);
+
+      await f.respec(padded(WHOLE_SPEC_MAX_BYTES + 1));
+      const large = await f.render();
+      const excerpts = defined(block(large, "Spec excerpts"));
+
+      // REQ-1 comes from the criterion, DEC-3 from the task; REQ-2 is fenced and REQ-99 absent.
+      assert.deepEqual(
+        excerpts.replaceAll(/```[^]*?```/gu, "").match(/^### .*$/gmu),
+        ["### DEC-3 — Choice", "### REQ-1 — Works"]
+      );
+      assert.ok(excerpts.includes("Choice body."));
+      assert.ok(excerpts.includes("### REQ-1 — Works\nOne body."));
+      assert.ok(excerpts.includes("### REQ-2 — Fenced"));
+      assert.ok(!excerpts.includes("Ten body."));
+      assert.ok(
+        large.indexOf("## Criteria") < large.indexOf("## Spec excerpts")
+      );
+      assert.ok(
+        large.indexOf("## Spec excerpts") < large.indexOf("## Plan checks")
+      );
+    } finally {
+      f.restore();
+    }
+  });
+
+  test("a task that cites no ID with a section adds no excerpt block", async () => {
+    const source = CITING.replaceAll("(REQ-1 ·", "(REQ-98 ·").replace(
+      "DEC-3, REQ-2 and REQ-99",
+      "REQ-99"
+    );
+
+    const f = await scenario(source, padded(WHOLE_SPEC_MAX_BYTES + 1));
+
+    try {
+      assert.equal(block(await f.render(), "Spec excerpts"), null);
+    } finally {
+      f.restore();
+    }
+  });
+
+  test("quotes whole each map entry that cites a task or overlapped path and counts the screened ones", async () => {
+    const f = await scenario(CITING, CITED_SPEC);
+
+    try {
+      const without = await f.render();
+      assert.equal(block(without, "Scope map entries"), null);
+
+      const quoted = {
+        Map: ["- first, case variant — `SRC/First.ts:3`"],
+        Flows: ["- flow: `other.ts:1` → `src/first.ts:2-9`"],
+        Coverage: ["- surface: `src/first.ts`, `src/consumer.ts`"],
+        Precedent: ["- overlap only: {{task}} [x](y) — `src/shared.ts`"],
+        Surprises: ["- under directory — `Src/dir/deep/file.ts:1`"],
+      };
+
+      fs.writeFileSync(
+        f.mapFile,
+        [
+          "# Context map",
+          "",
+          ...Object.entries(quoted).flatMap(([section, entries]) => [
+            `## ${section}`,
+            "",
+            ...entries,
+            "",
+          ]),
+          "## Invariants",
+          "",
+          "- no match — `src/first.tsx:1`",
+          "- sensitive — `src/first.ts:1`, `.env:1`",
+          "- unsafe — `src/first.ts:1`, `../outside.ts:1`",
+          "- session — `src/first.ts:1`, `.scratch/dispatch-skills/other/note.md:1`",
+          "",
+        ].join("\n")
+      );
+
+      const brief = await f.render();
+      const scope = defined(block(brief, "Scope map entries"));
+
+      assert.deepEqual(
+        scope.split("\n").filter((line) => /^(?:###|-) /u.test(line)),
+        Object.entries(quoted).flatMap(([section, entries]) => [
+          `### ${section}`,
+          ...entries.map((entry) =>
+            entry.replace("{{task}}", "{ {task} }").replace("](", "] (")
+          ),
+        ])
+      );
+      assert.match(scope, /left out [^\n]*: 3\./u);
+      assert.ok(!scope.includes(".env:1"));
+
+      for (const title of ["Shared plan context", "Plan checks", "Quality"]) {
+        assert.equal(block(brief, title), block(without, title), title);
+      }
+    } finally {
+      f.restore();
+    }
+  });
+});
+
 test("writer brief keeps the task behaviour and criterion line of collapsed plan sections", async () => {
   // Collapsed plan sections still contribute task behaviour and the criterion line.
   const behaviour = "- First returns the validated value after retrying once.";

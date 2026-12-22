@@ -34,7 +34,7 @@ For a review fix, leave the original `{{reportPath}}` unchanged and reply inline
 
 {{criteria}}
 
-## Plan checks
+{{excerpts}}## Plan checks
 
 {{contracts}}
 

@@ -149,6 +149,7 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 - Backticks mark repository refs only. In every section, including `Invariants`, `Surprises` and `Not covered`, the linter reads a backticked token as a repository path when it holds a slash, a dot, a backslash or a line ref; in `Coverage` and `Precedent` it reads every backticked token as one. Write symbols, dotted names and commands as plain text.
 - A ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
+- An entry that lists consumers cites the changed path beside them, because a writer brief quotes only entries that cite a path of its task.
 - Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
 - Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it.
 - Append `(uncommitted)` to an entry citing a path not committed and clean at Commit; it stops only `context-uncommitted`, not `context-ref-missing`.

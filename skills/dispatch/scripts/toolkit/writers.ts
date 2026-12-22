@@ -68,6 +68,20 @@ export const launches = (fold: Fold, task: string) => {
   return rows;
 };
 
+/** The tier a writer launch of `task` runs on: the `--tier` flag, else the latest launch record, else the plan, else `coding`. */
+export const effectiveTier = (
+  fold: Fold,
+  task: string,
+  planTier: string | undefined,
+  flag?: unknown
+) =>
+  textValue(
+    flag ??
+      launches(fold, task).at(-1)?.record.data["tier"] ??
+      planTier ??
+      "coding"
+  );
+
 export const candidate = (fold: Fold, id: string) => {
   const launch = launches(fold, id).at(-1);
 
@@ -265,14 +279,17 @@ export const taskId = (ctx: HandlerContext) => {
   const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
   const paths = ownedPaths(plan, id);
 
+  const planned = present(
+    plan.tasks.find((task) => task.id === id),
+    "the planned task"
+  );
+
   return {
     id,
     paths,
     section: taskSection(plan, id),
-    prerequisites: present(
-      plan.tasks.find((task) => task.id === id),
-      "the planned task"
-    ).prerequisites,
+    prerequisites: planned.prerequisites,
+    tier: planned.tier,
   };
 };
 
@@ -306,6 +323,10 @@ interface CreateInput {
   rows: Launch[];
   previous: Launch | undefined;
   withBrief: boolean;
+  /** The tier that a new launch record stores; none leaves the plan in charge. */
+  tier: unknown;
+  /** Whether `--tier` changes the effective tier of the open launch. */
+  escalates: boolean;
 }
 
 // NOTE: a launch whose brief never rendered was not handed to a writer, so a briefed relaunch renders it instead of superseding it.
@@ -317,8 +338,31 @@ const relaunchable = (input: CreateInput, previous: Launch) =>
     })
     ?.isFile() === true;
 
+/** Appends the launch record that supersedes the open launch on the same worktree and base commit; returns its launch number. */
+const supersede = async (input: CreateInput, previous: Launch) => {
+  const { tx, id, section, rows, tier } = input;
+
+  await tx.append({
+    kind: "writer",
+    by: "tool",
+    data: {
+      phase: "launched",
+      task: id,
+      path: textValue(previous.record.data["path"]),
+      base: {
+        ...launchBase(previous.record),
+        taskSection: section,
+        seq: tx.fold.lastSeq,
+      },
+      ...(tier !== undefined && { tier }),
+    },
+  });
+
+  return rows.length + 1;
+};
+
 const relaunch = async (input: CreateInput, previous: Launch) => {
-  const { tx, ctx, id, section, rows } = input;
+  const { ctx, id } = input;
   const worktreePath = textValue(previous.record.data["path"]);
   const cwd = path.resolve(ctx.session, worktreePath);
 
@@ -333,25 +377,10 @@ const relaunch = async (input: CreateInput, previous: Launch) => {
     refuse("submit-pending");
   }
 
-  await tx.append({
-    kind: "writer",
-    by: "tool",
-    data: {
-      phase: "launched",
-      task: id,
-      path: worktreePath,
-      base: {
-        ...launchBase(previous.record),
-        taskSection: section,
-        seq: tx.fold.lastSeq,
-      },
-    },
-  });
-
   return {
     value: {
       task: id,
-      launch: rows.length + 1,
+      launch: await supersede(input, previous),
       path: worktreePath,
       relaunch: true,
     },
@@ -359,7 +388,7 @@ const relaunch = async (input: CreateInput, previous: Launch) => {
 };
 
 const reopen = async (input: CreateInput, previous: Launch) => {
-  const { ctx, id, withBrief } = input;
+  const { ctx, id, withBrief, escalates } = input;
   const worktreePath = textValue(previous.record.data["path"]);
   const cwd = path.resolve(ctx.session, worktreePath);
 
@@ -374,7 +403,11 @@ const reopen = async (input: CreateInput, previous: Launch) => {
       refuse("writer-open");
     }
 
-    return { value: { task: id, launch: previous.launch, path: worktreePath } };
+    const launch = escalates
+      ? await supersede(input, previous)
+      : previous.launch;
+
+    return { value: { task: id, launch, path: worktreePath } };
   }
 
   if (withBrief) {
@@ -397,7 +430,7 @@ const reopen = async (input: CreateInput, previous: Launch) => {
   return {
     value: {
       task: id,
-      launch: previous.launch,
+      launch: escalates ? await supersede(input, previous) : previous.launch,
       path: worktreePath,
       restored: true,
     },
@@ -409,7 +442,7 @@ const launchFresh = async (
   prerequisites: readonly string[],
   integrationPath: string
 ) => {
-  const { tx, ctx, id, section, rows } = input;
+  const { tx, ctx, id, section, rows, tier } = input;
   const n = rows.length + 1;
   const relative = `${SESSION_WORKTREES}/${id}-${n}`;
   const cwd = path.resolve(ctx.session, relative);
@@ -473,6 +506,7 @@ const launchFresh = async (
       task: id,
       path: relative,
       base: { commit: base, taskSection: section, seq: tx.fold.lastSeq },
+      ...(tier !== undefined && { tier }),
     },
   });
 
@@ -484,8 +518,13 @@ export const create = async (
   ctx: HandlerContext,
   preflight?: (fold: Fold, task: string) => void
 ) => {
-  const { id, section, prerequisites } = taskId(ctx);
+  const { id, section, prerequisites, tier: planTier } = taskId(ctx);
   const withBrief = ctx.values["brief"] === true;
+  const flag = ctx.values["tier"];
+
+  if (flag !== undefined && flag !== "coding") {
+    throw new ToolError(1, "invalid-input", "--tier takes only coding");
+  }
 
   const { value, postFold } = await withPostFold(
     ctx.session,
@@ -497,7 +536,20 @@ export const create = async (
 
       const rows = launches(tx.fold, id);
       const previous = rows.at(-1);
-      const input = { tx, ctx, id, section, rows, previous, withBrief };
+
+      const input = {
+        tx,
+        ctx,
+        id,
+        section,
+        rows,
+        previous,
+        withBrief,
+        tier: flag ?? previous?.record.data["tier"],
+        escalates:
+          flag !== undefined && flag !== effectiveTier(tx.fold, id, planTier),
+      };
+
       const wantsRelaunch = ctx.values["relaunch"] === true;
 
       if (wantsRelaunch && !open(previous)) {
@@ -655,26 +707,25 @@ export const abandon = async (ctx: HandlerContext) => {
     const cwd = path.resolve(ctx.session, worktreePath);
     const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
-    if (head !== launchBase(launch.record)["commit"]) {
-      refuse("submit-pending");
-    }
-
     const tree = await testedTree(ctx.deps, ctx.session, cwd);
 
-    if (tree !== (await headTree(ctx.deps, cwd))) {
-      const commit = await gitOk(ctx.deps, cwd, [
-        "commit-tree",
-        tree,
-        "-p",
-        head,
-        "-m",
-        `dispatch abandoned: ${id}`,
-      ]);
+    const snapshot =
+      tree === (await headTree(ctx.deps, cwd))
+        ? head
+        : await gitOk(ctx.deps, cwd, [
+            "commit-tree",
+            tree,
+            "-p",
+            head,
+            "-m",
+            `dispatch abandoned: ${id}`,
+          ]);
 
+    if (snapshot !== launchBase(launch.record)["commit"]) {
       await gitOk(ctx.deps, cwd, [
         "update-ref",
         abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
-        commit,
+        snapshot,
       ]);
     }
 

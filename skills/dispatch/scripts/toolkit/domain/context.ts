@@ -151,20 +151,27 @@ const normalizeWhitespace = (value: string) =>
 const sectionReferences = (section: ContextSection, entry: string) =>
   inlineReferences(entry, section === "Coverage" || section === "Precedent");
 
-/** Every safe path that the map cites, once each. */
-export const citedPaths = (source: string) => {
+/** Every entry of the map's sections, one per line, in section order, with the references that it cites. */
+export const mapEntries = (source: string) => {
   const lines = structuralLines(source);
 
-  return [
-    ...new Set(
-      CONTEXT_SECTIONS.flatMap((section) =>
-        entries(lines, section).flatMap((entry) =>
-          sectionReferences(section, entry.text).map((ref) => ref.path)
-        )
-      ).filter(safeRelativePath)
-    ),
-  ];
+  return CONTEXT_SECTIONS.flatMap((section) =>
+    entries(lines, section).map((entry) => ({
+      ...entry,
+      section,
+      refs: sectionReferences(section, entry.text),
+    }))
+  );
 };
+
+/** Every safe path that the map cites, once each. */
+export const citedPaths = (source: string) => [
+  ...new Set(
+    mapEntries(source)
+      .flatMap((entry) => entry.refs.map((ref) => ref.path))
+      .filter(safeRelativePath)
+  ),
+];
 
 type AddIssue = (...args: Parameters<typeof lint>) => void;
 
@@ -326,6 +333,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
   }
 
   const read = options.readRepoFile;
+  const all = mapEntries(source);
 
   for (const section of CONTEXT_SECTIONS) {
     const sectionRangesForName = sectionRanges(lines, `## ${section}`);
@@ -342,8 +350,8 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       continue;
     }
 
-    for (const entry of entries(lines, section)) {
-      const refs = sectionReferences(section, entry.text);
+    for (const entry of all.filter((item) => item.section === section)) {
+      const { refs } = entry;
 
       const requirement = missingRefRequirement(section, refs, entry.text);
 

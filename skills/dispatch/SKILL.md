@@ -45,13 +45,13 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
-| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Grunt work: grounding, heavy reading, triage, verification, test cleanup, mechanical edits |
-| Coding | $$ | Writer | Plan tasks, substantive code or prose edits, non-mechanical fixes |
+| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Grounding, heavy reading, triage, verification, cleanup, small fixes, well-specified tasks |
+| Coding | $$ | Writer | Coupled logic, other tasks and edits, failed `utility` work |
 | Reasoning | $$$ | Reviewer, voice | Independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup (brief, rules, reconnaissance), since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
 
-At any step, launch a research explorer with `brief explorer` and no output path, or ask a retained explorer within its limit a follow-up; both reply inline within 8,192 UTF-8 bytes and rewrite no map.
+At any step, launch a research explorer with `brief explorer` and no output path, or ask a same-stage explorer within its limit a follow-up; both reply inline within 8,192 UTF-8 bytes and alter no map.
 
 ## Launch and continue
 

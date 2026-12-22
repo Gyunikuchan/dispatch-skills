@@ -163,7 +163,7 @@ export const ACTION_CONTRACTS = {
   },
   "worktree create": {
     arguments:
-      "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]",
+      "worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief --host <platform>]",
     handler: createWorktree,
     hostWith: "brief",
   },

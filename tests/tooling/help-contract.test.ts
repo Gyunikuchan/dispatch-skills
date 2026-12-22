@@ -618,6 +618,7 @@ const CONTRACTS = {
   }),
   "worktree create": contract({
     inputs: [
+      "--tier coding",
       "--brief --host <platform>",
       "--brief",
       "--host",
@@ -680,7 +681,7 @@ const CONTRACTS = {
   "worktree abandon": contract({
     inputs: ["blank reason"],
     results: ["preserved writer snapshot", "abandoned marker"],
-    refusals: ["no-open-launch", "submit-pending"],
+    refusals: ["no-open-launch"],
     recovery: ["user gate"],
   }),
   "check run": contract({

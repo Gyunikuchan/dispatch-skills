@@ -8,7 +8,7 @@ Apply the [shared](../quality-bar.md#shared), [spec](../quality-bar.md#spec) and
 
 A slow gate taxes every writer, so list fast affected-file checks first in Agent Details > Checks & Seams, and mark all-task gates integration-only in `### Constraints`. List no sub-check that a listed aggregate command already runs. A private seam breaks on refactor, so choose existing public test seams, or `Seams: none`, and check each command against them.
 
-Declare `- Tier: utility` only on mechanical tasks (bulk updates, fixture conversions, generated-file or golden regeneration, doc sweeps); coupled logic or judgment keeps `coding`, since a Utility writer reasons less.
+Declare `- Tier: utility` on a well-specified, self-contained task: Changes settle every interface and decision; checks can catch a miss. Coupled logic and open judgment keep `coding` (a Utility writer reasons less). A failure costs one escalation.
 
 When the phase context map exists, take items from it and, for an increment plan, increment-local items from its increment map. A stale item misleads every task, so apply [map checks](../grounding.md#check-and-recover) to these sources. Carry verified items: existing test seams and helpers into `Seams:`; unchanged consumers and callers into `Rollback & Blast Radius`; parallel implementations of each changed predicate or contract into the owning task's `Invariants:`; test and fixture files that call each changed signature into the owning task.
 

@@ -527,7 +527,8 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "SC<n>[, SC<n>...]": "SC1",
         "<non-obvious pre/post-condition or exception; omit for routine edits>":
           "keep deprecated flag",
-        "<optional: utility for mechanical work, else coding>": "utility",
+        "<optional: utility for a well-specified, self-contained task, else coding>":
+          "utility",
         "<generator command>": "npm run generate",
         "<path> — <why this unordered task also writes the path>":
           "src/edit.ts — shares the edit with an unordered task",
@@ -1106,6 +1107,7 @@ test("templates: writer brief declares exactly the placeholders the toolkit fill
     "{{contracts}}",
     "{{criteria}}",
     "{{design}}",
+    "{{excerpts}}",
     "{{planHash}}",
     "{{planPath}}",
     "{{quality}}",

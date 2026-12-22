@@ -30,7 +30,7 @@ Stdout is `{ok, summary, path, reason?}` plus the string or number value of `bri
 | action | worktree deliver | `worktree deliver --session <session> (--commit <message-file\|-> \| --message <text>)` |
 | action | worktree close | `worktree close --session <session> --reason <reason>` |
 | action | worktree cleanup | `worktree cleanup --session <session>` |
-| action | worktree create | `worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]` |
+| action | worktree create | `worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief --host <platform>]` |
 | action | worktree land | `worktree land <task>[,<task>...] --session <session> [--no-check \| --no-reuse] [--ack-stale <rationale>]` |
 | action | worktree abandon | `worktree abandon <task> --session <session> --reason <reason>` |
 | action | check run | `check run --session <session> [--no-reuse]` |
@@ -140,8 +140,12 @@ Refusals: review-confirmation-required, no-integration, criteria-unmet, focus-re
 
 ### brief render
 
-Arguments: <!-- GENERATED: action:brief-render -->`brief render <task> --session <session> --host <platform>`<!-- END GENERATED: action:brief-render -->. The writer brief embeds the `writer` slice of [quality-bar.md](quality-bar.md), so the writer reads no second file. Result path: writer brief filename, task, launch, `tier` (`coding`, or `utility` when the task declares it, which then takes its launch values from the host's `utility` entry), UTF-8 bytes, `launchAs` and launch `model`/`effort` values. Refusals: approval-chain, missing-confirmation or level gate, lint-errors, unknown task, no-open-launch or missing/unknown `--host`. Task setup runs [worktree create](#worktree-create) with `--brief`; a standalone render needs an open launch.
-Every `brief` action that launches a worker resolves its launch values first. An existing config that fails to load or validate refuses `config-invalid` (exit 2) and leaves no brief file, directory or launch record. A missing config renders null launch values and adds a `warnings` entry that names the tried paths and the sample to copy; a `Tier: utility` task refuses `config-invalid` (exit 2) the same way when no `utility` entry resolves, a missing config included.
+Arguments: <!-- GENERATED: action:brief-render -->`brief render <task> --session <session> --host <platform>`<!-- END GENERATED: action:brief-render -->. The writer brief embeds the `writer` slice of [quality-bar.md](quality-bar.md), so the writer reads no second file.
+
+The brief adds two blocks between `## Criteria` and `## Plan checks`, and a block with no content adds nothing. `## Spec excerpts`: for a spec above 16,384 file bytes, the whole section of each REQ and DEC ID that the task or its criteria cite. `## Scope map entries`: with `<slug>.plan.context.md` beside a bound `<slug>.plan.md`, each map entry, from any section, that cites a path in the task's change headings or `Overlap:` lines, or a path under one that names a directory; an entry that also cites a sensitive, unsafe or session-folder path is left out whole, and the block states how many were.
+
+Result path: writer brief filename, task, launch, `tier` (the effective tier of the open launch per [worktree create](#worktree-create); `utility` takes its launch values from the host's `utility` entry), UTF-8 bytes, `launchAs` and launch `model`/`effort` values. Refusals: approval-chain, missing-confirmation or level gate, lint-errors, unknown task, no-open-launch or missing/unknown `--host`. Task setup runs [worktree create](#worktree-create) with `--brief`; a standalone render needs an open launch.
+Every `brief` action that launches a worker resolves its launch values first. An existing config that fails to load or validate refuses `config-invalid` (exit 2) and leaves no brief file, directory or launch record. A missing config renders null launch values and adds a `warnings` entry that names the tried paths and the sample to copy; a launch whose effective tier is `utility` refuses `config-invalid` (exit 2) the same way when no `utility` entry resolves, a missing config included.
 
 ### brief explorer
 
@@ -248,8 +252,20 @@ Reason `caller-cwd` means the caller's working directory is inside the path; not
 
 ### worktree create
 
-Arguments: <!-- GENERATED: action:worktree-create -->`worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]`<!-- END GENERATED: action:worktree-create -->. Result path: task, launch and worktree path, plus restored/relaunch markers when applicable. With `--brief --host <platform>` the call also renders the writer brief: the [brief render](#brief-render) gates that need no launch (approval chain, confirmation or level gate, readable bound spec and plan, plan lint, task selection, host config, which refuses `config-invalid` for a `Tier: utility` task without a `utility` entry) run before any worktree or record, then the call creates or relaunches, then renders; the value adds `briefPath` and the `brief render` value under `brief`. `--brief` without `--host` refuses `invalid-input`; `--host` without `--brief` refuses `usage`.
-A render failure keeps the worktree and its open launch. Rerun with `--brief` to render: an existing directory that is a Git worktree at the recorded base renders without creating; any other existing directory refuses `writer-open`; a missing directory refuses `stale-worktree` (restore with `worktree create <task>`, then rerun with `--brief`). `--brief --relaunch` relaunches only an open launch whose brief file exists; otherwise it takes that rerun path and adds no launch record.
+Arguments: <!-- GENERATED: action:worktree-create -->`worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief --host <platform>]`<!-- END GENERATED: action:worktree-create -->. Result path: task, launch and worktree path, plus restored/relaunch markers when applicable. With `--brief --host <platform>` the call also renders the writer brief: the [brief render](#brief-render) gates that need no launch (approval chain, confirmation or level gate, readable bound spec and plan, plan lint, task selection, host config, which refuses `config-invalid` when the effective tier is `utility` and no `utility` entry exists) run before any worktree or record, then the call creates or relaunches, then renders; the value adds `briefPath` and the `brief render` value under `brief`. `--brief` without `--host` refuses `invalid-input`; `--host` without `--brief` refuses `usage`.
+`--tier coding` escalates a task whose `utility` writer failed its checks or code review, without a plan edit. The effective tier of a writer launch is, highest first: `--tier coding` on this call; `tier` on the latest `launched` record of the task, whatever ended that launch; the plan's `- Tier:` line; `coding`. A new `launched` record stores `tier` only when one of the first two supplies it, so the escalation stays for later launches of the task. A lower tier is a plan decision, so any other `--tier` value refuses `invalid-input`. A rerun that would reuse the open launch (a registered worktree at base with `--brief`, or a restored missing directory) adds a superseding `launched` record when the flag changes that launch's effective tier, and the result names the new launch; a repeat adds none. Call by launch state:
+
+| Launch state | Call |
+| --- | --- |
+| Open, HEAD at base | `worktree create <task> --relaunch --tier coding --brief --host <platform>` |
+| Open, one commit beyond base | [Land](#worktree-land) it, then a fresh coding fix brief on the integration worktree; or abandon and create fresh |
+| Open, two or more commits beyond base | Abandon and create fresh |
+| Finished, not integrated | Integrate it, then a fresh coding fix brief on the integration worktree; or [`worktree abort`](#worktree-abort), then create fresh |
+| Landed | A fresh coding fix brief on the integration worktree |
+
+"Abandon and create fresh" is [`worktree abandon <task> --reason <text>`](#worktree-abandon), then `worktree create <task> --tier coding --brief --host <platform>`. Each discard (`abandon`, `abort`) follows the [user gate](decision-frame.md#user-gate-boundaries).
+
+A render failure keeps the worktree and its open launch. Rerun with `--brief` to render: an existing directory that is a Git worktree at the recorded base renders without creating; any other existing directory refuses `writer-open`; a missing directory refuses `stale-worktree` (restore with `worktree create <task>`, then rerun with `--brief`). `--brief --relaunch` relaunches only an open launch whose brief file exists; otherwise it takes that rerun path.
 Refusals: unknown task, `prerequisite-pending`, `stale-worktree` (an unlaunched crash worktree lacks an integrated prerequisite and the tool keeps it, or, with `--brief`, a missing recorded worktree), writer-open, candidate-pending, no-open-launch, missing-worktree or submit-pending. `prerequisite-pending` names each prerequisite task without an `integrate` `done` record, creates no worktree and appends no record; a relaunch or restored launch skips this gate. Relaunch requires the orchestrator to establish that the old writer has stopped.
 
 ### worktree land
@@ -262,7 +278,7 @@ Refusals: a step's refusal keeps exit 4, its reason, `step` and `help`. Submit r
 
 ### worktree abandon
 
-Arguments: <!-- GENERATED: action:worktree-abandon -->`worktree abandon <task> --session <session> --reason <reason>`<!-- END GENERATED: action:worktree-abandon -->. Result path: preserved writer snapshot, task/launch and abandoned marker. Refusals: blank reason, no-open-launch or submit-pending. Preserve changes and follow the [user gate](decision-frame.md#user-gate-boundaries) when discarding work.
+Arguments: <!-- GENERATED: action:worktree-abandon -->`worktree abandon <task> --session <session> --reason <reason>`<!-- END GENERATED: action:worktree-abandon -->. Result path: preserved writer snapshot, task/launch and abandoned marker. It accepts an open launch at any commit count. The snapshot is HEAD when the tested tree equals the tree of HEAD, else a commit of the tested tree with HEAD as its parent; the call writes the abandoned ref when the snapshot is not the base commit. Refusals: blank reason or no-open-launch. Preserve changes and follow the [user gate](decision-frame.md#user-gate-boundaries) when discarding work.
 
 ### check run
 
@@ -435,7 +451,7 @@ A `check` criterion and the `contract` row each hold every plan command and read
 
 ### writer
 
-data includes `phase` and `task`. launched adds path and base {commit, taskSection, seq}; finished adds `launch`, `candidate`; abandoned adds launch and reason. Allowed by: user, orchestrator, tool; worktree tools maintain actual lifecycle records.
+data includes `phase` and `task`. launched adds path, base {commit, taskSection, seq} and `tier?` (`utility` or `coding`); finished adds `launch`, `candidate`; abandoned adds launch and reason. Allowed by: user, orchestrator, tool; worktree tools maintain actual lifecycle records.
 
 ### integrate
 

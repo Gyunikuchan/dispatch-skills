@@ -16,6 +16,7 @@ import {
   flag,
   narrow,
   numeric,
+  optional,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -529,20 +530,6 @@ describe("toolkit writer worktrees with a brief", () => {
       JSON.stringify(relaunched)
     );
 
-    const abandoned = await r.run([
-      "worktree",
-      "abandon",
-      "T1",
-      "--reason",
-      "stop",
-    ]);
-
-    assert.equal(
-      abandoned.output.reason,
-      "submit-pending",
-      JSON.stringify(abandoned)
-    );
-
     const recovered = await submitStep(r);
 
     assert.equal(recovered.exit, 0, JSON.stringify(recovered));
@@ -626,4 +613,227 @@ describe("toolkit writer worktrees with a brief", () => {
       true
     );
   });
+});
+
+const utilityPlan = planSource.replace(
+  "### T1 — File\n",
+  "### T1 — File\n- Tier: utility\n"
+);
+
+const launchRows = (r: CheckRepo) =>
+  records(r).filter((record) => record.data.phase === "launched");
+
+const lastTier = (r: CheckRepo) => launchRows(r).at(-1)?.data["tier"];
+
+const created = withFields({ launch: numeric });
+
+const briefed = withFields({
+  launch: numeric,
+  restored: optional(flag),
+  brief: withFields({ launch: numeric, tier: text }),
+});
+
+const TIER = ["worktree", "create", "T1", "--tier", "coding"];
+const HOST = ["--brief", "--host", "codex"];
+const ABANDON = ["worktree", "abandon", "T1", "--reason", "stop"];
+
+/** A repository on the plan whose T1 declares `Tier: utility`, ready for a briefed launch on a host without a utility entry. */
+const utilityRepo = async () => {
+  const r = await checkRepo(utilityPlan);
+
+  skipLowApproval(r);
+  await r.level();
+
+  return r;
+};
+
+describe("writer tier escalation", () => {
+  it("launches a fresh utility task on coding and carries the tier past abandon", async (t) => {
+    const r = await utilityRepo();
+
+    t.after(r.cleanup);
+
+    const refused = await r.run(["worktree", "create", "T1", ...HOST]);
+
+    assert.equal(refused.output.reason, "config-invalid");
+
+    const fresh = await r.run([...TIER, ...HOST]);
+
+    assert.equal(fresh.exit, 0, JSON.stringify(fresh));
+    assert.equal(narrow(fresh.value, briefed).brief.tier, "coding");
+    assert.equal(lastTier(r), "coding");
+
+    const abandoned = await r.run(ABANDON);
+
+    assert.equal(abandoned.exit, 0);
+
+    const again = await r.run(["worktree", "create", "T1", ...HOST]);
+
+    assert.equal(again.exit, 0, JSON.stringify(again));
+    assert.equal(narrow(again.value, briefed).brief.tier, "coding");
+    assert.equal(lastTier(r), "coding");
+  });
+
+  it("escalates on relaunch and a later relaunch keeps the tier without the flag", async (t) => {
+    const r = await utilityRepo();
+
+    t.after(r.cleanup);
+    await r.run(["worktree", "create", "T1"]);
+    assert.equal(lastTier(r), undefined);
+
+    const escalated = await r.run([...TIER, "--relaunch"]);
+
+    assert.equal(narrow(escalated.value, created).launch, 2);
+    assert.equal(lastTier(r), "coding");
+
+    await r.run(["worktree", "create", "T1", "--relaunch"]);
+    assert.equal(launchRows(r).length, 3);
+    assert.equal(lastTier(r), "coding");
+  });
+
+  for (const extra of [[], ["--relaunch"]]) {
+    it(`supersedes the open launch once on a briefed rerun ${extra.join(" ")}`, async (t) => {
+      const r = await utilityRepo();
+
+      t.after(r.cleanup);
+      await r.run(["worktree", "create", "T1"]);
+
+      for (let call = 0; call < 2; call += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the repeat follows the first call
+        const rerun = await r.run([...TIER, ...HOST, ...(call ? [] : extra)]);
+        const value = narrow(rerun.value, briefed);
+
+        assert.equal(rerun.exit, 0, JSON.stringify(rerun));
+        assert.deepEqual([value.launch, value.brief.launch], [2, 2]);
+        assert.equal(value.brief.tier, "coding");
+        assert.equal(launchRows(r).length, 2);
+        assert.equal(lastTier(r), "coding");
+      }
+
+      assert.deepEqual(briefFiles(r), ["T1-2.md"]);
+    });
+  }
+
+  it("supersedes the launch once when it restores a missing directory", async (t) => {
+    const r = await utilityRepo();
+
+    t.after(r.cleanup);
+    await r.run(["worktree", "create", "T1"]);
+
+    for (let call = 0; call < 2; call += 1) {
+      fs.rmSync(launchPath(r), { recursive: true, force: true });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the repeat follows the first call
+      const restored = await r.run(TIER);
+
+      const value = narrow(
+        restored.value,
+        withFields({ launch: numeric, restored: flag })
+      );
+
+      assert.equal(value.restored, true);
+      assert.equal(value.launch, 2);
+      assert.equal(launchRows(r).length, 2);
+      assert.equal(lastTier(r), "coding");
+    }
+  });
+
+  it("keeps the tier after an abort of a finished candidate", async (t) => {
+    const r = await utilityRepo();
+
+    t.after(r.cleanup);
+    await r.run(TIER);
+    fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "done\n");
+    const submitted = await submitStep(r);
+
+    assert.equal(submitted.exit, 0);
+
+    const aborted = await r.run([
+      "worktree",
+      "abort",
+      "T1",
+      "--reason",
+      "reject",
+    ]);
+
+    assert.equal(aborted.exit, 0, JSON.stringify(aborted));
+    const fresh = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(fresh.exit, 0);
+    assert.equal(launchRows(r).length, 2);
+    assert.equal(lastTier(r), "coding");
+  });
+
+  it("refuses any other tier value before a worktree or record", async (t) => {
+    const r = await utilityRepo();
+
+    t.after(r.cleanup);
+
+    const refused = await r.run([
+      "worktree",
+      "create",
+      "T1",
+      "--tier",
+      "utility",
+    ]);
+
+    assert.equal(refused.output.reason, "invalid-input");
+    assert.equal(records(r).length, 0);
+    assert.equal(
+      fs.existsSync(path.join(r.session, ".state/worktrees/T1-1")),
+      false
+    );
+  });
+});
+
+describe("worktree abandon keeps committed and uncommitted work", () => {
+  const ref = "refs/dispatch/test/abandoned/T1-1";
+
+  for (const commits of [0, 1, 2]) {
+    for (const dirty of [false, true]) {
+      it(`${commits} commits beyond base, ${dirty ? "dirty" : "clean"}`, async (t) => {
+        const r = await checkRepo();
+
+        t.after(r.cleanup);
+        await r.run(["worktree", "create", "T1"]);
+
+        const cwd = launchPath(r);
+
+        for (let n = 1; n <= commits; n += 1) {
+          fs.writeFileSync(path.join(cwd, "src/file.ts"), `commit ${n}\n`);
+          r.git.commit(cwd, `commit ${n}`);
+        }
+
+        if (dirty) {
+          fs.writeFileSync(path.join(cwd, "src/file.ts"), "modified\n");
+          fs.writeFileSync(path.join(cwd, "extra"), "untracked");
+        }
+
+        const head = await r.gitOut(["rev-parse", "HEAD"], cwd);
+        const abandoned = await r.run(ABANDON);
+
+        assert.equal(abandoned.exit, 0, JSON.stringify(abandoned));
+
+        if (commits === 0 && !dirty) {
+          await assert.rejects(r.gitOut(["rev-parse", "--verify", ref]));
+        } else {
+          assert.equal(
+            await r.gitOut(["rev-parse", dirty ? `${ref}^` : ref]),
+            head
+          );
+        }
+
+        if (dirty) {
+          const tree = await r.gitOut(["ls-tree", "-r", ref]);
+
+          assert.ok(tree.includes(`${blobId("modified\n")}\tsrc/file.ts`));
+          assert.ok(tree.includes(`${blobId("untracked")}\textra`));
+        }
+
+        const fresh = await r.run(["worktree", "create", "T1"]);
+
+        assert.equal(fresh.exit, 0);
+        assert.notEqual(launchPath(r), cwd);
+      });
+    }
+  }
 });

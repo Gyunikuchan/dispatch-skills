@@ -48,6 +48,10 @@ const sampleField = (
     return kind === "evidence" ? COMMIT : HASH;
   }
 
+  if (field === "tier") {
+    return "coding";
+  }
+
   if (field === "taskSection") {
     return HASH;
   }
@@ -767,7 +771,7 @@ describe("contracts and help call table", () => {
   test("worktree create is the only owner of --brief and names --host for it", () => {
     const grammar =
       // NOTE: parity: the call table renders the contract grammar into toolkit.md.
-      "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]";
+      "worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief --host <platform>]";
 
     assert.equal(ACTION_CONTRACTS["worktree create"]?.arguments, grammar);
     assert.deepEqual(FLAG_GRAMMAR.get("brief")?.actions, ["worktree create"]);

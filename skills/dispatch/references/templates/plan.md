@@ -56,7 +56,7 @@ _Optional: current behaviour a fresh reader needs, with `file:line` pointers._
 
 - Constraints: <optional task-specific constraints, including why each non-obvious prerequisite is needed>
 - Overlap: <path> — <why this unordered task also writes the path>
-- Tier: <optional: utility for mechanical work, else coding>
+- Tier: <optional: utility for a well-specified, self-contained task, else coding>
 
 - #### [NEW] <relative-path>
   - Purpose: Public interface and rationale.
@@ -144,7 +144,7 @@ Codes in backticks are lint codes; each is a warning unless called a defect.
 
 - Tasks: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`, because the parser reads every H3 there as a task; every H4 belongs to one task. Put task-specific `Constraints:`, `Overlap:` and `Tier:` in the worker block and a mandatory file constraint or exception under `Invariants:`. Author to the [plan standard](../quality-bar.md#plan).
 
-- Tier: an optional `- Tier: utility|coding` line (once per task) picks the writer's tier; omitted means `coding`, and another value or a repeat is a `task-tier` defect. Declare `utility` only for [mechanical work](../verbs/plan.md); the host config then needs a `utility` entry.
+- Tier: an optional `- Tier: utility|coding` line (once per task) picks the writer's tier; omitted means `coding`, and another value or a repeat is a `task-tier` defect. Declare `utility` only for a [well-specified, self-contained task](../verbs/plan.md); the host config then needs a `utility` entry.
 
 - Task behaviour: start each task with one or more observable bullets that say how behaviour changes. Missing bullets, or ones with only a file count or placeholder, are `task-behaviour`.
 

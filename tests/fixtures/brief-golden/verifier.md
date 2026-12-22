@@ -55,7 +55,7 @@ Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
 Await completion notices: polling, rereading or sleep loops only cost.
 
-Continue a retained agent when a follow-up reuses its paid-for reading; it keeps its model, write boundary and reply rules.
+Continue a retained agent only for an immediate same-stage follow-up; it keeps its model, write boundary and reply rules.
 
 ## Replies and fallback
 

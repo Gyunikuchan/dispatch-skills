@@ -1615,7 +1615,7 @@ test("malformed data errors include the kind allowed field withFields within the
   for (const [kind, phaseSummary] of [
     [
       "writer",
-      "launched(task,path,base), finished(task,launch,candidate), abandoned(task,launch,reason)",
+      "launched(task,path,base,tier?), finished(task,launch,candidate), abandoned(task,launch,reason)",
     ],
     [
       "integrate",
@@ -2779,4 +2779,30 @@ test("a manual-complete on contract is refused and says to waive the command, wh
   } finally {
     f.cleanup();
   }
+});
+
+const launched = (extra: JsonObject) => ({
+  kind: "writer",
+  by: "tool",
+  data: {
+    phase: "launched",
+    task: "T1",
+    path: "p",
+    base: {
+      commit: "a".repeat(40),
+      taskSection: `sha256:${"a".repeat(64)}`,
+      seq: 1,
+    },
+    ...extra,
+  },
+});
+
+test("a writer launch record stores an optional utility or coding tier", () => {
+  for (const extra of [{}, { tier: "utility" }, { tier: "coding" }]) {
+    assert.doesNotThrow(() => validateRecord(launched(extra)));
+  }
+
+  assert.throws(() => validateRecord(launched({ tier: "reasoning" })), {
+    reason: "invalid-record",
+  });
 });

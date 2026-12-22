@@ -14,8 +14,8 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | reasoning tier | Level-scaled capability tier (`reasoning`) for reviewers and voices. | read delegate |
 | explorer | Utility-tier subagent that researches and distils; it writes only its assigned map or replies inline. | read-only delegate |
 | explorer lead | Explorer launched by the orchestrator or a child orchestrator; only a lead may launch explorers. | lead explorer, nested explorer |
-| utility worker | Utility-tier subagent that makes assigned mechanical edits outside plan tasks. |  |
-| writer | Subagent that owns a plan task's paths in a private worktree, or assigned paths in the base layer; Coding tier unless its task declares `- Tier: utility`. |  |
+| utility worker | Utility-tier subagent that makes assigned small, mechanical or prose edits outside plan tasks. |  |
+| writer | Subagent that owns a plan task's paths in a private worktree, or assigned paths in the base layer; Coding tier unless its well-specified, self-contained task declares `- Tier: utility`. |  |
 | platform delegate | External platform agent invoked through `review run` or `delegate run`, whatever the transport. | CLI delegate, provider delegate, external delegate |
 | delegate run | Toolkit action (`delegate run`) that dispatches an ad-hoc prompt to configured `reasoning` voices and collects answers in `answers.json`. |  |
 | reviewer | Reasoning-tier agent that evaluates a design, plan or code target. |  |

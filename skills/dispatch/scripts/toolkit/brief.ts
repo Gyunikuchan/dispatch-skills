@@ -14,20 +14,32 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
+import { readRepositoryFile } from "./contained-path.ts";
+import { mapEntries } from "./domain/context.ts";
+import {
+  headingSlug,
+  sectionOf,
+  structuralLines,
+} from "./domain/markdown-structure.ts";
+import { planPathKey } from "./domain/plan-lint.ts";
 import {
   parsePlan,
   selectTaskBrief,
   taskParts,
   writerPlanContext,
 } from "./domain/plan.ts";
+import { safeRelativePath } from "./domain/relative-path.ts";
+import type { PlanTask } from "./domain/types.ts";
 import type { HandlerContext } from "./handler.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import type { Fold } from "./records.ts";
 import { latest } from "./records.ts";
+import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
+import { canonical } from "./review-state.ts";
 import { fillSlots } from "./template-blocks.ts";
-import { create, launches, writerBriefFile } from "./writers.ts";
+import { create, effectiveTier, launches, writerBriefFile } from "./writers.ts";
 
 /** One writer launch's report file, which `brief render` names for the writer. */
 const writerReportFile = (
@@ -41,15 +53,138 @@ const SPEC_ID = /\b(?:REQ|DEC)-\d+\b/gu;
 /** A governing spec of at most this many file bytes is read whole, because a scoped read of a small spec saves less than its section lookups cost. */
 export const WHOLE_SPEC_MAX_BYTES = 16_384;
 
+/** The REQ and DEC IDs that the texts cite, once each, in numeric order. */
+const citedSpecIds = (...taskText: string[]) =>
+  [...new Set(taskText.join("\n").match(SPEC_ID))].toSorted((a, b) =>
+    a.localeCompare(b, "en", { numeric: true })
+  );
+
 /** How the writer reads the spec: whole when its file is at most `WHOLE_SPEC_MAX_BYTES` or the task cites no REQ or DEC ID, else its constraints, non-goals and the sections of the cited IDs. */
 export const specScope = (specBytes: number, ...taskText: string[]) => {
-  const ids = [...new Set(taskText.join("\n").match(SPEC_ID))].toSorted(
-    (a, b) => a.localeCompare(b, "en", { numeric: true })
-  );
+  const ids = citedSpecIds(...taskText);
 
   return specBytes <= WHOLE_SPEC_MAX_BYTES || ids.length === 0
     ? "read it whole"
     : `read its \`## Constraints\`, \`## Non-goals\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+};
+
+const SPEC_ID_HEADING = /^###\s+(?<id>(?:REQ|DEC)-\d+)\b/u;
+
+/** The brief block that quotes the whole spec section of each cited ID; empty when no ID has a section. */
+const specExcerpts = (spec: string, ids: readonly string[]) => {
+  const lines = structuralLines(spec);
+
+  const sections = ids.flatMap((id) => {
+    const heading = lines.find(
+      (line) => SPEC_ID_HEADING.exec(line.text)?.groups?.["id"] === id
+    );
+
+    const section =
+      heading &&
+      sectionOf(spec, headingSlug(heading.text.replace(/^###\s/u, "")), 3);
+
+    return typeof section === "string" ? [section] : [];
+  });
+
+  return sections.length === 0
+    ? ""
+    : `${[
+        "## Spec excerpts",
+        "These quote in full the spec sections of the IDs that this task cites, so you need not open them.",
+        ...sections,
+      ].join("\n\n")}\n\n`;
+};
+
+/** The brief block that quotes each map entry that cites a changed or overlapped path of the task; an entry with a sensitive, unsafe or session-folder citation is only counted. */
+const scopeMapEntries = (
+  map: string,
+  task: PlanTask,
+  root: string,
+  session: string
+) => {
+  const owned = [...task.paths, ...task.overlaps.map((lap) => lap.path)].map(
+    (file) => planPathKey(file.replace(/\/$/u, ""))
+  );
+
+  const matched = mapEntries(map).filter((entry) =>
+    entry.refs.some((ref) =>
+      owned.some((file) => `${planPathKey(ref.path)}/`.startsWith(`${file}/`))
+    )
+  );
+
+  if (matched.length === 0) {
+    return "";
+  }
+
+  const scope = packetScope(root, session);
+
+  // NOTE: `sensitiveScan` skips session paths without a report, so `inSessions` screens them.
+  const sensitive = new Set(
+    sensitiveScan(
+      root,
+      matched
+        .flatMap((entry) => entry.refs.map((ref) => ref.path))
+        .filter(safeRelativePath),
+      scope,
+      new Set()
+    ).excludes
+  );
+
+  const kept = matched.filter((entry) =>
+    entry.refs.every(
+      (ref) =>
+        safeRelativePath(ref.path) &&
+        !scope.inSessions(ref.path) &&
+        !sensitive.has(ref.path)
+    )
+  );
+
+  const omitted = matched.length - kept.length;
+
+  const note = `These are pre-change locators from the plan's map, claims to verify at source.${
+    omitted > 0
+      ? ` Entries left out for a sensitive, unsafe or session-folder path: ${omitted}.`
+      : ""
+  }`;
+
+  const body = kept.flatMap((entry, index) => [
+    ...(entry.section === kept[index - 1]?.section
+      ? []
+      : ["", `### ${entry.section}`]),
+    safeText(entry.text),
+  ]);
+
+  return `${["## Scope map entries", "", note, ...body].join("\n")}\n\n`;
+};
+
+/** The added blocks of the writer brief: cited spec sections of a spec too large to read whole, then matching entries of the map beside the bound plan. */
+const addedContext = ({
+  root,
+  session,
+  planFile,
+  spec,
+  specBytes,
+  task,
+  taskText,
+}: {
+  root: string;
+  session: string;
+  planFile: string;
+  spec: string;
+  specBytes: number;
+  task: PlanTask;
+  taskText: string[];
+}) => {
+  const map = planFile.endsWith(".plan.md")
+    ? readRepositoryFile(root, planFile.replace(/\.md$/u, ".context.md"))
+    : null;
+
+  return [
+    specBytes > WHOLE_SPEC_MAX_BYTES
+      ? specExcerpts(spec, citedSpecIds(...taskText))
+      : "",
+    map === null ? "" : scopeMapEntries(map, task, canonical(root), session),
+  ].join("");
 };
 
 /** The launch-independent gates of `brief render`; `worktree create --brief` runs them before it creates anything. */
@@ -92,18 +227,15 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   return { bind, snapshot, source, parsed, selected };
 };
 
-/** Resolves the host and refuses a `Tier: utility` task when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
-const resolveWriterHost = (
-  ctx: HandlerContext,
-  selected: ReturnType<typeof writerBriefGates>["selected"]
-) => {
+/** Resolves the host and refuses a `utility` launch when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
+const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
   const resolved = resolveHost(ctx);
 
-  if (selected.task.tier === "utility" && resolved.utility === undefined) {
+  if (tier === "utility" && resolved.utility === undefined) {
     throw new ToolError(
       2,
       "config-invalid",
-      `${selected.task.id} declares Tier: utility, but the host config has no utility entry for this platform`
+      `${task} declares Tier: utility, but the host config has no utility entry for this platform`
     );
   }
 
@@ -150,7 +282,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
     gated;
 
   // An invalid config refuses here, before the first brief write or launch.
-  const resolved = resolveWriterHost(ctx, selected);
+  const tier = effectiveTier(postFold, task, selected.task.tier);
+  const resolved = resolveWriterHost(ctx, task, tier);
   const { section, criteria } = taskParts(source, selected);
 
   const worktree = path.resolve(
@@ -166,6 +299,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
     ctx.manifest.repositoryRoot,
     textValue(bind.data["spec"])
   );
+
+  const specBytes = fs.statSync(specPath).size;
 
   const slots = {
     task,
@@ -187,7 +322,16 @@ export const renderBrief = async (ctx: HandlerContext) => {
     shared: writerPlanContext(parsed.plan, selected.task.id),
     section,
     criteria,
-    specScope: specScope(fs.statSync(specPath).size, section, criteria),
+    specScope: specScope(specBytes, section, criteria),
+    excerpts: addedContext({
+      root: ctx.manifest.repositoryRoot,
+      session: ctx.session,
+      planFile: textValue(bind.data["plan"]),
+      spec: textValue(snapshot.bytes.spec),
+      specBytes,
+      task: selected.task,
+      taskText: [section, criteria],
+    }),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
     scratchDir: statePath(ctx.session, "scratch"),
@@ -208,7 +352,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
   writeBrief(ctx, file, "writer", text);
 
   const writerValues =
-    selected.task.tier === "utility"
+    tier === "utility"
       ? resolved.launch
       : codingLaunchValues(resolved.config, resolved.host, level);
 
@@ -218,7 +362,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     path: file,
     task,
     launch: launch.launch,
-    tier: selected.task.tier ?? "coding",
+    tier,
     bytes: Buffer.byteLength(text),
     ...writerValues,
     ...(warnings.length > 0 && { warnings }),
@@ -250,7 +394,11 @@ export const createWorktree = async (ctx: HandlerContext) => {
     const { selected } = writerBriefGates(fold, ctx, task);
 
     // An invalid host config or a missing utility entry refuses here, before the worktree or launch record exists.
-    resolveWriterHost(ctx, selected);
+    resolveWriterHost(
+      ctx,
+      task,
+      effectiveTier(fold, task, selected.task.tier, ctx.values["tier"])
+    );
   });
 
   if (ctx.values["brief"] !== true) {

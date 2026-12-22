@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   abandonedRef,
   candidateRef,
@@ -94,6 +95,42 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
       assert.ok(cleaned.value.removed.includes(writer.relative));
       assert.ok(!fs.existsSync(writer.dir));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("removes a writer abandoned with a commit beyond base and keeps that commit", async () => {
+    const w = await world({ bound: true });
+
+    try {
+      const writer = await w.launch();
+
+      fs.writeFileSync(path.join(writer.dir, "src/file.ts"), "committed\n");
+      const head = w.model.commit(writer.dir, "writer commit");
+
+      const abandoned = await main(
+        [
+          "worktree",
+          "abandon",
+          "T1",
+          "--reason",
+          "stop",
+          "--session",
+          w.f.session,
+        ],
+        w.f.deps
+      );
+
+      assert.equal(abandoned, 0);
+      await w.close();
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(cleaned.value.removed.includes(writer.relative));
+      assert.ok(!fs.existsSync(writer.dir));
+      assert.equal(await w.ref(abandonedRef("test", "T1", 1)), head);
     } finally {
       w.f.cleanup();
     }
