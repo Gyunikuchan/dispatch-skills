@@ -1866,6 +1866,29 @@ export const gitModel = (ignored: readonly string[] = []) => {
       : unmodelled(["diff", ...args]);
   };
 
+  // The one `diff-tree` form: the NUL-terminated paths that a single-parent commit changes; a root or merge commit prints none.
+  const diffTree = (args: readonly string[]) => {
+    const commit = commits.get(args.at(-1) ?? "");
+
+    if (
+      commit === undefined ||
+      args.slice(0, -1).join(" ") !==
+        "--no-commit-id --name-only -r --no-renames -z"
+    ) {
+      return unmodelled(["diff-tree", ...args]);
+    }
+
+    const [parent, ...others] = commit.parents;
+
+    return ok(
+      parent === undefined || others.length > 0
+        ? ""
+        : changed(treeOf(parent), treeOf(args.at(-1)))
+            .map((name) => `${name}\0`)
+            .join("")
+    );
+  };
+
   // oxlint-disable-next-line eslint/complexity -- mirrors the diff comparison modes and their option grammar.
   const diff = (
     cwd: string,
@@ -2770,6 +2793,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
       case "diff": {
         return diff(cwd, checkout, env, rest);
+      }
+
+      case "diff-tree": {
+        return diffTree(rest);
       }
 
       case "commit": {

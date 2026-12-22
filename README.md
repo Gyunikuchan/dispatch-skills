@@ -16,7 +16,7 @@ One agent doing everything means one model makes the assumptions, fills its cont
 | **🎲 Reviews from other model families** | Plans, designs and code go to independent reviewers on Claude Code, Antigravity, Copilot, OpenCode or Codex, so one model's blind spots get caught by another. |
 | **⚖️ Evidence, not votes** | Every finding must cite a file and line or a plan section; your agent checks each claim against the real code and drops the noise. |
 | **💡 Flaws caught before code** | You confirm a short spec, then reviewers attack the plan or design before a writer starts. |
-| **🧪 Checked, runtime-proved** | Writers work to the plan's checks; a fresh verifier lead then proves the behaviour by running it, reports missed tests and static checks for a writer to add, and a cleanup pass removes redundant tests. |
+| **🧪 Checked, runtime-proved** | Writers work to the plan's checks; a cleanup pass removes redundant tests, then a fresh verifier lead proves the behaviour by running it beside code review and reports missed tests and static checks for a writer to add. |
 | **🌿 Your branch stays clean** | Work happens in internal worktrees and lands as one local commit. Dispatch never pushes or opens a PR. |
 | **🛡️ Contained platform delegates** | External agents run headless with ambient credentials stripped, inside an OS sandbox where the platform has one. |
 | **🎚️ Cost that fits the task** | Pick a level from `low` to `max`; it scales models and review depth. Use the subscriptions you already pay for, and turn on cost diagnostics when you want numbers. |
@@ -35,12 +35,13 @@ flowchart TD
     Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
-    Checks --> Verify["🧪 Runtime verification<br/>(verifier lead proves behaviour)"]
-    Verify --> Cleanup["🧹 Test cleanup<br/>(utility workers, parallel on a large diff)"]
-    Cleanup --> Review["⚡ Multi-platform code review + fixes"]
-    Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
-    Recheck -.-> Review
-    Review --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
+    Checks --> Cleanup["🧹 Test cleanup<br/>(utility workers, parallel on a large diff)"]
+    Cleanup --> Verify["🧪 Runtime verification<br/>(verifier lead proves behaviour)"]
+    Cleanup --> Review["⚡ Multi-platform code review"]
+    Verify --> Fixes["🛠️ One batch of accepted fixes"]
+    Review --> Fixes
+    Fixes --> SignOff["🔁 Review sign-off, then verification sign-off"]
+    SignOff --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
     Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
     Deliver -.->|Next increment| Plan
     Deliver --> Handoff(["✅ Walkthrough"])

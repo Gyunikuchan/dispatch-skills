@@ -2650,19 +2650,11 @@ test("fix-review-lite static: the brief template puts static sections before per
 
   assert.deepEqual(
     [...template.matchAll(/^## (?<g1>.+)$/gmu)].map((match) => match[1]),
-    [
-      "Objective",
-      "Reading bound",
-      "Reply",
-      "Evidence",
-      "Accepted findings",
-      "Inputs",
-    ]
+    ["Objective", "Reading bound", "Reply", "Evidence", "Questions", "Inputs"]
   );
 
-  const [staticPart = "", volatilePart = ""] = template.split(
-    "\n## Accepted findings\n"
-  );
+  const [staticPart = "", volatilePart = ""] =
+    template.split("\n## Questions\n");
 
   assert.deepEqual(slotNames(staticPart), [
     "altitude",

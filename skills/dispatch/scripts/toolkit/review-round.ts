@@ -70,11 +70,7 @@ import {
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
 import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import {
-  currentRuntimeVerification,
-  integratedTasks,
-  integrationRecord,
-} from "./integration-state.ts";
+import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import { lintArtifact } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
@@ -205,25 +201,9 @@ const reviewWarning = async (
     return "";
   }
 
-  const opened = present(
-    integrationRecord(fold),
-    "the opened integration record"
-  );
-
-  // Use the delivery proof rule so a subsequent cleanup commit preserves verification.
-  const warnings: string[] = [];
-
-  if (!currentRuntimeVerification(fold, opened.seq)) {
-    warnings.push(
-      "no current runtime verification recorded before integration review"
-    );
-  }
-
-  if (!(await hasCleanupCheckpoint(fold, ctx.deps, cwd, head))) {
-    warnings.push("no test cleanup recorded before integration review");
-  }
-
-  return warnings.join("; ");
+  return (await hasCleanupCheckpoint(fold, ctx.deps, cwd, head))
+    ? ""
+    : "no test cleanup recorded before integration review";
 };
 
 type Rejections = ReturnType<typeof loadRejections>;

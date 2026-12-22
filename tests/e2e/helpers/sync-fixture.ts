@@ -203,7 +203,9 @@ export const noteSyncReview = async (
       kind: "note",
       by: "orchestrator",
       key: `sync-review:${merge}:1`,
-      data: { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      data: {
+        text: `kind sync; commits=${merge}; raised 0; confirmed 0; rejected none; mode inline`,
+      },
     },
     r.deps
   );

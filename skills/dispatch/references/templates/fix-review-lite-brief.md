@@ -28,7 +28,7 @@ List any unread remainder as open items.
 
 {{evidence}}
 
-## Accepted findings
+## Questions
 
 {{questions}}
 

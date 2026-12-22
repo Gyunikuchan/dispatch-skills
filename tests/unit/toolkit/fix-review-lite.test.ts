@@ -3031,7 +3031,7 @@ test("fix-review-lite without a target renders the owed sync review before an ow
     assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:1`);
     assert.equal(value?.["review"], undefined);
     assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
-      text: "kind sync",
+      text: `kind sync; commits=${SHA("c")}`,
     });
     assert.ok(text.includes(barBlock()), "a sync brief has no altitude line");
     assert.ok(ALTITUDES.every((line) => !text.includes(line)));
@@ -3113,11 +3113,12 @@ const openIntegration = async (f: Fixture, closed = false) => {
 
 let fixCounter = 0;
 
-// A recorded fix commit; metadata makes it a review fix of the named round, none makes it a sync repair.
+// A recorded fix commit; metadata makes it a review fix of the named round, none makes it a plain fix.
 const recordFix = async (
   f: Fixture,
   commit: string,
-  reviewFix?: { review?: string; round?: number; generation?: number }
+  reviewFix?: { findings?: string[] },
+  reason = "repair"
 ) => {
   fixCounter += 1;
   await appendRecords(
@@ -3129,13 +3130,13 @@ const recordFix = async (
       data: {
         phase: "fix",
         commit,
-        reason: "repair",
+        reason,
         ...(reviewFix && {
           reviewFix: {
-            review: reviewFix.review ?? CODE_REVIEW,
-            round: reviewFix.round ?? 1,
-            generation: reviewFix.generation ?? 1,
-            findings: ["R1-F001"],
+            review: CODE_REVIEW,
+            round: 1,
+            generation: 1,
+            findings: reviewFix.findings ?? ["R1-F001"],
             from: SHA("b"),
           },
         }),
@@ -3151,6 +3152,11 @@ interface CodeRoundSeed {
   confirmationOnly?: boolean;
   /** `false` leaves a pending round: round.json without findings. */
   finalized?: boolean;
+  /** `false` leaves a round whose only slot failed. */
+  done?: boolean;
+  /** The ledger seq at which the round started. */
+  startSeq?: number;
+  findings?: JsonValue[];
   roundFile?: "malformed" | "directory";
   target?: { base: string; head: string };
 }
@@ -3164,6 +3170,9 @@ const seedCodeRound = (
     generation = 1,
     confirmationOnly = false,
     finalized = true,
+    done = true,
+    startSeq = 0,
+    findings = [],
     roundFile,
     target = { base: SHA("a"), head: SHA("b") },
   }: CodeRoundSeed = {}
@@ -3194,7 +3203,7 @@ const seedCodeRound = (
         cap: 3,
         roster: [],
         scope: confirmationOnly ? "Confirmation round" : "Full review",
-        startSeq: 0,
+        startSeq,
         spec: {
           path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
           hash: "sha256:spec",
@@ -3208,23 +3217,30 @@ const seedCodeRound = (
   if (!confirmationOnly) {
     fs.writeFileSync(
       path.join(slots, "reviewer.json"),
-      JSON.stringify({ slot: "reviewer", state: "done" })
+      JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
     );
   }
 
   if (finalized) {
     fs.writeFileSync(
       path.join(dir, "findings.json"),
-      JSON.stringify({ review, round, failed: [], findings: [] })
+      JSON.stringify({ review, round, failed: [], findings })
     );
   }
 };
 
 const withTextField = withFields({ text: textCheck });
 
-const CODE_OWED = {
-  owed: { kind: "code", review: CODE_REVIEW, round: 1, generation: 1 },
-};
+const codeOwed = (round: number, ...commits: string[]) => ({
+  owed: { kind: "code", review: CODE_REVIEW, round, commits },
+});
+
+const CODE_OWED = codeOwed(1, SHA("e"));
+
+const codeNote = (...commits: string[]) =>
+  `kind code; commits=${commits.join(",")}`;
+
+const startedNow = (f: Fixture) => foldLedger(f.session).lastSeq;
 
 test("owed lite code: a fix of the reviewed round is owed until a note lands, and a later confirmation-only round leaves it owed", async () => {
   const f = await fixture();
@@ -3240,51 +3256,77 @@ test("owed lite code: a fix of the reviewed round is owed until a note lands, an
     seedCodeRound(f, 2, { confirmationOnly: true });
     assert.deepEqual(owedCode(f), CODE_OWED);
 
-    // A note of the old grammar still clears the debt: only its key counts.
-    await liteNote(f, CODE_REVIEW, 1);
+    // A bare note, a malformed list, an unrecorded commit and a note of the other kind clear nothing.
+    for (const [index, text] of [
+      "kind code",
+      "checked",
+      `kind code; commits=${SHA("e")},`,
+      codeNote(SHA("1")),
+      `kind sync; commits=${SHA("e")}`,
+    ].entries()) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+      await liteNote(f, CODE_REVIEW, 1, index + 1, text);
+      assert.deepEqual(owedCode(f), CODE_OWED, text);
+    }
+
+    // An unrecorded commit beside a recorded one does not stop the recorded one from clearing.
+    await liteNote(f, CODE_REVIEW, 1, 9, codeNote(SHA("1"), SHA("e")));
     assert.deepEqual(owedCode(f), {});
   } finally {
     f.cleanup();
   }
 });
 
-for (const [label, later] of [
-  ["a later full round", {}],
-  ["a later pending round", { finalized: false }],
-  ["a later round file that cannot be parsed", { roundFile: "malformed" }],
+for (const [label, later, owes] of [
+  ["a later full round that read the fix owes none", {}, false],
+  [
+    "a later unfinished round that will read the fix owes none",
+    { finalized: false },
+    false,
+  ],
+  [
+    "a later unfinished round file that cannot be parsed owes none",
+    { finalized: false, roundFile: "malformed" },
+    false,
+  ],
+  [
+    "a later finalized round with no done slot keeps the fix owed",
+    { done: false },
+    true,
+  ],
 ] as const) {
-  test(`owed lite code: ${label} reviews the fixes, so none is owed`, async () => {
+  test(`owed lite code: ${label}`, async () => {
     const f = await fixture();
 
     try {
       await openIntegration(f);
       seedCodeRound(f, 1);
       await recordFix(f, SHA("e"), {});
-      seedCodeRound(f, 2, later);
-      assert.deepEqual(owedCode(f), {});
+      seedCodeRound(f, 2, { ...later, startSeq: startedNow(f) });
+      assert.deepEqual(owedCode(f), owes ? CODE_OWED : {});
     } finally {
       f.cleanup();
     }
   });
 }
 
-test("owed lite code: a fix of an earlier round, an earlier generation or another review is not owed for the reviewed round", async () => {
+test("owed lite code: every fix after the reviewed round's start is owed, plain or not, until a note names it", async () => {
   const f = await fixture();
 
   try {
     await openIntegration(f);
-    seedCodeRound(f, 1);
-    seedCodeRound(f, 2, { generation: 2 });
-    await recordFix(f, SHA("e"), { round: 1 });
-    await recordFix(f, SHA("f"), { round: 2, generation: 1 });
-    await recordFix(f, SHA("d"), { round: 2, generation: 2, review: "code-x" });
-    await recordFix(f, SHA("c"));
-    assert.deepEqual(owedCode(f), {});
+    await recordFix(f, SHA("e"), {});
 
-    await recordFix(f, SHA("9"), { round: 2, generation: 2 });
-    assert.deepEqual(owedCode(f), {
-      owed: { ...CODE_OWED.owed, round: 2, generation: 2 },
-    });
+    // The round started before the next fix landed and finalized after it, so only the earlier fix was read.
+    const startSeq = startedNow(f);
+
+    await recordFix(f, SHA("f"));
+    seedCodeRound(f, 1, { startSeq });
+    await recordFix(f, SHA("d"), {});
+    assert.deepEqual(owedCode(f), codeOwed(1, SHA("f"), SHA("d")));
+
+    await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("f")));
+    assert.deepEqual(owedCode(f), codeOwed(1, SHA("d")));
   } finally {
     f.cleanup();
   }
@@ -3384,17 +3426,15 @@ const sectionLines = (value: { [key: string]: JsonValue } | null) =>
     .split("\n")
     .filter((line) => line.startsWith("=== "));
 
-test("fix-review-lite without a target renders owed code debt with one diff section per review-fix commit and the code note skeleton", async () => {
+test("fix-review-lite without a target renders owed code debt with one diff section per fix commit and a note skeleton that clears only those", async () => {
   const f = await fixture();
 
   try {
     await openIntegration(f);
     seedCodeRound(f, 1);
     await recordFix(f, SHA("e"), {});
-    await recordFix(f, SHA("f"), {});
-    // A repair commit carries no review-fix metadata, so no section names it.
-    await recordFix(f, SHA("c"));
-    const calls = codeGitStub(f);
+    await recordFix(f, SHA("f"));
+    codeGitStub(f);
 
     const { exit, value, text } = await brief(f, null);
 
@@ -3402,18 +3442,28 @@ test("fix-review-lite without a target renders owed code debt with one diff sect
     assert.equal(value?.["review"], CODE_REVIEW);
     assert.equal(value?.["round"], 1);
     assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:1");
-    assert.match(
-      narrow(narrow(value?.["noteSkeleton"], jsonObject)["data"], withTextField)
-        .text,
-      /^kind code$/u
-    );
+
+    const skeleton = narrow(
+      narrow(value?.["noteSkeleton"], jsonObject)["data"],
+      withTextField
+    ).text;
+
+    assert.equal(skeleton, codeNote(SHA("e"), SHA("f")));
 
     const sections = sectionLines(value);
 
     assert.equal(sections.length, 2, sections.join("\n"));
-    assert.equal(sections[0]?.includes(SHA("e")), true);
-    assert.equal(sections[1]?.includes(SHA("f")), true);
-    assert.ok(!calls.flat().some((arg) => arg.includes(SHA("c"))));
+    assert.equal(sections[0]?.includes(`${SHA("e")} against its first`), true);
+    assert.equal(sections[1]?.includes(`${SHA("f")} against its first`), true);
+
+    // A fix that lands between the render and the note stays owed.
+    await recordFix(f, SHA("c"));
+    await liteNote(f, CODE_REVIEW, 1, 1, skeleton);
+    assert.deepEqual(owedCode(f), codeOwed(1, SHA("c")));
+
+    // A note that also names the commit made for the pass's claims clears it.
+    await liteNote(f, CODE_REVIEW, 1, 2, codeNote(SHA("e"), SHA("c")));
+    assert.deepEqual(owedCode(f), {});
   } finally {
     f.cleanup();
   }
@@ -3517,7 +3567,7 @@ test("fix-review-lite renders the integration review again after a note, with th
     await openIntegration(f);
     seedCodeRound(f, 1);
     await recordFix(f, SHA("e"), {});
-    await liteNote(f, CODE_REVIEW, 1);
+    await liteNote(f, CODE_REVIEW, 1, 1, codeNote(SHA("e")));
     codeGitStub(f);
 
     const none = await brief(f, null);
@@ -3660,6 +3710,177 @@ test("fix-review-lite code brief: only an integration or worktree review is chec
 
     assert.equal(rendered.exit, 0, rendered.output.summary);
     assert.equal(rendered.value?.["review"], worktree);
+    assert.deepEqual(
+      narrow(rendered.value?.["noteSkeleton"], jsonObject)["data"],
+      { text: "kind code" }
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: fix commit questions
+
+const TERSE = "bounds check added";
+
+const rule = async (f: Fixture, subject: string, ruling = "accepted") => {
+  await f.add("ruling", {
+    subject,
+    ruling,
+    rationale: TERSE,
+    ...(subject.startsWith("review:") && { fix: "proposed" }),
+  });
+};
+
+// A cycle the lead still works on: a brief record, an issue ruling and a report file, with no verification record.
+const openCycle = async (f: Fixture) => {
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "brief-2",
+      data: { phase: "verification-brief", cycle: 2, briefs: [] },
+    },
+    f.deps
+  );
+  await rule(f, "verification:2:V1");
+  await rule(f, "verification:2:V2", "rejected");
+  const cycle = path.join(f.session, "verification/2");
+
+  fs.mkdirSync(cycle, { recursive: true });
+  fs.writeFileSync(path.join(cycle, "report.txt"), "# Report");
+};
+
+// A later cycle whose only record targets another tree.
+const otherTreeCycle = async (f: Fixture) => {
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: "other-3",
+      data: {
+        phase: "verification",
+        cycle: 3,
+        outcome: "no-op",
+        head: SHA("b"),
+        reason: "other tree",
+        open: [],
+        target: "other",
+      },
+    },
+    f.deps
+  );
+  await rule(f, "verification:3:V1");
+};
+
+for (const route of ["code", "sync"] as const) {
+  test(`fix-review-lite ${route} brief: a plain fix asks its reason and the current cycle's accepted issues with their reports`, async () => {
+    const f = await fixture();
+
+    try {
+      if (route === "sync") {
+        await reviewed(f);
+        await syncedIntegration(f);
+      } else {
+        await openIntegration(f);
+        seedCodeRound(f, 1);
+      }
+
+      await openCycle(f);
+      await otherTreeCycle(f);
+      await recordFix(f, SHA("9"), undefined, "guard the empty list");
+
+      if (route === "sync") {
+        syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+      } else {
+        codeGitStub(f);
+      }
+
+      const { exit, value, text } = await brief(f, null);
+
+      assert.equal(exit, 0, text);
+      assert.ok(text.includes(`- verification:2:V1: ${TERSE}`), text);
+      assert.ok(!text.includes("verification:2:V2"));
+      assert.ok(!text.includes("verification:3:V1"));
+      assert.ok(
+        text.includes(`- Plain fix \`${SHA("9")}\`: guard the empty list`)
+      );
+      assert.ok(
+        text.includes(path.join(f.session, "verification/2/report.txt"))
+      );
+      assert.ok(
+        sectionLines(value).some((line) =>
+          line.includes(`${SHA("9")} against its first parent`)
+        )
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
+test("fix-review-lite code brief: a batched review fix asks its named finding and the cycle's issues", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1, {
+      findings: [
+        {
+          id: "R1-F001",
+          severity: "SHOULD",
+          locus: "src/work.ts:L1",
+          defect: "The list is unchecked",
+          proposedFix: "Check the list",
+          sources: ["reviewer"],
+        },
+      ],
+    });
+    await rule(f, `review:${CODE_REVIEW}:R1-F001`);
+    await openCycle(f);
+    await recordFix(f, SHA("e"), {});
+    codeGitStub(f);
+
+    const { exit, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.ok(text.includes("- R1-F001 SHOULD"), text);
+    assert.ok(text.includes("- verification:2:V1"));
+    assert.ok(!text.includes("- Plain fix"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite sync brief: a repair is briefed alone once the merge and an earlier repair are named", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    await syncedIntegration(f);
+    await recordFix(f, SHA("8"));
+    await appendRecords(
+      f.session,
+      {
+        kind: "note",
+        by: "orchestrator",
+        key: `sync-review:${SHA("c")}:1`,
+        data: { text: `kind sync; commits=${SHA("c")},${SHA("8")}` },
+      },
+      f.deps
+    );
+    await recordFix(f, SHA("9"));
+    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.deepEqual(narrow(value?.["noteSkeleton"], jsonObject)["data"], {
+      text: `kind sync; commits=${SHA("9")}`,
+    });
+    assert.equal(sectionLines(value).length, 1);
   } finally {
     f.cleanup();
   }

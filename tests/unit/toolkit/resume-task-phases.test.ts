@@ -166,7 +166,7 @@ test("resume offers the next task until every task has landed, then asks for che
     await s.evidence(head, 0);
     assert.deepEqual(
       await s.resume(),
-      view("continue", "verification-pending", "brief verifier")
+      view("continue", "cleanup-pending", "test-cleanup")
     );
   } finally {
     s.f.cleanup();
@@ -200,7 +200,7 @@ test("resume lets a waiver of one failing command pass it, and holds a second fa
 
     assert.deepEqual(
       await s.resume(),
-      view("continue", "verification-pending", "brief verifier"),
+      view("continue", "cleanup-pending", "test-cleanup"),
       "the waiver excuses the failing command"
     );
 
@@ -224,7 +224,7 @@ const integratedBoth = async (s: Session) => {
   await s.integrate("T2", await s.finish("T2"));
 };
 
-test("resume walks checks, verification, cleanup and review once every task is integrated", async () => {
+test("resume walks checks, cleanup, verification and review once every task is integrated", async () => {
   const s = await resumeSession();
 
   try {
@@ -249,47 +249,12 @@ test("resume walks checks, verification, cleanup and review once every task is i
     await s.evidence(head);
     assert.deepEqual(
       await s.resume(),
-      view("continue", "verification-pending", "brief verifier")
+      view("continue", "cleanup-pending", "test-cleanup")
     );
 
     const commit = await s.git.run(["git", "rev-parse", "HEAD"], {
       cwd: s.integration,
     });
-
-    fs.mkdirSync(path.join(s.f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(s.f.session, "verification/report.txt"), "# R");
-    fs.writeFileSync(
-      path.join(s.f.session, "verification/claims.json"),
-      JSON.stringify({
-        rows: [
-          {
-            id: "C1",
-            req: "REQ-1",
-            claim: "file works",
-            grade: "inspected",
-            source: ["src/file.ts"],
-          },
-        ],
-      })
-    );
-    await s.add(
-      "integrate",
-      {
-        phase: "verification",
-        cycle: 1,
-        outcome: "partial",
-        head: commit.stdout.trim(),
-        reason: "verified",
-        open: [],
-        report: "verification/report.txt",
-        claims: ["verification/claims.json"],
-      },
-      "orchestrator"
-    );
-    assert.deepEqual(
-      await s.resume(),
-      view("continue", "cleanup-pending", "test-cleanup")
-    );
 
     // A cleanup commit moves HEAD, so its checkpoint holds while the checks run again.
     fs.mkdirSync(path.join(s.integration, "tests"), { recursive: true });
@@ -310,6 +275,17 @@ test("resume walks checks, verification, cleanup and review once every task is i
     );
 
     await s.evidence(await s.tree(s.integration));
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "verification-pending", "brief verifier", "checkpoint")
+    );
+
+    // The verifier is out: the review starts without its record.
+    await s.add("integrate", {
+      phase: "verification-brief",
+      cycle: 1,
+      briefs: [".state/briefs/verifier.md"],
+    });
     assert.deepEqual(
       await s.resume(),
       view("review", "review-pending", "review run", "checkpoint")

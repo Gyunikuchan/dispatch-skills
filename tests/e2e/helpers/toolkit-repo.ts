@@ -21,6 +21,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   appendRecords,
@@ -442,7 +443,10 @@ const repoAt = async (root: string, bind: boolean) => {
               phase: "verification",
               cycle: 1,
               outcome: "no-op",
-              head: opened.data["base"],
+              head: git(
+                ["rev-parse", "HEAD"],
+                path.join(target, ".state/worktrees/integration")
+              ),
               reason: "fixture",
               open: [],
             },
@@ -704,7 +708,7 @@ export const recordPassingChecks = async (r: {
   }
 };
 
-// The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact.
+// The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact, and notes its lite review.
 export const ruleFixesUnaffected = async (
   r: Pick<
     Awaited<ReturnType<typeof toolkitRepo>>,
@@ -717,9 +721,26 @@ export const ruleFixesUnaffected = async (
     (record) => record.kind === "integrate" && record.data.phase === "fix"
   );
 
-  for (const { data } of fixes) {
-    const commit = narrow(defined(data["commit"]), text);
+  const commits = fixes.map(({ data }) =>
+    narrow(defined(data["commit"]), text)
+  );
 
+  if (commits.length > 0) {
+    await appendRecords(
+      r.session,
+      {
+        kind: "note",
+        by: "orchestrator",
+        key: `fix-review-lite:code-integration:1:${nextNoteOrdinal(foldLedger(r.session).records, "fix-review-lite:code-integration:1:")}`,
+        data: {
+          text: `kind code; commits=${commits.join(",")}; raised 0; confirmed 0; rejected none`,
+        },
+      },
+      r.deps
+    );
+  }
+
+  for (const commit of commits) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
     await appendRecords(
       r.session,

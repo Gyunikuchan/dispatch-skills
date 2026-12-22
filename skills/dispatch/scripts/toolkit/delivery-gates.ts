@@ -1,9 +1,7 @@
 import { isRecord } from "../lib/json.ts";
-import type { JsonObject } from "../lib/json.ts";
 import { boundRejections, roundApplies } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import { liteNoteSkeleton, nextNoteOrdinal } from "./domain/fix-review-lite.ts";
-import { INTEGRATION_REVIEW, syncReviewKeyPrefix } from "./domain/ids.ts";
+import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
   effectiveSeverity,
   findingRulings,
@@ -17,7 +15,7 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { admission } from "./findings.ts";
-import { owedCodeRound } from "./fix-review-lite.ts";
+import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
 import { gitOk, headTree, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -25,7 +23,9 @@ import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentRuntimeVerification,
   generatedPaths,
+  isIntegrationTarget,
   owedSyncReview,
+  verifierOut,
 } from "./integration-state.ts";
 import { codeReviewOwed } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
@@ -55,9 +55,7 @@ export interface DeliveryBlock {
   route: DeliveryRoute;
   message?: string;
   evidence?: string;
-  /** The record that clears the block, for a refusal to carry. */
-  skeleton?: JsonObject;
-  /** The reviewed round whose review fixes still lack a lite review. */
+  /** The reviewed round whose later fix commits still lack a lite review. */
   owedLite?: OwedLite;
 }
 
@@ -383,30 +381,23 @@ const checksBlock = (
 };
 
 const syncReviewBlock = (
-  fold: Fold,
   owed: NonNullable<ReturnType<typeof owedSyncReview>>
-): DeliveryBlock => {
-  const prefix = syncReviewKeyPrefix(owed.merge);
+): DeliveryBlock => ({
+  reason: "sync-review-required",
+  route: "sync-review-pending",
+  message: `Sync merge ${owed.merge} needs a lite review; run brief fix-review-lite, rule on its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${[
+    ...owed.paths.map((file) => `resolved ${file}`),
+    ...owed.repairs.map((commit) => `repair ${commit}`),
+  ].join(", ")}`,
+});
 
-  // An earlier note of this merge keeps its key, so a review owed again after a later repair takes the next number.
-  const key = `${prefix}${nextNoteOrdinal(fold.records, prefix)}`;
-
-  return {
-    reason: "sync-review-required",
-    route: "sync-review-pending",
-    message: `Sync merge ${owed.merge} needs a lite review; run brief fix-review-lite, rule on its claims, append the filled skeleton note, then rerun worktree deliver; owed for ${[
-      ...owed.paths.map((file) => `resolved ${file}`),
-      ...owed.repairs.map((commit) => `repair ${commit}`),
-    ].join(", ")}`,
-    skeleton: liteNoteSkeleton("sync", key),
-  };
-};
-
-const owedCodeBlock = (owed: OwedLite): DeliveryBlock => ({
+const owedCodeBlock = (
+  owed: Extract<OwedLite, { kind: "code" }>
+): DeliveryBlock => ({
   reason: "fix-review-lite-required",
   route: "fix-review-lite-pending",
   owedLite: owed,
-  message: `Review fixes of round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the filled skeleton note, then rerun worktree deliver`,
+  message: `Fixes after review round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${owed.commits.join(", ")}`,
 });
 
 // SECTION: predicate
@@ -462,18 +453,39 @@ export const deliveryReadiness = async (
     return missingBlock;
   }
 
-  const owed = owedSyncReview(fold, generatedPaths(plan));
+  // A lite review can move the integration tree, so both precede the proof gates and the inspection and manual-complete rows.
+  const owed = owedSyncReview(
+    fold,
+    generatedPaths(plan),
+    reviewedSeqOf(ctx.session, fold)
+  );
 
   if (owed) {
-    return syncReviewBlock(fold, owed);
+    return syncReviewBlock(owed);
+  }
+
+  const { owed: owedCode } = owedCodeRound(ctx.session, fold);
+
+  if (owedCode?.kind === "code") {
+    return owedCodeBlock(owedCode);
   }
 
   if (!currentRuntimeVerification(fold, opening)) {
+    const recorded = fold.records.some(
+      (row) =>
+        row.seq > opening &&
+        isPhase(row, "integrate", "verification") &&
+        isIntegrationTarget(row)
+    );
+
     return {
       reason: "verification-required",
-      route: openRechecks(fold, opening).length
-        ? "verification-pending"
-        : "review-settled",
+      route:
+        !recorded ||
+        verifierOut(fold, opening) ||
+        openRechecks(fold, opening).length > 0
+          ? "verification-pending"
+          : "review-settled",
     };
   }
 
@@ -497,13 +509,6 @@ export const deliveryReadiness = async (
     };
   }
 
-  // A lite review can move the integration tree, so it precedes the inspection and manual-complete rows.
-  const { owed: owedCode } = owedCodeRound(ctx.session, fold);
-
-  if (owedCode) {
-    return owedCodeBlock(owedCode);
-  }
-
   return missingBlock;
 };
 
@@ -519,8 +524,7 @@ export const deliveryGates = async (
   if (block) {
     refuse(
       present(block.reason, "the refusal reason of a delivery block"),
-      block.message,
-      block.skeleton
+      block.message
     );
   }
 

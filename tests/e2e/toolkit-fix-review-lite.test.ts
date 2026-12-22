@@ -179,8 +179,6 @@ const SYNC_FILES = {
   "second.txt": "second\n",
 };
 
-const SYNC_SKELETON_TEXT = "kind sync";
-
 // One integrated increment: the writer changes src/file.ts and the integration holds it.
 const integratedRepo = async (files: Record<string, string> = SYNC_FILES) => {
   const r = await toolkitRepo(planSource, files);
@@ -269,8 +267,6 @@ const syncBrief = async (r: Repo) => {
 const sectionTitles = (diff: string) =>
   diff.split("\n").filter((line) => line.startsWith("=== "));
 
-const CODE_SKELETON_TEXT = SYNC_SKELETON_TEXT.replace("kind sync", "kind code");
-
 const FIXED_FINDING = {
   id: "R1-F001",
   severity: "SHOULD",
@@ -337,14 +333,14 @@ const reviewFix = async (r: Repo, files: Record<string, string>) => {
   return r.git(["rev-parse", "HEAD"], r.integration);
 };
 
-const noteLite = async (r: Repo, key: string) => {
+const noteLite = async (r: Repo, key: string, commits: string) => {
   await appendRecords(
     r.session,
     {
       kind: "note",
       by: "orchestrator",
       key,
-      data: { text: "kind code; raised 0; confirmed 0; rejected none" },
+      data: { text: `${commits}; raised 0; confirmed 0; rejected none` },
     },
     r.deps
   );
@@ -712,25 +708,37 @@ test("brief fix-review-lite omits the content of a sensitive path that a repair 
   }
 });
 
-test("brief fix-review-lite without a target renders owed code debt with only the review-fix commits of the reviewed round, and the integration review ID renders again after a note", async () => {
+test("brief fix-review-lite without a target renders owed code debt with the review-fix and plain fix commits after the reviewed round, and the integration review ID renders again after a note", async () => {
   const r = await reviewedIntegration();
 
   try {
     const fixed = await reviewFix(r, { "keep.txt": "fixed\n" });
 
-    // A clean sync and a repair follow the fix; their commits are no review fixes.
+    fs.writeFileSync(path.join(r.integration, "plain.txt"), "plain\n");
+
+    const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
+
+    assert.equal(committed.exit, 0, JSON.stringify(committed));
+
+    const plain = r.git(["rev-parse", "HEAD"], r.integration);
+
+    // A clean sync and a repair follow the fixes; the repair is sync debt.
     callerCommit(r, { "other.txt": "changed\n" });
     expectRefusal(await deliver(r), "checks-required");
 
     const merge = r.git(["rev-parse", "HEAD"], r.integration);
 
-    await repair(r, { "second.txt": "repaired\n" });
+    const repaired = await repair(r, { "second.txt": "repaired\n" });
 
     // The owed sync review comes first.
     const synced = await syncBrief(r);
 
     assert.equal(synced.value["merge"], merge);
-    await noteLite(r, `sync-review:${merge}:1`);
+    await noteLite(
+      r,
+      `sync-review:${merge}:1`,
+      `kind sync; commits=${repaired}`
+    );
 
     const { value, brief, diff } = await syncBrief(r);
 
@@ -741,18 +749,24 @@ test("brief fix-review-lite without a target renders owed code debt with only th
       kind: "note",
       by: "orchestrator",
       key: "fix-review-lite:code-integration:1:1",
-      data: { text: CODE_SKELETON_TEXT },
+      data: { text: `kind code; commits=${fixed},${plain}` },
     });
     assert.ok(brief.includes("R1-F001"));
 
     const titles = sectionTitles(diff);
 
-    assert.equal(titles.length, 1, titles.join("\n"));
+    assert.equal(titles.length, 2, titles.join("\n"));
     assert.ok(defined(titles[0]).includes(fixed));
+    assert.ok(defined(titles[1]).includes(plain));
     assert.match(diff, /^\+fixed$/mu);
+    assert.match(diff, /^\+plain$/mu);
     assert.doesNotMatch(diff, /^\+(?:changed|repaired|resolved)$/mu);
 
-    await noteLite(r, "fix-review-lite:code-integration:1:1");
+    await noteLite(
+      r,
+      "fix-review-lite:code-integration:1:1",
+      `kind code; commits=${fixed},${plain}`
+    );
     expectRefusal(
       await r.run(["brief", "fix-review-lite"]),
       "nothing-to-review"

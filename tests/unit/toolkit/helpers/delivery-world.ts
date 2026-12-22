@@ -274,7 +274,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
       phase: "verification",
       cycle: 1,
       outcome: "no-op",
-      head: base,
+      head: source,
       reason: "fixture",
       open: [],
     });
@@ -410,7 +410,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
         phase: "verification",
         cycle: 1,
         outcome: "no-op",
-        head: base,
+        head: await git(integration, "rev-parse", "HEAD"),
         reason: "fixture",
         open: [],
       },

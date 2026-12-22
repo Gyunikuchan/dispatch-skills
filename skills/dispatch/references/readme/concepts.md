@@ -46,7 +46,7 @@ Any retained agent may be continued for related follow-ups while its context is 
 
 1. **Plan & tasks:** After spec settlement and scope grounding, the plan defines tasks with owned paths, prerequisites, criteria, and checks. Ready tasks run in isolated worktrees (concurrently up to `write-concurrency`, default `5`).
 2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order. The agent passes `--no-check` to skip the plan checks there unless a task not yet launched depends on a landed one.
-3. **Verify, clean up & review:** Dispatch runs every plan check once on the integrated tree, then runtime verification, test cleanup (parallel lanes on a large diff) and code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
+3. **Clean up, then verify & review:** Dispatch runs every plan check once on the integrated tree, then test cleanup (parallel lanes on a large diff), then runtime verification and code review at the same time. Their accepted fixes land as one batch, review signs off first and verification second. A later fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
 4. **Recover safely:** Interruptions resume from retained handles without relaunching duplicate writers, and already-delivered sources return the recorded outcome.
 
 ## Session folder
@@ -59,7 +59,7 @@ Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 ## What Dispatch verifies
 
-Dispatch records evidence for every plan criterion, verifies runtime behavior, cleans up redundant tests, and runs final checks and code review before reporting completion. Open decisions or failed checks are surfaced explicitly rather than marked complete.
+Dispatch records evidence for every plan criterion, cleans up redundant tests, verifies runtime behavior alongside code review, and runs final checks before reporting completion. Open decisions or failed checks are surfaced explicitly rather than marked complete.
 
 Internal task and integration commits stay in Dispatch's worktrees; final delivery lands the verified source as **one local commit** on your current branch (no push or PR; see [design delivery](implement.md#design-delivery) for increments). Review with `git show`, undo with `git revert`, or restore any file from `refs/dispatch/<id>/delivered-source` with `git restore --source=refs/dispatch/<id>/delivered-source -- <path>`.
 

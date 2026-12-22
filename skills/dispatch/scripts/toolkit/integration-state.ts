@@ -1,7 +1,10 @@
 import { containedSessionPath } from "./contained-path.ts";
+import { parseCommitNote } from "./domain/fix-review-lite.ts";
 import {
+  INTEGRATION_REVIEW,
   LATE_FIX_SUBJECT,
   lateFixSubject,
+  parseLiteNoteKey,
   SYNC_REVIEW_KEY,
   VERIFICATION_SUBJECT,
 } from "./domain/ids.ts";
@@ -131,54 +134,72 @@ interface OwedSyncReview {
   merge: string;
   /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */
   paths: string[];
-  /** Repair commits made after the sync and before the next one. */
+  /** Owed repair commits made after the sync and before the next one. */
   repairs: string[];
 }
 
 /** A fix commit without review-fix metadata, made after a sync: it repairs the merged content. */
-const isSyncRepair = (row: LedgerRecord) =>
+export const isSyncRepair = (row: LedgerRecord) =>
   isPhase(row, "integrate", "fix") && !Object.hasOwn(row.data, "reviewFix");
 
-/** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set owes every resolved path. */
+/** The lite note kind that a key of the integration takes; undefined for any other key. */
+const integrationNoteKind = (key: string) => {
+  if (parseLiteNoteKey(key)?.review === INTEGRATION_REVIEW) {
+    return "code";
+  }
+
+  return SYNC_REVIEW_KEY.parse(key) === null ? undefined : "sync";
+};
+
+/** The commits that the code and sync lite notes of the integration name: both debt routes read this one set. */
+export const liteCoveredCommits = (fold: Fold) =>
+  new Set(
+    fold.records.flatMap((row) => {
+      if (row.kind !== "note") {
+        return [];
+      }
+
+      const note = parseCommitNote(row.data["text"]);
+
+      return note && note.kind === integrationNoteKind(row.key)
+        ? note.commits
+        : [];
+    })
+  );
+
+/** The oldest sync whose lite review is owed: a hand-resolved path until a note names the merge, or a repair commit until a note names it or a full round after it (`reviewedSeq`) reads it. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set owes every resolved path. */
 export const owedSyncReview = (
   fold: Fold,
-  generated: ReadonlySet<string>
+  generated: ReadonlySet<string>,
+  reviewedSeq: number
 ): OwedSyncReview | undefined => {
   const synced = syncedRecords(fold);
+  const covered = liteCoveredCommits(fold);
 
   for (const [index, sync] of synced.entries()) {
     const end = synced[index + 1]?.seq ?? Number.POSITIVE_INFINITY;
     const merge = textValue(sync.data["merge"]);
 
     // A clean sync records no `resolved` field.
-    const paths = (
-      Object.hasOwn(sync.data, "resolved")
-        ? stringList(sync.data["resolved"])
-        : []
-    ).filter((file) => !generated.has(file));
+    const paths =
+      Object.hasOwn(sync.data, "resolved") && !covered.has(merge)
+        ? stringList(sync.data["resolved"]).filter(
+            (file) => !generated.has(file)
+          )
+        : [];
 
-    const repairRows = fold.records.filter(
-      (row) => row.seq > sync.seq && row.seq < end && isSyncRepair(row)
-    );
+    const repairs = fold.records
+      .filter(
+        (row) =>
+          row.seq > Math.max(sync.seq, reviewedSeq) &&
+          row.seq < end &&
+          isSyncRepair(row)
+      )
+      .map((row) => textValue(row.data["commit"]))
+      .filter((commit) => !covered.has(commit));
 
-    const latestOwed = Math.max(
-      paths.length > 0 ? sync.seq : 0,
-      ...repairRows.map((row) => row.seq)
-    );
-
-    const reviewed = fold.records.some(
-      (row) =>
-        row.seq > latestOwed &&
-        row.kind === "note" &&
-        SYNC_REVIEW_KEY.parse(row.key)?.["merge"] === merge
-    );
-
-    if (latestOwed > 0 && !reviewed) {
-      return {
-        merge,
-        paths,
-        repairs: repairRows.map((row) => textValue(row.data["commit"])),
-      };
+    if (paths.length > 0 || repairs.length > 0) {
+      return { merge, paths, repairs };
     }
   }
 
@@ -242,16 +263,43 @@ export const pendingIntegration = (fold: Fold) =>
 export const isIntegrationTarget = (row: LedgerRecord) =>
   row.data["target"] !== "other";
 
+/** The cycle that a `verification:<cycle>:V<n>` subject names; NaN for any other subject. */
+const subjectCycle = (subject: unknown) =>
+  Number(VERIFICATION_SUBJECT.parse(subject)?.["cycle"]);
+
+/** The highest cycle that a verification record, a verifier brief or an issue ruling after the opening names, without a cycle whose records all target another tree. */
+export const currentVerificationCycle = (fold: Fold) => {
+  const rows = fold.records.filter((row) => row.seq > openingSeq(fold));
+
+  const verifications = rows.filter((row) =>
+    isPhase(row, "integrate", "verification")
+  );
+
+  return rows
+    .flatMap((row) => {
+      if (row.kind === "ruling") {
+        return [subjectCycle(row.data["subject"])];
+      }
+
+      return isPhase(row, "integrate", "verification", "verification-brief")
+        ? [Number(row.data["cycle"])]
+        : [];
+    })
+    .filter(
+      (cycle) =>
+        Number.isInteger(cycle) &&
+        !concernsOtherTargetOnly(cycle, verifications)
+    )
+    .toSorted((a, b) => a - b)
+    .at(-1);
+};
+
 // A ruling on `verification:<cycle>:V<n>` spares integration proof only when every record of that cycle targets another tree; an unparsable subject, a cycle without records or mixed targets invalidates.
 const concernsOtherTargetOnly = (
-  ruling: LedgerRecord,
+  cycle: number,
   verifications: LedgerRecord[]
 ) => {
-  const cycle = VERIFICATION_SUBJECT.parse(ruling.data["subject"])?.["cycle"];
-
-  const ofCycle = verifications.filter(
-    (row) => cycle !== undefined && row.data["cycle"] === Number(cycle)
-  );
+  const ofCycle = verifications.filter((row) => row.data["cycle"] === cycle);
 
   return ofCycle.length > 0 && !ofCycle.some((row) => isIntegrationTarget(row));
 };
@@ -281,7 +329,7 @@ export const currentRuntimeVerification = (fold: Fold, opening: number) => {
       row.kind === "ruling" &&
       VERIFICATION_SUBJECT.has(row.data["subject"]) &&
       row.data["ruling"] === "accepted" &&
-      !concernsOtherTargetOnly(row, verifications)
+      !concernsOtherTargetOnly(subjectCycle(row.data["subject"]), verifications)
   );
 
   // A re-check after the proof asks for a newer proof until `isRecheckClosed` holds.
@@ -294,6 +342,49 @@ export const currentRuntimeVerification = (fold: Fold, opening: number) => {
 
   return invalidated || rechecking ? undefined : proof;
 };
+
+/** A verifier is out: a verifier brief follows both the opening and the latest integration-target verification record. */
+export const verifierOut = (fold: Fold, opening: number) => {
+  const recorded = fold.records.findLast(
+    (row) =>
+      isPhase(row, "integrate", "verification") && isIntegrationTarget(row)
+  );
+
+  return fold.records.some(
+    (row) =>
+      row.seq > Math.max(opening, recorded?.seq ?? 0) &&
+      isPhase(row, "integrate", "verification-brief")
+  );
+};
+
+/** The record field that holds the commit a phase moved the integration head to. */
+const HEAD_FIELDS = new Map([
+  ["fix", "commit"],
+  ["done", "commit"],
+  ["helper-cleanup", "commit"],
+  ["synced", "merge"],
+  ["test-cleanup", "to"],
+]);
+
+/** The seq of the record that advanced the head to the commit that `proof` names as tested; `opening` when no record between them holds that commit. */
+export const testedHeadSeq = (
+  fold: Fold,
+  opening: number,
+  proof: LedgerRecord
+) =>
+  fold.records.find((row) => {
+    if (
+      row.seq <= opening ||
+      row.seq >= proof.seq ||
+      row.kind !== "integrate"
+    ) {
+      return false;
+    }
+
+    const field = HEAD_FIELDS.get(textValue(row.data.phase));
+
+    return field !== undefined && row.data[field] === proof.data["head"];
+  })?.seq ?? opening;
 
 // SECTION: Late fixes
 export interface LateFix {
@@ -338,7 +429,7 @@ const unaffectedRuling = (
       row.data["ruling"] === "unaffected"
   );
 
-/** Fix commits after the first proof of the integration, each with its state; the proof gate never reads them. */
+/** Fix commits after the head that the first proof of the integration tested, each with its state; the proof gate never reads them. */
 export const lateFixes = (fold: Fold): LateFixes => {
   const warnings = new Set<string>();
   const otherWarnings: string[] = [];
@@ -370,14 +461,16 @@ export const lateFixes = (fold: Fold): LateFixes => {
   // The window opens like the proof gate reads: a no-op record counts only when no other record has an empty open list.
   const proofs = verifications.filter((row) => emptyOpen(row));
 
-  const start =
+  const proof =
     proofs.find((row) => row.data["outcome"] !== "no-op") ?? proofs.at(0);
+
+  const start = proof && testedHeadSeq(fold, opening.seq, proof);
 
   const fixes = rows
     .filter(
       (row) =>
         start !== undefined &&
-        row.seq > start.seq &&
+        row.seq > start &&
         isPhase(row, "integrate", "fix")
     )
     .map((fix): LateFix => {
@@ -463,15 +556,6 @@ export const lateFixes = (fold: Fold): LateFixes => {
 };
 
 // SECTION: Re-check closure
-/** The record field that holds the commit a phase moved the integration head to. */
-const HEAD_FIELDS = new Map([
-  ["fix", "commit"],
-  ["done", "commit"],
-  ["helper-cleanup", "commit"],
-  ["synced", "merge"],
-  ["test-cleanup", "to"],
-]);
-
 /** The commit that the records after the re-check advanced the head to, oldest first. */
 const advancedHeads = (fold: Fold, recheck: LedgerRecord) =>
   fold.records.flatMap((row) => {

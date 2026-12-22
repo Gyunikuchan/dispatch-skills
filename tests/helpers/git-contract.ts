@@ -895,6 +895,18 @@ export const scenarios: readonly Scenario[] = [
       }),
       git(["diff", "--name-only", "HEAD", "HEAD"], { stdout: "" }),
       git(["diff", "--name-only", "<c1>", "nope"], fails(128, "")),
+      git(
+        [
+          "diff-tree",
+          "--no-commit-id",
+          "--name-only",
+          "-r",
+          "--no-renames",
+          "-z",
+          "<c2>",
+        ],
+        { stdout: "a.txt\0d/x.txt\0new.txt\0u/1.txt\0u/2.txt\0" }
+      ),
     ],
   },
   {

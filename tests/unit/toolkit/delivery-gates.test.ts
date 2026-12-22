@@ -18,7 +18,10 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
+import {
+  present,
+  textValue,
+} from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
@@ -409,6 +412,28 @@ const build = async (plan = PLAN) => {
       }),
     });
 
+  // A lite note that names every recorded fix and sync merge, so neither route owes a review.
+  const coverFixes = async () => {
+    const commits = foldLedger(f.session).records.flatMap((row) => {
+      if (row.kind !== "integrate") {
+        return [];
+      }
+
+      if (row.data.phase === "fix") {
+        return [textValue(row.data["commit"])];
+      }
+
+      return row.data.phase === "synced" ? [textValue(row.data["merge"])] : [];
+    });
+
+    await append(
+      "note",
+      `sync-review:${MERGE}:${(counter += 1)}`,
+      { text: `kind sync; commits=${commits.join(",")}` },
+      "orchestrator"
+    );
+  };
+
   const sync = async (resolved?: string[], merge = MERGE) => {
     await append("integrate", unique("synced"), {
       phase: "synced",
@@ -437,7 +462,7 @@ const build = async (plan = PLAN) => {
     );
 
   // A verification of the current head: the proof that the runtime gate reads.
-  const verify = async (open: string[] = []) =>
+  const verify = async (open: string[] = [], head = script.head) =>
     await append(
       "integrate",
       unique("verification"),
@@ -445,12 +470,19 @@ const build = async (plan = PLAN) => {
         phase: "verification",
         cycle: 1,
         outcome: open.length ? "partial" : "no-op",
-        head: script.head,
+        head,
         reason: "fixture",
         open,
       },
       "orchestrator"
     );
+
+  const brief = async () =>
+    await append("integrate", unique("brief"), {
+      phase: "verification-brief",
+      cycle: 1,
+      briefs: [".state/briefs/verifier.md"],
+    });
 
   const recheck = async () =>
     await append(
@@ -513,9 +545,11 @@ const build = async (plan = PLAN) => {
     put,
     ruling,
     fix,
+    coverFixes,
     sync,
     inspected,
     verify,
+    brief,
     recheck,
     evidence,
     readiness,
@@ -544,6 +578,12 @@ const reviewedAndProved = async (s: Gates) => {
 };
 
 const REVIEW_BLOCK = { reason: "review-required", route: "review" };
+
+// No verification record yet, so the verifier brief is the next step.
+const UNVERIFIED_BLOCK = {
+  reason: "verification-required",
+  route: "verification-pending",
+};
 
 const asBlock = (block: Awaited<ReturnType<Gates["readiness"]>>) => ({
   reason: block?.reason,
@@ -575,6 +615,7 @@ test("the predicate reads Git only through read-only commands", async () => {
     s.script.head = FIX;
     s.script.chain = [FIX];
     await s.fix(FIX);
+    await s.coverFixes();
     await s.verify();
 
     assert.equal(await s.readiness(), null);
@@ -641,10 +682,7 @@ test("the first failing gate in table order is the block", async () => {
     // Evidence gates outrank focus-free pass: no proof at all.
     s.round({ n: 1, head: REVIEWED });
 
-    assert.deepEqual(asBlock(await s.readiness()), {
-      reason: "verification-required",
-      route: "review-settled",
-    });
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
   });
 });
 
@@ -758,6 +796,7 @@ test("a chain of recorded fix and sync commits passes", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     await s.fix(FIX);
+    await s.coverFixes();
     s.script.head = FIX;
     s.script.chain = [FIX];
     await s.sync();
@@ -903,7 +942,9 @@ test("a fix record of another review does not unsettle an accepted MUST", async 
     s.round({ n: 2, head: FIX });
     s.script.head = FIX;
     await s.fix(STRAY, ["R1-F001"], "plan-p.plan");
-    await s.verify();
+    await s.coverFixes();
+    // The proof tested the other review's fix.
+    await s.verify([], STRAY);
 
     assert.equal(await s.readiness(), null);
 
@@ -1358,12 +1399,6 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
     assert.ok(
       (owed?.message ?? "").endsWith("; owed for resolved src/file.ts")
     );
-    assert.deepEqual(owed?.skeleton, {
-      kind: "note",
-      by: "orchestrator",
-      key: `sync-review:${MERGE}:1`,
-      data: { text: "kind sync" },
-    });
     assert.match(owed?.message ?? "", /brief fix-review-lite/u);
     assert.doesNotMatch(owed?.message ?? "", /brief explorer|raised <n>/u);
 
@@ -1384,7 +1419,7 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
     await s.append(
       "note",
       `sync-review:${MERGE}:1`,
-      { text: "kind sync" },
+      { text: `kind sync; commits=${MERGE}` },
       "orchestrator"
     );
 
@@ -1392,7 +1427,7 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
   });
 });
 
-test("a repair after a clean sync owes the review, and a later repair owes it again under the next key", async () => {
+test("a repair after a clean sync is owed once: a note that names it clears it, and a later repair is owed alone", async () => {
   await withGates(async (s) => {
     await reviewedAndProved(s);
     await s.sync();
@@ -1426,12 +1461,11 @@ test("a repair after a clean sync owes the review, and a later repair owes it ag
       route: "sync-review-pending",
     });
     assert.ok((first?.message ?? "").endsWith(`; owed for repair ${FIX}`));
-    assert.equal(first?.skeleton?.["key"], `sync-review:${MERGE}:1`);
 
     await s.append(
       "note",
       `sync-review:${MERGE}:1`,
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind sync; commits=${FIX}` },
       "orchestrator"
     );
 
@@ -1444,18 +1478,11 @@ test("a repair after a clean sync owes the review, and a later repair owes it ag
       route: "sync-review-pending",
     });
     assert.ok(
-      (second?.message ?? "").endsWith(
-        `; owed for repair ${FIX}, repair ${LATER_FIX}`
-      )
+      (second?.message ?? "").endsWith(`; owed for repair ${LATER_FIX}`)
     );
-    assert.equal(second?.skeleton?.["key"], `sync-review:${MERGE}:2`);
 
-    await s.append(
-      "note",
-      `sync-review:${MERGE}:2`,
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
-      "orchestrator"
-    );
+    // A later full round whose head holds the repair reads it, so no note is owed for it.
+    s.round({ n: 2, head: LATER_FIX });
 
     assert.equal(await s.readiness(), null);
   });
@@ -1522,18 +1549,9 @@ const afterInspection = async (
       }
     }
 
+    await s.coverFixes();
     await s.evidence();
     block = await s.readiness();
-
-    if (block?.reason === "sync-review-required") {
-      await s.append(
-        "note",
-        text(block.skeleton?.["key"]),
-        { text: "raised 0; confirmed 0; rejected none; mode inline" },
-        "orchestrator"
-      );
-      block = await s.readiness();
-    }
   }, plan);
 
   return block;
@@ -1727,7 +1745,7 @@ const liteNote = async (s: Gates) =>
   await s.append(
     "note",
     "fix-review-lite:code-integration:1:1",
-    { text: "checked" },
+    { text: `kind code; commits=${FIX}` },
     "orchestrator"
   );
 
@@ -1742,6 +1760,7 @@ test("an unsynced opening refuses missing criterion evidence", async () => {
     s.script.head = FIX;
     s.script.chain = [FIX];
     await s.fix(FIX);
+    await s.coverFixes();
     await s.append(
       "ruling",
       "late-fix-ruling",
@@ -1763,7 +1782,7 @@ test("an unsynced opening refuses missing criterion evidence", async () => {
   });
 });
 
-test("gates refuse in one order: missing check, verification, owed code round, then inspection rows", async () => {
+test("gates refuse in one order: missing check, owed code round, verification, then inspection rows", async () => {
   await withGates(async (s) => {
     await withOwedCodeRound(s);
 
@@ -1774,9 +1793,6 @@ test("gates refuse in one order: missing check, verification, owed code round, t
     });
 
     await s.evidence();
-    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
-
-    await s.verify();
 
     const owed = await s.readiness();
 
@@ -1785,11 +1801,15 @@ test("gates refuse in one order: missing check, verification, owed code round, t
       kind: "code",
       review: "code-integration",
       round: 1,
-      generation: 1,
+      commits: [FIX],
     });
     assert.match(owed?.message ?? "", /brief fix-review-lite/u);
+    assert.ok((owed?.message ?? "").endsWith(`; owed for ${FIX}`));
 
     await liteNote(s);
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
+
+    await s.verify();
 
     // The owed round is settled; the waiting inspection rows come last.
     assert.deepEqual(asBlock(await s.readiness()), INSPECTION_BLOCK);
@@ -1812,22 +1832,21 @@ test("an owed code round refuses an unsynced delivery before its inspection rows
   }, INSPECT_PLAN);
 });
 
-test("a missing proof routes to verification-pending when a re-check is open and to review-settled otherwise", async () => {
+test("a missing proof routes to verification-pending before any record, while a verifier is out and while a re-check is open, else to review-settled", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
 
-    assert.deepEqual(asBlock(await s.readiness()), {
-      reason: "verification-required",
-      route: "review-settled",
-    });
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
+
+    await proof(s, 1, "partial", ["1:V1"]);
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await s.brief();
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
 
     await s.verify();
     await s.recheck();
-
-    assert.deepEqual(asBlock(await s.readiness()), {
-      reason: "verification-required",
-      route: "verification-pending",
-    });
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
   });
 });
 
@@ -1836,6 +1855,7 @@ test("an unaddressed late fix on a required path blocks until a ruling addresses
     s.round({ n: 1, head: REVIEWED });
     await s.verify();
     await s.fix(FIX);
+    await s.coverFixes();
     s.script.head = FIX;
     s.script.chain = [FIX];
 
@@ -2022,6 +2042,7 @@ test("a covering verification record clears a late fix, and a later verification
     s.round({ n: 1, head: REVIEWED });
     await proof(s, 1, "proved");
     await s.fix(FIX);
+    await s.coverFixes();
     s.script.head = FIX;
     s.script.chain = [FIX];
 
@@ -2081,6 +2102,7 @@ test("a late fix that changes only a declared doc passes, while an undeclared do
     s.script.changed[FIX] = ["docs/guide.md"];
     s.script.changed[LATER_FIX] = ["docs/stray.md"];
     await s.fix(FIX);
+    await s.coverFixes();
     s.script.head = FIX;
     s.script.chain = [FIX];
     await judged(s);
@@ -2088,6 +2110,7 @@ test("a late fix that changes only a declared doc passes, while an undeclared do
     assert.equal(await s.readiness(), null);
 
     await s.fix(LATER_FIX);
+    await s.coverFixes();
     s.script.head = LATER_FIX;
     s.script.chain = [FIX, LATER_FIX];
 
@@ -2220,7 +2243,7 @@ test("a review row waits behind the sync review, verification and lite-review ga
     await s.evidence();
 
     // No verification yet.
-    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
 
     await s.verify();
     await s.sync(["src/file.ts"]);
@@ -2233,7 +2256,7 @@ test("a review row waits behind the sync review, verification and lite-review ga
     await s.append(
       "note",
       `sync-review:${MERGE}:1`,
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind sync; commits=${MERGE}` },
       "orchestrator"
     );
 

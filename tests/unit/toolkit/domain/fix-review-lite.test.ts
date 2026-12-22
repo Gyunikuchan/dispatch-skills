@@ -7,6 +7,7 @@ import {
   consumerSearchText,
   isExternalSkippedNote,
   liteNoteSkeleton,
+  parseCommitNote,
   nextNoteOrdinal,
   skipBlockers,
   parseLiteNote,
@@ -491,4 +492,40 @@ test("a Grounding leads line inside a fenced block of Increment Details is no al
   assert.deepEqual(skipBlockers("design", fenced("a"), fenced("b")), [
     "## Increment Details",
   ]);
+});
+
+test("a code or sync note round-trips its commits from skeleton to parser, with free text after them", () => {
+  const commits = ["a".repeat(40), "b".repeat(64)];
+
+  for (const kind of ["code", "sync"] as const) {
+    const { text } = liteNoteSkeleton(kind, "k", undefined, commits).data;
+
+    assert.deepEqual(parseCommitNote(text), { kind, commits }, text);
+    assert.deepEqual(
+      parseCommitNote(`${text}; raised 0;\nmode inline`),
+      { kind, commits },
+      text
+    );
+  }
+});
+
+test("a note without commits, with a malformed list or with a placeholder names no commit", () => {
+  const oid = "a".repeat(40);
+
+  for (const text of [
+    "kind code",
+    "kind code; checked",
+    "kind code; commits=",
+    `kind code; commits=${oid},`,
+    `kind code; commits=${oid}, ${oid}`,
+    `kind code; commits=${oid.slice(1)}`,
+    `kind code; commits=${oid.toUpperCase()}`,
+    `kind plan; commits=${oid}`,
+    "kind sync; commits=<oid>",
+    `kind sync; commits=${oid}; raised <n>`,
+    `commits=${oid}`,
+    undefined,
+  ]) {
+    assert.equal(parseCommitNote(text), null, String(text));
+  }
 });

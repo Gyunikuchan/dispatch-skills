@@ -2990,7 +2990,12 @@ const lateCommit = (name: keyof typeof LATE) => LATE[name].repeat(40);
 test("report render late fix lines show re-checked, unaffected and unaddressed states", async () => {
   await withProof(async (f) => {
     await addFix(f, lateCommit("before"), "before the first proof");
-    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addVerification(
+      f,
+      1,
+      { rows: [inspectedRow("A1", "REQ-1")] },
+      { head: lateCommit("before") }
+    );
     await addFix(f, lateCommit("rechecked"), "repair a");
     await addFix(f, lateCommit("unaffected"), "repair b");
     await addFix(f, lateCommit("open"), "repair c");
@@ -3093,7 +3098,12 @@ test("report render late fix lines start at the proof record, not at a no-op rec
   await withProof(async (f) => {
     await addNoOp(f, 1);
     await addFix(f, lateCommit("before"), "between the no-op and the proof");
-    await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addVerification(
+      f,
+      2,
+      { rows: [inspectedRow("A1", "REQ-1")] },
+      { head: lateCommit("before") }
+    );
 
     assert.deepEqual(fixLines(await renderedProof(f)), []);
   });

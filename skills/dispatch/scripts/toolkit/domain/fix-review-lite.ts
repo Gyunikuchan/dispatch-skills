@@ -1,7 +1,7 @@
 // Pure fix-review-lite helpers: citations from added diff lines, the consumer-search command and the lite note skeleton.
 
 import { defined } from "./defined.ts";
-import { parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
+import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";
 import { PLAN_HEADINGS } from "./plan-schema.ts";
 
@@ -126,17 +126,18 @@ export const consumerSearchText = (excludes: readonly string[]) =>
 
 export type LiteReviewKind = "plan" | "design" | "code" | "sync";
 
-/** The ledger note every lite review records: the part the tool reads. The orchestrator adds free text after `; `. A plan or design review passes the governed `hash` it reviewed, so only a note for the current text clears the debt. */
+/** The ledger note every lite review records: the part the tool reads. The orchestrator adds free text after `; `. A plan or design review passes the governed `hash` it reviewed, so only a note for the current text clears the debt. A code or sync review passes the `commits` that its brief shows, so the note clears only those. */
 export const liteNoteSkeleton = (
   kind: LiteReviewKind,
   key: string,
-  hash?: string
+  hash?: string,
+  commits: readonly string[] = []
 ) => ({
   kind: "note",
   by: "orchestrator",
   key,
   data: {
-    text: `${hash === undefined ? "" : `mode=reviewed; hash=${hash}; `}kind ${kind}`,
+    text: `${hash === undefined ? "" : `mode=reviewed; hash=${hash}; `}kind ${kind}${commits.length > 0 ? `; commits=${commits.join(",")}` : ""}`,
   },
 });
 
@@ -153,7 +154,7 @@ const PLACEHOLDER = /(?<!\w)<[A-Za-z0-9](?:[^<>]*[^<>\s])?>/u;
 export const unfilledPlaceholder = (text: string) =>
   PLACEHOLDER.exec(text.replaceAll(CODE_SPAN, " "))?.[0] ?? null;
 
-/** The mode and governed hash of a plan or design lite note, or null for a code, sync or malformed note and for a reviewed note that holds a placeholder: the only reader of the note grammar. */
+/** The mode and governed hash of a plan or design lite note, or null for a code, sync or malformed note and for a reviewed note that holds a placeholder: the only reader of that note grammar. */
 export const parseLiteNote = (text: unknown) => {
   const trimmed = typeof text === "string" ? text.trim() : "";
   const { mode, hash, kind } = LITE_NOTE.exec(trimmed)?.groups ?? {};
@@ -162,6 +163,23 @@ export const parseLiteNote = (text: unknown) => {
     (kind === undefined) === (mode === "skipped") &&
     (mode === "skipped" || unfilledPlaceholder(trimmed) === null)
     ? { mode, hash }
+    : null;
+};
+
+// A code or sync note names its commits right after its kind, then ends or goes on with `; ` and free text.
+const COMMIT_NOTE =
+  /^kind (?<kind>code|sync); commits=(?<commits>[^;\s]+)(?:;[\s\S]*)?$/u;
+
+/** The kind and commits of a code or sync lite note, or null for any other text, a malformed commit list and a note that holds a placeholder: the only reader of that note grammar. */
+export const parseCommitNote = (text: unknown) => {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  const { kind, commits } = COMMIT_NOTE.exec(trimmed)?.groups ?? {};
+  const oids = commits?.split(",") ?? [];
+
+  return kind !== undefined &&
+    oids.every((oid) => isGitObjectId(oid)) &&
+    unfilledPlaceholder(trimmed) === null
+    ? { kind, commits: oids }
     : null;
 };
 

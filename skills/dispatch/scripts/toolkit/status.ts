@@ -75,6 +75,8 @@ import {
   pendingSync,
   syncedRecords,
   unlandedWrite,
+  verifierOut,
+  testedHeadSeq,
 } from "./integration-state.ts";
 import {
   approvalChain,
@@ -465,17 +467,19 @@ const deriveStatusSections = async (
 // SECTION: Late fixes
 const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
 
-/** Counts of fix commits after the current proof and of unaddressed ones; the list stays out of the compact view. */
+/** Counts of fix commits after the head that the current proof tested and of unaddressed ones; the list stays out of the compact view. */
 const lateFixView = (fold: Fold, opening: number) => {
   const { fixes } = lateFixes(fold);
   const proof = currentRuntimeVerification(fold, opening);
+  const tested = proof && testedHeadSeq(fold, opening, proof);
   const unaddressed = fixes.filter((fix) => fix.state === "unaddressed").length;
 
   return {
     counts: {
-      afterProof: proof
-        ? fixes.filter((fix) => fix.seq > proof.seq).length
-        : null,
+      afterProof:
+        tested === undefined
+          ? null
+          : fixes.filter((fix) => fix.seq > tested).length,
       unaddressed,
       ...(unaddressed > 0 && { decision: LATE_FIX_DECISION }),
     },
@@ -1568,7 +1572,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("complete");
       }
 
-      // A review fix after the last round still wants its lite review before the report.
+      // A fix after the last round still wants its lite review before the report.
       const { owed } = owedLite(session, fold);
 
       return owed?.kind === "code"
@@ -1688,15 +1692,19 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("checks-pending");
       }
 
-      if (!currentRuntimeVerification(fold, opened.seq)) {
-        return result("verification-pending");
-      }
-
       if (cleanup !== "checkpoint") {
         return result(
           "cleanup-pending",
           await resumeLanes(session, fold, deps, cwd, head)
         );
+      }
+
+      // A verifier that is out runs beside the review, so only a missing one comes first.
+      if (
+        !currentRuntimeVerification(fold, opened.seq) &&
+        !verifierOut(fold, opened.seq)
+      ) {
+        return result("verification-pending");
       }
 
       // A level that staffs no code round owes none, so the delivery gates name the next step.

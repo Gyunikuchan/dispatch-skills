@@ -1260,8 +1260,12 @@ test("implement guide lands without checks by default, lands with checks for a d
     /one full `check run`[^.;]*integrated tree/u
   );
   assert.match(
-    guideStep(implement, 6),
-    /`check run` again[^.;]*only when verification led to a commit/u
+    guideStep(implement, 7),
+    /`check run` when[^.;]*moved HEAD[^.;]*credits/u
+  );
+  assert.match(
+    guideStep(implement, 7),
+    /both stages in one turn[^\n]*`brief verifier`[^\n]*`review run integration --kind code --host <platform>`/u
   );
 });
 

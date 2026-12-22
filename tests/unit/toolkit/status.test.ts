@@ -2290,7 +2290,8 @@ interface VerificationInput {
 const resumeWithVerification = async (
   records: VerificationInput[],
   rulings: { subject: string; ruling: string }[] = [],
-  codeReview?: { level: string; targets: Record<string, number> }
+  codeReview?: { level: string; targets: Record<string, number> },
+  verifierOut = false
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -2532,6 +2533,23 @@ const resumeWithVerification = async (
       );
     }
 
+    if (verifierOut) {
+      await appendRecords(
+        f.session,
+        {
+          kind: "integrate",
+          key: "brief",
+          by: "tool",
+          data: {
+            phase: "verification-brief",
+            cycle: 1,
+            briefs: [".state/briefs/verifier.md"],
+          },
+        },
+        f.deps
+      );
+    }
+
     for (const { subject, ruling } of rulings) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
       await appendRecords(
@@ -2614,8 +2632,41 @@ const verificationGateCases: {
   name: string;
   records: VerificationInput[];
   rulings?: { subject: string; ruling: string }[];
+  codeReview?: { level: string; targets: Record<string, number> };
+  verifierOut?: boolean;
   reason: string;
 }[] = [
+  {
+    name: "no record and no verifier brief is verification pending",
+    records: [],
+    reason: "verification-pending",
+  },
+  {
+    name: "a verifier that is out lets the review start",
+    records: [],
+    verifierOut: true,
+    reason: "review-pending",
+  },
+  {
+    name: "a verifier brief after open items lets the review start",
+    records: [
+      {
+        cycle: 1,
+        outcome: "partial",
+        open: ["1:V1"],
+        report: "verification/report.txt",
+      },
+    ],
+    verifierOut: true,
+    reason: "review-pending",
+  },
+  {
+    name: "a level with no code round asks for the proof of the verifier that is out",
+    records: [],
+    codeReview: { level: "low", targets: { low: 0 } },
+    verifierOut: true,
+    reason: "verification-pending",
+  },
   {
     name: "other-target records alone are no integration proof",
     records: [{ cycle: 1, outcome: "no-op", target: "other" }],
@@ -2666,7 +2717,12 @@ const verificationGateCases: {
 
 for (const item of verificationGateCases) {
   test(`resume verification gate: ${item.name}`, async () => {
-    const next = await resumeWithVerification(item.records, item.rulings);
+    const next = await resumeWithVerification(
+      item.records,
+      item.rulings,
+      item.codeReview,
+      item.verifierOut
+    );
 
     assert.equal(
       narrow(next, withFields({ reason: text })).reason,
@@ -3501,7 +3557,11 @@ const lateFixCases: {
   },
   {
     name: "a later proof record that does not list the fix leaves it unaddressed",
-    steps: [{ verify: 1 }, { fix: LATE_FIX }, { verify: 2 }],
+    steps: [
+      { verify: 1 },
+      { fix: LATE_FIX },
+      { verify: 2, data: { head: LATE_FIX } },
+    ],
     afterProof: 0,
     unaddressed: 1,
     state: "unaddressed",
@@ -3511,7 +3571,7 @@ const lateFixCases: {
     steps: [
       { verify: 1 },
       { fix: LATE_FIX },
-      { verify: 2, data: { covers: [LATE_FIX] } },
+      { verify: 2, data: { head: LATE_FIX, covers: [LATE_FIX] } },
     ],
     afterProof: 0,
     unaddressed: 0,
@@ -3522,12 +3582,19 @@ const lateFixCases: {
     steps: [
       { verify: 1 },
       { fix: LATE_FIX },
-      { verify: 2 },
+      { verify: 2, data: { head: LATE_FIX } },
       { ruling: `late-fix:${LATE_FIX}`, value: "unaffected" },
     ],
     afterProof: 0,
     unaddressed: 0,
     state: "unaffected",
+  },
+  {
+    name: "a fix recorded before a proof that did not test it counts after that proof",
+    steps: [{ fix: LATE_FIX }, { verify: 1 }],
+    afterProof: 1,
+    unaddressed: 1,
+    state: "unaddressed",
   },
   {
     name: "a later record with an open issue leaves no current proof",
@@ -4000,8 +4067,11 @@ const syncFixture = async (plan = PLAN) => {
     }
   };
 
+  const repairs: string[] = [];
+
   // With `reviewFix` the repair also records the round-1 review finding it fixes.
   const repair = async (commit: string, reviewFix = false) => {
+    repairs.push(commit);
     await append("integrate", unique("fix"), {
       phase: "fix",
       commit,
@@ -4095,11 +4165,12 @@ const syncFixture = async (plan = PLAN) => {
     );
   };
 
+  // A sync note that names the merge and every repair recorded so far.
   const note = async (merge: string) => {
     await append(
       "note",
       `sync-review:${merge}:1`,
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind sync; commits=${[merge, ...repairs].join(",")}` },
       "orchestrator"
     );
   };
@@ -4239,7 +4310,7 @@ test("resume routes fix-review-lite-pending once the predicate passes with a rev
     await s.append(
       "note",
       "fix-review-lite:code-integration:1:1",
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind code; commits=${SYNC.repair}` },
       "orchestrator"
     );
 
@@ -4272,7 +4343,7 @@ test("resume of a landed delivery routes an unreviewed review fix to fix-review-
     await s.append(
       "note",
       "fix-review-lite:code-integration:1:1",
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind code; commits=${SYNC.repair}` },
       "orchestrator"
     );
 
@@ -4560,11 +4631,11 @@ test("resume after a sync owes a review note for a hand-resolved path, keeps it 
       reason: "sync-review-pending",
       action: "brief fix-review-lite",
     });
-    assert.equal(owedSyncReview(s.fold(), new Set())?.merge, SYNC.merge);
+    assert.equal(owedSyncReview(s.fold(), new Set(), 0)?.merge, SYNC.merge);
 
     // A note for another merge leaves the oldest one owed.
     await s.note(SYNC.laterMerge);
-    assert.equal(owedSyncReview(s.fold(), new Set())?.merge, SYNC.merge);
+    assert.equal(owedSyncReview(s.fold(), new Set(), 0)?.merge, SYNC.merge);
 
     await s.note(SYNC.merge);
 
@@ -4593,9 +4664,9 @@ test("resume after a sync owes no review note for a path that the plan marks GEN
 
     const plan = loadPlan(foldLedger(s.f.session), readManifest(s.f.session));
 
-    assert.equal(owedSyncReview(s.fold(), generatedPaths(plan)), undefined);
+    assert.equal(owedSyncReview(s.fold(), generatedPaths(plan), 0), undefined);
     // Without a bound plan, every resolved path owes the note.
-    assert.deepEqual(owedSyncReview(s.fold(), generatedPaths(undefined)), {
+    assert.deepEqual(owedSyncReview(s.fold(), generatedPaths(undefined), 0), {
       merge: SYNC.merge,
       paths: ["src/gen.txt"],
       repairs: [],
@@ -4661,6 +4732,27 @@ test("resume keeps checks-pending while one command's pass stays on the tree bef
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
       await passOnHead(command, index + 1);
     }
+
+    assert.deepEqual(await s.resume(), {
+      reason: "cleanup-pending",
+      action: "test-cleanup",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume points a finished review back to the verifier that left no record", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.evidence();
+    await s.append("integrate", "brief", {
+      phase: "verification-brief",
+      cycle: 1,
+      briefs: [".state/briefs/verifier.md"],
+    });
 
     assert.deepEqual(await s.resume(), {
       reason: "verification-pending",
@@ -4874,7 +4966,7 @@ test("status show lists an inspect criterion as pending until a ruling inspects 
   }
 });
 
-test("resume asks for the inspection ruling only after checks, verification and review settle", async () => {
+test("resume asks for the inspection ruling only after checks, cleanup, verification and review settle", async () => {
   const s = await syncFixture(INSPECT_PLAN);
 
   try {
@@ -4885,8 +4977,8 @@ test("resume asks for the inspection ruling only after checks, verification and 
 
     await s.evidence();
     assert.deepEqual(await s.resume(), {
-      reason: "verification-pending",
-      action: "brief verifier",
+      reason: "cleanup-pending",
+      action: "test-cleanup",
     });
 
     s.completeRound();
@@ -5165,7 +5257,7 @@ test("the manual-complete route waits behind the sync review, verification and l
     await lite.append(
       "note",
       "fix-review-lite:code-integration:1:1",
-      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      { text: `kind code; commits=${SYNC.repair}` },
       "orchestrator"
     );
 

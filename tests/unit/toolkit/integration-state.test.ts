@@ -6,6 +6,7 @@ import {
   currentRuntimeVerification,
   isRecheckClosed,
   lateFixes,
+  owedSyncReview,
   verificationCycles,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -92,23 +93,39 @@ test("late fix fold finds no fix without an opening or an empty-open integration
   assert.deepEqual(lateFixes(ledger(opened(), fix(A))).fixes, []);
 });
 
-test("late fix fold ignores a fix before the first proof and one between a no-op record and the proof", () => {
+test("late fix fold ignores a fix that the first proof tested, also after a no-op record", () => {
   assert.deepEqual(
-    lateFixes(ledger(opened(), fix(A), verification("proved", 1))).fixes,
+    lateFixes(ledger(opened(), fix(A), proofAt(1, A))).fixes,
     []
   );
 
   assert.deepEqual(
-    lateFixes(
-      ledger(
-        opened(),
-        verification("no-op", 1),
-        fix(A),
-        verification("proved", 2)
-      )
-    ).fixes,
+    lateFixes(ledger(opened(), verification("no-op", 1), fix(A), proofAt(2, A)))
+      .fixes,
     []
   );
+});
+
+test("late fix fold reads a fix between the tested head and the first proof as late until a later record covers it or a ruling calls it unaffected", () => {
+  const overlapped: Row[] = [opened(), fix(A), fix(B), proofAt(1, A)];
+
+  assert.deepEqual(states(ledger(...overlapped)), [[B, "unaddressed"]]);
+
+  assert.deepEqual(
+    states(ledger(...overlapped, proofAt(2, B, { covers: [B] }))),
+    [[B, "re-checked"]]
+  );
+
+  assert.deepEqual(
+    states(ledger(...overlapped, ruling(`late-fix:${B}`, "unaffected"))),
+    [[B, "unaffected"]]
+  );
+});
+
+test("late fix fold starts the window at the opening when the first proof tested no commit that a record advanced to", () => {
+  assert.deepEqual(states(ledger(opened(), fix(A), proofAt(1, C))), [
+    [A, "unaddressed"],
+  ]);
 });
 
 test("late fix fold treats a fix after a no-op-only history as late and unaddressed", () => {
@@ -359,7 +376,7 @@ test("late fix fold reads a covers entry that names a fix before the window as m
       ledger(
         opened(),
         fix(A),
-        verification("proved", 1),
+        proofAt(1, A),
         verification("partial", 2, { covers: [A] })
       )
     ).warnings.integration,
@@ -1045,4 +1062,53 @@ test("late fix fold reads neither a re-check nor a helper cleanup as a fix or a 
     states(ledger(opened(), recheck(1, A), fix(B), proofAt(1, B))),
     []
   );
+});
+
+// SECTION: sync lite debt
+const synced = (merge: string, resolved: string[] = []): Row => [
+  "integrate",
+  { phase: "synced", merge, resolved },
+];
+
+const syncNote = (merge: string, ...commits: string[]): Row => [
+  "note",
+  { text: `kind sync; commits=${commits.join(",")}` },
+  `sync-review:${merge}:1`,
+];
+
+test("a later full round clears a sync repair but not a hand-resolved merge, which only a note that names it clears", () => {
+  const rows = [opened(), synced(C, ["src/a.ts"]), fix(D)];
+  const none = new Set<string>();
+
+  assert.deepEqual(owedSyncReview(ledger(...rows), none, 0), {
+    merge: C,
+    paths: ["src/a.ts"],
+    repairs: [D],
+  });
+  assert.deepEqual(owedSyncReview(ledger(...rows), none, rows.length), {
+    merge: C,
+    paths: ["src/a.ts"],
+    repairs: [],
+  });
+  assert.equal(
+    owedSyncReview(ledger(...rows, syncNote(C, C)), none, rows.length),
+    undefined
+  );
+});
+
+test("a later sync never clears an earlier one, and each repair belongs to the latest sync before it", () => {
+  const fold = ledger(
+    opened(),
+    synced(A),
+    fix(D),
+    synced(B),
+    fix(E),
+    syncNote(B, B, E)
+  );
+
+  assert.deepEqual(owedSyncReview(fold, new Set(), 0), {
+    merge: A,
+    paths: [],
+    repairs: [D],
+  });
 });

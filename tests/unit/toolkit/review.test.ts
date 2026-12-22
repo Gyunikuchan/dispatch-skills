@@ -4226,9 +4226,6 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
 const WRONG_REVIEW_TARGET =
   "implement code review targets integration, not worktree";
 
-const NO_VERIFICATION =
-  "no current runtime verification recorded before integration review";
-
 const NO_TEST_CLEANUP = "no test cleanup recorded before integration review";
 const INTEGRATION_BASE = "c".repeat(40);
 const INTEGRATION_HEAD = "d".repeat(40);
@@ -4284,17 +4281,6 @@ const recordReviewVerification = async (
     report: "verification.md",
     claims: ["verification/claims.json"],
     ...(variant.target && { target: variant.target }),
-  });
-};
-
-const recordReviewNoop = async (f: ReviewFixture, cycle: number) => {
-  await f.add("integrate", {
-    phase: "verification",
-    cycle,
-    outcome: "no-op",
-    head: INTEGRATION_HEAD,
-    reason: "No verifier launched",
-    open: [],
   });
 };
 
@@ -4384,78 +4370,13 @@ const assertReviewWarning = (
 
 const integrationWarningCases: {
   name: string;
-  prepare?: (f: ReviewFixture) => Promise<void>;
   arrange?: (f: ReviewFixture) => Promise<void>;
   warning?: string;
   cleanupCommit?: boolean;
 }[] = [
   {
-    name: "missing verification and cleanup",
-    warning: `${NO_VERIFICATION}; ${NO_TEST_CLEANUP}`,
-  },
-  {
-    name: "verification from before integration opened",
-    prepare: recordReviewVerification,
-    arrange: recordCleanupSkip,
-    warning: NO_VERIFICATION,
-  },
-  {
-    name: "verification still has open items",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await recordReviewVerification(f, ["1:V1"]);
-      await recordCleanupSkip(f);
-    },
-    warning: NO_VERIFICATION,
-  },
-  {
-    name: "verification overturned by an accepted ruling",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await f.add("ruling", {
-        subject: "verification:1:V1",
-        ruling: "accepted",
-        rationale: "Needs repair",
-      });
-      await recordCleanupSkip(f);
-    },
-    warning: NO_VERIFICATION,
-  },
-  {
-    name: "other-target verification with open items after integration proof",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await recordReviewVerification(f, ["2:V1"], {
-        cycle: 2,
-        target: "other",
-      });
-      await recordCleanupSkip(f);
-    },
-  },
-  {
-    name: "other-target verification without integration proof",
-    arrange: async (f) => {
-      await recordReviewVerification(f, [], { target: "other" });
-      await recordCleanupSkip(f);
-    },
-    warning: NO_VERIFICATION,
-  },
-  {
-    name: "no-op verification after open items",
-    arrange: async (f) => {
-      await recordReviewVerification(f, ["1:V1"]);
-      await recordReviewNoop(f, 2);
-      await recordCleanupSkip(f);
-    },
-    warning: NO_VERIFICATION,
-  },
-  {
-    name: "no-op verification after integration proof",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await recordReviewNoop(f, 2);
-      await recordCleanupSkip(f);
-    },
+    name: "missing cleanup",
+    warning: NO_TEST_CLEANUP,
   },
   {
     name: "cleanup brief with no report",
@@ -4554,8 +4475,6 @@ test("review warning on an integration target names the first unmet proof", asyn
     try {
       fs.writeFileSync(f.plan, VALID_TASK_PLAN);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await item.prepare?.(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await openReviewIntegration(f);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await item.arrange?.(f);
@@ -4572,14 +4491,12 @@ test("review warning on an integration target names the first unmet proof", asyn
   }
 });
 
-test("re-review reports missing verification ahead of long repository-change paths", async () => {
+test("re-review reports missing cleanup ahead of long repository-change paths", async () => {
   const f = await fixture();
 
   try {
     fs.writeFileSync(f.plan, VALID_TASK_PLAN);
     await openReviewIntegration(f);
-    await recordReviewVerification(f);
-    await recordCleanupSkip(f);
     let head = INTEGRATION_HEAD;
     f.deps.run = integrationGit(() => head);
 
@@ -4602,7 +4519,6 @@ test("re-review reports missing verification ahead of long repository-change pat
       });
     }
 
-    await recordReviewVerification(f, ["1:V1"]);
     head = CLEANUP_HEAD;
 
     const fanout = path.join(
@@ -4633,7 +4549,7 @@ test("re-review reports missing verification ahead of long repository-change pat
     );
     planDelegate(f, CLEAN);
     const second = await f.call("code", "integration", "low");
-    assertReviewWarning(f, second, NO_VERIFICATION, "re-review");
+    assertReviewWarning(f, second, NO_TEST_CLEANUP, "re-review");
     assert.equal(narrow(second.value, withFields({ round: numeric })).round, 2);
     assert.match(second.output.summary, /repository changes: .*…$/u);
   } finally {

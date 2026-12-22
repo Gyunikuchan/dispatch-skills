@@ -89,6 +89,190 @@ describe("worktree deliver gates on the Git model", () => {
   });
 });
 
+/** One integration fix of `src/file.ts` with current check evidence; returns its commit. */
+const repair = async (w: World, content: string) => {
+  await change(w, { "src/file.ts": content });
+  await w.evidence();
+
+  return await w.git(w.integration, "rev-parse", "HEAD");
+};
+
+const liteNote = async (w: World, ...commits: string[]) => {
+  await w.add(
+    "note",
+    { text: `kind code; commits=${commits.join(",")}` },
+    "fix-review-lite:code-integration:1:1",
+    "orchestrator"
+  );
+};
+
+const unaffected = async (w: World, commit: string) => {
+  await w.add(
+    "ruling",
+    {
+      subject: `late-fix:${commit}`,
+      ruling: "unaffected",
+      rationale: "the repair touches no proven behaviour",
+    },
+    `ruling:late-fix:${commit}`,
+    "orchestrator"
+  );
+};
+
+/** A `verification-recheck` of the head and the record that closes it by covering the fix. */
+const recheckCovering = async (w: World, commit: string) => {
+  const dir = path.join(w.session, "verification");
+
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "report.txt"), "# Report\n");
+  fs.writeFileSync(
+    path.join(dir, "claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "the file works",
+          grade: "observed",
+          action: "ran it",
+          observed: "it worked",
+          evidence: ["verification/report.txt"],
+        },
+      ],
+    })
+  );
+  await w.add(
+    "integrate",
+    { phase: "verification-recheck", cycle: 2, head: commit, reason: "fix" },
+    undefined,
+    "orchestrator"
+  );
+  await w.add(
+    "integrate",
+    {
+      phase: "verification",
+      cycle: 2,
+      outcome: "proved",
+      head: commit,
+      reason: "re-checked",
+      open: [],
+      covers: [commit],
+      report: "verification/report.txt",
+      claims: ["verification/claims.json"],
+    },
+    undefined,
+    "orchestrator"
+  );
+};
+
+const refusesThen = async (w: World, reason: string) => {
+  const before = await callerState(w);
+  const result = await w.deliverCli();
+
+  assert.equal(result.reason, reason, JSON.stringify(result));
+  assert.deepEqual(await callerState(w), before);
+};
+
+// The model holds no two-way `read-tree`, so a pass is the delivery reaching its caller write.
+const delivers = async (w: World) => {
+  let reached = false;
+
+  w.f.deps.hook = (point) => {
+    if (point === "deliver:before-apply") {
+      reached = true;
+
+      throw new Error("stop before the caller write");
+    }
+  };
+
+  const result = await w.deliverCli();
+
+  assert.ok(reached, JSON.stringify(result));
+};
+
+const withWorld = async (body: (w: World) => Promise<void>) => {
+  const { w } = await landed({ bound: true });
+
+  try {
+    await body(w);
+  } finally {
+    w.f.cleanup();
+  }
+};
+
+describe("worktree deliver sign-off orders on the Git model", () => {
+  it("delivers when the lite note precedes the first proof at the fixed head", async () => {
+    await withWorld(async (w) => {
+      await w.review();
+
+      const fix = await repair(w, "batched\n");
+
+      await refusesThen(w, "fix-review-lite-required");
+      await liteNote(w, fix);
+      await refusesThen(w, "verification-required");
+      await w.prove();
+      await delivers(w);
+    });
+  });
+
+  for (const [name, settle] of [
+    ["a re-check that covers it", recheckCovering],
+    ["an unaffected ruling", unaffected],
+  ] as const) {
+    it(`delivers a review fix after the proof once a note names it and ${name} settles it`, async () => {
+      await withWorld(async (w) => {
+        await w.prove();
+        await w.review();
+
+        const fix = await repair(w, "review fix\n");
+
+        await refusesThen(w, "fix-review-lite-required");
+        await liteNote(w, fix);
+        await refusesThen(w, "verification-required");
+        await settle(w, fix);
+        await delivers(w);
+      });
+    });
+  }
+
+  for (const proofAfter of [false, true]) {
+    it(`refuses a fix of the lite pass until it is settled, with the proof recorded ${proofAfter ? "after it at the older head" : "before it"}`, async () => {
+      await withWorld(async (w) => {
+        await w.review();
+
+        const reviewFix = await repair(w, "batched\n");
+
+        if (!proofAfter) {
+          await w.prove();
+        }
+
+        const liteFix = await repair(w, "lite pass\n");
+
+        if (proofAfter) {
+          await w.add(
+            "integrate",
+            {
+              phase: "verification",
+              cycle: 1,
+              outcome: "no-op",
+              head: reviewFix,
+              reason: "fixture",
+              open: [],
+            },
+            undefined,
+            "orchestrator"
+          );
+        }
+
+        await liteNote(w, reviewFix, liteFix);
+        await refusesThen(w, "verification-required");
+        await unaffected(w, liteFix);
+        await delivers(w);
+      });
+    });
+  }
+});
+
 describe("worktree deliver refusals on the Git model", () => {
   const modes = [
     "tracked-edit",

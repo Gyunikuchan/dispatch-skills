@@ -7,12 +7,7 @@ import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { snapshot } from "./helpers/repo-snapshot.ts";
-import {
-  DELIVER,
-  planSource,
-  ruleFixesUnaffected,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { DELIVER, planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -21,8 +16,6 @@ const SYNC_FILES = {
   "other.txt": "other\n",
   "second.txt": "second\n",
 };
-
-const SYNC_SKELETON_TEXT = "kind sync";
 
 // One integrated increment: the writer changes src/file.ts and the integration holds it; each call gets its own copy of one build.
 const integratedState = snapshot(
@@ -136,19 +129,6 @@ const syncBrief = async (r: Repo) => {
 const sectionTitles = (diff: string) =>
   diff.split("\n").filter((line) => line.startsWith("=== "));
 
-// The note skeleton that the delivery refusal names for the merge still owed.
-const refusalSkeleton = async (r: Repo) => {
-  await r.run(["check", "run"]);
-  await ruleFixesUnaffected(r);
-
-  const refusal = await deliver(r);
-
-  expectRefusal(refusal, "sync-review-required");
-  assert.ok(isRecord(refusal.value));
-
-  return refusal.value["skeleton"];
-};
-
 test("brief fix-review-lite without a target renders the owed sync merge with its parents, merge base, side sections and repair", async () => {
   const r = await integratedRepo();
 
@@ -169,7 +149,7 @@ test("brief fix-review-lite without a target renders the owed sync merge with it
       kind: "note",
       by: "orchestrator",
       key: `sync-review:${merge}:1`,
-      data: { text: SYNC_SKELETON_TEXT },
+      data: { text: `kind sync; commits=${merge},${repaired}` },
     });
 
     for (const fact of [merge, first, second, mergeBase, repaired]) {
@@ -191,8 +171,6 @@ test("brief fix-review-lite without a target renders the owed sync merge with it
     assert.match(diff, /^\+caller$/mu);
     assert.match(diff, /^\+resolved$/mu);
     assert.match(diff, /^\+repaired$/mu);
-
-    assert.deepEqual(await refusalSkeleton(r), value["noteSkeleton"]);
   } finally {
     r.cleanup();
   }
@@ -212,7 +190,12 @@ test("brief fix-review-lite renders repair-only sync debt and keys a repeat afte
     assert.equal(once.value["noteKey"], `sync-review:${merge}:1`);
     assert.equal(sectionTitles(once.diff).length, 1);
     assert.ok(once.brief.includes(first));
-    assert.deepEqual(await refusalSkeleton(r), once.value["noteSkeleton"]);
+    assert.deepEqual(once.value["noteSkeleton"], {
+      kind: "note",
+      by: "orchestrator",
+      key: `sync-review:${merge}:1`,
+      data: { text: `kind sync; commits=${first}` },
+    });
 
     await appendRecords(
       r.session,
@@ -220,7 +203,9 @@ test("brief fix-review-lite renders repair-only sync debt and keys a repeat afte
         kind: "note",
         by: "orchestrator",
         key: `sync-review:${merge}:1`,
-        data: { text: "kind sync; raised 0; confirmed 0; rejected none" },
+        data: {
+          text: `kind sync; commits=${first}; raised 0; confirmed 0; rejected none`,
+        },
       },
       r.deps
     );
@@ -233,9 +218,14 @@ test("brief fix-review-lite renders repair-only sync debt and keys a repeat afte
     const again = await syncBrief(r);
 
     assert.equal(again.value["noteKey"], `sync-review:${merge}:2`);
-    assert.equal(sectionTitles(again.diff).length, 2);
-    assert.ok(again.brief.includes(first) && again.brief.includes(second));
-    assert.deepEqual(await refusalSkeleton(r), again.value["noteSkeleton"]);
+    assert.equal(sectionTitles(again.diff).length, 1);
+    assert.ok(again.brief.includes(second) && !again.brief.includes(first));
+    assert.deepEqual(again.value["noteSkeleton"], {
+      kind: "note",
+      by: "orchestrator",
+      key: `sync-review:${merge}:2`,
+      data: { text: `kind sync; commits=${second}` },
+    });
   } finally {
     r.cleanup();
   }

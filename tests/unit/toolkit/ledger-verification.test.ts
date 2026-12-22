@@ -2402,7 +2402,11 @@ test("covers names the stored ledger warning when the first proof record moves t
     await appendOpened(f);
     await appendCycle(f, 1, "no-op");
     await appendFix(f, FIX_A);
-    const result = await appendCycle(f, 2, "proved", { covers: [FIX_A] });
+
+    const result = await appendCycle(f, 2, "proved", {
+      head: FIX_A,
+      covers: [FIX_A],
+    });
 
     assert.deepEqual(result.warnings, [
       `covers ${FIX_A} in cycle 2 matches no late fix`,
@@ -2424,7 +2428,7 @@ test("covers moves an earlier late-fix ruling to unmatched and a later append re
       undefined
     );
 
-    const moved = await appendCycle(f, 2, "proved");
+    const moved = await appendCycle(f, 2, "proved", { head: FIX_A });
 
     assert.deepEqual(moved.warnings, [
       `late-fix subject late-fix:${FIX_A} matches no late fix`,

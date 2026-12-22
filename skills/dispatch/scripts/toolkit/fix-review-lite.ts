@@ -34,15 +34,20 @@ import {
   liteNoteKeyPrefix,
   reviewId,
   syncReviewKeyPrefix,
+  VERIFICATION_SUBJECT,
 } from "./domain/ids.ts";
 import { admission } from "./findings.ts";
 import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
+  currentVerificationCycle,
   generatedPaths,
   integrationCheckout,
   integrationClosed,
   integrationRecord,
+  isSyncRepair,
+  liteCoveredCommits,
+  openingSeq,
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
@@ -51,7 +56,7 @@ import { stringList, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { artifactSections } from "./prompts.ts";
-import type { Fold } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import { isPhase, latest } from "./records.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
@@ -83,6 +88,7 @@ import {
   specSnapshotFile,
 } from "./review-state.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
 type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
 
@@ -136,9 +142,9 @@ export interface OwedRoundResult {
   warning?: string;
 }
 
-/** An owed lite review of a review round; a code review also names the generation whose fixes it checks. */
+/** An owed lite review of a review round; a code review also names the commits that no note covers, oldest first. */
 export type OwedLite =
-  | (OwedRound & { kind: "code"; generation: number })
+  | (OwedRound & { kind: "code"; commits: string[] })
   | (OwedRound & { kind: "plan" | "design" });
 
 export interface OwedLiteResult {
@@ -262,38 +268,63 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 
 // SECTION: code lite debt
 
-/** The recorded review-fix commits of one round generation of the integration review, oldest first, with the findings each fixes. */
-const roundFixes = (
-  fold: Fold,
-  { round, generation }: { round: number; generation: number }
-) =>
-  fold.records.flatMap((row) => {
-    const fix: unknown = row.data["reviewFix"];
+/** One recorded fix commit: its reason, and the review findings it names; a plain fix names none. */
+const fixOf = (row: LedgerRecord) => {
+  const fix: unknown = row.data["reviewFix"];
 
-    return isPhase(row, "integrate", "fix") &&
-      isRecord(fix) &&
-      fix["review"] === INTEGRATION_REVIEW &&
-      fix["round"] === round &&
-      fix["generation"] === generation
-      ? [
-          {
-            commit: textValue(row.data["commit"]),
-            findings: Array.isArray(fix["findings"])
-              ? stringList(fix["findings"])
-              : [],
-          },
-        ]
-      : [];
-  });
+  return {
+    commit: textValue(row.data["commit"]),
+    reason: textValue(row.data["reason"]),
+    plain: fix === undefined,
+    findings:
+      isRecord(fix) && Array.isArray(fix["findings"])
+        ? stringList(fix["findings"])
+        : [],
+  };
+};
 
-/** Whether a round after `round` holds a round file that is not confirmation-only. Such a round reviews the fixes; an unreadable or pending one will on its rerun, which reuses its number. */
-const hasLaterFullRound = (reviewDir: string, round: number) =>
+type Fix = ReturnType<typeof fixOf>;
+
+/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, oldest first. */
+const codeFixes = (fold: Fold, reviewedSeq: number) => {
+  const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
+
+  return fold.records
+    .filter(
+      (row) =>
+        row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
+        isPhase(row, "integrate", "fix") &&
+        !(row.seq > firstSync && isSyncRepair(row))
+    )
+    .map((row) => fixOf(row));
+};
+
+const integrationReviewed = (session: string, fold: Fold) =>
+  reviewedRound(
+    completedReviewRounds(session, {
+      applies: roundApplies(session, fold, INTEGRATION_REVIEW),
+    })
+  );
+
+/** The `startSeq` of the integration review's reviewed round; 0 without one, or when a round file cannot be read. */
+export const reviewedSeqOf = (session: string, fold: Fold) => {
+  try {
+    return integrationReviewed(session, fold)?.startSeq ?? 0;
+  } catch {
+    // NOTE: `owedCodeRound` reports the unreadable file; here it proves no reviewed round.
+    return 0;
+  }
+};
+
+/** Whether a round after `round` is a full round that has not finalized. It reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
+const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
   listRounds(reviewDir).some(({ name, number }) => {
     if (number <= round) {
       return false;
     }
 
-    const saved = readStored(reviewRoundFile(path.join(reviewDir, name)));
+    const dir = path.join(reviewDir, name);
+    const saved = readStored(reviewRoundFile(dir));
 
     return (
       saved.state !== "missing" &&
@@ -301,28 +332,33 @@ const hasLaterFullRound = (reviewDir: string, round: number) =>
         saved.state === "ok" &&
         isRecord(saved.value) &&
         saved.value["confirmationOnly"] === true
-      )
+      ) &&
+      readStored(reviewFindingsFile(dir)).state === "missing"
     );
   });
 
-/** The integration review's reviewed round, when the open integration holds a review fix of it that no later round reviews and no lite note covers. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
+/** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
 export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
     return {};
   }
 
   try {
-    const reviewed = reviewedRound(
-      completedReviewRounds(session, {
-        applies: roundApplies(session, fold, INTEGRATION_REVIEW),
-      })
-    );
+    const reviewed = integrationReviewed(session, fold);
+
+    if (!reviewed) {
+      return {};
+    }
+
+    const covered = liteCoveredCommits(fold);
+
+    const commits = codeFixes(fold, reviewed.startSeq)
+      .map(({ commit }) => commit)
+      .filter((commit) => !covered.has(commit));
 
     if (
-      !reviewed ||
-      roundFixes(fold, reviewed).length === 0 ||
-      nextLiteOrdinal(fold, INTEGRATION_REVIEW, reviewed.round) > 1 ||
-      hasLaterFullRound(
+      commits.length === 0 ||
+      hasUnfinishedFullRound(
         reviewDirectory(session, INTEGRATION_REVIEW),
         reviewed.round
       )
@@ -335,7 +371,7 @@ export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
         kind: "code",
         review: INTEGRATION_REVIEW,
         round: reviewed.round,
-        generation: reviewed.generation,
+        commits,
       },
     };
   } catch (error) {
@@ -377,6 +413,8 @@ interface LiteCollected<Identity extends object, Counts extends object> {
   /** Result fields naming the reviewed subject, such as `review` and `round`. */
   identity: Identity;
   counts: Counts;
+  /** The commits that the brief shows and a code or sync note names. */
+  commits?: readonly string[];
 }
 
 interface LiteCollector<Identity extends object, Counts extends object> {
@@ -631,6 +669,93 @@ const diffSections = async (
   return sections.join("\n");
 };
 
+// SECTION: fix questions
+
+/** The findings of a saved round; none when its file is missing or malformed. */
+const roundFindings = (session: string, review: string, round: number) => {
+  const saved = readStored(
+    reviewFindingsFile(
+      reviewRoundDirectory(reviewDirectory(session, review), round)
+    )
+  );
+
+  return saved.state === "ok" && isFindingsFile(saved.value)
+    ? saved.value.findings
+    : [];
+};
+
+const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
+
+/** The issues of one verification cycle whose latest ruling accepts them, with its rationale. */
+const acceptedIssues = (fold: Fold, cycle: number) => {
+  const latestRulings = new Map<string, LedgerRecord>();
+
+  for (const row of fold.records) {
+    const subject: unknown = row.data["subject"];
+
+    if (
+      row.seq > openingSeq(fold) &&
+      row.kind === "ruling" &&
+      Number(VERIFICATION_SUBJECT.parse(subject)?.["cycle"]) === cycle
+    ) {
+      latestRulings.set(textValue(subject), row);
+    }
+  }
+
+  return [...latestRulings].flatMap(([subject, row]) =>
+    row.data["ruling"] === "accepted"
+      ? [`- ${subject}: ${oneLine(textValue(row.data["rationale"]))}`]
+      : []
+  );
+};
+
+/** The questions on the fix commits that a brief shows, and the input lines they need: the findings the commits name, the accepted issues of the current verification cycle with its report files, and the reason of each plain fix. */
+const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
+  const named = new Set(fixes.flatMap((fix) => fix.findings));
+
+  // A finding ID `R<n>-F<nnn>` names the round that holds it.
+  const rounds = new Set(
+    [...named].map((id) => Number(id.slice(1, id.indexOf("-"))))
+  );
+
+  const findings = acceptedFixes(
+    fold,
+    INTEGRATION_REVIEW,
+    [...rounds].flatMap((round) =>
+      roundFindings(session, INTEGRATION_REVIEW, round).filter((finding) =>
+        named.has(finding.id)
+      )
+    )
+  );
+
+  const cycle = currentVerificationCycle(fold);
+  const issues = cycle === undefined ? [] : acceptedIssues(fold, cycle);
+  const folder = cycle === undefined ? "" : cycleRel(cycle);
+
+  const reports =
+    issues.length > 0
+      ? cycleFiles(path.join(session, folder), "report").map(
+          (name) => `\`${safeText(path.join(session, folder, name))}\``
+        )
+      : [];
+
+  return {
+    questions: [
+      ...findings,
+      ...issues,
+      ...fixes.flatMap((fix) =>
+        fix.plain
+          ? [`- Plain fix \`${fix.commit}\`: ${oneLine(fix.reason)}`]
+          : []
+      ),
+    ],
+    inputs:
+      reports.length > 0
+        ? [`- Verification reports of cycle ${cycle}: ${reports.join(", ")}.`]
+        : [],
+  };
+};
+
 // SECTION: sync collector
 
 type SyncDebt = NonNullable<ReturnType<typeof owedSyncReview>>;
@@ -720,6 +845,14 @@ const syncCollector = (
 ): LiteCollector<{ merge: string }, { [key: string]: never }> => {
   const prefix = syncReviewKeyPrefix(owed.merge);
 
+  const repairs = fold.records
+    .filter(
+      (row) =>
+        isPhase(row, "integrate", "fix") &&
+        owed.repairs.includes(textValue(row.data["commit"]))
+    )
+    .map((row) => fixOf(row));
+
   return {
     kind: "sync",
     fold,
@@ -740,10 +873,15 @@ const syncCollector = (
 
       const { sides, shown, withheld } = ranges;
 
+      const asked =
+        repairs.length > 0
+          ? fixQuestions(ctx.session, fold, repairs)
+          : { questions: [NO_FINDINGS], inputs: [] };
+
       return {
         summary: `fix-review-lite brief sync ${owed.merge}: ${shown.length} paths, ${owed.repairs.length} repairs, ${withheld.length} withheld`,
         subject: sides && shown.length > 0 ? SYNC_SUBJECT : REPAIR_SUBJECT,
-        questions: [NO_FINDINGS],
+        questions: asked.questions,
         root: ranges.root,
         inputs: [
           `- Diff sections, one per range: \`${safeText(diffFile)}\`.`,
@@ -758,7 +896,13 @@ const syncCollector = (
           "- Repair commits, oldest first:",
           "",
           list(owed.repairs.map((commit) => `- \`${commit}\``)),
+          ...asked.inputs,
         ].join("\n"),
+        // The merge stays out once a note covers it or it resolved no path by hand.
+        commits: [
+          ...(owed.paths.length > 0 ? [owed.merge] : []),
+          ...owed.repairs,
+        ],
         excludes: ranges.excludes,
         withheld,
         identity: { merge: owed.merge },
@@ -774,15 +918,19 @@ const syncCollector = (
 interface CodeSelection {
   review: string;
   round: number;
-  generation: number;
+  /** The `startSeq` of the review's reviewed round. */
+  reviewedSeq: number;
 }
 
 const CODE_SUBJECT =
   "Judge each accepted fix to the code below against its finding's defect and governing requirement, not its proposed fix. The diff holds only the edits made after the review.";
 
+const FIX_SUBJECT =
+  "Judge each fix commit below against what asked for it, not against a proposed fix: an accepted finding's defect and governing requirement, an accepted verification issue's ruling, or a plain fix's stated reason. The diff holds only the edits made after the review.";
+
 const NO_ACCEPTED = "- None: no accepted finding names these fixes.";
 
-/** Reads the Git ranges of one reviewed code round: the review-fix commits of the integration review, or the working tree against the round's reviewed snapshot. */
+/** Reads the Git ranges of one reviewed code round: the owed fix commits of the integration review (every fix after the reviewed round when none is owed), or the working tree against the round's reviewed snapshot. */
 const readCodeRanges = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -800,13 +948,16 @@ const readCodeRanges = async (
 
   const { read, changedBetween } = gitReads(ctx);
   const integration = review === INTEGRATION_REVIEW;
-  const fixes = integration ? roundFixes(fold, selection) : [];
+  const recorded = integration ? codeFixes(fold, selection.reviewedSeq) : [];
+  const covered = liteCoveredCommits(fold);
+  const owed = recorded.filter((fix) => !covered.has(fix.commit));
+  const fixes = owed.length > 0 ? owed : recorded;
   const reviewedHead = headOf(saved.target);
   let ranges: DiffRange[];
 
   if (integration) {
     ranges = fixes.map(({ commit }) => ({
-      title: `review fix ${commit} against its first parent`,
+      title: `fix ${commit} against its first parent`,
       from: `${commit}^`,
       to: commit,
       pathspec: ".",
@@ -890,7 +1041,7 @@ const codeCollector = (
         throw new ToolError(
           4,
           "nothing-to-review",
-          `No review-fix commit is recorded for round ${round} of ${review}`
+          `No fix commit is recorded after round ${round} of ${review}`
         );
       }
 
@@ -905,34 +1056,30 @@ const codeCollector = (
       fs.writeFileSync(diffFile, ranges.diff);
       written.push(diffFile);
 
-      const saved = readStored(
-        reviewFindingsFile(
-          reviewRoundDirectory(reviewDirectory(ctx.session, review), round)
-        )
-      );
+      // A worktree review records no fix commit, so it asks about every accepted finding of its round.
+      const integration = review === INTEGRATION_REVIEW;
 
-      const named = new Set(fixes.flatMap((fix) => fix.findings));
-
-      const accepted = acceptedFixes(
-        fold,
-        review,
-        saved.state === "ok" && isFindingsFile(saved.value)
-          ? saved.value.findings.filter(
-              (finding) => fixes.length === 0 || named.has(finding.id)
-            )
-          : []
-      );
+      const asked = integration
+        ? fixQuestions(ctx.session, fold, fixes)
+        : {
+            questions: acceptedFixes(
+              fold,
+              review,
+              roundFindings(ctx.session, review, round)
+            ),
+            inputs: [],
+          };
 
       return {
-        summary: `fix-review-lite brief ${review} round ${round}: ${accepted.length} accepted, ${ranges.withheld.length} withheld`,
-        subject: CODE_SUBJECT,
-        questions: accepted.length > 0 ? accepted : [NO_ACCEPTED],
+        summary: `fix-review-lite brief ${review} round ${round}: ${asked.questions.length} ${integration ? "questions" : "accepted"}, ${ranges.withheld.length} withheld`,
+        subject: integration ? FIX_SUBJECT : CODE_SUBJECT,
+        questions: asked.questions.length > 0 ? asked.questions : [NO_ACCEPTED],
         root: ranges.root,
         inputs: [
           `- Diff sections, one per range: \`${safeText(diffFile)}\`.`,
-          ...(review === INTEGRATION_REVIEW
+          ...(integration
             ? [
-                "- Review-fix commits of the reviewed round, oldest first:",
+                "- Fix commits after the reviewed round, oldest first:",
                 "",
                 list(fixes.map(({ commit }) => `- \`${commit}\``)),
                 "",
@@ -942,11 +1089,13 @@ const codeCollector = (
                 `- Reviewed snapshot \`${reviewedHead}\`. The diff runs from it to the working tree, new files included; read a changed file in the working tree.`,
               ]),
           `- Governing spec: \`${safeText(ranges.specPath)}\`.`,
+          ...asked.inputs,
         ].join("\n"),
         excludes: ranges.excludes,
         withheld: ranges.withheld,
         identity: { review, round },
         counts: {},
+        commits: fixes.map(({ commit }) => commit),
       };
     },
   };
@@ -1021,7 +1170,8 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
     const noteSkeleton = liteNoteSkeleton(
       collector.kind,
       collector.noteKey,
-      collector.hash
+      collector.hash,
+      collected.commits
     );
 
     const value = {
@@ -1078,6 +1228,8 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
 
 /** The oldest owed lite review: a sync review, else the code, plan or design review that `owedLite` names. Reads files only, so a refusal writes nothing. */
 const owedReview = (ctx: HandlerContext, fold: Fold) => {
+  const reviewedSeq = reviewedSeqOf(ctx.session, fold);
+
   if (
     integrationRecord(fold) !== undefined &&
     !integrationClosed(fold) &&
@@ -1097,7 +1249,7 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
       throw new ToolError(4, "lint-errors", read.reason);
     }
 
-    const owed = owedSyncReview(fold, generatedPaths(read.plan));
+    const owed = owedSyncReview(fold, generatedPaths(read.plan), reviewedSeq);
 
     if (owed) {
       return { kind: "sync", owed } as const;
@@ -1116,7 +1268,10 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
   }
 
   if (owed.kind === "code") {
-    return { kind: "code", selection: owed } as const;
+    return {
+      kind: "code",
+      selection: { review: owed.review, round: owed.round, reviewedSeq },
+    } as const;
   }
 
   if (bound === undefined) {
@@ -1184,7 +1339,7 @@ const selectCodeReview = (
     );
   }
 
-  return { review, round: reviewed.round, generation: reviewed.generation };
+  return { review, round: reviewed.round, reviewedSeq: reviewed.startSeq };
 };
 
 /** Records a tool-minted skip note for the owed plan or design round when only the skippable text changed since its input. The comparison runs under the lock on the locked fold, so nothing is written on a refusal, and it never resolves a host. */

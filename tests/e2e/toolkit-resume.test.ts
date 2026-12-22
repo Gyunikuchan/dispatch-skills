@@ -129,8 +129,8 @@ describe("status show --resume across implementation phases", () => {
       assert.equal(await exitOf(r, ["check", "run"]), 0);
       assert.deepEqual(await resume(r), {
         next: "continue",
-        reason: "verification-pending",
-        action: "brief verifier",
+        reason: "cleanup-pending",
+        action: "test-cleanup",
         cleanup: "unbound",
       });
 
