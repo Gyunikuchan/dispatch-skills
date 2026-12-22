@@ -41,6 +41,7 @@ import {
 } from "../../helpers/guards.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import { planSource as cleanPlanSource, specSource } from "./helpers/spec.ts";
 
 const inlineNote = (key: string) => ({
   kind: "note",
@@ -1559,14 +1560,11 @@ test("cli ledger append formats array summary and refreshes findings for new and
   const f = sessionFixture({ memory: true });
 
   try {
-    const spec = f.artifact(
-      "mission.spec.md",
-      "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
-    );
+    const spec = f.artifact("mission.spec.md", specSource());
 
     const plan = f.artifact(
       "work.plan.md",
-      "# Work\n\n## Review Findings & Resolutions\nDriver note.\n"
+      cleanPlanSource("## Review Findings & Resolutions\nDriver note.\n")
     );
 
     const relative = (file: string) =>

@@ -103,6 +103,7 @@ describe("status show --resume across implementation phases", () => {
         reason: "writer-open",
         action: "writer T1",
         cleanup: "unbound",
+        untouched: true,
       });
 
       // The only task integrates with a failing check, so the tree-wide run is due until a repair passes it.

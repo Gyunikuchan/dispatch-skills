@@ -87,7 +87,7 @@ const firstMerge = (r: Repo) => {
 
 // Each case builds its own repository, so the cases run concurrently.
 describe("delivery after a sync", { concurrency: true }, () => {
-  it("drops an inspection ruling when a clean sync changes only another file of the owning task", async () => {
+  it("keeps an inspection ruling when a clean sync changes only another file of the owning task", async () => {
     const r = await prepared(
       base,
       inspectSource("#### [MODIFY] second.txt\n- Purpose: owned by the task.\n")
@@ -100,14 +100,7 @@ describe("delivery after a sync", { concurrency: true }, () => {
       refused(await deliver(r), "checks-required");
       await checked(r);
 
-      // The inspected file is unchanged, yet the owning task's file moved.
-      const stale = await deliver(r);
-
-      refused(stale, "checks-required");
-      assert.match(stale.output.summary, /inspection:SC1/u);
-
-      await inspected(r, "inspection-2");
-
+      // The named file is unchanged, so only the checks ran again.
       const landed = await deliver(r);
 
       assert.equal(landed.exit, 0, JSON.stringify(landed));

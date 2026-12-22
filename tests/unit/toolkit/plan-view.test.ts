@@ -208,83 +208,35 @@ describe("plan view", () => {
   });
 
   describe("inspected paths", () => {
-    test("the template form declares every artifact token and ignores other segments", () => {
+    test("path segments are apart from the other tokens of the criterion text and Review lines", () => {
       assert.deepEqual(
         pathsOf(
-          "Artifact : src/a.ts, `src/b.ts`; scenario: path: prose; pass: it holds"
+          "Artifact : src/a.ts, `src/b.ts`; .\\c.ts; scenario: path: prose; pass: it holds.",
+          'file: "docs/b.md"; observable: ok'
         ),
-        ["src/a.ts", "src/b.ts"]
+        {
+          segments: [["src/a.ts", "src/b.ts", "./c.ts"], ["docs/b.md"]],
+          others: ["File", "works", "path", "prose", "it", "holds", "ok"],
+        }
       );
     });
 
-    test("every Review line contributes its paths in order", () => {
-      assert.deepEqual(
-        pathsOf(
-          "artifact: src/a.ts; scenario: one; pass: ok",
-          'file: "docs/b.md"; scenario: two; pass: ok'
-        ),
-        ["src/a.ts", "docs/b.md"]
-      );
-    });
-
-    test("any entry without a path segment or any unsafe token declares none", () => {
+    test("a glob or a Review line without a path segment rules out a carry", () => {
       for (const reviews of [
+        [],
         ["scenario: read the whole feature; pass: it behaves"],
         [
           "artifact: src/a.ts; scenario: one; pass: ok",
           "scenario: two; pass: ok",
         ],
-        ["artifact: src/a.ts, src/../b.ts; scenario: one; pass: ok"],
-        ["artifact: src/a.ts, , src/b.ts; scenario: one; pass: ok"],
-        ["artifact: /etc/passwd; scenario: one; pass: ok"],
-        ["artifact: src\\a.ts; scenario: one; pass: ok"],
+        ["artifact: src/{a,b}.ts; scenario: one; pass: ok"],
       ]) {
-        assert.deepEqual(pathsOf(...reviews), [], reviews.join(" | "));
+        assert.equal(pathsOf(...reviews), null, reviews.join(" | "));
       }
-    });
-
-    test("an inspect criterion carries the file-change paths of its owning task, and an Integration criterion none", () => {
-      const review = "  - Review: artifact: src/a.ts; scenario: one; pass: ok";
-
-      const source = PLAN.replace(
-        "| T1 | File | Works | none | SC1 |",
-        "| T1 | File | Works | none | SC1 |\n| T2 | Docs | Written | none | SC3 |"
-      )
-        .replace(
-          "#### [NEW] src/file.ts\n- Purpose: implements behavior.\n",
-          "#### [NEW] src/file.ts\n- Purpose: implements behavior.\n#### [DELETE] src/old.ts\n- Purpose: retires it.\n### T2 \u2014 Docs\n#### [NEW] docs/guide.md\n- Purpose: documents it.\n"
-        )
-        .replace(
-          "- [SC1] File works (REQ-1 · check)",
-          [
-            "- [SC1] File works (REQ-1 · inspect)",
-            review,
-            "- [SC2] Whole feature works (REQ-1 · inspect)",
-            review,
-            "  - Integration: spans both tasks.",
-            "- [SC3] Guide reads well (REQ-1 · inspect)",
-            review,
-          ].join("\n")
-        );
-
-      assert.notEqual(source, PLAN);
-
-      const rows = checks(parsed(source));
-
-      assert.deepEqual(
-        rows.map((row) => [row.criterion, row.taskPaths]),
-        [
-          ["SC1", ["src/file.ts", "src/old.ts"]],
-          ["SC2", []],
-          ["SC3", ["docs/guide.md"]],
-          ["contract", undefined],
-        ]
-      );
     });
 
     test("only inspect criteria carry paths, and task identity does not see the review lines", () => {
       assert.equal(defined(checks(parsed())[0]).inspectPaths, undefined);
-      assert.equal(defined(checks(parsed())[0]).taskPaths, undefined);
 
       const one = inspectPlan("artifact: src/a.ts; scenario: one; pass: ok");
 

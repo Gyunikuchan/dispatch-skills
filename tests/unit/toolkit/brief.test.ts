@@ -56,8 +56,15 @@ import {
   skipLowApproval,
   writePhasesConfig,
 } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const PLAN = `# Scoped work
+
+> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}
+> **Decide:** none
+> **Risk:** low — brief fixture
+> **Scope:** brief tests
+
 ## At a Glance
 Shared gated context 日本語.
 ## Background
@@ -71,6 +78,7 @@ Private background detail.
 Shared interface detail.
 ## Proposed Changes
 ### T1 — First
+- The first behaviour works.
 <details>
 <summary>Worker spec & file changes</summary>
 
@@ -79,8 +87,13 @@ Shared interface detail.
 - Purpose: First implementation detail.
 </details>
 ### T2 — Second
+- The second behaviour works.
+<details>
+<summary>Worker spec & file changes</summary>
+
 #### [NEW] src/second.ts
 - Purpose: Private second detail.
+</details>
 ## Key Decisions & Assumptions
 Private open question.
 ## Out of Scope
@@ -100,6 +113,7 @@ Shared constraint detail.
 - \`node first-check\`
 - \`node second-check\`
 - \`node contract-check\`
+- Seams: none
 
 </details>
 `;
@@ -112,10 +126,7 @@ const bindings = new Map<boolean, SeedRow[]>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
-sharedFixture.artifact(
-  "mission.spec.md",
-  "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
-);
+sharedFixture.artifact("mission.spec.md", specSource());
 
 let cachedQuality: string | null = null;
 
@@ -393,7 +404,9 @@ describe("writer brief", () => {
         })) {
           originals[kind] = fs.readFileSync(path.join(f.root, name), "utf-8");
           fs.writeFileSync(path.join(directory, name), originals[kind]);
-          bound[kind] = path.relative(f.root, path.join(directory, name));
+          bound[kind] = slash(
+            path.relative(f.root, path.join(directory, name))
+          );
         }
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -406,7 +419,7 @@ describe("writer brief", () => {
         fs.mkdirSync(worktree, { recursive: true });
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         const result = await f.call();
-        assert.equal(result.exit, 0);
+        assert.equal(result.exit, 0, JSON.stringify(result.output));
         // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
         const brief = fs.readFileSync(result.value.path, "utf-8");
 
@@ -655,7 +668,7 @@ describe("writer brief", () => {
       )
       .replace(
         "- [SC2] Second works (REQ-1 · check)",
-        "- [SC2] Second works (REQ-7 · check)"
+        "- [SC2] Second works (REQ-1, REQ-3, REQ-4, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9 · check)"
       )
       .replace(
         "- Purpose: Private second detail.",
@@ -666,8 +679,22 @@ describe("writer brief", () => {
     const specFile = path.join(f.root, "mission.spec.md");
     const small = fs.readFileSync(specFile, "utf-8");
 
+    const cites = specSource(10);
+
     try {
-      await f.approve();
+      fs.writeFileSync(specFile, cites);
+
+      const respecced = currentHashes(
+        f.root,
+        latest(foldLedger(f.session), "bind")
+      );
+
+      await f.add(
+        "confirm",
+        { spec: defined(respecced.spec) },
+        { by: "user", quote: "Approved" }
+      );
+      await f.add("approval", respecced, { by: "user", quote: "Approved" });
       await f.launch();
       const result = await f.call();
       assert.equal(result.exit, 0, JSON.stringify(result.output));
@@ -680,7 +707,7 @@ describe("writer brief", () => {
       // NOTE: the shared spec is padded past the limit, then confirmed and approved again.
       fs.writeFileSync(
         specFile,
-        `${small}${"x".repeat(WHOLE_SPEC_MAX_BYTES)}\n`
+        `${cites}${"x".repeat(WHOLE_SPEC_MAX_BYTES)}\n`
       );
       const bind = latest(foldLedger(f.session), "bind");
       const padded = currentHashes(f.root, bind);
@@ -772,39 +799,29 @@ describe("writer brief", () => {
   });
 });
 
-const CITED_SPEC = [
-  "# Mission",
-  "",
-  "> **Status:** draft",
-  "",
-  "## Requirements",
-  "",
-  "### REQ-10 — Ten",
-  "Ten body.",
-  "",
-  "### REQ-1 — Works",
-  "One body.",
-  "",
-  "```md",
-  "### REQ-2 — Fenced",
-  "Fenced body.",
-  "```",
-  "",
-  "## Decisions",
-  "",
-  "### DEC-3 — Choice",
-  "Choice body.",
-  "",
-].join("\n");
+// Every REQ and DEC is sequential and clean, as a governing spec must be; REQ-11 sits only inside a fence.
+const CITED_SPEC = specSource(10)
+  .replace(
+    "### REQ-1 — Title 1\n",
+    "### REQ-1 — Works\nOne body.\n\n```md\n### REQ-11 — Fenced\nFenced body.\n```\n"
+  )
+  .replace("### REQ-10 — Title 10\n", "### REQ-10 — Ten\nTen body.\n")
+  .replace(
+    "## Constraints",
+    "### DEC-2 — Other\n- Choice: no.\n### DEC-3 — Choice\n- Choice: yes.\nChoice body.\n## Constraints"
+  );
 
 const CITING = PLAN.replace(
+  "- [SC2] Second works (REQ-1 · check)",
+  `- [SC2] Second works (${Array.from({ length: 10 }, (_unused, index) => `REQ-${index + 1}`).join(", ")} · check)`
+).replace(
   "- Constraints: Preserve the first invariant.",
-  "- Constraints: Preserve DEC-3, REQ-2 and REQ-99.\n- Overlap: src/shared.ts — read only\n- Overlap: src/dir/ — read only"
+  "- Constraints: Preserve DEC-3, REQ-11 and REQ-99.\n- Overlap: src/shared.ts — read only\n- Overlap: src/dir/ — read only"
 );
 
 /** A writer launch on `plan` with `spec` confirmed and approved; `render` returns the brief text. */
-const scenario = async (plan: string, spec: string) => {
-  const f = await fixture(false, plan);
+const scenario = async (plan: string, spec: string, design = false) => {
+  const f = await fixture(design, plan);
   const specFile = path.join(f.root, "mission.spec.md");
   const mapFile = path.join(f.root, "work.plan.context.md");
   const original = fs.readFileSync(specFile, "utf-8");
@@ -861,14 +878,14 @@ describe("writer brief added context", () => {
       const large = await f.render();
       const excerpts = defined(block(large, "Spec excerpts"));
 
-      // REQ-1 comes from the criterion, DEC-3 from the task; REQ-2 is fenced and REQ-99 absent.
+      // REQ-1 comes from the criterion, DEC-3 from the task; REQ-11 is fenced and REQ-99 absent.
       assert.deepEqual(
         excerpts.replaceAll(/```[^]*?```/gu, "").match(/^### .*$/gmu),
         ["### DEC-3 — Choice", "### REQ-1 — Works"]
       );
       assert.ok(excerpts.includes("Choice body."));
       assert.ok(excerpts.includes("### REQ-1 — Works\nOne body."));
-      assert.ok(excerpts.includes("### REQ-2 — Fenced"));
+      assert.ok(excerpts.includes("### REQ-11 — Fenced"));
       assert.ok(!excerpts.includes("Ten body."));
       assert.ok(
         large.indexOf("## Criteria") < large.indexOf("## Spec excerpts")
@@ -881,18 +898,43 @@ describe("writer brief added context", () => {
     }
   });
 
+  // Only an increment plan can cite an ID that its spec lacks: its governing design scopes its REQs.
   test("a task that cites no ID with a section adds no excerpt block", async () => {
-    const source = CITING.replaceAll("(REQ-1 ·", "(REQ-98 ·").replace(
-      "DEC-3, REQ-2 and REQ-99",
-      "REQ-99"
-    );
+    const strategy = incrementDesignSource([["I01", "none", "none", "none"]])
+      .replace("REQ-1 strategy", "- REQ-98 → I01")
+      .replace("| src/i01.ts |", "| src/ |");
 
-    const f = await scenario(source, padded(WHOLE_SPEC_MAX_BYTES + 1));
+    fs.writeFileSync(designPath, strategy);
+
+    const revision = currentHashes(sharedFixture.root, {
+      design: "strategy.design.md",
+    }).design;
+
+    const source = PLAN.replace(
+      /\*\*Parent:\*\* .*/u,
+      "**Parent:** `strategy.design.md` · I01"
+    )
+      .replaceAll("(REQ-1 ·", "(REQ-98 ·")
+      .replace("first invariant.", "first invariant of REQ-99.")
+      .replace(
+        "### Checks & Seams",
+        [
+          "### Technical-Design Traceability",
+          `- Approved revision: ${defined(revision)}`,
+          "- Increment ID and inherited contract: I01 — step",
+          "- Prerequisite evidence: none",
+          "- Acceptance mapping: SC1, SC2",
+          "### Checks & Seams",
+        ].join("\n")
+      );
+
+    const f = await scenario(source, padded(WHOLE_SPEC_MAX_BYTES + 1), true);
 
     try {
       assert.equal(block(await f.render(), "Spec excerpts"), null);
     } finally {
       f.restore();
+      fs.rmSync(designPath, { force: true });
     }
   });
 

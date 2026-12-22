@@ -125,7 +125,7 @@ import {
   reviewRoundEntries,
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
-import { writerStates } from "./writers.ts";
+import { writerReportFile, writerStates } from "./writers.ts";
 
 interface Unavailable {
   state: string;
@@ -350,8 +350,10 @@ const deriveStatusSections = async (
     writers = writerStates(
       fold,
       plan.tasks.map((task) => task.id),
-      (relative) =>
-        present(observations.get(relative), "the observed writer worktree")
+      (relative, task, launch) => ({
+        ...present(observations.get(relative), "the observed writer worktree"),
+        reported: fs.existsSync(writerReportFile(session, task, launch)),
+      })
     );
   } else {
     writers = unavailable;
@@ -819,6 +821,8 @@ interface ResumeView {
     { openLanes: unknown }
   >["openLanes"];
   cleanup?: "checkpoint" | "unbound";
+  /** A `writer-open` row whose worktree is clean at its base with no report file. */
+  untouched?: true;
   increments?: readonly IncrementEntry[];
 }
 
@@ -1326,7 +1330,10 @@ const taskPhaseReason = (
   plan: ParsedPlan,
   writers: ReturnType<typeof writerStates>,
   integration: IntegrationView
-): { reason: ResumeReason; task: string } | "state-unreadable" | undefined => {
+):
+  | { reason: ResumeReason; task: string; untouched?: true }
+  | "state-unreadable"
+  | undefined => {
   const latestByTask = new Map<string, (typeof writers)[number]>();
 
   for (const row of writers) {
@@ -1371,7 +1378,12 @@ const taskPhaseReason = (
     firstIn("writer-open", "no-progress", "ready-to-submit");
 
   if (open) {
-    return open;
+    const row = latestByTask.get(open.task);
+
+    return {
+      ...open,
+      ...(row && "untouched" in row && { untouched: true as const }),
+    };
   }
 
   for (const task of plan.tasks) {
@@ -1431,7 +1443,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
     reason: ResumeReason,
     options: Pick<
       ResumeView,
-      "round" | "evidence" | "increments" | "owedLite" | "openLanes"
+      | "round"
+      | "evidence"
+      | "increments"
+      | "owedLite"
+      | "openLanes"
+      | "untouched"
     > & {
       task?: string;
       action?: string;
@@ -1667,7 +1684,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
       }
 
       if (taskOutcome) {
-        return result(taskOutcome.reason, { task: taskOutcome.task });
+        const { reason, ...named } = taskOutcome;
+
+        return result(reason, named);
       }
 
       const { criteria, criterionStatuses: rows } =

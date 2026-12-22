@@ -9,6 +9,7 @@ import {
   flag,
   listOf,
   nullable,
+  optional,
   readJson,
   text,
   withFields,
@@ -19,7 +20,9 @@ import { leaseNames } from "./helpers/session.ts";
 
 const Section = withFields({
   criteria: listOf(text),
-  writers: listOf(withFields({ task: text, state: text })),
+  writers: listOf(
+    withFields({ task: text, state: text, untouched: optional(flag) })
+  ),
   integration: withFields({
     undelivered: flag,
     pendingConflict: nullable(withFields({ task: text, paths: listOf(text) })),
@@ -81,6 +84,10 @@ test("status tracks a writer from launch to integration, and the integration hea
     let view = await status(s);
 
     assert.equal(writerOf(view), "no-progress");
+    assert.deepEqual(
+      view.writers.map((row) => row.untouched),
+      [true, undefined]
+    );
     assert.equal(writerOf(view, "T2"), "unlaunched");
     assert.deepEqual(view.criteria, ALL);
 

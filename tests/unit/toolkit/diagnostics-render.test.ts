@@ -68,6 +68,7 @@ import {
   writeCapture,
   writeJson,
 } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const copilotCalls = (model: string) => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -574,7 +575,7 @@ const hostTest_fixture = async () => {
     '{"diagnostics": false}\n'
   );
   f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", "# Brief\n");
+  f.artifact("brief.spec.md", specSource());
   f.artifact("report.plan.md", hostTest_planSource());
   await hostTest_append(f, {
     kind: "bind",

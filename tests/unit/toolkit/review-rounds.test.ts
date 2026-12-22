@@ -47,6 +47,10 @@ import {
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import { patchManifest } from "./helpers/session.ts";
+import {
+  planSource as cleanPlanSource,
+  warnedPlanSource,
+} from "./helpers/spec.ts";
 
 // SECTION: Later-round roster policy
 
@@ -4737,5 +4741,51 @@ test("a review round passes its wrap-up policy to the voices and saves their rec
     assert.ok(Object.values(wrapUps).every((records) => records.length === 1));
   } finally {
     f.cleanup();
+  }
+});
+
+const lintValue = (result: { output: { path?: string | null } }) =>
+  readJson(
+    defined(result.output.path),
+    withFields({ lintWarnings: optional(listOf(text)) })
+  );
+
+test("review run returns every lint warning with the round that it starts or supersedes, native-pending included", async () => {
+  for (const native of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      if (native) {
+        f.config(true);
+        f.deps.liveness = {};
+        // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+        f.deps.orchestrator = {
+          platform: "codex",
+          model: "native",
+        } as typeof f.deps.orchestrator;
+      }
+
+      fs.writeFileSync(f.plan, cleanPlanSource());
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const clean = await f.call("plan", f.plan);
+
+      assert.equal(lintValue(clean).lintWarnings, undefined);
+
+      fs.writeFileSync(f.plan, warnedPlanSource());
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const moved = await f.call("plan", f.plan);
+      const lines = defined(lintValue(moved).lintWarnings);
+
+      assert.equal(moved.exit, native ? 4 : 0, moved.output.summary);
+      assert.equal(lines.length, 2);
+
+      for (const code of ["missing-seams", "missing-section"]) {
+        assert.ok(lines.some((line) => line.includes(` ${code}: `)));
+        assert.ok(moved.output.summary.includes(code), code);
+      }
+    } finally {
+      f.cleanup();
+    }
   }
 });

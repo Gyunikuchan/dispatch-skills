@@ -1,10 +1,13 @@
+import path from "node:path";
+
+import { safeRelativePath } from "./domain/relative-path.ts";
 import { inspectionRuling } from "./evidence.ts";
 import type { CurrentTree } from "./evidence.ts";
 import { gitOk, gitRaw, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { syncedRecords } from "./integration-state.ts";
 import { stringList, textValue } from "./narrow.ts";
-import type { Check } from "./plan-view.ts";
+import type { Check, InspectPaths } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
 
 const treeOfCommit = async (deps: GitDeps, cwd: string, commit: string) =>
@@ -49,36 +52,70 @@ const syncsOnly = async (
   return cursor === ruledTree;
 };
 
-/** Whether every path lists the same bytes (modes, blob ids, names) in both trees; `required` also needs at least one entry, so a path absent from both trees is the same only when it is not required. */
-const sameBytes = async (
+const PATH_SHAPE = /\/|\.[^/.]+$/u;
+
+// A character outside a plain path name, or a trailing `-`, means that a name may be glued to other text.
+const UNCOVERED = /[^\w./-]|-$/u;
+
+const normalizedPath = (token: string) =>
+  safeRelativePath(token)
+    ? path.posix.normalize(token).replace(/\/$/u, "")
+    : undefined;
+
+/** Whether every named path lists the same bytes (modes, blob ids, names) in both trees, each path segment names an existing path and no path-shaped token that is unsafe or absent, and no other absent path-shaped token may hide a glued name. */
+const namedPathsHold = async (
   deps: GitDeps,
   cwd: string,
   trees: readonly [string, string],
-  paths: readonly string[],
-  required: boolean
+  { segments, others }: InspectPaths
 ) => {
-  const same = await Promise.all(
-    paths.map(async (file) => {
-      const [ruled, current] = await Promise.all(
-        trees.map(
-          async (tree) =>
-            await gitRaw(
-              deps,
-              cwd,
-              ["ls-tree", "-r", "-z", tree, "--", file],
-              readOnlyEnv()
-            )
-        )
-      );
-
-      return (!required || ruled !== "") && ruled === current;
-    })
+  const paths = new Set(
+    [...segments.flat(), ...others].flatMap(
+      (token) => normalizedPath(token) ?? []
+    )
   );
 
-  return same.every(Boolean);
+  const [ruled, current] = await Promise.all(
+    trees.map(
+      async (tree) =>
+        await gitRaw(
+          deps,
+          cwd,
+          ["ls-tree", "-r", "-z", tree, "--", ...paths],
+          readOnlyEnv()
+        )
+    )
+  );
+
+  // Equal listings: a path in either tree is unchanged, so the ruled listing answers existence too.
+  if (ruled === undefined || ruled !== current) {
+    return false;
+  }
+
+  const files = ruled
+    .split("\0")
+    .map((row) => row.slice(row.indexOf("\t") + 1));
+
+  const exists = (token: string) => {
+    const named = normalizedPath(token);
+
+    return (
+      named !== undefined &&
+      files.some((file) => file === named || file.startsWith(`${named}/`))
+    );
+  };
+
+  const absentPath = (token: string) =>
+    !exists(token) && PATH_SHAPE.test(token);
+
+  return (
+    segments.every(
+      (segment) => segment.some(exists) && !segment.some(absentPath)
+    ) && !others.some((token) => absentPath(token) && UNCOVERED.test(token))
+  );
 };
 
-/** Whether a ruling on the ruled tree still holds for `check`: only clean syncs lead to the head tree, every `Review:` path exists and is byte-identical in both, and so is every file of the owning task, a path absent from both included. A failed Git read is no proof. */
+/** Whether a ruling on the ruled tree still holds for `check`: only clean syncs lead to the head tree, and every path that the criterion names is byte-identical in both. A failed Git read is no proof. */
 const holds = async (
   deps: GitDeps,
   cwd: string,
@@ -86,23 +123,21 @@ const holds = async (
   check: Check,
   trees: { ruled: string; head: string }
 ) => {
-  const paths = check.inspectPaths ?? [];
-  const both = [trees.ruled, trees.head] as const;
+  const named = check.inspectPaths;
 
   // NOTE: a failed Git read keeps the refusal; the criterion needs a new inspection.
   try {
     return (
-      paths.length > 0 &&
+      !!named &&
       (await walk(trees.ruled)) &&
-      (await sameBytes(deps, cwd, both, paths, true)) &&
-      (await sameBytes(deps, cwd, both, check.taskPaths ?? [], false))
+      (await namedPathsHold(deps, cwd, [trees.ruled, trees.head], named))
     );
   } catch {
     return false;
   }
 };
 
-/** The `inspect` criteria whose latest `met` ruling, stamped on an earlier tree, still holds: only clean caller syncs separate that tree from the clean current one, and every inspected path is byte-identical in both. Any uncertainty leaves the criterion out so it needs a new inspection. */
+/** The `inspect` criteria whose latest `met` ruling, stamped on an earlier tree, still holds: only clean caller syncs separate that tree from the clean current one, and every named path is byte-identical in both. Any uncertainty leaves the criterion out so it needs a new inspection. */
 export const preservedInspections = async (
   deps: GitDeps,
   cwd: string,

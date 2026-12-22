@@ -22,6 +22,7 @@ import {
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+import { planSource, specSource } from "./helpers/spec.ts";
 
 test("ledger bindings preserve rulings queries and input validation", async () => {
   const f = sessionFixture({ memory: true });
@@ -66,8 +67,8 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     const hash = `sha256:${"a".repeat(64)}`;
     const git = "a".repeat(40);
 
-    f.artifact("s.spec.md", "spec");
-    f.artifact("p.plan.md", "plan");
+    f.artifact("s.spec.md", specSource());
+    f.artifact("p.plan.md", planSource());
 
     const binding = {
       kind: "bind",

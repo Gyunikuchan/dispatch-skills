@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import type { TestContext } from "node:test";
 
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -16,13 +17,20 @@ import {
   flag,
   narrow,
   numeric,
+  jsonObject,
+  listOf,
   optional,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
+import { write } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
+import {
+  planSource as cleanPlanSource,
+  warnedPlanSource,
+} from "./helpers/spec.ts";
 
 const blobId = (content: string) =>
   crypto
@@ -836,4 +844,99 @@ describe("worktree abandon keeps committed and uncommitted work", () => {
       });
     }
   }
+});
+
+const briefedCreate = (task: string) => [
+  "worktree",
+  "create",
+  task,
+  "--brief",
+  "--host",
+  "codex",
+];
+
+const lintWarned = withFields({
+  lintWarnings: optional(listOf(text)),
+});
+
+const briefReady = async (t: TestContext, source: string, files = {}) => {
+  const r = await checkRepo(source, files);
+
+  t.after(r.cleanup);
+  skipLowApproval(r);
+  await r.level();
+
+  return r;
+};
+
+describe("writer brief lint gate", () => {
+  it("refuses a briefed create on a plan with lint errors and leaves no worktree, record or brief", async (t) => {
+    const r = await briefReady(
+      t,
+      planSource.replace("implements behavior.", "see `src/file.ts:9`.")
+    );
+
+    const refused = await r.run(briefedCreate("T1"));
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused));
+    assert.equal(refused.output.reason, "lint-errors");
+    assert.match(refused.output.summary, /broken-citation/u);
+    assert.deepEqual(records(r), []);
+    assert.deepEqual(briefFiles(r), []);
+    assert.equal(
+      fs.existsSync(path.join(r.session, ".state/worktrees")),
+      false
+    );
+  });
+
+  it("returns every lint warning from a briefed create and brief render, and no key for a clean plan", async (t) => {
+    for (const [source, codes] of [
+      [warnedPlanSource(), ["missing-seams", "missing-section"]],
+      [cleanPlanSource(), []],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const r = await briefReady(t, source);
+
+      for (const args of [
+        briefedCreate("T1"),
+        ["brief", "render", "T1", "--host", "codex"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const result = await r.run(args);
+
+        assert.equal(result.exit, 0, JSON.stringify(result));
+        const value = narrow(result.value, jsonObject);
+        const { lintWarnings = [] } = narrow(value, lintWarned);
+
+        assert.equal("lintWarnings" in value, codes.length > 0);
+        assert.equal(lintWarnings.length, codes.length);
+
+        for (const code of codes) {
+          assert.ok(lintWarnings.some((line) => line.includes(` ${code}: `)));
+          assert.ok(result.output.summary.includes(code), code);
+        }
+      }
+    }
+  });
+
+  it("briefs a later task after a landed task shortened a file that the plan cites by line", async (t) => {
+    const r = await briefReady(
+      t,
+      twoTaskPlan("T1").replace("other.", "follows `src/file.ts:3`."),
+      { "src/file.ts": "one\ntwo\nthree\n" }
+    );
+
+    await write(r);
+    const landed = await r.run(["worktree", "land", "T1", "--no-check"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed));
+    assert.equal(
+      fs.readFileSync(path.join(r.integration, "src/file.ts"), "utf-8"),
+      "writer\n"
+    );
+
+    const next = await r.run(briefedCreate("T2"));
+
+    assert.equal(next.exit, 0, JSON.stringify(next));
+  });
 });

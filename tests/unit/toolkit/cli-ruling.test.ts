@@ -19,20 +19,20 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+import { designSource, planSource, specSource } from "./helpers/spec.ts";
 
 describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const spec = f.artifact(
-        "mission.spec.md",
-        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
-      );
+      const spec = f.artifact("mission.spec.md", specSource());
 
       const plan = f.artifact(
         "work.plan.md",
-        "# Work\n\n## Review Findings & Resolutions\nPlan driver note.\n\n## Next\nPlan stays intact.\n"
+        planSource(
+          "## Review Findings & Resolutions\nPlan driver note.\n\n## Next\nPlan stays intact.\n"
+        )
       );
 
       const design = f.artifact(
@@ -156,14 +156,11 @@ describe("toolkit CLI rulings contract", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const spec = f.artifact(
-        "mission.spec.md",
-        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep work recoverable.\n"
-      );
+      const spec = f.artifact("mission.spec.md", specSource());
 
       const plan = f.artifact(
         "work.plan.md",
-        "# Work\n\n## Review Findings & Resolutions\nDriver note.\n"
+        planSource("## Review Findings & Resolutions\nDriver note.\n")
       );
 
       const append = async (record: JsonObject) => {
@@ -241,7 +238,7 @@ describe("toolkit CLI rulings contract", () => {
 
       fs.writeFileSync(
         plan,
-        "# Work\n\n## Review Findings & Resolutions\nDriver note.\n"
+        planSource("## Review Findings & Resolutions\nDriver note.\n")
       );
       const retried = await append(ruling);
       assert.equal(retried.exit, 0);
@@ -262,11 +259,13 @@ describe("toolkit CLI rulings contract", () => {
       const f = sessionFixture({ memory: true });
 
       try {
-        f.artifact("mission.spec.md", "# Mission\n");
+        f.artifact("mission.spec.md", specSource());
 
         const plan = f.artifact(
           "work.plan.md",
-          "# Work\n\n## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
+          planSource(
+            "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
+          )
         );
 
         const directory = path.join(
@@ -327,8 +326,8 @@ describe("toolkit CLI rulings contract", () => {
       const f = sessionFixture({ memory: true });
 
       try {
-        f.artifact("mission.spec.md", "# Mission\n");
-        const source = "# Work\n\nNo findings section yet.\n";
+        f.artifact("mission.spec.md", specSource());
+        const source = planSource("No findings section yet.\n");
         const plan = f.artifact("work.plan.md", source);
         const file = path.join(f.root, "bind.json");
         fs.writeFileSync(
@@ -396,11 +395,11 @@ const INSPECT_PLAN = [
 
 const TREE = "c".repeat(40);
 
-const rulingFixture = (options: { spec?: string; plan?: string } = {}) => {
+const rulingFixture = () => {
   const f = sessionFixture({ memory: true });
-  const spec = f.artifact("s.spec.md", options.spec ?? REQ_SPEC);
-  const plan = f.artifact("p.plan.md", options.plan ?? INSPECT_PLAN);
-  f.artifact("d.design.md", "# Design\n");
+  const spec = f.artifact("s.spec.md", REQ_SPEC);
+  const plan = f.artifact("p.plan.md", INSPECT_PLAN);
+  f.artifact("d.design.md", designSource());
   let sequence = 0;
 
   const append = async (record: JsonObject) => {
@@ -554,10 +553,11 @@ describe("deviation rulings", () => {
 
     // spec without a REQ list
     {
-      const { f, bind, ruling } = rulingFixture({ spec: "# Mission\n" });
+      const { f, spec, bind, ruling } = rulingFixture();
 
       try {
         await bind();
+        fs.writeFileSync(spec, "# Mission\n");
         const result = await ruling("deviation:REQ-1");
         assert.equal(result.exit, 0, result.output.summary);
         assert.match(
@@ -646,7 +646,7 @@ describe("inspection rulings", () => {
 
   test("an inspection ruling refuses a criterion the bound plan does not hold as inspect", async () => {
     const cases: {
-      plan?: string;
+      rewritePlan?: string;
       binding?: JsonObject | null;
       removePlan?: boolean;
       subject: string;
@@ -668,7 +668,7 @@ describe("inspection rulings", () => {
         message: /bound plan p\.plan\.md cannot be read/u,
       },
       {
-        plan: "# Not a plan\n",
+        rewritePlan: "# Not a plan\n",
         subject: "inspection:SC1",
         message: /bound plan p\.plan\.md does not parse/u,
       },
@@ -684,14 +684,16 @@ describe("inspection rulings", () => {
     ];
 
     for (const item of cases) {
-      const { f, plan, bind, ruling } = rulingFixture(
-        item.plan === undefined ? {} : { plan: item.plan }
-      );
+      const { f, plan, bind, ruling } = rulingFixture();
 
       try {
         if (item.binding !== null) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
           await bind(item.binding);
+        }
+
+        if (item.rewritePlan !== undefined) {
+          fs.writeFileSync(plan, item.rewritePlan);
         }
 
         if (item.removePlan === true) {

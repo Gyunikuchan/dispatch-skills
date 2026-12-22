@@ -110,6 +110,9 @@ interface GitScript {
 const treeAt = (script: GitScript, commit: string) =>
   script.commitTrees[commit] ?? treeOf(commit);
 
+/** The files that every scripted tree lists unless `listings` says otherwise. */
+const SOURCES = new Set(["src/file.ts", "src/extra.ts", "src/old.ts"]);
+
 // The reads of commit trees, the written tree and path listings; undefined for any other command.
 const scriptedTreeRead = (
   script: GitScript,
@@ -127,12 +130,17 @@ const scriptedTreeRead = (
   }
 
   if (command === "ls-tree") {
-    const file = args[4] ?? "";
-    const listing = script.listings[`${args[2]}:${file}`];
+    const listed = args.slice(4).map((file) => {
+      const listing = script.listings[`${args[2]}:${file}`];
 
-    return listing === null
+      return listing === undefined && SOURCES.has(file)
+        ? `100644 blob ${"1".repeat(40)}\t${file}\0`
+        : (listing ?? (listing === null ? null : ""));
+    });
+
+    return listed.includes(null)
       ? { exit: 128, stdout: "", stderr: "fatal: not a tree object" }
-      : out(listing ?? `100644 blob ${"1".repeat(40)}\t${file}\0`);
+      : out(listed.join(""));
   }
 
   // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the read and no-read branches.
@@ -1677,39 +1685,6 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
       },
       INSPECT_PLAN.replace("Review: artifact:", "Review: read the artifact:"),
     ],
-    [
-      "another file of the owning task that the merged tree changes",
-      async (s) => {
-        s.script.listings[`${treeOf(MERGE)}:src/extra.ts`] =
-          `100644 blob ${"2".repeat(40)}\tsrc/extra.ts\0`;
-        await s.sync();
-      },
-      OWNED_PLAN,
-    ],
-    [
-      "another file of the owning task that the merged tree adds",
-      async (s) => {
-        s.script.listings[`${treeOf(REVIEWED)}:src/extra.ts`] = "";
-        await s.sync();
-      },
-      OWNED_PLAN,
-    ],
-    [
-      "another file of the owning task that the merged tree deletes",
-      async (s) => {
-        s.script.listings[`${treeOf(MERGE)}:src/extra.ts`] = "";
-        await s.sync();
-      },
-      OWNED_PLAN,
-    ],
-    [
-      "an owning-task file that Git cannot read",
-      async (s) => {
-        s.script.listings[`${treeOf(REVIEWED)}:src/extra.ts`] = null;
-        await s.sync();
-      },
-      OWNED_PLAN,
-    ],
   ];
 
   for (const [name, steps, plan] of cases) {
@@ -1721,11 +1696,11 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
   }
 });
 
-test("a ruling survives a clean sync that leaves the owning task's other files alone, including a deleted path absent from both trees", async () => {
+test("a ruling survives a clean sync that changes only a file of the owning task that the criterion does not name", async () => {
   assert.equal(
     await afterInspection(async (s) => {
-      s.script.listings[`${treeOf(REVIEWED)}:src/old.ts`] = "";
-      s.script.listings[`${treeOf(MERGE)}:src/old.ts`] = "";
+      s.script.listings[`${treeOf(MERGE)}:src/extra.ts`] =
+        `100644 blob ${"2".repeat(40)}\tsrc/extra.ts\0`;
       await s.sync();
     }, OWNED_PLAN),
     null

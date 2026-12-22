@@ -7,6 +7,7 @@ import { reviewId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { appendRecords, foldLedger, queryLedger } from "./ledger.ts";
+import { assertLintClean } from "./lint.ts";
 import { textValue } from "./narrow.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
 import type { Fold } from "./records.ts";
@@ -66,8 +67,23 @@ export const ledgerAppend = async ({
   let findingsSection: ReturnType<typeof refreshFindingsSection> | null = null;
   let findingsSectionReason: string | undefined;
   let postFold: Fold | undefined;
+  const lintWarnings: string[] = [];
 
   const appended = await appendRecords(session, input, deps, {
+    checkBind: (bind) => {
+      const bound: unknown = bind.data["plan"] ?? bind.data["design"];
+
+      if (typeof bound === "string") {
+        const { repositoryRoot } = manifest;
+
+        lintWarnings.push(
+          ...assertLintClean(path.resolve(repositoryRoot, bound), {
+            repositoryRoot,
+            bind,
+          })
+        );
+      }
+    },
     onCommit: (fold) => {
       postFold = fold;
       const reviews = new Set<string>();
@@ -140,6 +156,7 @@ export const ledgerAppend = async ({
 
   const value = {
     ...appended,
+    ...(lintWarnings.length > 0 && { lintWarnings }),
     ...(Boolean(findingsSection) && {
       findingsSection,
       ...(findingsSectionReason !== undefined &&
@@ -161,7 +178,10 @@ export const ledgerAppend = async ({
       ? `, outcome ${textValue(last.data["outcome"])}`
       : "";
 
-  const summary = warnedSummary(`${outcome}${stored}`, appended.warnings ?? []);
+  const summary = warnedSummary(`${outcome}${stored}`, [
+    ...(appended.warnings ?? []),
+    ...lintWarnings,
+  ]);
 
   return { ok: true, value, summary, exit: 0, ...(postFold && { postFold }) };
 };

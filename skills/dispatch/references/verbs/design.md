@@ -6,7 +6,7 @@ Follow the [scope round](../grounding.md#phases) rule.
 
 Apply the [shared](../quality-bar.md#shared), [spec](../quality-bar.md#spec) and [design](../quality-bar.md#design) quality criteria when authoring. Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers). Author the strategy with the [design template](../templates/design.md): map REQs to components and ordered increments; record architecture choices as AD entries. Take items from the context maps under [map checks](../grounding.md#check-and-recover). Carry unchanged consumers and parallel implementations into `Architecture & Boundaries` and each increment's `Affected contracts`. Keep user intent in the spec's DEC log. Put tentative future-increment hints in the increment's `Grounding leads:`.
 
-Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the design; bind the spec and design and set the level before design review. Present the strategy, increment sequence and risks for user approval and record the decision as a design-only approval. Design-only delivery ends with the reviewed artifact and unresolved concerns.
+Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the design; bind the spec and design, judge each gap in its `lintWarnings` and set the level before design review. Present the strategy, increment sequence and risks for user approval and record the decision as a design-only approval. Design-only delivery ends with the reviewed artifact and unresolved concerns.
 
 ## Implement an approved design
 

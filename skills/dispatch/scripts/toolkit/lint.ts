@@ -419,6 +419,20 @@ export const lintArtifact = (
   return { kind, hash, errors, warnings };
 };
 
+export const lintLine = (defect: LintDefect) =>
+  `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`;
+
+/** The gate of a call that needs a lint-clean artifact: errors refuse, warnings return as summary lines. */
+export const assertLintClean = (file: string, options: LintArtifactOptions) => {
+  const { errors, warnings } = lintArtifact(file, options);
+
+  if (errors.length > 0) {
+    throw new ToolError(4, "lint-errors", JSON.stringify(errors));
+  }
+
+  return warnings.map(lintLine);
+};
+
 // SECTION: Context maps
 
 /** Lints a context map and classifies each cited path against its `Commit:` through Git; an unresolved `Commit:` classifies none. */

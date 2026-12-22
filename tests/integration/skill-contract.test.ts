@@ -1523,6 +1523,22 @@ test("lint run and review run name the broken-citation refusal", () => {
   assert.ok(section(toolkit, "review run").includes("`broken-citation`"));
 });
 
+test("the gating calls name their lint refusal and returned warnings, and status names the untouched flag", () => {
+  const toolkit = referenceDoc("toolkit");
+
+  for (const heading of ["bind", "brief render", "review run"]) {
+    assert.ok(section(toolkit, heading).includes("lint-errors"), heading);
+    assert.ok(section(toolkit, heading).includes("lintWarnings"), heading);
+  }
+
+  // `worktree create --brief` takes its gates, the refusal included, from `brief render`.
+  assert.match(
+    section(toolkit, "worktree create"),
+    /plan lint[\s\S]*lintWarnings/u
+  );
+  assert.ok(section(toolkit, "status show").includes("untouched: true"));
+});
+
 test("dispatch-rules template keeps the two-writers worktree rule", () => {
   // NOTE: gate: two writers never share a worktree; implement links this section's anchor.
   const rule = headingBody(templateDoc("dispatch-rules"), "Two writers")

@@ -18,6 +18,7 @@ import {
   fixPlan,
   documentKind,
   lintArtifact,
+  lintLine,
   lintDocument,
   lintContextMapFile,
 } from "./lint.ts";
@@ -617,9 +618,7 @@ export const lintRun = async (ctx: HandlerContext) => {
 
   const items = [
     ...fixed.map((entry) => `fixed: ${entry}`),
-    ...[...value.errors, ...value.warnings].map(
-      (defect) => `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`
-    ),
+    ...[...value.errors, ...value.warnings].map(lintLine),
   ];
 
   const edit = "edit" in checked ? checked.edit : undefined;

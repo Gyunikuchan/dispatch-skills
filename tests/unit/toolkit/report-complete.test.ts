@@ -30,6 +30,7 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const HEAD_A = "a".repeat(40);
 const TREE_A = "b".repeat(40);
@@ -154,7 +155,7 @@ const fixture = async (
     '{"diagnostics": false}\n'
   );
   f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", "# Brief\n");
+  f.artifact("brief.spec.md", specSource());
   f.artifact("report.plan.md", source);
   await append(f, {
     kind: "bind",

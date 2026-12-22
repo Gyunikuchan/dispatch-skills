@@ -22,6 +22,17 @@ const view = (
   cleanup = "unbound"
 ) => ({ next, reason, action, cleanup });
 
+const untouched = () => ({
+  ...view("inspect", "writer-open", "writer T1"),
+  untouched: true,
+});
+
+const report = (s: Session, launch: number) => {
+  const file = path.join(s.f.session, `.state/briefs/T1-${launch}.report.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "DONE\n");
+};
+
 const phaseRows: [
   string,
   (s: Session) => Promise<void>,
@@ -36,6 +47,23 @@ const phaseRows: [
     "a launched writer that made no change is writer-open",
     async (s) => {
       await s.launch("T1");
+    },
+    untouched(),
+  ],
+  [
+    "a launched writer with only a report file is writer-open and touched",
+    async (s) => {
+      await s.launch("T1");
+      report(s, 1);
+    },
+    view("inspect", "writer-open", "writer T1"),
+  ],
+  [
+    "a launched writer with a commit is writer-open and touched",
+    async (s) => {
+      const dir = await s.launch("T1");
+      fs.writeFileSync(path.join(dir, "src/file.ts"), "committed\n");
+      s.git.commit(dir, "work");
     },
     view("inspect", "writer-open", "writer T1"),
   ],
@@ -119,9 +147,10 @@ const phaseRows: [
         launch: 1,
         reason: "retry launch",
       });
+      report(s, 1);
       await s.launch("T1", 2);
     },
-    view("inspect", "writer-open", "writer T1"),
+    untouched(),
   ],
 ];
 

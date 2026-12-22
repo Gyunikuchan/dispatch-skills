@@ -32,6 +32,7 @@ import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
 import type { HandlerContext } from "./handler.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
+import { assertLintClean } from "./lint.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import type { Fold } from "./records.ts";
@@ -39,14 +40,13 @@ import { latest } from "./records.ts";
 import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
 import { canonical } from "./review-state.ts";
 import { fillSlots } from "./template-blocks.ts";
-import { create, effectiveTier, launches, writerBriefFile } from "./writers.ts";
-
-/** One writer launch's report file, which `brief render` names for the writer. */
-const writerReportFile = (
-  session: string,
-  task: string,
-  launch: number | undefined
-) => statePath(session, "briefs", `${task}-${launch}.report.md`);
+import {
+  create,
+  effectiveTier,
+  launches,
+  writerBriefFile,
+  writerReportFile,
+} from "./writers.ts";
 
 const SPEC_ID = /\b(?:REQ|DEC)-\d+\b/gu;
 
@@ -218,13 +218,21 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     throw new ToolError(4, "lint-errors", JSON.stringify(parsed.defects));
   }
 
+  const { repositoryRoot } = ctx.manifest;
+
+  // The caller checkout, never the integration worktree: landed tasks move the lines that the plan cites.
+  const lintWarnings = assertLintClean(
+    path.resolve(repositoryRoot, textValue(bind.data["plan"])),
+    { repositoryRoot, fold, bind }
+  );
+
   const selected = selectTaskBrief(parsed.plan, task);
 
   if (!selected) {
     throw new ToolError(1, "invalid-input", `Unknown task ${task}`);
   }
 
-  return { bind, snapshot, source, parsed, selected };
+  return { bind, snapshot, source, parsed, selected, lintWarnings };
 };
 
 /** Resolves the host and refuses a `utility` launch when the host has no utility entry, so no worktree, launch record or brief exists for a launch that cannot resolve. */
@@ -242,7 +250,8 @@ const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
   return resolved;
 };
 
-export const renderBrief = async (ctx: HandlerContext) => {
+/** `reserve` leaves summary room for text the caller appends. */
+const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const [task] = ctx.args;
 
   if (ctx.args.length !== 1 || task === undefined) {
@@ -250,11 +259,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
   }
 
   const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
-    const { bind, snapshot, source, parsed, selected } = writerBriefGates(
-      tx.fold,
-      ctx,
-      task
-    );
+    const { bind, snapshot, source, parsed, selected, lintWarnings } =
+      writerBriefGates(tx.fold, ctx, task);
 
     const launch = launches(tx.fold, task).at(-1);
 
@@ -273,13 +279,23 @@ export const renderBrief = async (ctx: HandlerContext) => {
       source,
       parsed,
       selected,
+      lintWarnings,
       level,
       postFold: tx.fold,
     };
   });
 
-  const { bind, snapshot, launch, source, parsed, selected, level, postFold } =
-    gated;
+  const {
+    bind,
+    snapshot,
+    launch,
+    source,
+    parsed,
+    selected,
+    lintWarnings,
+    level,
+    postFold,
+  } = gated;
 
   // An invalid config refuses here, before the first brief write or launch.
   const tier = effectiveTier(postFold, task, selected.task.tier);
@@ -366,7 +382,10 @@ export const renderBrief = async (ctx: HandlerContext) => {
     bytes: Buffer.byteLength(text),
     ...writerValues,
     ...(warnings.length > 0 && { warnings }),
+    ...(lintWarnings.length > 0 && { lintWarnings }),
   };
+
+  const notices = [...warnings, ...lintWarnings];
 
   return {
     ok: true,
@@ -380,13 +399,17 @@ export const renderBrief = async (ctx: HandlerContext) => {
           writerValues,
           file,
           value.bytes
-        )}${warningCount(warnings)}`,
-        warnings
+        )}${warningCount(notices)}`,
+        notices,
+        reserve
       )
     ),
     postFold,
   };
 };
+
+export const renderBrief = async (ctx: HandlerContext) =>
+  await renderWriterBrief(ctx, 0);
 
 /** `worktree create`, plus the writer brief when `--brief` is set; the brief gates and host config run before any worktree or record. */
 export const createWorktree = async (ctx: HandlerContext) => {
@@ -405,18 +428,24 @@ export const createWorktree = async (ctx: HandlerContext) => {
     return created;
   }
 
-  const rendered = await renderBrief({
-    ...ctx,
-    args: [textValue(ctx.args[0])],
-  });
-
   const value = isRecord(created.value) ? created.value : {};
+  const tail = `; worktree ${textValue(value["path"])}`;
+
+  const rendered = await renderWriterBrief(
+    { ...ctx, args: [textValue(ctx.args[0])] },
+    Buffer.byteLength(tail)
+  );
+
+  const { lintWarnings, ...brief } = rendered.value;
 
   return {
     ...rendered,
-    value: { ...value, briefPath: rendered.value.path, brief: rendered.value },
-    summary: capSummary(
-      `${rendered.summary}; worktree ${textValue(value["path"])}`
-    ),
+    value: {
+      ...value,
+      briefPath: brief.path,
+      brief,
+      ...(lintWarnings && { lintWarnings }),
+    },
+    summary: capSummary(`${rendered.summary}${tail}`),
   };
 };

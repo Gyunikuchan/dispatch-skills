@@ -72,7 +72,7 @@ import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
-import { lintArtifact } from "./lint.ts";
+import { assertLintClean } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import {
   clipBytes,
@@ -300,10 +300,11 @@ interface RoundView {
   contextMapFile: string | undefined;
 }
 
-/** The saved round, replaced by each supersede, and the grant and skip notices that join the target warning. */
+/** The saved round, replaced by each supersede, the grant and skip notices that join the target warning, and the warnings of the lint that admitted it. */
 interface RoundState {
   round: Round | null;
   grantWarnings: Set<string>;
+  lintWarnings: string[];
 }
 
 // SECTION: Shared readers
@@ -1128,21 +1129,17 @@ const startGeneration = async (
 // The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
 const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
   if (!isArtifactReviewKind(kind)) {
-    return;
+    return [];
   }
 
   const fold = cache.fold();
   const bind = latest(fold, "bind");
 
-  const { errors } = lintArtifact(artifact, {
+  return assertLintClean(artifact, {
     repositoryRoot: manifest.repositoryRoot,
     fold,
     ...(bind && { bind }),
   });
-
-  if (errors.length) {
-    throw new ToolError(4, "lint-errors", JSON.stringify(errors));
-  }
 };
 
 const supersede = async (
@@ -1152,7 +1149,7 @@ const supersede = async (
 ) => {
   const { session, deps } = view.env;
   const { dir, pendingFile, confirmationRounds } = view;
-  assertLint(view.env);
+  roundState.lintWarnings = assertLint(view.env);
 
   const staffed =
     replacement(view, roundState.round).targets.some((slot) => !slot.reserve) ||
@@ -1229,7 +1226,7 @@ const chooseRound = async (
 
   if (!round) {
     if (!hadPending) {
-      assertLint(view.env);
+      roundState.lintWarnings = assertLint(view.env);
     }
 
     roundState.round = await startGeneration(view, roundState, 1, current);
@@ -1434,7 +1431,7 @@ interface RoundLaunch {
   reviewerArtifact: string;
   fanoutDir: string;
   warningPrefix: string;
-  warningValue: { warning?: string };
+  warningValue: { warning?: string; lintWarnings?: string[] };
   ignoredFailureReports: string[];
 }
 
@@ -2180,6 +2177,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const roundState: RoundState = {
     round: readRound(dir),
     grantWarnings: new Set<string>(),
+    lintWarnings: [],
   };
 
   if (series && `@${baseOf(current.target)}` !== series) {
@@ -2208,6 +2206,16 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     .filter((notice) => notice !== "")
     .join("; ");
 
+  const { lintWarnings } = roundState;
+  const lintCount = lintWarnings.length;
+
+  const lintNotice = lintCount
+    ? `${summaryWithItems(
+        `${lintCount} lint warning${lintCount === 1 ? "" : "s"}`,
+        lintWarnings
+      )}; `
+    : "";
+
   const reviewerArtifact = reviewerArtifactFor(env, n, current);
   let pending = readStoredJson<Finalized>(view.pendingFile);
   const fanoutDir = reviewGenerationDirectory(dir, round.generation);
@@ -2217,8 +2225,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     current,
     reviewerArtifact,
     fanoutDir,
-    warningPrefix: warning ? `warning: ${warning}; ` : "",
-    warningValue: warning ? { warning } : {},
+    warningPrefix: `${warning ? `warning: ${warning}; ` : ""}${lintNotice}`,
+    warningValue: {
+      ...(warning && { warning }),
+      ...(lintCount > 0 && { lintWarnings }),
+    },
     ignoredFailureReports: [],
   };
 

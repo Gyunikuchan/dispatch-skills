@@ -17,14 +17,15 @@ import {
 import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+import { planSource, specSource } from "./helpers/spec.ts";
 
 test("ledger bind suffixes match their keys while prior retries stay write-free", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const input = f.artifact("record.json", "");
-    f.artifact("s.spec.md", "spec");
-    f.artifact("p.plan.md", "plan");
+    f.artifact("s.spec.md", specSource());
+    f.artifact("p.plan.md", planSource());
     f.artifact("d.design.md", "design");
 
     const append = async (record: JsonObject) => {
@@ -196,8 +197,8 @@ test("ledger records reject escaping links and allow contained links", async () 
       linked,
       process.platform === "win32" ? "junction" : "dir"
     );
-    fs.writeFileSync(path.join(f.session, "s.spec.md"), "spec");
-    f.artifact("p.plan.md", "plan");
+    fs.writeFileSync(path.join(f.session, "s.spec.md"), specSource());
+    f.artifact("p.plan.md", planSource());
 
     const append = async (key: string) => {
       f.lines.length = 0;

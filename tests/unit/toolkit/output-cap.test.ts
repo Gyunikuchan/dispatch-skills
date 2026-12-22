@@ -44,6 +44,7 @@ import { planSource } from "../../helpers/review-fixture.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { copyDispatchRulesSources } from "./helpers/session.ts";
+import { specSource } from "./helpers/spec.ts";
 
 const sessionFixture = () => {
   // Quota ancestor checks stay inside this shallow virtual root.
@@ -422,7 +423,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
     )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n\n${ids.map((id) => `- [${id}] 日本語 works (REQ-1 · check)`).join("\n")}\n\n## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Checks & Seams\n- \`node check-1.ts\`\n- \`node check-2.ts\`\n- \`node check-3.ts\`\n\n</details>\n`;
 
     const plan = f.artifact("large-multibyte.plan.md", source);
-    f.artifact("mission.spec.md", "# Mission\n");
+    f.artifact("mission.spec.md", specSource());
     const skill = path.join(f.root, "skill");
     const templates = path.join(skill, "references/templates");
     fs.mkdirSync(templates, { recursive: true });

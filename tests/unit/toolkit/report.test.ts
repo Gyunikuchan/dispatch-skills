@@ -2338,7 +2338,7 @@ const summaryAfterCleanSync = async (changed: boolean) => {
       if (argv[1] === "ls-tree") {
         const blob = changed && argv[4] === mergedTree ? "2" : "1";
 
-        return gitOutput(`100644 blob ${blob.repeat(40)}\t${argv[6]}\0`);
+        return gitOutput(`100644 blob ${blob.repeat(40)}\tsrc/task-1.ts\0`);
       }
 
       return await base(argv);

@@ -809,7 +809,8 @@ const prepareRecord = (
   session: string,
   fold: Fold,
   input: unknown,
-  binding: TreeBinding | null = null
+  binding: TreeBinding | null = null,
+  checkBind?: BindCheck
 ): PreparedRecord => {
   // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
   const checked = validateRecord(input);
@@ -895,6 +896,8 @@ const prepareRecord = (
         throw new ToolError(1, "invalid-record", bindPathMessage(kind, root));
       }
     }
+
+    checkBind?.(record);
   }
 
   if (record.kind === "approval") {
@@ -998,8 +1001,12 @@ export const stampRecords = (
     );
   });
 
+type BindCheck = (bind: Extract<RecordInput, { kind: "bind" }>) => void;
+
 interface AppendRecordsOptions {
   onCommit?: (fold: Fold) => void;
+  /** Judges each new bind before the batch commits; a throw writes nothing. */
+  checkBind?: BindCheck;
 }
 
 export interface LedgerTransaction {
@@ -1045,7 +1052,13 @@ const commitBatch = async (
   const warnings: string[] = [];
 
   for (const item of items) {
-    const prepared = prepareRecord(session, working, item, binding);
+    const prepared = prepareRecord(
+      session,
+      working,
+      item,
+      binding,
+      options.checkBind
+    );
 
     if ("deduped" in prepared) {
       results.push({ seq: prepared.seq, deduped: true });

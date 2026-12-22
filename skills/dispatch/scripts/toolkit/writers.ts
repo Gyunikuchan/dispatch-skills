@@ -149,12 +149,14 @@ interface Observation {
   exists: boolean;
   dirty: boolean;
   head: string;
+  /** Whether the launch left a report file. */
+  reported: boolean;
 }
 
 export const writerStates = (
   fold: Fold,
   tasks: string[],
-  observe: (path: string) => Observation
+  observe: (path: string, task: string, launch: number) => Observation
 ) =>
   tasks.flatMap((task) => {
     const rows = launches(fold, task);
@@ -167,6 +169,7 @@ export const writerStates = (
       const { record, finished } = launch;
       const done = completion(fold, launch);
       let state: string;
+      let untouched = false;
 
       if (launch.abandoned || launch.superseded) {
         state = "launch-abandoned";
@@ -176,7 +179,11 @@ export const writerStates = (
       } else if (finished) {
         state = "candidate-unintegrated";
       } else {
-        const observed = observe(textValue(record.data["path"]));
+        const observed = observe(
+          textValue(record.data["path"]),
+          task,
+          launch.launch
+        );
 
         if (!observed.exists) {
           state = "missing-worktree";
@@ -187,6 +194,7 @@ export const writerStates = (
           state = "ready-to-submit";
         } else {
           state = "no-progress";
+          untouched = !observed.reported;
         }
       }
 
@@ -196,6 +204,7 @@ export const writerStates = (
         path: textValue(record.data["path"]),
         launch: launch.launch,
         ...(finished && { candidate: textValue(finished.data["candidate"]) }),
+        ...(untouched && { untouched: true as const }),
         liveness: "unknown",
       };
     });
@@ -301,6 +310,13 @@ export const abandonedRef = (sid: string, task: string, launch: number) =>
 
 export const deliveredSourceRef = (session: string) =>
   `refs/dispatch/${session}/delivered-source`;
+
+/** One writer launch's report file, which `brief render` names for the writer. */
+export const writerReportFile = (
+  session: string,
+  task: string,
+  launch: number | undefined
+) => statePath(session, "briefs", `${task}-${launch}.report.md`);
 
 /** The brief a writer launch renders; `worktree create --brief --relaunch` relaunches only a launch that already has one. */
 export const writerBriefFile = (

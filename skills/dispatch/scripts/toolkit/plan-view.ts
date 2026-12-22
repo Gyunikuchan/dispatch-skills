@@ -5,7 +5,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
-import { safeRelativePath } from "./domain/relative-path.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
@@ -22,10 +22,14 @@ export interface Check {
   /** Every plan check for the `contract` row and each `check` criterion, none for an `inspect` or `review` criterion. */
   commands: readonly string[];
   evidenceClass: CheckEvidenceClass;
-  /** For an `inspect` criterion, the paths its `Review:` lines declare; empty when they declare none cleanly, so no ruling carries across a sync. */
-  inspectPaths?: string[];
-  /** For an `inspect` criterion, the file-change paths of its owning task, so a ruling carries across a sync only while they are unchanged; empty for an `Integration:` criterion. */
-  taskPaths?: readonly string[];
+  /** For an `inspect` criterion, what its text and `Review:` lines name; null when no ruling may carry across a sync. */
+  inspectPaths?: InspectPaths | null;
+}
+
+/** The tokens of each `artifact:`, `file:` or `path:` segment apart from the other tokens, because only a segment must name existing paths. */
+export interface InspectPaths {
+  segments: readonly (readonly string[])[];
+  others: readonly string[];
 }
 
 /** The plan path of the latest `bind` record; undefined when it names none. */
@@ -152,29 +156,59 @@ export const taskSection = (plan: ParsedPlan, id: string) => {
   return `sha256:${sha256(stableValue(stripPositions({ task, changes, criteria })))}`;
 };
 
-const INSPECTED_FIELD = /^\s*(?:artifact|file|path)\s*:\s*(?<cap1>.+)$/iu;
+// `*`, a `?` before the end of its token, a brace or square bracket with path text before its opening or after its closing, or a parenthesis next to a slash inside a path; a pair that only wraps a path is punctuation.
+const PATH_GLOB =
+  /\*|[\\/]\(|\)[\\/]|\?(?![.?!]*(?:$|[\s,;:#=|'"\u2018-\u201F`)[\]{}<>]))|(?<=[^\s,;:#=|'"\u2018-\u201F`()[\]{}<>])[[{]|[\]}](?![.?!]*(?:$|[\s,;:#=|'"\u2018-\u201F`()[\]{}<>]))/u;
 
-/** The paths that every `Review:` entry names in its `artifact:`, `file:` or `path:` segments, or none when any entry names no path or one token is empty or unsafe: the preserved ruling must cover every declared path, so a doubt keeps the re-inspection. */
-const inspectPaths = (reviews: readonly string[]) => {
-  const named = reviews.map((entry) =>
-    entry
-      .split(";")
-      .flatMap(
-        (segment) =>
-          INSPECTED_FIELD.exec(segment)?.groups?.["cap1"]?.split(",") ?? []
-      )
-      .map((token) => token.replaceAll(/^[\s`'"]+|[\s`'"]+$/gu, ""))
-  );
+const TOKEN_BREAK = /[\s,;:#=|'"\u2018-\u201F`()[\]{}<>]+/u;
 
-  const paths = named.flat();
+const tokens = (text: string) =>
+  toPosixPath(text)
+    .split(TOKEN_BREAK)
+    .map((token) => token.replace(/[.?!]+$/u, ""))
+    .filter(Boolean);
 
-  return named.some((tokens) => tokens.length === 0) ||
-    paths.length === 0 ||
-    paths.some(
-      (file) => !safeRelativePath(file) || file.split("/").includes("..")
-    )
-    ? []
-    : paths;
+const REVIEW_LABEL =
+  /^\s*(?:(?<path>artifact|file|path)|scenario|pass|observable)\s*:/iu;
+
+/** A path segment opens at a path label that starts a `;` part and runs to the next label that does. */
+const reviewTokens = (review: string) => {
+  const segments: string[][] = [];
+  const others: string[] = [];
+  let segment: string[] | undefined;
+
+  for (const part of review.split(";")) {
+    const label = REVIEW_LABEL.exec(part);
+
+    if (label) {
+      segment = label.groups?.["path"] === undefined ? undefined : [];
+
+      if (segment) {
+        segments.push(segment);
+      }
+    }
+
+    (segment ?? others).push(...tokens(part.slice(label?.[0].length ?? 0)));
+  }
+
+  return { segments, others };
+};
+
+/** Null on any doubt that only the text shows (a glob, or no `Review:` line with a path segment), so the ruling needs a new inspection. */
+const inspectPaths = (
+  title: string,
+  reviews: readonly string[]
+): InspectPaths | null => {
+  const named = reviews.map(reviewTokens);
+
+  return named.length === 0 ||
+    named.some((review) => review.segments.length === 0) ||
+    [title, ...reviews].some((text) => PATH_GLOB.test(text))
+    ? null
+    : {
+        segments: named.flatMap((review) => review.segments),
+        others: [...tokens(title), ...named.flatMap((review) => review.others)],
+      };
 };
 
 /** One row per criterion plus the `contract` row, which exists only when the plan has checks. */
@@ -184,10 +218,7 @@ export const checks = (plan: ParsedPlan) => {
     commands: skipsToolEvidence(c.evidence) ? [] : plan.checks,
     evidenceClass: c.evidence,
     ...(c.evidence === "inspect" && {
-      inspectPaths: inspectPaths(c.reviews),
-      taskPaths: plan.tasks
-        .filter((task) => task.criteria.includes(c.id))
-        .flatMap((task) => task.paths),
+      inspectPaths: inspectPaths(c.title, c.reviews),
     }),
   }));
 

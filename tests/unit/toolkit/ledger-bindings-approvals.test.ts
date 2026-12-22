@@ -12,6 +12,7 @@ import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+import { planSource, specSource } from "./helpers/spec.ts";
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
   const f = sessionFixture({ memory: true });
@@ -54,8 +55,8 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       );
 
     const hash = `sha256:${"a".repeat(64)}`;
-    f.artifact("s.spec.md", "spec");
-    f.artifact("p.plan.md", "plan");
+    f.artifact("s.spec.md", specSource());
+    f.artifact("p.plan.md", planSource());
 
     for (const spec of ["../escape", "C:/absolute", "missing"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -143,7 +144,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       add("approval", hashes, { by: "user", quote: "yes" }),
       { reason: "approval-stale" }
     );
-    f.artifact("p.plan.md", "plan");
+    f.artifact("p.plan.md", planSource());
     const callResult3 = await call({ ...approval, key: "approval-again" });
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions

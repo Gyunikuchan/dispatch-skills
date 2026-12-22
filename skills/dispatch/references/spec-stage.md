@@ -10,13 +10,13 @@ Confirm new-spec intent first ([spec authoring](spec-authoring.md#resolve-and-au
 
 ## Run level
 
-Keep an explicit level. Otherwise propose one after linting, giving the user its reason ([level rubric](readme/configuration.md#understand-levels-and-pins)), and record only the level as an orchestrator `level` ledger entry before the first review, so `review run` uses it. The user confirms or overrides it once: in the approval Decision Frame or, with `plan-review` targets `0` (no approval frame), in the report's Decision Frame.
+Keep an explicit level. Otherwise propose one after binding, giving the user its reason ([level rubric](readme/configuration.md#understand-levels-and-pins)), and record only the level as an orchestrator `level` ledger entry before the first review, so `review run` uses it. The user confirms or overrides it once: in the approval Decision Frame or, with `plan-review` targets `0` (no approval frame), in the report's Decision Frame.
 
 Raise the ledger level, up to `high`, when the work shows more complexity; never lower it mid-run. `xhigh` and `max` need user selection. `delegate run` and standalone review use the explicit level, else the ledger, else `medium`.
 
 ## Artifact lifecycle
 
-Use for a design or plan. Run `lint run` on it and resolve parse-critical defects. Before its review, append a `bind` record and set the [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), resolving findings and revising under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present any approval through the [Decision Frame](decision-frame.md).
+Use for a design or plan. Append its `bind` record, which lints it: fix errors and append again, and weigh `lintWarnings`. Then set the [run level](#run-level) and review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), resolving findings and revising under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present any approval through the [Decision Frame](decision-frame.md).
 
 ## Readers and document layers
 

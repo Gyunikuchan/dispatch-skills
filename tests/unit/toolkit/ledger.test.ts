@@ -19,8 +19,16 @@ import {
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
+import {
+  defined,
+  isError,
+  jsonObject,
+  narrow,
+  readJson,
+  refusal,
+} from "../../helpers/guards.ts";
 import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import { planSource, specSource, warnedPlanSource } from "./helpers/spec.ts";
 
 const note = (key: string, text = key) => ({
   kind: "note",
@@ -869,5 +877,138 @@ test("external append refuses a lite note by tool and keeps the same note by orc
     assert.equal(foldLedger(f.session).records.length, 1);
   } finally {
     f.cleanup();
+  }
+});
+
+// SECTION: Lint gate on bind
+
+const lintFixture = (files: Record<string, string>) => {
+  const f = sessionFixture({ memory: true });
+
+  for (const [name, source] of Object.entries(files)) {
+    f.artifact(name, source);
+  }
+
+  const append = async (record: unknown) => {
+    const input = f.artifact("record.json", JSON.stringify(record));
+    f.lines.length = 0;
+
+    const exit = await main(
+      ["ledger", "append", input, "--session", f.session],
+      f.deps
+    );
+
+    const output = f.output();
+
+    return {
+      exit,
+      output,
+      value: readJson(defined(output.path), jsonObject),
+    };
+  };
+
+  return { ...f, append };
+};
+
+const bindOf = (data: Record<string, string>) => ({
+  kind: "bind",
+  key: "bind",
+  by: "orchestrator",
+  data,
+});
+
+const PLAN_BIND = bindOf({ spec: "mission.spec.md", plan: "work.plan.md" });
+
+test("a bind of a plan with a lint error stores nothing of its batch and the key binds the repaired plan", async () => {
+  const f = lintFixture({
+    "mission.spec.md": specSource(),
+    "work.plan.md": "# Not a plan\n",
+  });
+
+  try {
+    const batch = [
+      {
+        kind: "note",
+        key: "first",
+        by: "orchestrator",
+        data: { text: "before the bind" },
+      },
+      PLAN_BIND,
+    ];
+
+    const refused = await f.append(batch);
+
+    assert.equal(refused.exit, 4, refused.output.summary);
+    assert.equal(refused.output.reason, "lint-errors");
+    assert.deepEqual(foldLedger(f.session).records, []);
+
+    f.artifact("work.plan.md", planSource());
+    const bound = await f.append(batch);
+
+    assert.equal(bound.exit, 0, bound.output.summary);
+    assert.equal(foldLedger(f.session).records.length, 2);
+
+    // A replay dedupes before any check, whatever the files hold now.
+    f.artifact("work.plan.md", "# Not a plan\n");
+    const replay = await f.append(PLAN_BIND);
+
+    assert.equal(replay.exit, 0, replay.output.summary);
+    assert.equal(replay.value["deduped"], true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a bind lints its design only when it names no plan", async () => {
+  const f = lintFixture({
+    "mission.spec.md": specSource(),
+    "work.plan.md": planSource(),
+    "work.design.md": "# Not a design\n",
+  });
+
+  try {
+    const designOnly = await f.append(
+      bindOf({ spec: "mission.spec.md", design: "work.design.md" })
+    );
+
+    assert.equal(designOnly.exit, 4, designOnly.output.summary);
+    assert.equal(designOnly.output.reason, "lint-errors");
+    assert.deepEqual(foldLedger(f.session).records, []);
+
+    const withPlan = await f.append(
+      bindOf({ ...PLAN_BIND.data, design: "work.design.md" })
+    );
+
+    assert.equal(withPlan.exit, 0, withPlan.output.summary);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a bind returns every lint warning, and no key for a clean plan", async () => {
+  for (const [source, codes] of [
+    [warnedPlanSource(), ["missing-seams", "missing-section"]],
+    [planSource(), []],
+  ] as const) {
+    const f = lintFixture({
+      "mission.spec.md": specSource(),
+      "work.plan.md": source,
+    });
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.append(PLAN_BIND);
+
+      assert.equal(result.exit, 0, result.output.summary);
+      assert.equal("lintWarnings" in result.value, codes.length > 0);
+      const lines = JSON.stringify(result.value["lintWarnings"] ?? []);
+
+      for (const code of codes) {
+        assert.ok(lines.includes(` ${code}: `), code);
+        assert.ok(result.output.summary.includes(code), code);
+      }
+    } finally {
+      f.cleanup();
+    }
   }
 });

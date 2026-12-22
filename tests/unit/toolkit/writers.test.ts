@@ -22,7 +22,7 @@ import {
   writerLaunches,
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
-import { defined } from "../../helpers/guards.ts";
+import { defined, flag, narrow, withFields } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -41,7 +41,17 @@ const fold = (...records: LedgerRecord[]) => ({
   lastSeq: records.at(-1)?.seq ?? 0,
 });
 
-const observe = () => ({ exists: true, dirty: false, head: "base" });
+type Seen = ReturnType<Parameters<typeof writerStates>[2]>;
+
+const seenAs = (over: Partial<Seen> = {}): Seen => ({
+  exists: true,
+  dirty: false,
+  head: "base",
+  reported: false,
+  ...over,
+});
+
+const observe = () => seenAs();
 
 describe("writer records", () => {
   it("detects task edits after the launch boundary only", () => {
@@ -64,6 +74,51 @@ describe("writer records", () => {
     }
   });
 
+  it("marks only an open launch with a clean worktree at base and no report as untouched", () => {
+    const asked: [string, string, number][] = [];
+
+    const view = (f: Fold, over: Partial<Seen> = {}) =>
+      defined(
+        writerStates(f, ["T1"], (dir, task, number) => {
+          asked.push([dir, task, number]);
+
+          return seenAs(over);
+        }).at(-1)
+      );
+
+    const open = narrow(view(fold(launch)), withFields({ untouched: flag }));
+
+    assert.equal(open.untouched, true);
+    assert.deepEqual(asked, [[".state/worktrees/T1-1", "T1", 1]]);
+
+    for (const over of [
+      { dirty: true },
+      { head: "commit" },
+      { reported: true },
+      { exists: false },
+    ]) {
+      assert.equal(
+        "untouched" in view(fold(launch), over),
+        false,
+        JSON.stringify(over)
+      );
+    }
+
+    const finished = fold(
+      launch,
+      ledgerRow({
+        seq: 3,
+        kind: "writer",
+        data: { phase: "finished", task: "T1", launch: 1, candidate: "commit" },
+        key: "3",
+        at: "now",
+        by: "tool",
+      })
+    );
+
+    assert.equal("untouched" in view(finished), false);
+  });
+
   it("derives every writer state and retains superseded launches", () => {
     const state = (f: Fold, o = observe) =>
       defined(writerStates(f, ["T1"], o).at(-1)).state;
@@ -71,19 +126,15 @@ describe("writer records", () => {
     assert.equal(state(fold()), "unlaunched");
     assert.equal(state(fold(launch)), "no-progress");
     assert.equal(
-      state(fold(launch), () => ({ exists: true, dirty: true, head: "base" })),
+      state(fold(launch), () => seenAs({ dirty: true })),
       "ready-to-submit"
     );
     assert.equal(
-      state(fold(launch), () => ({
-        exists: true,
-        dirty: false,
-        head: "commit",
-      })),
+      state(fold(launch), () => seenAs({ head: "commit" })),
       "ready-to-submit"
     );
     assert.equal(
-      state(fold(launch), () => ({ exists: false, dirty: false, head: "" })),
+      state(fold(launch), () => seenAs({ exists: false, head: "" })),
       "missing-worktree"
     );
     assert.equal(
