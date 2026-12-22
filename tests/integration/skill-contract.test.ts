@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
-import { createScanner } from "typescript/unstable/ast/scanner";
+import { LanguageVariant, SyntaxKind } from "typescript/ast";
+import { createScanner } from "typescript/ast/scanner";
 
 import { SPECS } from "../../skills/dispatch/scripts/platforms/index.ts";
 import {

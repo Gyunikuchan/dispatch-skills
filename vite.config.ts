@@ -1,6 +1,7 @@
 import ultraciteFmt from "ultracite/oxfmt";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
+import landmines from "ultracite/oxlint/landmines";
 import { defineConfig } from "vite-plus";
 
 // Session scratch holds frozen controller copies, and dispatch symlinks mirror skills/; both would double-check sources.
@@ -24,10 +25,8 @@ export default defineConfig({
       ...core.env,
       node: true,
     },
-    extends: [core, antiSlop],
+    extends: [core, antiSlop, landmines],
     ignorePatterns,
-    // NOTE: Ultracite's landmines preset still loads the pre-0.2 sub-path plugins; register the single plugin directly.
-    jsPlugins: [{ name: "landmines", specifier: "@interfere/landmines" }],
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
@@ -64,13 +63,18 @@ export default defineConfig({
         "always",
         { checkTypeImports: true, ignorePackages: true },
       ],
-      // Off: colocated-tests and test-file-names (tests/ layout per AGENTS.md test layers), no-comments (AGENTS.md owns SECTION/NOTE/TODO), no-explicit-return-types (annotations pin inference).
-      "landmines/no-fixed-sleep": "error",
-      "landmines/no-flake-masking": "error",
-      "landmines/no-test-doubles": "error",
-      "landmines/no-unsignaled-poll": "error",
-      "landmines/package-exports": "error",
-      "landmines/strict-msw": "error",
+      // tests/ tiers per AGENTS.md test layers, not tests beside sources.
+      "landmines/colocated-tests": "off",
+      // Traces each test's import graph, which nearly doubles `vp check` time; node:test sets no default timeout for a cold import to exceed.
+      "landmines/no-cold-import-in-test": "off",
+      // The e2e tier starts processes by design; tests/helpers/block-spawn.ts rejects spawns in the other tiers.
+      "landmines/no-cold-start-in-test": "off",
+      // AGENTS.md owns the comment policy (SECTION, NOTE, TODO).
+      "landmines/no-comments": "off",
+      // Annotations pin inference.
+      "landmines/no-explicit-return-types": "off",
+      // Wants `test/` and *.fixture.ts names; the tier scripts and docs use `tests/`.
+      "landmines/test-file-names": "off",
       // AGENTS.md owns active TODO/FIXME markers; keep rejecting XXX and @todo.
       "no-warning-comments": [
         "error",

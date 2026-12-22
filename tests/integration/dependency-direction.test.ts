@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
-import { createScanner } from "typescript/unstable/ast/scanner";
+import { LanguageVariant, SyntaxKind } from "typescript/ast";
+import { createScanner } from "typescript/ast/scanner";
 
 import { defined } from "../helpers/guards.ts";
 import {
@@ -299,7 +299,7 @@ describe("toolkit import boundary", () => {
         );
       }
 
-      for (const specifier of ["node:fs", "typescript/unstable/ast"]) {
+      for (const specifier of ["node:fs", "typescript/ast"]) {
         assert.deepEqual(
           checkDependencies([
             file(
