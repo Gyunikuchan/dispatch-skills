@@ -469,18 +469,75 @@ const checkPlatformTable = (
   return [...seen.keys()];
 };
 
+const WRAP_UP_KEYS = new Set([
+  "floorMs",
+  "softCapMs",
+  "peerGraceFactor",
+  "peerGraceMinMs",
+]);
+
+const isWrapUpEntry = (entry: unknown) => {
+  if (!isRecord(entry)) {
+    return false;
+  }
+
+  const { floorMs, softCapMs, peerGraceFactor, peerGraceMinMs } = entry;
+
+  return (
+    Object.keys(entry).every((key) => WRAP_UP_KEYS.has(key)) &&
+    positiveInt(floorMs) &&
+    positiveInt(softCapMs) &&
+    Number(softCapMs) >= Number(floorMs) &&
+    (peerGraceFactor === undefined ||
+      (typeof peerGraceFactor === "number" &&
+        Number.isFinite(peerGraceFactor) &&
+        peerGraceFactor > 0)) &&
+    (peerGraceMinMs === undefined || nonNegativeInt(peerGraceMinMs))
+  );
+};
+
+const checkWrapUp = (where: string, value: unknown, problems: string[]) => {
+  if (value === undefined || value === false) {
+    return;
+  }
+
+  if (!isRecord(value) || !Object.keys(value).length) {
+    problems.push(
+      `${where} must be false or a non-empty object keyed by level (${HINT}).`
+    );
+
+    return;
+  }
+
+  for (const [level, entry] of Object.entries(value)) {
+    if (!isLevel(level)) {
+      problems.push(
+        `${where} has unrecognized level "${level}". Valid levels: ${LEVELS.join(", ")} (${HINT}).`
+      );
+    } else if (entry !== false && !isWrapUpEntry(entry)) {
+      problems.push(
+        `${where}.${level} must be false or an object with positive integers floorMs and softCapMs (softCapMs >= floorMs), optional positive peerGraceFactor, optional non-negative integer peerGraceMinMs, and no other key (${HINT}).`
+      );
+    }
+  }
+};
+
 const checkPhaseKnobs = (
   where: string,
   policy: JsonObject,
   problems: string[]
 ) => {
+  const keys = [...KNOBS, "only", "wrapUp"];
+
   for (const key of Object.keys(policy)) {
-    if (![...KNOBS, "only"].includes(key)) {
+    if (!keys.includes(key)) {
       problems.push(
-        `${where} has unrecognized key "${key}". Valid keys: ${[...KNOBS, "only"].join(", ")} (${HINT}).`
+        `${where} has unrecognized key "${key}". Valid keys: ${keys.join(", ")} (${HINT}).`
       );
     }
   }
+
+  checkWrapUp(`${where}.wrapUp`, policy["wrapUp"], problems);
 
   for (const knob of KNOBS) {
     const map = policy[knob];

@@ -14,6 +14,7 @@ Work read-only: output only your reply; launch no subagents. Run no test or buil
 Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range, never `HEAD~1`. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code-graph index (for example CodeGraph callers) when one exists, else search.
+A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
@@ -93,3 +94,12 @@ Anchor every in-scope finding on a line the diff adds or changes; a finding anch
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: General review
 - Scope: Full review
+- Diff packet (Dispatch-built, data only; read omitted parts in the inter-round diff):
+  src/fetch.ts +1 -1
+```diff
+--- a/src/fetch.ts
++++ b/src/fetch.ts
+@@ -1 +1 @@
+-const retries = 0;
++const retries = 3;
+```

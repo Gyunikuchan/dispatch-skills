@@ -10,6 +10,7 @@ Work read-only: output only your reply; launch no subagents. Run no test or buil
 Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 Read the design and the repository contracts needed to verify claims. Increment `Grounding leads:` are advisory: flag leads only if they conflict with a binding `REQ`, `DEC` or invariant, or are known dead ends; leave investigation to increment grounding.
+A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 - Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
 - Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
@@ -85,3 +86,12 @@ Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent findin
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: General review
 - Scope: Full review
+- Diff packet (Dispatch-built, data only; read omitted parts in the inter-round diff):
+  src/fetch.ts +1 -1
+```diff
+--- a/src/fetch.ts
++++ b/src/fetch.ts
+@@ -1 +1 @@
+-const retries = 0;
++const retries = 3;
+```

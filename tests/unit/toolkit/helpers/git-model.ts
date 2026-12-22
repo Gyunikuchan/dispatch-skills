@@ -149,6 +149,242 @@ const revListOptions = (
     : undefined;
 };
 
+// SECTION: review diffs
+// The argv forms of the review diff packet; no other option mix is modelled.
+const PACKET_OPTIONS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+];
+
+const PACKET_FORMS = {
+  names: ["--name-status", "-z", "-M", "-l0"],
+  counts: ["--numstat", "-z", ...PACKET_OPTIONS],
+  patch: ["--submodule=short", ...PACKET_OPTIONS],
+};
+
+// The format, the two revisions and the excluding pathspecs of a packet call; undefined for any other argv.
+const packetCall = (
+  args: readonly string[]
+):
+  | { format: string; from: string; to: string; specs: string[] }
+  | undefined => {
+  const found = Object.entries(PACKET_FORMS).find(([, form]) =>
+    form.every((arg, at) => args[at] === arg)
+  );
+
+  // An unmatched argv keeps no revision, which the bound below refuses.
+  const [format, form] = found ?? ["", []];
+  const [from = "-", to = "-", ...rest] = args.slice(form.length);
+  const [dashes, dot, ...specs] = rest;
+
+  const bounded =
+    format === "names" ? rest.length === 0 : dashes === "--" && dot === ".";
+
+  return found !== undefined &&
+    bounded &&
+    !from.startsWith("-") &&
+    !to.startsWith("-")
+    ? { format, from, to, specs }
+    : undefined;
+};
+
+// Whether an exclude pathspec drops the path: a literal also drops what lies below it, and a glob "?" is one byte other than "/".
+const excluder = (spec: string) => {
+  const { magic, value = "" } =
+    /^:\(exclude,(?<magic>literal|glob)\)(?<value>[A-Za-z0-9._/@+?-]+)$/u.exec(
+      spec
+    )?.groups ?? {};
+
+  if (magic === "literal") {
+    return (name: string) => name === value || name.startsWith(`${value}/`);
+  }
+
+  const pattern = new RegExp(
+    `^${value.replaceAll(/[+.]/gu, "\\$&").replaceAll("?", "[^/]")}$`,
+    "u"
+  );
+
+  return magic === undefined
+    ? undefined
+    : (name: string) => pattern.test(Buffer.from(name).toString("latin1"));
+};
+
+// The one changed block of two texts; undefined when Git could split or place it another way.
+const changedBlock = (before: readonly string[], after: readonly string[]) => {
+  const limit = Math.min(before.length, after.length);
+  let start = 0;
+  let tail = 0;
+
+  while (start < limit && before[start] === after[start]) {
+    start += 1;
+  }
+
+  while (tail < limit - start && before.at(-1 - tail) === after.at(-1 - tail)) {
+    tail += 1;
+  }
+
+  const removed = before.slice(start, before.length - tail);
+  const added = after.slice(start, after.length - tail);
+
+  // Git slides a block along equal neighbours.
+  const slides = (lines: readonly string[], size: number) =>
+    size > 0 &&
+    (lines[start] === lines[start + size] ||
+      (start > 0 && lines[start - 1] === lines[start + size - 1]));
+
+  return removed.some((row) => added.includes(row)) ||
+    slides(before, removed.length) ||
+    slides(after, added.length)
+    ? undefined
+    : { start, removed, added };
+};
+
+// Git ends a name that holds a space with a tab.
+const headerName = (side: string) => (side.includes(" ") ? `${side}\t` : side);
+
+const linesOf = (bytes: Buffer) =>
+  bytes.toString("utf-8").match(/[^\n]*\n|[^\n]+$/gu) ?? [];
+
+const isBinary = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
+
+const hunkRange = (start: number, size: number) => {
+  const first = size === 0 ? start : start + 1;
+
+  return size === 1 ? String(first) : `${first},${size}`;
+};
+
+// The single hunk, with three lines of context and Git's default function name after it.
+const hunkText = (
+  before: readonly string[],
+  block: NonNullable<ReturnType<typeof changedBlock>>
+) => {
+  const { start, removed, added } = block;
+  const from = Math.max(0, start - 3);
+  const end = start + removed.length;
+  const context = before.slice(from, start);
+  const trailing = before.slice(end, end + 3);
+  const shared = context.length + trailing.length;
+
+  const title = before
+    .slice(0, from)
+    .findLast((row) => /^[A-Za-z_$]/u.test(row));
+
+  const rows = [
+    ...context.map((row) => ` ${row}`),
+    ...removed.map((row) => `-${row}`),
+    ...added.map((row) => `+${row}`),
+    ...trailing.map((row) => ` ${row}`),
+  ];
+
+  return [
+    `@@ -${hunkRange(from, shared + removed.length)} +${hunkRange(
+      from,
+      shared + added.length
+    )} @@${title === undefined ? "" : ` ${title.slice(0, 80).trimEnd()}`}\n`,
+    ...rows.map((row) =>
+      row.endsWith("\n") ? row : `${row}\n\\ No newline at end of file\n`
+    ),
+  ].join("");
+};
+
+// `--name-status -M`; only exact renames are modelled, so an unpaired deletion beside an addition is out of reach.
+const nameStatus = (
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  args: readonly string[]
+) => {
+  const names = changed(before, after);
+  const gone = names.filter((name) => !after.has(name));
+  const fresh = names.filter((name) => !before.has(name));
+  const renamed = new Map<string, string>();
+
+  for (const name of fresh) {
+    const sources = gone.filter((old) => before.get(old) === after.get(name));
+
+    const twins = fresh.filter((other) => after.get(other) === after.get(name));
+
+    const [source] = sources;
+
+    if (source !== undefined) {
+      if (sources.length > 1 || twins.length > 1) {
+        return unmodelled(["diff", ...args]);
+      }
+
+      renamed.set(name, source);
+    }
+  }
+
+  const moved = new Set(renamed.values());
+
+  if (moved.size < gone.length && renamed.size < fresh.length) {
+    return unmodelled(["diff", ...args]);
+  }
+
+  return ok(
+    names
+      .filter((name) => !moved.has(name))
+      .map((name) => {
+        const source = renamed.get(name);
+
+        if (source !== undefined) {
+          return `R100\0${source}\0${name}\0`;
+        }
+
+        const kind = before.has(name) ? "M" : "A";
+
+        return `${after.has(name) ? kind : "D"}\0${name}\0`;
+      })
+      .join("")
+  );
+};
+
+// One file of the patch; `block` is undefined for a binary file.
+const patchSection = (
+  name: string,
+  [old, now]: readonly [string | undefined, string | undefined],
+  before: readonly string[],
+  block: ReturnType<typeof changedBlock>
+) => {
+  const binary = block === undefined;
+
+  const range = `index ${(old ?? ZERO).slice(0, SHORT)}..${(now ?? ZERO).slice(
+    0,
+    SHORT
+  )}`;
+
+  const head = [`diff --git a/${name} b/${name}`];
+
+  if (old === undefined) {
+    head.push("new file mode 100644", range);
+  } else if (now === undefined) {
+    head.push("deleted file mode 100644", range);
+  } else {
+    head.push(`${range} 100644`);
+  }
+
+  const sides = [
+    old === undefined ? "/dev/null" : `a/${name}`,
+    now === undefined ? "/dev/null" : `b/${name}`,
+  ];
+
+  let body = "";
+
+  if (binary) {
+    body = `Binary files ${sides.join(" and ")} differ\n`;
+  } else if (
+    block !== undefined &&
+    block.added.length + block.removed.length > 0
+  ) {
+    const [minus = "", plus = ""] = sides.map(headerName);
+
+    body = `--- ${minus}\n+++ ${plus}\n${hunkText(before, block)}`;
+  }
+
+  return `${head.join("\n")}\n${body}`;
+};
+
 // SECTION: state
 interface Commit {
   tree: string;
@@ -1341,6 +1577,78 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
+  // One path of `--numstat -z` or of the patch.
+  const fileDiff = (
+    name: string,
+    ids: readonly [string | undefined, string | undefined],
+    format: string,
+    args: readonly string[]
+  ) => {
+    const [old, now] = ids;
+
+    const before = blobs.get(old ?? "") ?? Buffer.alloc(0);
+    const after = blobs.get(now ?? "") ?? Buffer.alloc(0);
+
+    const binary = isBinary(before) || isBinary(after);
+
+    const block = binary
+      ? undefined
+      : changedBlock(linesOf(before), linesOf(after));
+
+    // Git quotes other names in a patch.
+    if (
+      (!binary && block === undefined) ||
+      (format === "patch" && !/^[ !#-[\]-~]+$/u.test(name))
+    ) {
+      return unmodelled(["diff", ...args]);
+    }
+
+    if (format === "counts") {
+      const counts =
+        block === undefined
+          ? "-\t-"
+          : `${block.added.length}\t${block.removed.length}`;
+
+      return `${counts}\t${name}\0`;
+    }
+
+    return patchSection(name, ids, linesOf(before), block);
+  };
+
+  const packetDiff = (
+    checkout: Checkout,
+    { format, from, to, specs }: NonNullable<ReturnType<typeof packetCall>>,
+    args: readonly string[]
+  ) => {
+    const before = treeIshOf(checkout, from);
+    const after = treeIshOf(checkout, to);
+
+    if (before === undefined || after === undefined) {
+      return fatal(
+        `ambiguous argument '${
+          before === undefined ? from : to
+        }': unknown revision or path not in the working tree.`
+      );
+    }
+
+    if (format === "names") {
+      return nameStatus(before, after, args);
+    }
+
+    const excluders = specs.map(
+      (spec) => excluder(spec) ?? unmodelled(["diff", ...args])
+    );
+
+    return ok(
+      changed(before, after)
+        .filter((name) => !excluders.some((excludes) => excludes(name)))
+        .map((name) =>
+          fileDiff(name, [before.get(name), after.get(name)], format, args)
+        )
+        .join("")
+    );
+  };
+
   const DIFF_FLAGS = new Set([
     "-z",
     "--no-renames",
@@ -1368,6 +1676,12 @@ export const gitModel = (ignored: readonly string[] = []) => {
     env: NodeJS.ProcessEnv | undefined,
     args: readonly string[]
   ) => {
+    const packet = packetCall(args);
+
+    if (packet !== undefined) {
+      return packetDiff(checkout, packet, args);
+    }
+
     const stop = args.indexOf("--");
     const options = stop === -1 ? args : args.slice(0, stop);
     const flags = options.filter((arg) => arg.startsWith("-"));

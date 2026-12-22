@@ -7,6 +7,7 @@ Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<
 Populate the template variables (kind blocks declare the rest):
 
 - `<User Focus Areas>` — structural `governing.finalFocusPaths`, or `General review` when absent or empty.
+- `<Diff Packet>` — the toolkit's changed-file and hunk block on its own lines, or empty.
 
 ````markdown
 <<slot:opener>>
@@ -19,6 +20,7 @@ Populate the template variables (kind blocks declare the rest):
 Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 <<slot:inspection>>
+A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 <<slot:quality>>
 
@@ -54,7 +56,7 @@ Otherwise use status `FINDINGS`, every field per finding:
 <<slot:context>>
 Spec Hash is lint's identity, not a raw-file hash.
 - Focus: <User Focus Areas>
-- Scope: <Review Scope>
+- Scope: <Review Scope><Diff Packet>
 ````
 
 ## Read-only template

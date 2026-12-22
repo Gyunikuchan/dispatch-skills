@@ -21,7 +21,10 @@ import {
   goldenLedgerRecords,
   incrementDesignSource,
 } from "./fixtures/brief-golden-inputs.ts";
-import { REVIEW_PROMPT_INPUTS } from "./fixtures/review-prompt-inputs.ts";
+import {
+  REVIEW_PROMPT_INPUTS,
+  REVIEW_PROMPT_PACKET,
+} from "./fixtures/review-prompt-inputs.ts";
 
 const SESSION_FOLDER = "20260101T0000Z-brief-golden";
 const DESIGN_SESSION_FOLDER = "20260101T0001Z-brief-golden-design";
@@ -473,6 +476,7 @@ export const briefRenders = ({
         ...extra,
         scope: REVIEW_PROMPT_INPUTS[kind]["Review Scope"] ?? "",
         round: 1,
+        diffPacket: REVIEW_PROMPT_PACKET,
       })
     );
 

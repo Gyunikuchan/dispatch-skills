@@ -51,12 +51,24 @@ import type {
   Validation,
   VoiceFailure,
   slotFiles,
+  wrapUpCoordinator,
 } from "./state.ts";
+
+type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
 
 // The classes a dead CLI shows: it returns nothing, is not launchable, stays silent until its window ends, or offers none of its configured models.
 const dead = (cls: FailureClass): cls is SlotSkipClass => isSlotSkipClass(cls);
+
+// A resume that fails this way may only mean the session is gone, so the slot asks once more in a fresh one.
+const RESUME_RETRY: ReadonlySet<FailureClass> = new Set([
+  "not-found",
+  "empty-output",
+  "context-overflow",
+  "launch-error",
+  "refusal",
+]);
 
 const hasUsageCounters = (part: unknown) =>
   isRecord(part) &&
@@ -157,6 +169,7 @@ export const cliVoice = (
     | "validate"
     | "round"
     | "pinsBypass"
+    | "priorSessions"
   >,
   deps: Pick<CliDeps, "clock" | "modes" | "delegate" | "env">,
   ports: {
@@ -171,6 +184,7 @@ export const cliVoice = (
       logical: string,
       change: (failures: readonly VoiceFailure[]) => readonly VoiceFailure[]
     ) => void;
+    wrapUp?: ReturnType<typeof wrapUpCoordinator>;
   }
 ) => {
   const {
@@ -224,11 +238,12 @@ export const cliVoice = (
   };
 
   // oxlint-disable-next-line eslint/complexity -- voice launch branches per platform id, model shape, and mode availability.
-  const voiceCLI = async (
+  const runVoice = async (
+    wrapUpSlot: WrapUpSlot | undefined,
     physical: RosterSlot,
     logicalSlot: string,
     promptPath: string,
-    nativeFallback = false
+    nativeFallback: boolean
   ): Promise<SlotOutcome> => {
     const failed = (
       cls: Extract<SlotOutcome, { state: "failed" }>["cls"],
@@ -388,6 +403,8 @@ export const cliVoice = (
     let crossRun = false;
     // The launch continues the session a failed alias left; the next alias keeps it.
     let handoff = false;
+    // The session comes from an earlier round: it gets the whole prompt and never a handoff.
+    let seeded = false;
     let pending: "stall" | "report" = "stall";
     let restart: string | undefined;
     // The open launch stays in the state file until its row is recorded; a continuation passes its saved start once.
@@ -405,6 +422,7 @@ export const cliVoice = (
       pending = "stall";
       handoff = false;
       crossRun = false;
+      seeded = false;
     };
 
     interface SlotState {
@@ -417,6 +435,8 @@ export const cliVoice = (
       reportResumes: number;
       sessionId: string | null;
       handoff?: boolean;
+      mode?: string;
+      seeded?: boolean;
       sessionUsage?: DiagnosticUsage;
       usageBaseline?: UsageBaseline;
       usageWindowEndMs?: number;
@@ -545,9 +565,46 @@ export const cliVoice = (
           usageWindowEndMs = validWindowEnd;
           crossRun = true;
           handoff = saved.handoff === true;
+          seeded = saved.seeded === true;
           openLaunch = validOpenLaunch(saved.openLaunch);
           pendingOpenLaunch = openLaunch;
         }
+      }
+    }
+
+    const prior = input.priorSessions?.[logicalSlot];
+
+    // A state file means this generation already launched the voice, so it never seeds twice.
+    if (
+      prior?.platform === platform &&
+      physical.slot === logicalSlot &&
+      restart !== "saved outcome retake" &&
+      !fs.existsSync(statePath)
+    ) {
+      const at = {
+        model: models.indexOf(prior.model),
+        mode: modes.map(String).indexOf(prior.mode),
+      };
+
+      if (at.model !== -1 && at.mode !== -1) {
+        const cumulative = SPECS[platform].resumeUsage === "cumulative";
+
+        position = at;
+        resumeSessionId = prior.sessionId;
+        seeded = true;
+        restart = undefined;
+        sessionUsage = cumulative ? savedUsage(prior.sessionUsage) : undefined;
+        // Without the prior total a cumulative report has no known baseline.
+        usageBaseline =
+          prior.usageBaseline === "cumulative" &&
+          (!cumulative || sessionUsage !== undefined)
+            ? "cumulative"
+            : "none";
+        usageWindowEndMs =
+          typeof prior.usageWindowEndMs === "number" &&
+          Number.isFinite(prior.usageWindowEndMs)
+            ? prior.usageWindowEndMs
+            : undefined;
       }
     }
 
@@ -574,12 +631,14 @@ export const cliVoice = (
           physicalSlot: physical.slot,
           platform,
           model,
+          mode: modes[position.mode],
           position,
           pending,
           resumesUsed,
           reportResumes,
           sessionId: resumeSessionId,
           ...(handoff && { handoff }),
+          ...(seeded && { seeded }),
           usageBaseline,
           ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
           ...(openLaunch !== undefined && { openLaunch }),
@@ -647,6 +706,8 @@ export const cliVoice = (
 
       const decision = quotaFor(platform, model, mode);
       let failure: Extract<Validation, { ok: false }>;
+      // The signal of this cascade attempt's latest fresh launch.
+      let early: ReturnType<WrapUpSlot["attempt"]> | undefined;
 
       if (decision?.skipped === true) {
         failure = {
@@ -692,8 +753,15 @@ export const cliVoice = (
             }
           }
 
+          const fresh =
+            resumeSessionId === null ? wrapUpSlot?.attempt() : undefined;
+
+          early = fresh ?? early;
           leftover = "";
-          const continued = (crossRun || handoff) && pending === "stall";
+
+          const continued =
+            (crossRun || handoff) && !seeded && pending === "stall";
+
           const launchedHandoff = handoff;
 
           if (crossRun && !handoff && pending === "stall") {
@@ -776,6 +844,7 @@ export const cliVoice = (
                 usageBaseline,
                 ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
                 timeoutMs: budget,
+                ...(fresh && { softWrapUp: fresh.softWrapUp }),
                 outputCapBytes:
                   SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
                 attachments: [],
@@ -825,6 +894,15 @@ export const cliVoice = (
               mode
             );
           } catch (error) {
+            if (seeded) {
+              failure = {
+                ok: false,
+                cls: "launch-error",
+                reason: errorMessage(error),
+              };
+              break;
+            }
+
             // A handoff that throws fails its alias, so the next alias still resumes the session.
             if (launchedHandoff && position.model + 1 < models.length) {
               crossRun = false;
@@ -872,6 +950,7 @@ export const cliVoice = (
           if (
             crossRun &&
             !launchedHandoff &&
+            !seeded &&
             result.outcome.status === "fail"
           ) {
             crossRun = false;
@@ -976,8 +1055,27 @@ export const cliVoice = (
         }
       }
 
-      settleAttempt(model, failure.cls === "empty-output");
-      allDead &&= dead(failure.cls);
+      // The seeded session ends with its first failure, so no later model takes it over.
+      if (seeded) {
+        openLaunch = undefined;
+        resetSession();
+
+        if (RESUME_RETRY.has(failure.cls)) {
+          restart = `failed confirmation resume: ${failure.cls}`;
+          position = { model: 0, mode: 0 };
+          allDead = true;
+          continue;
+        }
+      }
+
+      // An attempt cut short early says nothing about a dead CLI or model.
+      if (early?.triggered() === true) {
+        allDead = false;
+      } else {
+        settleAttempt(model, failure.cls === "empty-output");
+        allDead &&= dead(failure.cls);
+      }
+
       noteFailure(model, failure.cls, failure.reason);
 
       const cascade = nextCascade(failure.cls, position, config);
@@ -1005,6 +1103,32 @@ export const cliVoice = (
       settleRound(failure.cls);
 
       return failed(failure.cls, failure.reason, blocked);
+    }
+  };
+
+  const voiceCLI = async (
+    physical: RosterSlot,
+    logicalSlot: string,
+    promptPath: string,
+    nativeFallback = false
+  ): Promise<SlotOutcome> => {
+    const wrapUpSlot = ports.wrapUp?.(logicalSlot);
+    let answered = false;
+
+    try {
+      const outcome = await runVoice(
+        wrapUpSlot,
+        physical,
+        logicalSlot,
+        promptPath,
+        nativeFallback
+      );
+
+      answered = outcome.state === "done";
+
+      return outcome;
+    } finally {
+      wrapUpSlot?.settle(answered);
     }
   };
 

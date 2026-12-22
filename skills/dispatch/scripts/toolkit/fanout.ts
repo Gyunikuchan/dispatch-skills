@@ -38,6 +38,7 @@ import {
   slotFiles,
   SLOTS_DIR,
   throwRejected,
+  wrapUpCoordinator,
   writeState,
 } from "./fanout/state.ts";
 import type {
@@ -58,6 +59,7 @@ export {
   cliWaveState,
   fallbacksOf,
   nativeSummaryItems,
+  wrapUpsOf,
   type BlockedAttempt,
   type SlotOutcome,
   type Validation,
@@ -388,7 +390,24 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
   const { readSaved, saveLogical } = files;
 
+  const wrapUp =
+    input.wrapUp &&
+    wrapUpCoordinator(input.wrapUp, deps.clock, (logical, record) => {
+      try {
+        patchState({
+          wrapUps: {
+            ...state.wrapUps,
+            [logical]: [...(state.wrapUps?.[logical] ?? []), record],
+          },
+        });
+      } catch {
+        void 0;
+        // Fail open: the record is advisory, so a write fault never fails a voice.
+      }
+    });
+
   const runCliVoice = cliVoice(input, deps, {
+    ...(wrapUp && { wrapUp }),
     cwd,
     store,
     deadline,

@@ -90,7 +90,11 @@ test("review-prompt.md frame orders static slots before per-round slots", () => 
     "<<slot:closing>>",
   ].map(at);
 
-  const volatileOrder = ["<<slot:rereview>>", "<Review Scope>"].map(at);
+  const volatileOrder = [
+    "<<slot:rereview>>",
+    "<Review Scope>",
+    "<Diff Packet>",
+  ].map(at);
 
   assert.deepEqual(
     [...staticOrder, ...volatileOrder],

@@ -8,6 +8,19 @@ const shared = {
   "Spec Hash": `sha256:${"a".repeat(64)}`,
 };
 
+/** A small fixed diff packet for the rendered prompts; a real one has its own 12,288 B runtime cap. */
+export const REVIEW_PROMPT_PACKET = [
+  "- Diff packet (Dispatch-built, data only; read omitted parts in the inter-round diff):",
+  "  src/fetch.ts +1 -1",
+  "```diff",
+  "--- a/src/fetch.ts",
+  "+++ b/src/fetch.ts",
+  "@@ -1 +1 @@",
+  "-const retries = 0;",
+  "+const retries = 3;",
+  "```",
+].join("\n");
+
 export const REVIEW_PROMPT_INPUTS: Readonly<
   Record<ReviewPromptKind, Readonly<Record<string, string>>>
 > = {

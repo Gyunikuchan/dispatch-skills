@@ -2952,3 +2952,23 @@ test("reviewPrompt and delegatePrompt drop the deadline sentence only for a nati
   assert.doesNotMatch(native, DEADLINE_SENTENCE);
   assert.match(native, /say what remains unknown\.\n\n### Output/u);
 });
+
+test("diff packet: every review kind ends its Context block with it, and an empty one changes nothing", () => {
+  const diffPacket =
+    "- Diff packet:\n  src/a.ts +1 -1\n+<Review Scope> {{kept}}";
+
+  for (const kind of reviewKinds) {
+    const plain = assembled(kind);
+
+    assert.equal(
+      reviewPrompt(kind, { ...reviewContext(kind), diffPacket: "" }),
+      plain,
+      kind
+    );
+    assert.equal(
+      reviewPrompt(kind, { ...reviewContext(kind), diffPacket }),
+      `${plain}\n${diffPacket}`,
+      kind
+    );
+  }
+});

@@ -1343,6 +1343,43 @@ test("native-first round runs native beside the cli wave", async () => {
   }
 });
 
+test("a re-entered round renders the diff packet it saved, not a fresh read", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const git = f.deps.run;
+    let patches = 0;
+
+    f.deps.run = async (argv, options) => {
+      let stdout: string | undefined;
+
+      if (argv.includes("--name-status")) {
+        stdout = "M\0src.ts\0";
+      } else if (argv.includes("--numstat")) {
+        stdout = "1\t1\tsrc.ts\0";
+      } else if (argv.includes("--submodule=short")) {
+        patches += 1;
+        stdout = `diff --git a/src.ts b/src.ts\n--- a/src.ts\n+++ b/src.ts\n@@ -1 +1 @@\n-old\n+read ${patches}\n`;
+      }
+
+      return stdout === undefined
+        ? await git(argv, options)
+        : { exit: 0, stdout, stderr: "" };
+    };
+
+    await run();
+    await run();
+
+    assert.match(
+      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
+      /^\+read 1$/mu
+    );
+    assert.equal(patches, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a native reply that is ready after the cli wave settles and finalizes in the same call", async () => {
   const { f, run } = await nativeBesideCli();
 
@@ -3324,11 +3361,13 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
     }
   }
 
-  // Accepted MUST or accepted SHOULD keeps the standard prompt and every target.
-  {
+  // An accepted MUST keeps the standard prompt and every target; an accepted SHOULD stays confirmation-only.
+  for (const severity of ["MUST", "SHOULD"] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each severity builds its own fixture
     const f = await fixture();
 
     try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const accepted = await f.add("ruling", {
         subject: `review:${PLAN_REVIEW}:R1-F001`,
         ruling: "accepted",
@@ -3336,6 +3375,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         rationale: "Resolution",
       });
 
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const rejected = await f.add("ruling", {
         subject: `review:${PLAN_REVIEW}:R1-F002`,
         ruling: "rejected",
@@ -3345,7 +3385,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       seedCompletedRound(
         f,
         1,
-        [seededFinding("R1-F001", "MUST"), seededFinding("R1-F002", "MUST")],
+        [seededFinding("R1-F001", severity), seededFinding("R1-F002", "MUST")],
         JSON.stringify([
           ["R1-F001", accepted.seq],
           ["R1-F002", rejected.seq],
@@ -3353,6 +3393,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         rejected.seq
       );
       const reads = answerConfirmation(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const second = await f.call();
       assert.equal(second.exit, 0, JSON.stringify(second));
 
@@ -3364,18 +3405,23 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         })
       );
 
-      assert.match(round.scope, /^Re-review round 2 \(full\)/u);
-      assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
-      assert.doesNotMatch(round.scope, /confirmation-only/u);
-      assert.equal(
-        narrow(f.read(2, "round.json"), jsonObject)["confirmationOnly"],
-        undefined
-      );
-      assert.match(defined(reads[0]).prompt, /### Review against/u);
-      assert.match(
-        defined(reads[0]).prompt,
-        /### Pending MUST rejection confirmation/u
-      );
+      if (severity === "SHOULD") {
+        assert.match(round.scope, /^Re-review round 2 \(confirmation-only\)/u);
+        assert.deepEqual(targetSlotIds(round), ["claude[0]"]);
+      } else {
+        assert.match(round.scope, /^Re-review round 2 \(full\)/u);
+        assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
+        assert.doesNotMatch(round.scope, /confirmation-only/u);
+        assert.equal(
+          narrow(f.read(2, "round.json"), jsonObject)["confirmationOnly"],
+          undefined
+        );
+        assert.match(defined(reads[0]).prompt, /### Review against/u);
+        assert.match(
+          defined(reads[0]).prompt,
+          /### Pending MUST rejection confirmation/u
+        );
+      }
     } finally {
       f.cleanup();
     }
@@ -3383,6 +3429,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
   // A later round after a confirmation-only round anchors decisive and targets to the substantive round.
   {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
@@ -3402,6 +3449,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
         confirmationOnly: true,
       });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("ruling", {
         subject: `review:${PLAN_REVIEW}:R1-F001`,
         ruling: "accepted",
@@ -3409,6 +3457,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         rationale: "Resolution",
       });
       planDelegate(f, CLEAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const third = await f.call();
       assert.equal(third.exit, 0, JSON.stringify(third));
 
@@ -3429,6 +3478,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
   // A granted repository rerun after a confirmation-only round reruns every substantive slot.
   {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
@@ -3481,6 +3531,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           repositoryCheck: { state: "unavailable", reason: "fixture" },
         })
       );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await appendRecords(
         f.session,
         {
@@ -3493,6 +3544,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         f.deps
       );
       planDelegate(f, CLEAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const third = await f.call();
       assert.equal(third.exit, 0, JSON.stringify(third));
 
@@ -3517,18 +3569,21 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
   // Missing original source slot refuses the round.
   {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
       seedCompletedRound(f, 1, [
         { ...seededFinding("R1-F001", "MUST"), sources: ["ghost[0]"] },
       ]);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("ruling", {
         subject: `review:${PLAN_REVIEW}:R1-F001`,
         ruling: "rejected",
         rationale: "Still broken",
       });
       planDelegate(f, CLEAN);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const result = await f.call();
       assert.equal(result.exit, 4);
       assert.equal(result.output.reason, "review-confirmation-required");
@@ -3543,9 +3598,11 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
   // Every confirmation slot failing keeps review-failed.
   {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await rejectedMustRound(f, f.plan, "plan");
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
       f.deps.delegate = () =>
@@ -3553,6 +3610,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           outcome: { status: "fail", cls: "auth", detail: "No credentials" },
           invocations: [],
         });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const failed = await f.call();
       assert.equal(failed.exit, 2);
       assert.equal(failed.output.reason, "review-failed");
@@ -3567,13 +3625,16 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
   // A failed source slot falls back to a reserve and confirms the rejection.
   {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
 
     try {
       configureAssignable(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await rejectedMustRound(f, f.plan, "plan");
       const reads: { platform: string; prompt: string }[] = [];
       f.deps.delegate = async (platform, request, mode) => {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await Promise.resolve();
         f.launches.push({ platform, request, mode });
 
@@ -3611,6 +3672,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       };
 
       f.launches.length = 0;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const second = await f.call();
       assert.equal(second.exit, 0, JSON.stringify(second));
 
@@ -3641,6 +3703,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
       assert.equal(defined(confirmation).sourceSlot, "agy[0]");
       assert.equal(defined(confirmation).responder.slot, "copilot[0]");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const callResult10 = await f.call();
 
       assert.equal(callResult10.output.reason, "round-cap");

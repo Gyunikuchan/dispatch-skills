@@ -3,9 +3,14 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
-import { renameRetrying, writeAtomic } from "../lib/node-fs-ext.ts";
+import {
+  readTextIfPresent,
+  renameRetrying,
+  writeAtomic,
+} from "../lib/node-fs-ext.ts";
 import { lastSeq } from "../lib/session-db.ts";
 import type { Manifest } from "../lib/session.ts";
+import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import {
@@ -42,11 +47,13 @@ import {
   nativePendingNote,
   fallbackNote,
   fallbacksOf,
+  wrapUpsOf,
   nativeSummaryItems,
   underfillNote,
 } from "./fanout.ts";
 import type { Overrides, SlotOutcome, Validation } from "./fanout.ts";
 import { atomic } from "./fanout/state.ts";
+import type { PriorSession } from "./fanout/state.ts";
 import {
   admission,
   finalizeRound,
@@ -114,6 +121,7 @@ import {
 import type { BlockedState } from "./review-notices.ts";
 import {
   acceptedFindings,
+  diffPacket,
   inputDiff,
   plannedNewPaths,
   reviewerPacket,
@@ -124,10 +132,12 @@ import {
   headOf,
   label,
   isWholeTargetRound,
+  priorSlotSession,
   readRound,
   readStoredJson,
   reviewFindingsFile,
   reviewGenerationDirectory,
+  reviewPacketFile,
   reviewPendingFile,
   reviewerInputPath,
   reviewRoundDirectory,
@@ -583,6 +593,23 @@ const latestSubstantive = ({ n, confirmationRounds }: RoundView) =>
       )
     : undefined;
 
+// The corrected severities of the findings whose latest ruling accepts them.
+const acceptedSeverities = (
+  view: RoundView,
+  value: ConfirmationRound | undefined
+) => {
+  const { review } = view.env;
+  const rulings = rulingRows(view.env);
+
+  return (value?.findings.findings ?? []).flatMap((finding) =>
+    rulings.findLast(
+      (row) => row.data["subject"] === reviewSubject(review, finding.id)
+    )?.data["ruling"] === "accepted"
+      ? [effective(review, finding, rulings)]
+      : []
+  );
+};
+
 const decisiveRound = (
   view: RoundView,
   value: ConfirmationRound | undefined
@@ -591,17 +618,11 @@ const decisiveRound = (
     return false;
   }
 
-  const { review } = view.env;
-  const rulings = rulingRows(view.env);
+  const accepted = acceptedSeverities(view, value);
 
-  return value.findings.findings.some(
-    (finding) =>
-      rulings.findLast(
-        (row) => row.data["subject"] === reviewSubject(review, finding.id)
-      )?.data["ruling"] === "accepted" &&
-      (effective(review, finding, rulings) === "MUST" ||
-        (effective(review, finding, rulings) === "SHOULD" &&
-          value.metadata.round < view.cap1))
+  return (
+    accepted.includes("MUST") ||
+    (accepted.includes("SHOULD") && value.metadata.round < view.cap1)
   );
 };
 
@@ -791,6 +812,43 @@ const interRoundDiff = async (
   }
 };
 
+// Code reads its captured range; a document reads the governed-text diff, which only round 2 and later have.
+const saveDiffPacket = async (
+  {
+    env: { deps, manifest, session, artifact },
+    priorTargets,
+    n,
+    dir,
+  }: RoundView,
+  generation: number,
+  captured: Capture,
+  patch: string | undefined
+) => {
+  const previous = priorTargets[n - 1];
+  const since = previous === undefined ? undefined : headOf(previous);
+
+  const packet = await diffPacket({
+    deps,
+    root: canonical(manifest.repositoryRoot),
+    session,
+    source:
+      typeof captured.target === "string"
+        ? { artifact: captured.artifactPath ?? artifact, patch }
+        : {
+            cwd: captured.cwd,
+            ...captured.target,
+            ...(since !== undefined && { since }),
+          },
+  });
+
+  if (packet !== "") {
+    writeAtomic(
+      reviewPacketFile(reviewGenerationDirectory(dir, generation)),
+      packet
+    );
+  }
+};
+
 // oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
 const startGeneration = async (
   view: RoundView,
@@ -850,13 +908,13 @@ const startGeneration = async (
       : undefined;
 
   // The fast path needs the captured identity the previous round reviewed; a
-  // rerun, coverage grant, decisive ruling or moved target keeps the standard prompt.
+  // rerun, coverage grant, accepted MUST or moved target keeps the standard prompt.
   const confirmationOnlyRound =
     n > 1 &&
     !rerun &&
     !coverage &&
     requests.length > 0 &&
-    !decisiveRound(view, latestSubstantive(view)) &&
+    !acceptedSeverities(view, latestSubstantive(view)).includes("MUST") &&
     previousRound !== undefined &&
     sameReviewCapture(previousRound.metadata, captured);
 
@@ -1041,8 +1099,11 @@ const startGeneration = async (
     writeReviewerInput(directory, n, captured.source);
   }
 
+  let patch: string | undefined;
+
   if (n > 1) {
     const since = await interRoundDiff(view, captured, confirmationOnlyRound);
+    ({ patch } = since);
     const acceptedSince = acceptedSinceReview(view);
 
     // A confirmation-only round renders no packet, so it builds none.
@@ -1073,6 +1134,11 @@ const startGeneration = async (
     recursive: true,
   });
   writeRoundSnapshots(dir, kind, captured);
+
+  if (!confirmationOnlyRound) {
+    await saveDiffPacket(view, generation, captured, patch);
+  }
+
   atomic(roundFile, value);
   view.env.cache.invalidate();
 
@@ -1464,6 +1530,8 @@ const fanOutRound = async (
       ? ""
       : designContextSection(planSource, read, bind?.data["design"]);
 
+  const packet = readTextIfPresent(reviewPacketFile(fanoutDir)) ?? "";
+
   const prompt = (slot: RosterSlot) => {
     const planPath =
       typeof bind?.data["plan"] === "string" && bind.data["plan"] !== ""
@@ -1500,6 +1568,7 @@ const fanOutRound = async (
       }),
       ...(planPath !== undefined && { planPath }),
       designContext,
+      diffPacket: packet,
       readTemplate: cache.template,
       settled: [...settled, ...decisions],
       ...interRound,
@@ -1569,6 +1638,30 @@ const fanOutRound = async (
   // the pre-fan-out capture: nothing ran that could move the target.
   const fingerprintBefore = fanoutFingerprint(fanoutDir);
 
+  const wrapUp = resolveWrapUp(
+    ctx.phases[kind === "code" ? "code-review" : "plan-review"],
+    round.level
+  );
+
+  // A confirmation-only voice continues the session that round n-1 left in its source slot.
+  const previousDir = reviewRoundDirectory(directory, n - 1);
+
+  const previousGeneration = confirmationRound
+    ? readRound(previousDir)?.generation
+    : undefined;
+
+  const priorSessions: Record<string, PriorSession> = {};
+
+  if (previousGeneration !== undefined) {
+    for (const slot of requestsBySlot.keys()) {
+      const prior = priorSlotSession(previousDir, previousGeneration, slot);
+
+      if (prior) {
+        priorSessions[slot] = prior;
+      }
+    }
+  }
+
   const replies = await fanOutComplete(
     {
       dir: fanoutDir,
@@ -1580,6 +1673,8 @@ const fanOutRound = async (
       spillDir,
       round: { review, round: round.round },
       pinsBypass: Boolean(pins),
+      priorSessions,
+      ...(wrapUp && { wrapUp }),
       onFailed,
       nativeFirstPlatforms: roster.nativeFirstPlatforms,
       nativeFailures,
@@ -1820,6 +1915,12 @@ const settleRound = async (
   } catch {
     void 0;
     // Best effort; findings.json already carries the report.
+  }
+
+  const wrapUps = wrapUpsOf(reviewGenerationDirectory(dir, round.generation));
+
+  if (Object.keys(wrapUps).length) {
+    pending.wrapUps = wrapUps;
   }
 
   if (n >= 2) {

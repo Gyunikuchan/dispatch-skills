@@ -565,3 +565,45 @@ test("candidate reader separates a missing config from a faulty one", () => {
   );
   assert.match(unreadable.ok ? "" : unreadable.message, /EACCES/u);
 });
+
+const wrapUpProblems = (wrapUp: JsonValue) =>
+  validateConfig({
+    ...minimal,
+    phases: {
+      "code-review": {
+        targets: { low: 1 },
+        rounds: { low: 1 },
+        wrapUp,
+      },
+    },
+  });
+
+test("config accepts a per-level phase wrapUp and names an invalid one", () => {
+  const entry = { floorMs: 5, softCapMs: 5 };
+
+  for (const wrapUp of [
+    false,
+    { high: false },
+    { medium: { ...entry, peerGraceFactor: 0.5, peerGraceMinMs: 0 } },
+  ]) {
+    assert.deepEqual(wrapUpProblems(wrapUp), []);
+  }
+
+  for (const wrapUp of [
+    true,
+    {},
+    { turbo: entry },
+    { low: true },
+    { low: { floorMs: 5 } },
+    { low: { floorMs: 0, softCapMs: 5 } },
+    { low: { floorMs: 6, softCapMs: 5 } },
+    { low: { ...entry, peerGraceFactor: 0 } },
+    { low: { ...entry, peerGraceMinMs: -1 } },
+    { low: { ...entry, extra: 1 } },
+  ]) {
+    const problems = wrapUpProblems(wrapUp);
+
+    assert.equal(problems.length, 1, JSON.stringify(wrapUp));
+    assert.match(problems[0] ?? "", /^phases\.code-review\.wrapUp/u);
+  }
+});

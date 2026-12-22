@@ -14,6 +14,12 @@ In every review, your host agent adjudicates findings, applies accepted safe fix
 
 When a review mixes native subagent and platform delegate reviewers, the call that runs the platform delegates also settles every native reply that is already complete and valid, so the round ends there instead of costing a third call. A reply that is missing or invalid keeps the round waiting for one more call. Findings that two reviewers raise at the same place, within 15 lines and in related categories (for example `correctness` and `reliability`), merge into one finding. It keeps every reviewer, proposed fix and tag, and `findings.md` lists the extra tags as `alternate tags`. The finished call also names the next step: rule the findings and append the rulings file, record the step-back, or move on when the round is clean.
 
+### Faster rounds
+
+- **Diff in the prompt:** each reviewer gets a short, size-capped list of changed files and diff hunks, so it need not rebuild the diff; it still reads the full source. Plan and design reviews get it from round 2. Sensitive paths are left out of it and only counted, although the prompt's scope line still names changed paths.
+- **Slow reviewers:** at `low` and `medium`, a platform delegate that runs long after its peers, or past a time cap, is asked to answer from its work so far. Every voice stays; [tune or turn it off](configuration.md#tune-early-wrap-up).
+- **Confirming a rejected must-fix:** when the target is unchanged and no must-fix finding was accepted, only the reviewers who raised the rejected findings are asked again, and each resumes its earlier platform delegate session where it can.
+
 ### Proposed fixes and fix choices
 
 Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix meets the [fix bar](../templates/quality-bar.md#shared), otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under Review health.

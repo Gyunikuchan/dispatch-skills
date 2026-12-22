@@ -26,9 +26,11 @@ import {
 import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import {
   defined,
+  dictionaryOf,
   flag,
   jsonObject,
   listOf,
+  literal,
   narrow,
   numeric,
   optional,
@@ -4744,6 +4746,44 @@ test("a round file of an earlier version, with a turn target and no narrowed fie
 
     assert.equal(settled.exit, 0, JSON.stringify(settled.output));
     assert.equal(readRound(f, 1).round, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a review round passes its wrap-up policy to the voices and saves their records in findings.json", async () => {
+  const f = await fixture();
+
+  try {
+    script(f, () => CLEAN);
+    const reply = f.deps.delegate;
+
+    // eslint-disable-next-line typescript/promise-function-async -- forwards the scripted Promise
+    f.deps.delegate = (platform, request, mode) => {
+      request.softWrapUp?.onOutcome({ state: "triggered" });
+
+      return reply(platform, request, mode);
+    };
+
+    const result = await f.call();
+    assert.equal(result.exit, 0);
+
+    assert.ok(f.launches.every(({ request }) => request.softWrapUp));
+
+    const { wrapUps } = narrow(
+      f.read(1, "findings.json"),
+      withFields({
+        wrapUps: dictionaryOf(
+          listOf(withFields({ state: literal("triggered") }))
+        ),
+      })
+    );
+
+    assert.deepEqual(
+      Object.keys(wrapUps).toSorted(),
+      targetSlots(readRound(f, 1)).toSorted()
+    );
+    assert.ok(Object.values(wrapUps).every((records) => records.length === 1));
   } finally {
     f.cleanup();
   }

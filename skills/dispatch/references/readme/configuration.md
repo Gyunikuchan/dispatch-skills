@@ -15,7 +15,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
 | `coding` | Required for your host platform | Coding tier: native writer models per level; the default for plan tasks |
 | `utility` | Required for your host platform | Utility tier: one native model for explorers, utility workers and plan tasks that declare `- Tier: utility`, with `context-limit` (tokens); ignores the level. A plan with a utility task refuses to launch it without this entry |
-| `phases` | Optional | Review target counts, rounds, and platform filters |
+| `phases` | Optional | Review target counts, rounds, platform filters and early wrap-up of slow reviewers |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
@@ -75,6 +75,37 @@ The optional `phases` setting controls how many independent targets review a cha
 The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample sets `low` to `0`. A repo that relied on the removed fixed `low` skip adds `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 
 Start with the sample's defaults. Increase breadth or rounds when the work needs more scrutiny, and keep review settings proportional to the change.
+
+### Tune early wrap-up
+
+A review round need not wait for one slow platform delegate: Dispatch can stop it early and resume its session with a request to answer from the work done so far, for at most 5 more minutes. No voice is dropped. The stop comes at the earlier of two times:
+
+- the soft cap (`softCapMs`) after the reviewer's launch;
+- once every other platform delegate in the round has finished and at least one succeeded, a grace after the last one: `peerGraceFactor` times their median duration, but at least `peerGraceMinMs`, and never before `floorMs`.
+
+| Level | `floorMs` | `softCapMs` | `peerGraceFactor` | `peerGraceMinMs` |
+| --- | --- | --- | --- | --- |
+| `low` | 240000 | 480000 | 1.5 | 120000 |
+| `medium` | 360000 | 720000 | 1.5 | 120000 |
+| `high` and above | off | off | off | off |
+
+Set `wrapUp` in `plan-review` (design and plan reviews) or `code-review` to change it. Your levels overlay this table, and missing levels then resolve like other [level settings](#understand-levels-and-pins), so `xhigh` and `max` follow `high` unless they have their own entry. An entry replaces the level's defaults: it needs `floorMs` and `softCapMs` (not below `floorMs`), and the two grace fields default as shown. Use `false` for one level, or for the whole `wrapUp` key, to turn it off.
+
+```jsonc
+{
+  "phases": {
+    "code-review": {
+      "wrapUp": {
+        "medium": { "floorMs": 360000, "softCapMs": 900000 },
+        "low": false,
+      },
+    },
+    "plan-review": { "wrapUp": false },
+  },
+}
+```
+
+Early wrap-up applies only to a fresh launch of a platform delegate in a review round, never to a resumed session. It does not apply to native subagent reviewers or `delegate run`, and a platform delegate whose session cannot be named at that time (a fresh Antigravity launch) keeps running to its 30-minute deadline.
 
 ## Check your setup
 

@@ -17,7 +17,10 @@ import {
 } from "./brief-fixture.ts";
 import type { BriefFixture, BriefRender } from "./brief-fixture.ts";
 import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "./fixtures/brief-golden-inputs.ts";
-import { REVIEW_PROMPT_INPUTS } from "./fixtures/review-prompt-inputs.ts";
+import {
+  REVIEW_PROMPT_INPUTS,
+  REVIEW_PROMPT_PACKET,
+} from "./fixtures/review-prompt-inputs.ts";
 
 // SECTION: Types
 
@@ -992,14 +995,15 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "verifier brief", portable: 8347 },
   // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar, and the objective and the reading bound state each rule once, with the reply kinds in one list.
   { label: "fix-review-lite brief", portable: 3725 },
+  // NOTE: each review prompt carries the fixture's small diff packet and one sentence that says how to read it; a real packet varies with the change and has its own 12,288 B runtime cap.
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 13_208 },
+  { label: "review prompt (code)", portable: 13_530 },
   // NOTE: the shared frame states one inspection principle (judge from the spec and code first, then check callers and requirements at source) and one read-only sentence, and no round-1 prompt asks for an expected-change list. The plan slice carries only the test rules that apply to a plan, so it drops the test-pruning rules and a path that a reviewer cannot open.
-  { label: "review prompt (plan)", portable: 12_664 },
+  { label: "review prompt (plan)", portable: 12_986 },
   // NOTE: a native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence.
-  { label: "review prompt (plan, native slot)", portable: 12_516 },
+  { label: "review prompt (plan, native slot)", portable: 12_838 },
   // NOTE: the design prompt keeps the limits on `Form` (form only, never over correctness or security), on the live-disable check (risky live changes only) and on portability (supported platforms only), which it has no other cut to offset.
-  { label: "review prompt (design)", portable: 11_035 },
+  { label: "review prompt (design)", portable: 11_357 },
 ];
 
 export interface ReportOptions {
@@ -1187,6 +1191,7 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
           scope: REVIEW_PROMPT_INPUTS.plan["Review Scope"] ?? "",
           round: 1,
           native: true,
+          diffPacket: REVIEW_PROMPT_PACKET,
         }),
     },
   ].map((render) => ({

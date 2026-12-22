@@ -79,6 +79,17 @@ export interface DelegateRequest {
   inlineNudge?: true;
   /** Resumes already spent in this model attempt; absent means 0. */
   resumesUsed?: number;
+  /** An early stop for wrap-up that the caller times; only a fresh launch subscribes. */
+  softWrapUp?: {
+    /** The runner calls this at launch; `arm` sets or moves the stop time (epoch ms), and null disarms it. */
+    subscribe: (arm: (atMs: number | null) => void) => () => void;
+    /** Called at most once, when the armed time arrives. */
+    onOutcome: (
+      outcome:
+        | { state: "triggered" }
+        | { state: "skipped"; reason: "session-not-nameable" }
+    ) => void;
+  };
   cwd: string;
   /** Active Dispatch session directory; its artifacts skip the basename word patterns in the guard. */
   sessionRoot?: string;

@@ -147,11 +147,43 @@ export interface ReasoningEntry {
   sandbox?: boolean;
 }
 
+export interface WrapUpEntry {
+  floorMs: number;
+  softCapMs: number;
+  peerGraceFactor?: number;
+  peerGraceMinMs?: number;
+}
+
+export type WrapUpPolicy = Required<WrapUpEntry>;
+
 export interface PhasePolicy {
   targets?: LevelMap<number | "all">;
   rounds?: LevelMap<number>;
   only?: readonly string[];
+  wrapUp?: LevelMap<WrapUpEntry | false> | false;
 }
+
+const WRAP_UP_DEFAULTS: LevelMap<WrapUpEntry | false> = {
+  low: { floorMs: 240_000, softCapMs: 480_000 },
+  medium: { floorMs: 360_000, softCapMs: 720_000 },
+  high: false,
+};
+
+/** The early wrap-up numbers at `level`, or null when it is off there. */
+export const resolveWrapUp = (
+  policy: PhasePolicy | undefined,
+  level: Level
+): WrapUpPolicy | null => {
+  if (policy?.wrapUp === false) {
+    return null;
+  }
+
+  const entry = resolveLevel({ ...WRAP_UP_DEFAULTS, ...policy?.wrapUp }, level);
+
+  return typeof entry === "object"
+    ? { peerGraceFactor: 1.5, peerGraceMinMs: 120_000, ...entry }
+    : null;
+};
 
 /**
  * The phase value at `level`: an exact `0` disables the phase there, otherwise the nearest non-zero entry or `defaultValue`.

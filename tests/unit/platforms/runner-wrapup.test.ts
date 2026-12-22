@@ -13,6 +13,7 @@ import {
 } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
+  DelegateRequest,
   PlatformSpec,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -1120,4 +1121,245 @@ test("windows launches keep the full guardrail without an inline nudge", async (
     assert.ok(spilled.includes("Original brief"), name);
     assert.ok(!spilled.includes(REMINDER), name);
   }
+});
+
+const MINUTE = 60_000;
+
+/** A caller's early-stop signal that records what the runner does with it. */
+const earlyStop = (initialAtMs?: number) => {
+  const reports: unknown[] = [];
+  const calls = { subscribed: 0, unsubscribed: 0 };
+  let armListener: ((atMs: number | null) => void) | undefined;
+
+  const softWrapUp: NonNullable<DelegateRequest["softWrapUp"]> = {
+    subscribe: (arm) => {
+      calls.subscribed += 1;
+      armListener = arm;
+
+      if (initialAtMs !== undefined) {
+        arm(initialAtMs);
+      }
+
+      return () => {
+        calls.unsubscribed += 1;
+      };
+    },
+    onOutcome: (report) => {
+      reports.push(report);
+      throw new Error("listener failure");
+    },
+  };
+
+  return {
+    softWrapUp,
+    reports,
+    calls,
+    arm: (atMs: number | null) => armListener?.(atMs),
+  };
+};
+
+const claudeFinal = JSON.stringify({
+  type: "result",
+  result: "FINAL",
+  session_id: "sess-1",
+});
+
+const stopped = () => ok({ exit: null, signal: "SIGTERM", stdout: "partial" });
+
+const startEarly = async (
+  spec: PlatformSpec,
+  signal: ReturnType<typeof earlyStop>,
+  over: Partial<DelegateRequest> = {}
+) => {
+  const h = harness(posix);
+
+  const run = runDelegate(
+    spec,
+    {
+      ...req,
+      timeoutMs: 30 * MINUTE,
+      softWrapUp: signal.softWrapUp,
+      ...over,
+    },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+
+  return { h, run };
+};
+
+const settleStop = async (h: ReturnType<typeof harness>) => {
+  h.finish(stopped());
+  await flush();
+  await flush();
+};
+
+test("early stop: an armed time stops the launch once and resumes it for at most five minutes", async () => {
+  const signal = earlyStop();
+  const { h, run } = await startEarly(claude, signal);
+  signal.arm(8 * MINUTE);
+  h.clock.advance(8 * MINUTE - 1);
+  assert.deepEqual(h.signals, []);
+  h.clock.advance(1);
+  assert.deepEqual(h.signals, ["-50:SIGTERM"]);
+  await settleStop(h);
+  assert.equal(h.launches.length, 2);
+  const resumeArgv = h.launches[1]?.argv ?? [];
+  assert.ok(resumeArgv.includes("--resume"));
+  const prompt = resumeArgv.join("\n");
+  assert.ok(prompt.includes("Make no further tool calls"));
+  assert.ok(
+    prompt.includes(
+      `[DEADLINE]: ${new Date(13 * MINUTE).toISOString()} (5m remaining)`
+    ),
+    `unexpected deadline notice in: ${prompt}`
+  );
+  h.finish(ok({ stdout: claudeFinal }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+  assert.deepEqual(signal.reports, [{ state: "triggered" }]);
+  assert.deepEqual(signal.calls, { subscribed: 1, unsubscribed: 1 });
+});
+
+test("early stop: a resume that outlives its five-minute cap times out without a second wrap-up", async () => {
+  const signal = earlyStop();
+  const { h, run } = await startEarly(claude, signal);
+  signal.arm(8 * MINUTE);
+  h.clock.advance(8 * MINUTE);
+  await settleStop(h);
+  signal.arm(9 * MINUTE);
+  h.clock.advance(5 * MINUTE - 1);
+  assert.equal(h.signals.length, 1);
+  h.clock.advance(1);
+  assert.equal(h.signals.length, 2);
+  await settleStop(h);
+  const done = await run;
+  assert.equal(h.launches.length, 2);
+  assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
+  assert.equal(signal.reports.length, 1);
+});
+
+test("early stop: the latest armed time wins, earlier or later", async () => {
+  for (const [first, second] of [
+    [10, 4],
+    [4, 10],
+  ] as const) {
+    const signal = earlyStop();
+    // eslint-disable-next-line no-await-in-loop -- each case runs its own harness in turn.
+    const { h, run } = await startEarly(claude, signal);
+    signal.arm(first * MINUTE);
+    signal.arm(second * MINUTE);
+    h.clock.advance(second * MINUTE - 1);
+    assert.deepEqual(h.signals, []);
+    h.clock.advance(1);
+    assert.deepEqual(h.signals, ["-50:SIGTERM"]);
+    // eslint-disable-next-line no-await-in-loop
+    await settleStop(h);
+    h.finish(ok({ stdout: claudeFinal }));
+    // eslint-disable-next-line no-await-in-loop
+    await run;
+  }
+});
+
+test("early stop: a disarmed time and one at the deadline wrap-up time leave the run unchanged", async () => {
+  for (const second of [null, 25 * MINUTE]) {
+    const signal = earlyStop();
+    // eslint-disable-next-line no-await-in-loop -- each case runs its own harness in turn.
+    const { h, run } = await startEarly(claude, signal);
+    signal.arm(8 * MINUTE);
+    signal.arm(second);
+    h.clock.advance(25 * MINUTE - 1);
+    assert.deepEqual(h.signals, []);
+    h.clock.advance(1);
+    // eslint-disable-next-line no-await-in-loop
+    await settleStop(h);
+    const prompt = h.launches[1]?.argv.join("\n") ?? "";
+    assert.ok(
+      prompt.includes(`[DEADLINE]: ${new Date(30 * MINUTE).toISOString()}`)
+    );
+    h.finish(ok({ stdout: claudeFinal }));
+    // eslint-disable-next-line no-await-in-loop
+    await run;
+    assert.deepEqual(signal.reports, []);
+  }
+});
+
+test("early stop: a time already past fires at once", async () => {
+  const signal = earlyStop(0);
+  const { h, run } = await startEarly(claude, signal);
+  assert.deepEqual(h.signals, ["-50:SIGTERM"]);
+  await settleStop(h);
+  h.finish(ok({ stdout: claudeFinal }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+  assert.deepEqual(signal.reports, [{ state: "triggered" }]);
+});
+
+test("early stop: an unnameable Antigravity launch reports a skip and keeps running", async () => {
+  const signal = earlyStop();
+
+  const spec: PlatformSpec = {
+    ...agy,
+    parse: () => ({ status: "ok" as const, text: "FINAL", sessionId: null }),
+  };
+
+  const { h, run } = await startEarly(spec, signal);
+  h.fs.writeText("/r/log", "");
+  signal.arm(8 * MINUTE);
+  h.clock.advance(8 * MINUTE);
+  signal.arm(9 * MINUTE);
+  h.clock.advance(MINUTE);
+  assert.deepEqual(h.signals, []);
+  h.finish(ok({ stdout: "FINAL" }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(h.launches.length, 1);
+  assert.deepEqual(signal.reports, [
+    { state: "skipped", reason: "session-not-nameable" },
+  ]);
+});
+
+test("early stop: a resumed request never subscribes", async () => {
+  const signal = earlyStop(0);
+
+  const { h, run } = await startEarly(claude, signal, { resume: "sess-1" });
+  h.finish(ok({ stdout: claudeFinal }));
+  await run;
+  assert.equal(signal.calls.subscribed, 0);
+  assert.deepEqual(h.signals, []);
+});
+
+test("early stop: a run under ten minutes still stops at the armed time", async () => {
+  const signal = earlyStop();
+
+  const { h, run } = await startEarly(claude, signal, {
+    timeoutMs: 9 * MINUTE,
+  });
+
+  signal.arm(2 * MINUTE);
+  h.clock.advance(2 * MINUTE);
+  await settleStop(h);
+  const prompt = h.launches[1]?.argv.join("\n") ?? "";
+  assert.ok(
+    prompt.includes(
+      `[DEADLINE]: ${new Date(7 * MINUTE).toISOString()} (5m remaining)`
+    )
+  );
+  h.finish(ok({ stdout: claudeFinal }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+});
+
+test("early stop: a launch that exits first unsubscribes and ignores a later time", async () => {
+  const signal = earlyStop();
+  const { h, run } = await startEarly(claude, signal);
+  signal.arm(8 * MINUTE);
+  h.finish(ok({ stdout: claudeFinal }));
+  await run;
+  assert.equal(signal.calls.unsubscribed, 1);
+  h.clock.advance(8 * MINUTE);
+  assert.deepEqual(h.signals, []);
+  assert.deepEqual(signal.reports, []);
 });

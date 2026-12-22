@@ -240,6 +240,8 @@ export const reviewPrompt = (
     taskSummary?: string;
     scope: string;
     contextMapPath?: string;
+    /** The changed files and hunks that close the Context block; empty adds nothing. */
+    diffPacket?: string;
     settled?: readonly SettledEntry[];
     interRound?: InterRound;
     requests?: readonly RejectionRequest[];
@@ -330,6 +332,10 @@ export const reviewPrompt = (
     "Spec Hash": context.spec.hash,
     "Review Scope": context.scope,
     "User Focus Areas": "General review",
+    "Diff Packet":
+      context.diffPacket !== undefined && context.diffPacket !== ""
+        ? `\n${context.diffPacket}`
+        : "",
     ...kindSection,
   };
 

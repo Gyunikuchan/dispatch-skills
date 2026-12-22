@@ -172,7 +172,7 @@ const runAttempts = async (
     return { outcome, result: null, attempts, briefFile, invocations };
   };
 
-  const deadline = ports.clock.now() + req.timeoutMs;
+  let deadline = ports.clock.now() + req.timeoutMs;
   const runBudget = req.timeoutMs;
   const wrapUpPossible = runBudget >= WRAP_UP_FLOOR_MS;
 
@@ -361,6 +361,7 @@ const runAttempts = async (
   let wrapUpUsed = false;
   let pendingWrapUp = false;
   let wrapUpPrev: ProcessResult | null = null;
+  let softState: "triggered" | "skipped" | null = null;
 
   const finish = (outcome: RunOutcome, result: ProcessResult | null) => ({
     outcome: withFailedSession(outcome, result),
@@ -634,6 +635,23 @@ const runAttempts = async (
       return id;
     };
 
+    const { softWrapUp } = req;
+
+    const soft: WrapUpPort["soft"] =
+      softWrapUp === undefined || isResume || softState !== null
+        ? undefined
+        : {
+            cutoffMs: wrapUpPossible ? deadline - WRAP_UP_LEAD_MS : deadline,
+            subscribe: (arm) => softWrapUp.subscribe(arm),
+            // oxlint-disable-next-line eslint/no-loop-func -- one launch at a time writes the run-level state.
+            onOutcome: (report) => {
+              softState = report.state;
+              notifyObserver(() => {
+                softWrapUp.onOutcome(report);
+              });
+            },
+          };
+
     try {
       const launch = spec.argv(current, mode);
 
@@ -666,7 +684,7 @@ const runAttempts = async (
         spec.ownedTreeLabel,
         spec.stepEvent?.bind(spec),
         steps,
-        { runDeadline: deadline, enabled: wrapUpEnabled, nameSession }
+        { runDeadline: deadline, enabled: wrapUpEnabled, nameSession, soft }
       );
       previousEndMs = ports.clock.now();
       launchEndMs = previousEndMs;
@@ -935,6 +953,12 @@ const runAttempts = async (
         }
 
         copyStalled(result, current.model);
+
+        // An early stop must shorten the wait, so its resume gets the lead time at most.
+        if (softState === "triggered") {
+          deadline = Math.min(deadline, ports.clock.now() + WRAP_UP_LEAD_MS);
+        }
+
         const remainingWrapUp = deadline - ports.clock.now();
 
         if (remainingWrapUp <= 0) {
@@ -1414,8 +1438,15 @@ export interface RunnerPorts {
 
 interface WrapUpPort {
   runDeadline: number;
+  /** Gates the deadline timer only; an armed stop time ignores it. */
   enabled: boolean;
   nameSession: () => string | null;
+  soft?:
+    | (NonNullable<DelegateRequest["softWrapUp"]> & {
+        /** An armed time at or after this one has no effect. */
+        cutoffMs: number;
+      })
+    | undefined;
 }
 
 const noop = () => {
@@ -1536,40 +1567,101 @@ const launchOnce = async (
       })
     : noop;
 
-  // Run-level wrap-up: at run deadline - lead, stop a nameable launch once so it can resume with WRAP_UP_PROMPT.
+  // Run-level wrap-up: at run deadline - lead or an earlier armed time, stop a nameable launch once so it can resume with WRAP_UP_PROMPT.
   let stopWrapUp: () => void = noop;
 
-  if (wrapUp?.enabled === true) {
-    const fireIn = wrapUp.runDeadline - WRAP_UP_LEAD_MS - ports.clock.now();
+  if (wrapUp !== undefined) {
+    const { soft } = wrapUp;
+    let closed = false;
+    let stopDeadlineTimer: () => void = noop;
+    let stopArmedTimer: () => void = noop;
+    let unsubscribe: () => void = noop;
 
-    if (fireIn > 0) {
-      stopWrapUp = ports.clock.after(fireIn, () => {
-        if (timedOut) {
+    const fire = () => {
+      if (timedOut) {
+        return null;
+      }
+
+      let id: string | null;
+
+      try {
+        id = wrapUp.nameSession();
+      } catch {
+        id = null;
+      }
+
+      if (!hasText(id)) {
+        return "skipped" as const;
+      }
+
+      try {
+        kill();
+      } catch {
+        /* a failed stop leaves today's deadline kill */
+        return null;
+      }
+
+      wrapUpState.stopped = true;
+
+      return "triggered" as const;
+    };
+
+    if (wrapUp.enabled) {
+      const fireIn = wrapUp.runDeadline - WRAP_UP_LEAD_MS - ports.clock.now();
+
+      if (fireIn > 0) {
+        stopDeadlineTimer = ports.clock.after(fireIn, () => {
+          fire();
+        });
+      }
+    }
+
+    if (soft !== undefined) {
+      let fired = false;
+
+      const fireArmed = () => {
+        fired = true;
+        const state = fire();
+
+        if (state === "triggered") {
+          soft.onOutcome({ state });
+        } else if (state === "skipped") {
+          soft.onOutcome({ state, reason: "session-not-nameable" });
+        }
+      };
+
+      const arm = (atMs: number | null) => {
+        stopArmedTimer();
+        stopArmedTimer = noop;
+
+        if (closed || fired || atMs === null || atMs >= soft.cutoffMs) {
           return;
         }
 
-        let id: string | null;
+        const wait = atMs - ports.clock.now();
 
-        try {
-          id = wrapUp.nameSession();
-        } catch {
-          id = null;
+        if (wait <= 0) {
+          fireArmed();
+        } else {
+          stopArmedTimer = ports.clock.after(wait, fireArmed);
         }
+      };
 
-        if (!hasText(id)) {
-          return;
-        }
-
-        try {
-          kill();
-        } catch {
-          /* a failed stop leaves today's deadline kill */
-          return;
-        }
-
-        wrapUpState.stopped = true;
+      notifyObserver(() => {
+        unsubscribe = soft.subscribe(arm);
       });
     }
+
+    stopWrapUp = () => {
+      if (closed) {
+        return;
+      }
+
+      closed = true;
+      stopDeadlineTimer();
+      stopArmedTimer();
+      notifyObserver(unsubscribe);
+    };
   }
 
   try {
@@ -1599,6 +1691,7 @@ const launchOnce = async (
     if (completed && !timedOut) {
       stopTimeout();
       stopIdle();
+      stopWrapUp();
 
       if (pid > 1 && ports.osEnv.os !== "win32" && ports.process.settleGroup) {
         const since = ports.clock.now();

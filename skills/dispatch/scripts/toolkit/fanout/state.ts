@@ -6,13 +6,21 @@ import { isRecord, parseJson } from "../../lib/json.ts";
 import { writeAtomic } from "../../lib/node-fs-ext.ts";
 import { launchLine, summaryLaunch } from "../../lib/platform.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
+import type { DelegateRequest } from "../../platforms/types.ts";
 import type { quotaSnapshot } from "../../policy/quota.ts";
-import type { Roster } from "../../policy/roster.ts";
+import type { Roster, WrapUpPolicy } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
 import type { FailureClass } from "../types.ts";
+
+type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
+
+export type WrapUpRecord = Parameters<SoftWrapUp["onOutcome"]>[0] & {
+  trigger: "peers" | "soft-cap";
+  elapsedMs: number;
+};
 
 export interface BlockedAttempt {
   platform: string;
@@ -111,6 +119,7 @@ const isFanoutState = (value: unknown): value is FanoutState =>
   (value["reserveUsedBy"] === undefined ||
     typeof value["reserveUsedBy"] === "string") &&
   (value["failures"] === undefined || isRecord(value["failures"])) &&
+  (value["wrapUps"] === undefined || isRecord(value["wrapUps"])) &&
   ["nativeFirst", "cliWaveDone", "nativeLaunched"].every(
     (flag) => value[flag] === undefined || value[flag] === true
   );
@@ -124,6 +133,17 @@ const parseSavedOutcome = (text: string) => {
 
   return parsed;
 };
+
+/** The CLI session a voice left in an earlier round; usage fields are saved values the voice validates. */
+export interface PriorSession {
+  sessionId: string;
+  platform: string;
+  model: string | null;
+  mode: string;
+  sessionUsage?: unknown;
+  usageBaseline?: unknown;
+  usageWindowEndMs?: unknown;
+}
 
 export interface FanOutInput {
   dir: string;
@@ -139,7 +159,11 @@ export interface FanOutInput {
   round?: { review: string; round: number };
   /** Set only by review rounds: explicit pins skip the dead-CLI open check. */
   pinsBypass?: boolean;
+  /** Set only by review rounds: by logical slot, the session a confirmation-only voice resumes. */
+  priorSessions?: Readonly<Record<string, PriorSession>>;
   quota?: ReturnType<typeof quotaSnapshot>;
+  /** Set only by review rounds: when to wrap up a slow CLI voice early. */
+  wrapUp?: WrapUpPolicy;
   onFailed?: (
     slot: string,
     outcome: Extract<SlotOutcome, { state: "failed" }>
@@ -236,6 +260,8 @@ export interface FanoutState {
   nativeLaunched?: true;
   /** Failed CLI models by logical slot, in cascade order. */
   failures?: Readonly<Record<string, readonly VoiceFailure[]>>;
+  /** Triggered and skipped early wrap-ups by logical slot, one per attempt. */
+  wrapUps?: Readonly<Record<string, readonly WrapUpRecord[]>>;
 }
 
 export const cliWaveState = (dir: string) => {
@@ -363,6 +389,16 @@ export const fallbacksOf = (dir: string) => {
   } catch {
     // Fail open: the report is advisory, so a file fault never fails a finished round.
     return [];
+  }
+};
+
+/** The early wrap-ups a generation recorded. */
+export const wrapUpsOf = (dir: string) => {
+  try {
+    return readState(dir).wrapUps ?? {};
+  } catch {
+    // Fail open: the record is advisory, so a file fault never fails a finished round.
+    return {};
   }
 };
 
@@ -577,4 +613,128 @@ export const throwRejected = (
   if (rejected?.status === "rejected") {
     throw rejected.reason;
   }
+};
+
+// SECTION: early wrap-up
+const median = (values: readonly number[]) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = sorted.length / 2;
+
+  return (
+    ((sorted[Math.floor(middle)] ?? 0) + (sorted[Math.ceil(middle) - 1] ?? 0)) /
+    2
+  );
+};
+
+interface SlotTiming {
+  startedAt: number;
+  settled?: { at: number; ok: boolean };
+}
+
+/** The active CLI slots of one fan-out call; it only times the stop, the runner owns the clock. */
+export const wrapUpCoordinator = (
+  policy: WrapUpPolicy,
+  now: () => number,
+  onRecord: (slot: string, record: WrapUpRecord) => void
+) => {
+  const slots = new Map<string, SlotTiming>();
+
+  const running = new Set<() => void>();
+
+  const rearm = () => {
+    for (const update of running) {
+      update();
+    }
+  };
+
+  const stopOf = (
+    slot: string,
+    start: number
+  ): { atMs: number; trigger: WrapUpRecord["trigger"] } => {
+    const cap = start + policy.softCapMs;
+    const settledAt: number[] = [];
+    const durations: number[] = [];
+    let waiting = false;
+
+    for (const [key, peer] of slots) {
+      if (key === slot) {
+        continue;
+      }
+
+      if (!peer.settled) {
+        waiting = true;
+        continue;
+      }
+
+      settledAt.push(peer.settled.at);
+
+      if (peer.settled.ok) {
+        durations.push(peer.settled.at - peer.startedAt);
+      }
+    }
+
+    const afterPeers =
+      waiting || !durations.length
+        ? cap
+        : Math.max(
+            start + policy.floorMs,
+            Math.max(...settledAt) +
+              Math.max(
+                policy.peerGraceMinMs,
+                policy.peerGraceFactor * median(durations)
+              )
+          );
+
+    return afterPeers < cap
+      ? { atMs: afterPeers, trigger: "peers" }
+      : { atMs: cap, trigger: "soft-cap" };
+  };
+
+  /** Opens a logical slot before its first launch; a reserve reopens its slot from its own start. */
+  return (slot: string) => {
+    const entry: SlotTiming = { startedAt: now() };
+
+    slots.set(slot, entry);
+    rearm();
+
+    return {
+      /** The signal of one fresh attempt, and whether its early stop fired. */
+      attempt: () => {
+        const start = now();
+        let trigger: WrapUpRecord["trigger"] = "soft-cap";
+        let triggered = false;
+
+        const softWrapUp: SoftWrapUp = {
+          subscribe: (arm) => {
+            const update = () => {
+              const stop = stopOf(slot, start);
+              ({ trigger } = stop);
+              arm(stop.atMs);
+            };
+
+            running.add(update);
+            update();
+
+            return () => {
+              running.delete(update);
+            };
+          },
+          onOutcome: (outcome) => {
+            triggered = outcome.state === "triggered";
+            onRecord(slot, {
+              ...outcome,
+              trigger,
+              elapsedMs: Math.round(now() - start),
+            });
+          },
+        };
+
+        return { softWrapUp, triggered: () => triggered };
+      },
+      settle: (ok: boolean) => {
+        entry.settled = { at: now(), ok };
+        rearm();
+      },
+    };
+  };
 };

@@ -514,3 +514,70 @@ test("inter-round diff holds governed text from real Git", async () => {
     f.cleanup();
   }
 });
+
+test("review prompts carry no sensitive content from real Git, a renamed sensitive file included", async () => {
+  const f = await toolkitRepo();
+
+  try {
+    const lines = Array.from({ length: 20 }, (_, i) => `KEEP_${i}=value`);
+
+    fs.writeFileSync(path.join(f.root, ".env"), "API=before\n");
+    fs.writeFileSync(
+      path.join(f.root, "src/.env.prod"),
+      `${lines.join("\n")}\n`
+    );
+    f.git(["add", "."]);
+    f.git(["commit", "-qm", "tracked env files"]);
+    fs.writeFileSync(path.join(f.root, ".env"), "API=hunter2-changed\n");
+    f.git(["mv", "src/.env.prod", "src/settings.txt"]);
+    fs.appendFileSync(
+      path.join(f.root, "src/settings.txt"),
+      "EXTRA=hunter2-renamed\n"
+    );
+    fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
+    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "packet-skill", {
+      reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
+      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
+    });
+    f.deps.liveness = { agy: true };
+    const prompts: string[] = [];
+
+    f.deps.delegate = async (_platform, request) => {
+      await Promise.resolve();
+      prompts.push(fs.readFileSync(request.promptPath, "utf-8"));
+
+      return {
+        outcome: {
+          status: "ok",
+          text: JSON.stringify(CLEAN),
+          sessionId: null,
+        },
+        invocations: [],
+      };
+    };
+
+    const result = await f.run([
+      "review",
+      "run",
+      "worktree",
+      "--kind",
+      "code",
+      "--spec",
+      "work.spec.md",
+      "--level",
+      "low",
+    ]);
+
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const prompt = defined(prompts[0], "a launched prompt");
+    const packet = prompt.slice(prompt.indexOf("- Diff packet ("));
+
+    assert.match(packet, /^\+changed code$/mu);
+    assert.match(packet, /^ {2}3 sensitive path\(s\) omitted$/mu);
+    assert.doesNotMatch(packet, /\.env|settings\.txt|KEEP_/u);
+    assert.doesNotMatch(prompts.join("\n"), /hunter2|KEEP_/u);
+  } finally {
+    f.cleanup();
+  }
+});

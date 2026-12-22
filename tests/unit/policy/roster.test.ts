@@ -10,6 +10,7 @@ import {
   resolveLevel,
   resolvePhaseValue,
   resolveRoster,
+  resolveWrapUp,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
   ReasoningEntry,
@@ -652,5 +653,28 @@ test("normalizePlatform canonicalizes every alias and keeps an unknown key uncha
 
   for (const key of ["Unknown-Key", "constructor", "toString", ""]) {
     assert.equal(normalizePlatform(key), key);
+  }
+});
+
+test("wrap-up policy: defaults at low and medium, overlaid per level, then resolved sparsely", () => {
+  const grace = { peerGraceFactor: 1.5, peerGraceMinMs: 120_000 };
+  const low = { floorMs: 240_000, softCapMs: 480_000, ...grace };
+  const medium = { floorMs: 360_000, softCapMs: 720_000, ...grace };
+  const own = { floorMs: 1, softCapMs: 2, peerGraceMinMs: 0 };
+  const resolved = { ...own, peerGraceFactor: 1.5 };
+
+  for (const [wrapUp, expected] of [
+    [undefined, [low, medium, null, null, null]],
+    [false, [null, null, null, null, null]],
+    [{ medium: own }, [low, resolved, null, null, null]],
+    [{ high: own }, [low, medium, resolved, resolved, resolved]],
+    [{ low: false, max: own }, [null, medium, null, null, resolved]],
+  ] as const) {
+    assert.deepEqual(
+      (["low", "medium", "high", "xhigh", "max"] as const).map((level) =>
+        resolveWrapUp(wrapUp === undefined ? undefined : { wrapUp }, level)
+      ),
+      expected
+    );
   }
 });
