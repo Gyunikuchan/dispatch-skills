@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveWriteConcurrency } from "../lib/config.ts";
+import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   dispatchRulesFor,
@@ -314,6 +315,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
           textValue(bind.data["plan"])
         ),
         quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
+        scratchDir: statePath(ctx.session, "scratch"),
         ...(lane && {
           lanePaths: lane.paths.map((file) => `\`${file}\``).join(", "),
           reportPath: lane.reportPath,

@@ -62,6 +62,8 @@ Two writers never share a worktree: each lands as one task's change.
 
 ## Write boundaries
 
+Keep your temporary files (helper scripts, intermediate data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
+
 Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map and the commands an assigned `inspect` scenario names, these only with `--session` on a disposable copy of the session folder, under its own folder name in the assigned copy directory, writing only there and to the assigned output path.

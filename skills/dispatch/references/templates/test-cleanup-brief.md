@@ -1,6 +1,6 @@
 # Test cleanup brief
 
-Work only in `{{integrationPath}}`. Edit only cleanup-owned files: test paths (`tests/`, `spec/` or `CartTests/` style directories; `test_cart.*`, `cart_test.*`, `cart.spec.*` or `CartTests.*` style files) and every path under the plan's `Test paths:`; leave production code (zero temporary production mutations), docs, and plan artifacts read-only, and report any other helper or fixture need as a concern. Run no dispatch toolkit.
+Work only in `{{integrationPath}}`, except that temporary files, helper scripts included, go in `{{scratchDir}}`. Edit only cleanup-owned files in that worktree: test paths (`tests/`, `spec/` or `CartTests/` style directories; `test_cart.*`, `cart_test.*`, `cart.spec.*` or `CartTests.*` style files) and every path under the plan's `Test paths:`; leave production code (zero temporary production mutations), docs, and plan artifacts read-only, and report any other helper or fixture need as a concern. Run no dispatch toolkit.
 
 ## Objective
 

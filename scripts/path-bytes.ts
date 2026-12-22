@@ -367,12 +367,12 @@ export const BASELINE: Record<PathName, Figures> = {
     editableDistinct: 48_932,
     editableWorkload: 48_932,
   },
-  // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here.
+  // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here. The scratch-folder permission in `writer-brief.md` then adds 45 bytes.
   implement: {
-    distinct: 61_004,
-    workload: 61_004,
-    editableDistinct: 48_716,
-    editableWorkload: 48_716,
+    distinct: 61_049,
+    workload: 61_049,
+    editableDistinct: 48_761,
+    editableWorkload: 48_761,
   },
 };
 
@@ -973,12 +973,12 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  // NOTE: the host render holds the cannot-launch fallback that moved here from `SKILL.md`, so every host reads it at start; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes. The utility worker's allowance to run an `inspect` scenario's toolkit commands on a disposable session copy then raises it.
-  { label: "host brief", portable: 5021 },
-  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule. The rule that a writer ends every process it started before any reply then raises it.
-  { label: "writer brief", portable: 8882 },
-  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once. The utility worker's `inspect` scenario allowance in the embedded write boundaries then raises it.
-  { label: "increment orchestrator brief", portable: 6176 },
+  // NOTE: the host render holds the cannot-launch fallback that moved here from `SKILL.md`, so every host reads it at start; the verifier lead bullet in the role list stays, and naming both writer tiers adds 11 bytes. The utility worker's allowance to run an `inspect` scenario's toolkit commands on a disposable session copy then raises it. The rule that names the session scratch folder for temporary files then raises it.
+  { label: "host brief", portable: 5205 },
+  // NOTE: the brief embeds the rendered `writer` quality slice, and the bar states each rule in fewer words; a criterion is one line and the brief runs plan checks, not per-criterion fields, so the pack shrinks while it keeps every hard rule. The rule that a writer ends every process it started before any reply then raises it. The scratch-folder path in the write boundary then raises it.
+  { label: "writer brief", portable: 8954 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields; the shared rules text and quality slice are shorter, and the increment instructions state the parent-only record rule once. The utility worker's `inspect` scenario allowance in the embedded write boundaries then raises it. The scratch-folder rule in those write boundaries raises it again.
+  { label: "increment orchestrator brief", portable: 6360 },
   // NOTE: each map explorer brief names the reply fields once in a `Reply` section and reads the map hard limit from `MAP_HARD_LIMIT`; the startup-cost nesting rule and principle-based coverage hold no fixed shard floor.
   { label: "explorer brief (pre-spec map)", portable: 8086 },
   { label: "explorer brief (scope map)", portable: 8895 },
@@ -986,8 +986,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "explorer brief (research)", portable: 3287 },
   // NOTE: `--solo` drops the nesting rules and the dispatch rules, so the pack stays below the explorer lead research brief.
   { label: "explorer brief (solo research)", portable: 1428 },
-  // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses; the reply is two counts, and the brief holds no criterion mapping.
-  { label: "test-cleanup brief", portable: 5262 },
+  // NOTE: the raise shows the test-name styles that the toolkit accepts for any language, so a worker makes no edit that the commit refuses; the reply is two counts, and the brief holds no criterion mapping. The scratch-folder path for temporary files then raises it.
+  { label: "test-cleanup brief", portable: 5367 },
   // NOTE: the figure carries the run level, the proof-gap, concern-bar and parallel-launch rules, and the verifier quality lenses (reliability, security, compatibility, usability, proportionality and the tool-check skip); the template drops the verify types that those lenses now cover.
   { label: "verifier brief", portable: 8347 },
   // NOTE: the lite brief reads the fix-bar, proportionality and evidence bullets by anchor from the shorter quality bar, and the objective and the reading bound state each rule once, with the reply kinds in one list.

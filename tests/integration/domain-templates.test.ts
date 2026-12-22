@@ -1090,6 +1090,7 @@ test("templates: writer brief declares exactly the placeholders the toolkit fill
     "{{planPath}}",
     "{{quality}}",
     "{{reportPath}}",
+    "{{scratchDir}}",
     "{{section}}",
     "{{shared}}",
     "{{specHash}}",
@@ -1110,6 +1111,7 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     "{{planPath}}",
     "{{quality}}",
     "{{reportPath}}",
+    "{{scratchDir}}",
   ]);
   // NOTE: parity: integrate.ts parses this JSON object from the cleanup reply.
   assert.ok(brief.includes('{"deleted": 0, "merged": 0}'));
@@ -1119,6 +1121,7 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     base: "abc1234",
     integrationPath: ".scratch/worktrees/integration",
     planPath: "work.plan.md",
+    scratchDir: "/session/.state/scratch",
     quality: qualityCriteria(
       readFileSync(new URL("quality-bar.md", root), "utf-8"),
       "cleanup",

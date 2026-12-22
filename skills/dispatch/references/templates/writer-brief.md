@@ -1,6 +1,6 @@
 # Writer task {{task}}
 
-Write only in `{{worktree}}` under this task's paths, and to `{{reportPath}}`; an assigned review fix writes only in its absolute integration worktree and listed paths; host read tools may write only their own cache or index. Do not run the dispatch toolkit.
+Write only in `{{worktree}}` under this task's paths, to `{{reportPath}}`, and in `{{scratchDir}}` for temporary files; an assigned review fix writes only in its absolute integration worktree, listed paths and that scratch folder; host read tools may write only their own cache or index. Do not run the dispatch toolkit.
 
 ## Task instructions
 

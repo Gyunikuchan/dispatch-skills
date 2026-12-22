@@ -14,6 +14,7 @@ type StateEntry =
   | "results"
   | "retro.json"
   | "reviews"
+  | "scratch"
   | "tmp"
   | "worktrees";
 

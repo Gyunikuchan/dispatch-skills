@@ -190,6 +190,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     specScope: specScope(fs.statSync(specPath).size, section, criteria),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
+    scratchDir: statePath(ctx.session, "scratch"),
     contracts: parsed.plan.checks
       .map((command) => `- \`${command}\``)
       .join("\n"),
