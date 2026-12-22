@@ -1,6 +1,8 @@
 ---
 name: link-reader
 description: Read X/Twitter post links and YouTube video links as Markdown. Use when a message or task references an x.com, twitter.com, youtube.com, or youtu.be URL.
+metadata:
+  internal: true
 ---
 
 # Link Reader
