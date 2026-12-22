@@ -720,7 +720,9 @@ const EXPECTED = {
   "claude-fable-5-2": { rates: rates(8, 40, 0.2, 10, 16) },
   "claude-mythos-5-2": { rates: rates(8, 40, 0.2, 10, 16) },
   "claude-opus-5-5": { rates: rates(4, 20, 0.2, 5, 8) },
+  "claude-opus-5-6": { rates: rates(4, 20, 0.2, 5, 8) },
   "claude-sonnet-5-5": { rates: rates(2, 10, 0.1, 2.5, 4) },
+  "claude-sonnet-5-6": { rates: rates(2, 10, 0.1, 2.5, 4) },
   "claude-haiku-5-5": {
     rates: rates(0.1, 0.5, 0.01, 0.125, 0.2),
     ...tier(100_000, rates(0.5, 2.5, 0.05, 0.625, 1)),

@@ -437,6 +437,76 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   assert.equal(called, 0);
 });
 
+const unrecordedRead = (over: Partial<OpencodeRead> = {}) =>
+  readDelegateSession(
+    baseQuery({
+      platform: "opencode",
+      fs: makeFs(() => ({
+        messages: [
+          {
+            depth: 0,
+            createdMs: 12_000,
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 1,
+            toolCalls: 2,
+          },
+        ],
+        skipped: 0,
+        unrecorded: 1,
+        truncated: null,
+        ...over,
+      })),
+    })
+  );
+
+test("opencode delegate keeps the usage of a read whose only defect is an unrecorded step", () => {
+  const kept = unrecordedRead();
+
+  assert.equal(kept.complete, false);
+  assert.equal(kept.unrecordedSteps, true);
+  assert.equal(usageOf(kept)?.input, 10);
+  assert.equal(usageOf(kept)?.turns, 1);
+  assert.equal(usageOf(kept)?.toolCalls, 2);
+  assert.deepEqual(
+    kept.responses?.map((r) => [r.coverage, r.observed, r.toolCalls]),
+    [["partial", 1, 2]]
+  );
+
+  const bare = unrecordedRead({ messages: [] });
+
+  assert.equal(bare.complete, false);
+  assert.equal(bare.unrecordedSteps, true);
+  assert.equal(usageOf(bare), undefined);
+});
+
+test("opencode delegate drops the usage of an unrecorded step read with any other defect", () => {
+  const invalid = {
+    depth: 0,
+    createdMs: 12_000,
+    model: "m",
+    effort: null,
+    input: -1,
+    output: 1,
+  };
+
+  const defects: Partial<OpencodeRead>[] = [
+    { skipped: 1 },
+    { truncated: "rows" },
+    { truncated: "sessions" },
+    { messages: [invalid] },
+  ];
+
+  for (const over of defects) {
+    const read = unrecordedRead(over);
+
+    assert.equal(read.complete, false);
+    assert.equal(read.unrecordedSteps, undefined, JSON.stringify(over));
+    assert.equal(usageOf(read), undefined, JSON.stringify(over));
+  }
+});
+
 test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_at as incomplete on resume and complete when fresh", () => {
   const appDataDir = "/home/.gemini/antigravity-cli";
   const transcript = `${appDataDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`;

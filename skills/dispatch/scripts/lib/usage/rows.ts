@@ -14,6 +14,7 @@ export const HOST_NOTES = [
   "too many candidates",
   "zstd unavailable",
   "unparsed lines",
+  "unrecorded steps",
   "unreadable files",
   "unverified candidates",
 ] as const;
@@ -180,6 +181,7 @@ export const COVERAGE_REASONS = [
   "transcript unavailable",
   "invalid counters",
   "unverified zero",
+  "unrecorded steps",
 ] as const;
 
 export type CoverageReason = (typeof COVERAGE_REASONS)[number];

@@ -138,6 +138,25 @@ const recordUserTurns = (
   result.userTurnsByStage = userTurnsByStage;
 };
 
+const noteReadGaps = (notes: HostNotes, read: OpencodeRead) => {
+  // The reader sums skipped and unrecorded messages across the root and its descendants without a role split.
+  if (read.skipped > 0) {
+    note(notes, "host", "unparsed lines", read.skipped);
+  }
+
+  if (read.unrecorded !== undefined) {
+    note(notes, "host", "unrecorded steps", read.unrecorded);
+  }
+
+  if (read.truncated === "rows") {
+    note(notes, "host", "read budget reached");
+  }
+
+  if (read.truncated === "sessions") {
+    note(notes, "subagent", "too many candidates");
+  }
+};
+
 const collectOpencodeUsage: (
   query: HostUsageQuery,
   fs: HostUsageFs,
@@ -178,8 +197,13 @@ const collectOpencodeUsage: (
     return { ...result, unavailable: readErrorReason(error) };
   }
 
-  // Skipped or row-capped messages can come from any session in the query.
-  if (result.response && (read.skipped > 0 || read.truncated === "rows")) {
+  // Skipped, unrecorded or row-capped messages can come from any session in the query.
+  if (
+    result.response &&
+    (read.skipped > 0 ||
+      read.unrecorded !== undefined ||
+      read.truncated === "rows")
+  ) {
     result.response.limited = true;
   }
 
@@ -191,18 +215,7 @@ const collectOpencodeUsage: (
 
   recordChildSessions(result, read.messages);
 
-  // The reader sums skipped messages across the root and its descendants without a role split.
-  if (read.skipped > 0) {
-    note(notes, "host", "unparsed lines", read.skipped);
-  }
-
-  if (read.truncated === "rows") {
-    note(notes, "host", "read budget reached");
-  }
-
-  if (read.truncated === "sessions") {
-    note(notes, "subagent", "too many candidates");
-  }
+  noteReadGaps(notes, read);
 
   if (read.messages.length === 0) {
     result.unavailable = "no usage records";

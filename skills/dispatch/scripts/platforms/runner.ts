@@ -469,7 +469,9 @@ const runAttempts = async (
       baseline = "none";
     }
 
-    if (!usage || read?.complete !== true) {
+    if (read?.unrecordedSteps) {
+      coverage.push(usage ? "unrecorded steps" : "no usage");
+    } else if (!usage || read?.complete !== true) {
       coverage.push("transcript unavailable");
     }
 
@@ -762,10 +764,14 @@ const runAttempts = async (
         baseline = "none";
 
         if (sessionRead?.complete !== true) {
-          coverage.push("transcript unavailable");
+          coverage.push(
+            sessionRead?.unrecordedSteps
+              ? "unrecorded steps"
+              : "transcript unavailable"
+          );
         }
       } else {
-        if (sessionRead !== undefined) {
+        if (sessionRead !== undefined && !sessionRead.unrecordedSteps) {
           coverage.push("transcript unavailable");
         }
 
@@ -840,13 +846,21 @@ const runAttempts = async (
           coverage.push("unverified zero");
           usage = undefined;
         }
+
+        if (sessionRead?.unrecordedSteps) {
+          coverage.push(usage ? "unrecorded steps" : "no usage");
+        }
       }
     } else {
       baseline = "none";
     }
 
     if (req.collectUsage === true) {
-      if (!usage && spec.usageUnavailable) {
+      if (
+        !usage &&
+        spec.usageUnavailable &&
+        !coverage.includes(spec.usageUnavailable)
+      ) {
         coverage.push(spec.usageUnavailable);
       }
 

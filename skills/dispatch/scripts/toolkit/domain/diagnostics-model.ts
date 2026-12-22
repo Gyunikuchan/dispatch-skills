@@ -180,26 +180,35 @@ export const reviewerCountOf = (
     rounds.reduce((n, round) => n + (round.reviewerTurnsUnmeasured ?? 0), 0)
   );
 
-/** LLM turns, tool calls and tool turns of turn rows, each with the same extra gap units. */
+/** The launches with an unrecorded step among the rows, each counted once however many rows it has. */
+const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
+  new Set(rows.flatMap((r) => r.unrecorded ?? [])).size;
+
+/** LLM turns, tool calls and tool turns of turn rows, each with the same extra gap units and one per launch with an unrecorded step. */
 const usageCountsOf = (
   rows: readonly {
     usage?: { turns?: number; toolCalls?: number; toolTurns?: number };
+    unrecorded?: object;
   }[],
   extraUnmeasured = 0
-) => ({
-  llmTurns: countOf(
-    rows.map((r) => r.usage?.turns),
-    extraUnmeasured
-  ),
-  toolCalls: countOf(
-    rows.map((r) => r.usage?.toolCalls),
-    extraUnmeasured
-  ),
-  toolTurns: countOf(
-    rows.map((r) => r.usage?.toolTurns),
-    extraUnmeasured
-  ),
-});
+) => {
+  const gaps = extraUnmeasured + unrecordedOf(rows);
+
+  return {
+    llmTurns: countOf(
+      rows.map((r) => r.usage?.turns),
+      gaps
+    ),
+    toolCalls: countOf(
+      rows.map((r) => r.usage?.toolCalls),
+      gaps
+    ),
+    toolTurns: countOf(
+      rows.map((r) => r.usage?.toolTurns),
+      gaps
+    ),
+  };
+};
 
 // NOTE: Stored totals keep a number only from the exact state, so a lower bound never reaches a stored field.
 const exactOf = (count: CountValue) =>
@@ -243,12 +252,13 @@ const hasAnyToken = (u: ModelUsage) =>
   (u.cacheWrite ?? 0) > 0 ||
   (u.reasoning ?? 0) > 0;
 
-/** A cache share is partial when the scope is, a unit has no usage, or a unit has tokens and no cache-read counter. */
+/** A cache share is partial when the scope is, a unit has no usage or an unrecorded step, or a unit has tokens and no cache-read counter. */
 const cacheMissing = (
-  units: readonly { usage?: ModelUsage | undefined }[],
+  units: readonly { usage?: ModelUsage | undefined; unrecorded?: object }[],
   scopePartial: boolean
 ) =>
   scopePartial ||
+  unrecordedOf(units) > 0 ||
   units.some(
     (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
   );
@@ -339,6 +349,8 @@ export interface Unit {
   reasoningInOutput?: boolean;
   coverage?: readonly CoverageReason[];
   usageSource?: InvocationFacts["usageSource"];
+  /** One object per launch whose session usage lacks a step, shared by its units, so a count adds the launch once. */
+  unrecorded?: object;
   cost: Cost | undefined;
   row: boolean;
   dispatchRole?: DispatchRole;
@@ -363,6 +375,7 @@ interface TurnRow {
   reasoningInOutput?: boolean;
   cost: Cost | undefined;
   limited?: boolean;
+  unrecorded?: object;
 }
 
 const priceUnitFor = (
@@ -439,6 +452,18 @@ const delegateFallbackUsage = (i: {
     ? undefined
     : delegateFallbackUsageFor({ ...i, usage: i.usage });
 
+// NOTE: stdout usage has no turn count, so it is already one unmeasured unit.
+const unrecordedMarkOf = (i: {
+  usage?: object | undefined;
+  usageSource?: InvocationFacts["usageSource"];
+  coverage?: readonly CoverageReason[] | undefined;
+}) =>
+  i.usage !== undefined &&
+  i.usageSource === "session" &&
+  i.coverage?.includes("unrecorded steps") === true
+    ? {}
+    : undefined;
+
 const invocationUnits = (
   i: Pick<
     InvocationFacts,
@@ -463,6 +488,7 @@ const invocationUnits = (
   const out: Unit[] = [];
   const { usage } = i;
   const effort = i.effort ?? DASH;
+  const unrecorded = unrecordedMarkOf(i);
 
   const unit = (
     model: string,
@@ -489,6 +515,7 @@ const invocationUnits = (
       }),
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
+      ...opt("unrecorded", unrecorded),
       row: true,
       cost: priceUnit(
         pricer,
@@ -648,6 +675,7 @@ const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
       reasoningInOutput: u.reasoningInOutput,
     }),
     cost: u.cost,
+    ...opt("unrecorded", u.unrecorded),
   }));
 
   for (const i of run.invocations) {
@@ -857,7 +885,10 @@ export const sourceOfUsage = (item: UsageEvidence) => {
 
   if (
     item.usageSource === "stdout" &&
-    item.coverage?.includes("transcript unavailable") === true
+    item.coverage?.some(
+      (reason) =>
+        reason === "transcript unavailable" || reason === "unrecorded steps"
+    ) === true
   ) {
     return "stdout fallback";
   }
@@ -2467,6 +2498,13 @@ const sharesSumOf = (
   return shares.includes(NA) ? NA : null;
 };
 
+/** LLM turns of a cost-driver row, shared by its JSON value and its markdown cell. */
+export const driverTurnsOf = (units: readonly Unit[]) =>
+  countOf(
+    units.map((u) => u.usage?.turns),
+    unrecordedOf(units)
+  );
+
 /** Every cost-driver group by agent, ranked by cost with unpriced groups last by tokens, plus the rows the table prints: all of up to `driversAll` groups, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
   const all = unitGroupsOf(units, true).map((g) => {
@@ -2583,7 +2621,7 @@ export const costDriversOf = (units: readonly Unit[]) => {
         ? { state: "exact", value: g.tokens }
         : { state: "unavailable" },
       cacheHit: cacheHitOf(g.units),
-      llmTurns: countOf(g.units.map((u) => u.usage?.turns)),
+      llmTurns: driverTurnsOf(g.units),
     })),
     more:
       rest.length > 0

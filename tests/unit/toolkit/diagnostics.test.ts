@@ -1651,6 +1651,19 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       ]
     );
     assert.ok((facts.collection?.corrupt ?? 0) >= 3);
+
+    const corrupt = () =>
+      sessionFacts(f.session, fold, "complete").collection?.corrupt;
+
+    const corruptBefore = defined(facts.collection?.corrupt);
+    const reviewDir = path.join(f.session, ".state", "reviews", "code-alpha");
+    fs.mkdirSync(path.join(reviewDir, "spill"));
+    assert.equal(corrupt(), corruptBefore, "spill/ is not a round");
+    fs.mkdirSync(path.join(reviewDir, "round-2"));
+    assert.equal(corrupt(), corruptBefore + 1, "round without round.json");
+    fs.mkdirSync(path.join(reviewDir, "round-3"));
+    fs.writeFileSync(path.join(reviewDir, "round-3", "round.json"), "{bad");
+    assert.equal(corrupt(), corruptBefore + 2, "malformed round.json");
     assert.equal(facts.collection?.incomplete, 1);
     assert.equal(
       facts.phases.find((p) => p.name === "delegate")?.outcome,

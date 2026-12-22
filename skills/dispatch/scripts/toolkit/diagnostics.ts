@@ -1022,6 +1022,11 @@ const roundTimeline = (
         } else {
           total += turns;
           measuredLaunches += 1;
+
+          // An unrecorded step leaves the launch's measured turns a lower bound.
+          if (inv.coverage?.includes("unrecorded steps") === true) {
+            unmeasured += 1;
+          }
         }
       }
     }

@@ -596,3 +596,26 @@ test("dispatch role: the launched read asks for user texts and session identitie
     includeUserTexts: true,
   });
 });
+
+test("opencode host usage keeps the rows of a session with an unrecorded step and notes it", () => {
+  const result = readHostUsage(
+    "opencode",
+    input,
+    port(() => ({
+      messages: [message(0, 1000, "m", null, 1, 1)],
+      skipped: 0,
+      unrecorded: 2,
+      truncated: null,
+      userMessageTimes: [1000],
+    }))
+  );
+
+  assert.equal(result.unavailable, undefined);
+  assert.equal(result.rows.length, 1);
+  assert.deepEqual(result.notes?.host, { "unrecorded steps": 2 });
+  assert.equal(result.userTurns, undefined);
+  assert.deepEqual(
+    result.responses?.map((r) => [r.role, r.coverage, r.observed]),
+    [["host", "partial", 1]]
+  );
+});

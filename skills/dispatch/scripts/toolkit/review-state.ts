@@ -687,7 +687,7 @@ interface ScannedRound {
   generations: number[];
 }
 
-/** Every round directory of every review, by name; a directory that cannot be listed adds its error to `unreadable` and lists nothing. */
+/** Every `round-<n>` directory of every review, by name; a directory that cannot be listed adds its error to `unreadable` and lists nothing. */
 export const scanReviews = (session: string) => {
   const unreadable: unknown[] = [];
 
@@ -721,7 +721,9 @@ export const scanReviews = (session: string) => {
   for (const reviewEntry of directories(reviewRoot(session))) {
     const reviewDir = reviewDirectory(session, reviewEntry.name);
 
-    for (const roundEntry of directories(reviewDir)) {
+    for (const roundEntry of directories(reviewDir).filter(
+      (entry) => reviewRoundNumber(entry.name) !== undefined
+    )) {
       const dir = path.join(reviewDir, roundEntry.name);
       const round = readStored(reviewRoundFile(dir));
 
@@ -730,11 +732,9 @@ export const scanReviews = (session: string) => {
           ? round.value.generation
           : undefined;
 
-      const generations = directories(dir).flatMap((entry) => {
-        const generation = reviewGenerationNumber(entry.name);
-
-        return generation === undefined ? [] : [generation];
-      });
+      const generations = directories(dir).flatMap(
+        (entry) => reviewGenerationNumber(entry.name) ?? []
+      );
 
       rounds.push({
         review: reviewEntry.name,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { OpencodeRead } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import type {
   HostUsageFs,
@@ -1082,6 +1083,162 @@ test("session window: incomplete read falls back to stdout with transcript unava
     assert.equal(fsReadCalled, false);
     assert.equal(done.invocations[0]?.coverage, undefined);
     assert.equal(done.invocations[0]?.responses, undefined);
+  }
+});
+
+const recordedStep = {
+  depth: 0,
+  createdMs: 0,
+  model: "m",
+  effort: null,
+  input: 100,
+  output: 10,
+};
+
+const opencodeStdout = (tokens?: { input: number; output: number }) =>
+  [
+    JSON.stringify({
+      type: "text",
+      sessionID: "ses_oc_1",
+      part: { text: "FINAL" },
+    }),
+    ...(tokens
+      ? [
+          JSON.stringify({
+            type: "step_finish",
+            sessionID: "ses_oc_1",
+            part: { tokens },
+          }),
+        ]
+      : []),
+  ].join("\n");
+
+const opencodeSessionFs = (read: Partial<OpencodeRead>) =>
+  memUsageFs(
+    {},
+    {
+      opencodeMessages: () => ({
+        messages: [],
+        skipped: 0,
+        truncated: null,
+        ...read,
+      }),
+    }
+  );
+
+const opencodeReporting = (input: number) => ({
+  ...opencode,
+  usage: (): DiagnosticUsage => ({
+    input,
+    output: 0,
+    scope: "invocation",
+    provenance: "unobserved",
+    inputSemantics: "uncached",
+  }),
+});
+
+test("OpenCode launch coverage and usage source name what the session and stdout hold", async () => {
+  const measured = { input: 12, output: 4 };
+
+  const table = [
+    {
+      read: { messages: [recordedStep], unrecorded: 1 },
+      stdout: opencodeStdout(measured),
+      coverage: ["unrecorded steps"],
+      source: "session",
+    },
+    {
+      read: { unrecorded: 1 },
+      stdout: opencodeStdout(),
+      coverage: ["no usage"],
+      source: undefined,
+    },
+    {
+      read: { unrecorded: 1 },
+      stdout: opencodeStdout(measured),
+      coverage: ["unrecorded steps"],
+      source: "stdout",
+    },
+    {
+      read: { unrecorded: 1 },
+      spec: opencodeReporting(0),
+      stderrTail: "Error: No active subscription for this model",
+      stdout: opencodeStdout(),
+      coverage: ["unverified zero", "no usage"],
+      source: undefined,
+    },
+    {
+      read: { unrecorded: 1 },
+      spec: opencodeReporting(-1),
+      stdout: opencodeStdout(),
+      coverage: ["invalid counters", "no usage"],
+      source: undefined,
+    },
+    {
+      read: { messages: [recordedStep], unrecorded: 1, skipped: 1 },
+      stdout: opencodeStdout(measured),
+      coverage: ["transcript unavailable"],
+      source: "stdout",
+    },
+  ];
+
+  for (const row of table) {
+    const h = harness(posix);
+    // SAFETY: test fixture pins the concrete shape asserted below.
+    (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs =
+      opencodeSessionFs(row.read);
+
+    const pending = runDelegate(
+      row.spec ?? opencode,
+      { ...req, collectUsage: true },
+      "cli",
+      h.ports
+    );
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each row runs on its own harness in order.
+    await flush();
+    h.finish(
+      ok({
+        stdout: row.stdout,
+        ...(row.stderrTail !== undefined && {
+          exit: 1,
+          stderrTail: row.stderrTail,
+        }),
+      })
+    );
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each row runs on its own harness in order.
+    const done = await pending;
+    const [invocation] = done.invocations;
+    const name = JSON.stringify([row.read, row.stdout]);
+
+    assert.deepEqual(invocation?.coverage, row.coverage, name);
+    assert.equal(invocation?.usage?.provenance, row.source, name);
+  }
+});
+
+test("interrupted launch: a recovered window with an unrecorded step reports it, or no usage without a recorded step", async () => {
+  for (const [messages, coverage, source] of [
+    [
+      [{ ...recordedStep, createdMs: RECOVERED_RECORD_MS }],
+      "unrecorded steps",
+      "session",
+    ],
+    [[], "no usage", undefined],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs on its own harness in order.
+    const { delivered } = await continueInterrupted(opencode, {
+      usageFs: {
+        opencodeMessages: () => ({
+          messages: [...messages],
+          skipped: 0,
+          unrecorded: 1,
+          truncated: null,
+        }),
+      },
+    });
+
+    assert.deepEqual(delivered[0]?.coverage, [coverage]);
+    assert.equal(delivered[0]?.usage?.provenance, source);
   }
 });
 

@@ -8142,3 +8142,156 @@ test("tier table: compaction folds the tier rows only after the other tables are
 
   assert.ok(folded > 0, "some limit folds the tier rows without truncating");
 });
+
+const runWithDelegateCoverage = (coverage: InvocationFacts["coverage"]) =>
+  facts({
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "implementation",
+            role: "host",
+            model: "claude-haiku-5",
+            effort: null,
+            input: 10,
+            cacheRead: 10,
+            output: 1,
+            turns: 1,
+            toolCalls: 1,
+            toolTurns: 1,
+          },
+        ],
+      },
+    ],
+    invocations: [
+      invocation({
+        platform: "opencode",
+        usageSource: "session",
+        ...(coverage && { coverage }),
+        usage: {
+          input: 100,
+          cacheRead: 100,
+          output: 10,
+          turns: 3,
+          toolCalls: 2,
+          toolTurns: 2,
+          models: {
+            "a#high": {
+              input: 60,
+              cacheRead: 60,
+              output: 6,
+              turns: 2,
+              toolCalls: 1,
+              toolTurns: 1,
+            },
+            "b#high": {
+              input: 40,
+              cacheRead: 40,
+              output: 4,
+              turns: 1,
+              toolCalls: 1,
+              toolTurns: 1,
+            },
+          },
+        },
+      }),
+    ],
+  });
+
+const oneUnmeasured = (value: number) => ({
+  state: "lowerBound",
+  value,
+  unmeasured: 1,
+});
+
+test("a delegate with an unrecorded step makes each turn and tool count that includes it a lower bound", () => {
+  const { text, model } = renderDiagnostics(
+    [runWithDelegateCoverage(["unrecorded steps"])],
+    testPricer()
+  );
+
+  const report = whole(model);
+  assert.deepEqual(report.summary.llmTurns, oneUnmeasured(4));
+  assert.deepEqual(report.summary.toolCalls, oneUnmeasured(3));
+  assert.deepEqual(report.summary.toolTurns, oneUnmeasured(3));
+  assert.ok(report.summary.cacheHit.state === "exact");
+  assert.equal(report.summary.cacheHit.partial, true);
+
+  const role = defined(report.roles.find((r) => r.role === "delegate"));
+  assert.deepEqual(role.llmTurns, oneUnmeasured(3));
+  assert.deepEqual(role.toolCalls, oneUnmeasured(2));
+
+  const review = report.stages.flatMap((s) =>
+    s.llmTurns.state === "lowerBound" ? [s.llmTurns] : []
+  );
+
+  assert.deepEqual(review, [oneUnmeasured(3)]);
+
+  const tiers = report.tiers.flatMap((t) =>
+    t.llmTurns.state === "lowerBound" ? [t.llmTurns] : []
+  );
+
+  assert.deepEqual(tiers, [oneUnmeasured(3)]);
+
+  const drivers = serializeJson(model).costDrivers.flatMap((r) =>
+    r.llmTurns.state === "lowerBound" ? [r.llmTurns.value] : []
+  );
+
+  assert.deepEqual(
+    drivers.toSorted((a, b) => a - b),
+    [1, 2]
+  );
+  assert.ok(text.includes("delegate coverage: unrecorded steps"), text);
+  assert.ok(text.includes("≥4 (1 unmeasured)"), text);
+
+  const printed = defined(
+    tableRowsAfter(text, "## Cost drivers").find((cells) => cells.includes("a"))
+  );
+
+  assert.ok(printed.includes("≥2 (1 unmeasured)"), printed.join(" | "));
+
+  const plain = whole(
+    renderDiagnostics([runWithDelegateCoverage(undefined)], testPricer()).model
+  );
+
+  assert.deepEqual(plain.summary.llmTurns, { state: "exact", value: 4 });
+});
+
+test("stdout usage beside an unrecorded step is a stdout fallback and one unmeasured unit", () => {
+  const { text, model } = renderDiagnostics([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "implementation",
+              role: "host",
+              model: "claude-haiku-5",
+              effort: null,
+              input: 10,
+              output: 1,
+              turns: 1,
+            },
+          ],
+        },
+      ],
+      invocations: [
+        invocation({
+          platform: "opencode",
+          usageSource: "stdout",
+          coverage: ["unrecorded steps"],
+          usage: { input: 100, output: 10 },
+        }),
+      ],
+    }),
+  ]);
+
+  assert.deepEqual(whole(model).summary.llmTurns, {
+    state: "lowerBound",
+    value: 1,
+    unmeasured: 1,
+  });
+  assert.ok(text.includes("delegate stdout fallback"), text);
+});

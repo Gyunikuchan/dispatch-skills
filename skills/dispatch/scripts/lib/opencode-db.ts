@@ -23,6 +23,8 @@ export interface OpencodeMessage {
 export interface OpencodeRead {
   messages: OpencodeMessage[];
   skipped: number;
+  // Assistant messages with no token record, apart from `skipped`; absent when none.
+  unrecorded?: number;
   truncated: "sessions" | "rows" | null;
   userMessageTimes?: number[];
   userTurnsTruncated?: true;
@@ -263,7 +265,7 @@ const buildMessage = (
   depths: Map<string, number>,
   options: OpencodeReadOptions,
   toolCounts: Map<string, number> | null
-): OpencodeMessage | null => {
+): OpencodeMessage | "unrecorded" | null => {
   const sessionId = row["session_id"];
 
   if (typeof sessionId !== "string") {
@@ -275,12 +277,16 @@ const buildMessage = (
   const { output } = row;
   const messageDepth = depths.get(sessionId);
 
-  if (
-    messageDepth === undefined ||
-    !token(createdMs) ||
-    !token(input) ||
-    !token(output)
-  ) {
+  if (messageDepth === undefined || !token(createdMs)) {
+    return null;
+  }
+
+  // NOTE: only the absent key counts, because error and finish fields are written after the launch ends.
+  if (row["no_tokens"] === 1) {
+    return "unrecorded";
+  }
+
+  if (!token(input) || !token(output)) {
     return null;
   }
 
@@ -339,6 +345,7 @@ export const readOpencodeMessages: (
     const rows = db
       .prepare(`
       SELECT id, session_id, type, time_created,
+        json_type(data, '$.tokens') IS NULL AS no_tokens,
         json_extract(data, '$.tokens.input') AS input,
         json_extract(data, '$.tokens.output') AS output,
         json_extract(data, '$.tokens.reasoning') AS reasoning,
@@ -361,12 +368,18 @@ export const readOpencodeMessages: (
 
     const messages: OpencodeMessage[] = [];
     let skipped = 0;
+    let unrecorded = 0;
 
     for (const row of rows.slice(0, maxRows)) {
       const message = buildMessage(row, depths, options, toolCounts);
 
       if (message === null) {
         skipped += 1;
+        continue;
+      }
+
+      if (message === "unrecorded") {
+        unrecorded += 1;
         continue;
       }
 
@@ -398,6 +411,7 @@ export const readOpencodeMessages: (
     return {
       messages,
       skipped,
+      ...(unrecorded > 0 && { unrecorded }),
       truncated,
       ...(userTurnsTruncated
         ? { userTurnsTruncated: true as const }

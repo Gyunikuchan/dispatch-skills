@@ -90,9 +90,11 @@ const copilotActors = (
 };
 
 export interface SessionRead {
-  /** With `complete: false`, set only when the platform's reader accepts partial coverage. */
+  /** With `complete: false`, set only when the platform's reader accepts partial coverage or with `unrecordedSteps`. */
   usage?: DiagnosticUsage;
   complete: boolean;
+  /** The read's only defect is steps with no token record, so its usage is a lower bound. */
+  unrecordedSteps?: true;
   invalidCounters?: true;
   responses?: DelegateResponse[];
 }
@@ -268,22 +270,20 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false };
   }
 
-  const hasNotes = Boolean(
-    result.notes &&
-    Object.values(result.notes).some(
-      (roleNotes) =>
-        roleNotes !== undefined && Object.keys(roleNotes).length > 0
-    )
+  const noteKeys = Object.values(result.notes ?? {}).flatMap((roleNotes) =>
+    Object.keys(roleNotes ?? {})
   );
+
+  const unrecorded = noteKeys.includes("unrecorded steps");
 
   const { rows } = result;
 
   // Descendant-only rows can still supply usage when the root has no accepted records.
   const incomplete =
-    hasNotes ||
+    noteKeys.some((key) => key !== "unrecorded steps") ||
     (hasText(result.unavailable) &&
       result.unavailable !== "no usage records") ||
-    rows.length === 0 ||
+    (rows.length === 0 && !unrecorded) ||
     (query.resumed && rows.some((r) => r.wholeSecond));
 
   const invalidCounters = !incomplete && rows.some((r) => !baseCounters(r));
@@ -302,6 +302,13 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   if (invalidCounters) {
     return { complete: false, invalidCounters: true, ...evidence };
+  }
+
+  const gap: Pick<SessionRead, "unrecordedSteps"> =
+    unrecorded && !incomplete ? { unrecordedSteps: true } : {};
+
+  if (gap.unrecordedSteps === true && rows.length === 0) {
+    return { complete: false, ...gap, ...evidence };
   }
 
   const folded = foldRows(rows);
@@ -358,7 +365,8 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   const copilot = mergeCopilot(rows.map((r) => r.copilot));
 
   return {
-    complete: !incomplete,
+    complete: !incomplete && !unrecorded,
+    ...gap,
     ...evidence,
     usage: {
       ...folded.total,

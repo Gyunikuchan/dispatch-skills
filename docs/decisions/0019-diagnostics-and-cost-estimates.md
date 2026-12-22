@@ -78,7 +78,7 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
   - Work before the session starts and after the last toolkit call is outside the capture window, so the report omits its cost.
   - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
   - Fast mode, regional processing, web search fees and OpenAI cache writes are not priced, so a run that uses them reads low.
-  - A failed OpenCode launch can leave no token record, so its cost is unknown and absent from the total.
+  - A failed OpenCode launch can leave a step with no token record; the launch keeps its recorded steps, and only the unrecorded step is absent from the total.
   - Claude CLI output gives an incomplete cache-lifetime split when the advisor ran, so a launch that falls back to it can show a cost range.
   - A transcript gives no effort for an advisor call, so its effort shows as not reported.
 - The shipped rate table needs periodic refresh. The [toolkit reference](../../skills/dispatch/references/toolkit.md#diagnostics-render) documents the JSON contract, the reader rule and the host limits.

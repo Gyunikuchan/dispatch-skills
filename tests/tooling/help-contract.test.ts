@@ -1721,6 +1721,7 @@ const DOC_CONTRACTS = {
       "transcript unavailable",
       "invalid counters",
       "unverified zero",
+      "unrecorded steps",
       "unpriced model",
       "tier unknown",
       "cache TTL unknown",

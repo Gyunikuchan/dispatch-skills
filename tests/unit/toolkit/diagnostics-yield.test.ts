@@ -1424,3 +1424,48 @@ test("review yield merges launch timing and usage across runs for one model and 
   assert.match(line, /≥3s/u, line);
   assert.match(line, /partial/u, line);
 });
+
+test("review round counts a launch with an unrecorded step as measured turns and one unmeasured launch", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const review = "plan-unrecorded";
+
+    saveRound({
+      session: f.session,
+      review,
+      round: 1,
+      roster: [rosterSlot("claude[0]", "claude")],
+      outcomes: [done("claude[0]", "claude", "model-a")],
+    });
+    writeCapture(f.session, "run-1.json", {
+      capture: { state: "completed", start: 1000, end: 2000 },
+      phases: [{ key: "plan-review", name: "plan review" }],
+      reviews: [],
+      invocations: [
+        {
+          ...attempt(roundSubject(f.session, review, 1), {
+            slot: "claude[0]",
+            platform: "opencode",
+            model: "model-a",
+          }),
+          usage: { input: 10, output: 1, turns: 5 },
+          usageSource: "session",
+          coverage: ["unrecorded steps"],
+        },
+      ],
+    });
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    const [round] = defined(facts.roundWorkload);
+    assert.equal(round?.reviewerTurns, 5);
+    assert.equal(round?.reviewerTurnsUnmeasured, 1);
+  } finally {
+    f.cleanup();
+  }
+});

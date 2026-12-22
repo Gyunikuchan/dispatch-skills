@@ -284,6 +284,12 @@ test("readOpencodeMessages filters to the window and counts rows without valid c
         createdMs: 3500,
         data: assistant({ input: 2, output: 2 }, model),
       },
+      {
+        sessionId: "root",
+        seq: 8,
+        createdMs: 2800,
+        data: assistant(null, model),
+      },
     ]
   );
 
@@ -301,6 +307,7 @@ test("readOpencodeMessages filters to the window and counts rows without valid c
         },
       ],
       skipped: 3,
+      unrecorded: 1,
       truncated: null,
       userMessageTimes: [2000],
     }
