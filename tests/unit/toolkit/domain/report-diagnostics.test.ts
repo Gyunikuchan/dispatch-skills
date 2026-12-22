@@ -114,6 +114,8 @@ const yieldFacts = (
         model: null,
         effort: null,
         attempts: [],
+        rounds: 0,
+        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         ...row,
       })),
       issues: seeds.flatMap(({ issues = [] }, index) =>
@@ -527,11 +529,12 @@ test("diagnostics report: renders duration, token, and estimate columns with una
     /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Capture span: — · Toolkit time: 1h 2m 3s$/mu
   );
   assert.match(text, /\| Input \| Cache read \| Cache write \| Output \|/u);
-  assert.ok(text.includes("| 1 | 1,000 | 2,000 | 300 | 40 | 1/1 |"), text);
   assert.ok(
-    text.includes(
-      "| Platform delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
-    ),
+    text.includes("| 1 | 1,000 | 2,000 | 300 | 40 | 1/1 measured |"),
+    text
+  );
+  assert.ok(
+    text.includes("| Platform delegates | ██████████ 100% | — | 3,340 | 61% |"),
     text
   );
 
@@ -558,13 +561,13 @@ test("diagnostics report: renders duration, token, and estimate columns with una
 
   assert.ok(
     partial.includes(
-      "| code review · review | complete | 1h 2m 3s | 2 | 500 | — | — | 20 | 1/2 |"
+      "| code review · review | complete | 1h 2m 3s | 2 | 500 | — | — | 20 | 1/2 measured |"
     ),
     partial
   );
   assert.ok(
     partial.includes(
-      "| code review | claude | delegate | claude-opus-5-5 (configured) | medium | — | — | — | — | — | 0/1 | — | — |"
+      "| code review | claude | delegate | claude-opus-5-5 (configured) | medium | — | — | — | — | — | 0/1 measured | — | — |"
     ),
     partial
   );
@@ -590,13 +593,16 @@ test("diagnostics report: renders duration, token, and estimate columns with una
 
   assert.ok(
     legacy.includes(
-      "| Platform delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
+      "| Platform delegates | ██████████ 100% | — | 3,340 | 61% |"
     ),
     legacy
   );
   assert.doesNotMatch(legacy, /Estimated, excluded from measured totals/u);
   assert.doesNotMatch(legacy, /~5,000/u);
-  assert.ok(legacy.includes("| 2 | 1,000 | 2,000 | 300 | 40 | 1/1 |"), legacy);
+  assert.ok(
+    legacy.includes("| 2 | 1,000 | 2,000 | 300 | 40 | 1/1 measured |"),
+    legacy
+  );
 });
 
 test("elapsed waits and partial usage remain explicit", () => {
@@ -618,7 +624,7 @@ test("elapsed waits and partial usage remain explicit", () => {
   const text = render([run]);
   assert.match(
     text,
-    /\| codex \| 1,000 \| 2,000 \| — \| 40 \| 20 \| delegates 1\/1 \|/u
+    /\| codex \| 1,000 \| 2,000 \| — \| 40 \| 20 \| delegates 1\/1 measured \|/u
   );
   assert.match(text, /Full conversation totals unavailable/u);
 
@@ -918,13 +924,13 @@ test("diagnostics report: renders per-model token rows across launch states", ()
 
   assert.ok(
     split.includes(
-      "| code review | claude | delegate | claude-haiku-5 | medium | 50 | — | — | 5 | — | 1/1 |"
+      "| code review | claude | delegate | claude-haiku-5 | medium | 50 | — | — | 5 | — | 1/1 measured |"
     ),
     split
   );
   assert.ok(
     split.includes(
-      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 |"
+      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 measured |"
     ),
     split
   );
@@ -953,7 +959,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
 
   assert.ok(
     mixed.includes(
-      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 |"
+      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 measured |"
     ),
     mixed
   );
@@ -977,7 +983,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
 
   assert.ok(
     configured.includes(
-      "| code review | codex | delegate | gpt-6-sol-2026 | medium | 100 | — | — | 10 | — | 1/1 |"
+      "| code review | codex | delegate | gpt-6-sol-2026 | medium | 100 | — | — | 10 | — | 1/1 measured |"
     ),
     configured
   );
@@ -1001,7 +1007,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
 
   assert.ok(
     multi.includes(
-      "| code review | claude | delegate | — | medium | 100 | — | — | 10 | — | 1/1 |"
+      "| code review | claude | delegate | — | medium | 100 | — | — | 10 | — | 1/1 measured |"
     ),
     multi
   );
@@ -1338,7 +1344,7 @@ test("retro observations: rejects locators in ids models and config", () => {
     );
     assert.ok(
       text.includes(
-        "| code review | codex | delegate | — | medium | 10 | — | — | 1 | — | 1/1 |"
+        "| code review | codex | delegate | — | medium | 10 | — | — | 1 | — | 1/1 measured |"
       ),
       "usage.models keys drop the per-model split"
     );
@@ -1500,7 +1506,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
   const text = render([run]);
   assert.ok(
     text.includes(
-      "| claude | 37 | 5 | 2 | 6 | 4 | host measured (unparsed lines 2) · subagents measured (read budget reached 1) · delegates 1/1 |"
+      "| claude | 37 | 5 | 2 | 6 | 4 | host measured (unparsed lines 2) · subagents measured (read budget reached 1) · delegates 1/1 measured |"
     )
   );
   assert.ok(
@@ -1513,7 +1519,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
   );
   assert.ok(
     text.includes(
-      "| code review | claude | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 1 | — | 1/1 |"
+      "| code review | claude | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 1 | — | 1/1 measured |"
     )
   );
   assert.ok(
@@ -1582,13 +1588,15 @@ test("Codex delegates keep their own platform under a Claude host and timing sco
   const text = render([run]);
   assert.ok(
     text.includes(
-      "| claude | 13 | — | — | 3 | — | host measured · delegates 1/1 |"
+      "| claude | 13 | — | — | 3 | — | host measured · delegates 1/1 measured |"
     )
   );
-  assert.ok(text.includes("| codex | 7 | — | — | 4 | — | delegates 1/1 |"));
+  assert.ok(
+    text.includes("| codex | 7 | — | — | 4 | — | delegates 1/1 measured |")
+  );
   assert.ok(
     text.includes(
-      "| code review | codex | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 4 | — | 1/1 |"
+      "| code review | codex | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 4 | — | 1/1 measured |"
     )
   );
   assert.match(text, /Timing scope:.*native\/writer timing/u);
@@ -3017,7 +3025,6 @@ test("legend: the folded glossary at the end of Tier-1 defines each term and lea
     "Capture span",
     "Toolkit time",
     "Tokens (all classes)",
-    "Cache-read share",
     "Cache hit",
     "Tool calls",
     "Tool turns",
@@ -3046,12 +3053,12 @@ test("legend: partial names the run measured gap, the reasons in the Coverage wa
   );
 });
 
-test("legend: the headers name tokens, cache-read share and source and rate notes", () => {
+test("legend: the headers name tokens and source and rate notes", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
 
   assert.match(
     text,
-    /^\| Role \| Share \| Cost \| Tokens \(all classes\) \| Cache-read share \| Cache hit \|/mu
+    /^\| Role \| Share \| Cost \| Tokens \(all classes\) \| Cache hit \|/mu
   );
   assert.match(
     text,
@@ -3063,7 +3070,7 @@ test("legend: the headers name tokens, cache-read share and source and rate note
   );
 });
 
-test("legend: cache-read share is marked partial for a delegate role with an unmeasured launch and for a subagent role gap", () => {
+test("legend: cache hit is marked partial for a delegate role with an unmeasured launch and for a subagent role gap", () => {
   const delegate = renderDiagnostics([
     facts({
       invocations: [
@@ -3076,9 +3083,8 @@ test("legend: cache-read share is marked partial for a delegate role with an unm
     }),
   ]).text;
 
-  assert.deepEqual(roleCells(delegate, "Platform delegates").slice(3, 6), [
+  assert.deepEqual(roleCells(delegate, "Platform delegates").slice(3, 5), [
     "2,100",
-    "48% (partial)",
     "50% (partial)",
   ]);
 
@@ -3107,48 +3113,9 @@ test("legend: cache-read share is marked partial for a delegate role with an unm
     }),
   ]).text;
 
-  assert.deepEqual(roleCells(subagentGap, "Subagents").slice(3, 6), [
+  assert.deepEqual(roleCells(subagentGap, "Subagents").slice(3, 5), [
     "1,600",
-    "31% (partial)",
     "33% (partial)",
-  ]);
-});
-
-test("legend: cache-read share is a dash when no unit reports the counter and n/a for a zero token total", () => {
-  const { text } = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          userTurns: 1,
-          userTurnsByStage: { "code review": 1 },
-          rows: [
-            {
-              stage: "code review",
-              role: "host",
-              model: "claude-opus-5-5",
-              effort: null,
-              input: 0,
-              output: 0,
-              turns: 1,
-            },
-          ],
-        },
-      ],
-      invocations: [
-        invocation({
-          usageSource: "session",
-          usage: { input: 100, output: 10, turns: 1 },
-        }),
-      ],
-    }),
-  ]);
-
-  assert.deepEqual(roleCells(text, "Host").slice(3, 6), ["0", "n/a", "—"]);
-  assert.deepEqual(roleCells(text, "Platform delegates").slice(3, 6), [
-    "110",
-    "—",
-    "—",
   ]);
 });
 
@@ -3298,11 +3265,10 @@ test("Review health consolidates round timing and responder yield and omits empt
   assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
   assert.ok(
     health.includes(
-      "| Platform | Model | Effort | Unique | Exclusive | Shared | M/S/C |"
+      "| Platform | Model | Effort | Rounds | Raised (M/S/C) | Unique |"
     )
   );
-  assert.ok(health.includes("| Total | — | — | 3 |"));
-  assert.match(health, /1\/1\/1/u);
+  assert.ok(health.includes("| Total | — | — | — | 0 (0/0/0) | 3 |"));
   assert.doesNotMatch(withReview, /### Review CLI attempt spans/u);
 });
 
@@ -3350,7 +3316,7 @@ test("mixed undefined-turn units render lower bounds across Summary, Role, Stage
 
   assert.match(
     roleSection,
-    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\| — \| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
   );
 });
 
@@ -3414,11 +3380,11 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   assert.match(shared, /LLM ≥8 \(2 unmeasured\)/u);
   assert.match(
     defined(shared.split("### Spend & Turns by Role")[1]),
-    /\| Subagents \|[^|]+\| — \| — \| — \| — \| n\/a \| ≥5 \(1 unmeasured\) \| ≥4 \(≥3\) \(1 unmeasured\) \|/u
+    /\| Subagents \|[^|]+\| — \| — \| — \| n\/a \| ≥5 \(1 unmeasured\) \| ≥4 \(≥3\) \(1 unmeasured\) \|/u
   );
   assert.match(
     defined(shared.split("### Spend & Turns by Role")[1]),
-    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
   assert.match(
     defined(shared.split("## Cost drivers")[1]),
@@ -3489,7 +3455,7 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   assert.match(split, /LLM ≥7 \(2 unmeasured\)/u);
   assert.match(
     defined(split.split("### Spend & Turns by Role")[1]),
-    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
 
   // Codex session delegate+child with limited codex-token-count coverage
@@ -3551,8 +3517,8 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
 });
 
-// NOTE: 14_091 bytes before the cost-driver table gained its Agent, Dispatch role, Tier and Cumulative columns; the timing table then gained Start and Slack; the yield table then gained Effort, Unique, Exclusive, Shared, Runtime and a Total row.
-const BASELINE_MULTI_ROUND_BYTES = 14_700;
+// NOTE: 14_091 bytes before the cost-driver table gained its Agent, Dispatch role, Tier and Cumulative columns; the timing table then gained Start and Slack; the yield table then gained Effort, Unique, Exclusive, Shared, Runtime and a Total row; the list-price line, the yield term definitions, the Rounds and Raised cells and the Stage Coverage column then added about 800 bytes.
+const BASELINE_MULTI_ROUND_BYTES = 15_500;
 
 test("multi-round report stays within its byte ceiling", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
@@ -3781,7 +3747,7 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Role")[1]),
-    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 4 \| 2 \(1\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 4 \| 2 \(1\) \|/u
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Stage")[1]),
@@ -3825,11 +3791,11 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
   assert.match(incompleteHost, /Turns: User — · LLM ≥2 \(1 unmeasured\)/u);
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Role")[1]),
-    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \|/u
+    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \|/u
   );
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Role")[1]),
-    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| ≥2 \(1 unmeasured\) \|/u
+    /\| Host \|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| ≥2 \(1 unmeasured\) \|/u
   );
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Stage")[1]),
@@ -4267,8 +4233,8 @@ test("count value: exact totals print the plain sum when every unit is measured"
 
   const host = cellsOf(lineOf(roleSection(text), "| Host |"));
 
-  assert.equal(host[6], "5");
-  assert.equal(host[7], "3");
+  assert.equal(host[5], "5");
+  assert.equal(host[6], "3");
 });
 
 test("count value: a unit without the value gives a lower bound with its unmeasured count", () => {
@@ -4346,10 +4312,10 @@ test("count value: a host reader note counts the host role as one unmeasured uni
 
   assert.match(text, /^- Turns: User — · LLM ≥7 \(1 unmeasured\) · /mu);
   assert.equal(
-    cellsOf(lineOf(roleSection(text), "| Host |"))[7],
+    cellsOf(lineOf(roleSection(text), "| Host |"))[6],
     "≥3 (1 unmeasured)"
   );
-  assert.equal(cellsOf(lineOf(roleSection(text), "| Subagents |"))[7], "4");
+  assert.equal(cellsOf(lineOf(roleSection(text), "| Subagents |"))[6], "4");
 });
 
 test("count value: a failed host read adds two unmeasured units to each total and one to its rows", () => {
@@ -4380,11 +4346,11 @@ test("count value: a failed host read adds two unmeasured units to each total an
 
   assert.match(text, /^- Turns: User — · LLM ≥7 \(2 unmeasured\) · /mu);
   assert.equal(
-    cellsOf(lineOf(roleSection(text), "| Host |"))[7],
+    cellsOf(lineOf(roleSection(text), "| Host |"))[6],
     "≥3 (1 unmeasured)"
   );
   assert.equal(
-    cellsOf(lineOf(roleSection(text), "| Platform delegates |"))[7],
+    cellsOf(lineOf(roleSection(text), "| Platform delegates |"))[6],
     "4"
   );
   assert.equal(
@@ -4510,18 +4476,12 @@ test("count value: n/a marks a visible cell with no meaning and — keeps a cell
   const delegates = cellsOf(lineOf(role, "| Platform delegates |"));
 
   assert.equal(host[1], "n/a", "zero-token share of a group with usage");
-  assert.equal(
-    host[4],
-    "n/a",
-    "cache-read share over a measured zero token total"
-  );
-  assert.equal(host[5], "n/a", "cache hit over a measured zero denominator");
-  assert.equal(host[6], "—", "host user turns without a value");
+  assert.equal(host[4], "n/a", "cache hit over a measured zero denominator");
+  assert.equal(host[5], "—", "host user turns without a value");
   assert.equal(subagents[1], "—", "share of a group without usage");
-  assert.equal(subagents[4], "—", "cache-read share with no reporting unit");
-  assert.equal(subagents[5], "—", "cache hit with no reporting unit");
-  assert.equal(subagents[6], "n/a", "user turns of the subagent row");
-  assert.equal(delegates[6], "n/a", "user turns of the Platform delegates row");
+  assert.equal(subagents[4], "—", "cache hit with no reporting unit");
+  assert.equal(subagents[5], "n/a", "user turns of the subagent row");
+  assert.equal(delegates[5], "n/a", "user turns of the Platform delegates row");
 });
 
 test("count value: none marks a Cost drivers notes cell without a note", () => {
@@ -6272,7 +6232,7 @@ const JSON_SECTIONS = [
 const compactLimit = (text: string) =>
   Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
 
-test("diagnostics json: a full report serialises schema version 3 with the listed sections only", () => {
+test("diagnostics json: a full report serialises schema version 4 with the listed sections only", () => {
   const { model, text } = renderDiagnostics(
     [multiRoundFixture()],
     testPricer()
@@ -6280,7 +6240,7 @@ test("diagnostics json: a full report serialises schema version 3 with the liste
 
   const json = serializeJson(model);
 
-  assert.equal(json.schemaVersion, 3);
+  assert.equal(json.schemaVersion, 4);
   assert.equal(json.truncated, false);
   assert.deepEqual(
     Object.keys(json).toSorted(),
@@ -6321,25 +6281,25 @@ test("diagnostics json: role and stage numbers equal the report cells on a full 
         defined(cells[1]).endsWith(` ${String(expected.share.value)}%`),
         cells[1]
       );
-      assert.equal(cells[6], cellFormatters.countText(expected.userTurns));
-      assert.equal(cells[7], cellFormatters.countText(expected.llmTurns));
+      assert.equal(cells[5], cellFormatters.countText(expected.userTurns));
+      assert.equal(cells[6], cellFormatters.countText(expected.llmTurns));
       assert.equal(
-        cells[8],
+        cells[7],
         cellFormatters.toolCellOf(expected.toolCalls, expected.toolTurns)
       );
-      assert.equal(cells[5], cellFormatters.ratioText(expected.cacheHit));
+      assert.equal(cells[4], cellFormatters.ratioText(expected.cacheHit));
 
       const { usageGroups, sources } = expected.coverage;
 
       if (usageGroups.state === "exact") {
         assert.ok(
-          defined(cells[9]).startsWith(`${usageGroups.value} usage groups`),
-          cells[9]
+          defined(cells[8]).startsWith(`${usageGroups.value} usage groups`),
+          cells[8]
         );
       } else if ("state" in sources) {
         assert.fail("the delegate row holds its usage source counts");
       } else {
-        assert.equal(cells[9], `${String(sources["session"])} session`);
+        assert.equal(cells[8], `${String(sources["session"])} session`);
       }
     }
 
@@ -6500,6 +6460,13 @@ test("diagnostics json: summary numbers equal the Summary bullet cells on a full
   }
 });
 
+const raisedCell = (raised: {
+  MUST: number;
+  SHOULD: number;
+  CONSIDER: number;
+}) =>
+  `${raised.MUST + raised.SHOULD + raised.CONSIDER} (${raised.MUST}/${raised.SHOULD}/${raised.CONSIDER})`;
+
 test("diagnostics json: review health numbers, rows and line caps equal the Review health cells on a full and a compacted report", () => {
   const pricer = testPricer();
   const full = renderDiagnostics([multiRoundFixture()], pricer);
@@ -6542,9 +6509,10 @@ test("diagnostics json: review health numbers, rows and line caps equal the Revi
     assert.equal(yieldRows.length, health.yields.length);
 
     assert.deepEqual(
-      [total[0], total[3], total[7], total[8]],
+      [total[0], total[4], total[5], total[8], total[9]],
       [
         "Total",
+        raisedCell(health.yieldTotal.raised),
         String(health.yieldTotal.unique),
         String(health.yieldTotal.accepted),
         String(health.yieldTotal.rejected),
@@ -6557,21 +6525,25 @@ test("diagnostics json: review health numbers, rows and line caps equal the Revi
       assert.equal(cells[0], expected.platform);
       assert.equal(cells[1], expected.model);
       assert.equal(cells[2], expected.effort);
-      assert.equal(cells[3], String(expected.unique));
-      assert.equal(cells[4], String(expected.exclusive));
-      assert.equal(cells[5], String(expected.shared));
-      assert.equal(expected.exclusive + expected.shared, expected.unique);
       assert.equal(
-        cells[6],
-        `${expected.raised.MUST}/${expected.raised.SHOULD}/${expected.raised.CONSIDER}`
+        cells[3],
+        "value" in expected.rounds ? String(expected.rounds.value) : "n/a"
       );
-      assert.equal(cells[7], String(expected.accepted));
-      assert.equal(cells[8], String(expected.rejected));
       assert.equal(
-        cells[10],
+        cells[4],
+        "state" in expected.raised ? "n/a" : raisedCell(expected.raised)
+      );
+      assert.equal(cells[5], String(expected.unique));
+      assert.equal(cells[6], String(expected.exclusive));
+      assert.equal(cells[7], String(expected.shared));
+      assert.equal(expected.exclusive + expected.shared, expected.unique);
+      assert.equal(cells[8], String(expected.accepted));
+      assert.equal(cells[9], String(expected.rejected));
+      assert.equal(
+        cells[11],
         cellFormatters.yieldCostText(expected.cost, expected.costPartial)
       );
-      assert.equal(cells[11], cellFormatters.costPerAcceptedText(expected));
+      assert.equal(cells[12], cellFormatters.costPerAcceptedText(expected));
 
       if ("low" in expected.cost && "low" in expected.costPerAccepted) {
         assert.equal(
@@ -6809,16 +6781,16 @@ test("diagnostics json: each yield and role state holds the value its report cel
   assert.ok("low" in priced.row.costPerAccepted);
   assert.equal(priced.row.costPerAccepted.low, pricedCost.low / 5);
   assert.equal(priced.row.costPartial, true);
-  assert.equal(priced.cells[7], "5");
+  assert.equal(priced.cells[8], "5");
   assert.equal(
-    priced.cells[10],
+    priced.cells[11],
     cellFormatters.yieldCostText(priced.row.cost, true)
   );
   assert.equal(
-    priced.cells[11],
+    priced.cells[12],
     cellFormatters.costPerAcceptedText(priced.row)
   );
-  assert.ok(defined(priced.cells[11]).endsWith(" partial"));
+  assert.ok(defined(priced.cells[12]).endsWith(" partial"));
 
   // An unpriced row: `unavailable` prints `—` in both cost cells.
   const unpriced = yieldOf("claude", "unpriced-model");
@@ -6826,15 +6798,15 @@ test("diagnostics json: each yield and role state holds the value its report cel
   assert.deepEqual(unpriced.row.cost, { state: "unavailable" });
   assert.deepEqual(unpriced.row.costPerAccepted, { state: "unavailable" });
   assert.equal(unpriced.row.costPartial, false);
-  assert.equal(unpriced.cells[10], "—");
   assert.equal(unpriced.cells[11], "—");
+  assert.equal(unpriced.cells[12], "—");
 
   // A native row with no accepted finding prints `0 accepted`, not `n/a`; its launch has no span.
   const native = yieldOf("host (native)", "native-model");
 
   assert.equal(native.row.accepted, 0);
   assert.deepEqual(native.row.costPerAccepted, { state: "notApplicable" });
-  assert.equal(native.cells[11], "0 accepted");
+  assert.equal(native.cells[12], "0 accepted");
 
   // Tool rows: `0 accepted` wins over `n/a` on a row with no accepted finding, and `n/a` otherwise.
   const noAccepted = yieldOf("toolkit", "n/a");
@@ -6842,14 +6814,14 @@ test("diagnostics json: each yield and role state holds the value its report cel
 
   assert.deepEqual(noAccepted.row.cost, { state: "notApplicable" });
   assert.deepEqual(noAccepted.row.runtimeMs, { state: "notApplicable" });
-  assert.equal(noAccepted.cells[10], "n/a");
-  assert.equal(noAccepted.cells[11], "0 accepted");
+  assert.equal(noAccepted.cells[11], "n/a");
+  assert.equal(noAccepted.cells[12], "0 accepted");
 
   assert.equal(withAccepted.row.accepted, 3);
   assert.deepEqual(withAccepted.row.costPerAccepted, {
     state: "notApplicable",
   });
-  assert.equal(withAccepted.cells[11], "n/a");
+  assert.equal(withAccepted.cells[12], "n/a");
 
   // Role rows: the limited marker, the unpriced unit and the two usage sources come from their fields.
   const roleTable = tableRowsAfter(text, "### Spend & Turns by Role");
@@ -6871,16 +6843,16 @@ test("diagnostics json: each yield and role state holds the value its report cel
 
   assert.equal(host.row.limited, false);
   assert.equal(host.row.coverage.unpricedUnits, 0);
-  assert.ok(defined(host.cells[9]).startsWith("1 usage groups"), host.cells[9]);
-  assert.doesNotMatch(defined(host.cells[9]), /limited/u);
+  assert.ok(defined(host.cells[8]).startsWith("1 usage groups"), host.cells[8]);
+  assert.doesNotMatch(defined(host.cells[8]), /limited/u);
 
   assert.equal(subagent.row.limited, true);
   assert.equal(subagent.row.coverage.unpricedUnits, 1);
   assert.ok(
-    defined(subagent.cells[9]).includes("1 observed unit unpriced"),
-    subagent.cells[9]
+    defined(subagent.cells[8]).includes("1 observed unit unpriced"),
+    subagent.cells[8]
   );
-  assert.ok(defined(subagent.cells[9]).endsWith("limited"), subagent.cells[9]);
+  assert.ok(defined(subagent.cells[8]).endsWith("limited"), subagent.cells[8]);
 
   assert.equal(delegate.row.limited, false);
   assert.equal(delegate.row.coverage.unpricedUnits, 0);
@@ -6893,8 +6865,8 @@ test("diagnostics json: each yield and role state holds the value its report cel
     unmeasured: 0,
   });
   assert.ok(
-    defined(delegate.cells[9]).startsWith("1 session, 1 stdout"),
-    delegate.cells[9]
+    defined(delegate.cells[8]).startsWith("1 session, 1 stdout"),
+    delegate.cells[8]
   );
 });
 
@@ -7105,7 +7077,7 @@ test("diagnostics json: a render forced through the byte cut keeps only schemaVe
   const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
 
   assert.deepEqual(serializeDiagnostics(cut.model), {
-    schemaVersion: 3,
+    schemaVersion: 4,
     truncated: true,
   });
   assert.throws(() =>
@@ -8071,6 +8043,107 @@ test("diagnostics json v2: a full, a sparse and a two-run report hold no bare nu
   }
 });
 
+/** Host, subagent and delegate usage that is all priced, plus `launches` more delegate launches. */
+const spendRun = (launches: InvocationFacts[] = []) =>
+  facts({
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 3,
+        userTurnsByStage: { plan: 3 },
+        rows: (["host", "subagent"] as const).map((role) => ({
+          stage: "plan" as const,
+          role,
+          model: "claude-opus-5-5",
+          effort: null,
+          input: 1000,
+          output: 100,
+          cacheRead: 0,
+          turns: 2,
+        })),
+      },
+    ],
+    invocations: [
+      invocation({
+        usageSource: "session",
+        usage: { input: 500, output: 50, turns: 1 },
+      }),
+      ...launches,
+    ],
+  });
+
+const SPEND_HEADINGS = [
+  "### Spend & Turns by Role",
+  "### Spend & Turns by Tier",
+  "### Spend & Turns by Stage",
+];
+
+test("spend tables: equal headers, equal Cost and Tokens totals, and User turns on the host alone", () => {
+  const { text, model } = renderDiagnostics([spendRun()], testPricer());
+  const json = whole(model);
+
+  const headers = SPEND_HEADINGS.map((heading) =>
+    defined(/^\| [^\n]*\|$/mu.exec(defined(text.split(heading)[1]))?.[0])
+      .split(" | ")
+      .slice(1)
+      .join(" | ")
+  );
+
+  assert.equal(new Set(headers).size, 1, headers.join("\n"));
+
+  const totals = [json.roles, json.tiers, json.stages].map((rows) => [
+    rows.reduce((n, r) => n + ("low" in r.cost ? r.cost.low : 0), 0),
+    rows.reduce((n, r) => n + ("value" in r.tokens ? r.tokens.value : 0), 0),
+  ]);
+
+  assert.ok((defined(totals[0])[0] ?? 0) > 0);
+  assert.deepEqual(totals[1], totals[0]);
+  assert.deepEqual(totals[2], totals[0]);
+
+  assert.deepEqual(
+    json.tiers.map((row) => [row.tier, row.userTurns]),
+    [
+      ["host", { state: "exact", value: 3 }],
+      ["reasoning", { state: "notApplicable" }],
+      ["unknown", { state: "notApplicable" }],
+    ]
+  );
+  assert.deepEqual(
+    tableRowsAfter(text, "### Spend & Turns by Tier").map((row) => row[5]),
+    ["3", "n/a", "n/a"]
+  );
+});
+
+test("spend tables: a Stage row names its unpriced and unmeasured usage and no gap of a role it lacks", () => {
+  const { text, model } = renderDiagnostics(
+    [
+      spendRun([
+        invocation({
+          phase: "implement",
+          model: "unlisted-model",
+          usageSource: "session",
+          usage: { input: 10, output: 1 },
+        }),
+        bare({ phase: "implement" }),
+      ]),
+    ],
+    testPricer()
+  );
+
+  const { stages } = whole(model);
+
+  const unpriced = stages.findIndex((row) => row.coverage.unpricedUnits > 0);
+
+  const cell = defined(
+    tableRowsAfter(text, "### Spend & Turns by Stage")[unpriced]?.at(-1)
+  );
+
+  assert.equal(stages[unpriced]?.coverage.unpricedUnits, 1);
+  assert.match(cell, /1 session, 1 unmeasured/u);
+  assert.match(cell, /1 observed unit unpriced/u);
+  assert.doesNotMatch(cell, /usage unavailable/u);
+});
+
 test("tier table: the cells print the tier, share, cost, tokens, turns and roles", () => {
   const { text, model } = renderDiagnostics(
     [multiRoundFixture()],
@@ -8089,9 +8162,10 @@ test("tier table: the cells print the tier, share, cost, tokens, turns and roles
     assert.equal(cells[0], tier.label);
     assert.equal(cells[3], cellFormatters.countText(tier.tokens));
     assert.equal(cells[4], cellFormatters.ratioText(tier.cacheHit));
-    assert.equal(cells[5], cellFormatters.countText(tier.llmTurns));
+    assert.equal(cells[5], cellFormatters.countText(tier.userTurns));
+    assert.equal(cells[6], cellFormatters.countText(tier.llmTurns));
     assert.equal(
-      cells[6],
+      cells[7],
       cellFormatters.toolCellOf(tier.toolCalls, tier.toolTurns)
     );
   }
@@ -8294,4 +8368,11 @@ test("stdout usage beside an unrecorded step is a stdout fallback and one unmeas
     unmeasured: 1,
   });
   assert.ok(text.includes("delegate stdout fallback"), text);
+});
+
+test("the Summary states that cost is a list-price equivalent", () => {
+  assert.match(
+    render([facts()]),
+    /^- Cost is a list-price equivalent: .*not billed\.$/mu
+  );
 });

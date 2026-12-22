@@ -1357,6 +1357,10 @@ test("same-reply defect identity: a repeat that differs only in proposedFix merg
   assert.deepEqual(parsed.findings[0]?.alternateFixes, [
     "stop retrying after the first failure",
   ]);
+  assert.deepEqual(
+    parsed.repeats?.map((repeat) => repeat.proposedFix),
+    ["stop retrying after the first failure"]
+  );
 });
 
 test("same-reply defect identity: repeats with different severities stay apart in parseReport and merge on defect in collectFindings", () => {
@@ -2738,9 +2742,9 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
 
     assert.deepEqual(rows, [
-      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 | — | — |",
-      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 | — | — |",
-      "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 | — | — |",
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 measured | — | — |",
     ]);
 
     const counters = rows.map((line) =>
@@ -2786,13 +2790,13 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
 
     assert.ok(
       rows.includes(
-        "| code review | opencode | delegate | — | — | 5 | — | — | 1 | — | 1/1 | — | — |"
+        "| code review | opencode | delegate | — | — | 5 | — | — | 1 | — | 1/1 measured | — | — |"
       ),
       text
     );
     assert.ok(
       rows.includes(
-        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | — | 10 | — | — | 2 | — | 1/1 | — | — |"
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | — | 10 | — | — | 2 | — | 1/1 measured | — | — |"
       ),
       text
     );
@@ -2883,7 +2887,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
 
     assert.ok(
       local.includes(
-        "| code review | opencode | delegate | lmstudio/qwen3.8-27b@iq4_xs | high | 20 | — | — | 2 | — | 1/1 |"
+        "| code review | opencode | delegate | lmstudio/qwen3.8-27b@iq4_xs | high | 20 | — | — | 2 | — | 1/1 measured |"
       ),
       local
     );
@@ -2906,7 +2910,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     assert.doesNotMatch(email, /user@example\.com/u);
     assert.ok(
       email.includes(
-        "| code review | opencode | delegate | — | medium | 10 | — | — | 1 | — | 1/1 |"
+        "| code review | opencode | delegate | — | medium | 10 | — | — | 1 | — | 1/1 measured |"
       ),
       email
     );
@@ -2939,13 +2943,13 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
 
     assert.ok(
       rows.includes(
-        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | medium | 10 | — | — | 1 | — | 1/1 | — | — |"
+        "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | medium | 10 | — | — | 1 | — | 1/1 measured | — | — |"
       ),
       text
     );
     assert.ok(
       rows.includes(
-        "| code review | opencode | delegate | — | high | 20 | — | — | 2 | — | 1/1 | — | — |"
+        "| code review | opencode | delegate | — | high | 20 | — | — | 2 | — | 1/1 measured | — | — |"
       ),
       text
     );
@@ -2977,7 +2981,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
 
     assert.deepEqual(rows, [
-      "| code review | opencode | delegate | — | high | 30 | — | — | 3 | — | 1/1 | — | — |",
+      "| code review | opencode | delegate | — | high | 30 | — | — | 3 | — | 1/1 measured | — | — |",
     ]);
   }
 
@@ -3006,7 +3010,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
 
     assert.deepEqual(rows, [
-      "| code review | claude | delegate | claude-opus-5-5[1m] | high | 100 | — | — | 10 | — | 1/1 | — | — |",
+      "| code review | claude | delegate | claude-opus-5-5[1m] | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
     ]);
   }
 });

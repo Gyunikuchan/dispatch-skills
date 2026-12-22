@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type {
   OpencodeMessage,
   OpencodeRead,
   OpencodeReadOptions,
 } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
+import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import * as delegateModule from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
@@ -14,7 +16,9 @@ import type {
   DiagnosticUsage,
   HostUsageFs,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
+import { defined } from "../../../helpers/guards.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
@@ -981,4 +985,49 @@ test("readDelegateSession counts a Claude advisor call as its own model without 
       toolTurns: 2,
     },
   ]);
+});
+
+test("agy delegate usage bills thinking tokens as part of output", () => {
+  const appDataDir = "/home/.gemini/antigravity-cli";
+
+  const fs = {
+    ...usageFs({
+      [`${appDataDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`]:
+        lines({
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          created_at: new Date(12_000).toISOString(),
+          input_tokens: 0,
+          output_tokens: 310,
+        }),
+      [`${appDataDir}/conversations/sess-1.db`]: Buffer.from("sqlite"),
+    }),
+    sqliteGenMetadata: () => [
+      buildGenMetadataBlob({
+        input: 0,
+        output: 310,
+        reasoning: 160,
+        modelSlug: "gemini-helium",
+        displayName: "Gemini Helium (High)",
+        lastStepIndex: 0,
+      }),
+    ],
+  };
+
+  const usage = defined(
+    usageOf(readDelegateSession(baseQuery({ platform: "agy", appDataDir, fs })))
+  );
+
+  const pricer = defined(
+    loadPricing(
+      fileURLToPath(new URL("../../../../skills/dispatch/", import.meta.url))
+    )
+  );
+
+  assert.equal(usage.reasoning, 160);
+  assert.equal(billedTokens(usage, usage.reasoningInOutput), 310);
+  assert.equal(
+    pricer.price("gemini-helium", usage, usage.reasoningInOutput).low,
+    (310 * 7.5) / 1_000_000
+  );
 });

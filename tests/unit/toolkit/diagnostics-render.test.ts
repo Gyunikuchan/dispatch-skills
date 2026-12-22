@@ -228,8 +228,8 @@ test("Copilot child receipt turns are not supplemented twice in summary role or 
       .split("|")
       .map((v) => v.trim());
 
-  assert.equal(cells("Subagents")[8], "≥1 (1 unmeasured)");
-  assert.equal(cells("Platform delegates")[8], "1");
+  assert.equal(cells("Subagents")[7], "≥1 (1 unmeasured)");
+  assert.equal(cells("Platform delegates")[7], "1");
   assert.equal(cells("implementation")[7], "≥2 (1 unmeasured)");
 });
 
@@ -443,7 +443,9 @@ test("renders integration review usage under code review", () => {
       .slice(0, stages.indexOf("\n## "))
       .split("\n")
       .filter((line) => /^\| [a-z]/u.test(line)),
-    ["| code review | ██████████ 100% | — | 110 | — | — | — | — |"]
+    [
+      "| code review | ██████████ 100% | — | 110 | — | — | — | — | 1 legacy source unknown |",
+    ]
   );
 });
 
@@ -766,11 +768,11 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.match(text, /### Spend & Turns by Role/u);
       assert.match(
         text,
-        /^\| Host \| — \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
+        /^\| Host \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
       );
       assert.match(
         text,
-        /^\| Platform delegates \| — \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
+        /^\| Platform delegates \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
       );
       assert.deepEqual(
         listCaptures(f.session),
@@ -809,7 +811,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const priced = fs.readFileSync(result.path, "utf-8");
       assert.match(
         priced,
-        /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
+        /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
       );
       assert.match(priced, /\| Phase \| Attempt id \| Platform \|/u);
       assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
@@ -871,7 +873,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         /^- Estimated cost not estimated \(rate table unavailable\)/mu,
         "missing table"
       );
-      assert.ok(stageRow(render(true)).endsWith("| 1/1 | — | — |"));
+      assert.ok(stageRow(render(true)).endsWith("| 1/1 measured | — | — |"));
       fs.mkdirSync(path.dirname(table), { recursive: true });
       fs.writeFileSync(table, "{ not json");
       assert.match(render(true), /not estimated/u, "unreadable table");
@@ -884,12 +886,12 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
       );
       assert.ok(
-        stageRow(text).endsWith("| 1/1 | — | ~$2.00 |"),
+        stageRow(text).endsWith("| 1/1 measured | — | ~$2.00 |"),
         stageRow(text)
       );
       assert.match(
         text,
-        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
+        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
       );
       assert.match(text, /table 2026-12-16 · UTC day .*1 shipped, 0 override/u);
 
@@ -2625,7 +2627,7 @@ test("json write: each render writes diagnostics.json beside diagnostics.md from
       withFields({ schemaVersion: numeric })
     );
 
-    assert.equal(json.schemaVersion, 3);
+    assert.equal(json.schemaVersion, 4);
     assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
   } finally {
     f.cleanup();
@@ -2766,7 +2768,7 @@ test("json write: a re-render after an interrupted write repairs the pair", asyn
         renderedJsonPath(f.session),
         withFields({ schemaVersion: numeric })
       ).schemaVersion,
-      3
+      4
     );
   } finally {
     f.cleanup();
@@ -2843,7 +2845,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     assert.equal(
       parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      3
+      4
     );
     assert.equal(written.includes("canary"), false);
   } finally {

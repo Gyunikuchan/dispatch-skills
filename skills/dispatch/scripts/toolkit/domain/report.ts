@@ -312,6 +312,8 @@ type ReportResult =
       ok: true;
       status: "CLEAN" | "FINDINGS";
       findings: DraftFinding[];
+      /** Drafts merged into `findings` as verbatim repeats; absent when none. */
+      repeats?: DraftFinding[];
       confirmations?: Confirmation[];
       warnings?: string[];
     }
@@ -799,6 +801,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
 
   const { status, items } = shape;
   const findings: DraftFinding[] = [];
+  const repeats: DraftFinding[] = [];
   const seen = new Map<string, DraftFinding>();
   const pattern = LOCUS[kind];
   let folded = 0;
@@ -823,6 +826,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
 
       addAlternateFixes(kept, [draft.proposedFix]);
       addAlternateTags(kept, [tagOf(draft)]);
+      repeats.push(draft);
 
       continue;
     }
@@ -841,6 +845,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
     ok: true,
     status,
     findings,
+    ...(repeats.length > 0 && { repeats }),
     ...(Object.hasOwn(value, "confirmations") && { confirmations }),
     ...(folded > 0 && {
       warnings: [

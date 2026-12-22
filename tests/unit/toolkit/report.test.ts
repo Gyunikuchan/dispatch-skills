@@ -763,7 +763,7 @@ test("json write: report render writes diagnostics.json beside diagnostics.md", 
     assert.equal(
       readJson(diagnosticsJsonPath(f), withFields({ schemaVersion: numeric }))
         .schemaVersion,
-      3
+      4
     );
   } finally {
     f.cleanup();

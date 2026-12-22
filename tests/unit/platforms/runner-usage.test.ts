@@ -405,7 +405,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
 
   assert.match(
     report,
-    /^\| agy \| 14 \| — \| — \| 8 \| — \| delegates 2\/2 \|/mu
+    /^\| agy \| 14 \| — \| — \| 8 \| — \| delegates 2\/2 measured \|/mu
   );
   assert.match(
     report,
@@ -2697,4 +2697,79 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
     [usage?.input, usage?.output, usage?.provenance],
     [200, 20, "stdout"]
   );
+});
+
+test("a cut launch takes its usage from the session, never from the cut output", async () => {
+  const cutOutput = '{"result":"R","usage":{"input_tokens":900';
+
+  const collected: Partial<DelegateRequest> = { collectUsage: true };
+
+  const run = async (
+    stdout: string,
+    recorded: readonly string[],
+    fields: Partial<DelegateRequest> = collected
+  ) => {
+    const h = harness(posix);
+    h.ports.usageFs = memUsageFs(
+      Object.fromEntries(
+        recorded.map((id, i) => [
+          `/h/.claude/projects/-repo/${id}.jsonl`,
+          claudeEntry(10, 10 * (i + 1), 2),
+        ])
+      )
+    );
+
+    const spec = {
+      ...claude,
+      usage: () => ({
+        input: 900,
+        output: 90,
+        scope: "invocation" as const,
+        provenance: "cut output",
+        inputSemantics: "uncached" as const,
+      }),
+    };
+
+    const pending = runDelegate(
+      spec,
+      { ...req, onInvocation: () => {}, ...fields },
+      "cli",
+      h.ports
+    );
+
+    await flush();
+    h.clock.advance(25);
+    h.finish(ok({ stdout, truncated: true }));
+    const done = await pending;
+
+    return defined(done.invocations[0]);
+  };
+
+  // Each recorded session has its own input count, so the count names the session that was read.
+  const fromOutput = await run(
+    '{"session_id":"in-output","usage":{"input_tokens":900}}',
+    ["N0NCE", "in-output"]
+  );
+
+  assert.equal(fromOutput.usage?.input, 20);
+  assert.equal(fromOutput.usage?.provenance, "session");
+  assert.equal(fromOutput.outcome, "buffer");
+
+  const fromPreset = await run(cutOutput, ["N0NCE"]);
+  assert.equal(fromPreset.usage?.input, 10);
+  assert.equal(fromPreset.coverage, undefined);
+
+  const fromResume = await run(cutOutput, ["resumed"], {
+    collectUsage: true,
+    resume: "resumed",
+  });
+
+  assert.equal(fromResume.usage?.input, 10);
+
+  const unreadable = await run(cutOutput, []);
+  assert.equal(unreadable.usage, undefined);
+  assert.deepEqual(unreadable.coverage, ["transcript unavailable"]);
+
+  const uncollected = await run(cutOutput, ["N0NCE"], {});
+  assert.equal(uncollected.usage, undefined);
 });

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
+import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { agy } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
+import { defined } from "../../../helpers/guards.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const createAgyFs = (
@@ -296,7 +300,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "medium",
       depth: 0,
       atMs: 1500,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 100,
       output: 10,
       cacheRead: 20,
@@ -312,7 +316,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "high",
       depth: 0,
       atMs: 3500,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 200,
       output: 25,
       cacheRead: 40,
@@ -328,7 +332,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "low",
       depth: 1,
       atMs: 2500,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 50,
       output: 5,
       cacheRead: 10,
@@ -345,7 +349,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: null,
       depth: 1,
       atMs: 2800,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 60,
       output: 6,
       reasoning: 4,
@@ -361,7 +365,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "max",
       depth: 2,
       atMs: 3200,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 30,
       output: 3,
       cacheRead: 5,
@@ -458,7 +462,7 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       effort: null,
       depth: 0,
       atMs: 1500,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 150,
       output: 20,
     },
@@ -472,7 +476,7 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       effort: null,
       depth: 1,
       atMs: 2500,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       input: 80,
       output: 10,
       dispatchRole: "unknown",
@@ -1051,4 +1055,77 @@ test("dispatch role: a launch named only at a later step gives unknown", () => {
     res.rows.map((r) => [r.role, r.dispatchRole]),
     [["subagent", "unknown"]]
   );
+});
+
+test("thinking tokens are part of output for host and subagent rows", () => {
+  const root = path.join("/home", ".gemini", "antigravity");
+
+  const logs = (id: string) =>
+    path.join(
+      root,
+      "brain",
+      id,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl"
+    );
+
+  const step = {
+    step_index: 1,
+    type: "PLANNER_RESPONSE",
+    created_at: new Date(1500).toISOString(),
+    input_tokens: 0,
+    output_tokens: 310,
+  };
+
+  const blob = buildGenMetadataBlob({
+    input: 0,
+    output: 310,
+    reasoning: 160,
+    modelSlug: "gemini-helium",
+    displayName: "Gemini Helium (High)",
+    lastStepIndex: 0,
+  });
+
+  const db = (id: string) => path.join(root, "conversations", `${id}.db`);
+
+  const result = agy.read(
+    { ...query, sessionId: "host", startMs: 1000, endMs: 10_000 },
+    createAgyFs(
+      {
+        [logs("host")]: lines(step, {
+          step_index: 2,
+          type: "GENERIC",
+          created_at: new Date(1600).toISOString(),
+          content:
+            'Created the following subagent:\n{\n  "conversationId": "child-1"\n}',
+        }),
+        [db("host")]: Buffer.alloc(10),
+        [logs("child-1")]: lines(step),
+        [db("child-1")]: Buffer.alloc(10),
+      },
+      {},
+      { [db("host")]: [blob], [db("child-1")]: [blob] }
+    )
+  );
+
+  const pricer = defined(
+    loadPricing(
+      fileURLToPath(new URL("../../../../skills/dispatch/", import.meta.url))
+    )
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => r.role),
+    ["host", "subagent"]
+  );
+
+  for (const r of result.rows) {
+    assert.equal(r.reasoning, 160);
+    assert.equal(billedTokens(r, r.reasoningInOutput), 310);
+    assert.equal(
+      pricer.price("gemini-helium", r, r.reasoningInOutput).low,
+      (310 * 7.5) / 1_000_000
+    );
+  }
 });

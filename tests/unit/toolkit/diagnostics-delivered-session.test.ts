@@ -146,7 +146,7 @@ test("report complete, diagnostics render and the run measure agree on a deliver
       })
     );
 
-    assert.equal(machineReadable.schemaVersion, 3);
+    assert.equal(machineReadable.schemaVersion, 4);
     assert.deepEqual(machineReadable.provenance.verb, {
       state: "value",
       value: "implement",

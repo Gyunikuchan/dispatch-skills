@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-21
+- **Updated**: 2026-12-22
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -16,7 +16,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 ### Unified usage layer with banded storage
 
-One per-platform usage layer parses session transcripts and CLI stdout into per-request usage across host, platform delegates and nested subagents without persisting raw requests. Capture folds each request into counters per `model#effort`, split into prompt-size bands at known tier thresholds (up to 32 keys, `MAX_MODEL_KEYS`, plus an unpriced `other` bucket), with CLI stdout totals as a labelled fallback. Token counters stored by band, not capture-time dollar amounts, keep historical runs repriceable when rate tables change. The usage layer reads one row per model call: a Claude advisor call and an OpenCode compaction call are spend without a turn, so they add tokens and cost to their model and no turn, tool call or per-turn input to the agent.
+One per-platform usage layer parses session transcripts and CLI stdout into per-request usage across host, platform delegates and nested subagents without persisting raw requests. Capture folds each request into counters per `model#effort`, split into prompt-size bands at known tier thresholds (up to 32 keys, `MAX_MODEL_KEYS`, plus an unpriced `other` bucket), with CLI stdout totals as a labelled fallback. A platform delegate launch whose output passed the capture limit reads its session alone and never its cut output, which holds partial totals. Token counters stored by band, not capture-time dollar amounts, keep historical runs repriceable when rate tables change. The usage layer reads one row per model call: a Claude advisor call and an OpenCode compaction call are spend without a turn, so they add tokens and cost to their model and no turn, tool call or per-turn input to the agent.
 
 ### Shipped rate table with config override
 
@@ -24,8 +24,12 @@ A hash-tracked JSON rate table stores USD rates per million tokens, prompt-size 
 
 ### Banded tier pricing and model ID matching
 
-- **Tier pricing with range fallback:** A band within one tier prices the whole request at that tier. A band straddling a threshold, an unsplit aggregate above the lowest threshold, or an unsplit cache write with differing lifetime rates renders a `low–high` range with a named reason. Reasoning tokens add output-rate cost and count toward billed tokens only where reported separately from output (OpenCode and Antigravity).
+- **Tier pricing with range fallback:** A band within one tier prices the whole request at that tier. A band straddling a threshold, an unsplit aggregate above the lowest threshold, or an unsplit cache write with differing lifetime rates renders a `low–high` range with a named reason. Reasoning tokens add output-rate cost and count toward billed tokens only where reported apart from output, which only OpenCode does; Antigravity output already includes its thinking tokens.
 - **Model ID resolution:** Qualified IDs match case-insensitively against exact `route/model`, then `route/*`, then the longest generic model prefix after stripping route and version suffixes (covering Bedrock, Vertex and dated aliases). Suffix stripping repeats until the ID is stable, so stacked suffixes such as `-20260101-free` or `:free` resolve to the base model's list rate. Each priced unit records its rate origin, match kind and tariff period without exposing local override secrets.
+
+### Transcripts and the rate table are the cost source
+
+The report does not read a cost that a CLI reports about itself. It would add a second source with no accuracy gain: Claude's figure equals the estimate, and OpenCode stores 0 for subscription launches, so old sessions could not be repriced either. Cost is therefore a list-price equivalent, and the report says so.
 
 ### Coverage notes and compaction-safe placement
 
@@ -35,7 +39,7 @@ Session and comparison reports share coverage calculations and separate unpriced
 
 `renderDiagnostics` builds one compacted report model; `diagnostics.md` and `diagnostics.json` are two formatters of it. The JSON serialiser reads no run facts, so a JSON number is the model value that the table cell formats.
 
-- **Schema version 3:** holds the full model: provenance, warnings, reconciliation results, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. Version 3 makes no compatibility promise across versions; a reader skips versions 1 and 2. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
+- **Schema version 4:** holds the full model: provenance, warnings, reconciliation results, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. No compatibility promise holds across versions; a reader takes version 4 alone. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
 - **Value states:** a lower bound, an unavailable value and a not-applicable value are separate explicit states, never a formatted string or a bare `0`.
 - **Write order and failure rule:** each render removes an earlier `diagnostics.json`, writes the report, then writes the JSON, each through a temporary file and a rename. A failed JSON write keeps the new report, leaves no JSON and returns the warning `diagnostics.json not written (<code>)`, which holds no path. A failed removal writes nothing, so the earlier pair remains. A report write that fails after the removal writes nothing more. No JSON from an earlier render stays beside a newer report.
 - **Byte cut:** the report keeps its byte cut as a guard. Lists that compaction cannot fold have caps that print an omitted count, so the cut does not fire for the measured fixtures. If it fires, the JSON holds only `schemaVersion` and `truncated: true`.
@@ -44,14 +48,14 @@ Session and comparison reports share coverage calculations and separate unpriced
 
 - **Count once:** a design report holds the design run and each increment run. The design run's host read skips each completed increment's capture window, and the increment run reads its own window, so a host or subagent usage row counts in one run. Render also counts raw rows found in more than one run's set and keeps only that count.
 - **Agent, role and tier:** each unit carries a run-qualified agent label (`host-<n>`, `subagent-<n>`, or `delegate-<n>` for a CLI invocation), a Dispatch role (`host` for host rows) and a tier. An advisor call keeps its parent's agent, role and tier, adds `advisor`, and stays a separate group, so it shows its own model and no turns. `Cost drivers` ranks every agent, stage, model and effort group, prints up to 10 groups or the rows to 80% cumulative share (5 to 12), and names the remainder's cost per tier; the JSON keeps every group.
-- **Reviewer yield:** one row per platform, model and effort counts distinct issues (`Unique`, `Exclusive`, `Shared`), their M/S/C, rulings, runtime and cost. An issue key is run-unique. A finding merged from several sources credits each source, and a finding ruled `duplicate` credits its raiser with the original issue, taken from the first finding id in the rationale; a duplicate that names no id counts as unresolved. The `Total` row counts each distinct issue once.
+- **Reviewer yield:** one row per platform, model and effort counts distinct issues (`Unique`, `Exclusive`, `Shared`), rulings, runtime and cost. `Raised (M/S/C)` counts every finding in the row's own replies at that reviewer's severity, repeats and rejected findings included, so it measures thoroughness where `Accepted` and `Exclusive` measure usefulness. `Rounds` counts the review rounds the row answered, because a cumulative total compares fairly only beside the rounds behind it. An issue key is run-unique. A finding merged from several sources credits each source, and a finding ruled `duplicate` credits its raiser with the original issue, taken from the first finding id in the rationale; a duplicate that names no id counts as unresolved. The `Total` row counts each distinct issue once and sums `Raised`.
 - **Critical slot:** one function marks, per review round, the slot that ends last; a round with an unmeasured slot marks it a lower bound and names each unmeasured slot's reason.
 - **Reconciliation:** render checks five identities between independent sources (usage counted once, drivers plus remainder equal the priced total, yield Total equals the distinct issues in the findings files, no unresolved duplicate, a critical slot or reason per round). A failed check adds a Coverage warning with both values to both files and never blocks the render, because a telemetry gap must not lose the report; `diagnostics.json` records every result in `reconcile`.
 - **No usage persistence:** diagnostics adds no SQLite table and stores no usage snapshot. A snapshot helps only a re-render after the host's transcript retention, which no retained session has reached, and cannot hold fold dimensions added later. `diagnostics.json` already gives agents every value, and the maintainer triage script slices it.
 
 ### Tier rollup and delegate-only phases
 
-`### Spend & Turns by Tier` folds host, subagent and delegate units into six Dispatch tiers (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) by Dispatch role and review stage, so a maintainer sees which tier tuning moves. A host gap joins `Host` and a subagent gap `Unknown`, so Tier rows reconcile with Role rows. `### Phases` covers delegates and toolkit calls only, because attributing host and subagent spend to a phase by time guessed at overlap; that spend stays in the Stage table. `Waste / recovery` splits retry waste from failed-attempt driver time and from review churn, which heuristics `H11` and `H12` price against run cost.
+`### Spend & Turns by Tier` folds host, subagent and delegate units into six Dispatch tiers (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) by Dispatch role and review stage, so a maintainer sees which tier tuning moves. The Role, Tier and Stage tables share one column set after the first cell, so a reader compares the same measure across them; a cache-read share column is left out because it nearly repeats `Cache hit`. A host gap joins `Host` and a subagent gap `Unknown`, so Tier rows reconcile with Role rows. `### Phases` covers delegates and toolkit calls only, because attributing host and subagent spend to a phase by time guessed at overlap; that spend stays in the Stage table. `Waste / recovery` splits retry waste from failed-attempt driver time and from review churn, which heuristics `H11` and `H12` price against run cost.
 
 ### Roles from launch records
 
@@ -81,4 +85,5 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
   - A failed OpenCode launch can leave a step with no token record; the launch keeps its recorded steps, and only the unrecorded step is absent from the total.
   - Claude CLI output gives an incomplete cache-lifetime split when the advisor ran, so a launch that falls back to it can show a cost range.
   - A transcript gives no effort for an advisor call, so its effort shows as not reported.
+  - Stored captures are not rewritten, so Antigravity platform delegate usage captured while its thinking tokens counted apart from output can still bill them twice.
 - The shipped rate table needs periodic refresh. The [toolkit reference](../../skills/dispatch/references/toolkit.md#diagnostics-render) documents the JSON contract, the reader rule and the host limits.

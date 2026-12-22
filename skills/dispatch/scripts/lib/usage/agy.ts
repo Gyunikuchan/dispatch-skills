@@ -40,8 +40,8 @@ import { addCounters, emptyModelMap, soleModelUsage } from "./rows.ts";
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
 
-/** Agy counts thinking tokens apart from output. */
-const REASONING_IN_OUTPUT = false;
+/** Agy's output count includes its thinking tokens. */
+const REASONING_IN_OUTPUT = true;
 
 const ID_REGEX = /^[A-Za-z0-9-]+$/u;
 

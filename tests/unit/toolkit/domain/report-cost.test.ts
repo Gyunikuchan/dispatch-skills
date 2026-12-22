@@ -339,14 +339,14 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.deepEqual(phaseCost(text, "code review"), ["~$10.00"]);
     assert.ok(
       tableLines(text, "### Tokens by platform").some((line) =>
-        line.endsWith("| delegates 1/1 | — | ~$10.00 |")
+        line.endsWith("| delegates 1/1 measured | — | ~$10.00 |")
       ),
       text
     );
     assert.ok(
       tableLines(text, "### Tokens by stage").some((line) =>
         line.endsWith(
-          "| alpha (configured) | high | 1,000,000 | — | — | 0 | — | 1/1 | — | ~$10.00 |"
+          "| alpha (configured) | high | 1,000,000 | — | — | 0 | — | 1/1 measured | — | ~$10.00 |"
         )
       ),
       text
@@ -369,13 +369,13 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.deepEqual(phaseCost(plain, "code review"), ["—"]);
     assert.ok(
       tableLines(plain, "### Tokens by platform").some((line) =>
-        line.endsWith("| delegates 1/1 | — | — |")
+        line.endsWith("| delegates 1/1 measured | — | — |")
       ),
       plain
     );
     assert.ok(
       tableLines(plain, "### Tokens by stage").some((line) =>
-        line.endsWith("| 1/1 | — | — |")
+        line.endsWith("| 1/1 measured | — | — |")
       ),
       plain
     );
@@ -605,23 +605,23 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
 
     const text = costRender([run]);
     assert.deepEqual(covAndNotes(platform(text, "unpriced")), [
-      "delegates 1/1",
+      "delegates 1/1 measured",
       "unpriced model",
     ]);
     assert.deepEqual(covAndNotes(platform(text, "tier")), [
-      "delegates 1/1",
+      "delegates 1/1 measured",
       "tier unknown",
     ]);
     assert.deepEqual(covAndNotes(platform(text, "ttl")), [
-      "delegates 1/1",
+      "delegates 1/1 measured",
       "cache TTL unknown",
     ]);
     assert.deepEqual(covAndNotes(platform(text, "copilot")), [
-      "delegates 0/1 no usage",
+      "delegates 0/1 measured (no usage)",
       "no usage",
     ]);
     assert.deepEqual(covAndNotes(platform(text, "transcript")), [
-      "delegates 1/1 transcript unavailable",
+      "delegates 1/1 measured (transcript unavailable)",
       "—",
     ]);
     assert.match(text, /priced 3 · unpriced 2/mu);
@@ -915,7 +915,7 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
 
   assert.equal(
     folded[6],
-    "delegates 1/1",
+    "delegates 1/1 measured",
     "Coverage unions the folded segments"
   );
   assert.deepEqual(
@@ -1123,9 +1123,30 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
 });
 
 test("usage-less launched unit shows no usage instead of unpriced model", () => {
-  const text = costRender([
-    facts({ invocations: [bare({ platform: "codex", model: "alpha" })] }),
+  const lost = bare({
+    platform: "codex",
+    model: "alpha",
+    coverage: ["no usage"],
+  });
+
+  const text = costRender([facts({ invocations: [lost] })]);
+  const phaseRow = defined(tableLines(text, "### Phases").at(-1));
+
+  assert.ok(phaseRow.includes("| 0/1 measured (no usage) |"), phaseRow);
+
+  // A stage table cut by the byte cap keeps the same cell on its remainder row.
+  const cut = costRender([
+    facts({
+      invocations: Array.from({ length: 2000 }, (_, index) => ({
+        ...lost,
+        effort: `e${index}`,
+      })),
+    }),
   ]);
+
+  const remainder = defined(tableCells(cut, "### Tokens by stage").at(-1));
+
+  assert.match(defined(remainder[10]), /^0\/\d{2,} measured \(no usage\)$/u);
 
   const stage = defined(
     tableLines(text, "### Tokens by stage").find((line) =>
@@ -1133,7 +1154,10 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
     )
   );
 
-  assert.ok(stage.endsWith("| 0/1 | no usage | — |"), stage);
+  assert.ok(
+    stage.endsWith("| 0/1 measured (no usage) | no usage | — |"),
+    stage
+  );
   assert.ok(!stage.includes("unpriced model"), stage);
 
   const plat = defined(
@@ -1143,7 +1167,7 @@ test("usage-less launched unit shows no usage instead of unpriced model", () => 
   );
 
   assert.ok(
-    plat.includes("| delegates 0/1 | no usage | — |") &&
+    plat.includes("| delegates 0/1 measured (no usage) | no usage | — |") &&
       !plat.includes("unpriced model"),
     plat
   );

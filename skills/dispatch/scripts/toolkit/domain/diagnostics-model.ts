@@ -92,6 +92,7 @@ import type {
   TurnRowValues,
   Usage,
   YieldIssueFacts,
+  SeverityCounts,
   YieldRowFacts,
 } from "./diagnostics-types.ts";
 import { plural } from "./sanitize.ts";
@@ -298,33 +299,10 @@ export const cacheHitOf = (
   };
 };
 
-/** Cache-read tokens over the role's token total, which is `null` without a unit and 0 for a measured zero. */
-const cacheReadShareOf = (
-  units: readonly { usage?: ModelUsage | undefined }[],
-  roleTokens: number | null,
-  scopePartial: boolean
-): RatioValue => {
-  if (roleTokens === null) {
-    return UNAVAILABLE_RATIO;
-  }
-
-  if (roleTokens === 0) {
-    return NOT_APPLICABLE_RATIO;
-  }
-
-  const reporting = cacheReporting(units);
-
-  if (!reporting.length) {
-    return UNAVAILABLE_RATIO;
-  }
-
-  const cr = reporting.reduce((n, usage) => n + (usage.cacheRead ?? 0), 0);
-
-  return {
-    state: "exact",
-    value: cr / roleTokens,
-    partial: cacheMissing(units, scopePartial),
-  };
+const addSeverities = (total: SeverityCounts, counts: SeverityCounts) => {
+  total.MUST += counts.MUST;
+  total.SHOULD += counts.SHOULD;
+  total.CONSIDER += counts.CONSIDER;
 };
 
 /** The share cell as a count: its printed integer percentage, or the state that prints `—` or `n/a`. */
@@ -736,7 +714,7 @@ const costValueOf = (cost: Cost | undefined): CostValue =>
     ? { low: cost.low, high: cost.high }
     : { state: "unavailable" };
 
-/** The values of a Role or Stage row; each field is the value its cell formats. */
+/** The values of a Role, Tier or Stage row; each field is the value its cell formats. */
 const turnValuesOf = (
   g: {
     cost: Cost | undefined;
@@ -2711,12 +2689,27 @@ export const knownSourceNotes = (units: readonly Unit[]) =>
     ...new Set(units.flatMap((u) => (u.usageSource ? [sourceOfUsage(u)] : []))),
   ].toSorted();
 
-/** The `measured/launched` cell of launched CLI invocations; `—` with none. */
+/** A delegate coverage cell: the measured launches of all launched, then any reasons for the rest. */
+const measuredText = (
+  count: number,
+  launched: number,
+  reasons: Iterable<string>
+) => {
+  const why = [...reasons].join(", ");
+
+  return `${count}/${launched} measured${why ? ` (${why})` : ""}`;
+};
+
+/** The coverage cell of launched CLI invocations; `—` with none. */
 export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
   const launched = items.filter((i) => i.surface === "cli" && i.launched);
 
   return launched.length
-    ? `${launched.filter((i) => measured(i)).length}/${launched.length}`
+    ? measuredText(
+        launched.filter((i) => measured(i)).length,
+        launched.length,
+        new Set(launched.flatMap((i) => i.coverage ?? []))
+      )
     : DASH;
 };
 
@@ -2724,7 +2717,7 @@ export const coverageRow = (r: TokenRow) =>
   [
     r.coverage ??
       (r.role === "delegate"
-        ? `${r.measured}/${r.launched}${r.coverageReasons.size ? ` ${[...r.coverageReasons].join(", ")}` : ""}`
+        ? measuredText(r.measured, r.launched, r.coverageReasons)
         : DASH),
     ...knownSourceNotes(r.units),
   ].join(" · ");
@@ -2999,10 +2992,7 @@ export const sectionsOf = (
       );
 
     if (delegates.length) {
-      const reasons = [...new Set(delegates.flatMap((i) => i.coverage ?? []))];
-      segments.push(
-        `delegates ${delegates.filter((i) => measured(i)).length}/${delegates.length}${reasons.length ? ` ${reasons.join(", ")}` : ""}`
-      );
+      segments.push(`delegates ${delegateCoverageOf(delegates)}`);
     }
 
     const mine = allUnits.filter((u) => u.platform === platform);
@@ -3039,9 +3029,7 @@ export const sectionsOf = (
   const mergeStages = (rest: TokenRow[]): TokenRow => {
     const delegates = rest.filter((r) => r.role === "delegate");
 
-    const covReasons = [
-      ...new Set(rest.flatMap((r) => [...r.coverageReasons])),
-    ].join(", ");
+    const covReasons = new Set(rest.flatMap((r) => [...r.coverageReasons]));
 
     return {
       stage: smaller(rest),
@@ -3060,8 +3048,12 @@ export const sectionsOf = (
       tokens: 0,
       key: "",
       coverage: delegates.length
-        ? `${delegates.reduce((n, r) => n + r.measured, 0)}/${delegates.reduce((n, r) => n + r.launched, 0)}${covReasons ? ` ${covReasons}` : ""}`
-        : covReasons || DASH,
+        ? measuredText(
+            delegates.reduce((n, r) => n + r.measured, 0),
+            delegates.reduce((n, r) => n + r.launched, 0),
+            covReasons
+          )
+        : [...covReasons].join(", ") || DASH,
     };
   };
 
@@ -3074,6 +3066,8 @@ export const sectionsOf = (
       held: Set<string>;
       runtimeMs: number;
       untimed: number;
+      rounds: number;
+      raised: SeverityCounts;
       attempts: YieldRowFacts["attempts"][number][];
     }
   >();
@@ -3090,11 +3084,15 @@ export const sectionsOf = (
         held: new Set<string>(),
         runtimeMs: 0,
         untimed: 0,
+        rounds: 0,
+        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         attempts: [],
       };
 
       yieldBuckets.set(key, bucket);
       bucket.attempts.push(...row.attempts);
+      bucket.rounds += row.rounds;
+      addSeverities(bucket.raised, row.raised);
 
       for (const attempt of row.attempts) {
         bucket.units.push(
@@ -3151,16 +3149,12 @@ export const sectionsOf = (
     [...keys].filter((key) => yieldIssues.get(key)?.ruling === ruling).length;
 
   const yieldEntries = [...yieldBuckets.values()]
-    .map(({ row, units, held, runtimeMs, untimed, attempts }) => {
+    .map((bucket) => {
+      const { row, units, held, runtimeMs, untimed, attempts } = bucket;
       const isToolRow = row.kind === "tool";
       const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
-      const raised = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
       const accepted = rulingCount(held, "accepted");
       const exclusive = [...held].filter((key) => holders.get(key) === 1);
-
-      for (const key of held) {
-        raised[defined(yieldIssues.get(key)).severity] += 1;
-      }
 
       const costPartial =
         attempts.some((a) => a.usage === undefined) ||
@@ -3175,7 +3169,10 @@ export const sectionsOf = (
         unique: held.size,
         exclusive: exclusive.length,
         shared: held.size - exclusive.length,
-        raised,
+        rounds: isToolRow
+          ? { state: "notApplicable" }
+          : { state: "exact", value: bucket.rounds },
+        raised: isToolRow ? { state: "notApplicable" } : bucket.raised,
         accepted,
         rejected: rulingCount(held, "rejected"),
         runtimeMs: isToolRow
@@ -3197,8 +3194,15 @@ export const sectionsOf = (
         a.value.effort.localeCompare(b.value.effort)
     );
 
+  const raisedTotal = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
+
+  for (const bucket of yieldBuckets.values()) {
+    addSeverities(raisedTotal, bucket.raised);
+  }
+
   const yieldTotal: ReviewYieldTotalValues = {
     unique: holders.size,
+    raised: raisedTotal,
     accepted: rulingCount(holders.keys(), "accepted"),
     rejected: rulingCount(holders.keys(), "rejected"),
     unresolvedDuplicates: runs.reduce(
@@ -3799,7 +3803,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       cost: meta.cost,
       tokens: meta.tokens ?? 0,
       hasUsage: meta.tokens !== null,
-      cacheReadShare: cacheReadShareOf(rUnits, meta.tokens, rPartial),
       cacheHit: cacheHitOf(rUnits, rPartial),
       userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
       ...usageCountsOf(tRows, roleGapUnits(role)),
@@ -3808,6 +3811,42 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       limited: tRows.some((r) => r.limited === true),
     };
   });
+
+  // A Stage or Tier row's Coverage cell: counts and delegate reasons from its own units, gaps from `gapRoles`.
+  const groupCoverageOf = (
+    units: readonly Unit[],
+    gapRoles: readonly string[]
+  ) => {
+    const observed = units.filter((u) => u.usage);
+    const delegates = units.filter((u) => u.role === "delegate");
+
+    return {
+      counts: {
+        usageGroups:
+          delegates.length === units.length && units.length > 0
+            ? NOT_APPLICABLE_COUNT
+            : {
+                state: "exact" as const,
+                value: observed.filter((u) => u.role !== "delegate").length,
+              },
+        unpricedUnits: observed.filter(
+          (u) => u.cost !== undefined && !u.cost.priced
+        ).length,
+        sources:
+          delegates.length > 0
+            ? sourcesOf(delegates)
+            : { state: "notApplicable" as const },
+      } satisfies RoleCoverageValues,
+      gaps: new Set(
+        cover.roles.flatMap((r) =>
+          gapRoles.includes(r.role) ? [...r.gaps] : []
+        )
+      ),
+      reasons: [
+        ...new Set(delegates.flatMap((u) => u.coverage ?? [])),
+      ].toSorted(),
+    };
+  };
 
   // Stage table (reconciles Summary & Role via allTurnRows)
   const stageKeys = [
@@ -3854,6 +3893,12 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
     return {
       stage,
+      ...groupCoverageOf(
+        sUnits,
+        ["host", "subagent"].filter((role) =>
+          sUnits.some((u) => u.role === role)
+        )
+      ),
       cost: sumCost(costsOf(tRows)),
       tokens,
       hasUsage: obs.length > 0,
@@ -3876,21 +3921,18 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     }
 
     const observed = tUnits.filter((u) => u.usage);
-    const delegates = tUnits.filter((u) => u.role === "delegate");
 
     const tokens = observed.reduce(
       (n, u) => n + billedTokens(defined(u.usage), u.reasoningInOutput),
       0
     );
 
-    const gaps = new Set(
-      cover.roles.flatMap((r) => (r.role === gapRole ? [...r.gaps] : []))
-    );
-
     return [
       {
         tier,
         label: TIER_LABELS[tier],
+        ...groupCoverageOf(tUnits, gapRole === undefined ? [] : [gapRole]),
+        userTurns: tier === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
         roles: [
           ...new Set(
             [...tRows, ...tUnits].map((r) =>
@@ -3903,26 +3945,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         hasUsage: observed.length > 0,
         cacheHit: cacheHitOf(tUnits, gapUnits > 0),
         ...usageCountsOf(tRows, gapUnits),
-        coverage: {
-          usageGroups:
-            delegates.length === tUnits.length && tUnits.length > 0
-              ? NOT_APPLICABLE_COUNT
-              : {
-                  state: "exact" as const,
-                  value: observed.filter((u) => u.role !== "delegate").length,
-                },
-          unpricedUnits: observed.filter(
-            (u) => u.cost !== undefined && !u.cost.priced
-          ).length,
-          sources:
-            delegates.length > 0
-              ? sourcesOf(delegates)
-              : { state: "notApplicable" as const },
-        } satisfies RoleCoverageValues,
-        gaps,
-        reasons: [
-          ...new Set(delegates.flatMap((u) => u.coverage ?? [])),
-        ].toSorted(),
         limited: tRows.some((r) => r.limited === true),
       },
     ];
@@ -4235,29 +4257,21 @@ export const reportModel = (
       ...turnValuesOf(g, data.roleShares[i] ?? null),
       role: g.role,
       label: g.label,
-      cacheReadShare: g.cacheReadShare,
       coverage: g.counts,
       limited: g.limited,
     })),
     tiers: data.tierGroups.slice(0, fold.tiers).map((g, i) => ({
-      share: shareValueOf(data.tierShares[i] ?? null),
-      cost: costValueOf(g.cost),
-      tokens: g.hasUsage
-        ? { state: "exact", value: g.tokens }
-        : { state: "unavailable" },
-      cacheHit: g.cacheHit,
-      llmTurns: g.llmTurns,
-      toolCalls: g.toolCalls,
-      toolTurns: g.toolTurns,
+      ...turnValuesOf(g, data.tierShares[i] ?? null),
       tier: g.tier,
       label: g.label,
       roles: g.roles,
-      coverage: g.coverage,
+      coverage: g.counts,
       limited: g.limited,
     })),
     stages: data.stageGroups.map((g, i) => ({
       ...turnValuesOf(g, data.stageShares[i] ?? null),
       stage: g.stage,
+      coverage: g.counts,
       limited: g.limited,
     })),
     costDrivers: drivers?.drivers ?? [],

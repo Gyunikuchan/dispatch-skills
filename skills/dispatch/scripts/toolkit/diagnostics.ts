@@ -352,6 +352,29 @@ interface IssueDraft {
 const modelName = (model: unknown) =>
   typeof model === "string" && model.trim() ? model : "unavailable";
 
+/** A completed slot's parsed reply; `null` when the slot has none. */
+const replyOf = (
+  kind: ReturnType<typeof reviewKindOf>,
+  outcome: SlotOutcome
+) => {
+  // NOTE: `isSlotOutcome` checks no field but the state, so a stored text may be missing.
+  if (
+    outcome.state !== "done" ||
+    kind === undefined ||
+    typeof outcome.text !== "string"
+  ) {
+    return null;
+  }
+
+  const parsed = parseReport({
+    kind,
+    source: outcome.slot,
+    text: outcome.text,
+  });
+
+  return parsed.ok ? parsed : null;
+};
+
 /**
  * Reviewer rows and issues. A row is one platform, model and effort that launched or answered in a review round; an issue is one finding of one round generation.
  * Credit follows the attempt that answered: each source slot maps to its generation's responder, so a reserve or fallback credits its own model.
@@ -365,8 +388,15 @@ const reviewYieldFacts = (
 ): Pick<RunFacts, "reviewYield" | "yieldIssues"> => {
   const rows = new Map<string, YieldRowFacts>();
 
-  const rowOf = (row: Omit<YieldRowFacts, "attempts">) => {
-    const found = rows.get(yieldRowKey(row)) ?? { ...row, attempts: [] };
+  const rowOf = (
+    row: Omit<YieldRowFacts, "attempts" | "rounds" | "raised">
+  ) => {
+    const found = rows.get(yieldRowKey(row)) ?? {
+      ...row,
+      attempts: [],
+      rounds: 0,
+      raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+    };
 
     rows.set(yieldRowKey(row), found);
 
@@ -473,6 +503,42 @@ const reviewYieldFacts = (
     ];
   };
 
+  // Raised counts each reply as its reviewer wrote it, before dedup and rulings.
+  const answered = new Set<string>();
+
+  for (const round of rounds) {
+    const kind = reviewKindOf(round.review);
+
+    for (const generation of round.generations) {
+      for (const outcome of generation.slots) {
+        if (outcome.state !== "done") {
+          continue;
+        }
+
+        const reply = replyOf(kind, outcome);
+
+        const drafts = [
+          ...(reply?.findings ?? []),
+          ...(reply?.repeats ?? []),
+        ].filter((f) => !isOmittedRating(f.impact, f.trigger, f.category));
+
+        for (const key of voiceOf(round, generation, outcome.slot)) {
+          const row = present(rows.get(key), "yield row");
+          const turn = `${key}\0${round.review}\0${round.round}`;
+
+          if (!answered.has(turn)) {
+            answered.add(turn);
+            row.rounds += 1;
+          }
+
+          for (const draft of drafts) {
+            row.raised[draft.severity] += 1;
+          }
+        }
+      }
+    }
+  }
+
   const issues: IssueDraft[] = [];
   const current = new Map<string, IssueDraft>();
   const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
@@ -564,24 +630,9 @@ const reviewYieldFacts = (
       // An earlier generation's findings exist only in its slot texts; the same filters as `finalizeRound` keep them.
       const collected = collectFindings(
         round.round,
-        generation.slots.flatMap((outcome) => {
-          // NOTE: `isSlotOutcome` checks no field but the state, so a stored text may be missing.
-          if (
-            outcome.state !== "done" ||
-            kind === undefined ||
-            typeof outcome.text !== "string"
-          ) {
-            return [];
-          }
-
-          const parsed = parseReport({
-            kind,
-            source: outcome.slot,
-            text: outcome.text,
-          });
-
-          return parsed.ok ? parsed.findings : [];
-        })
+        generation.slots.flatMap(
+          (outcome) => replyOf(kind, outcome)?.findings ?? []
+        )
       );
 
       const kept = new Set(

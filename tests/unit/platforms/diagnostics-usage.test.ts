@@ -242,7 +242,7 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
     scope: "invocation",
     provenance: "agy.usage",
     inputSemantics: "uncached",
-    reasoningInOutput: false,
+    reasoningInOutput: true,
   });
 
   for (const raw of [
@@ -541,7 +541,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       output: 45,
       cacheRead: 7824,
       reasoning: 39,
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       scope: "invocation",
       provenance: "agy.usage",
       inputSemantics: "uncached",
@@ -612,7 +612,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       scope: "invocation",
       provenance: "agy.usage.envelope",
       inputSemantics: "uncached",
-      reasoningInOutput: false,
+      reasoningInOutput: true,
       actualModels: ["gemini-3.8-flash"],
       actualEffort: "high",
       models: {

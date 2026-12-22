@@ -56,6 +56,7 @@ import type {
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
+  SeverityCounts,
   CountValue,
   CostValue,
   Finding,
@@ -248,7 +249,7 @@ const roleCoverageNotesOf = (
     role,
     gaps,
     counts,
-  }: { role: string; gaps: ReadonlySet<string>; counts: RoleCoverageValues }
+  }: { role?: string; gaps: ReadonlySet<string>; counts: RoleCoverageValues }
 ) => {
   const notes = [
     ...("state" in counts.sources
@@ -558,6 +559,9 @@ const runtimeText = (value: CountValue) => {
   return value.state === "unavailable" ? DASH : NA;
 };
 
+const raisedText = ({ MUST, SHOULD, CONSIDER }: SeverityCounts) =>
+  `${MUST + SHOULD + CONSIDER} (${MUST}/${SHOULD}/${CONSIDER})`;
+
 const yieldLineOf = ({
   units,
   totalCost,
@@ -587,10 +591,11 @@ const yieldLineOf = ({
     value.platform,
     value.model,
     value.effort,
+    "value" in value.rounds ? String(value.rounds.value) : NA,
+    "state" in value.raised ? NA : raisedText(value.raised),
     String(value.unique),
     String(value.exclusive),
     String(value.shared),
-    `${value.raised.MUST}/${value.raised.SHOULD}/${value.raised.CONSIDER}`,
     String(value.accepted),
     String(value.rejected),
     runtimeText(value.runtimeMs),
@@ -600,14 +605,15 @@ const yieldLineOf = ({
   ]);
 };
 
-/** The Total row counts each distinct issue once; its Exclusive, Shared, M/S/C, Runtime and cost cells have no total. */
+/** The Total row sums Raised and counts each distinct issue once; its Rounds, Exclusive, Shared, Runtime and cost cells have no total. */
 const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
   row([
     "Total",
     DASH,
     DASH,
-    String(total.unique),
     DASH,
+    raisedText(total.raised),
+    String(total.unique),
     DASH,
     DASH,
     String(total.accepted),
@@ -717,14 +723,17 @@ const sectionText = (
       out.push(
         "### Responder yield",
         "",
+        "Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
+        "",
         ...tableHeader([
           "Platform",
           "Model",
           "Effort",
+          ":Rounds",
+          "Raised (M/S/C)",
           ":Unique",
           ":Exclusive",
           ":Shared",
-          "M/S/C",
           ":Accepted",
           ":Rejected",
           ":Runtime",
@@ -1278,7 +1287,8 @@ export const renderDiagnostics = (
       ? noShareText
       : `${pct(recovery.wasteShare)}${recovery.wastePartial ? " (partial)" : ""}`;
 
-  const summaryColumns = [
+  // The columns after the first of the Role, Tier and Stage tables.
+  const spendColumns = [
     "Share",
     ":Cost",
     ":Tokens (all classes)",
@@ -1286,13 +1296,30 @@ export const renderDiagnostics = (
     ":User turns",
     ":LLM turns",
     ":Tool calls (tool turns)",
+    "Coverage",
   ];
 
-  const roleColumns = [
-    ...summaryColumns.slice(0, 3),
-    ":Cache-read share",
-    ...summaryColumns.slice(3),
-  ];
+  const spendRow = (
+    label: string,
+    share: Parameters<typeof shareBar>[0],
+    g:
+      | (typeof data.roleGroups)[number]
+      | (typeof data.tierGroups)[number]
+      | (typeof data.stageGroups)[number],
+    coverage: string,
+    limited?: boolean
+  ) =>
+    row([
+      label,
+      shareBar(share),
+      formatCost(g.cost),
+      g.hasUsage ? num(g.tokens) : DASH,
+      ratioText(g.cacheHit),
+      countText(g.userTurns),
+      countText(g.llmTurns, limited),
+      toolCellOf(g.toolCalls, g.toolTurns, limited),
+      coverage,
+    ]);
 
   const leadHead = [
     "# Dispatch diagnostics",
@@ -1313,6 +1340,7 @@ export const renderDiagnostics = (
       `Toolkit time: ${captureSpanText(summaryValues.toolkitMs)}`,
     ].join(" · ")}`,
     `- Estimated cost ${pricer ? formatCost(total) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
+    "- Cost is a list-price equivalent: a subscription or free-tier launch shows a cost that was not billed.",
     `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
     `- Subagents: ${countText(summaryValues.subagents)} · max depth ${countText(summaryValues.maxSubagentDepth)}`,
   ];
@@ -1330,7 +1358,7 @@ export const renderDiagnostics = (
 
   const glossaryLines = folded("Glossary & metric definitions", [
     "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
-    "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache-read share: cache-read tokens ÷ Tokens (all classes) of the role. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
+    "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable or held only unrecorded steps), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
@@ -1354,39 +1382,26 @@ export const renderDiagnostics = (
       : [
           "### Spend & Turns by Tier",
           "",
-          ...tableHeader([
-            "Tier",
-            "Share",
-            ":Cost",
-            ":Tokens (all classes)",
-            ":Cache hit",
-            ":LLM turns",
-            ":Tool calls (tool turns)",
-            "Roles / coverage",
-          ]),
+          ...tableHeader(["Tier", ...spendColumns]),
           ...data.tierGroups.slice(0, fold.tiers).map((g, i) => {
             const notes = [
               ...roleCoverageNotesOf(runs, g.reasons, {
                 role: g.tier,
                 gaps: g.gaps,
-                counts: g.coverage,
+                counts: g.counts,
               }),
               ...(g.limited ? ["limited"] : []),
             ];
 
-            return row([
+            return spendRow(
               g.label,
-              shareBar(data.tierShares[i] ?? null),
-              formatCost(g.cost),
-              g.hasUsage ? num(g.tokens) : DASH,
-              ratioText(g.cacheHit),
-              countText(g.llmTurns),
-              toolCellOf(g.toolCalls, g.toolTurns),
+              data.tierShares[i] ?? null,
+              g,
               [
                 g.roles.join(" / "),
                 ...(notes.length ? [notes.join(", ")] : []),
-              ].join(" · "),
-            ]);
+              ].join(" · ")
+            );
           }),
           ...foldNote(fold.tiers, data.tierGroups.length, "tier rows"),
           "",
@@ -1399,23 +1414,17 @@ export const renderDiagnostics = (
     "",
     "### Spend & Turns by Role",
     "",
-    ...tableHeader(["Role", ...roleColumns, "Coverage"]),
+    ...tableHeader(["Role", ...spendColumns]),
     ...data.roleGroups.map((g, i) =>
-      row([
+      spendRow(
         g.label,
-        shareBar(data.roleShares[i] ?? null),
-        formatCost(g.cost),
-        g.hasUsage ? num(g.tokens) : DASH,
-        ratioText(g.cacheReadShare),
-        ratioText(g.cacheHit),
-        countText(g.userTurns),
-        countText(g.llmTurns),
-        toolCellOf(g.toolCalls, g.toolTurns),
+        data.roleShares[i] ?? null,
+        g,
         [
           ...roleCoverageNotesOf(runs, cover.delegateReasons, g),
           ...(g.limited ? ["limited"] : []),
-        ].join(", ") || "no recorded launches",
-      ])
+        ].join(", ") || "no recorded launches"
+      )
     ),
     "",
     ...tierLines(fold),
@@ -1427,21 +1436,21 @@ export const renderDiagnostics = (
           "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
           "",
         ]),
-    ...tableHeader(["Stage", ...summaryColumns]),
+    ...tableHeader(["Stage", ...spendColumns]),
     ...(data.stageGroups.length
       ? data.stageGroups.map((g, i) =>
-          row([
+          spendRow(
             g.stage,
-            shareBar(data.stageShares[i] ?? null),
-            formatCost(g.cost),
-            g.hasUsage ? num(g.tokens) : DASH,
-            ratioText(g.cacheHit),
-            countText(g.userTurns),
-            countText(g.llmTurns, g.limited),
-            toolCellOf(g.toolCalls, g.toolTurns, g.limited),
-          ])
+            data.stageShares[i] ?? null,
+            g,
+            roleCoverageNotesOf(runs, g.reasons, {
+              gaps: g.gaps,
+              counts: g.counts,
+            }).join(", ") || "none",
+            g.limited
+          )
         )
-      : [row(new Array<string>(8).fill(NA))]),
+      : [row(new Array<string>(spendColumns.length + 1).fill(NA))]),
     "",
     ...verificationLine(runs),
     ...costDriverLines(data.drivers, data.allUnits),

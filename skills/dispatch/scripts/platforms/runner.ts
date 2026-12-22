@@ -724,11 +724,12 @@ const runAttempts = async (
       outcome: responseOutcome,
     });
 
+    // A cut launch reads only its session, and only for diagnostics: its stdout usage is incomplete.
     const wantUsage =
       (req.collectUsage === true ||
-        (spec.resumeUsage === "cumulative" &&
+        (!result.truncated &&
+          spec.resumeUsage === "cumulative" &&
           req.onInvocation !== undefined)) &&
-      !result.truncated &&
       (!hasText(current.resume) || spec.resumeUsage !== undefined);
 
     if (wantUsage) {
@@ -737,14 +738,16 @@ const runAttempts = async (
       let stdoutUsage: DiagnosticUsage | undefined;
 
       try {
-        stdoutUsage = spec.usage?.(result.stdout, {
-          mode,
-          osEnv: ports.osEnv,
-          env: ports.env,
-          launchStartMs,
-          launchEndMs,
-          transcripts,
-        });
+        stdoutUsage = result.truncated
+          ? undefined
+          : spec.usage?.(result.stdout, {
+              mode,
+              osEnv: ports.osEnv,
+              env: ports.env,
+              launchStartMs,
+              launchEndMs,
+              transcripts,
+            });
       } catch {
         /* A stdout parse error leaves the transcript eligible. */
       }
@@ -754,6 +757,13 @@ const runAttempts = async (
       let sessionRead: SessionRead | undefined;
 
       if (req.collectUsage === true && spec.sessionUsage) {
+        // Cut output can end before the session id, so the ids the runner holds back it up.
+        const cutSessionId = result.truncated
+          ? (reportedSession(result.stdout, attemptIds(result, current)) ??
+            validSessionId(current.resume) ??
+            validSessionId(current.sessionPreset))
+          : null;
+
         sessionRead = clockBehind
           ? { complete: false }
           : readSession(
@@ -769,8 +779,10 @@ const runAttempts = async (
                 resumed: isResume,
                 collectResponses: true,
                 transcripts,
+                ...(cutSessionId !== null && { sessionId: cutSessionId }),
               },
-              attemptIds(result, current)
+              // The adapter's attempt id would replace the fallback id of a cut launch.
+              result.truncated ? undefined : attemptIds(result, current)
             );
       }
 

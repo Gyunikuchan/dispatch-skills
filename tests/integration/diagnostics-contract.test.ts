@@ -51,13 +51,14 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
 
   for (const label of [
     "Tokens (all classes)",
-    "Cache-read share",
     "User turns",
     "LLM turns",
     "Tool calls (tool turns)",
     "Rate basis",
     "New input / turn",
-    "Roles / coverage",
+    "Coverage",
+    "Rounds",
+    "Raised (M/S/C)",
     "Dispatch role",
     "Attempt id",
     "diagnostics.json",
@@ -181,6 +182,7 @@ const NESTED_KEYS = {
     true
   >,
   tiers: {
+    userTurns: true,
     tier: true,
     label: true,
     roles: true,

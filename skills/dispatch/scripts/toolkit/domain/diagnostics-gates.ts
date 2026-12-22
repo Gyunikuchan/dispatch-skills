@@ -70,6 +70,7 @@ import type {
   Usage,
   YieldFacts,
   YieldIssueFacts,
+  SeverityCounts,
   YieldRowFacts,
 } from "./diagnostics-types.ts";
 import { REVIEW_KINDS } from "./ids.ts";
@@ -1421,6 +1422,16 @@ const yieldIssueCountsOf = (value: unknown) =>
       }
     : undefined;
 
+const severityCountsOf = (value: unknown): SeverityCounts => {
+  const counts = record(value) ? value : {};
+
+  return {
+    MUST: count(counts["MUST"]) ?? 0,
+    SHOULD: count(counts["SHOULD"]) ?? 0,
+    CONSIDER: count(counts["CONSIDER"]) ?? 0,
+  };
+};
+
 /** Rows keep their positions in `remap`, so an issue's row indices follow the rows that survive. */
 const yieldFactsOf = (value: unknown): YieldFacts | undefined => {
   if (!record(value)) {
@@ -1455,6 +1466,8 @@ const yieldFactsOf = (value: unknown): YieldFacts | undefined => {
       model: kind === "tool" ? null : (modelName(v["model"]) ?? DASH),
       effort: kind === "tool" ? null : (token(v["effort"]) ?? null),
       attempts: yieldAttemptsOf(v["attempts"]),
+      rounds: count(v["rounds"]) ?? 0,
+      raised: severityCountsOf(v["raised"]),
     });
   }
 

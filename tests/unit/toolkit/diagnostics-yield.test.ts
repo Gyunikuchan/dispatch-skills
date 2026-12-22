@@ -384,32 +384,32 @@ test("review yield credits every source of an issue and counts each issue once",
     assert.match(report, /### Responder yield/u);
     assert.match(
       report,
-      /^\| Platform \| Model \| Effort \| Unique \| Exclusive \| Shared \| M\/S\/C \| Accepted \| Rejected \| Runtime \| Cost \| Cost \/ accepted \| Notes \|$/mu
+      /^\| Platform \| Model \| Effort \| Rounds \| Raised \(M\/S\/C\) \| Unique \| Exclusive \| Shared \| Accepted \| Rejected \| Runtime \| Cost \| Cost \/ accepted \| Notes \|$/mu
     );
     // Total Unique equals the collector's distinct issue count, not the sum of the rows.
     assert.match(
       report,
-      /^\| Total \| — \| — \| 7 \| — \| — \| — \| 4 \| 1 \|/mu
+      /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 7 \| — \| — \| 4 \| 1 \|/mu
     );
     assert.match(
       report,
-      /^\| claude \| model-a \| — \| 4 \| 2 \| 2 \| 2\/2\/0 \| 2 \| 1 \|/mu
+      /^\| claude \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 4 \| 2 \| 2 \| 2 \| 1 \|/mu
     );
     assert.match(
       report,
-      /^\| codex \| model-b \| — \| 3 \| 1 \| 2 \| 1\/1\/1 \| 2 \| 0 \|/mu
+      /^\| codex \| model-b \| — \| 1 \| 0 \(0\/0\/0\) \| 3 \| 1 \| 2 \| 2 \| 0 \|/mu
     );
     assert.match(
       report,
-      /^\| agy \| model-c \| — \| 0 \| 0 \| 0 \| 0\/0\/0 \| 0 \| 0 \|/mu
+      /^\| agy \| model-c \| — \| 1 \| 0 \(0\/0\/0\) \| 0 \| 0 \| 0 \| 0 \| 0 \|/mu
     );
     assert.match(
       report,
-      /^\| codex \(native\) \| model-a \| — \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \|/mu
+      /^\| codex \(native\) \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 1 \| 0 \|/mu
     );
     assert.match(
       report,
-      /^\| tool \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \|/mu
+      /^\| tool \| n\/a \| n\/a \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
@@ -554,7 +554,7 @@ test("review yield credits the model of the answering attempt when a reserve ser
     );
     assert.match(
       reportOf(f.session, facts),
-      /^\| copilot \| model-r \| — \| 2 \| 2 \| 0 \| 2\/0\/0 \| 2 \| 0 \|/mu
+      /^\| copilot \| model-r \| — \| 1 \| 0 \(0\/0\/0\) \| 2 \| 2 \| 0 \| 2 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
@@ -633,7 +633,7 @@ test("review yield keeps a row per attempted model and counts its cost and runti
     assert.equal(facts.yieldIssues, undefined);
     assert.match(
       reportOf(f.session, facts),
-      /^\| claude \| model-a \| — \| 0 \| 0 \| 0 \| 0\/0\/0 \| 0 \| 0 \|/mu
+      /^\| claude \| model-a \| — \| 0 \| 0 \(0\/0\/0\) \| 0 \| 0 \| 0 \| 0 \| 0 \|/mu
     );
   } finally {
     f.cleanup();
@@ -930,7 +930,7 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
     assert.deepEqual(facts.yieldIssues, { distinct: 3, unresolved: 2 });
     assert.match(
       reportOf(f.session, facts),
-      /^\| Total \| — \| — \| 3 \| — \| — \| — \| 1 \| 0 \| — \| — \| — \| 2 unresolved duplicates \|$/mu
+      /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 3 \| — \| — \| 1 \| 0 \| — \| — \| — \| 2 unresolved duplicates \|$/mu
     );
   } finally {
     f.cleanup();
@@ -968,7 +968,10 @@ test("two runs that each raise R1-F001 in code-integration round 1 count two iss
       2,
       `review keys are run-unique: ${keys.join(", ")}`
     );
-    assert.match(renderDiagnostics(runs).text, /^\| Total \| — \| — \| 2 \|/mu);
+    assert.match(
+      renderDiagnostics(runs).text,
+      /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 2 \|/mu
+    );
   } finally {
     for (const f of sessions) {
       f.cleanup();
@@ -1079,19 +1082,19 @@ test("token table groups by effort and persists reasoning tokens", () => {
     );
     assert.match(
       table,
-      /^\| — \| codex \| delegate \| gpt \(configured\) \| low \| 100 \| — \| — \| 10 \| — \| 1\/1 \| — \| — \|$/mu
+      /^\| — \| codex \| delegate \| gpt \(configured\) \| low \| 100 \| — \| — \| 10 \| — \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| codex \| delegate \| gpt \(configured\) \| high \| 200 \| — \| — \| 20 \| — \| 1\/1 \| — \| — \|$/mu
+      /^\| — \| codex \| delegate \| gpt \(configured\) \| high \| 200 \| — \| — \| 20 \| — \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| copilot \| delegate \| auto \(configured\) \| high \| — \| — \| — \| — \| — \| 0\/1 no usage \| — \| — \|$/mu
+      /^\| — \| copilot \| delegate \| auto \(configured\) \| high \| — \| — \| — \| — \| — \| 0\/1 measured \(no usage\) \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| m \(configured\) \| high \| 100 \| 20 \| 3 \| 10 \| 7 \| 1\/1 \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| m \(configured\) \| high \| 100 \| 20 \| 3 \| 10 \| 7 \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.doesNotMatch(table, /^\| — \| codex \| delegate \| all models \|/mu);
   } finally {
@@ -1180,11 +1183,11 @@ test("Claude per model reasoning survives the observer capture", async () => {
 
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.doesNotMatch(table, /^\| — \| claude \| delegate \| aggregate \|/mu);
   } finally {
@@ -1273,7 +1276,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const { text } = renderDiagnostics([facts], pricer);
     assert.match(
       text,
-      /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
+      /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
     );
     const yieldRows = defined(text.split("### Responder yield")[1]);
     assert.match(
@@ -1285,15 +1288,23 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
   }
 });
 
+/** A row without the reply counts, which hand-built facts default to none. */
+type RowSeed = Omit<YieldRowFacts, "rounds" | "raised"> &
+  Partial<Pick<YieldRowFacts, "rounds" | "raised">>;
+
 const handBuilt = (
-  rows: YieldRowFacts[],
+  rows: RowSeed[],
   issues: [number[], "accepted" | "rejected" | undefined][]
 ): RunFacts => ({
   phases: [],
   invocations: [],
   reviews: [],
   reviewYield: {
-    rows,
+    rows: rows.map((row) => ({
+      rounds: 0,
+      raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+      ...row,
+    })),
     issues: issues.map(([held, verdict], index) => {
       const key = `review-0123456789abcdef/1/g1/R1-F${String(index + 1).padStart(3, "0")}`;
 
@@ -1326,7 +1337,7 @@ test("count value: a tool row prints n/a for Model, Effort, Runtime, Cost and Co
 
   assert.match(
     rendered,
-    /^\| tool \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1\/0\/0 \| 1 \| 0 \| n\/a \| n\/a \| n\/a \| none \|$/mu
+    /^\| tool \| n\/a \| n\/a \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1 \| 0 \| n\/a \| n\/a \| n\/a \| none \|$/mu
   );
 });
 
@@ -1375,15 +1386,15 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
 
   assert.match(
     rendered,
-    /^\| claude \| alpha \| high \| 2 \| 2 \| 0 \| 2\/0\/0 \| 2 \| 0 \| [^|]+ \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
+    /^\| claude \| alpha \| high \| 0 \| 0 \(0\/0\/0\) \| 2 \| 2 \| 0 \| 2 \| 0 \| [^|]+ \| ~\$2\.00 partial \| ~\$1\.00 partial \| no usage \|$/mu
   );
   assert.match(
     rendered,
-    /^\| claude \| alpha \| low \| 1 \| 1 \| 0 \| 1\/0\/0 \| 0 \| 1 \| [^|]+ \| ~\$2\.00 \| 0 accepted \| none \|$/mu
+    /^\| claude \| alpha \| low \| 0 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 0 \| 1 \| [^|]+ \| ~\$2\.00 \| 0 accepted \| none \|$/mu
   );
 });
 
-const alphaHighRow = (attempts: YieldRowFacts["attempts"]): YieldRowFacts => ({
+const alphaHighRow = (attempts: YieldRowFacts["attempts"]): RowSeed => ({
   kind: "platform",
   platform: "claude",
   model: "alpha",
@@ -1467,5 +1478,190 @@ test("review round counts a launch with an unrecorded step as measured turns and
     assert.equal(round?.reviewerTurnsUnmeasured, 1);
   } finally {
     f.cleanup();
+  }
+});
+
+/** A reply with one finding per `[impact, defect, trigger?]`. */
+const replyOfRatings = (
+  ...items: [impact: string, defect: string, trigger?: string][]
+) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: items.map(([impact, defect, trigger = "realistic"]) => ({
+      impact,
+      trigger,
+      locus: "§ Work",
+      tag: "correctness",
+      defect,
+      proposedFix: "Revise the section to close the gap",
+    })),
+  });
+
+test("review yield counts everything each reviewer raised, across rounds, reviews and generations", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const shared = "the work section never states how a retry stops";
+    const own = "the review scope omits the migration step";
+
+    const roster = [
+      rosterSlot("claude[0]", "claude", { model: "model-a" }),
+      rosterSlot("codex[0]", "codex", { model: "model-b" }),
+      rosterSlot("agy[0]", "agy", { model: "model-c" }),
+    ];
+
+    const failed = { slot: "agy[0]", state: "failed", cls: "timeout" };
+
+    const claudeReply = (body: string) =>
+      done("claude[0]", "claude", "model-a", body);
+
+    // Round 1 keeps an earlier generation; claude states one finding twice and one that the rubric omits.
+    saveRound({
+      session: f.session,
+      review: "plan-raised",
+      round: 1,
+      generation: 2,
+      roster,
+      outcomes: [
+        claudeReply(
+          replyOfRatings(
+            ["degrades", shared],
+            ["degrades", shared],
+            ["minor", own, "contrived"]
+          )
+        ),
+        done(
+          "codex[0]",
+          "codex",
+          "model-b",
+          replyOfRatings(["blocks", shared])
+        ),
+        failed,
+      ],
+      findings: [
+        {
+          ...finding("R1-F001", { sources: ["claude[0]", "codex[0]"] }),
+          defect: shared,
+        },
+      ],
+    });
+    writeJson(
+      slotFile(
+        path.join(f.session, ".state", "reviews", "plan-raised"),
+        1,
+        "claude[0]",
+        1
+      ),
+      claudeReply(replyOfRatings(["minor", own]))
+    );
+    saveRound({
+      session: f.session,
+      review: "plan-raised",
+      round: 2,
+      roster,
+      outcomes: [claudeReply(replyOfRatings(["degrades", shared])), failed],
+      findings: [
+        { ...finding("R2-F001"), defect: shared },
+        { ...finding("R2-F002"), defect: own },
+      ],
+    });
+    // Round 1 of a second review is a second round.
+    saveRound({
+      session: f.session,
+      review: "design-raised",
+      round: 1,
+      roster,
+      outcomes: [claudeReply("not a report")],
+    });
+    captureRuns(f.session, [
+      attempt(roundSubject(f.session, "plan-raised", 2), {
+        slot: "agy[0]",
+        platform: "agy",
+        model: "model-c",
+        outcome: "timeout",
+      }),
+    ]);
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    const fold = {
+      records: [
+        ruling(1, "plan-raised", "R2-F001", "rejected"),
+        ruling(
+          2,
+          "plan-raised",
+          "R2-F002",
+          "duplicate",
+          "Duplicate of R2-F001."
+        ),
+      ],
+      lastSeq: 2,
+    } as Fold;
+
+    const report = reportOf(
+      f.session,
+      sessionFacts(f.session, fold, "complete")
+    );
+
+    // Rounds 3 is round 1 and 2 of one review and round 1 of another; the earlier generation adds a CONSIDER, not a round.
+    assert.match(
+      report,
+      /^\| claude \| model-a \| — \| 3 \| 4 \(0\/3\/1\) \|/mu
+    );
+    assert.match(
+      report,
+      /^\| codex \| model-b \| — \| 1 \| 1 \(1\/0\/0\) \|/mu
+    );
+    assert.match(report, /^\| agy \| model-c \| — \| 0 \| 0 \(0\/0\/0\) \|/mu);
+    assert.match(report, /^\| Total \| — \| — \| — \| 5 \(1\/3\/1\) \|/mu);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the yield Total row sums Raised over folded rows and the report defines the yield terms", () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({
+    kind: "platform" as const,
+    platform: "claude",
+    model: `model-${index}`,
+    effort: null,
+    attempts: [],
+    rounds: 1,
+    raised: { MUST: 1, SHOULD: 1, CONSIDER: 0 },
+  }));
+
+  const runs = [
+    handBuilt(
+      rows,
+      rows.map((_, index) => [[index], "accepted"])
+    ),
+  ];
+
+  const full = renderDiagnostics(runs).text;
+
+  const compact = renderDiagnostics(
+    runs,
+    undefined,
+    Buffer.byteLength(full) - 1000
+  ).text;
+
+  assert.match(compact, /yield rows omitted\./u);
+
+  for (const rendered of [full, compact]) {
+    assert.match(rendered, /^\| Total \| — \| — \| — \| 80 \(40\/40\/0\) \|/mu);
+  }
+
+  const definitions = defined(
+    defined(full.split("### Responder yield")[1]).split("| Platform |")[0]
+  );
+
+  for (const term of [
+    "Raised:",
+    "Unique:",
+    "Exclusive:",
+    "Shared:",
+    "Accepted and Rejected:",
+    "Unique = Exclusive + Shared",
+  ]) {
+    assert.ok(definitions.includes(term), term);
   }
 });

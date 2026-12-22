@@ -279,6 +279,12 @@ export type YieldAttempt = Pick<
   | "endMs"
 >;
 
+export interface SeverityCounts {
+  MUST: number;
+  SHOULD: number;
+  CONSIDER: number;
+}
+
 /** A reviewer row: one platform, model and effort, with every launch it ran in the run's review rounds. A tool row has no model, effort or launch. */
 export interface YieldRowFacts {
   kind: "platform" | "native" | "tool";
@@ -286,6 +292,10 @@ export interface YieldRowFacts {
   model: string | null;
   effort: string | null;
   attempts: YieldAttempt[];
+  /** Review rounds in which the row gave a completed reply. */
+  rounds: number;
+  /** Every finding in the row's own replies, by the severity that reviewer gave. */
+  raised: SeverityCounts;
 }
 
 /**
@@ -638,7 +648,7 @@ export type CostValue =
   | { low: number; high: number }
   | { state: "unavailable" };
 
-/** The values of one row of the Role or Stage table; each field is the value its cell formats. */
+/** The values of one row of the Role, Tier or Stage table; each field is the value its cell formats. */
 export interface TurnRowValues {
   /** The printed integer percentage of the Share cell. */
   share: CountValue;
@@ -661,7 +671,6 @@ export interface RoleCoverageValues {
 export interface RoleRowValues extends TurnRowValues {
   role: string;
   label: string;
-  cacheReadShare: RatioValue;
   coverage: RoleCoverageValues;
   /** The Coverage cell's `limited` marker: a subagent turn count taken from Codex token-count events. */
   limited: boolean;
@@ -669,6 +678,7 @@ export interface RoleRowValues extends TurnRowValues {
 
 export interface StageRowValues extends TurnRowValues {
   stage: string;
+  coverage: RoleCoverageValues;
   limited: boolean;
 }
 
@@ -788,7 +798,7 @@ export interface ReviewRoundRowValues {
   recurring: CountValue;
 }
 
-/** One row of the responder-yield table. `platform` reads `<platform> (native)` for a native row; the counts are over the row's unique issues. */
+/** One row of the responder-yield table. `platform` reads `<platform> (native)` for a native row; the counts other than `rounds` and `raised` are over the row's unique issues. */
 export interface ReviewYieldRowValues {
   platform: string;
   model: string;
@@ -796,7 +806,8 @@ export interface ReviewYieldRowValues {
   unique: number;
   exclusive: number;
   shared: number;
-  raised: { MUST: number; SHOULD: number; CONSIDER: number };
+  rounds: CountValue | { state: "notApplicable" };
+  raised: SeverityCounts | { state: "notApplicable" };
   accepted: number;
   rejected: number;
   /** The summed wall time of the row's launches; a lower bound when a launch has no span. */
@@ -811,6 +822,8 @@ export interface ReviewYieldRowValues {
 /** The responder-yield Total row: each distinct issue of the report once, with its canonical issue's ruling. */
 export interface ReviewYieldTotalValues {
   unique: number;
+  /** The sum of all rows. */
+  raised: SeverityCounts;
   accepted: number;
   rejected: number;
   unresolvedDuplicates: number;
@@ -865,7 +878,7 @@ export type DispatchTier =
   | "unknown";
 
 /** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
-export interface TierRowValues extends Omit<TurnRowValues, "userTurns"> {
+export interface TierRowValues extends TurnRowValues {
   tier: DispatchTier;
   label: string;
   roles: string[];

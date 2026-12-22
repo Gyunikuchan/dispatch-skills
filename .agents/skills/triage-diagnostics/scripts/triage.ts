@@ -59,7 +59,7 @@ const DEFAULT_DIR = ".scratch/dispatch-skills";
 const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** Section keys that name more than one stored value; any other key names the top-level `reportData` key of the same name. */
 const SECTION_MAP = new Map<string, (report: JsonRecord) => JsonValue>([

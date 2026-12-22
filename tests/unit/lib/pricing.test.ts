@@ -731,6 +731,10 @@ const EXPECTED = {
     rates: rates(10, 50, 1),
     ...tier(272_000, rates(20, 75, 2)),
   },
+  "gpt-6-sol": {
+    rates: rates(2, 10, 0.2),
+    ...tier(272_000, rates(4, 15, 0.4)),
+  },
   "gpt-6.1-sol": {
     rates: rates(2, 10, 0.1),
     ...tier(272_000, rates(4, 15, 0.2)),
@@ -761,6 +765,8 @@ const EXPECTED = {
     periods: [{ from: "2026-12-01", rates: rates(4, 20, 0.2) }],
   },
   "gemini-4-neon": { rates: rates(3, 15, 0.15) },
+  "gemini-4-helium": { rates: rates(1.5, 7.5, 0.075) },
+  "gemini-helium": { rates: rates(1.5, 7.5, 0.075) },
   "muse-spark-1.3-contributor": { rates: rates(0.1, 0.2, 0.002) },
   "deepseek-v4.1-flash": { rates: rates(0.15, 0.6, 0.003) },
   "deepseek-v4.1-flash-1214": { rates: rates(0.15, 0.6, 0.003) },
