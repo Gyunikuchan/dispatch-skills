@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { defined, narrow, text, withFields } from "../helpers/guards.ts";
+import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
+import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
   summaryOf,
   landValue,
@@ -15,11 +17,10 @@ import {
   twoTasks,
   ledgerEvidence,
 } from "./helpers/land-fixture.ts";
-import type { Repo } from "./helpers/land-fixture.ts";
-import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const writeTo = async (
-  r: Repo,
+  r: CheckRepo,
   task: string,
   file: string,
   content: string
@@ -49,9 +50,10 @@ const PLAN_COMMANDS = [
 
 describe("worktree land across tasks", () => {
   it("lands comma-separated tasks in order with one check run of the plan commands after the last", async () => {
-    const r = await toolkitRepo(independentTasks);
+    const r = await checkRepo(independentTasks);
 
     try {
+      skipLowApproval(r);
       await r.level();
       await writeTo(r, "T1", "src/file.ts", "one\n");
       await writeTo(r, "T2", "src/other.ts", "two\n");
@@ -78,7 +80,7 @@ describe("worktree land across tasks", () => {
       );
       assert.equal(
         defined(value.tasks[1]).commit,
-        r.git(["rev-parse", "HEAD"], r.integration)
+        await r.gitOut(["rev-parse", "HEAD"], r.integration)
       );
       assert.deepEqual(
         rows(r, "integrate", "done").map((row) => row.data["task"]),
@@ -94,9 +96,10 @@ describe("worktree land across tasks", () => {
   });
 
   it("keeps earlier tasks landed when a later task conflicts and resumes on rerun", async () => {
-    const r = await toolkitRepo(twoTasks);
+    const r = await checkRepo(twoTasks);
 
     try {
+      skipLowApproval(r);
       await r.level();
       await write(r, "T1", "one\n");
       await write(r, "T2", "two\n");
@@ -115,7 +118,7 @@ describe("worktree land across tasks", () => {
       assert.equal(ledgerEvidence(r).length, 0);
 
       fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
-      r.git(["add", "src/file.ts"], r.integration);
+      await r.gitOut(["add", "src/file.ts"], r.integration);
       assert.equal(await exited(r, ["worktree", "continue", "T2"]), 0);
 
       const resumed = await call(r, ["worktree", "land", "T1,T2"]);

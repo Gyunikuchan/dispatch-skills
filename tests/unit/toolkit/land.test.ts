@@ -5,23 +5,15 @@ import { describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { integrate } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { integrationRecord } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { candidateRef } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
-import {
-  call,
-  crashAt,
-  independentTasks,
-  ledgerEvidence,
-  landValue,
-  rows,
-  summaryOf,
-} from "../../e2e/helpers/land-fixture.ts";
+import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   listOf,
@@ -32,6 +24,15 @@ import {
 } from "../../helpers/guards.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
+import {
+  call,
+  crashAt,
+  independentTasks,
+  ledgerEvidence,
+  landValue,
+  rows,
+  summaryOf,
+} from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
 
 const PASS = 'node -e "process.exit(0)"';
@@ -71,7 +72,15 @@ const BOTH: Files = [
   ["T2", "src/other.ts", "two\n"],
 ];
 
-/** Each task writes its file in its own worktree and finishes with one candidate commit; the Git model cannot stage a working tree, so the records of the submit step are written here. */
+/** Runs only one step of `worktree land` for `task`, which leaves the records and commits that the step makes. */
+const landStep = async (r: CheckRepo, task: string, handler: Handler) => {
+  const done = await r.run(["worktree", "land", task], undefined, { handler });
+
+  assert.equal(done.exit, 0, JSON.stringify(done));
+  assert.equal(done.output.ok, true, JSON.stringify(done));
+};
+
+/** Each task writes its file in its own worktree and finishes with one candidate commit. */
 const submitted = async (r: CheckRepo, files: Files) => {
   skipLowApproval(r);
   await r.level();
@@ -87,69 +96,23 @@ const submitted = async (r: CheckRepo, files: Files) => {
       withFields({ path: text })
     );
 
-    const cwd = path.join(r.session, wtPath);
+    const target = path.join(r.session, wtPath, file);
 
-    fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
-    fs.writeFileSync(path.join(cwd, file), body);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, body);
 
-    const candidate = r.git.commit(cwd, task);
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the ref and the record of one task keep their order
-    await r.gitOut(["update-ref", candidateRef("test", task, 1), candidate]);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the ref and the record of one task keep their order
-    await appendRecords(
-      r.session,
-      {
-        kind: "writer",
-        by: "tool",
-        data: { phase: "finished", task, launch: 1, candidate },
-      },
-      r.deps
-    );
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the records of one task keep their order
+    await landStep(r, task, submit);
   }
 };
 
-/** The records that a finished pick leaves; the Git model has no cherry-pick, so the integration commit stands in for it and a landing skips the integrate step. */
+/** Every candidate is picked already, so a landing skips the submit and integrate steps. */
 const integrated = async (r: CheckRepo, files: Files) => {
   await submitted(r, files);
 
-  for (const [task, file, body] of files) {
-    r.commitInIntegration(file, body);
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each commit is the head when its record reads it
-    const commit = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-
-    const candidate = narrow(
-      defined(
-        foldLedger(r.session).records.findLast(
-          (row) => row.kind === "writer" && row.data["task"] === task
-        )?.data["candidate"],
-        "finished candidate"
-      ),
-      text
-    );
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the records of one task keep their order
-    await appendRecords(
-      r.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: `integrate-started:${task}:1:${candidate}`,
-        data: { phase: "started", task, candidate },
-      },
-      r.deps
-    );
-    // oxlint-disable-next-line eslint/no-await-in-loop -- the records of one task keep their order
-    await appendRecords(
-      r.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "done", task, commit },
-      },
-      r.deps
-    );
+  for (const [task] of files) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each pick starts from the head that the previous one left
+    await landStep(r, task, integrate);
   }
 };
 
@@ -451,39 +414,17 @@ describe("worktree land on the Git model", () => {
         defined(latest(foldLedger(r.session), "bind"), "bind")
       );
 
-      await appendRecords(
-        r.session,
-        {
-          kind: "edit",
-          by: "orchestrator",
-          key: "edit:stale",
-          data: {
-            artifact: "plan",
-            before: plan,
-            after: plan,
-            class: "non-intent",
-            affects: ["T1"],
-            rationale: "changed context",
-            diffRef: "none",
-          },
-        },
-        r.deps
-      );
+      await r.edit({
+        artifact: "plan",
+        before: plan,
+        after: plan,
+        class: "non-intent",
+        affects: ["T1"],
+        rationale: "changed context",
+        diffRef: "none",
+      });
 
-      const picks: string[][] = [];
-      const { run } = r.deps;
-
-      // The Git model has no cherry-pick: a pick attempt ends the landing with a fault, which proves the stale gate was passed.
-      r.deps.run = async (argv, options) => {
-        if (argv.includes("cherry-pick")) {
-          picks.push(argv);
-
-          return { exit: 1, stdout: "", stderr: "pick stopped" };
-        }
-
-        return await run(argv, options);
-      };
-
+      const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
       const stale = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(stale.exit, 4);
@@ -493,7 +434,7 @@ describe("worktree land on the Git model", () => {
       assert.ok(
         stale.envelope.summary.startsWith("integrate: stale-candidate")
       );
-      assert.equal(picks.length, 0);
+      assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
       assert.equal(rows(r, "ruling").length, 0);
 
       const acked = await call(r, [
@@ -504,8 +445,8 @@ describe("worktree land on the Git model", () => {
         "reviewed",
       ]);
 
-      assert.equal(acked.envelope.reason, "fault", JSON.stringify(acked));
-      assert.equal(picks.length, 1);
+      assert.equal(acked.exit, 0, JSON.stringify(acked));
+      assert.equal(rows(r, "integrate", "done").length, 1);
       assert.equal(defined(rows(r, "ruling")[0]).data["rationale"], "reviewed");
       assert.equal(defined(rows(r, "ruling")[0]).data["ruling"], "accepted");
     } finally {

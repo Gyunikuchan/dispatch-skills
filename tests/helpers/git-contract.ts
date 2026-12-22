@@ -1283,6 +1283,231 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
+    name: "commit and add stage and record the working tree",
+    ignored: ["ign"],
+    steps: [
+      write("a.txt", "one\n"),
+      write("b.txt", "bee\n"),
+      write("d/x.txt", "ex\n"),
+      commit("c1", "one"),
+      git(["commit", "-m", "nothing"], { exit: 1, stderr: "empty" }),
+      write("a.txt", "two\n"),
+      { remove: "main/b.txt" },
+      write("n.txt", "new\n"),
+      write("ign/i.txt", "ignored\n"),
+      git(["add", "a.txt", "b.txt"]),
+      git(["status", "--porcelain"], {
+        stdout: "M  a.txt\nD  b.txt\n?? n.txt\n",
+      }),
+      git(["diff", "--name-only", "--cached", "HEAD"], {
+        stdout: "a.txt\nb.txt\n",
+      }),
+      // The working tree is compared, whatever the index holds.
+      git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"], {
+        stdout: "a.txt\0b.txt\0",
+      }),
+      git(["add", "-A"]),
+      write("a.txt", "three\n"),
+      { remove: "main/d/x.txt" },
+      git(["ls-tree", "-r", "HEAD"], {
+        stdout:
+          "100644 blob <a1>\ta.txt\n100644 blob <b1>\tb.txt\n100644 blob <x1>\td/x.txt\n",
+      }),
+      git(["ls-files", "--stage"], {
+        stdout:
+          "100644 <a2> 0\ta.txt\n100644 <x1> 0\td/x.txt\n100644 <n1> 0\tn.txt\n",
+      }),
+      git(["ls-files", "-v"], { stdout: "H a.txt\nH d/x.txt\nH n.txt\n" }),
+      git(["diff-files", "--name-only"], { stdout: "a.txt\nd/x.txt\n" }),
+      git(["status", "--porcelain", "--no-renames"], {
+        stdout: "MM a.txt\nD  b.txt\n D d/x.txt\nA  n.txt\n",
+      }),
+      git(["status", "--porcelain=v2", "--no-renames"], {
+        stdout:
+          "1 MM N... 100644 100644 100644 <a1> <a2> a.txt\n" +
+          `1 D. N... 100644 000000 000000 <b1> ${ZERO} b.txt\n` +
+          "1 .D N... 100644 100644 000000 <x1> <x1> d/x.txt\n" +
+          `1 A. N... 000000 100644 100644 ${ZERO} <n1> n.txt\n`,
+      }),
+      git(
+        [
+          "diff",
+          "--name-only",
+          "--diff-filter=D",
+          "--no-renames",
+          "-z",
+          "HEAD",
+          "--",
+        ],
+        { stdout: "b.txt\0d/x.txt\0" }
+      ),
+      git(["write-tree"], { stdout: "<t2>\n" }),
+      git([
+        "commit",
+        "-m",
+        "subject",
+        "-m",
+        "body one\nbody two",
+        "-m",
+        "T: 1",
+      ]),
+      git(["rev-parse", "HEAD^{tree}"], { stdout: "<t2>\n" }),
+      git(["rev-parse", "HEAD^"], { stdout: "<c1>\n" }),
+      git(["log", "-1", "--format=%B"], {
+        stdout: "subject\n\nbody one\nbody two\n\nT: 1\n\n",
+      }),
+      git(["log", "-1", "--format=%s"], { stdout: "subject\n" }),
+      // The commit took the index, so the later edits stay unstaged.
+      git(["status", "--porcelain"], { stdout: " M a.txt\n D d/x.txt\n" }),
+      git(["add", "a.txt"]),
+      git(["commit", "-q", "--amend", "--no-edit"], { stdout: "" }),
+      git(["rev-parse", "HEAD^"], { stdout: "<c1>\n" }),
+      git(["log", "-1", "--format=%s"], { stdout: "subject\n" }),
+      git(["show", "HEAD:a.txt"], { stdout: "three\n" }),
+      git(["commit", "--amend", "-m", "other"]),
+      git(["log", "-1", "--format=%B"], { stdout: "other\n\n" }),
+      git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
+      git(["commit", "--allow-empty", "-m", "empty"]),
+      git(["rev-parse", "HEAD^"], { stdout: "<c2>\n" }),
+      git(["rev-parse", "HEAD^{tree}", "HEAD^^{tree}"], {
+        stdout: "<t3>\n<t3>\n",
+      }),
+    ],
+  },
+  {
+    name: "reset --soft moves HEAD and keeps the index and the files",
+    steps: [
+      ...twoCommits,
+      git(["write-tree"], { stdout: "<t2>\n" }),
+      git(["reset", "--soft", "<c1>"]),
+      git(["rev-parse", "HEAD"], { stdout: "<c1>\n" }),
+      git(["write-tree"], { stdout: "<t2>\n" }),
+      git(["status", "--porcelain"], { stdout: "M  a.txt\nA  b.txt\n" }),
+      { file: "main/a.txt", content: "two\n" },
+      git(["ls-files", "--others", "--exclude-standard"], { stdout: "" }),
+      git(["reset", "--soft", "<c2>"]),
+      git(["status", "--porcelain"], { stdout: "" }),
+      git(["reset", "--soft", "nope"], fails(128, "")),
+    ],
+  },
+  {
+    name: "cherry-pick -x takes the changes of a commit onto another",
+    steps: [
+      write("a.txt", "one\n"),
+      write("b.txt", "bee\n"),
+      write("d/x.txt", "ex\n"),
+      commit("c1", "one"),
+      git(["worktree", "add", "--detach", "<@w>", "<c1>"], { stderr: "text" }),
+      { write: "w/a.txt", content: "picked\n" },
+      { write: "w/n/new.txt", content: "new\n" },
+      { remove: "w/d/x.txt" },
+      git(["add", "-A"], { cwd: "w" }),
+      git(["commit", "-m", "work"], { cwd: "w" }),
+      git(["rev-parse", "HEAD"], { cwd: "w", stdout: "<w1>\n" }),
+      write("b.txt", "changed\n"),
+      commit("c2", "two"),
+      git(["cherry-pick", "-x", "<w1>"]),
+      git(["rev-parse", "HEAD^"], { stdout: "<c2>\n" }),
+      git(["log", "-1", "--format=%B"], {
+        stdout: "work\n\n(cherry picked from commit <w1>)\n\n",
+      }),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["status", "--porcelain"], { stdout: "" }),
+      { file: "main/a.txt", content: "picked\n" },
+      { file: "main/b.txt", content: "changed\n" },
+      { file: "main/n/new.txt", content: "new\n" },
+      { file: "main/d/x.txt", content: null },
+      { file: "main/d", content: null },
+      git(["cherry-pick", "--continue"], fails(128, "")),
+      git(["cherry-pick", "--abort"], fails(128, "")),
+      // A commit whose changes HEAD already holds stops the pick.
+      git(["rev-parse", "HEAD"], { stdout: "<c3>\n" }),
+      git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
+      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], { stdout: "<w1>\n" }),
+      git(["cherry-pick", "--abort"]),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["rev-parse", "HEAD"], { stdout: "<c3>\n" }),
+    ],
+  },
+  {
+    name: "a conflicting cherry-pick stops, continues once resolved or aborts",
+    steps: [
+      write("a.txt", "one\n"),
+      write("b.txt", "bee\n"),
+      write("c.txt", "sea\n"),
+      commit("c1", "one"),
+      git(["worktree", "add", "--detach", "<@w>", "<c1>"], { stderr: "text" }),
+      { write: "w/a.txt", content: "theirs\n" },
+      { write: "w/b.txt", content: "picked\n" },
+      { write: "w/new.txt", content: "new\n" },
+      git(["add", "-A"], { cwd: "w" }),
+      git(["commit", "-m", "work"], { cwd: "w" }),
+      git(["rev-parse", "HEAD"], { cwd: "w", stdout: "<w1>\n" }),
+      write("a.txt", "ours\n"),
+      commit("c2", "two"),
+      git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
+      git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], { stdout: "<w1>\n" }),
+      git(["diff", "--name-only", "--diff-filter=U", "-z"], {
+        stdout: "a.txt\0",
+      }),
+      git(["status", "--porcelain"], {
+        stdout: "UU a.txt\nM  b.txt\nA  new.txt\n",
+      }),
+      git(["write-tree"], fails(128, "")),
+      git(["cherry-pick", "--continue"], fails(128)),
+      git(["cherry-pick", "--abort"]),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
+      git(["status", "--porcelain"], { stdout: "" }),
+      git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
+      { file: "main/a.txt", content: "ours\n" },
+      { file: "main/b.txt", content: "bee\n" },
+      { file: "main/new.txt", content: null },
+      git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
+      write("a.txt", "resolved\n"),
+      git(["add", "a.txt"]),
+      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
+      git(["write-tree"], { stdout: "<merged>\n" }),
+      git(["add", "-A"]),
+      git(["-c", "core.editor=true", "cherry-pick", "--continue"], {
+        env: { GIT_EDITOR: "true" },
+      }),
+      git(["rev-parse", "HEAD^"], { stdout: "<c2>\n" }),
+      git(["rev-parse", "HEAD^{tree}"], { stdout: "<merged>\n" }),
+      git(["log", "-1", "--format=%B"], {
+        stdout: "work\n\n(cherry picked from commit <w1>)\n\n",
+      }),
+      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["status", "--porcelain"], { stdout: "" }),
+      git(["show", "HEAD:new.txt"], { stdout: "new\n" }),
+    ],
+  },
+  {
+    name: "a cherry-pick conflict marks both sides in the file",
+    steps: [
+      write("a.txt", "top\none\nend\n"),
+      commit("c1", "one"),
+      git(["worktree", "add", "--detach", "<@w>", "<c1>"], { stderr: "text" }),
+      { write: "w/a.txt", content: "top\ntheirs\nmore\nend\n" },
+      git(["add", "-A"], { cwd: "w" }),
+      git(["commit", "-m", "work"], { cwd: "w" }),
+      git(["rev-parse", "HEAD"], { cwd: "w", stdout: "<w1>\n" }),
+      write("a.txt", "top\nours\nend\n"),
+      commit("c2", "two"),
+      git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
+      git(["add", "a.txt"]),
+      git(["-c", "core.editor=true", "cherry-pick", "--continue"], {
+        env: { GIT_EDITOR: "true" },
+      }),
+      git(["show", "HEAD:a.txt"], {
+        stdout:
+          "top\n<<<<<<< HEAD\nours\n=======\ntheirs\nmore\n>>>>>>> <w1:7> (work)\nend\n",
+      }),
+    ],
+  },
+  {
     name: "worktree add checks out the files of the commit",
     steps: [
       write("a.txt", "one\n"),
@@ -1315,7 +1540,7 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
-    name: "diff answers the review packet's name, count and patch calls",
+    name: "diff answers the name, count and patch calls of the review packet and the counts of lane planning",
     steps: [
       write("a.txt", "one\n"),
       write("code.ts", "function f() {\n  1;\n  2;\n  3;\n  4;\n  old;\n}\n"),
@@ -1348,6 +1573,10 @@ export const scenarios: readonly Scenario[] = [
         ["diff", "--name-status", "-z", "-M", "-l0", "<c1>", "nope"],
         fails(128, "")
       ),
+      git(["diff", "--numstat", "--no-renames", "-z", "<c1>", "<c2>", "--"], {
+        stdout:
+          "2\t1\ta.txt\u00001\t1\tcode.ts\u00001\t1\td/x.txt\u00000\t1\tgone.txt\u00000\t1\tmoved.txt\u00001\t1\tskip/s.txt\u00001\t1\tsp ace.txt\u00001\t0\tto.txt\0",
+      }),
       git(
         [
           "diff",

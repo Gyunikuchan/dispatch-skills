@@ -10,7 +10,8 @@ import {
   numeric,
   text,
   withFields,
-} from "../helpers/guards.ts";
+} from "../../helpers/guards.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 import {
   summaryOf,
   call,
@@ -23,7 +24,7 @@ import {
   twoTasks,
   ledgerEvidence,
 } from "./helpers/land-fixture.ts";
-import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const PLAN_COMMANDS = [
   'node -e "process.exit(0)"',
@@ -35,8 +36,6 @@ const LANDED_ONCE = [
   "bind:",
   "confirm:",
   "level:",
-  "confirm:",
-  "approval:",
   "integrate:opened",
   "writer:launched",
   "writer:finished",
@@ -51,8 +50,6 @@ const CONFLICTED = [
   "bind:",
   "confirm:",
   "level:",
-  "confirm:",
-  "approval:",
   "integrate:opened",
   "writer:launched",
   "integrate:fix",
@@ -63,9 +60,10 @@ const CONFLICTED = [
 
 describe("worktree land", () => {
   it("lands a finished task and a later launch in one call each, with the records of one landing", async () => {
-    const landed = await toolkitRepo(twoTasks);
+    const landed = await checkRepo(twoTasks);
 
     try {
+      skipLowApproval(landed);
       await landed.level();
       await write(landed);
 
@@ -84,7 +82,7 @@ describe("worktree land", () => {
       assert.equal(summaryOf(one.envelope).check, "2 passed");
       assert.equal(
         summary.commit,
-        landed.git(["rev-parse", "HEAD"], landed.integration)
+        await landed.gitOut(["rev-parse", "HEAD"], landed.integration)
       );
 
       const checkValue = narrow(
@@ -111,7 +109,7 @@ describe("worktree land", () => {
 
       assert.deepEqual(shape(landed), LANDED_ONCE);
       assert.equal(
-        landed.git(["show", "HEAD:src/file.ts"], landed.integration),
+        await landed.gitOut(["show", "HEAD:src/file.ts"], landed.integration),
         "writer"
       );
 
@@ -135,9 +133,10 @@ describe("worktree land", () => {
   });
 
   it("stops at a conflict before the check and lands once the conflict is resolved", async () => {
-    const landed = await toolkitRepo();
+    const landed = await checkRepo();
 
     try {
+      skipLowApproval(landed);
       await landed.level();
       await write(landed);
       await conflictInIntegration(landed);
@@ -172,7 +171,7 @@ describe("worktree land", () => {
         path.join(landed.integration, "src/file.ts"),
         "resolved\n"
       );
-      landed.git(["add", "src/file.ts"], landed.integration);
+      await landed.gitOut(["add", "src/file.ts"], landed.integration);
       assert.equal(await exited(landed, ["worktree", "continue", "T1"]), 0);
 
       const resumed = await call(landed, ["worktree", "land", "T1"]);
@@ -189,9 +188,10 @@ describe("worktree land", () => {
   });
 
   it("recovers an interrupted pick and skips the recorded steps on a repeat", async () => {
-    const landed = await toolkitRepo();
+    const landed = await checkRepo();
 
     try {
+      skipLowApproval(landed);
       await landed.level();
       await write(landed);
 
@@ -207,7 +207,11 @@ describe("worktree land", () => {
       assert.equal(crashed.envelope.help, "worktree land");
       assert.equal(rows(landed, "integrate", "done").length, 0);
 
-      const head = landed.git(["rev-parse", "HEAD"], landed.integration);
+      const head = await landed.gitOut(
+        ["rev-parse", "HEAD"],
+        landed.integration
+      );
+
       const rerun = await call(landed, ["worktree", "land", "T1"]);
 
       assert.equal(rerun.exit, 0, JSON.stringify(rerun));
@@ -215,10 +219,13 @@ describe("worktree land", () => {
         submit: "skipped",
         integrate: "done",
       });
-      assert.equal(landed.git(["rev-parse", "HEAD"], landed.integration), head);
+      assert.equal(
+        await landed.gitOut(["rev-parse", "HEAD"], landed.integration),
+        head
+      );
       assert.deepEqual(shape(landed), LANDED_ONCE);
       assert.equal(
-        landed.git(["show", "HEAD:src/file.ts"], landed.integration),
+        await landed.gitOut(["show", "HEAD:src/file.ts"], landed.integration),
         "writer"
       );
 

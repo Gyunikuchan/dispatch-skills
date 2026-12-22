@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { parseJson } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../../skills/dispatch/scripts/toolkit/output.ts";
+import { addCriterion, planSource } from "../../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
   flag,
@@ -17,17 +18,8 @@ import {
   optional,
   text,
   withFields,
-} from "../../helpers/guards.ts";
-import { addCriterion, planSource } from "./toolkit-repo.ts";
-import type { toolkitRepo } from "./toolkit-repo.ts";
-
-export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
-// What the shared readers use of a repository, so the Git model fixtures of the unit tier fit too.
-interface Landed {
-  session: string;
-  deps: CliDeps;
-}
+} from "../../../helpers/guards.ts";
+import type { CheckRepo } from "./check-fixture.ts";
 
 const envelopeShape = withFields({
   ok: flag,
@@ -77,7 +69,7 @@ export const landValue = withFields({
 
 // The shared test helper drops `step` and `help`, so this call reads the raw envelope.
 export const call = async (
-  r: Landed,
+  r: CheckRepo,
   args: string[],
   hook?: CliDeps["hook"]
 ) => {
@@ -107,13 +99,13 @@ export const call = async (
   return { exit, envelope, value };
 };
 
-export const exited = async (r: Repo, args: string[]) => {
+export const exited = async (r: CheckRepo, args: string[]) => {
   const { exit } = await r.run(args);
 
   return exit;
 };
 
-export const shape = (r: Pick<Landed, "session">) =>
+export const shape = (r: Pick<CheckRepo, "session">) =>
   foldLedger(r.session).records.map((record) => {
     const { phase } = record.data;
 
@@ -121,7 +113,7 @@ export const shape = (r: Pick<Landed, "session">) =>
   });
 
 export const rows = (
-  r: Pick<Landed, "session">,
+  r: Pick<CheckRepo, "session">,
   kind: string,
   phase?: string
 ) =>
@@ -131,7 +123,11 @@ export const rows = (
       (phase === undefined || record.data.phase === phase)
   );
 
-export const write = async (r: Repo, task = "T1", content = "writer\n") => {
+export const write = async (
+  r: CheckRepo,
+  task = "T1",
+  content = "writer\n"
+) => {
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0, JSON.stringify(made));
@@ -158,7 +154,7 @@ export const crashAt = (point: string, nth = 1) => {
   };
 };
 
-export const conflictInIntegration = async (r: Repo) => {
+export const conflictInIntegration = async (r: CheckRepo) => {
   fs.writeFileSync(path.join(r.integration, "src/file.ts"), "integration\n");
 
   const prepared = await r.run(["worktree", "commit", "--reason", "prepare"]);
@@ -191,5 +187,5 @@ export const independentTasks = twoTasks.replace(
 
 assert.notEqual(independentTasks, twoTasks, "the T2 entry is in the plan");
 
-export const ledgerEvidence = (r: Pick<Landed, "session">) =>
+export const ledgerEvidence = (r: Pick<CheckRepo, "session">) =>
   rows(r, "evidence");

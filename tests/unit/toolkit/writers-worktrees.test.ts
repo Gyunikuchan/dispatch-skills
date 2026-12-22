@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   appendRecords,
   foldLedger,
@@ -12,6 +13,7 @@ import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
+  flag,
   narrow,
   numeric,
   text,
@@ -29,8 +31,8 @@ const blobId = (content: string) =>
 
 const isMessage = withFields({ message: text });
 
-const submitStep = async (r: CheckRepo) =>
-  await r.run(["worktree", "land", "T1"], undefined, { handler: submit });
+const submitStep = async (r: CheckRepo, hook?: CliDeps["hook"]) =>
+  await r.run(["worktree", "land", "T1"], hook, { handler: submit });
 
 const records = (r: CheckRepo) =>
   foldLedger(r.session).records.filter((record) => record.kind === "writer");
@@ -238,7 +240,7 @@ const failAfterGate = (at: string) => {
 describe("toolkit writer worktrees with a brief", () => {
   const BRIEF = ["worktree", "create", "T1", "--brief", "--host", "codex"];
 
-  const created = withFields({
+  const isCreated = withFields({
     task: text,
     launch: numeric,
     path: text,
@@ -257,7 +259,7 @@ describe("toolkit writer worktrees with a brief", () => {
 
     assert.equal(made.exit, 0, JSON.stringify(made));
 
-    const value = narrow(made.value, created);
+    const value = narrow(made.value, isCreated);
 
     assert.equal(value.launch, 1);
     assert.equal(value.briefPath, value.brief.path);
@@ -288,7 +290,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const rerun = await r.run(BRIEF);
 
     assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-    assert.equal(narrow(rerun.value, created).launch, 1);
+    assert.equal(narrow(rerun.value, isCreated).launch, 1);
     assert.equal(records(r).length, 1);
     assert.equal(launchPath(r), cwd);
     assert.deepEqual(briefFiles(r), ["T1-1.md"]);
@@ -337,5 +339,291 @@ describe("toolkit writer worktrees with a brief", () => {
 
     assert.equal(rendered.exit, 0, JSON.stringify(rendered));
     assert.equal(records(r).length, 1);
+  });
+
+  it("refuses until prerequisites integrate except relaunch or restore of an open launch", async (t) => {
+    const r = await checkRepo(twoTaskPlan("none"));
+
+    t.after(r.cleanup);
+
+    const created = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(created.exit, 0);
+
+    const cwd = launchPath(r);
+
+    fs.writeFileSync(path.join(r.root, "work.plan.md"), twoTaskPlan("T1"));
+
+    const relaunched = await r.run(["worktree", "create", "T2", "--relaunch"]);
+
+    assert.equal(relaunched.exit, 0, JSON.stringify(relaunched));
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+
+    const restored = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(restored.exit, 0, JSON.stringify(restored));
+    assert.equal(
+      narrow(restored.value, withFields({ restored: flag })).restored,
+      true
+    );
+    assert.equal(fs.existsSync(cwd), true);
+
+    // A fresh launch under a new prerequisite is refused without a trace;
+    // satisfying the prerequisite admits it.
+    const abandoned = await r.run([
+      "worktree",
+      "abandon",
+      "T2",
+      "--reason",
+      "stop",
+    ]);
+
+    assert.equal(abandoned.exit, 0);
+
+    skipLowApproval(r);
+    await r.level();
+
+    const before = foldLedger(r.session).lastSeq;
+
+    const refused = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused));
+    assert.equal(
+      refused.output.reason,
+      "prerequisite-pending",
+      JSON.stringify(refused)
+    );
+    assert.match(narrow(refused.value, isMessage).message, /\bT1\b/u);
+    assert.equal(foldLedger(r.session).lastSeq, before);
+    assert.equal(
+      fs.existsSync(path.join(r.session, ".state/worktrees/T2-2")),
+      false
+    );
+
+    const first = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(first.exit, 0);
+
+    fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "integrated\n");
+
+    const landed = await r.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+
+    const second = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(second.exit, 0);
+    assert.equal(
+      fs.readFileSync(path.join(launchPath(r), "src/file.ts"), "utf-8"),
+      "integrated\n"
+    );
+  });
+
+  it("refuses to adopt a crash worktree that predates a prerequisite and keeps it until removed", async (t) => {
+    const r = await checkRepo(twoTaskPlan("none"));
+
+    t.after(r.cleanup);
+
+    const crashed = await r.run(
+      ["worktree", "create", "T2"],
+      crash("create:after-add")
+    );
+
+    assert.equal(crashed.exit, 2);
+
+    const stale = path.join(r.session, ".state/worktrees/T2-1");
+
+    fs.writeFileSync(path.join(r.root, "work.plan.md"), twoTaskPlan("T1"));
+
+    skipLowApproval(r);
+    await r.level();
+
+    const first = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(first.exit, 0);
+
+    fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "integrated\n");
+
+    const landed = await r.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+
+    const refused = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused));
+    assert.equal(
+      refused.output.reason,
+      "stale-worktree",
+      JSON.stringify(refused)
+    );
+    assert.match(
+      narrow(refused.value, isMessage).message,
+      /untracked or ignored/u
+    );
+    assert.equal(fs.existsSync(stale), true);
+
+    await r.gitOut(["worktree", "remove", stale]);
+
+    const created = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(created.exit, 0);
+    assert.equal(
+      fs.readFileSync(path.join(stale, "src/file.ts"), "utf-8"),
+      "integrated\n"
+    );
+  });
+
+  it("refuses out of scope changes before committing and recovers committed submissions", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+
+    const created = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(created.exit, 0);
+
+    const cwd = launchPath(r);
+    const base = await r.gitOut(["rev-parse", "HEAD"], cwd);
+
+    fs.writeFileSync(path.join(cwd, "outside"), "outside");
+
+    const refused = await submitStep(r);
+
+    assert.equal(
+      refused.output.reason,
+      "out-of-scope",
+      JSON.stringify(refused)
+    );
+    assert.ok(
+      JSON.stringify(refused.value).includes("outside"),
+      JSON.stringify(refused)
+    );
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
+
+    fs.unlinkSync(path.join(cwd, "outside"));
+    fs.writeFileSync(path.join(cwd, "src/file.ts"), "submitted");
+
+    const interrupted = await submitStep(r, (at) => {
+      if (at === "submit:after-commit") {
+        fs.writeFileSync(path.join(cwd, "src/file.ts"), "later");
+
+        throw new Error("crash");
+      }
+    });
+
+    assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
+    assert.equal(
+      narrow(interrupted.value, isMessage).message,
+      "crash",
+      JSON.stringify(interrupted)
+    );
+
+    const committed = await r.gitOut(["rev-parse", "HEAD"], cwd);
+
+    const relaunched = await r.run(["worktree", "create", "T1", "--relaunch"]);
+
+    assert.equal(
+      relaunched.output.reason,
+      "submit-pending",
+      JSON.stringify(relaunched)
+    );
+
+    const abandoned = await r.run([
+      "worktree",
+      "abandon",
+      "T1",
+      "--reason",
+      "stop",
+    ]);
+
+    assert.equal(
+      abandoned.output.reason,
+      "submit-pending",
+      JSON.stringify(abandoned)
+    );
+
+    const recovered = await submitStep(r);
+
+    assert.equal(recovered.exit, 0, JSON.stringify(recovered));
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), committed);
+    assert.equal(
+      defined(records(r).at(-1), "recovered writer record").data["candidate"],
+      committed
+    );
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "src/file.ts"), "utf-8"),
+      "later"
+    );
+    assert.notEqual(await r.gitOut(["status", "--porcelain"], cwd), "");
+  });
+
+  it("soft resets an unrecorded submit whose committed diff exceeds ownership", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+
+    await r.run(["worktree", "create", "T1"]);
+
+    const cwd = launchPath(r);
+    const base = await r.gitOut(["rev-parse", "HEAD"], cwd);
+
+    fs.writeFileSync(path.join(cwd, "src/file.ts"), "submitted");
+
+    const interrupted = await submitStep(r, crash("submit:after-commit"));
+
+    assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
+    assert.equal(
+      narrow(interrupted.value, isMessage).message,
+      "crash",
+      JSON.stringify(interrupted)
+    );
+
+    fs.writeFileSync(path.join(cwd, "outside"), "outside");
+
+    await r.gitOut(["add", "outside"], cwd);
+    await r.gitOut(["commit", "--amend", "--no-edit"], cwd);
+
+    const refused = await submitStep(r);
+
+    assert.equal(refused.output.reason, "out-of-scope");
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "outside"), "utf-8"),
+      "outside"
+    );
+    assert.equal(
+      records(r).filter((record) => record.data.phase === "finished").length,
+      0
+    );
+  });
+
+  it("renders the brief of an open launch that has none on a briefed relaunch", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+    skipLowApproval(r);
+    await r.level();
+
+    const made = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(made.exit, 0);
+
+    const briefed = await r.run([
+      "worktree",
+      "create",
+      "T1",
+      "--brief",
+      "--host",
+      "codex",
+      "--relaunch",
+    ]);
+
+    assert.equal(briefed.exit, 0, JSON.stringify(briefed));
+    assert.equal(records(r).length, 1);
+    assert.equal(
+      fs.existsSync(path.join(r.session, ".state/briefs/T1-1.md")),
+      true
+    );
   });
 });

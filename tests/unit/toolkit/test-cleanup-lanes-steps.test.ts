@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
-import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   flag,
@@ -15,18 +15,18 @@ import {
   optional,
   text,
   withFields,
-} from "../helpers/guards.ts";
+} from "../../helpers/guards.ts";
+import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import type { CheckRepo } from "./helpers/check-fixture.ts";
+import {
+  copyDispatchRulesSources,
+  skipLowApproval,
+} from "./helpers/session.ts";
 import {
   cleanups,
   crashAfterCommit,
   hasCheckpoint,
 } from "./helpers/test-cleanup-fixture.ts";
-import type { Repo } from "./helpers/test-cleanup-fixture.ts";
-import {
-  planSource,
-  setupTestSkill,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
 
 // SECTION: Test cleanup classification
 // `brief test-cleanup` classifies the integration diff itself: a diff with no test path appends the skip checkpoint, any other diff renders the brief.
@@ -42,6 +42,32 @@ assert.notEqual(
   "the changed file heading is in the plan"
 );
 
+const SKILL_CONFIG = {
+  reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+};
+
+/** Points the fixture at a configured copy of the skill files a brief render reads, because the shipped skill root has no config in CI and the render then warns about it. */
+const configureSkill = (r: CheckRepo) => {
+  const source = r.deps.skillRoot;
+  const skill = path.join(r.root, ".scratch/skill");
+
+  fs.mkdirSync(skill, { recursive: true });
+  copyDispatchRulesSources(skill, source);
+
+  for (const file of ["spec-stage.md", "templates/test-cleanup-brief.md"]) {
+    fs.copyFileSync(
+      path.join(source, "references", file),
+      path.join(skill, "references", file)
+    );
+  }
+
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify(SKILL_CONFIG)
+  );
+  r.deps.skillRoot = skill;
+};
+
 const isClassified = withFields({
   skipped: flag,
   head: text,
@@ -53,11 +79,11 @@ const isClassified = withFields({
 });
 
 const openedWith = async (...files: string[]) => {
-  const r = await toolkitRepo(pinnedPlan);
+  const r = await checkRepo(pinnedPlan);
 
-  // NOTE: the shipped skill root has no config in CI and a brief render then warns about it; these cases render on a configured copy.
-  r.deps.skillRoot = setupTestSkill(r.deps, r.session);
+  configureSkill(r);
 
+  skipLowApproval(r);
   await r.level();
 
   const made = await r.run(["worktree", "create", "T1"]);
@@ -72,21 +98,18 @@ const openedWith = async (...files: string[]) => {
   }
 
   if (files.length > 0) {
-    r.git(["add", "."], r.integration);
-    r.git(["commit", "-m", "change"], r.integration);
+    r.git.commit(r.integration, "change");
   }
 
   return r;
 };
 
-const classify = async (
-  r: Repo,
-  base = r.git(["rev-parse", "HEAD"]),
-  integrationPath = r.integration
-) =>
+const classify = async (r: CheckRepo, base: string, integrationPath: string) =>
   await r.run([
     "brief",
     "test-cleanup",
+    "--host",
+    "codex",
     "--base",
     base,
     "--integration-path",
@@ -98,12 +121,12 @@ const isWarned = withFields({ warnings: optional(listOf(text)) });
 const warningsOf = (done: Awaited<ReturnType<typeof classify>>) =>
   narrow(defined(done.value), isWarned).warnings ?? [];
 
-const skipNotes = (r: Repo) =>
+const skipNotes = (r: CheckRepo) =>
   foldLedger(r.session).records.filter((row) =>
     row.key.startsWith("test-cleanup:skip:")
   );
 
-const briefFiles = (r: Repo) => {
+const briefFiles = (r: CheckRepo) => {
   const directory = path.join(r.session, ".state/briefs");
 
   return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
@@ -204,10 +227,11 @@ const lines = (count: number, label: string) =>
 
 /** An integration whose two new test files change 900 lines, and whose declared legacy test the integration never touches. */
 const integratedLarge = async () => {
-  const r = await toolkitRepo(lanePlan, { [legacyTest]: "legacy\n" });
+  const r = await checkRepo(lanePlan, { [legacyTest]: "legacy\n" });
 
-  r.deps.skillRoot = setupTestSkill(r.deps, r.session);
+  configureSkill(r);
 
+  skipLowApproval(r);
   await r.level();
 
   const made = await r.run(["worktree", "create", "T1"]);
@@ -255,10 +279,12 @@ const isLaneStep = withFields({
 });
 
 /** One `brief test-cleanup` call; `failed` lists the `--lane-failed` values. */
-const step = async (r: Repo, ...failed: string[]) => {
+const step = async (r: CheckRepo, ...failed: string[]) => {
   const done = await r.run([
     "brief",
     "test-cleanup",
+    "--host",
+    "codex",
     ...failed.flatMap((value) => ["--lane-failed", value]),
   ]);
 
@@ -268,7 +294,7 @@ const step = async (r: Repo, ...failed: string[]) => {
 };
 
 /** The lanes the next call launches as a wave. */
-const wave = async (r: Repo, ...failed: string[]) => {
+const wave = async (r: CheckRepo, ...failed: string[]) => {
   const next = await step(r, ...failed);
 
   return defined(next.lanes);
@@ -281,15 +307,16 @@ const writeLaneReport = (reportPath: string, data: JsonObject) => {
   );
 };
 
-const laneFolder = (r: Repo) => path.join(r.session, ".state/cleanup");
+const laneFolder = (r: CheckRepo) => path.join(r.session, ".state/cleanup");
 
-const head = (r: Repo) => r.git(["rev-parse", "HEAD"], r.integration);
+const head = async (r: CheckRepo) =>
+  await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
 test("lane-mode test cleanup launches a wave, recovers a lane that lost its handle, sweeps an untouched test and records one checkpoint that survives a crash", async () => {
   const r = await integratedLarge();
 
   try {
-    const before = head(r);
+    const before = await head(r);
     const first = await step(r);
 
     assert.equal(first.mode, "lane");
@@ -356,7 +383,7 @@ test("lane-mode test cleanup launches a wave, recovers a lane that lost its hand
     assert.equal(cleanups(r).length, 0);
     assert.ok(fs.existsSync(laneFolder(r)));
 
-    const committed = head(r);
+    const committed = await head(r);
 
     assert.notEqual(committed, before);
 
@@ -368,12 +395,9 @@ test("lane-mode test cleanup launches a wave, recovers a lane that lost its hand
     ]);
 
     assert.equal(retriedCommit.output.ok, true, JSON.stringify(retriedCommit));
-    assert.equal(head(r), committed);
+    assert.equal(await head(r), committed);
 
-    assert.equal(
-      r.git(["rev-list", "--count", `${before}..HEAD`], r.integration),
-      "1"
-    );
+    assert.equal(await r.gitOut(["rev-parse", "HEAD^"], r.integration), before);
 
     const [record] = cleanups(r);
 
@@ -415,13 +439,9 @@ test("worktree abort keeps the lane state because the opening continues, a commi
       "other\n"
     );
 
-    const submitted = await r.run(
-      ["worktree", "land", "T2"],
-      undefined,
-      true,
-      undefined,
-      { handler: submit }
-    );
+    const submitted = await r.run(["worktree", "land", "T2"], undefined, {
+      handler: submit,
+    });
 
     assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -31,24 +33,17 @@ test("a conflict of 60 paths keeps every path in the result file and the printed
 
   try {
     await s.open();
-    await s.launch("T1");
-    await s.finish("T1");
 
-    // The model holds no cherry-pick, so the pick stops with the unmerged paths that a real conflict leaves.
-    s.git.fail(
-      (args) => args.join(" ") === "rev-parse --verify CHERRY_PICK_HEAD",
-      {
-        exit: 1,
-      }
-    );
-    s.git.fail((args) => args[0] === "cherry-pick", {
-      exit: 1,
-      stderr: "CONFLICT",
-    });
-    s.git.fail((args) => args.includes("--diff-filter=U"), {
-      exit: 0,
-      stdout: `${PATHS.join("\0")}\0`,
-    });
+    const writer = await s.launch("T1");
+    const integration = path.join(s.f.session, ".state/worktrees/integration");
+
+    for (const file of PATHS) {
+      fs.writeFileSync(path.join(writer, file), "writer\n");
+      fs.writeFileSync(path.join(integration, file), "integration\n");
+    }
+
+    await s.finish("T1");
+    s.git.commit(integration, "conflicting change");
 
     s.f.lines.length = 0;
 

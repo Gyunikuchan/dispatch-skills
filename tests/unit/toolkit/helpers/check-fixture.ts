@@ -3,7 +3,10 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { parseJson } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import type { JsonValue } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type {
+  JsonObject,
+  JsonValue,
+} from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -255,6 +258,18 @@ export const checkRepo = async (
           by: "orchestrator",
           key: `level:${foldLedger(f.session).lastSeq}`,
           data: { level: value },
+        },
+        f.deps
+      ),
+    /** Appends an orchestrator `edit` record; without a change of the hash it only marks the affected tasks stale. */
+    edit: async (data: JsonObject) =>
+      await appendRecords(
+        f.session,
+        {
+          kind: "edit",
+          by: "orchestrator",
+          key: `edit:${foldLedger(f.session).lastSeq}`,
+          data,
         },
         f.deps
       ),

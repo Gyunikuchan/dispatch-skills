@@ -5,40 +5,10 @@ import { describe, it } from "node:test";
 
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
-import {
-  defined,
-  listOf,
-  narrow,
-  text,
-  withFields,
-} from "../helpers/guards.ts";
-import {
-  addCriterion,
-  planSource,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
-
-const twoTasks = addCriterion(
-  planSource
-    .replace(
-      "| T1 | File | Works | none | SC1 |",
-      "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
-    )
-    .replace(
-      "## Success Criteria",
-      "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
-    ),
-  {
-    id: "SC2",
-    title: "Other works",
-    evidence: "check",
-  }
-);
+import { listOf, narrow, text, withFields } from "../helpers/guards.ts";
+import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const SPECIAL = "src/fïle.ts";
 
@@ -101,23 +71,6 @@ const integrateStep = async (
     { handler: integrate }
   );
 
-const helperPlan = planSource.replace(
-  "### Checks & Seams\n",
-  "### Checks & Seams\n- Test paths: tests/old.test.ts, scripts/old-helper.mjs\n"
-);
-
-const helperFiles = {
-  "tests/old.test.ts": "old\n",
-  "tests/deep/other.spec.ts": "other\n",
-  "scripts/old-helper.mjs": "helper\n",
-  "src/keep.ts": "keep\n",
-};
-
-const restore = (r: Repo) => {
-  r.git(["checkout", "HEAD", "--", "."], r.integration);
-  r.git(["clean", "-fdq"], r.integration);
-};
-
 const crash = (point: string) => (at: string) => {
   if (at === point) {
     throw new Error("simulated crash");
@@ -125,56 +78,40 @@ const crash = (point: string) => (at: string) => {
 };
 
 describe("toolkit integrate step", () => {
-  it("gates picks and reconciles a completed pick once", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      const hash = await candidate(r);
-
-      await r.approve();
-
-      const crashed = await integrateStep(r, "T1", {
-        hook: crash("integrate:after-pick"),
-      });
-
-      assert.equal(crashed.exit, 2);
-
-      const integrated = await integrateStep(r, "T1");
-
-      assert.equal(integrated.exit, 0);
-      assert.equal(rows(r, "done").length, 1);
-      assert.ok(
-        r
-          .git(["log", "-1", "--format=%B"], r.integration)
-          .includes(`(cherry picked from commit ${hash})`)
-      );
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("faults with the subcommand and cwd when patch-id fails while it reconciles a pick", async () => {
+  it("tells an applied pick from one that never ran by patch-id, and faults with the subcommand and cwd when patch-id fails", async () => {
     const r = await toolkitRepo();
 
     try {
       await candidate(r);
       await r.approve();
 
+      const base = r.deps.run;
+      let broken = "cherry-pick";
+
+      r.deps.run = async (argv, opts) =>
+        argv[1] === broken
+          ? { exit: 1, stdout: "", stderr: `${broken} broke` }
+          : await base(argv, opts);
+
+      const unpicked = await integrateStep(r, "T1");
+
+      assert.equal(unpicked.exit, 2);
+
+      const start = r.git(["rev-parse", "HEAD"], r.integration);
+
+      broken = "";
+
+      // The recorded start has no pick behind it, so the retry must pick instead of taking HEAD for the applied candidate.
       const crashed = await integrateStep(r, "T1", {
         hook: crash("integrate:after-pick"),
       });
 
       assert.equal(crashed.exit, 2);
+      assert.equal(r.git(["rev-parse", "HEAD^"], r.integration), start);
 
       // Without Git's cherry-pick footer the reconcile compares patch IDs instead.
       r.git(["commit", "--amend", "-m", "pick without footer"], r.integration);
-
-      const base = r.deps.run;
-
-      r.deps.run = async (argv, opts) =>
-        argv[1] === "patch-id"
-          ? { exit: 1, stdout: "", stderr: "patch-id broke" }
-          : await base(argv, opts);
+      broken = "patch-id";
 
       const failed = await integrateStep(r, "T1");
 
@@ -186,427 +123,16 @@ describe("toolkit integrate step", () => {
         failed.output.summary
       );
       assert.equal(rows(r, "done").length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("retries a recorded start before the pick", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await candidate(r);
-
-      const base = r.deps.run;
-
-      let stopped = false;
-
-      r.deps.run = async (argv, opts) => {
-        if (argv[1] === "cherry-pick" && argv[2] === "-x" && !stopped) {
-          stopped = true;
-
-          throw new Error("before pick");
-        }
-
-        return await base(argv, opts);
-      };
-
-      const failed = await integrateStep(r, "T1");
-
-      assert.equal(failed.exit, 2);
-
-      const integrated = await integrateStep(r, "T1");
-
-      assert.equal(integrated.exit, 0);
-      assert.equal(rows(r, "done").length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("recovers continue after a resolved conflict commit", async () => {
-    const r = await toolkitRepo(twoTasks);
-
-    try {
-      await r.level();
-      await candidate(r);
-      await candidate(r, "T2", "second\n");
-
-      fs.writeFileSync(
-        path.join(r.integration, "src/file.ts"),
-        "integration\n"
-      );
-
-      const prepared = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "prepare conflict",
-      ]);
-
-      assert.equal(prepared.exit, 0);
-
-      const conflict = await integrateStep(r, "T1");
-
-      assert.equal(conflict.exit, 0);
-      assert.equal(conflict.output.reason, "conflict");
-      assert.deepEqual(
-        narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
-        ["src/file.ts"]
-      );
-
-      const repeated = await integrateStep(r, "T1");
-
-      assert.equal(repeated.output.reason, "conflict");
-
-      const unresolved = await r.run(["worktree", "continue", "T1"]);
-
-      assert.equal(unresolved.output.reason, "unresolved-conflict");
-
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
-
-      r.git(["add", "src/file.ts"], r.integration);
-
-      const before = r.git(["write-tree"], r.integration);
-
-      const beforeHead = r.git(["rev-parse", "HEAD"], r.integration);
-
-      const ledger = foldLedger(r.session);
-
-      const continueWrong = await r.run(["worktree", "continue", "T2"]);
-
-      assert.equal(continueWrong.output.reason, "wrong-task");
-
-      const abortWrong = await r.run([
-        "worktree",
-        "abort",
-        "T2",
-        "--reason",
-        "wrong",
-      ]);
-
-      assert.equal(abortWrong.output.reason, "wrong-task");
-      assert.equal(r.git(["write-tree"], r.integration), before);
-      assert.deepEqual(foldLedger(r.session), ledger);
-      assert.equal(r.git(["rev-parse", "HEAD"], r.integration), beforeHead);
-
-      const crashed = await r.run(
-        ["worktree", "continue", "T1"],
-        crash("continue:after-commit")
-      );
-
-      assert.equal(crashed.exit, 2);
 
       const head = r.git(["rev-parse", "HEAD"], r.integration);
 
-      const recovered = await r.run(["worktree", "continue", "T1"]);
+      broken = "";
 
-      assert.equal(recovered.exit, 0);
+      const recovered = await integrateStep(r, "T1");
+
+      assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
       assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
       assert.equal(rows(r, "done").length, 1);
-      assert.equal(rows(r, "abandoned").length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("acknowledges staleness and rejects a dirty integration tree", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await candidate(r);
-
-      const bind = defined(
-        foldLedger(r.session).records.find((record) => record.kind === "bind"),
-        "bind record"
-      );
-
-      const hashes = currentHashes(r.root, bind);
-
-      await r.edit({
-        artifact: "plan",
-        before: hashes.plan,
-        after: hashes.plan,
-        class: "non-intent",
-        affects: ["T1"],
-        rationale: "changed context",
-        diffRef: "none",
-      });
-
-      const stale = await integrateStep(r, "T1");
-
-      assert.equal(stale.output.reason, "stale-candidate");
-
-      fs.writeFileSync(path.join(r.integration, "extra"), "dirty");
-
-      const dirty = await integrateStep(r, "T1", { ackStale: "reviewed" });
-
-      assert.equal(dirty.output.reason, "integration-dirty");
-
-      fs.rmSync(path.join(r.integration, "extra"));
-
-      const integrated = await integrateStep(r, "T1", { ackStale: "reviewed" });
-
-      assert.equal(integrated.exit, 0);
-
-      const ruling = defined(
-        foldLedger(r.session).records.find(
-          (record) => record.kind === "ruling"
-        ),
-        "ruling record"
-      );
-
-      assert.equal(ruling.data["rationale"], "reviewed");
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("aborts conflicts and pending candidates while preserving their commits", async () => {
-    const r = await toolkitRepo(twoTasks);
-
-    try {
-      await r.level();
-
-      const hash = await candidate(r);
-      const other = await candidate(r, "T2", "second\n");
-
-      fs.writeFileSync(
-        path.join(r.integration, "src/file.ts"),
-        "integration\n"
-      );
-
-      const prepared = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "conflict",
-      ]);
-
-      assert.equal(prepared.exit, 0);
-
-      await integrateStep(r, "T1");
-
-      const aborted = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "reject",
-      ]);
-
-      assert.equal(aborted.exit, 0);
-
-      const hashes = currentHashes(
-        r.root,
-        defined(
-          foldLedger(r.session).records.find(
-            (record) => record.kind === "bind"
-          ),
-          "bind record"
-        )
-      );
-
-      await r.edit({
-        artifact: "plan",
-        before: hashes.plan,
-        after: hashes.plan,
-        class: "non-intent",
-        affects: ["T2"],
-        rationale: "changed context",
-        diffRef: "none",
-      });
-
-      const stale = await integrateStep(r, "T2");
-
-      assert.equal(stale.output.reason, "stale-candidate");
-
-      const abortedOther = await r.run([
-        "worktree",
-        "abort",
-        "T2",
-        "--reason",
-        "reject",
-      ]);
-
-      assert.equal(abortedOther.exit, 0);
-      assert.equal(
-        r.git(["rev-parse", "refs/dispatch/test/abandoned/T1-1"]),
-        hash
-      );
-      assert.equal(
-        r.git(["rev-parse", "refs/dispatch/test/abandoned/T2-1"]),
-        other
-      );
-
-      const repeated = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "again",
-      ]);
-
-      assert.equal(repeated.output.reason, "no-candidate");
-
-      const made = await r.run(["worktree", "create", "T1"]);
-
-      assert.equal(made.exit, 0);
-
-      const { path: wtPath } = narrow(made.value, withFields({ path: text }));
-
-      assert.equal(
-        r.git(["rev-parse", "HEAD"], path.join(r.session, wtPath)),
-        r.git(["rev-parse", "HEAD"], r.integration)
-      );
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("records already applied candidates when abort follows a pick crash", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await candidate(r);
-
-      await integrateStep(r, "T1", { hook: crash("integrate:after-pick") });
-
-      const aborted = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "recover",
-      ]);
-
-      assert.equal(aborted.output.reason, "already-integrated");
-      assert.equal(rows(r, "done").length, 1);
-      assert.equal(rows(r, "abandoned").length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("recovers fix records only from matching fix trailers", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.run(["worktree", "create", "T1"]);
-
-      const empty = await r.run(["worktree", "commit", "--reason", "fix"]);
-
-      assert.equal(empty.output.reason, "no-changes");
-
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fixed\n");
-
-      const crashed = await r.run(
-        ["worktree", "commit", "--reason", "fix"],
-        crash("commit:after-commit")
-      );
-
-      assert.equal(crashed.exit, 2);
-
-      const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-      const fixed = await r.run(["worktree", "commit", "--reason", "fix"]);
-
-      assert.equal(fixed.exit, 0);
-      assert.equal(rows(r, "fix").length, 1);
-      assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
-
-      r.git(
-        ["commit", "--allow-empty", "-m", "fix(dispatch): other"],
-        r.integration
-      );
-
-      const other = await r.run(["worktree", "commit", "--reason", "other"]);
-
-      assert.equal(other.output.reason, "no-changes");
-      assert.equal(rows(r, "fix").length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("commits a helper cleanup only for deleted test paths", async () => {
-    const r = await toolkitRepo(helperPlan, helperFiles);
-
-    try {
-      await r.run(["worktree", "create", "T1"]);
-
-      const run = async () =>
-        await r.run([
-          "worktree",
-          "commit",
-          "--helper-cleanup",
-          "--reason",
-          "drop stale helpers",
-        ]);
-
-      const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-      const empty = await run();
-
-      assert.equal(empty.output.reason, "no-changes");
-
-      // Each attempt writes and removes paths in the integration checkout, then expects the scope refusal.
-      const attempts: [string, Record<string, string>, string[]][] = [
-        ["a modified test path", { "tests/old.test.ts": "edited\n" }, []],
-        ["an added test path", { "tests/new.test.ts": "new\n" }, []],
-        ["a deleted non-test path", {}, ["src/keep.ts"]],
-        [
-          "a deleted test path beside a deleted non-test path",
-          {},
-          ["tests/old.test.ts", "src/keep.ts"],
-        ],
-      ];
-
-      for (const [label, writes, removes] of attempts) {
-        for (const [file, body] of Object.entries(writes)) {
-          fs.writeFileSync(path.join(r.integration, file), body);
-        }
-
-        for (const file of removes) {
-          fs.rmSync(path.join(r.integration, file));
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each attempt runs against the one integration checkout
-        const refused = await run();
-
-        assert.equal(
-          refused.output.reason,
-          "helper-cleanup-out-of-scope",
-          label
-        );
-        assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head, label);
-        assert.equal(rows(r, "helper-cleanup").length, 0, label);
-        restore(r);
-      }
-
-      fs.rmSync(path.join(r.integration, "tests/old.test.ts"));
-      fs.rmSync(path.join(r.integration, "tests/deep/other.spec.ts"));
-      fs.rmSync(path.join(r.integration, "scripts/old-helper.mjs"));
-
-      const done = await run();
-
-      assert.equal(done.exit, 0, JSON.stringify(done.output));
-
-      const commit = r.git(["rev-parse", "HEAD"], r.integration);
-
-      assert.notEqual(commit, head);
-      assert.equal(
-        r.git(["log", "-1", "--format=%s"], r.integration),
-        "fix(dispatch): drop stale helpers"
-      );
-      assert.deepEqual(
-        rows(r, "helper-cleanup").map((row) => row.data),
-        [{ phase: "helper-cleanup", commit, reason: "drop stale helpers" }]
-      );
-      assert.equal(rows(r, "fix").length, 0);
     } finally {
       r.cleanup();
     }

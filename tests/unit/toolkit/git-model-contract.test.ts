@@ -89,7 +89,20 @@ test("git-model: unmodelled argv throws", async () => {
   );
 
   const unmodelled = [
-    ["add", "-A"],
+    ["add", "."],
+    ["add", "-u"],
+    ["commit"],
+    ["commit", "-am", "all"],
+    ["commit", "-m", "kept", "--amend", "--no-edit"],
+    ["log", "-2", "--format=%B"],
+    ["log", "-1", "--format=%H"],
+    ["reset", "--hard", first],
+    ["reset", "-q", first],
+    ["cherry-pick", first],
+    ["cherry-pick", "--skip"],
+    // A merge has no single change to pick.
+    ["cherry-pick", "-x", merged],
+    ["-c", "core.editor=vi", "commit", "-m", "x"],
     ["rev-list", "--count", "HEAD"],
     // A merge makes Git's order depend on dates, so only `--first-parent` or one commit is modelled.
     ["rev-list", merged],
@@ -98,6 +111,7 @@ test("git-model: unmodelled argv throws", async () => {
     ["diff", "--raw", "--no-abbrev", "HEAD", "--"],
     ["diff", "--cached", "--name-only", first, second],
     ["diff", "--name-only", first, second, "--", "a.txt"],
+    ["diff", "--numstat", "--no-renames", "-z", first, second, "--", "a.txt"],
     ["ls-files", "--others", "--ignored"],
     ["ls-files", "--cached"],
     ["config", "--get", "core.sparsecheckout"],
@@ -111,7 +125,7 @@ test("git-model: unmodelled argv throws", async () => {
     ["rev-parse", "--git-common-dir"],
     ["rev-parse", "HEAD:a.txt"],
     ["read-tree", "-m", "HEAD"],
-    // The default index equals HEAD, so a tree other than HEAD's is out of reach.
+    // The checkout's own index takes no other tree this way.
     ["read-tree", `${first}^{tree}`],
     ["status", "--porcelain", "--branch"],
     ["branch", "--list"],
@@ -125,7 +139,7 @@ test("git-model: unmodelled argv throws", async () => {
     ["ls-tree", "-r", "-l", first],
   ];
 
-  // Only `add -A` into a temporary index is modelled: the repository's own index stays equal to HEAD.
+  // A temporary index takes only `add -A`.
   await assert.rejects(
     model.run(["git", "add", "-A", "--", "a.txt"], {
       cwd: dir,

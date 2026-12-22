@@ -150,7 +150,7 @@ const revListOptions = (
 };
 
 // SECTION: review diffs
-// The argv forms of the review diff packet; no other option mix is modelled.
+// The argv forms of the review diff packet.
 const PACKET_OPTIONS = [
   "--no-color",
   "--no-ext-diff",
@@ -164,12 +164,25 @@ const PACKET_FORMS = {
   patch: ["--submodule=short", ...PACKET_OPTIONS],
 };
 
+// The changed-line counts that lane planning reads: the packet's counts with fewer options and no pathspec.
+const LANE_COUNTS = ["--numstat", "--no-renames", "-z"];
+
 // The format, the two revisions and the excluding pathspecs of a packet call; undefined for any other argv.
 const packetCall = (
   args: readonly string[]
 ):
   | { format: string; from: string; to: string; specs: string[] }
   | undefined => {
+  if (LANE_COUNTS.every((arg, at) => args[at] === arg)) {
+    const [from = "-", to = "-", ...end] = args.slice(LANE_COUNTS.length);
+
+    return end.join(" ") === "--" &&
+      !from.startsWith("-") &&
+      !to.startsWith("-")
+      ? { format: "counts", from, to, specs: [] }
+      : undefined;
+  }
+
   const found = Object.entries(PACKET_FORMS).find(([, form]) =>
     form.every((arg, at) => args[at] === arg)
   );
@@ -241,11 +254,97 @@ const changedBlock = (before: readonly string[], after: readonly string[]) => {
     : { start, removed, added };
 };
 
+// Both sides' text of a base range that two changes overlap in, with the shared text around it; undefined when Git could merge the two or split the conflict.
+const conflictText = (
+  [base, ours, theirs]: readonly [Buffer, Buffer, Buffer],
+  label: string
+) => {
+  // A change that `changedBlock` cannot place counts as one that overlaps nothing.
+  const placed = (side: Buffer) => {
+    const lines = linesOf(side);
+    const block = changedBlock(linesOf(base), lines);
+    const start = block?.start ?? 0;
+
+    return {
+      lines,
+      start,
+      end: start + (block?.removed.length ?? 0),
+      grown: (block?.added.length ?? 0) - (block?.removed.length ?? 0),
+    };
+  };
+
+  const [left, right] = [placed(ours), placed(theirs)];
+  const start = Math.min(left.start, right.start);
+  const end = Math.max(left.end, right.end);
+  const mine = left.lines.slice(start, end + left.grown);
+  const other = right.lines.slice(start, end + right.grown);
+  const shared = linesOf(base);
+
+  return Math.max(left.start, right.start) < Math.min(left.end, right.end) &&
+    !mine.some((row) => other.includes(row)) &&
+    [base, ours, theirs].every((side) => !isBinary(side) && side.at(-1) === 10)
+    ? [
+        ...shared.slice(0, start),
+        "<<<<<<< HEAD\n",
+        ...mine,
+        "=======\n",
+        ...other,
+        `>>>>>>> ${label}\n`,
+        ...shared.slice(end),
+      ].join("")
+    : undefined;
+};
+
+// A commit message as `-m` leaves it: no trailing blanks, no blank lines around it and one between paragraphs.
+const cleanMessage = (text: string) =>
+  text
+    .replaceAll(/[ \t]+$/gmu, "")
+    .replaceAll(/\n{3,}/gu, "\n\n")
+    .replaceAll(/^\n+|\n+$/gu, "");
+
+const COMMIT_FLAGS = new Set(["-q", "--amend", "--no-edit", "--allow-empty"]);
+
+// The `commit` options the model holds; undefined for any other.
+const commitOptions = (args: readonly string[]) => {
+  const paragraphs = args.filter((_, at) => args[at - 1] === "-m");
+  const flags = args.filter((arg, at) => arg !== "-m" && args[at - 1] !== "-m");
+  const message = cleanMessage(paragraphs.join("\n\n"));
+  const amend = flags.includes("--amend");
+  const kept = flags.includes("--no-edit");
+
+  // Exactly one message source: `-m`, or the amended commit under `--no-edit`.
+  return args.at(-1) !== "-m" &&
+    flags.every((flag) => COMMIT_FLAGS.has(flag)) &&
+    (kept ? amend && paragraphs.length === 0 : message !== "")
+    ? {
+        amend,
+        quiet: flags.includes("-q"),
+        allowEmpty: flags.includes("--allow-empty"),
+        message: kept ? undefined : message,
+      }
+    : undefined;
+};
+
 // Git ends a name that holds a space with a tab.
 const headerName = (side: string) => (side.includes(" ") ? `${side}\t` : side);
 
 const linesOf = (bytes: Buffer) =>
   bytes.toString("utf-8").match(/[^\n]*\n|[^\n]+$/gu) ?? [];
+
+const modeOf = (present: boolean) => (present ? "100644" : "000000");
+
+// The status letter of a path between two trees.
+const letterOf = (before: string | undefined, after: string | undefined) => {
+  if (before === after) {
+    return ".";
+  }
+
+  if (before === undefined) {
+    return "A";
+  }
+
+  return after === undefined ? "D" : "M";
+};
 
 const isBinary = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
 
@@ -402,6 +501,12 @@ interface Checkout {
   // The name of the administrative entry under `.git/worktrees`; it orders `worktree list`.
   admin: string;
   head: Head;
+  // The tree the checkout's own index holds; undefined while that is HEAD's tree.
+  index?: string | undefined;
+  // The paths a stopped pick left unmerged.
+  unmerged?: ReadonlySet<string> | undefined;
+  // The pick in progress: the commit of `CHERRY_PICK_HEAD` and the message its commit takes.
+  pick?: { commit: string; message: string } | undefined;
 }
 
 /** A canned answer for matching argv; see `fail`. */
@@ -438,8 +543,9 @@ const indexFile = (cwd: string, env: NodeJS.ProcessEnv | undefined) => {
  * HEAD (a branch or a commit), its working tree is the files under it, and
  * objects and refs live in one store that every checkout shares. Status, diff
  * and rev-parse output is computed from that state, so a test edits the
- * checkout with `fs` as it would a real one. The index is modelled as equal to
- * HEAD, or as a named tree for a temporary index file (`GIT_INDEX_FILE`).
+ * checkout with `fs` as it would a real one. An index is a tree: each checkout
+ * has its own, which follows HEAD until a command stages into it, and a temporary
+ * index file (`GIT_INDEX_FILE`) has another. No repository hook runs.
  * Unmodelled commands, options and revision syntax throw.
  * `tests/helpers/git-contract.ts` pins the behaviour against real Git.
  */
@@ -562,6 +668,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
   };
 
+  const setIndex = (checkout: Checkout, tree: string) => {
+    checkout.index = tree === headTree(checkout) ? undefined : tree;
+  };
+
   const register = (dir: string, head: Head, linked: boolean) => {
     const taken = new Set(
       [...checkouts.values()].flatMap((one) => (one.linked ? [one.admin] : []))
@@ -574,7 +684,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       admin = `${base}${n}`;
     }
 
-    const checkout = { dir: posix(dir), linked, admin, head };
+    const checkout: Checkout = { dir: posix(dir), linked, admin, head };
     checkouts.set(keyOf(dir), checkout);
 
     return checkout;
@@ -666,6 +776,35 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
   const snapshot = (cwd: string) => writeTree(blobsOf(workingFiles(cwd)));
 
+  /** Writes the blobs of `names` in `entries` to the checkout, and removes a name it does not hold with the folders that this empties. */
+  const writeOut = (
+    dir: string,
+    entries: ReadonlyMap<string, string>,
+    names: readonly string[]
+  ) => {
+    for (const name of names) {
+      const file = path.join(dir, ...name.split("/"));
+      const blob = entries.get(name);
+
+      if (blob === undefined) {
+        fs.rmSync(file, { force: true });
+
+        for (
+          let parent = path.dirname(file);
+          keyOf(parent) !== keyOf(dir) &&
+          fs.existsSync(parent) &&
+          fs.readdirSync(parent).length === 0;
+          parent = path.dirname(parent)
+        ) {
+          fs.rmSync(parent, { recursive: true });
+        }
+      } else {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, blobs.get(blob) ?? Buffer.alloc(0));
+      }
+    }
+  };
+
   const checkOut = (dir: string, commit: string | undefined) => {
     fs.mkdirSync(dir, { recursive: true });
 
@@ -686,6 +825,12 @@ export const gitModel = (ignored: readonly string[] = []) => {
       const id = headCommit(checkout);
 
       return id === undefined ? undefined : found(id);
+    }
+
+    if (name === "CHERRY_PICK_HEAD") {
+      return checkout.pick === undefined
+        ? undefined
+        : found(checkout.pick.commit);
     }
 
     if (FULL_ID.test(name)) {
@@ -819,11 +964,12 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
 
   // SECTION: status
-  // Working-tree state against HEAD; tracked changes come first, then untracked paths, as Git lists them.
+  // HEAD against the index (`staged`) and the index against the working tree (`unstaged`); tracked paths come first, then untracked ones, as Git lists them.
   // Without `all`, a directory that holds no tracked file shows as one `dir/` entry.
   const status = (cwd: string, checkout: Checkout, all = true) => {
     const head = treeOf(headCommit(checkout));
-    const working = blobsOf(workingFiles(cwd));
+    const index = indexEntries(checkout, undefined);
+    const working = blobsOf(workingFiles(cwd, true));
 
     const collapse = (name: string) => {
       const parts = name.split("/");
@@ -835,7 +981,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       for (let depth = 1; depth < parts.length; depth += 1) {
         const dir = `${parts.slice(0, depth).join("/")}/`;
 
-        if (![...head.keys()].some((tracked) => tracked.startsWith(dir))) {
+        if (![...index.keys()].some((tracked) => tracked.startsWith(dir))) {
           return dir;
         }
       }
@@ -843,24 +989,31 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return name;
     };
 
-    const entries = changed(head, working).map((name) => ({
-      name: head.has(name) ? name : collapse(name),
-      blob: head.get(name),
-      state: (() => {
-        if (!head.has(name)) {
-          return "untracked";
-        }
+    const names = [...new Set([...head.keys(), ...index.keys()])].toSorted();
 
-        return working.has(name) ? "modified" : "deleted";
-      })(),
-    }));
+    const tracked = names.flatMap((name) => {
+      const [old, now] = [head.get(name), index.get(name)];
+      const unmerged = checkout.unmerged?.has(name) === true;
+      const staged = letterOf(old, now);
 
-    return [
-      ...new Map(entries.map((entry) => [entry.name, entry] as const)).values(),
-    ].toSorted(
-      (left, right) =>
-        Number(left.state === "untracked") - Number(right.state === "untracked")
-    );
+      const unstaged =
+        now === undefined ? "." : letterOf(now, working.get(name));
+
+      return unmerged || staged !== "." || unstaged !== "."
+        ? [{ name, old, now, unmerged, staged, unstaged }]
+        : [];
+    });
+
+    const untracked = [
+      ...new Set(
+        [...working.keys()]
+          .filter((name) => !index.has(name) && !isIgnored(name))
+          .toSorted()
+          .map(collapse)
+      ),
+    ];
+
+    return { tracked, untracked };
   };
 
   const statusText = (
@@ -869,23 +1022,32 @@ export const gitModel = (ignored: readonly string[] = []) => {
     version: "v1" | "v2",
     end: string,
     all: boolean
-  ) =>
-    status(cwd, checkout, all)
-      .map(({ name, blob, state }) => {
-        if (state === "untracked") {
-          return `${version === "v2" ? "?" : "??"} ${name}${end}`;
-        }
+  ) => {
+    const { tracked, untracked } = status(cwd, checkout, all);
+
+    return [
+      ...tracked.map(({ name, old, now, unmerged, staged, unstaged }) => {
+        const xy = unmerged ? "UU" : `${staged}${unstaged}`;
 
         if (version === "v1") {
-          return `${state === "modified" ? " M" : " D"} ${name}${end}`;
+          return `${xy.replaceAll(".", " ")} ${name}${end}`;
         }
 
-        const [xy, worktreeMode] =
-          state === "modified" ? [".M", "100644"] : [".D", "000000"];
+        const modes = [
+          modeOf(old !== undefined),
+          modeOf(now !== undefined),
+          modeOf(now !== undefined && unstaged !== "D"),
+        ].join(" ");
 
-        return `1 ${xy} N... 100644 100644 ${worktreeMode} ${blob} ${blob} ${name}${end}`;
-      })
-      .join("");
+        return unmerged
+          ? unmodelled(["status", "--porcelain=v2"])
+          : `1 ${xy} N... ${modes} ${old ?? ZERO} ${now ?? ZERO} ${name}${end}`;
+      }),
+      ...untracked.map(
+        (name) => `${version === "v2" ? "?" : "??"} ${name}${end}`
+      ),
+    ].join("");
+  };
 
   // SECTION: commands
   const STATUS_OPTIONS = new Set([
@@ -908,6 +1070,15 @@ export const gitModel = (ignored: readonly string[] = []) => {
       (format !== "--porcelain" && format !== "--porcelain=v2") ||
       !rest.every((arg) => STATUS_OPTIONS.has(arg))
     ) {
+      return unmodelled(["status", ...args]);
+    }
+
+    const staged = new Set(
+      status(cwd, checkout).tracked.map((one) => one.staged)
+    );
+
+    // Git pairs a staged deletion and addition into a rename.
+    if (!rest.includes("--no-renames") && staged.has("A") && staged.has("D")) {
       return unmodelled(["status", ...args]);
     }
 
@@ -1425,8 +1596,9 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
 
     if (file === undefined) {
-      // The default index is modelled as equal to HEAD.
-      return tree === headTree(checkout)
+      // Only a read that leaves the checkout's own index as it is.
+      return tree === indexTree(checkout, undefined) &&
+        checkout.unmerged === undefined
         ? ok()
         : unmodelled(["read-tree", ...args]);
     }
@@ -1437,10 +1609,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return ok();
   };
 
-  // The tree the index holds: a temporary index file's tree, else HEAD's (the default index is modelled equal to HEAD).
+  // The tree the index holds: a temporary index file's tree, else the checkout's own. An unmerged path keeps its HEAD blob there.
   const indexTree = (checkout: Checkout, file: string | undefined) => {
     if (file === undefined) {
-      return headTree(checkout);
+      return checkout.index ?? headTree(checkout);
     }
 
     return fs.existsSync(file)
@@ -1448,8 +1620,16 @@ export const gitModel = (ignored: readonly string[] = []) => {
       : EMPTY_TREE;
   };
 
+  const indexEntries = (
+    checkout: Checkout,
+    file: string | undefined
+  ): ReadonlyMap<string, string> =>
+    trees.get(indexTree(checkout, file)) ?? new Map<string, string>();
+
   const writeTreeCommand = (checkout: Checkout, file: string | undefined) =>
-    ok(`${indexTree(checkout, file)}\n`);
+    file === undefined && checkout.unmerged !== undefined
+      ? fatal("git-write-tree: error building trees")
+      : ok(`${indexTree(checkout, file)}\n`);
 
   const commitTree = (checkout: Checkout, args: readonly string[]) => {
     const [spec, ...rest] = args;
@@ -1657,6 +1837,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     "--ita-visible-in-index",
     "--name-only",
     "--raw",
+    "--diff-filter=D",
   ]);
 
   // A tree-ish (a commit or a tree) as its path-to-blob map.
@@ -1667,6 +1848,22 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return at?.kind === "commit" || at?.kind === "tree"
       ? trees.get(id ?? "")
       : undefined;
+  };
+
+  // `diff --name-only --diff-filter=U` names the unmerged paths.
+  const unmergedNames = (checkout: Checkout, args: readonly string[]) => {
+    const end = args.includes("-z") ? "\0" : "\n";
+
+    return args.every((arg) =>
+      ["--name-only", "--diff-filter=U", "-z"].includes(arg)
+    ) && args.includes("--name-only")
+      ? ok(
+          [...(checkout.unmerged ?? [])]
+            .toSorted()
+            .map((name) => `${name}${end}`)
+            .join("")
+        )
+      : unmodelled(["diff", ...args]);
   };
 
   // oxlint-disable-next-line eslint/complexity -- mirrors the diff comparison modes and their option grammar.
@@ -1682,16 +1879,23 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return packetDiff(checkout, packet, args);
     }
 
+    if (args.includes("--diff-filter=U")) {
+      return unmergedNames(checkout, args);
+    }
+
     const stop = args.indexOf("--");
     const options = stop === -1 ? args : args.slice(0, stop);
     const flags = options.filter((arg) => arg.startsWith("-"));
     const operands = options.filter((arg) => !arg.startsWith("-"));
     const cached = flags.includes("--cached");
     const raw = flags.includes("--raw");
+    const deleted = flags.includes("--diff-filter=D");
     const index = indexFile(cwd, env);
 
     if (
       (stop !== -1 && stop !== args.length - 1) ||
+      (operands.length < 2 && checkout.unmerged !== undefined) ||
+      (deleted && (raw || !flags.includes("--no-renames"))) ||
       flags.some((flag) => !DIFF_FLAGS.has(flag)) ||
       raw === flags.includes("--name-only") ||
       (raw && !flags.includes("--no-abbrev")) ||
@@ -1726,14 +1930,14 @@ export const gitModel = (ignored: readonly string[] = []) => {
     let after: ReadonlyMap<string, string>;
 
     if (cached) {
-      after =
-        trees.get(indexTree(checkout, index)) ?? new Map<string, string>();
+      after = indexEntries(checkout, index);
     } else if (operands.length === 2) {
       after =
         treeIshOf(checkout, operands[1] ?? "") ?? new Map<string, string>();
     } else {
       // Only paths the index tracks are compared; an untracked file is not part of the diff.
-      const tracked = treeOf(headCommit(checkout));
+      const tracked = indexEntries(checkout, undefined);
+
       const working = blobsOf(workingFiles(cwd, true));
 
       after = new Map([...working].filter(([name]) => tracked.has(name)));
@@ -1749,34 +1953,77 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     return ok(
       changed(before, after)
+        .filter((name) => !deleted || !after.has(name))
         .map((name) => `${name}${end}`)
         .join("")
     );
   };
 
-  // SECTION: temporary index commands
+  // SECTION: index commands
   // `add -A` makes the index match the working tree: tracked files follow their working copy, new files join unless ignored, missing files leave.
-  const addAll = (
+  const add = (
     cwd: string,
     checkout: Checkout,
     args: readonly string[],
     file: string | undefined
   ) => {
-    if (file === undefined || args.length !== 1 || args[0] !== "-A") {
-      return unmodelled(["add", ...args]);
-    }
-
-    const before =
-      trees.get(indexTree(checkout, file)) ?? new Map<string, string>();
+    const before = indexEntries(checkout, file);
 
     const working = blobsOf(workingFiles(cwd, true));
+
+    if (args.length !== 1 || args[0] !== "-A") {
+      return file === undefined
+        ? addFiles(checkout, args, before, working)
+        : unmodelled(["add", ...args]);
+    }
 
     const next = new Map(
       [...working].filter(([name]) => before.has(name) || !isIgnored(name))
     );
 
-    storeIndex(file, writeTree(next));
-    unrefreshed.delete(keyOf(file));
+    if (file === undefined) {
+      setIndex(checkout, writeTree(next));
+      checkout.unmerged = undefined;
+    } else {
+      storeIndex(file, writeTree(next));
+      unrefreshed.delete(keyOf(file));
+    }
+
+    return ok();
+  };
+
+  // `add <file>...` stages the working copy or the removal of each named file; folders and patterns are out of scope.
+  const addFiles = (
+    checkout: Checkout,
+    names: readonly string[],
+    before: ReadonlyMap<string, string>,
+    working: ReadonlyMap<string, string>
+  ) => {
+    const next = new Map(before);
+    const unmerged = new Set(checkout.unmerged);
+
+    if (
+      names.length === 0 ||
+      names.some(
+        (name) => !(before.has(name) || (working.has(name) && !isIgnored(name)))
+      )
+    ) {
+      return unmodelled(["add", ...names]);
+    }
+
+    for (const name of names) {
+      const blob = working.get(name);
+      unmerged.delete(name);
+
+      if (blob === undefined) {
+        next.delete(name);
+      } else {
+        next.set(name, blob);
+      }
+    }
+
+    setIndex(checkout, writeTree(next));
+    checkout.unmerged = unmerged.size === 0 ? undefined : unmerged;
 
     return ok();
   };
@@ -1807,8 +2054,11 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return unmodelled(["diff-files", ...args]);
     }
 
-    const entries =
-      trees.get(indexTree(checkout, file)) ?? new Map<string, string>();
+    if (file === undefined && checkout.unmerged !== undefined) {
+      return unmodelled(["diff-files", ...args]);
+    }
+
+    const entries = indexEntries(checkout, file);
 
     const working = blobsOf(workingFiles(cwd, true));
     const stale = file !== undefined && unrefreshed.has(keyOf(file));
@@ -1847,7 +2097,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       args.every((arg) => arg === "-v" || arg === "-z")
     ) {
       return ok(
-        [...treeOf(headCommit(checkout)).keys()]
+        [...indexEntries(checkout, undefined).keys()]
           .toSorted()
           .map((name) => `H ${name}${end}`)
           .join("")
@@ -1858,10 +2108,11 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     if (
       staged &&
+      checkout.unmerged === undefined &&
       args.every((arg) => arg === "--stage" || arg === "-s" || arg === "-z")
     ) {
       return ok(
-        [...(trees.get(indexTree(checkout, indexFile(cwd, env))) ?? new Map())]
+        [...indexEntries(checkout, indexFile(cwd, env))]
           .toSorted(([left], [right]) => (left < right ? -1 : 1))
           .map(([name, blob]) => `100644 ${blob} 0\t${name}${end}`)
           .join("")
@@ -2021,6 +2272,263 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
+  // SECTION: commits
+  // The first line Git prints for a new commit; the change counts below it are left out.
+  const committed = (checkout: Checkout, id: string) => {
+    const [subject = ""] = (commits.get(id)?.message ?? "").split("\n");
+
+    const branchName =
+      checkout.head.ref === undefined
+        ? "detached HEAD"
+        : shortBranch(checkout.head.ref);
+
+    return `[${branchName} ${id.slice(0, SHORT)}] ${subject}\n`;
+  };
+
+  // Commits the index on `parents` and ends any pick.
+  const commitIndex = (
+    checkout: Checkout,
+    parents: readonly string[],
+    message: string
+  ) => {
+    const id = writeCommit(indexTree(checkout, undefined), parents, message);
+
+    advance(checkout, id);
+    checkout.index = undefined;
+    checkout.pick = undefined;
+
+    return id;
+  };
+
+  const commitCommand = (checkout: Checkout, args: readonly string[]) => {
+    const options = commitOptions(args);
+    const head = headCommit(checkout);
+
+    // A commit in the middle of a pick takes its author and state from the pick.
+    if (options === undefined || checkout.pick !== undefined) {
+      return unmodelled(["commit", ...args]);
+    }
+
+    const { amend, quiet, allowEmpty, message } = options;
+    const amended = amend ? commits.get(head ?? "") : undefined;
+
+    if (amend && amended === undefined) {
+      return fatal("You have nothing to amend.");
+    }
+
+    if (!amend && !allowEmpty && checkout.index === undefined) {
+      return silent(1, "nothing to commit\n");
+    }
+
+    const id = commitIndex(
+      checkout,
+      amended?.parents ?? (head === undefined ? [] : [head]),
+      message ?? amended?.message ?? ""
+    );
+
+    return ok(quiet ? "" : committed(checkout, id));
+  };
+
+  // `log -1` prints the whole message or the subject of HEAD.
+  const log = (checkout: Checkout, args: readonly string[]) => {
+    const [count, format, ...extra] = args;
+    const message = commits.get(headCommit(checkout) ?? "")?.message;
+
+    if (
+      count !== "-1" ||
+      (format !== "--format=%B" && format !== "--format=%s") ||
+      extra.length > 0
+    ) {
+      return unmodelled(["log", ...args]);
+    }
+
+    if (message === undefined) {
+      return fatal("your current branch does not have any commits yet");
+    }
+
+    const [paragraph = ""] = message.split("\n\n");
+
+    return ok(
+      format === "--format=%B"
+        ? `${message}\n\n`
+        : `${paragraph.replaceAll("\n", " ")}\n`
+    );
+  };
+
+  // `reset --soft` moves HEAD and leaves the index and the files.
+  const reset = (checkout: Checkout, args: readonly string[]) => {
+    const [mode, spec, ...extra] = args;
+
+    if (
+      mode !== "--soft" ||
+      spec === undefined ||
+      extra.length > 0 ||
+      checkout.pick !== undefined
+    ) {
+      return unmodelled(["reset", ...args]);
+    }
+
+    const id = commitOf(checkout, spec);
+
+    if (id === undefined) {
+      return fatal(`ambiguous argument '${spec}': unknown revision`);
+    }
+
+    const index = indexTree(checkout, undefined);
+
+    advance(checkout, id);
+    setIndex(checkout, index);
+
+    return ok();
+  };
+
+  // `cherry-pick -x`: a path that only the pick changed takes its blob; a path both sides changed stops the pick when the changes overlap.
+  // oxlint-disable-next-line eslint/complexity -- one branch per outcome of a path.
+  const pick = (cwd: string, checkout: Checkout, spec: string) => {
+    const argv = ["cherry-pick", "-x", spec];
+    const id = commitOf(checkout, spec);
+    const picked = commits.get(id ?? "");
+    const head = headCommit(checkout);
+
+    if (id === undefined || picked === undefined) {
+      return fatal(`bad revision '${spec}'`);
+    }
+
+    const ours = treeOf(head);
+    const base = treeOf(picked.parents[0]);
+    const theirs = treeOf(id);
+    const touched = changed(base, theirs);
+    const working = blobsOf(workingFiles(cwd, true));
+
+    if (
+      head === undefined ||
+      picked.parents.length !== 1 ||
+      picked.message.includes("\n") ||
+      checkout.pick !== undefined ||
+      checkout.index !== undefined ||
+      touched.some((name) => working.get(name) !== ours.get(name))
+    ) {
+      return unmodelled(argv);
+    }
+
+    const [subject = ""] = picked.message.split("\n");
+    const label = `${id.slice(0, SHORT)} (${subject})`;
+    const next = new Map(ours);
+    const conflicts = new Map<string, string>();
+
+    for (const name of touched) {
+      const [old, mine, other] = [base, ours, theirs].map((side) =>
+        side.get(name)
+      );
+
+      if (mine === old) {
+        if (other === undefined) {
+          next.delete(name);
+        } else {
+          next.set(name, other);
+        }
+      } else if (mine !== other) {
+        const [one, two, three] = [old, mine, other].map((blob) =>
+          blobs.get(blob ?? "")
+        );
+
+        const body =
+          one === undefined || two === undefined || three === undefined
+            ? undefined
+            : conflictText([one, two, three], label);
+
+        conflicts.set(name, body ?? unmodelled(argv));
+      }
+    }
+
+    const message = `${picked.message}\n\n(cherry picked from commit ${id})`;
+
+    writeOut(cwd, next, changed(ours, next));
+    setIndex(checkout, writeTree(next));
+
+    if (conflicts.size > 0) {
+      for (const [name, body] of conflicts) {
+        fs.writeFileSync(path.join(cwd, ...name.split("/")), body);
+      }
+
+      checkout.unmerged = new Set(conflicts.keys());
+      checkout.pick = { commit: id, message };
+
+      return {
+        exit: 1,
+        stdout: [...conflicts.keys()]
+          .map(
+            (name) =>
+              `Auto-merging ${name}\nCONFLICT (content): Merge conflict in ${name}\n`
+          )
+          .join(""),
+        stderr: `error: could not apply ${id.slice(0, SHORT)}... ${subject}\n`,
+      };
+    }
+
+    // A pick that changes nothing stops for the user to decide.
+    if (checkout.index === undefined) {
+      checkout.pick = { commit: id, message };
+
+      return {
+        exit: 1,
+        stdout: "nothing to commit\n",
+        stderr: "The previous cherry-pick is now empty\n",
+      };
+    }
+
+    return ok(committed(checkout, commitIndex(checkout, [head], message)));
+  };
+
+  const cherryPick = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[]
+  ) => {
+    const [mode = "", spec, ...extra] = args;
+    const head = headCommit(checkout);
+
+    if (mode === "-x" && spec !== undefined && extra.length === 0) {
+      return pick(cwd, checkout, spec);
+    }
+
+    if (args.length !== 1 || !["--continue", "--abort"].includes(mode)) {
+      return unmodelled(["cherry-pick", ...args]);
+    }
+
+    if (checkout.pick === undefined || head === undefined) {
+      return fatal("no cherry-pick or revert in progress");
+    }
+
+    if (mode === "--abort") {
+      const index = indexEntries(checkout, undefined);
+
+      const before = treeOf(head);
+
+      writeOut(cwd, before, [
+        ...new Set([...changed(before, index), ...(checkout.unmerged ?? [])]),
+      ]);
+
+      checkout.index = undefined;
+      checkout.unmerged = undefined;
+      checkout.pick = undefined;
+
+      return ok();
+    }
+
+    if (checkout.unmerged !== undefined) {
+      return fatal("Exiting because of an unresolved conflict.");
+    }
+
+    if (checkout.index === undefined) {
+      return unmodelled(["cherry-pick", ...args]);
+    }
+
+    return ok(
+      committed(checkout, commitIndex(checkout, [head], checkout.pick.message))
+    );
+  };
+
   // SECTION: worktrees
   // oxlint-disable-next-line eslint/complexity -- mirrors the three `worktree add` forms and their refusals.
   const worktreeAdd = (
@@ -2164,7 +2672,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       );
     }
 
-    if (!force && status(dir, registered).length > 0) {
+    if (!force && statusText(dir, registered, "v1", "", true) !== "") {
       return fatal(
         `'${posix(dir)}' contains modified or untracked files, use --force to delete it`
       );
@@ -2215,7 +2723,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
     env: NodeJS.ProcessEnv | undefined,
     args: readonly string[]
   ): Result => {
-    const [command = "", ...rest] = args;
+    // An editor that accepts the message as it is changes nothing here.
+    const [command = "", ...rest] =
+      args[0] === "-c" && args[1] === "core.editor=true" ? args.slice(2) : args;
+
     const checkout = checkoutOf(cwd);
 
     if (checkout === undefined) {
@@ -2238,7 +2749,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       }
 
       case "add": {
-        return addAll(cwd, checkout, rest, indexFile(cwd, env));
+        return add(cwd, checkout, rest, indexFile(cwd, env));
       }
 
       case "update-index": {
@@ -2259,6 +2770,22 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
       case "diff": {
         return diff(cwd, checkout, env, rest);
+      }
+
+      case "commit": {
+        return commitCommand(checkout, rest);
+      }
+
+      case "log": {
+        return log(checkout, rest);
+      }
+
+      case "reset": {
+        return reset(checkout, rest);
+      }
+
+      case "cherry-pick": {
+        return cherryPick(cwd, checkout, rest);
       }
 
       case "commit-tree": {
@@ -2372,6 +2899,9 @@ export const gitModel = (ignored: readonly string[] = []) => {
       );
 
       advance(checkout, id);
+      checkout.index = undefined;
+      checkout.unmerged = undefined;
+      checkout.pick = undefined;
 
       return id;
     },

@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { hasCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { narrow, text, withFields } from "../../helpers/guards.ts";
-import { snapshot } from "./repo-snapshot.ts";
-import { planSource, toolkitRepo } from "./toolkit-repo.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { hasCleanupCheckpoint } from "../../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { narrow, text, withFields } from "../../../helpers/guards.ts";
+import { checkRepo, planSource } from "./check-fixture.ts";
+import type { CheckRepo } from "./check-fixture.ts";
+import { skipLowApproval } from "./session.ts";
 
-// Shared fixtures of the test-cleanup e2e files: an integration at the checked, landed state and the cleanup payload helpers.
+// Shared fixtures of the test-cleanup files: an integration at the checked, landed state and the cleanup payload helpers.
 export const target = "tests/step.test.ts";
 
 const source = planSource.replace(
@@ -19,12 +20,10 @@ const source = planSource.replace(
 
 assert.notEqual(source, planSource, "the changed file heading is in the plan");
 
-export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
+export const integrated = async () => {
+  const r = await checkRepo(source);
 
-// Each call gets its own copy of one build.
-const integratedState = snapshot("test-cleanup-integrated", async () => {
-  const r = await toolkitRepo(source);
-
+  skipLowApproval(r);
   await r.level();
 
   const made = await r.run(["worktree", "create", "T1"]);
@@ -46,16 +45,10 @@ const integratedState = snapshot("test-cleanup-integrated", async () => {
 
   assert.equal(checked.output.ok, true);
 
-  return { r };
-});
-
-export const integrated = async () => {
-  const { r } = await integratedState();
-
   return r;
 };
 
-export const cleanupFile = (r: Repo, data: JsonObject) => {
+const cleanupFile = (r: CheckRepo, data: JsonObject) => {
   const file = path.join(r.session, "cleanup.json");
 
   fs.writeFileSync(file, JSON.stringify(data));
@@ -64,9 +57,9 @@ export const cleanupFile = (r: Repo, data: JsonObject) => {
 };
 
 export const commit = async (
-  r: Repo,
+  r: CheckRepo,
   data: JsonObject,
-  hook?: Parameters<Repo["run"]>[1],
+  hook?: Parameters<CheckRepo["run"]>[1],
   reason: string[] = ["--reason", "remove step tests"]
 ) =>
   await r.run(
@@ -74,7 +67,7 @@ export const commit = async (
     hook
   );
 
-export const cleanups = (r: Repo) =>
+export const cleanups = (r: CheckRepo) =>
   foldLedger(r.session).records.filter(
     (row) => row.data.phase === "test-cleanup"
   );
@@ -83,21 +76,21 @@ export const removal = { deleted: 2, merged: 1 };
 
 export const zeroCounts = { deleted: 0, merged: 0 };
 
-export const hasCheckpoint = async (r: Repo) =>
+export const hasCheckpoint = async (r: CheckRepo) =>
   await hasCleanupCheckpoint(
     foldLedger(r.session),
     r.deps,
     r.integration,
-    r.git(["rev-parse", "HEAD"], r.integration)
+    await r.gitOut(["rev-parse", "HEAD"], r.integration)
   );
 
 export const noReason: string[] = [];
 
-export const crashAfterCommit: Parameters<Repo["run"]>[1] = (point) => {
+export const crashAfterCommit: Parameters<CheckRepo["run"]>[1] = (point) => {
   if (point === "commit:after-commit") {
     throw new Error("crash");
   }
 };
 
-export const subject = (r: Repo) =>
-  r.git(["log", "-1", "--format=%s"], r.integration);
+export const subject = async (r: CheckRepo) =>
+  await r.gitOut(["log", "-1", "--format=%s"], r.integration);
