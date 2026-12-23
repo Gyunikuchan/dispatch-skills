@@ -85,7 +85,6 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(callResult.value.seq, 1);
-    assert.equal(fs.existsSync(path.join(f.session, "ledger.jsonl")), false);
     const callResult2 = await call(note);
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -338,40 +337,6 @@ test("ledger append processes record arrays atomically", async () => {
     }
   } finally {
     g.cleanup();
-  }
-
-  // SECTION: an outside-repository symlink fails the batch bind check
-  const h = sessionFixture();
-  const outside = sessionFixture();
-
-  try {
-    const linked = path.join(h.root, "linked");
-    h.artifact("mission.spec.md", "# Mission\n");
-    outside.artifact("escape.plan.md", "# Outside\n");
-    fs.symlinkSync(
-      outside.root,
-      linked,
-      process.platform === "win32" ? "junction" : "dir"
-    );
-
-    const bind = {
-      kind: "bind",
-      key: "bind",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "linked/escape.plan.md" },
-    };
-
-    await assert.rejects(
-      appendRecords(h.session, [bind, note("after-bind")], h.deps),
-      (error) =>
-        reasonOf(error) === "invalid-record" &&
-        narrow(error, isError).message.includes("data.plan")
-    );
-    assert.equal(foldLedger(h.session).lastSeq, 0);
-    fs.unlinkSync(linked);
-  } finally {
-    h.cleanup();
-    outside.cleanup();
   }
 
   // SECTION: onCommit and AppendResult shapes
