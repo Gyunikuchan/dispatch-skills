@@ -32,7 +32,7 @@ import {
   targetSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewSnapshot } from "./review-state.ts";
-import { launches } from "./writers.ts";
+import { latestFinishedLaunch } from "./writers.ts";
 
 // NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
@@ -301,9 +301,7 @@ export const captureReviewTarget = async (
   } else if (target === "task") {
     requireBoundPlan(current, "Review of a task needs a bound plan");
 
-    const launch = launches(current, requested).findLast(
-      (entry) => "finished" in entry
-    );
+    const launch = latestFinishedLaunch(current, requested);
 
     if (!launch) {
       throw new ToolError(
