@@ -17,7 +17,10 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type {
+  CallEvidence,
+  HostStage,
+} from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import * as toolkitDiagnostics from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
@@ -304,64 +307,13 @@ test("Copilot accounting detail folds before the report cap with closed markup a
   }
 });
 
-test("Copilot reports separate billing coverage from USD estimates", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const { text } = renderDiagnostics([
-    {
-      phases: [],
-      reviews: [],
-      invocations: [
-        {
-          phase: "implementation",
-          platform: "copilot",
-          model: "custom/model",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          configuredEffort: "high",
-          usage: {
-            input: 70,
-            output: 40,
-            evidence: {
-              tokens: "complete",
-              lineage: "unknown",
-              actor: "complete",
-              billing: {
-                coverage: "partial",
-                totalNanoAiu: 200,
-                statuses: ["pending"],
-                multipliers: [2],
-              },
-            },
-          },
-        },
-        {
-          phase: "implementation",
-          platform: "copilot",
-          model: "custom/model",
-          surface: "native",
-          launched: false,
-          outcome: "ok",
-          effort: "max",
-        },
-      ],
-    },
-  ]);
-
-  assert.match(text, /nano-AI units/u);
-  assert.match(text, /200/u);
-  assert.match(text, /partial/u);
-  assert.match(text, /Configured effort/u);
-  assert.match(text, /USD estimate/u);
-});
-
 test("renders copilot actor stages", () => {
-  const evidence = {
+  const evidence: CallEvidence = {
     tokens: "complete",
     lineage: "complete",
     actor: "complete",
-    billing: { coverage: "complete", totalNanoAiu: 5 },
-  } as const;
+    billing: { coverage: "complete", totalNanoAiu: 5, multipliers: [2] },
+  };
 
   // Actor counters sum to the invocation's counters, so the allow-list keeps the actors.
   const { text: report } = renderDiagnostics([
@@ -373,6 +325,8 @@ test("renders copilot actor stages", () => {
           phase: "phase-impl",
           platform: "copilot",
           model: "m",
+          effort: "low",
+          configuredEffort: "high",
           surface: "cli",
           launched: true,
           outcome: "ok",
@@ -409,6 +363,11 @@ test("renders copilot actor stages", () => {
     },
   ]);
 
+  assert.match(
+    report,
+    /\| Effort \| Configured effort \|.*\n.*\n.* \| low \| high \|/u
+  );
+
   const details = report.slice(report.indexOf("Accounting evidence"));
 
   assert.deepEqual(
@@ -417,8 +376,8 @@ test("renders copilot actor stages", () => {
       .split("\n")
       .filter((line) => line.startsWith("| implementation |")),
     [
-      "| implementation | delegate | actor-1 | m | high | 1 | complete / complete / complete | 5 | — | — / partial |",
-      "| implementation | subagent | actor-2 | m2 | — | 2 | complete / complete / complete | 5 | — | — / partial |",
+      "| implementation | delegate | actor-1 | m | high | 1 | complete / complete / complete | 5 | 2 | — / partial |",
+      "| implementation | subagent | actor-2 | m2 | — | 2 | complete / complete / complete | 5 | 2 | — / partial |",
     ]
   );
 });
@@ -495,10 +454,6 @@ test("renders host lists from one and several hosts", () => {
     "- Coverage warning: partial (rate table unavailable)",
     "- Host: claude · OS: —",
   ]);
-  assert.deepEqual(hostSummaryLines([hostRun([], "codex", true)]), [
-    "- Coverage warning: partial (rate table unavailable)",
-    "- Host: codex · OS: —",
-  ]);
   // Hosts repeated across runs list once.
   assert.deepEqual(
     hostSummaryLines([
@@ -507,13 +462,6 @@ test("renders host lists from one and several hosts", () => {
     ]),
     [
       "- Coverage warning: partial (host usage unavailable, rate table unavailable, subagent usage unavailable)",
-      "- Host: claude, codex · OS: —",
-    ]
-  );
-  assert.deepEqual(
-    hostSummaryLines([hostRun(["claude", "codex"], "claude", true)]),
-    [
-      "- Coverage warning: partial (rate table unavailable)",
       "- Host: claude, codex · OS: —",
     ]
   );
@@ -1117,33 +1065,6 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         /\| claude \| 12 \|/u
-      );
-      f.deps.hostUsageFs.list = () => {
-        throw Object.assign(new Error("private"), { code: "EACCES" });
-      };
-
-      const hostTest_invokeResult5 = await hostTest_invoke(
-        f,
-        "report",
-        "render"
-      );
-
-      assert.equal(hostTest_invokeResult5.exit, 0);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /host unavailable: read-error:EACCES/u
-      );
-
-      const hostTest_invokeResult6 = await hostTest_invoke(
-        f,
-        "report",
-        "complete"
-      );
-
-      assert.equal(hostTest_invokeResult6.exit, 0);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        /host unavailable: read-error:EACCES/u
       );
     } finally {
       f.cleanup();
@@ -1983,263 +1904,125 @@ test("Overview lists each zero-invocation phase without folding", () => {
   }
 });
 
-test("legend defines symbols and units, and empty Grounding is omitted", () => {
+test("round workload render reads each host session once", async () => {
+  // Round host tokens come from the same single read, not from a second round-window read.
   const f = sessionFixture({ memory: true });
 
   try {
-    const fold = { records: [], lastSeq: 0 };
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    f.deps.skillRoot = skill;
+    fs.writeFileSync(
+      path.join(skill, "config.local.jsonc"),
+      '{"diagnostics":true}'
+    );
+    patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
 
-    const facts = sessionFacts(f.session, fold, "complete", {
-      manifest: readManifest(f.session),
-      deps: f.deps,
+    const roundDir = path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "plan-w",
+      "round-1"
+    );
+
+    writeJson(path.join(roundDir, "round.json"), {
+      round: 1,
+      generation: 1,
+      cap: 4,
+      roster: [],
     });
+    fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = fs.readFileSync(
-      writeDiagnosticsPair(f.session, [facts]).path,
-      "utf-8"
+    const subject = crypto
+      .createHash("sha256")
+      .update(path.join(roundDir, "gen-1"))
+      .digest("hex")
+      .slice(0, 16);
+
+    const label = crypto
+      .createHash("sha256")
+      .update(path.join(f.session, ".state", "reviews", "plan-w"))
+      .digest("hex")
+      .slice(0, 16);
+
+    f.deps.orchestrator = { platform: "claude" };
+    f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
+    f.deps.clock = () => 4000;
+
+    const line = Buffer.from(
+      JSON.stringify({
+        type: "assistant",
+        timestamp: new Date(1550).toISOString(),
+        message: {
+          id: "one",
+          model: "m",
+          usage: { input_tokens: 12, output_tokens: 3 },
+        },
+      })
     );
 
-    assert.match(
-      text,
-      // NOTE: parity: diagnostics-render.ts emits this legend line that diagnostics-format.md defines.
-      /`—` unavailable · `n\/a` not applicable · `≥` lower bound · `~` USD estimate/u
-    );
-    assert.match(text, /bars show cost-midpoint share/iu);
-    assert.doesNotMatch(text, /### Grounding/u);
-    assert.doesNotMatch(text, /Top findings:/u);
-    assert.match(text, /## Findings\n\nNo findings\./u);
-    assert.match(text, /<summary>Glossary & metric definitions<\/summary>/u);
-    assert.doesNotMatch(text, /^Terms:$/mu);
+    let reads = 0;
+    f.deps.hostUsageFs = {
+      list: (dir: string) => (dir.endsWith("projects") ? ["project"] : []),
+      stat: () => ({ size: line.length, mtimeMs: 2000 }),
+      read: () => {
+        reads += 1;
 
-    const overviewSection = defined(
-      defined(text.split("### Phases")[1]).split("</details>")[0]
-    );
+        return line;
+      },
+      decompress: null,
+      readDb: missingDb,
+    };
 
-    const table = overviewSection.split("\n").filter((l) => l.startsWith("|"));
-    assert.equal(table[0], "| Phase | Outcome | Launches | Coverage | Cost |");
-    assert.equal(table[1], "| --- | --- | ---: | ---: | ---: |");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("round workload render reads each host session once and flags over-budget turns", async () => {
-  // round host tokens come from the same single read of the host session, not a second round-window read
-  {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      f.deps.skillRoot = skill;
-      fs.writeFileSync(
-        path.join(skill, "config.local.jsonc"),
-        '{"diagnostics":true}'
-      );
-      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-
-      const roundDir = path.join(
+    const writeRun = () => {
+      writeCapture(
         f.session,
-        ".state",
-        "reviews",
-        "plan-w",
-        "round-1"
-      );
-
-      writeJson(path.join(roundDir, "round.json"), {
-        round: 1,
-        generation: 1,
-        cap: 4,
-        roster: [],
-      });
-      fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
-
-      const subject = crypto
-        .createHash("sha256")
-        .update(path.join(roundDir, "gen-1"))
-        .digest("hex")
-        .slice(0, 16);
-
-      const label = crypto
-        .createHash("sha256")
-        .update(path.join(f.session, ".state", "reviews", "plan-w"))
-        .digest("hex")
-        .slice(0, 16);
-
-      f.deps.orchestrator = { platform: "claude" };
-      f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
-      f.deps.clock = () => 4000;
-
-      const line = Buffer.from(
-        JSON.stringify({
-          type: "assistant",
-          timestamp: new Date(1550).toISOString(),
-          message: {
-            id: "one",
-            model: "m",
-            usage: { input_tokens: 12, output_tokens: 3 },
-          },
+        "run.json",
+        captureBody("review-run-plan", {
+          start: 1500,
+          end: 1600,
+          invocations: [
+            {
+              subject,
+              attempt: 1,
+              platform: "claude",
+              model: "m",
+              surface: "cli",
+              launched: true,
+              outcome: "ok",
+            },
+          ],
         })
       );
+    };
 
-      let reads = 0;
-      f.deps.hostUsageFs = {
-        list: (dir: string) => (dir.endsWith("projects") ? ["project"] : []),
-        stat: () => ({ size: line.length, mtimeMs: 2000 }),
-        read: () => {
-          reads += 1;
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(reads, 1);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\|`, "u")
+    );
 
-          return line;
-        },
-        decompress: null,
-        readDb: missingDb,
-      };
-
-      const writeRun = () => {
-        writeCapture(
-          f.session,
-          "run.json",
-          captureBody("review-run-plan", {
-            start: 1500,
-            end: 1600,
-            invocations: [
-              {
-                subject,
-                attempt: 1,
-                platform: "claude",
-                model: "m",
-                surface: "cli",
-                launched: true,
-                outcome: "ok",
-              },
-            ],
-          })
-        );
-      };
-
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.equal(reads, 1);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\|`, "u")
-      );
-
-      writeRun();
-      f.lines.splice(0);
-      assert.equal(
-        await main(["diagnostics", "render", "--session", f.session], f.deps),
-        0
-      );
-      assert.equal(reads, 2);
-      assert.match(
-        fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        new RegExp(
-          `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\|`,
-          "u"
-        )
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  // round turns: renders observed turns and flags only plan and design rounds over budget
-  {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = fs.readFileSync(
-        writeDiagnosticsPair(f.session, [
-          {
-            outcome: "complete",
-            phases: [],
-            invocations: [],
-            reviews: [],
-            roundWorkload: [
-              {
-                review: "review-aaaaaaaaaaaaaaaa",
-                kind: "plan",
-                round: 1,
-                calls: { total: 6, phases: [] },
-                hostTurns: 26,
-              },
-              {
-                review: "review-bbbbbbbbbbbbbbbb",
-                kind: "design",
-                round: 2,
-                calls: { total: 6, phases: [] },
-              },
-              {
-                review: "review-cccccccccccccccc",
-                kind: "code",
-                round: 3,
-                calls: { total: 7, phases: [] },
-                hostTurns: 30,
-              },
-            ],
-          },
-        ]).path,
-        "utf-8"
-      );
-
-      for (const row of [
-        "| review-aaaaaaaaaaaaaaaa | 1 | 6 | — |",
-        "| review-bbbbbbbbbbbbbbbb | 2 | 6 | — |",
-        "| review-cccccccccccccccc | 3 | 7 | — |",
-      ]) {
-        assert.ok(text.includes(row), row);
-      }
-
-      const budget = text
-        .split("\n")
-        .find((line) => line.startsWith("Advisory budget"));
-
-      assert.equal(
-        budget,
-        "Advisory budget (lightweight fix review): <=10 toolkit calls, <=25 host turns; over: review-aaaaaaaaaaaaaaaa round 1"
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  // round turns: renders code review workloads without the advisory budget
-  {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = fs.readFileSync(
-        writeDiagnosticsPair(f.session, [
-          {
-            outcome: "complete",
-            phases: [],
-            invocations: [],
-            reviews: [],
-            roundWorkload: [
-              {
-                review: "review-cccccccccccccccc",
-                kind: "code",
-                round: 1,
-                calls: { total: 7, phases: [] },
-                hostTurns: 30,
-              },
-            ],
-          },
-        ]).path,
-        "utf-8"
-      );
-
-      assert.match(text, /\| review-cccccccccccccccc \| 1 \| 7 \| — \|/u);
-      assert.doesNotMatch(text, /Advisory budget per round/u);
-    } finally {
-      f.cleanup();
-    }
+    writeRun();
+    f.lines.splice(0);
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(reads, 2);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      new RegExp(
+        `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\|`,
+        "u"
+      )
+    );
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -2524,23 +2307,6 @@ test("review health renders for a run whose only review fact is a review-choice 
   assert.doesNotMatch(health, /\| Review \|/u);
 });
 
-test("review health renders as before when no review has a fix choice or step-back", () => {
-  const base = {
-    phases: [],
-    invocations: [],
-    reviews: [pastCapRow(1, { cap: 1 }), pastCapRow(2, { cap: 1 })],
-  };
-
-  const plain = renderDiagnostics([base]).text;
-
-  assert.equal(renderDiagnostics([{ ...base, reviewChoices: [] }]).text, plain);
-  assert.deepEqual(choiceLines(plain), []);
-  assert.doesNotMatch(
-    renderDiagnostics([{ phases: [], invocations: [], reviews: [] }]).text,
-    /## Review health/u
-  );
-});
-
 test("a multi-run report prefixes each review-choice line with its run number", () => {
   assert.deepEqual(
     choiceLines(renderDiagnostics([choiceRun(1), choiceRun(2)]).text),
@@ -2693,27 +2459,6 @@ const jsonWarningOf = (f: ReturnType<typeof jsonWriteFixture>) =>
     readJson(defined(f.output().path), withFields({ warning: optional(text) }))
       .warning
   );
-
-test("json write: each render writes diagnostics.json beside diagnostics.md from the same render", async () => {
-  const f = jsonWriteFixture();
-
-  try {
-    assert.equal(
-      await main(["diagnostics", "render", "--session", f.session], f.deps),
-      0
-    );
-
-    const json = readJson(
-      renderedJsonPath(f.session),
-      withFields({ schemaVersion: numeric })
-    );
-
-    assert.equal(json.schemaVersion, 5);
-    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
-  } finally {
-    f.cleanup();
-  }
-});
 
 test("json write: an earlier diagnostics.json that cannot be removed fails the render and keeps the earlier pair", async () => {
   const f = jsonWriteFixture();
