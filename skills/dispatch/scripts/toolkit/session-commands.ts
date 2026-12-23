@@ -446,7 +446,7 @@ export interface SessionCommand {
 }
 
 /** A flag the session parser already required. */
-export const sessionFlag = (command: SessionCommand, name: string) => {
+const sessionFlag = (command: SessionCommand, name: string) => {
   const value = command.flags[name];
 
   if (value === undefined) {
@@ -532,7 +532,7 @@ const writeHostBrief = (session: string, rules: string) => {
 };
 
 /** The `session seed-increment` reply; the brief fields appear only with `--brief`, and `briefRefusal` replaces them when the render refuses. */
-export interface SeedReply {
+interface SeedReply {
   ok: true;
   summary: string;
   path: string;

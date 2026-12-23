@@ -16,7 +16,7 @@ export const TEXT: ValueForm = {
 };
 
 /** One value of a brief: its direct flag, its JSON key and its form, which is `TEXT` unless named. */
-export type BriefField = DirectFieldSpec & { readonly form?: ValueForm };
+type BriefField = DirectFieldSpec & { readonly form?: ValueForm };
 
 type BriefValues<Field extends BriefField> = {
   [

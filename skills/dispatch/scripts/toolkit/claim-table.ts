@@ -66,11 +66,7 @@ export interface ClaimDocument {
 
 export const CONCERN_ID = /^C[1-9]\d*$/u;
 
-export const CONCERN_TEXT_KEYS = [
-  "questions",
-  "evidence",
-  "alternative",
-] as const;
+const CONCERN_TEXT_KEYS = ["questions", "evidence", "alternative"] as const;
 
 /** The governing REQ identifiers that no `req` field names, in spec order. */
 export const uncoveredReqs = (

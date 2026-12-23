@@ -129,7 +129,7 @@ const ignoredActiveConfig = async (deps: GitDeps, root: string) => {
   }
 };
 
-export interface CaptureOptions {
+interface CaptureOptions {
   sessionDir: string;
   repositoryRoot: string;
   host: PlatformId;
