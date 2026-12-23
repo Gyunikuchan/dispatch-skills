@@ -2,40 +2,15 @@ import { hasText } from "../../lib/json.ts";
 import { formatCost, sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
-import { defined } from "./defined.ts";
-import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
 import {
-  appendixPlatformOf,
-  cappedText,
-  configuredModelOf,
-  costNotesOf,
-  coverageRow,
   delegateCoverageOf,
   knownSourceNotes,
-  omittedAtCap,
   rateNotes,
-  timingSlotsOf,
-  unique,
-  printedSourcesOf,
-  costsOf,
-  responseTableGroups,
-  FOLD_ORDER,
-  foldTable,
-  appendixOutcomeCellOf,
-  appendixPhaseOf,
-  appendixModelOf,
-  reportData,
-  reportModel,
-} from "./diagnostics-model.ts";
-import type {
-  copilotRowsOf,
-  costDriversOf,
-  efficiencyOf,
-  Unit,
-  Fold,
-  PrintedFinding,
-  Sections,
-} from "./diagnostics-model.ts";
+} from "./cost-coverage.ts";
+import type { costDriversOf } from "./cost-drivers.ts";
+import { defined } from "./defined.ts";
+import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
+import { reportData, reportModel } from "./diagnostics-model.ts";
 import {
   CATEGORIES,
   DIAGNOSTIC_LIMITS,
@@ -60,10 +35,32 @@ import type {
 } from "./diagnostics-types.ts";
 import { num, pct, DASH, formatDuration, NA } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
+import {
+  appendixPlatformOf,
+  appendixOutcomeCellOf,
+  appendixPhaseOf,
+  appendixModelOf,
+} from "./invocation-rows.ts";
 import { foldDetails } from "./markdown-structure.ts";
+import type { recoveryOf } from "./recovery.ts";
+import { printedSourcesOf } from "./report-findings.ts";
+import type { PrintedFinding } from "./report-findings.ts";
+import {
+  configuredModelOf,
+  costNotesOf,
+  coverageRow,
+  FOLD_ORDER,
+  foldTable,
+} from "./report-sections.ts";
+import type { copilotRowsOf, Fold, Sections } from "./report-sections.ts";
+import { cappedText, omittedAtCap, unique } from "./report-values.ts";
+import { responseTableGroups } from "./response-rows.ts";
+import { timingSlotsOf } from "./round-timing.ts";
 import { plural } from "./sanitize.ts";
 import { measured, sum, totals } from "./usage-math.ts";
 import type { UsageSample, Totals } from "./usage-math.ts";
+import { costsOf } from "./usage-units.ts";
+import type { Unit } from "./usage-units.ts";
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -442,7 +439,7 @@ const sampleCells = (samples: UsageSample[]) => {
 };
 
 /** The `<n> failed · <duration>` pair; empty when no attempt failed. */
-const failedText = (recovery: ReturnType<typeof efficiencyOf>["recovery"]) => {
+const failedText = (recovery: ReturnType<typeof recoveryOf>) => {
   const { failedAttempts, failedDriverMs } = recovery;
 
   return (failedAttempts.state === "exact" ||
@@ -670,9 +667,13 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
 /** The sections below the Summary, formatted from `sectionsOf` per fold. */
 // oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
-  runs: readonly RunFacts[],
-  efficiency: ReturnType<typeof efficiencyOf>,
-  s: Sections,
+  {
+    runs,
+    responses,
+    noLabel,
+    recovery,
+    sections: s,
+  }: ReturnType<typeof reportData>,
   metadataLines: readonly string[]
 ) => {
   const singleRun = runs.length === 1;
@@ -862,7 +863,6 @@ const sectionText = (
     ]);
 
   const tier2Efficiency = (fold: Fold) => {
-    const { recovery } = efficiency;
     const kept = s.responseAgentRows.slice(0, fold.responses);
     const showRecovery = fold.responses === undefined || fold.responses > 0;
 
@@ -881,7 +881,7 @@ const sectionText = (
       "### Context efficiency by stage and role",
       "",
       ...tableHeader(["Stage", "Role", ...responseColumns]),
-      ...responseTableGroups(efficiency.responses, false).map((entry) =>
+      ...responseTableGroups(responses, false).map((entry) =>
         row([entry.stage, entry.role, entry.basis, ...responseCells(entry)])
       ),
       "",
@@ -921,7 +921,7 @@ const sectionText = (
           ]
         : []),
       "",
-      `Agents with no label: ${countText(efficiency.agents.noLabel)}.`,
+      `Agents with no label: ${countText(noLabel)}.`,
     ]);
   };
 
@@ -1285,7 +1285,7 @@ export const renderDiagnostics = (
   const data = reportData(input, pricer);
   const { runs, retro, findings, cover, summaryValues } = data;
   const { total, rateBasis } = cover;
-  const { recovery } = data.efficiency;
+  const { recovery } = data;
   const collected = retro.filter((r) => r !== undefined);
 
   const retroRejections = RETRO_REJECTIONS.flatMap((reason) => {
@@ -1582,12 +1582,7 @@ export const renderDiagnostics = (
     ...costDriverLines(data.drivers, data.allUnits),
   ];
 
-  const sections = sectionText(
-    runs,
-    data.efficiency,
-    data.sections,
-    metadataLines
-  );
+  const sections = sectionText(data, metadataLines);
 
   const tail = appendix(runs);
   const { counts } = data;

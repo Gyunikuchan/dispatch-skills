@@ -22,11 +22,7 @@ import type {
 import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
-import {
-  efficiencyOf,
-  FOLD_ORDER,
-  reconcileChecks,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import {
   costPerAcceptedText,
   costValueText,
@@ -51,6 +47,8 @@ import type {
   Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
+import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 
@@ -4463,7 +4461,7 @@ test("count value: a collapsed notes cell without a note keeps a dash", () => {
 });
 
 test("count value: each run without a host read adds its own response gap row", () => {
-  const { responses } = efficiencyOf([
+  const { rows: responses } = responseEvidence([
     facts({ invocations: [] }),
     facts({ invocations: [] }),
   ]);
@@ -4476,7 +4474,7 @@ test("count value: each run without a host read adds its own response gap row", 
 });
 
 test("count value: each delegate launch without responses in one stage adds its own response gap row", () => {
-  const { responses } = efficiencyOf([
+  const { rows: responses } = responseEvidence([
     facts({ invocations: [invocation(), invocation()] }),
   ]);
 

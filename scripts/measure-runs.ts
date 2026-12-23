@@ -35,12 +35,9 @@ import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.t
 import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { costCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
 import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import {
-  costCoverage,
-  efficiencyOf,
-} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { formatDuration } from "../skills/dispatch/scripts/toolkit/domain/format.ts";
 import {
   isCriterionId,
@@ -56,6 +53,8 @@ import {
   reviewRoot,
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
+import { runEvidenceOf } from "./measure-evidence.ts";
+import type { RunEvidence } from "./measure-evidence.ts";
 
 // Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
 // Reads only; the sole writes are comparison.json and comparison.md in --out.
@@ -115,7 +114,7 @@ type Verification = Record<VerificationState, number> & {
   criteria: { id: string; state: VerificationState }[];
 };
 
-type Efficiency = Omit<ReturnType<typeof efficiencyOf>, "responses"> & {
+type Efficiency = RunEvidence & {
   verification: Verification | null;
 };
 
@@ -1185,10 +1184,7 @@ const measureSide = (
     byReview[row.review] = (byReview[row.review] ?? 0) + 1;
   }
 
-  const { responses: _responses, ...efficiency } = efficiencyOf(
-    [facts],
-    pricer
-  );
+  const efficiency = runEvidenceOf(facts, pricer);
 
   const verification = verificationOf(folder, side.reportComplete);
 

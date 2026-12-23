@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
@@ -29,14 +30,11 @@ import type {
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import {
-  efficiencyOf,
-  unitsOf,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
+import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import {
   appendRecords,
   foldLedger,
@@ -1478,7 +1476,7 @@ const timedRound = (
     return {
       markdown: fs.readFileSync(markdown, "utf-8"),
       json: isRecord(json) ? json : {},
-      span: efficiencyOf([sanitizeFacts(facts)]).criticalPath[0],
+      span: runEvidenceOf(sanitizeFacts(facts), undefined).criticalPath[0],
     };
   } finally {
     f.cleanup();
