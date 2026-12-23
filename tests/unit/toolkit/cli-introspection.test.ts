@@ -4,10 +4,8 @@ import { test } from "node:test";
 
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { readNativeOpencodeConfig } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
-import type {
-  DelegateRequest,
-  ProcessResult,
-} from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { ProcessResult } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { SlotRequest } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
@@ -23,6 +21,8 @@ const unusedRequest = () => ({
   timeoutMs: 1000,
   logPath: "/unused",
   briefPath: "/unused",
+  directory: "/unused",
+  slot: "opencode[0]",
 });
 
 const deferredResult = () => {
@@ -55,7 +55,7 @@ const flush = async () => {
 };
 
 test("OpenCode preparation classifies bounded lifecycle failures through the native delegate caller", async (t) => {
-  const request: DelegateRequest = {
+  const request: SlotRequest = {
     promptPath: "/prompt",
     model: null,
     effort: null,
@@ -65,6 +65,8 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     timeoutMs: 60_000,
     logPath: "/unused",
     briefPath: "/unused",
+    directory: "/unused",
+    slot: "opencode[0]",
   };
 
   t.mock.timers.enable();
@@ -452,7 +454,7 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
   });
   const deps = nodeDeps();
 
-  const request: DelegateRequest = {
+  const request: SlotRequest = {
     promptPath: "/prompt",
     model: null,
     effort: null,
@@ -462,6 +464,8 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
     timeoutMs: 60_000,
     logPath: "/unused",
     briefPath: "/unused",
+    directory: "/unused",
+    slot: "opencode[0]",
   };
 
   const run = await deps.delegate("opencode", request, "cli");

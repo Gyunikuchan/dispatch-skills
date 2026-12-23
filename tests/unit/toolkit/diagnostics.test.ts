@@ -75,6 +75,7 @@ import {
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
@@ -91,22 +92,6 @@ import {
   captureBody,
 } from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
-
-const requestForLog = (logPath: string) => {
-  const cwd = path.dirname(path.dirname(logPath));
-
-  return {
-    logPath,
-    cwd,
-    promptPath: path.join(cwd, "prompt.md"),
-    briefPath: path.join(cwd, "brief.md"),
-    model: null,
-    effort: null,
-    sandbox: true,
-    resume: null,
-    timeoutMs: 1000,
-  };
-};
 
 /** The capture bodies of `session` in name order. */
 const captureBodies = (session: string) =>
@@ -221,17 +206,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await observer.deps.delegate(
           "copilot",
-          {
-            promptPath: "/brief",
-            model: null,
-            effort: "high",
-            sandbox: false,
-            resume: null,
-            cwd: f.session,
-            timeoutMs: 1000,
-            logPath: path.join(f.session, "logs", "copilot[0].log"),
-            briefPath: "/spill",
-          },
+          slotRequest(f.session, "copilot[0]", { effort: "high" }),
           "cli"
         );
         observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1189,7 +1164,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
       "claude",
-      requestForLog(path.join(dir, "logs", "claude[0].log")),
+      slotRequest(dir, "claude[0]"),
       "cli"
     );
 
@@ -2706,17 +2681,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "codex",
-        {
-          promptPath: "unused",
-          model: "second",
-          effort: "high",
-          sandbox: true,
-          resume: null,
-          cwd: f.root,
-          timeoutMs: 10_000,
-          logPath: "codex[0].log",
-          briefPath: "unused",
-        },
+        slotRequest(".", "codex[0]", { model: "second", effort: "high" }),
         "cli"
       );
 
@@ -2810,7 +2775,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     await assert.rejects(
       observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       ),
       (e) => e === error
@@ -3837,7 +3802,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       await observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -6216,7 +6181,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });

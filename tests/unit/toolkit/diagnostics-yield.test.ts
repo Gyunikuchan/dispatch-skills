@@ -19,6 +19,7 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import {
   captureRuns,
   sessionFixture,
@@ -1156,17 +1157,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
       "claude",
-      {
-        promptPath: path.join(dir, "logs", "claude[0].prompt.md"),
-        model: null,
-        effort: null,
-        sandbox: true,
-        resume: null,
-        cwd: f.root,
-        timeoutMs: 1000,
-        logPath: path.join(dir, "logs", "claude[0].log"),
-        briefPath: path.join(dir, "logs", "claude[0].brief.md"),
-      },
+      slotRequest(dir, "claude[0]"),
       "cli"
     );
 

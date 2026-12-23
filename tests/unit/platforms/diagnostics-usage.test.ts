@@ -26,9 +26,9 @@ import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostic
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
-import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
@@ -1016,9 +1016,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
 
     await observer.deps.delegate(
       "claude",
-      delegateRequest({
-        logPath: path.join(f.session, "logs", "claude[0].log"),
-      }),
+      slotRequest(f.session, "claude[0]"),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });

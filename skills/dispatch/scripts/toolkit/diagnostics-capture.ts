@@ -30,9 +30,8 @@ import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
 import { recoveryRef, refusalMessage } from "./domain/diagnostics-gates.ts";
 import { normalizeUsage } from "./domain/diagnostics-usage.ts";
-import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import type { CliDeps, HandlerResult } from "./handler.ts";
+import type { CliDeps, HandlerResult, SlotRequest } from "./handler.ts";
 import { ToolError } from "./output.ts";
 import { recoveryTargetHash } from "./review-state.ts";
 
@@ -141,20 +140,16 @@ const buildSnapshot = (session: string, skillRoot: string) =>
 
 // SECTION: Launches
 
-type DelegateRequest = Parameters<CliDeps["delegate"]>[1];
-
-/** The review slot, or the ask, that a launch serves. */
-interface Launch {
+/** The slot that a launch serves, in the call that launched it. */
+interface Launch extends Pick<
+  SlotRequest,
+  "directory" | "slot" | "targetSlot"
+> {
   session: string;
-  directory: string;
-  slot: string | undefined;
-  targetSlot: string | undefined;
   attempt: number;
   stage: HostStage;
   role: "reviewer" | undefined;
 }
-
-const SLOT_LOG = new RegExp(`^(${SLOT_LABEL_SOURCE})\\.log$`, "u");
 
 const named = (value: string | null | undefined) =>
   typeof value === "string" && value !== "" ? value : undefined;
@@ -213,8 +208,8 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
     ...opt("configuredEffort", named(row.configuredEffort)),
     ...opt("responses", responses.length > 0 ? responses : undefined),
     ...opt("dispatchRole", launch.role),
-    ...opt("slot", named(launch.slot)),
-    ...opt("targetSlot", named(launch.targetSlot)),
+    slot: launch.slot,
+    ...opt("targetSlot", launch.targetSlot),
     ...opt("effort", named(row.effort)),
     ...opt("durationMs", row.durationMs),
     ...opt("startMs", row.startMs),
@@ -338,8 +333,8 @@ const recoveryTracker = () => {
         ).size;
       };
     },
-    launch(directory: string, slot: string | undefined) {
-      if (slot !== undefined && resumed?.directory === directory) {
+    launch(directory: string, slot: string) {
+      if (resumed?.directory === directory) {
         launched.add(slot);
       }
     },
@@ -430,10 +425,9 @@ export const observeTool = (
       return saved;
     };
 
-    const collect = (rows: unknown, request: DelegateRequest) => {
+    const collect = (rows: unknown, request: SlotRequest) => {
       contained(() => {
-        const slot = SLOT_LOG.exec(path.basename(request.logPath))?.[1];
-        const directory = path.dirname(path.dirname(request.logPath));
+        const { directory, slot, targetSlot } = request;
         const key = JSON.stringify([directory, slot]);
 
         const entries: readonly unknown[] = Array.isArray(rows) ? rows : [];
@@ -453,7 +447,7 @@ export const observeTool = (
               session,
               directory,
               slot,
-              targetSlot: request.targetSlot,
+              ...opt("targetSlot", targetSlot),
               attempt,
               stage,
               // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
@@ -465,7 +459,7 @@ export const observeTool = (
           );
 
           if (row.launched) {
-            recovery.launch(directory, named(request.targetSlot ?? slot));
+            recovery.launch(directory, targetSlot ?? slot);
           }
 
           seen.add(row);

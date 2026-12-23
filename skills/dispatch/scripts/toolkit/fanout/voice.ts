@@ -356,6 +356,8 @@ export const cliVoice = (
           ...(input.sessionRoot !== undefined && {
             sessionRoot: input.sessionRoot,
           }),
+          directory: input.dir,
+          slot: logicalSlot,
           ...(logicalSlot !== physical.slot && { targetSlot: logicalSlot }),
         },
         mode

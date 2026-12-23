@@ -95,8 +95,6 @@ export interface DelegateRequest {
   cwd: string;
   /** Active Dispatch session directory; its artifacts skip the basename word patterns in the guard. */
   sessionRoot?: string;
-  /** Logical slot this reserve attempt substitutes for; set only on reserve attempts. */
-  targetSlot?: string;
   timeoutMs: number;
   /** Slot log (stdout stream); the spill brief is written beside it. */
   logPath: string;

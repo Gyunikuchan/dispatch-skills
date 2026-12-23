@@ -56,6 +56,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import {
   copyDispatchRulesSources,
   listCaptures,
@@ -1310,17 +1311,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "opencode",
-        {
-          promptPath: path.join(f.session, "logs", "opencode[0].prompt.md"),
-          model: null,
-          effort: null,
-          sandbox: true,
-          resume: null,
-          cwd: f.root,
-          timeoutMs: 1000,
-          logPath: path.join(f.session, "logs", "opencode[0].log"),
-          briefPath: path.join(f.session, "logs", "opencode[0].brief.md"),
-        },
+        slotRequest(f.session, "opencode[0]"),
         "cli"
       );
 
