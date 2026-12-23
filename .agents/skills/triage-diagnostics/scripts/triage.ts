@@ -8,7 +8,7 @@ import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import {
   DASH,
   formatDuration,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 
 export interface TriageFinding {
   code: string;

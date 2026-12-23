@@ -11,17 +11,17 @@ import {
 } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { toolingRoot } from "./cli-args.ts";
 
-const DIAGNOSTIC_TYPES = "scripts/toolkit/domain/diagnostics-types.ts";
+const COMPONENTS_FILE = "scripts/toolkit/domain/components.ts";
 
 const COMPONENT_REGION =
   /(?<start> {2}\/\/ BEGIN GENERATED: diagnostic components)(?<eol>\r?\n)[\s\S]*?(?<end> {2}\/\/ END GENERATED: diagnostic components)/u;
 
 const refreshComponents = (skill: string, entries: Record<string, string>) => {
-  if (!Object.hasOwn(entries, DIAGNOSTIC_TYPES)) {
+  if (!Object.hasOwn(entries, COMPONENTS_FILE)) {
     return;
   }
 
-  const file = path.join(skill, DIAGNOSTIC_TYPES);
+  const file = path.join(skill, COMPONENTS_FILE);
   const source = fs.readFileSync(file, "utf-8");
 
   if (!COMPONENT_REGION.test(source)) {
@@ -74,7 +74,7 @@ const refreshComponents = (skill: string, entries: Record<string, string>) => {
 
   if (generated !== source) {
     fs.writeFileSync(file, generated);
-    entries[DIAGNOSTIC_TYPES] = hashSkillFile(file);
+    entries[COMPONENTS_FILE] = hashSkillFile(file);
   }
 };
 

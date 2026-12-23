@@ -12,6 +12,7 @@ import type {
   HostUsageFacts,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import {
   normalizeUsage,
   retroObservations,
@@ -45,10 +46,9 @@ import type {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   CATEGORIES,
-  COMPONENTS,
   DIAGNOSTIC_LIMITS,
-  formatDuration,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 

@@ -1,0 +1,105 @@
+import type { FailureClass } from "../../lib/failure-class.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
+
+/** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
+export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
+export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
+export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
+export const DELEGATE_CHILD_PREFIX = "delegate-child-";
+
+/** The phase key of a review subject. */
+export const reviewKey = (subject: string) => `review-${subject}`;
+
+/** The agent id of a delegate (or its child subagent) from a 16-hex identity hash. */
+export const delegateAgentId = (child: boolean, hash: string) =>
+  `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
+
+/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
+export const isActorAgent = (value: string) => {
+  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
+
+  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
+};
+
+/** Event state vocabularies: the event types derive from them and the sanitizer accepts exactly them. */
+export const ROUTING_STATES = [
+  "next-model",
+  "next-mode",
+  "reserve",
+  "stop",
+] as const;
+
+export const NATIVE_STATES = [
+  "pending",
+  "completed",
+  "invalid",
+  "failed",
+] as const;
+
+export const SLOT_STATES = ["done", "native", "failed"] as const;
+
+/** One launch attempt (`phase` is a phase key; `outcome` is `ok` or a failure class). */
+export type DiagnosticEvent = {
+  subject: string;
+  slot: string;
+  platform?: string;
+  model?: string;
+  effort?: string;
+  attempt: number;
+  targetSlot?: string;
+} & (
+  | { kind: "validation"; outcome: string; surface: "cli" | "native" }
+  | {
+      kind: "routing";
+      cls?: FailureClass;
+      state: (typeof ROUTING_STATES)[number];
+    }
+  | {
+      kind: "native";
+      state: (typeof NATIVE_STATES)[number];
+      replay?: boolean;
+    }
+  | {
+      kind: "slot";
+      cls?: FailureClass;
+      state: (typeof SLOT_STATES)[number];
+      replay?: boolean;
+    }
+);
+
+/**
+ * Refusals a host could have avoided by checking a documented precondition before the call: the
+ * refusal-reason set for capture and H8. Waits, faults, work outcomes and user-gate stops are excluded.
+ * A reason outside this set is not counted; the set is maintained by hand, not checked for completeness.
+ */
+export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
+  // Input
+  "invalid-input",
+  "invalid-record",
+  "invalid-review-fix",
+  "usage",
+  "key-conflict",
+  "missing-key",
+  // Record authority
+  "approval-stale",
+  "user-only",
+  // Call order
+  "out-of-scope",
+  "review-required",
+  "checks-required",
+  "verification-required",
+  "unrecorded-change",
+  "wrong-task",
+  "no-open-launch",
+  "no-candidate",
+  "no-pending-integration",
+  "no-integration",
+  "prerequisite-pending",
+  "sync-review-required",
+  "caller-dirty",
+  "caller-moved",
+  "staged-changes",
+  "stale-worktree",
+  "writer-open",
+  "missing-worktree",
+]);

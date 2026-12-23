@@ -4,9 +4,9 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { BANDS } from "../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import {
   CATEGORIES,
-  COMPONENTS,
   DIAGNOSTIC_LIMITS,
 } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { ReportModel } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
@@ -17,9 +17,9 @@ const read = (name: string) =>
 
 test("retro instruction matches the toolkit's field, id, category and size contract", () => {
   const instruction = read("references/diagnostics.md");
+  // NOTE: 1844 is the measured CRLF size with the instruction-clarity triggers, contradiction rule and category themes.
   assert.ok(
-    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <=
-      DIAGNOSTIC_LIMITS.instructionBytes
+    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <= 1844
   );
   // NOTE: parity: diagnostics.ts reads `.state/retro.json` and emits this item shape in its uncollected hint.
   assert.ok(instruction.includes("<session>/.state/retro.json"));

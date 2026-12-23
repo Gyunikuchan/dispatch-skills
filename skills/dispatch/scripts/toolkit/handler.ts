@@ -8,7 +8,7 @@ import type { HostUsageFs } from "../lib/usage/rows.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import type { DelegateRequest, ModeId, RunResult } from "../platforms/types.ts";
 import type { PhasePolicy } from "../policy/roster.ts";
-import type { DiagnosticEvent } from "./domain/diagnostics-types.ts";
+import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import type { GitDeps } from "./git.ts";
 import type { writeResult } from "./output.ts";

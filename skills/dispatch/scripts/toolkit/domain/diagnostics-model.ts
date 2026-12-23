@@ -1,20 +1,18 @@
 import { FAILURE_CLASSES } from "../../lib/failure-class.ts";
+import { hasText } from "../../lib/json.ts";
 import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
-  addCounters,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
   splitUsageKey,
   STAGE_ORDER,
-  tokenTotal,
   withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
   CacheRebuilds,
   CopilotEvidence,
-  Counters,
   CoverageReason,
   DiagnosticModelUsage,
   HostRole,
@@ -23,29 +21,20 @@ import type {
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
 import { defined } from "./defined.ts";
-import {
-  measured,
-  opt,
-  retroObservations,
-  sanitizeFacts,
-} from "./diagnostics-gates.ts";
+import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
+import { opt, retroObservations, sanitizeFacts } from "./diagnostics-gates.ts";
 import {
   bySeverity,
   phaseName,
   heuristics,
   midOf,
-  num,
   reviewSubjectKey,
-  sum,
 } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
 import {
   completeDelegateResponses,
-  DASH,
-  DELEGATE_CHILD_PREFIX,
   isSessionDelegate,
   LIST_CAPS,
-  NA,
   yieldRowKey,
 } from "./diagnostics-types.ts";
 import type {
@@ -101,49 +90,16 @@ import type {
   SeverityCounts,
   YieldRowFacts,
 } from "./diagnostics-types.ts";
+import { num, DASH, NA } from "./format.ts";
 import { plural } from "./sanitize.ts";
-
-/** Tokens a row bills: reasoning adds to the total only when the platform counts it apart from output. */
-export const billedTokens = (u: Counters, reasoningInOutput?: boolean) =>
-  tokenTotal(u) + (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
-
-export interface UsageSample {
-  usage: ModelUsage;
-  reasoningInOutput?: boolean | undefined;
-}
-
-export interface Totals {
-  input: number;
-  output: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  reasoning?: number;
-  all: number;
-}
-
-const totalsOf = (samples: readonly UsageSample[]) => {
-  const acc: ModelUsage = { input: 0, output: 0 };
-  let all = 0;
-
-  for (const s of samples) {
-    addCounters(acc, s.usage);
-    all += billedTokens(s.usage, s.reasoningInOutput);
-  }
-
-  return { ...acc, all };
-};
-
-export const totals = (samples: readonly UsageSample[]) =>
-  samples.length > 0 ? totalsOf(samples) : undefined;
+import { measured, sum, billedTokens, totals } from "./usage-math.ts";
+import type { UsageSample } from "./usage-math.ts";
 
 /** The first `cap` items of a list and the number of items past it. */
 const capList = <T>(items: readonly T[], cap: number) => ({
   kept: items.slice(0, cap),
   omitted: Math.max(0, items.length - cap),
 });
-
-export const hasText = <T extends string>(value: T | undefined): value is T =>
-  value !== undefined && value !== "";
 
 const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
 const NOT_APPLICABLE_COUNT: CountValue = { state: "notApplicable" };

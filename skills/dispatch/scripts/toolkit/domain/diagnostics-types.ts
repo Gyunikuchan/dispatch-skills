@@ -1,11 +1,9 @@
-import type { FailureClass } from "../../lib/failure-class.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import type { Cost, CostParts } from "../../lib/pricing.ts";
 import type {
   DispatchRole,
   LaunchRecord,
 } from "../../lib/usage/dispatch-role.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import type {
   CopilotActor,
   CopilotEvidence,
@@ -17,6 +15,7 @@ import type {
   UsageSource,
 } from "../../lib/usage/rows.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
+import type { SLOT_STATES, NATIVE_STATES } from "./diagnostic-events.ts";
 import type {
   RecoverySelection,
   ReviewKind,
@@ -65,72 +64,6 @@ export interface PhaseFacts {
   outcome?: string;
   wallMs?: number;
 }
-
-/** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
-export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
-export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
-export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
-export const DELEGATE_CHILD_PREFIX = "delegate-child-";
-
-/** The phase key of a review subject. */
-export const reviewKey = (subject: string) => `review-${subject}`;
-
-/** The agent id of a delegate (or its child subagent) from a 16-hex identity hash. */
-export const delegateAgentId = (child: boolean, hash: string) =>
-  `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
-
-/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
-export const isActorAgent = (value: string) => {
-  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
-
-  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
-};
-
-/** Event state vocabularies: the event types derive from them and the sanitizer accepts exactly them. */
-export const ROUTING_STATES = [
-  "next-model",
-  "next-mode",
-  "reserve",
-  "stop",
-] as const;
-
-export const NATIVE_STATES = [
-  "pending",
-  "completed",
-  "invalid",
-  "failed",
-] as const;
-
-export const SLOT_STATES = ["done", "native", "failed"] as const;
-
-/** One launch attempt (`phase` is a phase key; `outcome` is `ok` or a failure class). */
-export type DiagnosticEvent = {
-  subject: string;
-  slot: string;
-  platform?: string;
-  model?: string;
-  effort?: string;
-  attempt: number;
-  targetSlot?: string;
-} & (
-  | { kind: "validation"; outcome: string; surface: "cli" | "native" }
-  | {
-      kind: "routing";
-      cls?: FailureClass;
-      state: (typeof ROUTING_STATES)[number];
-    }
-  | {
-      kind: "native";
-      state: (typeof NATIVE_STATES)[number];
-      replay?: boolean;
-    }
-  | {
-      kind: "slot";
-      cls?: FailureClass;
-      state: (typeof SLOT_STATES)[number];
-      replay?: boolean;
-    }
-);
 
 export type DelegateResponseFacts = DelegateResponse & {
   stage: ResponseStage;
@@ -423,43 +356,6 @@ export const RETRO_REJECTIONS = [
 
 export type RetroRejection = (typeof RETRO_REJECTIONS)[number];
 
-/**
- * Refusals a host could have avoided by checking a documented precondition before the call: the
- * refusal-reason set for capture and H8. Waits, faults, work outcomes and user-gate stops are excluded.
- * A reason outside this set is not counted; the set is maintained by hand, not checked for completeness.
- */
-export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
-  // Input
-  "invalid-input",
-  "invalid-record",
-  "invalid-review-fix",
-  "usage",
-  "key-conflict",
-  "missing-key",
-  // Record authority
-  "approval-stale",
-  "user-only",
-  // Call order
-  "out-of-scope",
-  "review-required",
-  "checks-required",
-  "verification-required",
-  "unrecorded-change",
-  "wrong-task",
-  "no-open-launch",
-  "no-candidate",
-  "no-pending-integration",
-  "no-integration",
-  "prerequisite-pending",
-  "sync-review-required",
-  "caller-dirty",
-  "caller-moved",
-  "staged-changes",
-  "stale-worktree",
-  "writer-open",
-  "missing-worktree",
-]);
-
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
 
@@ -498,12 +394,10 @@ export interface Finding {
   sources: FindingSources;
 }
 
-// NOTE: 1844 is the measured CRLF size of references/diagnostics.md with the instruction-clarity triggers, contradiction rule and category themes.
 export const DIAGNOSTIC_LIMITS = {
   observations: 20,
   fieldBytes: 512,
   reportBytes: 131_072,
-  instructionBytes: 1844,
 } as const;
 
 // NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.
@@ -521,60 +415,6 @@ export const LIST_CAPS = {
   driversMin: 5,
   driversMax: 12,
 } as const;
-
-const files = (dir: string, names: readonly string[], ext: string) =>
-  names.map((name) => `${dir}/${name}${ext}`);
-
-/** Dispatch-owned files a finding may name, relative to the skill root; mirrors the shipped tree. */
-// oxfmt-ignore
-export const COMPONENTS: ReadonlySet<string> = new Set([
-  // BEGIN GENERATED: diagnostic components
-  "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","quality-bar","review-coverage","review-rules","self-build","spec-authoring","spec-stage","toolkit","worktree-cleanup"], ".md"),
-  ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
-  "references/pricing.json",
-  ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
-  ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
-  ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
-  "scripts/dispatch.ts",
-  ...files("scripts/lib", ["canonical-markdown","config","failure-class","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
-  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
-  "scripts/package.json",
-  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","os-path","probe","process-policy","response","runner","sensitive-paths","session-usage","types"], ".ts"),
-  ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
-  ...files("scripts/toolkit", ["artifacts","bind-path","brief-orchestrator","brief-shared","brief-utility","brief-verifier","brief","caller-sync","check","claim-table","cleanup-checkpoint","cleanup-lanes","cli","confirmations","contained-path","contracts","controller-capture","coverage","delegate","deliver","delivery-gates","diagnostics-capture","diagnostics","dispatch-rules","doctor","evidence","fanout","findings","fix-review-lite","git","handler","hints","host-config","increments","input","inspection-sync","integrate","integration-state","integration","land","ledger-command","ledger","lint-command","lint","lock","narrow","node-deps","output","plan-view","prompts","proof-view","records","report","review-capture","review-checkout","review-findings","review-fix","review-notices","review-packet","review-round","review-state","review","session-commands","status","template-blocks","verification-layout","verification-record","walkthrough","worktree-cleanup","writers"], ".ts"),
-  ...files("scripts/toolkit/domain", ["blocker","citations","code-symbol","context","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-model","diagnostics-render","diagnostics-types","document-lint","fix-review-lite","ids","markdown-structure","plan-changes","plan-criteria","plan-draft","plan-graph","plan-lint","plan-parse","plan-schema","plan-task-map","plan-verification","plan-views","plan","prompt","relative-path","report","sanitize","severity","spec","stable-value","types"], ".ts"),
-  ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
-  // END GENERATED: diagnostic components
-]);
-
-export const DASH = "—";
-
-/** `1h 4m 12s` | `45s` | `<1s`; unavailable renders `—`. */
-export const formatDuration = (ms: number | undefined) => {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
-    return DASH;
-  }
-
-  if (ms < 1000) {
-    return "<1s";
-  }
-
-  const s = Math.floor(ms / 1000);
-
-  const h = Math.floor(s / 3600);
-
-  const m = Math.floor((s % 3600) / 60);
-
-  if (h > 0) {
-    return `${h}h ${m}m ${s % 60}s`;
-  }
-
-  return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
-};
-
-/** Marks a visible cell with no meaning, unlike `DASH`, which marks a value that was not measured. */
-export const NA = "n/a";
 
 /** A turn or tool-call total: a sum over units, a lower bound over units with no value, or no value. */
 export type CountValue =

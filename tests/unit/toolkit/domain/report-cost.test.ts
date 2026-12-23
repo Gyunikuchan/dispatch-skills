@@ -16,10 +16,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import {
-  DIAGNOSTIC_LIMITS,
-  formatDuration,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { DIAGNOSTIC_LIMITS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
   CostValue,
   CountValue,
@@ -27,6 +24,7 @@ import type {
   RunFacts,
   Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { defined } from "../../../helpers/guards.ts";
 

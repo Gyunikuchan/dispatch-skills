@@ -44,20 +44,18 @@ import {
   isCaptureShape,
   sessionFacts,
 } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import {
-  billedTokens,
   costCoverage,
   efficiencyOf,
 } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
-import {
-  formatDuration,
-  reviewKey,
-} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { formatDuration } from "../skills/dispatch/scripts/toolkit/domain/format.ts";
 import {
   isCriterionId,
   isGitObjectId,
 } from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
 import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";

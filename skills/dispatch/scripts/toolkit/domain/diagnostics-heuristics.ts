@@ -5,14 +5,8 @@ import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
-import { measured, uncached } from "./diagnostics-gates.ts";
-import {
-  CATEGORIES,
-  DASH,
-  formatDuration,
-  REVIEW_KEY,
-  ROUTING_STATES,
-} from "./diagnostics-types.ts";
+import { REVIEW_KEY, ROUTING_STATES } from "./diagnostic-events.ts";
+import { CATEGORIES } from "./diagnostics-types.ts";
 import type {
   AgentRow,
   Category,
@@ -26,7 +20,9 @@ import type {
   RunFacts,
   Stake,
 } from "./diagnostics-types.ts";
+import { DASH, formatDuration, pct, num } from "./format.ts";
 import { plural } from "./sanitize.ts";
+import { measured, uncached, sum } from "./usage-math.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 export const DIAGNOSTIC_THRESHOLDS = {
@@ -113,13 +109,6 @@ const citedCostOf = (
   return costs.every((c) => c !== undefined) ? sumCost(costs) : undefined;
 };
 
-export const pct = (share: number) => `${Math.round(share * 100)}%`;
-
-export const num = (n: number | undefined) =>
-  n === undefined
-    ? DASH
-    : String(Math.round(n)).replaceAll(/\B(?=(?<cap1>\d{3})+(?!\d))/gu, ",");
-
 const tally = (values: readonly string[]) =>
   [...new Set(values)]
     .map((v) => `${v} ×${values.filter((x) => x === v).length}`)
@@ -145,11 +134,6 @@ const reviewSourcesOf = (key: string): DraftSources =>
 /** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
 const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
   String(run.invocations.indexOf(row) + 1);
-
-export const sum = (values: readonly (number | undefined)[]) =>
-  values.some((v) => v !== undefined)
-    ? values.reduce<number>((a, v) => a + (v ?? 0), 0)
-    : undefined;
 
 const groups = <T>(items: readonly T[], key: (item: T) => string) => {
   const out = new Map<string, T[]>();

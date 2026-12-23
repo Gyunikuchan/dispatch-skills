@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { requestAliases } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import {
   retroObservations,
   sanitizeFacts,
@@ -17,7 +18,6 @@ import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   REVIEW_TAGS_BY_KIND,
   collectFindings,

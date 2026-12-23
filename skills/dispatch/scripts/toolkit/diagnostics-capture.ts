@@ -34,6 +34,10 @@ import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
 import {
+  delegateAgentId,
+  REFUSED_REQUESTS,
+} from "./domain/diagnostic-events.ts";
+import {
   opt,
   recoveryRef,
   refusalMessage,
@@ -41,10 +45,6 @@ import {
   normalizeUsage,
   sanitizeFacts,
 } from "./domain/diagnostics-gates.ts";
-import {
-  delegateAgentId,
-  REFUSED_REQUESTS,
-} from "./domain/diagnostics-types.ts";
 import type { RunFacts } from "./domain/diagnostics-types.ts";
 import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";

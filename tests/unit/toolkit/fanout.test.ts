@@ -23,7 +23,7 @@ import type {
   PhasePolicy,
   RosterSlot,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
   cliWaveState,

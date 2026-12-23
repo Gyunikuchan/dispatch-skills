@@ -45,18 +45,16 @@ import {
   hostThreadOf,
   listCaptureRows,
 } from "./diagnostics-capture.ts";
+import { reviewKey } from "./domain/diagnostic-events.ts";
 import {
-  mergeModelUsage,
   recoveryRef,
   retroObservations,
   sanitizeFacts,
 } from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
-import { billedTokens } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
 import {
   completeDelegateResponses,
-  reviewKey,
   yieldRowKey,
 } from "./domain/diagnostics-types.ts";
 import type {
@@ -85,6 +83,7 @@ import { isOmittedRating } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
+import { mergeModelUsage, billedTokens } from "./domain/usage-math.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";

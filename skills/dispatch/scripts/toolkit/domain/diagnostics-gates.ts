@@ -14,11 +14,9 @@ import {
 } from "../../lib/usage/read.ts";
 import {
   addCounters,
-  BANDS,
   BASE_OPTIONAL_COUNTER_KEYS,
   COVERAGE_REASONS,
   HOST_ROLES,
-  ACTIVITY_KEYS,
   HOST_RESPONSE_BASES,
   MAX_RESPONSE_AGENTS,
   OPTIONAL_COUNTER_KEYS,
@@ -28,7 +26,6 @@ import {
   HOST_UNAVAILABLE,
   splitUsageKey,
   STAGE_ORDER,
-  withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
   CacheRebuilds,
@@ -42,22 +39,23 @@ import type {
 } from "../../lib/usage/rows.ts";
 import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
+import { COMPONENTS } from "./components.ts";
 import { defined } from "./defined.ts";
 import {
-  CATEGORIES,
-  COMPONENTS,
-  DASH,
   DELEGATE_AGENT,
   DELEGATE_CHILD_PREFIX,
-  DIAGNOSTIC_LIMITS,
   isActorAgent,
   NATIVE_STATES,
-  PHASE_NAMES,
   REFUSED_REQUESTS,
   REVIEW_KEY,
   ROUTING_STATES,
   SLOT_STATES,
   SUBJECT_ID,
+} from "./diagnostic-events.ts";
+import {
+  CATEGORIES,
+  DIAGNOSTIC_LIMITS,
+  PHASE_NAMES,
 } from "./diagnostics-types.ts";
 import type {
   Category,
@@ -74,8 +72,10 @@ import type {
   SeverityCounts,
   YieldRowFacts,
 } from "./diagnostics-types.ts";
+import { DASH } from "./format.ts";
 import { REVIEW_KINDS } from "./ids.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
+import { isBand, mergeModelUsage } from "./usage-math.ts";
 
 const MAX_REVIEW_ROUND_CAP = 1000;
 
@@ -344,9 +344,6 @@ const categoryOf = (v: unknown) =>
 
 // SECTION: Usage
 
-const isBand = (key: string): key is keyof Bands =>
-  BANDS.some((band) => band === key);
-
 const bandsOfValue = (v: JsonObject, expected: Counters): Bands | null => {
   const entries = Object.entries(v);
 
@@ -405,43 +402,6 @@ const counters = (v: unknown) => {
   const out = baseCounters(v);
 
   return out === undefined || !record(v) ? undefined : countersValue(v, out);
-};
-
-export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
-  const merged: ModelUsage = addCounters(withoutActivity(a), b);
-
-  for (const key of ACTIVITY_KEYS) {
-    const aValue = a[key];
-    const bValue = b[key];
-
-    if (
-      aValue !== undefined &&
-      bValue !== undefined &&
-      Number.isSafeInteger(aValue + bValue)
-    ) {
-      merged[key] = aValue + bValue;
-    }
-  }
-
-  if (a.bands && b.bands) {
-    const bands: Bands = { ...a.bands };
-
-    const added = Object.entries(b.bands).filter(
-      (entry): entry is [keyof Bands, Counters] => isBand(entry[0])
-    );
-
-    for (const [band, bv] of added) {
-      bands[band] = bands[band]
-        ? addCounters({ ...bands[band] }, bv)
-        : { ...bv };
-    }
-
-    merged.bands = bands;
-  } else {
-    delete merged.bands;
-  }
-
-  return merged;
 };
 
 const collectCopilotActors = (
@@ -614,19 +574,6 @@ export const normalizeUsage = (
   raw: unknown,
   inputSemantics: "includes-cache" | "uncached"
 ) => usageOf(raw, inputSemantics === "includes-cache");
-
-/** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
-export const uncached = (
-  u: ModelUsage,
-  reasoningInOutput: boolean | undefined
-) =>
-  u.input +
-  (u.cacheWrite ?? 0) +
-  u.output +
-  (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
-
-export const measured = (i: InvocationFacts) =>
-  i.surface !== "cli" || !i.launched ? undefined : i.usage;
 
 // SECTION: Gates
 

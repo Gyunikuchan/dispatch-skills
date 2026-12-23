@@ -1,9 +1,8 @@
+import { hasText } from "../../lib/json.ts";
 import { formatCost, sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { defined } from "./defined.ts";
-import { measured } from "./diagnostics-gates.ts";
-import { num, pct, sum } from "./diagnostics-heuristics.ts";
 import {
   appendixPlatformOf,
   cappedText,
@@ -16,8 +15,6 @@ import {
   rateNotes,
   timingSlotsOf,
   unique,
-  totals,
-  hasText,
   printedSourcesOf,
   costsOf,
   responseTableGroups,
@@ -33,8 +30,6 @@ import type {
   copilotRowsOf,
   costDriversOf,
   efficiencyOf,
-  UsageSample,
-  Totals,
   Unit,
   Fold,
   PrintedFinding,
@@ -42,10 +37,7 @@ import type {
 } from "./diagnostics-model.ts";
 import {
   CATEGORIES,
-  DASH,
   DIAGNOSTIC_LIMITS,
-  formatDuration,
-  NA,
   RETRO_REJECTIONS,
 } from "./diagnostics-types.ts";
 import type {
@@ -67,9 +59,12 @@ import type {
   SourceRef,
   TextValue,
 } from "./diagnostics-types.ts";
+import { num, pct, DASH, formatDuration, NA } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
 import { foldDetails } from "./markdown-structure.ts";
 import { plural } from "./sanitize.ts";
+import { measured, sum, totals } from "./usage-math.ts";
+import type { UsageSample, Totals } from "./usage-math.ts";
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");

@@ -16,7 +16,7 @@ import type {
   DiagnosticUsage,
   HostUsageFs,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
