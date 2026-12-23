@@ -63,6 +63,13 @@ import {
   recordApproved,
   openedIntegration,
 } from "../../helpers/ledger-setup.ts";
+import {
+  saveRound,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { integrationGit, openIntegration } from "./helpers/integration-git.ts";
 import {
@@ -513,36 +520,15 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
 
     try {
       const review = "plan-work.plan";
-      const directory = path.join(f.session, ".state/reviews", review);
 
       for (const round of [1, 2]) {
-        fs.mkdirSync(path.join(directory, `round-${round}`), {
-          recursive: true,
+        saveRound(f.session, review, round, {
+          metadata: { startSeq: 0, rulingSnapshot: "[]" },
+          findings:
+            round === 2
+              ? [{ id: "R2-F001", severity: "MUST", sources: [] }]
+              : [],
         });
-        fs.writeFileSync(
-          path.join(directory, `round-${round}`, "round.json"),
-          JSON.stringify({
-            round,
-            generation: 1,
-            mode: "full",
-            cap: 2,
-            roster: [],
-            startSeq: 0,
-            rulingSnapshot: "[]",
-          })
-        );
-        fs.writeFileSync(
-          path.join(directory, `round-${round}`, "findings.json"),
-          JSON.stringify({
-            review,
-            round,
-            cap: 2,
-            findings:
-              round === 2
-                ? [{ id: "R2-F001", severity: "MUST", sources: [] }]
-                : [],
-          })
-        );
       }
 
       const budget = async () => {
@@ -599,13 +585,6 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
     try {
       const review = "code-integration";
 
-      const directory = path.join(
-        f.session,
-        ".state/reviews",
-        review,
-        "round-1"
-      );
-
       const roster = ["codex[0]", "opencode[1]"].map((slot, index) => ({
         slot,
         platform: "codex",
@@ -613,33 +592,17 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         reserve: false,
       }));
 
-      write(path.join(directory, "round.json"), {
-        round: 1,
-        generation: 1,
-        cap: 1,
-        mode: "full",
-        scope: "Full review",
-        startSeq: 0,
-        rulingSnapshot: "[]",
-        spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
-        target: { base: "b", head: "h" },
-        roster,
-      });
-      write(path.join(directory, "gen-1/slots/opencode[1].json"), {
-        slot: "opencode[1]",
-        state: "done",
-        text: "report",
-      });
-      write(path.join(directory, "gen-1/slots/codex[0].json"), {
-        slot: "codex[0]",
-        state: "failed",
-        cls: "timeout",
-        reason: "slow",
-      });
-      write(path.join(directory, "findings.json"), {
-        review,
-        round: 1,
-        cap: 1,
+      const directory = saveRound(f.session, review, 1, {
+        metadata: {
+          cap: 1,
+          scope: "Full review",
+          startSeq: 0,
+          rulingSnapshot: "[]",
+          spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
+          target: { base: "b", head: "h" },
+          roster,
+        },
+        slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
         findings: [],
       });
 
@@ -665,9 +628,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         state: "requires-continuation",
         coverage: { state: "unreadable" },
       });
-      write(path.join(directory, "gen-1/attempts.json"), [
-        { slot: "codex[0]", seq: 0, wholeTarget: true, outcome: "timeout" },
-      ]);
+      saveAttempts(directory, [failedAttempt("codex[0]", 0)]);
       assert.deepEqual(await budget(), {
         cap: 1,
         ceiling: 3,
@@ -2486,22 +2447,27 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
 
     fs.mkdirSync(path.dirname(replyPath), { recursive: true });
     fs.writeFileSync(replyPath, "reply");
-    write(path.join(f.session, `${roundDir}/round.json`), {
-      round: 1,
-      generation: 1,
-      cap: 40,
-      level: "low",
-      pins: null,
-      startSeq: 0,
-      rulingSnapshot: "[]",
-      mode: "full",
-      scope: "Full review",
-      spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-      artifacts: hashes,
-      target: { base, head },
-      roster: [
-        { slot, platform: "opencode", index: 0, native: true, reserve: false },
-      ],
+    saveRound(f.session, "code-integration", 1, {
+      metadata: {
+        cap: 40,
+        level: "low",
+        pins: null,
+        startSeq: 0,
+        rulingSnapshot: "[]",
+        scope: "Full review",
+        spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
+        artifacts: hashes,
+        target: { base, head },
+        roster: [
+          {
+            slot,
+            platform: "opencode",
+            index: 0,
+            native: true,
+            reserve: false,
+          },
+        ],
+      },
     });
     write(path.join(f.session, slotPath), {
       slot,
@@ -2605,43 +2571,31 @@ test("compact status reports state-unreadable when a saved review round has a mi
       f.deps
     );
 
-    const roundDir = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-1"
-    );
-
-    fs.mkdirSync(roundDir, { recursive: true });
-    write(path.join(roundDir, "round.json"), {
-      round: 1,
-      generation: 1,
-      cap: 3,
-      level: "low",
-      pins: null,
-      startSeq: 0,
-      rulingSnapshot: "[]",
-      mode: "full",
-      scope: "Full review",
-      spec: {
-        path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
-        hash: hashes.spec,
-      },
-      artifacts: hashes,
-      target: { base: head, head },
-      roster: [
-        {
-          slot: "opencode[0]",
-          platform: "opencode",
-          index: 0,
-          native: true,
-          reserve: false,
+    saveRound(f.session, "code-integration", 1, {
+      metadata: {
+        cap: 3,
+        level: "low",
+        pins: null,
+        startSeq: 0,
+        rulingSnapshot: "[]",
+        scope: "Full review",
+        spec: {
+          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+          hash: hashes.spec,
         },
-      ],
-    });
-    write(path.join(roundDir, "findings.json"), {
-      review: "code-integration",
-      round: 1,
+        artifacts: hashes,
+        target: { base: head, head },
+        roster: [
+          {
+            slot: "opencode[0]",
+            platform: "opencode",
+            index: 0,
+            native: true,
+            reserve: false,
+          },
+        ],
+      },
       findings: [],
-      failed: [],
     });
 
     assert.deepEqual(await resumeCompact(f), {
@@ -3216,8 +3170,6 @@ const syncFixture = async (plan = PLAN) => {
   };
 
   const metadata = {
-    round: 1,
-    generation: 1,
     cap: 3,
     level: "low",
     pins: null,
@@ -3244,66 +3196,30 @@ const syncFixture = async (plan = PLAN) => {
 
   // A completed round with the given findings, reviewed at the head before any sync.
   const completeRound = (findings: JsonObject[] = []) => {
-    put(`${round}/round.json`, {
-      ...metadata,
-      startSeq: foldLedger(f.session).lastSeq,
-      rulingSnapshot: "[]",
-    });
-    put(`${round}/findings.json`, {
-      review: "code-integration",
-      round: 1,
-      failed: [],
+    saveRound(f.session, "code-integration", 1, {
+      metadata: { ...metadata, startSeq: foldLedger(f.session).lastSeq },
+      slots: [doneSlot(slot)],
       findings,
-    });
-    put(`${round}/gen-1/slots/${slot}.json`, {
-      slot,
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
     });
   };
 
   // A round at the current head: clean, or with its only slot failed and no findings file.
   const laterRound = (n: number, failed = false) => {
-    const dir = `${series}/round-${n}`;
-
-    put(`${dir}/round.json`, {
-      ...metadata,
-      round: n,
-      startSeq: foldLedger(f.session).lastSeq,
-      rulingSnapshot: "[]",
-      target: { base: SYNC.base, head: script.head },
-    });
-
-    if (failed) {
-      put(`${dir}/gen-1/slots/${slot}.json`, {
-        slot,
-        state: "failed",
-        cls: "timeout",
-        reason: "slow",
-      });
-      put(`${dir}/gen-1/attempts.json`, [
-        { slot, seq: 2, wholeTarget: true, outcome: "timeout" },
-      ]);
-
-      return;
-    }
-
-    put(`${dir}/findings.json`, {
-      review: "code-integration",
-      round: n,
-      failed: [],
-      findings: [],
-    });
-    put(`${dir}/gen-1/slots/${slot}.json`, {
-      slot,
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
+    saveRound(f.session, "code-integration", n, {
+      metadata: {
+        ...metadata,
+        startSeq: foldLedger(f.session).lastSeq,
+        target: { base: SYNC.base, head: script.head },
+      },
+      ...(failed
+        ? { slots: [failedSlot(slot)], attempts: [failedAttempt(slot, 2)] }
+        : { slots: [doneSlot(slot)], findings: [] }),
     });
   };
 
   // A round with a native slot that waits for its reply.
   const incompleteRound = () => {
-    put(`${round}/round.json`, metadata);
+    saveRound(f.session, "code-integration", 1, { metadata });
     put(`${round}/gen-1/checkout-report.json`, {
       asOfSeq: 5,
       repositoryChanges: [],
@@ -5383,22 +5299,9 @@ const seedRound = (
   f: ReturnType<typeof sessionFixture>,
   number: number,
   { review, artifact, target, specHash, findings, noSpec }: RoundSeed
-) => {
-  const dir = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    review,
-    `round-${number}`
-  );
-
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round: number,
-      generation: 1,
-      mode: "full",
+) =>
+  saveRound(f.session, review, number, {
+    metadata: {
       cap: 3,
       startSeq: 0,
       rulingSnapshot: "[]",
@@ -5419,18 +5322,9 @@ const seedRound = (
         },
       }),
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
-    })
-  );
-
-  if (findings !== undefined) {
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({ review, round: number, findings, failed: [] })
-    );
-  }
-
-  return dir;
-};
+    },
+    findings,
+  });
 
 /** Saves round `number` of the design review; `findings` marks it finished. */
 const seedDesignRound = (
@@ -5757,16 +5651,9 @@ const seedLiteRound = async (
   artifact: string,
   { accepted = true, spec = true, severity = "SHOULD" } = {}
 ) => {
-  const dir = path.join(f.session, ".state", "reviews", review, "round-1");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round: 1,
-      generation: 1,
-      mode: "full",
+  saveRound(f.session, review, 1, {
+    metadata: {
       cap: 1,
-      roster: [],
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
       ...(spec && {
         spec: {
@@ -5774,22 +5661,17 @@ const seedLiteRound = async (
           hash: artifactHash("spec", "mission"),
         },
       }),
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({
-      findings: [
-        {
-          id: "R1-F001",
-          severity,
-          locus: "§ Work",
-          defect: "Defect",
-          proposedFix: "Fix",
-        },
-      ],
-    })
-  );
+    },
+    findings: [
+      {
+        id: "R1-F001",
+        severity,
+        locus: "§ Work",
+        defect: "Defect",
+        proposedFix: "Fix",
+      },
+    ],
+  });
 
   if (accepted) {
     await appendRecords(
@@ -6299,17 +6181,7 @@ const changedPaths = (entry: {
 const reportSession = async () => {
   const f = sessionFixture({ memory: true });
 
-  const level = async () =>
-    await appendOne(
-      f.session,
-      {
-        kind: "level",
-        by: "orchestrator",
-        key: `level:${foldLedger(f.session).lastSeq}`,
-        data: { level: "low" },
-      },
-      f.deps
-    );
+  const level = async () => await recordLevel(f, "low");
 
   // Identity 0 is the fallback for a report without asOfSeq, so seeded
   // reports start past it.
@@ -6490,16 +6362,12 @@ test("later changed paths merge with the finalized findings report", async () =>
     const seqA = s.seq();
 
     s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
-    s.put(path.join(s.roundDir(review), "findings.json"), {
-      review,
-      round: 1,
-      cap: 1,
-      level: "low",
+    saveRound(s.f.session, review, 1, {
       findings: [],
-      clusters: [],
-      failed: [],
-      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-      asOfSeq: seqA + 1,
+      result: {
+        repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+        asOfSeq: seqA + 1,
+      },
     });
 
     const open = await s.open();
@@ -6509,18 +6377,6 @@ test("later changed paths merge with the finalized findings report", async () =>
   } finally {
     s.f.cleanup();
   }
-});
-
-// A finalized clean round-1 findings report as of asOfSeq.
-const findingsOf = (review: string, asOfSeq: number) => ({
-  review,
-  round: 1,
-  cap: 1,
-  level: "low",
-  findings: [],
-  clusters: [],
-  failed: [],
-  asOfSeq,
 });
 
 test("later unavailable checks merge with earlier changed paths", async () => {
@@ -6541,9 +6397,12 @@ test("later unavailable checks merge with earlier changed paths", async () => {
     const seqA = s.seq();
 
     s.report(first, "gen-1/checkout-report.json", seqA, ["a-path"]);
-    s.put(path.join(s.roundDir(first), "findings.json"), {
-      ...findingsOf(first, seqA + 1),
-      repositoryCheck: { state: "unavailable", reason: "compare failed" },
+    saveRound(s.f.session, first, 1, {
+      findings: [],
+      result: {
+        repositoryCheck: { state: "unavailable", reason: "compare failed" },
+        asOfSeq: seqA + 1,
+      },
     });
 
     const firstOpen = await entry(first);
@@ -6559,9 +6418,12 @@ test("later unavailable checks merge with earlier changed paths", async () => {
       repositoryCheck: { state: "unavailable", reason: "capture failed" },
       asOfSeq: seqC,
     });
-    s.put(path.join(s.roundDir(second), "findings.json"), {
-      ...findingsOf(second, seqC + 1),
-      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+    saveRound(s.f.session, second, 1, {
+      findings: [],
+      result: {
+        repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+        asOfSeq: seqC + 1,
+      },
     });
 
     const secondOpen = await entry(second);
@@ -6601,14 +6463,8 @@ const siblings = async (
   const s = await reportSession();
   const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
 
-  s.put(path.join(s.roundDir(review), "round.json"), {
-    round: 1,
-    cap: 1,
-    startSeq: s.seq(),
-    generation: 1,
-    roster,
-    mode: "full",
-    scope: "Full review",
+  saveRound(s.f.session, review, 1, {
+    metadata: { cap: 1, startSeq: s.seq(), roster, scope: "Full review" },
   });
 
   const seqA = s.seq();
@@ -6624,20 +6480,9 @@ const siblings = async (
     `repository-rerun:${review}:1:${rerunFor === "A" ? seqA : seqB}`,
     true
   );
-  s.put(path.join(s.roundDir(review, 2), "round.json"), {
-    round: 2,
-    cap: 1,
-    startSeq: s.seq(),
-    generation: 1,
-    roster,
-    mode,
-  });
-  s.put(path.join(s.roundDir(review, 2), "findings.json"), {
-    review,
-    round: 2,
+  saveRound(s.f.session, review, 2, {
+    metadata: { cap: 1, startSeq: s.seq(), roster, mode },
     findings: [],
-    clusters: [],
-    failed: [],
   });
 
   const roundOne = async () => {

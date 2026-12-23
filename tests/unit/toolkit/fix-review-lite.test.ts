@@ -58,6 +58,7 @@ import {
   planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import { patchManifest } from "./helpers/session.ts";
@@ -2134,18 +2135,17 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
       const review = `plan-${basename}`;
       const target = { ...f, session };
       await reviewed(f);
-      const round = path.join(session, ".state", "reviews", review, "round-1");
-      fs.mkdirSync(round, { recursive: true });
-      const originalRound = path.join(f.directory, "round-1");
-      fs.copyFileSync(
-        path.join(originalRound, "findings.json"),
-        path.join(round, "findings.json")
-      );
-      const metadata = narrow(f.read(1, "round.json"), jsonObject);
-      fs.writeFileSync(
-        path.join(round, "round.json"),
-        JSON.stringify({ ...metadata, artifactPath: artifact })
-      );
+
+      saveRound(session, review, 1, {
+        metadata: {
+          ...narrow(f.read(1, "round.json"), jsonObject),
+          artifactPath: artifact,
+        },
+        findings: narrow(
+          f.read(1, "findings.json"),
+          withFields({ findings: listOf(jsonObject) })
+        ).findings,
+      });
       await appendRecords(
         session,
         {
@@ -2975,55 +2975,33 @@ const seedCodeRound = (
     target = { base: SHA("a"), head: SHA("b") },
   }: CodeRoundSeed = {}
 ) => {
-  const dir = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`
-  );
-
-  const slots = path.join(dir, `gen-${generation}`, "slots");
-  fs.mkdirSync(slots, { recursive: true });
+  const dir = saveRound(f.session, review, round, {
+    metadata: {
+      generation,
+      cap: 3,
+      scope: mode === "full" ? "Full review" : "Confirmation round",
+      startSeq,
+      spec: {
+        path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+        hash: "sha256:spec",
+      },
+      target,
+      mode,
+    },
+    slots:
+      mode === "full"
+        ? [{ slot: "reviewer", state: done ? "done" : "failed" }]
+        : [],
+    ...(finalized && { findings }),
+  });
 
   const file = path.join(dir, "round.json");
 
   if (roundFile === "directory") {
+    fs.rmSync(file);
     fs.mkdirSync(file);
   } else if (roundFile === "malformed") {
     fs.writeFileSync(file, "{");
-  } else {
-    fs.writeFileSync(
-      file,
-      JSON.stringify({
-        round,
-        generation,
-        cap: 3,
-        roster: [],
-        scope: mode === "full" ? "Full review" : "Confirmation round",
-        startSeq,
-        spec: {
-          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
-          hash: "sha256:spec",
-        },
-        target,
-        mode,
-      })
-    );
-  }
-
-  if (mode === "full") {
-    fs.writeFileSync(
-      path.join(slots, "reviewer.json"),
-      JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
-    );
-  }
-
-  if (finalized) {
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({ review, round, failed: [], findings })
-    );
   }
 };
 

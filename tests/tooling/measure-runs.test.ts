@@ -39,6 +39,7 @@ import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-conf
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
+import { saveRound } from "../helpers/review-round.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
 import { sessionManifest, createSession } from "../helpers/session-world.ts";
 import { slotRequest } from "../helpers/slot-request.ts";
@@ -168,30 +169,7 @@ const makeLegacySession = (fx: Fixture, name: string) => {
 };
 
 const writeRound = (session: string, round: number, completed: boolean) => {
-  const roundDir = path.join(
-    session,
-    ".state",
-    "reviews",
-    REVIEW,
-    `round-${round}`
-  );
-
-  writeJson(path.join(roundDir, "round.json"), {
-    round,
-    generation: 1,
-    cap: 4,
-    roster: [],
-  });
-  fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
-
-  if (completed) {
-    writeJson(path.join(roundDir, "findings.json"), {
-      review: REVIEW,
-      round,
-      cap: 4,
-      findings: [],
-    });
-  }
+  saveRound(session, REVIEW, round, completed ? { findings: [] } : {});
 };
 
 const CAPTURE_PREFIX = ".state/diagnostics/";
@@ -1562,18 +1540,12 @@ test("Efficiency measures keep their denominators and evidence", () => {
     const session = makeSession(fx);
     writeRound(session, 1, true);
     writeRound(session, 2, true);
-    const roundDir = path.join(session, ".state", "reviews", REVIEW, "round-1");
-    writeJson(path.join(roundDir, "round.json"), {
-      round: 1,
-      generation: 2,
-      cap: 4,
-      roster: [{ slot: "claude[0]" }, { slot: "native[0]" }],
-    });
-    writeJson(path.join(roundDir, "gen-2", "slots", "native.json"), {
-      slot: "native[0]",
-      state: "native",
-    });
-    writeJson(path.join(roundDir, "findings.json"), {
+    saveRound(session, REVIEW, 1, {
+      metadata: {
+        generation: 2,
+        roster: [{ slot: "claude[0]" }, { slot: "native[0]" }],
+      },
+      slots: [{ slot: "native[0]", state: "native" }],
       findings: [
         { id: "f1", recurrence: { of: "old" } },
         { id: "f2", recurrence: { of: "old" } },

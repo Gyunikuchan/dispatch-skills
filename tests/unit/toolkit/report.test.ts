@@ -37,6 +37,14 @@ import {
   recordPlanChecks,
   recordBound,
 } from "../../helpers/ledger-setup.ts";
+import {
+  saveRound,
+  saveSlot,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
@@ -370,22 +378,7 @@ test("report render shows each completed review round link", async () => {
       [1, "F001"],
       [2, "F002"],
     ] as const) {
-      const roundDir = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "review-alpha",
-        `round-${round}`
-      );
-
-      writeJson(path.join(roundDir, "round.json"), {
-        round,
-        generation: 1,
-        mode: "full",
-        cap: 4,
-        roster: [],
-      });
-      writeJson(path.join(roundDir, "findings.json"), {
+      saveRound(f.session, "review-alpha", round, {
         findings: [{ id, severity: "SHOULD" }],
       });
     }
@@ -901,28 +894,16 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       f.deps
     );
 
-    const priorReview = path.join(
-      f.session,
-      ".state/reviews/review-alpha/round-1"
-    );
-
-    writeJson(path.join(priorReview, "round.json"), {
-      round: 1,
-      generation: 1,
-      mode: "full",
-      cap: 3,
-      spec: { path: "/work.spec.md", hash: "x" },
-      target: { base: "c".repeat(40), head: "d".repeat(40) },
-      roster: [],
-    });
-    writeJson(path.join(priorReview, "findings.json"), {
-      review: "review-alpha",
-      round: 1,
+    saveRound(f.session, "review-alpha", 1, {
+      metadata: {
+        cap: 3,
+        spec: { path: "/work.spec.md", hash: "x" },
+        target: { base: "c".repeat(40), head: "d".repeat(40) },
+      },
       findings: [
         { id: "R1-F001", severity: "SHOULD" },
         { id: "R1-F002", severity: "SHOULD" },
       ],
-      failed: [],
     });
     await appendRecords(
       f.session,
@@ -966,11 +947,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const fold = foldLedger(f.session);
     const artifacts = currentHashes(f.root, binding(fold));
 
-    const reviewDir = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-3"
-    );
-
     const finding = {
       id: "R3-F001",
       severity: "SHOULD",
@@ -982,40 +958,35 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       scope: "in",
     };
 
-    writeJson(path.join(reviewDir, "round.json"), {
-      round: 3,
-      generation: 1,
+    const integrationRound = (head: string) => ({
       cap: 3,
-      startSeq: fold.lastSeq,
-      target: { base, head: baseline },
-      mode: "full",
-      scope: "Full review",
+      startSeq: foldLedger(f.session).lastSeq,
+      target: { base, head },
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
       roster: [{ slot: "reviewer", reserve: false }],
     });
-    writeJson(path.join(reviewDir, "findings.json"), {
-      review: "code-integration",
-      round: 3,
+
+    saveRound(f.session, "code-integration", 3, {
+      metadata: { ...integrationRound(baseline), scope: "Full review" },
+      slots: [
+        doneSlot("reviewer", {
+          text: JSON.stringify({
+            status: "FINDINGS",
+            findings: [
+              {
+                impact: "degrades",
+                trigger: "realistic",
+                locus: "src/task-1.ts:L1",
+                tag: "correctness",
+                defect: finding.defect,
+                proposedFix: finding.proposedFix,
+              },
+            ],
+          }),
+        }),
+      ],
       findings: [finding],
-      failed: [],
-    });
-    writeJson(path.join(reviewDir, "gen-1/slots/reviewer.json"), {
-      slot: "reviewer",
-      state: "done",
-      text: JSON.stringify({
-        status: "FINDINGS",
-        findings: [
-          {
-            impact: "degrades",
-            trigger: "realistic",
-            locus: "src/task-1.ts:L1",
-            tag: "correctness",
-            defect: finding.defect,
-            proposedFix: finding.proposedFix,
-          },
-        ],
-      }),
     });
     await appendRecords(
       f.session,
@@ -1133,33 +1104,14 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     );
     assert.doesNotMatch(appendix, /Review Fixes/u);
 
-    const nextDir = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-4"
-    );
-
-    writeJson(path.join(nextDir, "round.json"), {
-      round: 4,
-      generation: 1,
-      cap: 3,
-      startSeq: foldLedger(f.session).lastSeq,
-      target: { base, head: commit },
-      mode: "rereview",
-      scope: "Re-review round 4 (full)",
-      artifacts,
-      spec: { path: "/work.spec.md", hash: artifacts.spec },
-      roster: [{ slot: "reviewer", reserve: false }],
-    });
-    writeJson(path.join(nextDir, "findings.json"), {
-      review: "code-integration",
-      round: 4,
+    saveRound(f.session, "code-integration", 4, {
+      metadata: {
+        ...integrationRound(commit),
+        mode: "rereview",
+        scope: "Re-review round 4 (full)",
+      },
+      slots: [doneSlot("reviewer")],
       findings: [],
-      failed: [],
-    });
-    writeJson(path.join(nextDir, "gen-1/slots/reviewer.json"), {
-      slot: "reviewer",
-      state: "done",
-      text: JSON.stringify({ status: "CLEAN", findings: [] }),
     });
     const reviewed = await invoke(f, "report", "render");
     assert.equal(reviewed.exit, 0);
@@ -1187,17 +1139,13 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       )
     );
 
-    const unfinished = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-5"
-    );
-
-    writeJson(path.join(unfinished, "round.json"), {
-      round: 5,
-      generation: 2,
-      target: { head: commit },
-      mode: "rereview",
-      scope: "Re-review round 5 (full)",
+    saveRound(f.session, "code-integration", 5, {
+      metadata: {
+        generation: 2,
+        target: { head: commit },
+        mode: "rereview",
+        scope: "Re-review round 5 (full)",
+      },
     });
 
     for (const removed of [false, true]) {
@@ -1268,54 +1216,31 @@ for (const roundKind of [
 
       await recordPlanChecks(f, tree);
 
-      const dir = path.join(
-        f.session,
-        ".state/reviews/code-integration/round-2"
-      );
-
-      const roster = [
-        { slot: "codex[0]", reserve: false },
-        { slot: "codex[1]", reserve: true },
-      ];
-
       const round = {
-        round: 2,
         generation: 2,
-        cap: 2,
         target: { head },
         scope:
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
         mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
-        roster,
+        roster: [
+          { slot: "codex[0]", reserve: false },
+          { slot: "codex[1]", reserve: true },
+        ],
       };
 
-      writeJson(path.join(dir, "round.json"), round);
+      const dir = saveRound(f.session, "code-integration", 2, {
+        metadata: round,
+        slots: [
+          roundKind === "all-failed"
+            ? failedSlot("codex[0]")
+            : doneSlot("codex[0]"),
+        ],
+        ...(roundKind !== "unfinished" && { findings: [] }),
+      });
 
-      if (roundKind !== "unfinished") {
-        writeJson(path.join(dir, "findings.json"), {
-          findings: [],
-          failed: [],
-        });
-      }
-
-      for (const generation of [1, 2]) {
-        const outcome =
-          generation === 2 && roundKind === "all-failed"
-            ? {
-                slot: "codex[0]",
-                state: "failed",
-                cls: "timeout",
-                reason: "timeout",
-              }
-            : { slot: "codex[0]", state: "done", text: "{}" };
-
-        writeJson(
-          path.join(dir, `gen-${generation}`, "slots/codex[0].json"),
-          outcome
-        );
-      }
+      saveSlot(dir, doneSlot("codex[0]"));
 
       const status = async () => {
         const result = await invoke(f, "report", "render");
@@ -1337,18 +1262,16 @@ for (const roundKind of [
       }
 
       if (roundKind === "all-failed") {
-        writeJson(path.join(dir, "gen-2/slots/codex[0].json"), {
-          slot: "codex[0]",
-          state: "done",
-          text: "{}",
-          responder: { slot: "codex[1]" },
-        });
+        saveSlot(
+          dir,
+          doneSlot("codex[0]", { responder: { slot: "codex[1]" } }),
+          2
+        );
         assert.equal(await status(), "re-reviewed");
 
         // A reviewed commit that Git pruned proves no review, and the report still renders.
-        writeJson(path.join(dir, "round.json"), {
-          ...round,
-          target: { head: "e".repeat(40) },
+        saveRound(f.session, "code-integration", 2, {
+          metadata: { ...round, target: { head: "e".repeat(40) } },
         });
 
         assert.equal(await status(), "verified but not re-reviewed");
@@ -1366,42 +1289,23 @@ test("walkthrough reports coverage unreadable state and open slots beside review
     const repo = await completeFixture(f);
     await commitReviewFix(f, repo, 1, "repair accepted SHOULD");
 
-    const dir = path.join(f.session, ".state/reviews/code-integration/round-1");
-    const slots = path.join(dir, "gen-1/slots");
-
-    writeJson(path.join(dir, "round.json"), {
-      round: 1,
-      generation: 1,
-      cap: 3,
-      startSeq: 0,
-      mode: "full",
-      scope: "Full review",
-      target: { base: repo.base, head: repo.head },
-      spec: {
-        path: path.join(f.root, "brief.spec.md"),
-        hash: `sha256:${"a".repeat(64)}`,
+    const dir = saveRound(f.session, "code-integration", 1, {
+      metadata: {
+        cap: 3,
+        startSeq: 0,
+        scope: "Full review",
+        target: { base: repo.base, head: repo.head },
+        spec: {
+          path: path.join(f.root, "brief.spec.md"),
+          hash: `sha256:${"a".repeat(64)}`,
+        },
+        roster: [
+          { slot: "codex[0]", reserve: false },
+          { slot: "opencode[1]", reserve: false },
+        ],
       },
-      roster: [
-        { slot: "codex[0]", reserve: false },
-        { slot: "opencode[1]", reserve: false },
-      ],
-    });
-    writeJson(path.join(dir, "findings.json"), {
-      review: "code-integration",
-      round: 1,
+      slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
       findings: [],
-      failed: [],
-    });
-    writeJson(path.join(slots, "opencode[1].json"), {
-      slot: "opencode[1]",
-      state: "done",
-      text: "{}",
-    });
-    writeJson(path.join(slots, "codex[0].json"), {
-      slot: "codex[0]",
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
     });
 
     const render = async () => {
@@ -1418,9 +1322,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
     const unreadable = await render();
     assert.match(unreadable, /^- Coverage state unreadable$/mu);
     assert.match(unreadable, /R1-F001/u);
-    writeJson(path.join(dir, "gen-1/attempts.json"), [
-      { slot: "codex[0]", seq: 1, wholeTarget: true, outcome: "timeout" },
-    ]);
+    saveAttempts(dir, [failedAttempt("codex[0]", 1)]);
     assert.match(await render(), /^- Open coverage slots: codex\[0\]$/mu);
   } finally {
     f.cleanup();

@@ -52,6 +52,7 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
@@ -1720,21 +1721,7 @@ test("round workload render reads each host session once", async () => {
     );
     patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
 
-    const roundDir = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "plan-w",
-      "round-1"
-    );
-
-    writeJson(path.join(roundDir, "round.json"), {
-      round: 1,
-      generation: 1,
-      cap: 4,
-      roster: [],
-    });
-    fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
+    const roundDir = saveRound(f.session, "plan-w", 1);
 
     const subject = crypto
       .createHash("sha256")
@@ -2565,15 +2552,7 @@ interface CaptureSpec {
 
 // A review round of one generation, and the subject its captures name.
 const reviewRoundSubject = (session: string, review: string) => {
-  const roundDir = path.join(session, ".state", "reviews", review, "round-1");
-
-  writeJson(path.join(roundDir, "round.json"), {
-    round: 1,
-    generation: 1,
-    cap: 4,
-    roster: [],
-  });
-  fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
+  const roundDir = saveRound(session, review, 1);
 
   return crypto
     .createHash("sha256")

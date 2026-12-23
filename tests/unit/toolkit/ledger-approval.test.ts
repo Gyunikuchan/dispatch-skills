@@ -19,7 +19,6 @@ import {
   binding,
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import {
@@ -38,6 +37,7 @@ import {
   recordLevel,
 } from "../../helpers/ledger-setup.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
+import { saveRound, doneSlot } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
@@ -46,6 +46,9 @@ import {
   REJECTED_FINDING,
   REJECTED_REVIEW,
   rejectMust,
+  REJECTED_ROSTER,
+  rejectedFinding,
+  answeredRequest,
 } from "./helpers/rejection.ts";
 
 test("design-stage bindings retain revisions and block plan-dependent effects until a complete rebind", async () => {
@@ -1089,35 +1092,8 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       data: { ...hashesOf(child), delegatedFrom: from },
     });
 
-  const reviewDirectory = path.join(
-    child,
-    ".state",
-    "reviews",
-    DELEGATION_REVIEW
-  );
-
-  const roster = [
-    {
-      slot: "claude[0]",
-      platform: "claude",
-      index: 0,
-      reserve: false,
-      native: false,
-    },
-  ];
-
-  const responder = {
-    slot: "claude[0]",
-    platform: "claude",
-    model: null,
-    native: false,
-  };
-
-  const metadata = (round: number) => ({
-    round,
-    generation: 1,
+  const metadata = () => ({
     cap: 1,
-    mode: "full",
     startSeq: foldLedger(child).lastSeq,
     target: defined(hashesOf(child).plan),
     spec: {
@@ -1125,79 +1101,16 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       hash: defined(hashesOf(child).spec),
     },
     artifactPath: path.join(root, "work.plan.md"),
-    roster,
+    roster: REJECTED_ROSTER,
   });
-
-  const rationale = "The plan bounds the writes";
-
-  /** Saves a finished round of the plan review: a confirmation-only round when `request` is set, otherwise one holding `findings`. */
-  const writeRound = (
-    round: number,
-    findings: readonly JsonObject[],
-    request?: RejectionRequest
-  ) => {
-    const dir = path.join(reviewDirectory, `round-${round}`);
-    fs.mkdirSync(path.join(dir, "gen-1", "slots"), { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "round.json"),
-      JSON.stringify({
-        ...metadata(round),
-        ...(request && { mode: "confirmation", requests: [request] }),
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: DELEGATION_REVIEW,
-        round,
-        findings,
-        failed: [],
-        ...(request && {
-          confirmations: [
-            {
-              ...request,
-              sourceSlot: "claude[0]",
-              decision: "agree",
-              replyRationale: rationale,
-              responder,
-            },
-          ],
-        }),
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "gen-1", "slots", "claude[0].json"),
-      JSON.stringify({
-        slot: "claude[0]",
-        state: "done",
-        responder,
-        ...(request && {
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: [
-              { requestId: request.requestId, decision: "agree", rationale },
-            ],
-          }),
-        }),
-      })
-    );
-  };
 
   /** Saves a finished plan review round with one finding of `severity`. */
   const review = (severity: string) => {
-    writeRound(1, [
-      {
-        id: DELEGATION_FINDING,
-        severity,
-        category: "correctness",
-        locus: "§ Work",
-        defect: "Unbounded writes",
-        proposedFix: "Bound writes",
-        sources: ["claude[0]"],
-        scope: "in",
-      },
-    ]);
+    saveRound(child, DELEGATION_REVIEW, 1, {
+      metadata: metadata(),
+      slots: [doneSlot("claude[0]")],
+      findings: [rejectedFinding(severity, DELEGATION_FINDING)],
+    });
   };
 
   const rule = async (ruling: string) =>
@@ -1218,7 +1131,14 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       loadRejections(child, foldLedger(child), [DELEGATION_REVIEW])[0]
     );
 
-    writeRound(2, [], request);
+    saveRound(child, DELEGATION_REVIEW, 2, {
+      metadata: {
+        ...metadata(),
+        mode: "confirmation",
+      },
+      requests: [request],
+      ...answeredRequest(request),
+    });
   };
 
   const edit = (file: string, change: (text: string) => string) => {

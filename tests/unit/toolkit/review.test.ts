@@ -39,6 +39,7 @@ import {
   report,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 
 const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
@@ -996,13 +997,13 @@ const singlePlanTarget = (f: ReviewFixture) => {
 };
 
 const seedRound = (f: ReviewFixture, round: number) => {
-  const directory = path.join(f.directory, `round-${round}`);
-  fs.mkdirSync(directory, { recursive: true });
-  const metadata = narrow(f.read(round - 1, "round.json"), jsonObject);
-  fs.writeFileSync(
-    path.join(directory, "round.json"),
-    JSON.stringify({ ...metadata, round, generation: 1 })
-  );
+  saveRound(f.session, PLAN_REVIEW, round, {
+    metadata: {
+      ...narrow(f.read(round - 1, "round.json"), jsonObject),
+      round,
+      generation: 1,
+    },
+  });
 };
 
 const seededFinding = (id: string, severity: "MUST" | "SHOULD") => ({
@@ -1023,13 +1024,9 @@ const seedCompletedRound = (
   rulingSnapshot = "[]",
   startSeq = 0
 ) => {
-  const directory = path.join(f.directory, `round-${round}`);
   const plan = fs.readFileSync(f.plan, "utf-8");
 
   const metadata = {
-    round,
-    generation: 1,
-    cap: 2,
     level: "medium",
     roster: [
       {
@@ -1052,32 +1049,17 @@ const seedCompletedRound = (
     artifactPath: fs.realpathSync.native(f.plan),
   };
 
-  fs.mkdirSync(directory, { recursive: true });
+  const directory = saveRound(f.session, PLAN_REVIEW, round, {
+    metadata,
+    findings,
+    result: { cap: 2, level: "medium", clusters: [] },
+  });
+
   fs.writeFileSync(path.join(directory, "target.snapshot.md"), plan);
-  fs.writeFileSync(
-    path.join(directory, "round.json"),
-    JSON.stringify(metadata)
-  );
-  fs.writeFileSync(
-    path.join(directory, "findings.json"),
-    JSON.stringify({
-      review: PLAN_REVIEW,
-      round,
-      cap: 2,
-      level: "medium",
-      findings,
-      clusters: [],
-      failed: [],
-    })
-  );
 
   // cap₁ comes from round 1, so a seeded later round needs its baseline metadata.
   if (round !== 1) {
-    fs.mkdirSync(path.join(f.directory, "round-1"), { recursive: true });
-    fs.writeFileSync(
-      path.join(f.directory, "round-1", "round.json"),
-      JSON.stringify({ ...metadata, round: 1 })
-    );
+    saveRound(f.session, PLAN_REVIEW, 1, { metadata });
   }
 };
 
@@ -2986,24 +2968,12 @@ const seedConfirmationRound = (
   metadata: JsonObject,
   findings: object[] = []
 ) => {
-  const dir = path.join(f.directory, `round-${round}`);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({ ...metadata, round })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({
-      review: PLAN_REVIEW,
-      round,
-      cap: 2,
-      level: "medium",
-      findings,
-      clusters: [],
-      failed: [],
-    })
-  );
+  const dir = saveRound(f.session, PLAN_REVIEW, round, {
+    metadata: { ...metadata, round },
+    findings,
+    result: { cap: 2, level: "medium", clusters: [] },
+  });
+
   fs.writeFileSync(
     path.join(dir, "target.snapshot.md"),
     fs.readFileSync(f.plan, "utf-8")

@@ -3,10 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow } from "../helpers/guards.ts";
+import {
+  saveRound,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../helpers/review-round.ts";
 import {
   assertMatchesSource,
   caller,
@@ -283,76 +288,45 @@ describe("toolkit delivery and cleanup", () => {
 // SECTION: coverage gate over saved code-integration rounds
 const [slotA, slotB, slotC] = ["codex[0]", "opencode[1]", "claude[2]"];
 
-const writeJsonFile = (file: string, value: JsonValue) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
-};
-
 // Writes a finished first round as `review run` leaves it, each failed slot with its failure entry.
 const coverageRound = (
   r: Repo,
   input: { roster: string[]; done: string[]; failed: string[] }
 ) => {
-  const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
   const { lastSeq } = foldLedger(r.session);
   const opener = defined(rows(r, "opened")[0], "opened");
 
-  writeJsonFile(path.join(dir, "round.json"), {
-    round: 1,
-    generation: 1,
-    cap: 3,
-    level: "low",
-    startSeq: 0,
-    mode: "full",
-    scope: "Full review",
-    spec: {
-      path: path.join(r.root, "work.spec.md"),
-      hash: `sha256:${"a".repeat(64)}`,
+  saveRound(r.session, "code-integration", 1, {
+    metadata: {
+      cap: 3,
+      level: "low",
+      startSeq: 0,
+      scope: "Full review",
+      spec: {
+        path: path.join(r.root, "work.spec.md"),
+        hash: `sha256:${"a".repeat(64)}`,
+      },
+      target: {
+        base: opener.data.base,
+        head: r.git(["rev-parse", "HEAD"], r.integration),
+      },
+      roster: input.roster.map((slot) => ({
+        slot,
+        platform: "codex",
+        index: 0,
+        reserve: false,
+      })),
     },
-    target: {
-      base: opener.data.base,
-      head: r.git(["rev-parse", "HEAD"], r.integration),
-    },
-    roster: input.roster.map((slot) => ({
-      slot,
-      platform: "codex",
-      index: 0,
-      reserve: false,
-    })),
-  });
-
-  for (const slot of input.done) {
-    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
-      responder: { slot, platform: "codex", model: null, native: false },
-    });
-  }
-
-  for (const slot of input.failed) {
-    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
-    });
-  }
-
-  writeJsonFile(
-    path.join(dir, "gen-1/attempts.json"),
-    input.failed.map((slot) => ({
-      slot,
-      seq: lastSeq,
-      wholeTarget: true,
-      outcome: "timeout",
-    }))
-  );
-  writeJsonFile(path.join(dir, "findings.json"), {
-    review: "code-integration",
-    round: 1,
+    slots: [
+      ...input.done.map((slot) =>
+        doneSlot(slot, {
+          responder: { slot, platform: "codex", model: null, native: false },
+        })
+      ),
+      ...input.failed.map((slot) => failedSlot(slot)),
+    ],
+    attempts: input.failed.map((slot) => failedAttempt(slot, lastSeq)),
     findings: [],
-    failed: input.failed,
   });
 };
 

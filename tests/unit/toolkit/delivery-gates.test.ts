@@ -35,6 +35,14 @@ import {
   recordLevel,
   recordConfirmed,
 } from "../../helpers/ledger-setup.ts";
+import {
+  saveRound,
+  saveSlot,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 
@@ -235,10 +243,8 @@ interface RoundSeed {
   requests?: object[];
   confirmations?: object[];
   slotText?: string;
-  responder?: object;
+  responder?: JsonObject;
 }
-
-const CLEAN_TEXT = '{"status":"CLEAN","findings":[]}';
 
 const put = (file: string, value: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -310,11 +316,19 @@ const build = async (plan = PLAN) => {
 
   // Saves a round that started after every record so far.
   const round = (seed: RoundSeed) => {
-    const dir = roundDir(seed.n);
+    const failed = seed.outcome === "failed";
 
-    put(path.join(dir, "round.json"), {
-      round: seed.n,
-      generation: 1,
+    const reply = doneSlot(SLOT, {
+      ...(seed.slotText !== undefined && { text: seed.slotText }),
+      ...(seed.responder && { responder: seed.responder }),
+    });
+
+    const answered =
+      seed.mode === "confirmation" && seed.slotText === undefined
+        ? []
+        : [reply];
+
+    const metadata = {
       cap: 3,
       level: "low",
       startSeq: foldLedger(f.session).lastSeq,
@@ -326,47 +340,19 @@ const build = async (plan = PLAN) => {
       target: { base: seed.base ?? BASE, head: seed.head },
       roster: ROSTER,
       mode: seed.mode ?? "full",
-      ...(seed.requests && { requests: seed.requests }),
+    };
+
+    saveRound(f.session, "code-integration", seed.n, {
+      metadata,
+      requests: seed.requests,
+      slots: failed ? [failedSlot(SLOT)] : answered,
+      ...(failed && { attempts: [failedAttempt(SLOT, 2)] }),
+      ...(!failed &&
+        seed.unfinalized !== true && { findings: seed.findings ?? [] }),
+      ...(seed.confirmations && {
+        result: { confirmations: seed.confirmations },
+      }),
     });
-
-    const failed = seed.outcome === "failed";
-
-    if (seed.mode !== "confirmation") {
-      put(
-        path.join(dir, "gen-1/slots", `${SLOT}.json`),
-        failed
-          ? { slot: SLOT, state: "failed", cls: "timeout", reason: "slow" }
-          : {
-              slot: SLOT,
-              state: "done",
-              text: seed.slotText ?? CLEAN_TEXT,
-              ...(seed.responder && { responder: seed.responder }),
-            }
-      );
-    } else if (seed.slotText !== undefined) {
-      put(path.join(dir, "gen-1/slots", `${SLOT}.json`), {
-        slot: SLOT,
-        state: "done",
-        text: seed.slotText,
-        ...(seed.responder && { responder: seed.responder }),
-      });
-    }
-
-    if (failed) {
-      put(path.join(dir, "gen-1/attempts.json"), [
-        { slot: SLOT, seq: 2, wholeTarget: true, outcome: "timeout" },
-      ]);
-    }
-
-    if (!failed && seed.unfinalized !== true) {
-      put(path.join(dir, "findings.json"), {
-        review: "code-integration",
-        round: seed.n,
-        findings: seed.findings ?? [],
-        failed: [],
-        ...(seed.confirmations && { confirmations: seed.confirmations }),
-      });
-    }
   };
 
   const ruling = async (
@@ -1227,31 +1213,17 @@ const slotsRound = (
   });
 
   for (const slot of slots.done ?? []) {
-    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "done",
-      text: CLEAN_TEXT,
-    });
+    saveSlot(dir, doneSlot(slot));
   }
 
   for (const slot of failed) {
-    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
-    });
+    saveSlot(dir, failedSlot(slot));
   }
 
   if (failed.length) {
-    s.put(
-      path.join(dir, "gen-1/attempts.json"),
-      failed.map((slot) => ({
-        slot,
-        seq: s.fold().lastSeq,
-        wholeTarget: true,
-        outcome: "timeout",
-      }))
+    saveAttempts(
+      dir,
+      failed.map((slot) => failedAttempt(slot, s.fold().lastSeq))
     );
   }
 };

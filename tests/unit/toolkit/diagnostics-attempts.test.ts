@@ -28,13 +28,13 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import type { JsonValue } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
+import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   captureRuns,
   failCaptureWrites,
@@ -42,33 +42,6 @@ import {
   writeCapture,
   writeJson,
 } from "./helpers/session.ts";
-
-const rosterSlot = (
-  slot: string,
-  platform: string,
-  options: { native?: boolean; reserve?: boolean; model?: string } = {}
-) => ({
-  slot,
-  platform,
-  index: 0,
-  native: options.native ?? false,
-  reserve: options.reserve ?? false,
-  model: options.model ?? "model-a",
-});
-
-const slotFile = (
-  reviewDir: string,
-  round: number,
-  slot: string,
-  generation = 1
-) =>
-  path.join(
-    reviewDir,
-    `round-${round}`,
-    `gen-${generation}`,
-    "slots",
-    `${slot}.json`
-  );
 
 const roundSubject = (
   session: string,
@@ -118,58 +91,6 @@ const attempt = (
     usage: { input: input.tokens, output: 0 },
   }),
 });
-
-interface RoundOutcome {
-  slot: string;
-  state?: string;
-  cls?: string;
-  responder?: JsonValue;
-}
-
-const saveRound = (input: {
-  session: string;
-  review: string;
-  round: number;
-  roster: ReturnType<typeof rosterSlot>[];
-  outcomes: RoundOutcome[];
-  findings?: unknown[];
-  generation?: number;
-}) => {
-  const generation = input.generation ?? 1;
-  const reviewDir = path.join(input.session, ".state", "reviews", input.review);
-  const roundDir = path.join(reviewDir, `round-${input.round}`);
-  writeJson(path.join(roundDir, "round.json"), {
-    round: input.round,
-    generation,
-    mode: "full",
-    cap: 4,
-    level: "high",
-    roster: input.roster,
-    scope: "Full review",
-    startSeq: 0,
-    spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-    target: { base: "a".repeat(40), head: "b".repeat(40) },
-  });
-
-  for (const outcome of input.outcomes) {
-    writeJson(
-      slotFile(reviewDir, input.round, outcome.slot, generation),
-      outcome
-    );
-  }
-
-  if (input.findings) {
-    writeJson(path.join(roundDir, "findings.json"), {
-      review: input.review,
-      round: input.round,
-      cap: 4,
-      level: "high",
-      findings: input.findings,
-      clusters: [],
-      failed: input.outcomes.filter((outcome) => outcome.state === "failed"),
-    });
-  }
-};
 
 const step = (
   name: string,
@@ -1578,7 +1499,7 @@ test("review timing joins current generation and reserve attempts", async () => 
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 1,
@@ -1589,7 +1510,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       ],
       outcomes: [],
     });
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 2,
@@ -1721,7 +1642,7 @@ test("review timing drops a reserve responder once the target retries", async ()
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 1,
@@ -1811,7 +1732,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 1,
@@ -1904,7 +1825,7 @@ test("review timing takes the responder from a saved done outcome without a rese
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 1,
@@ -2006,7 +1927,7 @@ test("native substitution keeps the measured CLI span", () => {
       ],
       [2, { slot: "codex[0]", state: "native" }],
     ] as const) {
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "plan-a",
         round,
@@ -2072,7 +1993,7 @@ test("failed native reserve keeps the measured CLI spans", () => {
       rosterSlot("claude[0]", "claude"),
     ];
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-a",
       round: 1,

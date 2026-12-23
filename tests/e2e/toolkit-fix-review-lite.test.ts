@@ -22,9 +22,9 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { saveIntegrationRound } from "../helpers/review-round.ts";
 import {
   DELIVER,
-  captureIntegrationReview,
   setupTestSkill,
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
@@ -278,7 +278,9 @@ const FIXED_FINDING = {
 const reviewedIntegration = async (files?: Record<string, string>) => {
   const r = await integratedRepo(files);
 
-  captureIntegrationReview(r, 1, [FIXED_FINDING]);
+  saveIntegrationRound(r, r.git(["rev-parse", "HEAD"], r.integration), {
+    findings: [FIXED_FINDING],
+  });
   await appendRecords(
     r.session,
     {

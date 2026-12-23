@@ -7,7 +7,6 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
-import { integrationRecord } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import {
   currentHashes,
   foldLedger,
@@ -26,6 +25,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { saveIntegrationRound } from "../../helpers/review-round.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -107,54 +107,11 @@ const integrated = async (r: CheckRepo, files: Files) => {
   }
 };
 
-/** A finished clean review round of the integration at its head, which the review gate of a delivery needs. */
-const reviewed = async (r: CheckRepo) => {
-  const fold = foldLedger(r.session);
-  const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-  const hashes = currentHashes(r.root, binding(fold));
-
-  const { base } = defined(integrationRecord(fold), "opened").data;
-
-  const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
-
-  fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round: 1,
-      startSeq: fold.records.length,
-      generation: 1,
-      cap: 3,
-      roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
-      mode: "full",
-      scope: "Full review",
-      artifacts: hashes,
-      spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
-      target: { base, head },
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "gen-1/slots/reviewer.json"),
-    JSON.stringify({
-      slot: "reviewer",
-      state: "done",
-      text: JSON.stringify({ status: "CLEAN", findings: [] }),
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({
-      review: "code-integration",
-      round: 1,
-      failed: [],
-      findings: [],
-    })
-  );
-};
-
 /** The first delivery gate that fails on the integration, as `worktree deliver` reads it. */
 const gate = async (r: CheckRepo) => {
-  await reviewed(r);
+  const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+
+  saveIntegrationRound(r, head);
 
   const fold = foldLedger(r.session);
 

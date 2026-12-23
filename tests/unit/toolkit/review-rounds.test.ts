@@ -48,6 +48,7 @@ import {
   taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Later-round roster policy
@@ -4166,37 +4167,16 @@ const seedStoredRound = (
   round: number,
   { generation = 1, mode = "full", done = true } = {}
 ) => {
-  const dir = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`
-  );
-
-  fs.mkdirSync(path.join(dir, `gen-${generation}`, "slots"), {
-    recursive: true,
-  });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round,
+  saveRound(f.session, review, round, {
+    metadata: {
       generation,
-      cap: 2,
-      roster: [],
       startSeq: 0,
       target: { base: "a".repeat(40), head: String(round).repeat(40) },
       mode,
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, `gen-${generation}`, "slots", "reviewer.json"),
-    JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({ review, round, failed: [], findings: [] })
-  );
+    },
+    slots: [{ slot: "reviewer", state: done ? "done" : "failed" }],
+    findings: [],
+  });
 };
 
 test("completed rounds read the named review and carry each round's generation", async () => {

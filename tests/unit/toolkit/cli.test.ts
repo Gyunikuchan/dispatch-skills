@@ -52,6 +52,7 @@ import {
   planSource,
   MISSION_SPEC,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
 
@@ -1352,36 +1353,12 @@ test("cli ledger append formats array summary and refreshes findings for new and
 
     const review = "plan-work.plan";
 
-    const directory = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      review,
-      "round-1"
-    );
-
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, "round.json"),
-      JSON.stringify({
-        round: 1,
-        generation: 1,
-        mode: "full",
-        cap: 2,
-        roster: [],
-      })
-    );
-    fs.writeFileSync(
-      path.join(directory, "findings.json"),
-      JSON.stringify({
-        review,
-        round: 1,
-        findings: [
-          { id: "R1-F001", severity: "SHOULD" },
-          { id: "R1-F002", severity: "SHOULD" },
-        ],
-      })
-    );
+    saveRound(f.session, review, 1, {
+      findings: [
+        { id: "R1-F001", severity: "SHOULD" },
+        { id: "R1-F002", severity: "SHOULD" },
+      ],
+    });
 
     const rulings = [
       {

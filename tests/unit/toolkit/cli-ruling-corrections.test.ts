@@ -8,6 +8,7 @@ import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 interface Seeded {
@@ -35,23 +36,7 @@ const correctionHarness = () => {
   };
 
   const seed = (review: string, findings: readonly Seeded[]) => {
-    const directory = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      review,
-      "round-1"
-    );
-
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, "round.json"),
-      JSON.stringify({ round: 1, generation: 1, cap: 2, roster: [] })
-    );
-    fs.writeFileSync(
-      path.join(directory, "findings.json"),
-      JSON.stringify({ review, round: 1, findings })
-    );
+    saveRound(f.session, review, 1, { findings });
   };
 
   const ruling = async (subject: string, data: JsonObject = {}) =>

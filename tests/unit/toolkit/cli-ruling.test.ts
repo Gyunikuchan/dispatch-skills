@@ -26,7 +26,10 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { openedIntegration } from "../../helpers/ledger-setup.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+
+const OPEN_FINDING = { id: "R1-F001", severity: "SHOULD" };
 
 describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {
@@ -81,33 +84,7 @@ describe("toolkit CLI rulings contract", () => {
       });
 
       const seedRound = (review: string) => {
-        const directory = path.join(
-          f.session,
-          ".state",
-          "reviews",
-          review,
-          "round-1"
-        );
-
-        fs.mkdirSync(directory, { recursive: true });
-        fs.writeFileSync(
-          path.join(directory, "round.json"),
-          JSON.stringify({
-            round: 1,
-            generation: 1,
-            mode: "full",
-            cap: 2,
-            roster: [],
-          })
-        );
-        fs.writeFileSync(
-          path.join(directory, "findings.json"),
-          JSON.stringify({
-            review,
-            round: 1,
-            findings: [{ id: "R1-F001", severity: "SHOULD" }],
-          })
-        );
+        saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
       };
 
       const planReview = "plan-work.plan";
@@ -206,33 +183,7 @@ describe("toolkit CLI rulings contract", () => {
       });
       const review = "plan-work.plan";
 
-      const directory = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        review,
-        "round-1"
-      );
-
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(
-        path.join(directory, "round.json"),
-        JSON.stringify({
-          round: 1,
-          generation: 1,
-          mode: "full",
-          cap: 2,
-          roster: [],
-        })
-      );
-      fs.writeFileSync(
-        path.join(directory, "findings.json"),
-        JSON.stringify({
-          review,
-          round: 1,
-          findings: [{ id: "R1-F001", severity: "SHOULD" }],
-        })
-      );
+      saveRound(f.session, review, 1, { findings: [OPEN_FINDING] });
 
       const ruling = {
         kind: "ruling",
@@ -287,33 +238,9 @@ describe("toolkit CLI rulings contract", () => {
           )
         );
 
-        const directory = path.join(
-          f.session,
-          ".state",
-          "reviews",
-          "plan-work.plan",
-          "round-1"
-        );
-
-        fs.mkdirSync(directory, { recursive: true });
-        fs.writeFileSync(
-          path.join(directory, "round.json"),
-          JSON.stringify({
-            round: 1,
-            generation: 1,
-            mode: "full",
-            cap: 2,
-            roster: [],
-          })
-        );
-        fs.writeFileSync(
-          path.join(directory, "findings.json"),
-          JSON.stringify({
-            review: "plan-work.plan",
-            round: 1,
-            findings: [{ id: "R1-F001", severity: "SHOULD" }],
-          })
-        );
+        saveRound(f.session, "plan-work.plan", 1, {
+          findings: [OPEN_FINDING],
+        });
         const file = path.join(f.root, "bind.json");
         fs.writeFileSync(
           file,

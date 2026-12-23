@@ -25,6 +25,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const PLAN = planOf(
@@ -136,36 +137,12 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
   const approvalGate = (plan: string) =>
     gate(foldLedger(f.session), { spec, plan }, undefined);
 
-  // The round directory that a plan review of the bound plan writes; only a round with findings.json is complete.
+  // The round that a plan review of the bound plan saves.
   const review = (target: string, round = 1, complete = true) => {
-    const directory = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "plan-p.plan",
-      `round-${round}`
-    );
-
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, "round.json"),
-      JSON.stringify({
-        round,
-        generation: 1,
-        mode: "full",
-        cap: 1,
-        roster: [],
-        target,
-        spec: { path: "s.spec.md", hash: spec },
-      })
-    );
-
-    if (complete) {
-      fs.writeFileSync(
-        path.join(directory, "findings.json"),
-        JSON.stringify({ findings: [] })
-      );
-    }
+    saveRound(f.session, "plan-p.plan", round, {
+      metadata: { cap: 1, target, spec: { path: "s.spec.md", hash: spec } },
+      ...(complete && { findings: [] }),
+    });
   };
 
   return { f, add, edits, run, write, approve, approvalGate, review };

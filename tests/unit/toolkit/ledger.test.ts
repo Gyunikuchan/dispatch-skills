@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import {
@@ -34,6 +33,7 @@ import {
   readJson,
   refusal,
 } from "../../helpers/guards.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
 
@@ -552,36 +552,22 @@ test("severity correction and missing-bind approval rejections include current s
       }
     );
 
-    const reviewDir = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "plan-work.plan",
-      "round-1"
-    );
-
-    fs.mkdirSync(reviewDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(reviewDir, "findings.json"),
-      JSON.stringify({
-        review: "plan-work.plan",
-        round: 1,
-        findings: [
-          {
-            id: "R1-F001",
-            severity: "SHOULD",
-            impact: "degrades",
-            trigger: "realistic",
-          },
-          {
-            id: "R1-F002",
-            severity: "MUST",
-            impact: "critical",
-            trigger: "realistic",
-          },
-        ],
-      })
-    );
+    saveRound(f.session, "plan-work.plan", 1, {
+      findings: [
+        {
+          id: "R1-F001",
+          severity: "SHOULD",
+          impact: "degrades",
+          trigger: "realistic",
+        },
+        {
+          id: "R1-F002",
+          severity: "MUST",
+          impact: "critical",
+          trigger: "realistic",
+        },
+      ],
+    });
 
     const cases: [object, RegExp][] = [
       [

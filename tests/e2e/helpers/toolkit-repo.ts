@@ -20,16 +20,10 @@ import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  binding,
-  rowsOf,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
@@ -49,6 +43,7 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { saveIntegrationRound } from "../../helpers/review-round.ts";
 import { sessionManifest } from "../../helpers/session-world.ts";
 
 const envelopeGuard = withFields({
@@ -275,12 +270,13 @@ const repoAt = async (root: string, bind: boolean) => {
           fs.readdirSync(reviews).some((name) => /^round-\d+$/u.test(name))
         )
       ) {
-        captureIntegrationReview({
-          session: target,
-          root,
-          git,
-          integration: path.join(target, ".state/worktrees/integration"),
-        });
+        saveIntegrationRound(
+          { session: target, root },
+          git(
+            ["rev-parse", "HEAD"],
+            path.join(target, ".state/worktrees/integration")
+          )
+        );
       }
     };
 
@@ -592,66 +588,6 @@ export const ruleFixesUnaffected = async (
       r.deps
     );
   }
-};
-
-export const captureIntegrationReview = (
-  r: {
-    session: string;
-    root: string;
-    git: (args: string[], cwd?: string) => string;
-    integration: string;
-  },
-  round = 1,
-  findings: JsonObject[] = []
-) => {
-  const dir = path.join(
-    r.session,
-    `.state/reviews/code-integration/round-${round}`
-  );
-
-  fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
-
-  const [opened] = rowsOf(foldLedger(r.session), "integrate", "opened");
-
-  assert.ok(opened, "opened integrate record");
-
-  const { base } = opened.data;
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round,
-      startSeq: foldLedger(r.session).lastSeq,
-      generation: 1,
-      cap: 3,
-      roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
-      mode: "full",
-      scope: "Full review",
-      artifacts: hashes,
-      spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
-      target: { base, head: r.git(["rev-parse", "HEAD"], r.integration) },
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "gen-1/slots/reviewer.json"),
-    JSON.stringify({
-      slot: "reviewer",
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
-      responder: {
-        slot: "reviewer",
-        platform: "codex",
-        model: null,
-        native: false,
-      },
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({ review: "code-integration", round, failed: [], findings })
-  );
-
-  return dir;
 };
 
 // NOTE: a hosted brief render refuses an invalid config, so the default config holds one reasoning target.

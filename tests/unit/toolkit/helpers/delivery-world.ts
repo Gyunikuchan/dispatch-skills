@@ -6,11 +6,6 @@ import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  currentHashes,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
   abandonedRef,
   candidateRef,
 } from "../../../../skills/dispatch/scripts/toolkit/refs.ts";
@@ -34,6 +29,7 @@ import {
   recordLevel,
   recordConfirmed,
 } from "../../../helpers/ledger-setup.ts";
+import { saveIntegrationRound } from "../../../helpers/review-round.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
 
@@ -295,51 +291,9 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   /** A finished clean review round of the integration at its current head, as `review run` leaves it. */
   const review = async (round = 1, findings: JsonObject[] = []) => {
-    const dir = path.join(
-      session,
-      `.state/reviews/code-integration/round-${round}`
-    );
-
-    fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-
-    const hashes = currentHashes(root, binding(foldLedger(session)));
     const head = await git(integration, "rev-parse", "HEAD");
 
-    fs.writeFileSync(
-      path.join(dir, "round.json"),
-      JSON.stringify({
-        round,
-        startSeq: foldLedger(session).lastSeq,
-        generation: 1,
-        cap: 3,
-        roster: [
-          { slot: "reviewer" },
-          { slot: "unused-reserve", reserve: true },
-        ],
-        mode: "full",
-        scope: "Full review",
-        artifacts: hashes,
-        spec: { path: path.join(root, "work.spec.md"), hash: hashes.spec },
-        target: { base, head },
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "gen-1/slots/reviewer.json"),
-      JSON.stringify({
-        slot: "reviewer",
-        state: "done",
-        text: '{"status":"CLEAN","findings":[]}',
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: "code-integration",
-        round,
-        failed: [],
-        findings,
-      })
-    );
+    saveIntegrationRound(f, head, { round, findings });
   };
 
   /** Current check evidence for every automated criterion on the integration head tree. */

@@ -22,8 +22,15 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordPlanChecks } from "../../helpers/ledger-setup.ts";
+import type { StoredRound } from "../../helpers/review-round.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
+import {
+  REJECTED_ROSTER,
+  rejectedFinding,
+  answeredRequest,
+} from "./helpers/rejection.ts";
 import {
   reportPlan,
   append,
@@ -193,50 +200,20 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const repo = await openIntegration(f);
     await recordPlanChecks(f, repo.tree);
     await recordDelivered(f, repo.head);
-    const dir = path.join(f.session, ".state/reviews/plan-report.plan/round-1");
-    fs.mkdirSync(dir, { recursive: true });
+    const review = "plan-report.plan";
 
     const metadata = {
-      round: 1,
-      generation: 1,
-      mode: "full",
       cap: 1,
       startSeq: 0,
       target: "captured",
       spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
       artifactPath: path.join(f.root, "report.plan.md"),
-      roster: [
-        {
-          slot: "claude[0]",
-          platform: "claude",
-          index: 0,
-          reserve: false,
-          native: false,
-        },
-      ],
+      roster: REJECTED_ROSTER,
     };
 
-    const finding = {
-      id: "R1-F001",
-      severity: "MUST",
-      category: "correctness",
-      locus: "§ Work",
-      defect: "Unbounded writes",
-      proposedFix: "Bound writes",
-      sources: ["claude[0]"],
-      scope: "in",
-    };
+    const rejected = { metadata, findings: [rejectedFinding()] };
 
-    fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(metadata));
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: "plan-report.plan",
-        round: 1,
-        findings: [finding],
-        failed: [],
-      })
-    );
+    const dir = saveRound(f.session, review, 1, rejected);
     await append(f, {
       kind: "ruling",
       by: "orchestrator",
@@ -257,7 +234,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const invokeResult3 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult3.output.reason, "review-confirmation-required");
-    fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(metadata));
+    saveRound(f.session, review, 1, rejected);
     await append(f, {
       kind: "ruling",
       by: "orchestrator",
@@ -303,103 +280,41 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       loadRejections(f.session, foldLedger(f.session), ["plan-report.plan"])[0]
     );
 
-    const second = path.join(
-      f.session,
-      ".state/reviews/plan-report.plan/round-2"
-    );
-
-    fs.mkdirSync(second);
-    fs.writeFileSync(
-      path.join(second, "round.json"),
-      JSON.stringify({
-        ...metadata,
-        round: 2,
-        startSeq: foldLedger(f.session).lastSeq,
+    const answer = (reply: Partial<StoredRound>) => {
+      saveRound(f.session, review, 2, {
+        metadata: {
+          ...metadata,
+          startSeq: foldLedger(f.session).lastSeq,
+        },
         requests: [request],
-      })
-    );
-
-    const save = (confirmation: {
-      requestId: string;
-      decision: string;
-      replyRationale: string;
-      responder?: unknown;
-    }) => {
-      fs.writeFileSync(
-        path.join(second, "findings.json"),
-        JSON.stringify({
-          review: "plan-report.plan",
-          round: 2,
-          findings: [],
-          failed: [],
-          confirmations: [confirmation],
-        })
-      );
-      const slots = path.join(second, "gen-1/slots");
-      fs.mkdirSync(slots, { recursive: true });
-      fs.writeFileSync(
-        path.join(slots, "claude[0].json"),
-        JSON.stringify({
-          slot: "claude[0]",
-          state: "done",
-          responder: confirmation.responder,
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: [
-              {
-                requestId: confirmation.requestId,
-                decision: confirmation.decision,
-                rationale: confirmation.replyRationale,
-              },
-            ],
-          }),
-        })
-      );
+        ...reply,
+      });
     };
 
-    const reply = {
-      ...request,
-      sourceSlot: "claude[0]",
-      decision: "agree",
-      replyRationale: "The captured implementation has a bound",
-    };
-
-    save(reply);
+    answer(answeredRequest(request, { responder: null }));
     const invokeResult6 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult6.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      responder: {
-        slot: "agy[0]",
-        platform: "agy",
-        model: null,
-        native: false,
-      },
-    });
+    answer(
+      answeredRequest(request, {
+        responder: {
+          slot: "agy[0]",
+          platform: "agy",
+          model: null,
+          native: false,
+        },
+      })
+    );
     const invokeResult7 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult7.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      replyRationale: " ",
-      responder: {
-        slot: "claude[0]",
-        platform: "claude",
-        model: null,
-        native: false,
-      },
-    });
+    answer(answeredRequest(request, { rationale: " " }));
     const invokeResult8 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult8.output.reason, "review-confirmation-required");
-    fs.writeFileSync(
-      path.join(second, "findings.json"),
-      JSON.stringify({
-        review: "plan-report.plan",
-        round: 2,
-        findings: [],
+    answer({
+      findings: [],
+      result: {
         failed: [
           {
             slot: "claude[0]",
@@ -408,20 +323,12 @@ test("pending MUST rejection prevents report completion until attributed agreeme
             reason: "No reply",
           },
         ],
-      })
-    );
+      },
+    });
     const invokeResult9 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult9.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      responder: {
-        slot: "claude[0]",
-        platform: "claude",
-        model: null,
-        native: false,
-      },
-    });
+    answer(answeredRequest(request));
     const invokeResult10 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult10.exit, 0);

@@ -24,8 +24,14 @@ import {
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  saveRound,
+  slotPath,
+  roundDirectory,
+} from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
+import { writeJson } from "./helpers/session.ts";
 
 const fixture = () => {
   const f = sessionFixture({ memory: true });
@@ -40,28 +46,15 @@ const addRound = (
   review: string,
   round: number,
   findings: readonly object[],
-  roster: readonly object[] = [],
+  roster: readonly JsonObject[] = [],
   generation = 1
-) => {
-  const directory = path.join(
-    session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`
-  );
+) =>
+  saveRound(session, review, round, {
+    metadata: { roster, generation },
+    findings,
+  });
 
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(
-    path.join(directory, "round.json"),
-    JSON.stringify({ round, generation, mode: "full", cap: 2, roster })
-  );
-  fs.writeFileSync(
-    path.join(directory, "findings.json"),
-    JSON.stringify({ review, round, findings })
-  );
-};
-
+/** Saves an outcome under the name of the slot that ran, which may differ from the slot that it answers for. */
 const addSlotOutcome = (
   session: string,
   review: string,
@@ -70,20 +63,9 @@ const addSlotOutcome = (
   physicalSlot: string,
   outcome: JsonObject
 ) => {
-  const directory = path.join(
-    session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`,
-    `gen-${generation}`,
-    "slots"
-  );
-
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(
-    path.join(directory, `${physicalSlot}.json`),
-    `${JSON.stringify(outcome)}\n`
+  writeJson(
+    slotPath(roundDirectory(session, review, round), physicalSlot, generation),
+    outcome
   );
 };
 
