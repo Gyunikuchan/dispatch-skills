@@ -47,24 +47,22 @@ import {
 } from "./diagnostics-capture.ts";
 import { reviewKey } from "./domain/diagnostic-events.ts";
 import {
-  recoveryRef,
-  retroObservations,
   sanitizeFacts,
-} from "./domain/diagnostics-gates.ts";
-import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
-import { renderDiagnostics } from "./domain/diagnostics-render.ts";
-import {
   completeDelegateResponses,
   yieldRowKey,
-} from "./domain/diagnostics-types.ts";
+  COUNTER_MAX,
+} from "./domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
-  ModelUsage,
   ReviewChoiceFacts,
   RoundWorkload,
   RunFacts,
   YieldRowFacts,
-} from "./domain/diagnostics-types.ts";
+} from "./domain/diagnostics-facts.ts";
+import { recoveryRef, retroObservations } from "./domain/diagnostics-gates.ts";
+import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
+import { renderDiagnostics } from "./domain/diagnostics-render.ts";
+import type { ModelUsage } from "./domain/diagnostics-usage.ts";
 import {
   FINDING_ID_SOURCE,
   liteNoteKeyPrefix,
@@ -79,7 +77,7 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { isOmittedRating } from "./domain/severity.ts";
+import { isOmittedRating, SEVERITIES } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
@@ -328,8 +326,6 @@ type YieldRound = ReviewRound & {
 
 /** The first finding id a `duplicate` ruling's rationale names. */
 const RATIONALE_FINDING = new RegExp(FINDING_ID_SOURCE, "u");
-
-const SEVERITIES = ["MUST", "SHOULD", "CONSIDER"] as const;
 
 /** A finding of one round generation, before its duplicate ruling or a later generation settles the issue it counts under. */
 interface IssueDraft {
@@ -1970,7 +1966,7 @@ export const sessionFacts = (
   };
 
   const issue = (key: keyof typeof collection) => {
-    collection[key] = Math.min(1_000_000, collection[key] + 1);
+    collection[key] = Math.min(COUNTER_MAX, collection[key] + 1);
   };
 
   const captureRows = () => {
@@ -2112,7 +2108,7 @@ export const sessionFacts = (
           captureName,
           Math.max(
             storageFailures.get(captureName) ?? 0,
-            Math.min(1_000_000, failures)
+            Math.min(COUNTER_MAX, failures)
           )
         );
       } else {
@@ -2138,11 +2134,11 @@ export const sessionFacts = (
       issue("incomplete");
     } else {
       issue("completed");
-      const ref = name.slice(0, -5);
+      const ref = recoveryRef(name.slice(0, -5));
 
       if (
         capture.recoverySelection &&
-        recoveryRef(ref) &&
+        ref !== undefined &&
         capture.phases.some(
           (p) => p.key === "status-show" && p.outcome === "ok"
         )
@@ -2455,11 +2451,11 @@ export const sessionFacts = (
   );
 
   collection.storageFailed = Math.min(
-    1_000_000,
+    COUNTER_MAX,
     [...storageFailures.values()].reduce((sum, n) => sum + n, 0)
   );
   collection.partial = Math.min(
-    1_000_000,
+    COUNTER_MAX,
     collection.corrupt +
       collection.unreadable +
       collection.incomplete +

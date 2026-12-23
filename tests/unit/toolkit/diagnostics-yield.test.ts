@@ -11,12 +11,12 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   RunFacts,
   YieldRowFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import {

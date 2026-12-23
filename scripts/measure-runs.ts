@@ -45,7 +45,7 @@ import {
   sessionFacts,
 } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
-import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import {
   costCoverage,
   efficiencyOf,

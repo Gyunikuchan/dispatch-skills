@@ -6,6 +6,7 @@ import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import { REVIEW_KEY, ROUTING_STATES } from "./diagnostic-events.ts";
+import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import { CATEGORIES } from "./diagnostics-types.ts";
 import type {
   AgentRow,
@@ -14,10 +15,8 @@ import type {
   CountValue,
   Finding,
   FindingSources,
-  InvocationFacts,
   RecordKind,
   RoleLabel,
-  RunFacts,
   Stake,
 } from "./diagnostics-types.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";

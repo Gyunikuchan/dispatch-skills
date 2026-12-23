@@ -33,19 +33,19 @@ import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
+import { opt } from "./domain/defined.ts";
 import {
   delegateAgentId,
   REFUSED_REQUESTS,
 } from "./domain/diagnostic-events.ts";
+import { sanitizeFacts, COUNTER_MAX } from "./domain/diagnostics-facts.ts";
+import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import {
-  opt,
   recoveryRef,
   refusalMessage,
   token,
-  normalizeUsage,
-  sanitizeFacts,
 } from "./domain/diagnostics-gates.ts";
-import type { RunFacts } from "./domain/diagnostics-types.ts";
+import { normalizeUsage } from "./domain/diagnostics-usage.ts";
 import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { CliDeps, HandlerResult } from "./handler.ts";
@@ -266,7 +266,7 @@ export const observeTool = (
         pendingPersistence = true;
         const capture = present(facts.capture, "capture state");
         capture.storageFailed = Math.min(
-          1_000_000,
+          COUNTER_MAX,
           (capture.storageFailed ?? 0) + 1
         );
 
@@ -450,26 +450,28 @@ export const observeTool = (
         ...deps,
         launch,
         recovery(candidate, actual, subject) {
-          if (!recoveryRef(candidate)) {
+          const saved = recoveryRef(candidate);
+
+          if (saved === undefined) {
             // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
             return undefined;
           }
 
           return contained(() => {
-            const saved = readDb(session, (db) =>
-              getDoc(db, "diagnostics", captureKey(candidate))
+            const body = readDb(session, (db) =>
+              getDoc(db, "diagnostics", captureKey(saved))
             );
 
             // NOTE: re-serializing the parsed body reproduces the stored text byte for byte.
             if (
-              !isRecord(saved) ||
-              Buffer.byteLength(JSON.stringify(saved)) > MAX_RECOVERY_BYTES
+              !isRecord(body) ||
+              Buffer.byteLength(JSON.stringify(body)) > MAX_RECOVERY_BYTES
             ) {
               // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
               return undefined;
             }
 
-            const capture = sanitizeFacts(saved);
+            const capture = sanitizeFacts(body);
             const selection = capture.recoverySelection;
 
             if (
@@ -491,7 +493,7 @@ export const observeTool = (
             recoverySubject = subject;
 
             const execution: NonNullable<RunFacts["recoveryExecution"]> = {
-              ref: candidate,
+              ref: saved,
             };
 
             facts.recoveryExecution = execution;

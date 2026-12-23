@@ -25,8 +25,8 @@ import type {
   RunOutcome,
   Invocation,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
 import {

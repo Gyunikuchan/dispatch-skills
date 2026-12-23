@@ -15,17 +15,18 @@ import type {
   Pricer,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { DIAGNOSTIC_LIMITS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
   CostValue,
   CountValue,
-  InvocationFacts,
-  RunFacts,
-  Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { Usage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { defined } from "../../../helpers/guards.ts";
 
 // SECTION: Diagnostics reports
@@ -1202,12 +1203,10 @@ test("apart reasoning counts once in every token total and token share", () => {
 });
 
 const run = (startedAt?: string) =>
-  // SAFETY: facts() returns the full run record; main() reads only that surface in this test.
-  //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- run record reaches CliDeps only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
   facts({
-    ...((startedAt ?? "").length > 0 && { startedAt }),
+    ...(startedAt !== undefined && { startedAt }),
     invocations: [mega("alpha", "low", M)],
-  } as unknown as CliDeps);
+  });
 
 test("run start date selects rate period and falls back to base rates when absent", () => {
   const datedPricer = defined(

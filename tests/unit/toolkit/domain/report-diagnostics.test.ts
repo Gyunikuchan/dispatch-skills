@@ -13,11 +13,13 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
-import {
-  normalizeUsage,
-  retroObservations,
-  sanitizeFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+  YieldRowFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import {
@@ -35,19 +37,19 @@ import {
   renderDiagnostics,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
-  DelegateResponseFacts,
   ReportModel,
   Finding,
-  InvocationFacts,
   RatioValue,
-  RunFacts,
-  Usage,
-  YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   CATEGORIES,
   DIAGNOSTIC_LIMITS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { normalizeUsage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
+import type {
+  DelegateResponseFacts,
+  Usage,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
@@ -1707,6 +1709,35 @@ const cli = (startMs: number, endMs?: number) => ({
 
 // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 const slot = (slot: string, ...attempts: unknown[]) => ({ slot, attempts });
+
+test("a host response model with a locator never reaches the report", () => {
+  const text = render([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [],
+          responses: [
+            {
+              stage: "plan",
+              role: "host",
+              agent: "host-1",
+              basis: "claude-assistant-message",
+              coverage: "complete",
+              observed: 1,
+              models: {
+                "https://example.com/m#high": { input: 100, output: 5 },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  assert.match(text, /\| plan \| host \| host-1 \| host \| — \| — \|/u);
+  assert.doesNotMatch(text, /example\.com/u);
+});
 
 test("review timing renders attempts, gaps and compaction without leaking names", () => {
   // review timing preserves unknown slots and limits CLI spans to launched attempts
@@ -7649,10 +7680,10 @@ test("summary and provenance: Verb and Level come from the first run with a valu
   const { text, model } = renderDiagnostics(
     [
       // An empty verb and level do not pass the gate, so the run holds neither.
-      facts({
+      sanitizeFacts({
+        ...facts({ startedAtInstant: "2026-11-23T12:00:00.000Z" }),
         verb: "",
         level: "",
-        startedAtInstant: "2026-11-23T12:00:00.000Z",
       }),
       facts({
         verb: "design",

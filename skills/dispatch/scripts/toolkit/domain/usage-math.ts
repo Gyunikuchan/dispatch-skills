@@ -6,7 +6,8 @@ import {
   withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type { Bands, Counters } from "../../lib/usage/rows.ts";
-import type { InvocationFacts, ModelUsage } from "./diagnostics-types.ts";
+import type { InvocationFacts } from "./diagnostics-facts.ts";
+import type { ModelUsage } from "./diagnostics-usage.ts";
 
 export const sum = (values: readonly (number | undefined)[]) =>
   values.some((v) => v !== undefined)

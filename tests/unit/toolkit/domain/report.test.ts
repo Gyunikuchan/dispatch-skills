@@ -6,17 +6,17 @@ import { fileURLToPath } from "node:url";
 
 import { requestAliases } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
-import {
-  retroObservations,
-  sanitizeFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   CATEGORIES,
   Finding,
-  InvocationFacts,
-  RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   REVIEW_TAGS_BY_KIND,

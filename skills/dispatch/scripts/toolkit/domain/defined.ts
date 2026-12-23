@@ -6,3 +6,14 @@ export const defined = <T>(value: T | null | undefined) => {
 
   return value;
 };
+
+/** One entry to spread, or none when the value is absent. */
+export const opt = <K extends string, V>(key: K, value: V | undefined) => {
+  const entry: { [P in K]?: V } = {};
+
+  if (value !== undefined) {
+    entry[key] = value;
+  }
+
+  return entry;
+};

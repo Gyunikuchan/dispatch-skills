@@ -23,20 +23,18 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import {
-  normalizeUsage,
-  sanitizeFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  ReviewChoiceFacts,
+  RunFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import {
   efficiencyOf,
   unitsOf,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import type {
-  InvocationFacts,
-  ReviewChoiceFacts,
-  RunFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {

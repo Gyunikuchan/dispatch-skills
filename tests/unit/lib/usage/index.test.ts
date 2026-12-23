@@ -26,7 +26,7 @@ import type {
   HostUsageQuery,
   UsageRow,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { usageFs, query, lines } from "../../../helpers/usage-fs.ts";
 

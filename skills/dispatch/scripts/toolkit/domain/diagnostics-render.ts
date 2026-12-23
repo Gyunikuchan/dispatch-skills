@@ -3,6 +3,7 @@ import { formatCost, sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { defined } from "./defined.ts";
+import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
 import {
   appendixPlatformOf,
   cappedText,
@@ -45,7 +46,6 @@ import type {
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
-  SeverityCounts,
   CountValue,
   CostValue,
   Finding,
@@ -54,7 +54,6 @@ import type {
   ReportModel,
   ReviewChurnValues,
   RoleCoverageValues,
-  RunFacts,
   Stake,
   SourceRef,
   TextValue,

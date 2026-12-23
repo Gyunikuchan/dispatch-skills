@@ -20,9 +20,23 @@ import type {
   HostUsageRow,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
-import { defined } from "./defined.ts";
+import { defined, opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
-import { opt, retroObservations, sanitizeFacts } from "./diagnostics-gates.ts";
+import {
+  sanitizeFacts,
+  completeDelegateResponses,
+  isSessionDelegate,
+  yieldRowKey,
+} from "./diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  PhaseFacts,
+  RunFacts,
+  YieldIssueFacts,
+  SeverityCounts,
+  YieldRowFacts,
+} from "./diagnostics-facts.ts";
+import { retroObservations } from "./diagnostics-gates.ts";
 import {
   bySeverity,
   phaseName,
@@ -31,12 +45,7 @@ import {
   reviewSubjectKey,
 } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
-import {
-  completeDelegateResponses,
-  isSessionDelegate,
-  LIST_CAPS,
-  yieldRowKey,
-} from "./diagnostics-types.ts";
+import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   AgentRow,
   AgentResponseRowValues,
@@ -71,25 +80,21 @@ import type {
   TextValue,
   CountValue,
   CostValue,
-  DelegateResponseFacts,
   DispatchTier,
   Finding,
   FindingSources,
   FindingValues,
-  InvocationFacts,
-  ModelUsage,
-  PhaseFacts,
   RatioValue,
   ReportModel,
   RetroObservation,
-  RunFacts,
   Stake,
   TurnRowValues,
-  Usage,
-  YieldIssueFacts,
-  SeverityCounts,
-  YieldRowFacts,
 } from "./diagnostics-types.ts";
+import type {
+  DelegateResponseFacts,
+  ModelUsage,
+  Usage,
+} from "./diagnostics-usage.ts";
 import { num, DASH, NA } from "./format.ts";
 import { plural } from "./sanitize.ts";
 import { measured, sum, billedTokens, totals } from "./usage-math.ts";
@@ -1557,7 +1562,7 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
 
   return best === undefined
     ? { state: "unavailable" }
-    : { state: "value", value: best[0] };
+    : { state: "value", value: best[0] || DASH };
 };
 
 const midOrNone = (cost: Cost | undefined) =>
