@@ -427,9 +427,18 @@ export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
 
 // SECTION: predicate
 
-/** The first MUST rejection that still needs its confirmation round. */
-export const unconfirmedRejection = (states: readonly RejectionState[]) =>
-  states.find((state) => state.state !== "confirmed");
+/** The block of the first MUST rejection that still needs its confirmation round. */
+export const rejectionBlock = (states: readonly RejectionState[]) => {
+  const pending = states.find((state) => state.state !== "confirmed");
+
+  return (
+    pending &&
+    reviewBlock(
+      "review-confirmation-required",
+      `MUST rejection ${pending.request.review}/${pending.request.finding} is ${pending.state}; confirm it through a confirmation-only round before delivery`
+    )
+  );
+};
 
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
@@ -442,13 +451,10 @@ export const deliveryReadiness = async (
   cwd: string
 ): Promise<DeliveryBlock | null> => {
   const states = boundRejections(ctx, fold);
-  const pending = unconfirmedRejection(states);
+  const rejection = rejectionBlock(states);
 
-  if (pending) {
-    return reviewBlock(
-      "review-confirmation-required",
-      `MUST rejection ${pending.request.review}/${pending.request.finding} is ${pending.state}; confirm it through a confirmation-only round before delivery`
-    );
+  if (rejection) {
+    return rejection;
   }
 
   const converged = await convergence(
