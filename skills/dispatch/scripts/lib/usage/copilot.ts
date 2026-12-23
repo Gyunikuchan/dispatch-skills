@@ -223,13 +223,13 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     // Receipt identity precedes window filtering, including later-timestamp replays.
     if (prior) {
       if (prior.signature === signature) {
-        prior.atMs = Math.min(prior.atMs, time.atMs);
+        prior.time = time.atMs < prior.time.atMs ? time : prior.time;
       } else {
         prior.conflict = true;
       }
     } else {
       const receipt: Receipt = {
-        atMs: time.atMs,
+        time,
         ...(hasText(actor) && { actor }),
         actorSupplied,
         usage,
@@ -336,11 +336,11 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   };
 
   for (const receipt of receipts.values()) {
-    if (receipt.atMs < query.startMs || receipt.atMs > query.endMs) {
+    const { actor, time } = receipt;
+
+    if (time.atMs < query.startMs || time.atMs > query.endMs) {
       continue;
     }
-
-    const { actor } = receipt;
 
     const role: HostRole =
       !receipt.actorSupplied || actor === query.sessionId ? "host" : "subagent";
@@ -457,7 +457,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       ...counters,
       role,
       ...(graph.depth !== undefined && { depth: graph.depth }),
-      atMs: receipt.atMs,
+      ...time,
       model,
       effort,
       reasoningInOutput: true,
@@ -504,7 +504,7 @@ interface Link {
 }
 
 interface Receipt {
-  atMs: number;
+  time: { atMs: number; wholeSecond?: true };
   actor?: string;
   actorSupplied: boolean;
   usage: Row;

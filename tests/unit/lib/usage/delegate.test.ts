@@ -236,6 +236,60 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   });
 });
 
+test("a fresh launch takes a whole-second record of its first second and no earlier call with a fraction", () => {
+  const read = (resumed: boolean, ...messages: readonly object[]) =>
+    readDelegateSession(
+      baseQuery({
+        startMs: 10_500,
+        resumed,
+        fs: usageFs({
+          "/home/.claude/projects/-repo-my-app/sess-1.jsonl": lines(
+            ...messages
+          ),
+        }),
+      })
+    );
+
+  const early = cacheMessage("early", 10_200, 1);
+  const own = cacheMessage("own", 12_000, 30);
+
+  const whole = {
+    ...cacheMessage("whole", 10_000, 200),
+    timestamp: "1970-01-01T00:00:10Z",
+  };
+
+  assert.equal(usageOf(read(false, early, own))?.input, 30);
+
+  const fresh = read(false, whole, own);
+  assert.equal(fresh.complete, true);
+  assert.equal(usageOf(fresh)?.input, 230);
+
+  // After a resume the same record may belong to the launch before.
+  const later = { ...whole, timestamp: "1970-01-01T00:00:11Z" };
+  assert.equal(read(true, later, own).complete, false);
+
+  const copilotWhole = {
+    ...event(10_000, 1),
+    timestamp: "1970-01-01T00:00:10Z",
+  };
+
+  const copilotRead = readDelegateSession(
+    baseQuery({
+      platform: "copilot",
+      startMs: 10_500,
+      resumed: false,
+      fs: usageFs({
+        "/home/.copilot/session-state/sess-1/events.jsonl": lines(
+          copilotWhole,
+          event(12_000, 2)
+        ),
+      }),
+    })
+  );
+
+  assert.equal(usageOf(copilotRead)?.input, 200);
+});
+
 const turnCtx = (model: string, effort: string) => ({
   type: "turn_context",
   payload: { model, effort },

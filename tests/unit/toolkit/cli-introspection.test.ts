@@ -242,6 +242,13 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
           run.outcome.detail,
           /effective-config-unverified: opencode-lifecycle-timeout/u
         );
+        assert.equal(
+          /retain the worktree and verify process exit/u.test(
+            run.outcome.detail
+          ),
+          scenario.endsWith("-unconfirmed"),
+          "every unconfirmed exit tells the caller to keep the worktree"
+        );
       }
 
       assert.equal(run.invocations[0]?.launched, false);

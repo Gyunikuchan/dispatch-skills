@@ -337,13 +337,16 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
     },
   });
 
-  assert.deepEqual(usageOf(agy, stdout), {
-    input: 364,
-    output: 45,
-    cacheRead: 7824,
-    reasoning: 39,
-    reasoningInOutput: true,
-  });
+  // The answer is read past a notice that the CLI prints first, so its usage counts too.
+  for (const raw of [stdout, `notice: update available\n${stdout}`]) {
+    assert.deepEqual(usageOf(agy, raw), {
+      input: 364,
+      output: 45,
+      cacheRead: 7824,
+      reasoning: 39,
+      reasoningInOutput: true,
+    });
+  }
 
   for (const raw of [
     "text only",

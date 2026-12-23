@@ -760,6 +760,20 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
   }
 });
 
+test("interrupted launch: a recovered read with invalid counters names them, as a recorded launch does", async () => {
+  const { done, delivered } = await continueInterrupted(claude, {
+    readSession: () => ({ complete: false, invalidCounters: true }),
+    stdout: claudeResult({}),
+  });
+
+  for (const row of [delivered[0], done.invocations[0]]) {
+    assert.deepEqual(row?.coverage, [
+      "transcript unavailable",
+      "invalid counters",
+    ]);
+  }
+});
+
 test("usage baseline: Claude three-launch chain (session, result.usage, modelUsage) leaves third launch unmeasured", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-chain.jsonl";
@@ -1140,6 +1154,70 @@ test("session window: clock behind past 5 ms launches before deadline with incom
   assert.equal(done.outcome.status, "ok");
   assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+});
+
+test("session window: a Claude launch stopped for wrap-up is measured through its preset session", async () => {
+  const h = harness(posix);
+
+  h.ports.readSession = storeOf(
+    memUsageFs({
+      "/h/.claude/projects/-repo/N0NCE.jsonl": claudeEntry(60_000, 40, 4),
+    })
+  );
+
+  const pending = runDelegate(
+    claude,
+    { ...req, collectUsage: true, timeoutMs: 1_800_000 },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.clock.advance(1_500_000);
+  await flush();
+  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "" }));
+  await flush();
+  await flush();
+  h.finish(ok());
+  const { invocations } = await pending;
+  assert.equal(invocations.length, 2);
+  assert.equal(invocations[0]?.usage?.input, 40);
+  assert.equal(invocations[0]?.coverage, undefined);
+});
+
+test("usage baseline: a fresh relaunch without effort counts its own session report", async () => {
+  const h = harness(posix);
+
+  const spec = withReport(makeNudgeSpec("sess1"), {
+    outcome: (out, launch) =>
+      launch.effort === null
+        ? nudgeOutcome(out)
+        : {
+            status: "fail",
+            cls: "config",
+            detail: "unsupported effort",
+            retryWithoutEffort: true,
+          },
+    usage: (stdout) =>
+      stdout.includes("FINAL") ? ofSession({ input: 9, output: 3 }) : undefined,
+  });
+
+  const pending = runDelegate(
+    spec,
+    { ...req, collectUsage: true, effort: "high" },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok({ exit: 1, stdout: "" }));
+  await flush();
+  await flush();
+  h.finish(ok({ stdout: "FINAL" }));
+  const { invocations } = await pending;
+  assert.equal(invocations.length, 2);
+  assert.equal(invocations[0]?.usage, undefined);
+  assert.equal(invocations[1]?.usage?.input, 9);
 });
 
 test("session window: second-resolution row counts on fresh launch and makes resumed read incomplete", async () => {

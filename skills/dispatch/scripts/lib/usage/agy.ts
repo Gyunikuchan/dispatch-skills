@@ -134,7 +134,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     return {
       ...result,
       unavailable: result.unavailable ?? "host id file missing",
-      generations: readGenerations(query.sessionId, "host").map(generationOf),
+      generations: () =>
+        readGenerations(query.sessionId, "host").map(generationOf),
     };
   }
 
@@ -234,7 +235,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
     if (text === undefined) {
       if (role === "host") {
-        result.generations = readGenerations(id, role).map(generationOf);
+        result.generations = () => readGenerations(id, role).map(generationOf);
       }
 
       return { discoveredChildren, launchPrompt: undefined };
@@ -365,7 +366,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const rows = readGenerations(id, role);
 
     if (role === "host") {
-      result.generations = rows.map(generationOf);
+      result.generations = () => rows.map(generationOf);
     }
 
     const matched = new Map<number, GenMetadata>();

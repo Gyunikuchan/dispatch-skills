@@ -1175,6 +1175,29 @@ test("codex real-shape rollout extracts tool calls and tool turns while omitting
   assert.ok(!JSON.stringify(result).includes("secret"));
 });
 
+test("codex reports 0 user turns when every recorded user message is outside the window", () => {
+  const fs = usageFs({
+    [rollout("00-01", "host")]: lines(
+      context,
+      {
+        type: "event_msg",
+        timestamp: new Date(query.startMs - 1).toISOString(),
+        payload: { type: "user_message", message: "before the run" },
+      },
+      event(10, 1000)
+    ),
+  });
+
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
+  assert.equal(result.userTurns, 0);
+  assert.deepEqual(result.userTurnsByStage, {});
+});
+
 test("codex counts explicit event_msg user_message turns by stage", () => {
   const host = rollout("00-01", "host");
   const child = rollout("00-02", "child");

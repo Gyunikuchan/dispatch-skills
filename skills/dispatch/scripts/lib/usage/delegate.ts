@@ -287,7 +287,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       result,
       incomplete || hasText(result.unavailable) || invalidCounters
     ),
-    ...(result.generations && { generations: result.generations }),
+    ...(result.generations && { generations: result.generations() }),
   };
 
   // Rows with evidence state their own coverage, so a partial read still counts.

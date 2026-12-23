@@ -824,6 +824,31 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
   assert.equal(resInvalid.rows.length, 1);
 });
 
+test("agy leaves the conversation store of a host without a transcript closed", () => {
+  let opened = 0;
+
+  const fs = createAgyFs({
+    "/home/.gemini/antigravity/conversations/host-session.db": "sqlite",
+  });
+
+  const result = readStore(
+    "agy",
+    { ...query, sessionId: "host-session" },
+    {
+      ...fs,
+      readDb: (...args) => {
+        opened += 1;
+
+        return fs.readDb(...args);
+      },
+    }
+  );
+
+  assert.equal(result.unavailable, "host id file missing");
+  assert.equal(result.notes?.host, undefined);
+  assert.equal(opened, 0);
+});
+
 test("agy bounds planner response counts when repeated step indexes or malformed metadata occur", () => {
   const host =
     "/home/.gemini/antigravity/brain/host/.system_generated/logs/transcript.jsonl";

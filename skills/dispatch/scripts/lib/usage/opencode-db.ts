@@ -32,7 +32,7 @@ export interface OpencodeRead {
   userTexts: Map<string, string>;
 }
 
-export interface OpencodeReadOptions {
+interface OpencodeReadOptions {
   fromMs: number;
   toMs: number;
   maxSessions?: number;

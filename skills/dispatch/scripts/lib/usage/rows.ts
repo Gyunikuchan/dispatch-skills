@@ -359,8 +359,8 @@ export interface StoreRead {
   userMessages?: number[];
   /** The descendant sessions this read covered. */
   agents?: { id: string; launchPrompt?: string | undefined }[];
-  /** The model calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
-  generations?: Generation[];
+  /** Reads the model calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
+  generations?: () => Generation[];
   response?: ResponseSource;
   unavailable?: HostUnavailable;
   notes?: HostNotes;
