@@ -27,9 +27,9 @@ Every run starts in the **base layer**: your host agent first grounds the reques
 
 | Tier | Config key | Scaling | Purpose & examples |
 | --- | --- | --- | --- |
-| **Utility** | `utility` | Fixed per platform + `context-limit` | Cheapest hardworking grunt work: heavy reading, grounding, triage, verification (lead and verifiers), test cleanup, small, mechanical and prose fixes, plan tasks that declare `- Tier: utility` |
-| **Coding** | `coding` | Model per run level | Capable coding offload: plan tasks (the default writer tier), coupled logic, work that failed on `utility` |
-| **Reasoning** | `reasoning` | Targets per run level | Strongest judgment and diversity: independent reviews and dispatched analysis (`review run` / `delegate run`) |
+| **Utility** | `utility` | Fixed per platform + `context-limit` | Checkable, self-contained work without design choices: heavy reading, grounding, triage, verification (lead and verifiers), test cleanup, small, mechanical and prose fixes, plan tasks that declare `- Tier: utility` |
+| **Coding** | `coding` | Model per run level | Other edits: plan tasks (the default writer tier), coupled logic, design choices, work that failed on `utility` |
+| **Reasoning** | `reasoning` | Targets per run level | Judgment that no check settles: independent reviews and dispatched analysis (`review run` / `delegate run`) |
 
 Outside `implement`, the host may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
 

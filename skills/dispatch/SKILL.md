@@ -45,9 +45,9 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
-| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Grounding, heavy reading, triage, verification, cleanup, small fixes, well-specified tasks |
-| Coding | $$ | Writer | Coupled logic, other tasks and edits, failed `utility` work |
-| Reasoning | $$$ | Reviewer, voice | Independent reviews, dispatched analysis (`review run` / `delegate run`) |
+| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Checkable, self-contained work without design choices (e.g., grounding, triage, verification, cleanup, mechanical or prose fixes) |
+| Coding | $$ | Writer | Other edits (e.g., coupled logic, design choices, failed `utility` work) |
+| Reasoning | $$$ | Reviewer, voice | Judgment that no check settles: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup (brief, rules, reconnaissance), since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
 

@@ -68,11 +68,11 @@ test("toolkit stays within the structural size budgets", () => {
     KINDS.length <= 15,
     `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
   );
-  // NOTE: a raise needs a reason in the handoff. `SKILL.md` holds one routing table that names each role's tier and no HTML comment; the figure equals its measured size after the table merge and the fallback moved to `hostRules`.
+  // NOTE: a raise needs a reason in the handoff. `SKILL.md` holds one routing table that names each role's tier and no HTML comment; the figure equals its measured size after the table merge and the fallback moved to `hostRules`. The routing table's Work cells state each tier's test before its examples, which adds 84 bytes.
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 6581,
-    `SKILL.md bytes ${bytes} exceeds 6581 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 6649,
+    `SKILL.md bytes ${bytes} exceeds 6649 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
   // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The figure holds the verifier lead bullet in the write-boundary list, which every host must know to bound the lead, the two writer tiers, one shared subagent-brief rule and the cannot-launch fallback, which moved here from `SKILL.md` so every host reads it, and the utility worker's allowance to run an `inspect` scenario's toolkit commands on a disposable session copy, which every host must know to bound that worker. The rule that names the session scratch folder for temporary files then adds its bytes, because every host creates such files and assigns the folder.
@@ -82,11 +82,11 @@ test("toolkit stays within the structural size budgets", () => {
   );
 });
 
-// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it.
-const STEP_BUDGET = 33_219;
+// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes.
+const STEP_BUDGET = 33_303;
 
-// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it.
-const PLAN_AUTHORING_BUDGET = 24_761;
+// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes.
+const PLAN_AUTHORING_BUDGET = 24_787;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {
