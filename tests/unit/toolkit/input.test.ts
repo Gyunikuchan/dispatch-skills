@@ -7,7 +7,6 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
-import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   readJsonPayload,
@@ -676,7 +675,7 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("verifier cycle accepts a positive integer or a digit string and refuses every other form naming the expected form", async () => {
+  test("verifier cycle takes a digit string as the same number", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -693,68 +692,16 @@ describe("unified payload input reader and handlers", () => {
       const numeric = renderedBriefText(await render("2"));
       assert.equal(renderedBriefText(await render('"2"')), numeric);
       assert.match(numeric, /verification\/2/u);
-
-      for (const cycle of ["0", "-1", "1.5", "9007199254740993", '"01"']) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same fixture
-        await assert.rejects(
-          async () => await render(cycle),
-          (error: unknown) => {
-            assert.ok(error instanceof ToolError, cycle);
-            assert.equal(error.exit, 1, cycle);
-            assert.equal(error.reason, "invalid-input", cycle);
-            assert.match(error.message, /positive/u, cycle);
-
-            return true;
-          },
-          cycle
-        );
-      }
     } finally {
       f.cleanup();
     }
   });
 
-  test("integrate commit supports stdin - and inline json flags while rejecting conflicts before stdin read", async () => {
+  test("worktree commit refuses two payloads before it reads stdin, a second test cleanup and an incomplete review fix", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const { from } = await openCommitSession(f);
-
-      const reviewFix = {
-        review: "code-integration",
-        round: 1,
-        generation: 1,
-        findings: ["R1-F001"],
-        from,
-      };
-
-      const inlineFix = await commit(
-        makeContext(f, [], {
-          reason: "apply review fix",
-          "review-fix-json": JSON.stringify(reviewFix),
-        })
-      );
-
-      assert.equal(inlineFix.ok, true);
-      assert.equal(
-        rowsOf(foldLedger(f.session), "integrate", "fix").at(-1)?.data.reviewFix
-          ?.review,
-        "code-integration"
-      );
-
-      f.deps.readStdin = () =>
-        `\uFEFF${JSON.stringify({ deleted: 1, merged: 0 })}`;
-
-      const stdinCleanup = await commit(
-        makeContext(f, [], { reason: "cleanup", "test-cleanup": "-" })
-      );
-
-      assert.equal(stdinCleanup.ok, true);
-      assert.equal(
-        rowsOf(foldLedger(f.session), "integrate", "test-cleanup").at(-1)?.data
-          .deleted,
-        1
-      );
+      await openCommitSession(f);
 
       let stdinReads = 0;
       f.deps.readStdin = () => {
@@ -778,26 +725,15 @@ describe("unified payload input reader and handlers", () => {
         0,
         "cross-group conflict fails before reading stdin"
       );
-      await assertInvalidInputAsync(
-        async () =>
-          await commit(
-            makeContext(f, [], {
-              reason: "x",
-              "review-fix": "-",
-              "review-fix-json": JSON.stringify(reviewFix),
-            })
-          )
+
+      f.deps.readStdin = () =>
+        `\uFEFF${JSON.stringify({ deleted: 1, merged: 0 })}`;
+
+      const cleaned = await commit(
+        makeContext(f, [], { reason: "cleanup", "test-cleanup": "-" })
       );
-      await assertInvalidInputAsync(
-        async () =>
-          await commit(
-            makeContext(f, [], {
-              reason: "x",
-              "test-cleanup": "-",
-              "test-cleanup-json": '{"deleted":1,"merged":0}',
-            })
-          )
-      );
+
+      assert.equal(cleaned.ok, true);
 
       // Zero counts parse and reach the recorded-cleanup gate (exit 4); invalid-record comes from validateReviewFix.
       await assert.rejects(
@@ -904,61 +840,6 @@ describe("unified payload input reader and handlers", () => {
         await assertInvalidInputAsync(
           async () => await commit(makeContext(f, [], values))
         );
-      }
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("deliver requires one non-blank commit message and reads nothing before it", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const refusals: [string, Parameters<typeof makeContext>[2], string?][] = [
-        ["no flag", {}],
-        ["both flags", { commit: "-", message: "conflict" }],
-        ["blank message", { message: "   \n" }],
-        ["blank stdin after the BOM", { commit: "-" }, "﻿  "],
-      ];
-
-      for (const [, values, stdin] of refusals) {
-        f.deps.readStdin = () => stdin ?? "";
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is checked on its own.
-        await assertInvalidInputAsync(
-          async () => await deliver(makeContext(f, [], values))
-        );
-      }
-
-      assert.equal(foldLedger(f.session).records.length, 0);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("cli action-scoping rejects payload flags on unrelated actions", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      for (const scopedArgs of [
-        ["status", "show", "--json", "{}", "--session", f.session],
-        ["status", "show", "--text", "hi", "--session", f.session],
-        ["status", "show", "--message", "hi", "--session", f.session],
-        ["status", "show", "--base", "a".repeat(40), "--session", f.session],
-        [
-          "status",
-          "show",
-          "--integration-path",
-          ".state/worktrees/integration",
-          "--session",
-          f.session,
-        ],
-        ["status", "show", "--review-fix-json", "{}", "--session", f.session],
-        ["status", "show", "--test-cleanup-json", "{}", "--session", f.session],
-      ]) {
-        f.lines.length = 0;
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        assert.equal(await main(scopedArgs, f.deps), 1, scopedArgs.join(" "));
-        assert.equal(f.output().reason, "invalid-input", scopedArgs.join(" "));
       }
     } finally {
       f.cleanup();

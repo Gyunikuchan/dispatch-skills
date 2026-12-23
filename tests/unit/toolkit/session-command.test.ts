@@ -7,353 +7,168 @@ import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 const isUsage = (error: unknown) =>
   error instanceof ToolError && error.exit === 1 && error.reason === "usage";
 
-test("quota reprobe validates its exact session action", () => {
-  const args = [
-    "session",
-    "quota-reprobe",
-    "--session-dir",
-    "chat",
-    "--platform",
-    "codex",
-    "--mode",
-    "cli",
-  ];
-
-  const command = parseSessionCommand(args);
-  assert.equal(command.action, "quota-reprobe");
-  assert.equal(command.flags["platform"], "codex");
-  assert.equal(command.flags["model"] ?? null, null);
-  assert.equal(
-    parseSessionCommand([...args, "--model", "../literal alias"]).flags[
-      "model"
-    ],
-    "../literal alias"
-  );
-
-  for (const name of ["session-dir", "platform", "mode"]) {
-    const index = args.indexOf(`--${name}`);
-    assert.throws(
-      () =>
-        parseSessionCommand(
-          args.filter((_, i) => i !== index && i !== index + 1)
-        ),
-      isUsage
-    );
-  }
-
-  for (const extra of [
+// Each action with exactly its required flags.
+const REQUIRED = {
+  init: [
     ["--objective", "x"],
-    ["--session-id", "x"],
-    ["--model", " "],
+    ["--host", "github-copilot"],
+  ],
+  reactivate: [
+    ["--session-dir", "chat"],
+    ["--host", "github-copilot"],
+  ],
+  "quota-reprobe": [
+    ["--session-dir", "chat"],
     ["--platform", "codex"],
+    ["--mode", "cli"],
+  ],
+  list: [],
+  "seed-increment": [
+    ["--design-session", "chat"],
+    ["--increment", "I03"],
     ["--host", "claude"],
-    ["--", "x"],
-    ["--"],
-  ]) {
-    assert.throws(() => parseSessionCommand([...args, ...extra]), isUsage);
-  }
+  ],
+  "controller-capture": [
+    ["--session-dir", "chat"],
+    ["--host", "claude"],
+  ],
+} satisfies Readonly<Record<string, readonly (readonly string[])[]>>;
 
-  for (const action of ["init", "reactivate"]) {
-    for (const name of ["platform", "model", "mode"]) {
+const parse = (action: keyof typeof REQUIRED, ...args: string[]) =>
+  parseSessionCommand(["session", action, ...REQUIRED[action].flat(), ...args]);
+
+test("each session action requires every flag it lists, with a value", () => {
+  for (const [action, pairs] of Object.entries(REQUIRED)) {
+    assert.deepEqual(
+      parseSessionCommand(["session", action, ...pairs.flat()]),
+      {
+        action,
+        flags: Object.fromEntries(
+          pairs.map(([flag = "", value]) => [flag.slice(2), value])
+        ),
+      },
+      action
+    );
+
+    for (const pair of pairs) {
+      const [flag = ""] = pair;
+      const others = pairs.filter((entry) => entry !== pair).flat();
+      const label = `${action} ${flag}`;
+
       assert.throws(
-        () =>
-          parseSessionCommand([
-            "session",
-            action,
-            ...(action === "init"
-              ? ["--objective", "x"]
-              : ["--session-dir", "chat"]),
-            "--host",
-            "claude",
-            `--${name}`,
-            "x",
-          ]),
-        isUsage
+        () => parseSessionCommand(["session", action, ...others]),
+        new RegExp(`${flag} is required`, "u"),
+        label
+      );
+      assert.throws(
+        () => parseSessionCommand(["session", action, ...others, flag]),
+        new RegExp(`${flag} requires a value`, "u"),
+        label
       );
     }
   }
 });
 
-test("quota reprobe refuses an unknown platform or a mode outside the platform", () => {
-  const base = ["session", "quota-reprobe", "--session-dir", "chat"];
-
-  assert.throws(
-    () =>
-      parseSessionCommand([...base, "--platform", "bogus", "--mode", "cli"]),
-    { exit: 1, reason: "usage", message: "Unknown --platform" }
-  );
-  assert.throws(
-    () =>
-      parseSessionCommand([...base, "--platform", "codex", "--mode", "bogus"]),
-    { exit: 1, reason: "usage", message: "Unknown --mode for platform" }
-  );
-});
-
-test("session init and reactivate require a host value", () => {
-  const base = {
-    init: ["session", "init", "--objective", "x"],
-    reactivate: ["session", "reactivate", "--session-dir", "chat"],
-  };
-
-  for (const [action, args] of Object.entries(base)) {
-    assert.equal(
-      parseSessionCommand([...args, "--host", "github-copilot"]).flags["host"],
-      "github-copilot",
-      action
-    );
+test("a session action refuses a flag of another action, a repeated flag and a stray value", () => {
+  for (const [action, ...extra] of [
+    ["init", "--session-dir", "chat"],
+    ["init", "--mode", "cli"],
+    ["init", "--brief"],
+    ["reactivate", "--objective", "x"],
+    ["reactivate", "--ref", "HEAD"],
+    ["quota-reprobe", "--host", "claude"],
+    ["quota-reprobe", "--limit", "5"],
+    ["quota-reprobe", "--platform", "codex"],
+    ["quota-reprobe", "--model", " "],
+    ["quota-reprobe", "--"],
+    ["quota-reprobe", "--", "x"],
+    ["list", "--host", "claude"],
+    ["list", "--", "x"],
+    ["seed-increment", "--session-dir", "chat"],
+    ["seed-increment", "--brief", "--brief"],
+    ["seed-increment", "--brief", "true"],
+    ["seed-increment", "--", "x"],
+    ["controller-capture", "--increment", "I01"],
+    ["controller-capture", "--parent-model-effort", "high"],
+    ["controller-capture", "--", "x"],
+  ] as const) {
     assert.throws(
-      () => parseSessionCommand(args),
-      /--host is required/u,
-      action
-    );
-    assert.throws(
-      () => parseSessionCommand([...args, "--host"]),
-      /--host requires a value/u,
-      action
-    );
-  }
-});
-
-test("session list accepts only a positive integer limit", () => {
-  assert.deepEqual(parseSessionCommand(["session", "list"]), {
-    action: "list",
-    flags: {},
-  });
-  assert.equal(
-    parseSessionCommand(["session", "list", "--limit", "5"]).flags["limit"],
-    "5"
-  );
-
-  for (const extra of [
-    ["--limit", "0"],
-    ["--limit", "-1"],
-    ["--limit", "1.5"],
-    ["--limit", "many"],
-    ["--host", "claude"],
-    ["--session-dir", "chat"],
-    ["--objective", "x"],
-    ["--design-session", "chat"],
-    ["--increment", "I01"],
-    ["--", "x"],
-  ]) {
-    assert.throws(
-      () => parseSessionCommand(["session", "list", ...extra]),
+      () => parse(action, ...extra),
       isUsage,
-      extra.join(" ")
+      [action, ...extra].join(" ")
     );
   }
 });
 
-test("session seed-increment requires its design session, increment and host and rejects other flags", () => {
-  const args = [
-    "session",
-    "seed-increment",
-    "--design-session",
-    "chat",
-    "--increment",
-    "I03",
-    "--host",
-    "claude",
-  ];
+test("optional session flags reach the command", () => {
+  assert.equal(
+    parse("quota-reprobe", "--model", "../literal alias").flags["model"],
+    "../literal alias"
+  );
+  assert.equal(parse("list", "--limit", "5").flags["limit"], "5");
+  assert.equal(
+    parse("controller-capture", "--ref", "v1.2").flags["ref"],
+    "v1.2"
+  );
+});
 
-  assert.deepEqual(parseSessionCommand(args).flags, {
-    "design-session": "chat",
-    increment: "I03",
-    host: "claude",
-  });
+test("a session flag refuses a value outside its form", () => {
+  for (const limit of ["0", "-1", "1.5", "many"]) {
+    assert.throws(() => parse("list", "--limit", limit), isUsage, limit);
+  }
 
-  for (const name of ["design-session", "increment", "host"]) {
-    const index = args.indexOf(`--${name}`);
+  for (const [args, message] of [
+    [
+      ["quota-reprobe", "--platform", "bogus", "--mode", "cli"],
+      "Unknown --platform",
+    ],
+    [
+      ["quota-reprobe", "--platform", "codex", "--mode", "bogus"],
+      "Unknown --mode for platform",
+    ],
+  ] as const) {
     assert.throws(
-      () =>
-        parseSessionCommand(
-          args.filter((_, i) => i !== index && i !== index + 1)
-        ),
-      new RegExp(`--${name} is required`, "u"),
-      name
+      () => parseSessionCommand(["session", ...args, "--session-dir", "chat"]),
+      { exit: 1, reason: "usage", message }
     );
   }
 
-  for (const extra of [
-    ["--session-dir", "chat"],
-    ["--objective", "x"],
-    ["--limit", "5"],
-    ["--platform", "codex"],
-    ["--", "x"],
-  ]) {
-    assert.throws(() => parseSessionCommand([...args, ...extra]), isUsage);
-  }
-
   assert.throws(
-    () => parseSessionCommand([...args.slice(0, 5), "i3", ...args.slice(6)]),
+    () =>
+      parseSessionCommand([
+        "session",
+        "seed-increment",
+        "--design-session",
+        "chat",
+        "--increment",
+        "i3",
+        "--host",
+        "claude",
+      ]),
     /--increment must be/u
   );
 });
 
-test("session seed-increment reads --brief as a boolean flag and --parent-model-effort as a valued one", () => {
-  const args = [
+test("seed-increment reads --brief as a flag without a value", () => {
+  const { flags } = parseSessionCommand([
     "session",
     "seed-increment",
-    "--design-session",
-    "chat",
-    "--increment",
-    "I03",
-    "--host",
-    "claude",
-  ];
+    "--brief",
+    ...REQUIRED["seed-increment"].flat(),
+    "--parent-model-effort",
+    "gpt-5, high",
+  ]);
 
-  const seed = { "design-session": "chat", increment: "I03", host: "claude" };
-
-  assert.deepEqual(parseSessionCommand([...args, "--brief"]).flags, {
-    ...seed,
+  assert.deepEqual(flags, {
+    "design-session": "chat",
+    increment: "I03",
+    host: "claude",
     brief: "true",
+    "parent-model-effort": "gpt-5, high",
   });
-
-  // A boolean flag consumes no token, so it may sit before another flag.
-  assert.deepEqual(
-    parseSessionCommand([
-      ...args.slice(0, 2),
-      "--brief",
-      ...args.slice(2),
-      "--parent-model-effort",
-      "gpt-5, high",
-    ]).flags,
-    { ...seed, brief: "true", "parent-model-effort": "gpt-5, high" }
-  );
-
-  // The parser leaves the pairing of `--parent-model-effort` with `--brief` to the handler.
-  assert.equal(
-    parseSessionCommand([...args, "--parent-model-effort", "high"]).flags[
-      "parent-model-effort"
-    ],
-    "high"
-  );
-
-  for (const extra of [
-    ["--brief", "true"],
-    ["--brief", "--brief"],
-    ["--parent-model-effort"],
-  ]) {
-    assert.throws(
-      () => parseSessionCommand([...args, ...extra]),
-      isUsage,
-      extra.join(" ")
-    );
-  }
 
   assert.throws(
-    () => parseSessionCommand([...args, "--brief", "yes"]),
+    () => parse("seed-increment", "--brief", "yes"),
     /Unexpected argument yes/u
   );
-});
-
-test("only session seed-increment accepts --brief and --parent-model-effort", () => {
-  const bases = [
-    ["session", "init", "--objective", "x", "--host", "claude"],
-    ["session", "reactivate", "--session-dir", "chat", "--host", "claude"],
-    ["session", "list"],
-    [
-      "session",
-      "controller-capture",
-      "--session-dir",
-      "chat",
-      "--host",
-      "claude",
-    ],
-  ];
-
-  for (const base of bases) {
-    for (const extra of [["--brief"], ["--parent-model-effort", "high"]]) {
-      assert.throws(
-        () => parseSessionCommand([...base, ...extra]),
-        isUsage,
-        `${base[1]} ${extra[0]}`
-      );
-    }
-  }
-});
-
-test("the other session actions reject the list and seed-increment flags", () => {
-  const bases = [
-    ["session", "init", "--objective", "x", "--host", "claude"],
-    ["session", "reactivate", "--session-dir", "chat", "--host", "claude"],
-    [
-      "session",
-      "quota-reprobe",
-      "--session-dir",
-      "chat",
-      "--platform",
-      "codex",
-      "--mode",
-      "cli",
-    ],
-  ];
-
-  for (const base of bases) {
-    for (const extra of [
-      ["--limit", "5"],
-      ["--design-session", "chat"],
-      ["--increment", "I01"],
-    ]) {
-      assert.throws(() => parseSessionCommand([...base, ...extra]), isUsage);
-    }
-  }
-});
-
-test("session controller-capture requires its session directory and host and takes an optional ref", () => {
-  const args = [
-    "session",
-    "controller-capture",
-    "--session-dir",
-    "chat",
-    "--host",
-    "claude",
-  ];
-
-  assert.deepEqual(parseSessionCommand(args).flags, {
-    "session-dir": "chat",
-    host: "claude",
-  });
-
-  assert.deepEqual(parseSessionCommand([...args, "--ref", "v1.2"]).flags, {
-    "session-dir": "chat",
-    host: "claude",
-    ref: "v1.2",
-  });
-
-  for (const name of ["session-dir", "host"]) {
-    const index = args.indexOf(`--${name}`);
-    assert.throws(
-      () =>
-        parseSessionCommand(
-          args.filter((_, i) => i !== index && i !== index + 1)
-        ),
-      new RegExp(`--${name} is required`, "u"),
-      name
-    );
-  }
-
-  for (const extra of [
-    ["--objective", "x"],
-    ["--platform", "codex"],
-    ["--limit", "5"],
-    ["--increment", "I01"],
-    ["--ref"],
-    ["--", "x"],
-  ]) {
-    assert.throws(() => parseSessionCommand([...args, ...extra]), isUsage);
-  }
-});
-
-test("the other session actions reject the ref flag", () => {
-  for (const base of [
-    ["session", "init", "--objective", "x", "--host", "claude"],
-    ["session", "reactivate", "--session-dir", "chat", "--host", "claude"],
-    ["session", "list"],
-  ]) {
-    assert.throws(
-      () => parseSessionCommand([...base, "--ref", "HEAD"]),
-      isUsage
-    );
-  }
 });
