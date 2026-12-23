@@ -498,11 +498,12 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
           ],
         });
 
-        for (const { slot } of roster) {
+        for (const { slot, platform, native } of roster) {
           saveJson(path.join(slots, `${slot}.json`), {
             slot,
             state: "done",
             text: JSON.stringify(CLEAN),
+            responder: { slot, platform, model: null, native },
           });
         }
       }

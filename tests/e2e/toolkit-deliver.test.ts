@@ -327,6 +327,7 @@ const coverageRound = (
       slot,
       state: "done",
       text: '{"status":"CLEAN","findings":[]}',
+      responder: { slot, platform: "codex", model: null, native: false },
     });
   }
 
