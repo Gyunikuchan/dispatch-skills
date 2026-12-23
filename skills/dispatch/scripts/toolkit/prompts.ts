@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { requestAliases } from "./confirmations.ts";
-import { detailField, parseDesign } from "./domain/design.ts";
+import { resolveIncrement } from "./domain/design.ts";
 import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parentPin } from "./domain/plan-parse.ts";
@@ -93,37 +93,32 @@ const DESIGN_CONTEXT_FIELDS = [
 export const designContextSection = (
   planSource: string | null,
   read: (relativePath: string) => string | null,
-  boundDesign: unknown
+  boundDesign: string | undefined
 ) => {
   const pin = planSource === null ? null : parentPin(planSource);
 
-  if (pin === null || !("increment" in pin)) {
+  if (pin?.kind !== "design") {
     return "";
   }
 
-  const designPath =
-    typeof boundDesign === "string" && boundDesign !== ""
-      ? boundDesign
-      : pin.path;
-
+  const designPath = boundDesign ?? pin.path;
   const source = read(designPath);
-  const design = source === null ? null : parseDesign(source);
 
-  const parsed = design?.ok === true ? design.design : null;
-  const details = parsed?.details[pin.increment];
+  const increment =
+    source === null
+      ? undefined
+      : resolveIncrement(source, pin.increment).increment;
 
-  if (parsed === null || details === undefined) {
+  if (increment === undefined) {
     return "";
   }
 
-  const behaviour = (
-    parsed.increments.find((row) => row.id === pin.increment)?.behaviour ?? []
-  ).join(" ");
+  const behaviour = increment.behaviour.join(" ");
 
   const rows = [
     ...(behaviour === "" ? [] : [`- Behaviour: ${clipBytes(behaviour, 600)}`]),
     ...DESIGN_CONTEXT_FIELDS.flatMap(([field, limit]) => {
-      const value = detailField(details, field).trim();
+      const value = increment.contract[field] ?? "";
 
       return value === "" ? [] : [`- ${field}: ${clipBytes(value, limit)}`];
     }),

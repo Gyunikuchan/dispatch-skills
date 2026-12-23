@@ -223,8 +223,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   // The caller checkout, never the integration worktree: landed tasks move the lines that the plan cites.
   const lintWarnings = assertLintClean(path.resolve(repositoryRoot, planFile), {
     repositoryRoot,
-    fold,
-    bind,
+    binding: bind.data,
   });
 
   const selected = selectTaskBrief(parsed.plan, task);

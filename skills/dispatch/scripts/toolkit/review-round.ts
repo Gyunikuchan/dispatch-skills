@@ -1133,13 +1133,9 @@ const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
     return [];
   }
 
-  const fold = cache.fold();
-  const bind = latest(fold, "bind");
-
   return assertLintClean(artifact, {
     repositoryRoot: manifest.repositoryRoot,
-    fold,
-    ...(bind && { bind }),
+    binding: latest(cache.fold(), "bind")?.data,
   });
 };
 

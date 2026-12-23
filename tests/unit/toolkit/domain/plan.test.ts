@@ -9,7 +9,10 @@ import {
   normalizePlanPath,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-paths.ts";
 import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
-import { validateDesignTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
+import {
+  outsideIncrementFindings,
+  validateDesignTraceability,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import {
   writerPlanContext,
   selectTaskBrief,
@@ -201,7 +204,6 @@ test("readable plan syntax: nested and mixed entries preserve executable contrac
     plain.tasks.map(withoutSource)
   );
   assert.deepEqual(nested.criteria, plain.criteria);
-  assert.equal(nested.governedText, governedText(readable()));
   assert.deepEqual(
     parsed(
       readable()
@@ -293,7 +295,6 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
     )
   );
   assert.ok(!plan.sharedContext.includes("| T2 |"));
-  assert.match(plan.governedText, /Notes: optional context only/u);
 });
 
 test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake authority stay rejected", () => {
@@ -448,7 +449,7 @@ test("a design-bound plan with legacy Design, Revision and Increment fields but 
   assert.match(defined(found[0]).message, /Approved revision/u);
 });
 
-test("design traceability returns structured blocking defects with the offending change line", () => {
+test("design traceability returns structured blocking defects", () => {
   const result = parsePlan(PLAN);
   assert.ok(result.ok, JSON.stringify(result));
 
@@ -456,7 +457,6 @@ test("design traceability returns structured blocking defects with the offending
     path: "docs/x.design.md",
     revision: `sha256:${"b".repeat(64)}`,
     increment: "I01",
-    paths: ["src/fetch.ts"],
   });
 
   assert.ok(found.length > 1);
@@ -467,27 +467,38 @@ test("design traceability returns structured blocking defects with the offending
         item.code === "design-traceability" && item.severity === "defect"
     )
   );
+});
 
-  const outside = found.filter((item) =>
-    /outside increment/u.test(item.message)
-  );
+test("a path outside the increment is found on its change line: a defect when the design is bound, a warning when only pinned", () => {
+  const result = parsePlan(PLAN);
+  assert.ok(result.ok, JSON.stringify(result));
+  const { changes } = result.plan;
 
-  const testsLine =
-    PLAN.split("\n").indexOf("#### [NEW] tests/fetch.test.ts") + 1;
+  const lineOf = (heading: string) => PLAN.split("\n").indexOf(heading) + 1;
 
-  assert.deepEqual(
-    outside.map((item) => [item.line, item.message]),
-    [
+  for (const [bound, code, severity] of [
+    [true, "design-traceability", "defect"],
+    [false, "outside-increment", "warning"],
+  ] as const) {
+    assert.deepEqual(
+      outsideIncrementFindings(changes, "I01", ["src/fetch.ts"], bound),
       [
-        testsLine,
-        "Plan path tests/fetch.test.ts is outside increment I01 scope.",
-      ],
-      [
-        PLAN.split("\n").indexOf("#### [GENERATED] docs/api.md") + 1,
-        "Plan path docs/api.md is outside increment I01 scope.",
-      ],
-    ]
-  );
+        {
+          code,
+          severity,
+          line: lineOf("#### [NEW] tests/fetch.test.ts"),
+          message:
+            "Plan path tests/fetch.test.ts is outside increment I01 Paths.",
+        },
+        {
+          code,
+          severity,
+          line: lineOf("#### [GENERATED] docs/api.md"),
+          message: "Plan path docs/api.md is outside increment I01 Paths.",
+        },
+      ]
+    );
+  }
 });
 
 test("traceability lint codes block while plan summary-box codes stay warnings", () => {
@@ -539,8 +550,6 @@ test("implement-plan-lint: governed text excludes the trailing resolution sectio
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(!governed.includes("No reviews conducted yet"));
   assert.ok(governed.includes("## Out of Scope"));
-  const result = parsePlan(PLAN);
-  assert.ok(result.ok && result.plan.governedText === governedText(PLAN));
 });
 
 test("implement-plan-lint: drive-qualified, home, and rooted paths are rejected as absolute", () => {
@@ -1908,7 +1917,6 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
       "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
     )
   );
-  assert.ok(result.plan.governedText.includes("## Task Map"));
   assert.notEqual(
     governedText(source),
     governedText(source.replace("SC1, SC2", "SC2, SC1"))
@@ -2099,8 +2107,6 @@ test("writer plan context: authored section and row bytes survive and the govern
     ),
     "review findings leave the slice alone"
   );
-
-  assert.equal(plan.governedText, governedText(source));
 });
 
 test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {

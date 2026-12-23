@@ -6,20 +6,14 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
+import { documentKind, lintDocument } from "./claims-lint.ts";
 import { reviewId } from "./domain/ids.ts";
 import { withSpecApproval } from "./domain/spec.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
-import {
-  fixPlan,
-  documentKind,
-  lintArtifact,
-  lintLine,
-  lintDocument,
-  lintContextMapFile,
-} from "./lint.ts";
+import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { latest, rowsOf, validateRecord } from "./records.ts";
@@ -76,11 +70,8 @@ const sameFile = (left: string, right: string) => {
 };
 
 // NOTE: a bound plan or design lints against its governing spec, so an omitted requirement fails the plain lint like the edit path.
-const lintBound = (fold: Fold, file: string, repositoryRoot: string) => {
-  const bind = latest(fold, "bind");
-
-  return lintArtifact(file, { repositoryRoot, fold, ...(bind && { bind }) });
-};
+const lintBound = (fold: Fold, file: string, repositoryRoot: string) =>
+  lintArtifact(file, { repositoryRoot, binding: latest(fold, "bind")?.data });
 
 const appendLintEdit = async (
   session: string,
@@ -106,9 +97,9 @@ const appendLintEdit = async (
 
     const { kind: artifact, hash: after } = value;
 
-    const bound = artifact === "context" ? undefined : bind?.data[artifact];
+    const bound = bind?.data[artifact];
 
-    if (artifact === "context" || bound === undefined) {
+    if (bound === undefined) {
       throw new ToolError(
         1,
         "invalid-record",
@@ -581,6 +572,7 @@ export const lintRun = async (ctx: HandlerContext) => {
   let checked: (
     | Awaited<ReturnType<typeof appendLintEdit>>
     | Awaited<ReturnType<typeof confirmSpec>>
+    | { value: Awaited<ReturnType<typeof lintContextMapFile>> }
   ) & { fixed?: string[] };
 
   try {
@@ -601,11 +593,13 @@ export const lintRun = async (ctx: HandlerContext) => {
     } else {
       const { repositoryRoot } = manifest;
 
-      checked = {
-        value: isContext
-          ? await lintContextMapFile(deps, artifactPath, repositoryRoot)
-          : lintBound(foldLedger(session), artifactPath, repositoryRoot),
-      };
+      checked = isContext
+        ? {
+            value: await lintContextMapFile(deps, artifactPath, repositoryRoot),
+          }
+        : {
+            value: lintBound(foldLedger(session), artifactPath, repositoryRoot),
+          };
     }
   } catch (error) {
     throw withBrief ? inStep(error, "edit") : error;

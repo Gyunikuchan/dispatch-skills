@@ -79,12 +79,14 @@ export const verifiedReqScope = (
 
   const resolved = resolveIncrement(text, increment);
 
-  if ("problem" in resolved) {
+  if (resolved.increment === undefined) {
     return { warning: `${unapplied}${designPath} ${resolved.problem}` };
   }
 
-  return resolved.reqs.length > 0
-    ? { reqs: resolved.reqs }
+  const reqs = resolved.increment.requirements;
+
+  return reqs.length > 0
+    ? { reqs }
     : {
         warning: `${unapplied}${designPath} has no REQ in its Approach or Scope line`,
       };

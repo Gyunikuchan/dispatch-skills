@@ -63,29 +63,29 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
   return new RegExp(`^${expression}$`, "u").test(target);
 };
 
-/** One warning per change path outside the increment's Paths, on that change's line. */
-export const outsideIncrementWarnings = (
+/** One finding per change path outside the increment's Paths, on that change's line: a bound design blocks it, a `Parent:` pin alone warns. */
+export const outsideIncrementFindings = (
   changes: readonly PlanChange[],
+  increment: string,
   paths: readonly string[],
-  increment: string
+  bound: boolean
 ) =>
   changes.flatMap(({ path, line }) =>
     paths.some((owned) => incrementPathMatches(path, owned))
       ? []
       : [
           lint(
-            "outside-increment",
+            bound ? "design-traceability" : "outside-increment",
             line,
             `Plan path ${path} is outside increment ${increment} Paths.`
           ),
         ]
   );
 
-export interface DesignBinding {
+interface DesignBinding {
   path: string;
   revision: string;
   increment: string;
-  paths?: readonly string[];
 }
 
 const traceDefect = (message: string, line: number | null = null) =>
@@ -142,7 +142,7 @@ const approvedTraceDefects = (
   return defects;
 };
 
-/** Admission uses the journal-owned design binding, never artifact metadata as approval. */
+/** The revision comes from the design's bytes, never from artifact metadata. */
 export const validateDesignTraceability = (
   plan: ParsedPlan,
   binding: DesignBinding
@@ -157,38 +157,15 @@ export const validateDesignTraceability = (
     ];
   }
 
-  const value = (name: string) =>
-    Object.entries(trace)
-      .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      ?.replaceAll("`", "")
-      .trim();
+  const value = (name: string) => trace[name]?.replaceAll("`", "").trim();
 
-  const defects: LintDefect[] = [];
-
-  for (const change of plan.changes) {
-    if (
-      binding.paths &&
-      !binding.paths.some((owned) => incrementPathMatches(change.path, owned))
-    ) {
-      defects.push(
+  return value("Approved revision") === undefined
+    ? [
         traceDefect(
-          `Plan path ${change.path} is outside increment ${binding.increment} scope.`,
-          change.line
-        )
-      );
-    }
-  }
-
-  if (value("Approved revision") === undefined) {
-    return [
-      ...defects,
-      traceDefect(
-        "### Technical-Design Traceability requires Approved revision."
-      ),
-    ];
-  }
-
-  return [...defects, ...approvedTraceDefects(plan, binding, value)];
+          "### Technical-Design Traceability requires Approved revision."
+        ),
+      ]
+    : approvedTraceDefects(plan, binding, value);
 };
 
 export const validateSpecTraceability = (

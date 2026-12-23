@@ -2,20 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  incrementRequirements,
   parseDesign,
-  parseIncrementGraph,
   validateApproachRequirements,
   validateIncrementRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
-import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import {
-  validateSpecTraceability,
+  outsideIncrementFindings,
   validateDesignTraceability,
+  validateSpecTraceability,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import type {
   LintDefect,
+  ParsedDesign,
   ParsedPlan,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -203,10 +202,6 @@ test("design notices warn without blocking while structural findings block", () 
   assert.ok(long.ok);
   assert.deepEqual(long.warnings, []);
   assert.deepEqual(long.design.increments, design.increments);
-  assert.ok(long.design.governedText.includes(glance.trim()));
-  assert.ok(
-    !long.design.governedText.includes("## Review Findings & Resolutions")
-  );
 });
 
 test("design: parses graph and details", () => {
@@ -222,7 +217,7 @@ test("design: parses graph and details", () => {
     ]
   );
   assert.deepEqual(design.increments[1]?.paths, ["src/load.ts", "src/db.ts"]);
-  assert.equal(design.details["I02"]?.["Scope"], "src/I02.ts");
+  assert.equal(design.increments[1]?.contract["Scope"], "src/I02.ts");
 
   const quoted = parseDesign(
     DESIGN.replace("| src/parse.ts |", "| `src/parse.ts`, `src/util/` |")
@@ -282,7 +277,6 @@ test("design: a leftover status section parses as an unknown section and stays g
   assert.ok(result.ok, JSON.stringify(result));
   assert.ok(!("executionStatus" in result.design));
   assert.deepEqual(result.warnings, []);
-  assert.ok(result.design.governedText.includes("| I02 | pending | again |"));
   assert.ok(governedText(withStatus).includes("Next Action: implement:I02"));
 });
 
@@ -353,7 +347,6 @@ const binding = {
   path: "importer.design.md",
   revision: hash,
   increment: "I01",
-  paths: ["src/a.ts"],
 };
 
 const makePlan = (overrides: Partial<ParsedPlan>) => ({
@@ -366,7 +359,6 @@ const makePlan = (overrides: Partial<ParsedPlan>) => ({
   checks: [],
   seams: [],
   traceability: null,
-  governedText: "",
   sharedContext: "",
   taskMapHead: "",
   ...overrides,
@@ -392,19 +384,7 @@ test("design traceability without a section is one blocking defect", () => {
   );
 });
 
-const plan = (file: string) =>
-  makePlan({
-    box: { Parent: `\`${binding.path}\` · I01` },
-    traceability: {
-      "Approved revision": hash,
-      "Increment ID and inherited contract": "I01 — Revert the first increment",
-      "Prerequisite evidence": "None",
-      "Acceptance mapping": "src/a.ts → first behavior",
-    },
-    changes: [change(file)],
-  });
-
-test("traceability scope admits directory and glob forms while rejecting escapes and sibling prefixes", () => {
+test("increment paths admit directory and glob forms while rejecting escapes and sibling prefixes", () => {
   for (const [scope, allowed, denied] of [
     ["src/a.ts", "src/a.ts", "src/b.ts"],
     ["src/", "src/deep/a.ts", "src-other/a.ts"],
@@ -412,29 +392,22 @@ test("traceability scope admits directory and glob forms while rejecting escapes
     ["src/*.ts", "src/a.ts", "src/deep/a.ts"],
     ["src/**/*.ts", "src/a.ts", "src/deep/a.js"],
     ["src/{a,b}.ts", "src/b.ts", "src/c.ts"],
-  ]) {
-    const scoped = { ...binding, paths: [defined(scope)] };
+  ] as const) {
     assert.deepEqual(
-      validateDesignTraceability(plan(defined(allowed)), scoped),
-      []
+      outsideIncrementFindings(
+        [allowed, denied, "src/../caller.ts"].map(change),
+        "I01",
+        [scope],
+        true
+      ).map(({ message }) => message),
+      [denied, "src/../caller.ts"].map(
+        (file) => `Plan path ${file} is outside increment I01 Paths.`
+      )
     );
-
-    for (const outside of [defined(denied), "src/../caller.ts"]) {
-      const [defect, ...rest] = validateDesignTraceability(
-        plan(outside),
-        scoped
-      );
-
-      assert.deepEqual(rest, []);
-      assert.equal(defined(defect).code, "design-traceability");
-      assert.equal(defined(defect).line, 1);
-      assert.match(defined(defect).message, /outside increment/u);
-    }
   }
 });
 
-test("template traceability binds Parent path, revision, increment and owned changes", () => {
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
+test("template traceability binds Parent path, revision and increment", () => {
   const plan = makePlan({
     box: { Parent: `\`${binding.path}\` · I01` },
     traceability: {
@@ -452,7 +425,6 @@ test("template traceability binds Parent path, revision, increment and owned cha
     { ...binding, path: "other.design.md" },
     { ...binding, revision: `sha256:${"b".repeat(64)}` },
     { ...binding, increment: "I02" },
-    { ...binding, paths: ["src/b.ts"] },
   ]) {
     const found = validateDesignTraceability(plan, other);
     assert.ok(found.length);
@@ -548,11 +520,14 @@ const APPROACH = [
   "- REQ-5 → Docs in `I01`–`I02`.",
 ].join("\n");
 
+const requirementsOf = ({ increments }: ParsedDesign, id: string) =>
+  increments.find((row) => row.id === id)?.requirements;
+
 const scopeOf = (approach: string, id: string) => {
   const parsed = parseDesign(approachDesign(approach));
   assert.ok(parsed.ok, JSON.stringify(parsed));
 
-  return incrementRequirements(parsed.design, id);
+  return requirementsOf(parsed.design, id);
 };
 
 test("increment requirements follow single IDs and ranges of Approach bullets", () => {
@@ -583,12 +558,8 @@ test("increment requirements take Scope line REQs when no bullet names the incre
 
   const parsed = parseDesign(source);
   assert.ok(parsed.ok, JSON.stringify(parsed));
-  assert.deepEqual(incrementRequirements(parsed.design, "I02"), [
-    "REQ-7",
-    "REQ-9",
-  ]);
-  assert.deepEqual(incrementRequirements(parsed.design, "I01"), ["REQ-1"]);
-  assert.deepEqual(incrementRequirements(parsed.design, "I03"), []);
+  assert.deepEqual(requirementsOf(parsed.design, "I02"), ["REQ-7", "REQ-9"]);
+  assert.deepEqual(requirementsOf(parsed.design, "I01"), ["REQ-1"]);
 });
 
 test("increment requirements union Approach bullet REQs with Scope line REQs", () => {
@@ -598,23 +569,19 @@ test("increment requirements union Approach bullet REQs with Scope line REQs", (
 
   const parsed = parseDesign(source);
   assert.ok(parsed.ok, JSON.stringify(parsed));
-  assert.deepEqual(incrementRequirements(parsed.design, "I02"), [
-    "REQ-2",
-    "REQ-5",
-  ]);
+  assert.deepEqual(requirementsOf(parsed.design, "I02"), ["REQ-2", "REQ-5"]);
 });
 
 test("graph Paths split on top-level commas so brace groups stay whole", () => {
-  const rows = [
-    "| ID | Summary | Prerequisites | Paths |",
-    "| I01 | First | none | `skills/{a.ts,lib/{b.ts,c.ts}}`, `docs/{x,y}.md`, tests/** |",
-  ].join("\n");
-
-  const { increments } = parseIncrementGraph(
-    structuralLines(`## Increment Dependency Graph\n${rows}\n`)
+  const parsed = parseDesign(
+    DESIGN.replace(
+      "| src/parse.ts |",
+      "| `skills/{a.ts,lib/{b.ts,c.ts}}`, `docs/{x,y}.md`, tests/** |"
+    )
   );
 
-  assert.deepEqual(increments[0]?.paths, [
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(parsed.design.increments[0]?.paths, [
     "skills/{a.ts,lib/{b.ts,c.ts}}",
     "docs/{x,y}.md",
     "tests/**",
@@ -665,7 +632,7 @@ test("design parser validates the five required increment fields and ignores dia
   assert.ok(parseDesign(DESIGN).ok);
   assert.deepEqual(designResult.warnings, []);
 
-  assert.deepEqual(Object.keys(defined(design.details["I01"])), [
+  assert.deepEqual(Object.keys(defined(design.increments[0]).contract), [
     "Scope",
     "Non-scope",
     "Affected contracts",
@@ -994,7 +961,7 @@ test("increment contract parses folded, open and unwrapped, warning only when un
   ]) {
     const result = parseDesign(source);
     assert.ok(result.ok, JSON.stringify(result));
-    assert.equal(result.design.details["I01"]?.["Scope"], "src/I01.ts");
+    assert.equal(result.design.increments[0]?.contract["Scope"], "src/I01.ts");
     assert.deepEqual(result.design.increments[0]?.behaviour, [
       "I01 behaviour is implemented.",
     ]);
@@ -1015,7 +982,7 @@ test("Grounding leads parse as an optional contract field", () => {
   const result = parseDesign(source);
   assert.ok(result.ok, JSON.stringify(result));
   assert.equal(
-    result.design.details["I01"]?.["Grounding leads"],
+    result.design.increments[0]?.contract["Grounding leads"],
     "check the loader"
   );
   assert.deepEqual(codes(source), []);

@@ -4,15 +4,18 @@
 import {
   CODE_SPAN,
   SPEC_PIN_VALUE,
-  boxValues,
-  documentTitle,
-  governedText,
   hasBehaviour,
+  labelledValues,
   linter,
   lintDocumentShell,
   RESOLUTION_HEADING,
 } from "./document-lint.ts";
-import { INCREMENT_ID_SOURCE, namesIncrement, REQ_ID_SOURCE } from "./ids.ts";
+import {
+  INCREMENT_ID_SOURCE,
+  isIncrementId,
+  namesIncrement,
+  REQ_ID_SOURCE,
+} from "./ids.ts";
 import {
   isDetailOpen,
   sectionRanges,
@@ -24,6 +27,9 @@ import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import type { DesignIncrement, LintDefect, ParsedDesign } from "./types.ts";
 
 const REQUIREMENT_REF = new RegExp(String.raw`\b${REQ_ID_SOURCE}\b`, "gu");
+
+const requirementRefs = (text: string): readonly string[] =>
+  text.match(REQUIREMENT_REF) ?? [];
 
 // NOTE: every design code blocks except these presentation notices, so a bad design is withheld.
 const lint = linter({
@@ -79,14 +85,16 @@ const INCREMENT_FIELDS = [
   "Rollback boundary",
 ];
 
-/** Contract keys of an increment; the relation fields and `Grounding leads` are optional, and an omitted relation reads as `none`. */
+/** Contract fields of an increment; the relation fields and `Grounding leads` are optional, and an omitted relation reads as `none`. */
+const CONTRACT_FIELDS = [
+  ...INCREMENT_FIELDS,
+  "Parallel with",
+  "Conflicts with",
+  "Grounding leads",
+];
+
 const CONTRACT_KEYS = new Set(
-  [
-    ...INCREMENT_FIELDS,
-    "Parallel with",
-    "Conflicts with",
-    "Grounding leads",
-  ].map((field) => field.toLowerCase())
+  CONTRACT_FIELDS.map((field) => field.toLowerCase())
 );
 
 const AD_HEADING = /^###\s+AD-\d+\b/u;
@@ -153,10 +161,15 @@ const graphHeaderDefects = (header: { text: string; line: number } | null) => {
       ];
 };
 
+type GraphRow = Pick<
+  DesignIncrement,
+  "id" | "summary" | "prerequisites" | "paths"
+>;
+
 /** `| I<nn> | <summary> | <prerequisites> | <paths> |` rows of the graph section only; row order is the scheduling order. */
-export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
+const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const defects: LintDefect[] = [];
-  const increments: DesignIncrement[] = [];
+  const rows: GraphRow[] = [];
   const ids = new Set<string>();
   let header: { text: string; line: number } | null = null;
 
@@ -192,16 +205,10 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
       .map((item) => item.replaceAll("`", "").trim())
       .filter(Boolean);
 
-    increments.push({
-      id,
-      summary: columns[1] ?? "",
-      behaviour: [],
-      prerequisites,
-      paths,
-    });
+    rows.push({ id, summary: columns[1] ?? "", prerequisites, paths });
   }
 
-  if (increments.length) {
+  if (rows.length) {
     defects.push(...graphHeaderDefects(header));
   } else {
     defects.push(
@@ -213,7 +220,7 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     );
   }
 
-  const sequence = increments
+  const sequence = rows
     .map((row) => Number(row.id.slice(1)))
     .toSorted((a, b) => a - b);
 
@@ -227,7 +234,7 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     );
   }
 
-  for (const row of increments) {
+  for (const row of rows) {
     for (const prerequisite of row.prerequisites) {
       if (!ids.has(prerequisite)) {
         defects.push(
@@ -242,7 +249,7 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   }
 
   const { cycles } = prerequisiteGraph(
-    new Map(increments.map((row) => [row.id, row.prerequisites]))
+    new Map(rows.map((row) => [row.id, row.prerequisites]))
   );
 
   for (const id of cycles) {
@@ -251,10 +258,10 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     );
   }
 
-  return { increments, defects };
+  return { rows, defects };
 };
 
-// SECTION: Details and status
+// SECTION: Details
 
 interface IncrementBlock {
   line: number;
@@ -360,15 +367,153 @@ const unfoldedDecisions = (lines: readonly StructuralLine[]) => {
   return warnings;
 };
 
-// SECTION: Public API
+// SECTION: Increment requirements
 
-export const detailField = (
-  details: Record<string, string> | undefined,
-  field: string
-) =>
-  Object.entries(details ?? {}).find(
-    ([k]) => k.toLowerCase() === field.toLowerCase()
-  )?.[1] ?? "";
+/** The Approach bullets `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``: the REQs before the arrow and the increment refs after it. */
+const approachMappings = (lines: readonly StructuralLine[]) => {
+  const bullets: string[] = [];
+
+  for (const { text } of sectionBody(lines, DESIGN_HEADINGS.approach) ?? []) {
+    if (/^ {0,3}[-*+]\s+/u.test(text)) {
+      bullets.push(text.replace(/^ {0,3}[-*+]\s+/u, ""));
+    } else if (bullets.length && text.trim() !== "") {
+      bullets[bullets.length - 1] += ` ${text.trim()}`;
+    }
+  }
+
+  return bullets.map((bullet) => {
+    const [owned = "", ...rest] = bullet.split("→");
+
+    return {
+      requirements: requirementRefs(owned),
+      refs: rest.length ? rest.join("→") : owned,
+    };
+  });
+};
+
+// SECTION: Parallel contract
+
+/** Bare comma-separated IDs; `none` or an omitted value names none, and anything else is null. */
+const relationIds = (value = "") => {
+  if (value === "" || value === "none") {
+    return [];
+  }
+
+  const ids = value.split(",").map((id) => id.trim());
+
+  return ids.every(isIncrementId) ? ids : null;
+};
+
+/** The one pair rule: an increment runs beside `other` only when it admits it, and the parse refuses a pair whose sides disagree. */
+const admits = ({ parallelWith }: DesignIncrement, other: string) =>
+  parallelWith === "all" || parallelWith.includes(other);
+
+/** Faults inside one increment's relations: unknown or own IDs, `all` beside conflicts, an ID in both fields. */
+const incrementMessages = (
+  { id, parallelWith, conflictsWith }: DesignIncrement,
+  ids: readonly string[]
+) => {
+  const joins = parallelWith === "all" ? [] : parallelWith;
+
+  return [
+    ...(
+      [
+        ["Parallel with", joins],
+        ["Conflicts with", conflictsWith],
+      ] as const
+    ).flatMap(([field, relation]) =>
+      relation
+        .filter((named) => named === id || !ids.includes(named))
+        .map((named) =>
+          named === id
+            ? `Increment ${id} "${field}" names itself.`
+            : `Increment ${id} "${field}" names unknown increment ${named}.`
+        )
+    ),
+    ...(parallelWith === "all" && conflictsWith.length > 0
+      ? [`Increment ${id} holds "Parallel with: all" beside conflicts.`]
+      : []),
+    ...conflictsWith
+      .filter((named) => joins.includes(named))
+      .map(
+        (named) =>
+          `Increment ${id} names ${named} in both "Parallel with" and "Conflicts with".`
+      ),
+  ];
+};
+
+/** Each pair must agree: both list each other in `Conflicts with` or neither does, and both admit each other in `Parallel with` or neither does. */
+const pairMessages = (increments: readonly DesignIncrement[]) =>
+  increments.flatMap((left, index) =>
+    increments.slice(index + 1).flatMap((right) => {
+      const pair = `Increments ${left.id} and ${right.id}`;
+
+      if (
+        left.conflictsWith.includes(right.id) !==
+        right.conflictsWith.includes(left.id)
+      ) {
+        return [
+          `${pair} disagree: only one lists the other in "Conflicts with".`,
+        ];
+      }
+
+      return admits(left, right.id) === admits(right, left.id)
+        ? []
+        : [`${pair} disagree: only one lists the other in "Parallel with".`];
+    })
+  );
+
+/** Whole-design check of the `Parallel with` and `Conflicts with` fields; an increment with an unreadable field joins no further check. */
+const parallelDefects = (increments: readonly DesignIncrement[]) => {
+  const unreadable = increments.flatMap(({ id, contract }) =>
+    (
+      [
+        ["Parallel with", "all, none"],
+        ["Conflicts with", "none"],
+      ] as const
+    ).flatMap(([field, words]) => {
+      const value = contract[field] ?? "";
+
+      return relationIds(value) !== null ||
+        (value === "all" && field === "Parallel with")
+        ? []
+        : [
+            {
+              id,
+              message: `Increment ${id} "${field}" must be ${words} or bare comma-separated increment IDs, found "${value}".`,
+            },
+          ];
+    })
+  );
+
+  const readable = increments.filter(
+    ({ id }) => !unreadable.some((fault) => fault.id === id)
+  );
+
+  const ids = increments.map(({ id }) => id);
+
+  return [
+    ...unreadable.map(({ message }) => message),
+    ...readable.flatMap((increment) => incrementMessages(increment, ids)),
+    ...pairMessages(readable),
+  ].map((message) => lint("parallel-contract", null, message));
+};
+
+/** The `others` that cannot run beside `id`; an increment is never incompatible with itself. */
+export const incompatibleIncrements = (
+  { increments }: ParsedDesign,
+  id: string,
+  others: readonly string[]
+) => {
+  const increment = increments.find((row) => row.id === id);
+
+  return others.filter(
+    (other) =>
+      other !== id && (increment === undefined || !admits(increment, other))
+  );
+};
+
+// SECTION: Public API
 
 const incrementCountNote = (value: string, count: number) => {
   if (!/^[1-9]\d*$/u.test(value)) {
@@ -380,26 +525,10 @@ const incrementCountNote = (value: string, count: number) => {
     : `Summary Increments ${value} must equal the graph increment count ${count}.`;
 };
 
-const detailFields = (block: IncrementBlock) => {
-  const fields: Record<string, string> = {};
-
-  for (const { text } of block.fields) {
-    const match = /^\s*[-*]\s+(?<cap1>[^:]+):\s*(?<cap2>.*)$/u.exec(text);
-
-    if (match?.[1] === undefined || match[1] === "") {
-      continue;
-    }
-
-    fields[match[1].trim()] = (match[2] ?? "").trim();
-  }
-
-  return fields;
-};
-
 /** A restored or changed contract is a backticked token, so reviewers see it exactly; `none` needs none. */
-const boundaryTokenDefects = (id: string, fields: Record<string, string>) =>
+const boundaryTokenDefects = ({ id, contract }: DesignIncrement) =>
   ["Rollback boundary", "Affected contracts"].flatMap((field) => {
-    const value = detailField(fields, field);
+    const value = contract[field] ?? "";
 
     return value === "" ||
       /^none\.?$/iu.test(value) ||
@@ -416,7 +545,104 @@ const boundaryTokenDefects = (id: string, fields: Record<string, string>) =>
         ];
   });
 
-/** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design. */
+/** Faults of one increment's behaviour, required fields, fold and contract tokens. */
+const contractDefects = (increment: DesignIncrement, block: IncrementBlock) => {
+  const { id, behaviour, contract } = increment;
+
+  return [
+    ...(hasBehaviour(behaviour)
+      ? []
+      : [
+          lint(
+            "increment-behaviour",
+            block.line,
+            `Increment ${id} needs a behavioural bullet before its details.`
+          ),
+        ]),
+    ...INCREMENT_FIELDS.flatMap((field) =>
+      (contract[field] ?? "") === ""
+        ? [
+            lint(
+              "missing-increment-field",
+              null,
+              `Increment ${id} requires "- ${field}: <value>".`
+            ),
+          ]
+        : []
+    ),
+    ...(block.loose
+      ? [
+          lint(
+            "unfolded-section",
+            block.line,
+            `Increment ${id} contract fields sit outside a <details> fold.`
+          ),
+        ]
+      : []),
+    ...boundaryTokenDefects(increment),
+  ];
+};
+
+/** The increments of a design with the faults of each contract; a row without its details block gets an empty contract. */
+const parseIncrements = (lines: readonly StructuralLine[]) => {
+  const graph = parseIncrementGraph(lines);
+  const blocks = incrementDetails(lines);
+  const mappings = approachMappings(lines);
+  const defects: LintDefect[] = [];
+
+  const increments = graph.rows.map((row): DesignIncrement => {
+    const { id } = row;
+    const block = blocks.get(id);
+    const contract = labelledValues(block?.fields ?? [], CONTRACT_FIELDS);
+
+    const requirements = [
+      ...mappings
+        .filter(({ refs }) => namesIncrement(refs, id))
+        .flatMap((mapping) => mapping.requirements),
+      ...requirementRefs(contract["Scope"] ?? ""),
+    ];
+
+    const increment = {
+      ...row,
+      behaviour: block?.behaviour ?? [],
+      requirements: [...new Set(requirements)].toSorted(
+        (a, b) => Number(a.slice(4)) - Number(b.slice(4))
+      ),
+      parallelWith:
+        contract["Parallel with"] === "all"
+          ? ("all" as const)
+          : (relationIds(contract["Parallel with"]) ?? []),
+      conflictsWith: relationIds(contract["Conflicts with"]) ?? [],
+      contract,
+    };
+
+    defects.push(
+      ...(block
+        ? contractDefects(increment, block)
+        : [
+            lint(
+              "missing-increment-details",
+              null,
+              `Increment ${id} needs a ### ${id} block under Increment Details.`
+            ),
+          ])
+    );
+
+    return increment;
+  });
+
+  return {
+    increments,
+    defects: [
+      ...defects,
+      ...unfoldedDecisions(lines),
+      ...graph.defects,
+      ...parallelDefects(increments),
+    ],
+  };
+};
+
+/** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design but its increments, which a plan's paths can still be judged by. */
 export const parseDesign = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];
@@ -433,7 +659,7 @@ export const parseDesign = (source: string) => {
     .map((entry) => entry.text)
     .join("\n");
 
-  const approachRequirements = [...new Set(approach.match(REQUIREMENT_REF))];
+  const approachRequirements = [...new Set(requirementRefs(approach))];
 
   if (!approachRequirements.length) {
     defects.push(
@@ -445,80 +671,8 @@ export const parseDesign = (source: string) => {
     );
   }
 
-  const graph = parseIncrementGraph(lines);
-  const blocks = incrementDetails(lines);
-  const details: Record<string, Record<string, string>> = {};
-
-  for (const { id } of graph.increments) {
-    const block = blocks.get(id);
-
-    if (!block) {
-      defects.push(
-        lint(
-          "missing-increment-details",
-          null,
-          `Increment ${id} needs a ### ${id} block under Increment Details.`
-        )
-      );
-      continue;
-    }
-
-    const { behaviour } = block;
-
-    if (!hasBehaviour(behaviour)) {
-      defects.push(
-        lint(
-          "increment-behaviour",
-          block.line,
-          `Increment ${id} needs a behavioural bullet before its details.`
-        )
-      );
-    }
-
-    const fields = detailFields(block);
-
-    for (const field of INCREMENT_FIELDS) {
-      const found = Object.entries(fields).some(
-        ([name, value]) =>
-          name.toLowerCase() === field.toLowerCase() && value !== ""
-      );
-
-      if (!found) {
-        defects.push(
-          lint(
-            "missing-increment-field",
-            null,
-            `Increment ${id} requires "- ${field}: <value>".`
-          )
-        );
-      }
-    }
-
-    if (block.loose) {
-      defects.push(
-        lint(
-          "unfolded-section",
-          block.line,
-          `Increment ${id} contract fields sit outside a <details> fold.`
-        )
-      );
-    }
-
-    defects.push(...boundaryTokenDefects(id, fields));
-    details[id] = fields;
-  }
-
-  defects.push(...unfoldedDecisions(lines));
-
-  const count = graph.increments.length;
-
-  defects.push(
-    ...graph.defects,
-    ...parallelDefects(
-      graph.increments.map((row) => row.id),
-      details
-    )
-  );
+  const parsed = parseIncrements(lines);
+  const { increments } = parsed;
 
   const { defects: blocking, warnings } = lintDocumentShell(
     source,
@@ -529,35 +683,34 @@ export const parseDesign = (source: string) => {
         labels: BOX_LABELS,
         rules: {
           Parent: SPEC_PIN_VALUE,
-          Increments: (value: string) => incrementCountNote(value, count),
+          Increments: (value: string) =>
+            incrementCountNote(value, increments.length),
         },
       },
     },
-    defects
+    [...defects, ...parsed.defects]
   );
 
   if (blocking.length) {
-    return { ok: false as const, defects: blocking, warnings };
+    return { ok: false as const, defects: blocking, warnings, increments };
   }
 
-  const designIncrements = graph.increments.map((increment) => ({
-    ...increment,
-    behaviour: blocks.get(increment.id)?.behaviour ?? [],
-  }));
+  const design: ParsedDesign = { approachRequirements, increments };
 
-  return {
-    ok: true as const,
-    warnings,
-    design: {
-      approachRequirements,
-      title: documentTitle(source),
-      box: boxValues(source),
-      increments: designIncrements,
-      details,
-      governedText: governedText(source),
-    },
-  };
+  return { ok: true as const, warnings, design };
 };
+
+/** Each increment must map to a REQ, so its child plan can resolve scoped requirements. */
+export const validateIncrementRequirements = ({ increments }: ParsedDesign) =>
+  increments
+    .filter(({ requirements }) => requirements.length === 0)
+    .map(({ id }) =>
+      lint(
+        "unmapped-increment",
+        null,
+        `Increment ${id} maps to no REQ: cite it in a "REQ-<n> → ... ${id}" ## Approach bullet or name a REQ in its Scope.`
+      )
+    );
 
 export const validateApproachRequirements = (
   design: ParsedDesign,
@@ -592,245 +745,18 @@ export const validateApproachRequirements = (
   ];
 };
 
-// SECTION: Increment scope
+/** One increment of a design text; `problem` finishes "Governing design <path> ..." and withholds everything but the increment's paths. */
+export const resolveIncrement = (designText: string, id: string) => {
+  const parsed = parseDesign(designText);
+  const { increments } = parsed.ok ? parsed.design : parsed;
+  const increment = increments.find((row) => row.id === id);
 
-// Approach bullets read `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``; the arrow splits owned REQs from the increment refs.
-const approachBullets = (source: string) => {
-  const bullets: string[] = [];
-
-  for (const { text } of sectionBody(
-    structuralLines(source),
-    DESIGN_HEADINGS.approach
-  ) ?? []) {
-    if (/^ {0,3}[-*+]\s+/u.test(text)) {
-      bullets.push(text.replace(/^ {0,3}[-*+]\s+/u, ""));
-    } else if (bullets.length && text.trim() !== "") {
-      bullets[bullets.length - 1] += ` ${text.trim()}`;
-    }
-  }
-
-  return bullets;
-};
-
-/** REQs scoped to one increment: bullets whose increment refs (single `I01` or range `I01`–`I04`) include it, unioned with the increment's `Scope` REQ refs. */
-export const incrementRequirements = (
-  design: Pick<ParsedDesign, "details" | "governedText">,
-  id: string
-) => {
-  const scoped = new Set<string>();
-
-  for (const bullet of approachBullets(design.governedText)) {
-    const [owned = "", ...rest] = bullet.split("→");
-    const refs = rest.length ? rest.join("→") : owned;
-
-    if (namesIncrement(refs, id)) {
-      for (const req of owned.match(REQUIREMENT_REF) ?? []) {
-        scoped.add(req);
-      }
-    }
-  }
-
-  for (const req of detailField(design.details[id], "Scope").match(
-    REQUIREMENT_REF
-  ) ?? []) {
-    scoped.add(req);
-  }
-
-  return [...scoped].toSorted(
-    (a, b) => Number(a.slice(4)) - Number(b.slice(4))
-  );
-};
-
-/** Each increment must map to a REQ, so its child plan can resolve scoped requirements. */
-export const validateIncrementRequirements = (
-  design: Pick<ParsedDesign, "increments" | "details" | "governedText">
-) =>
-  design.increments
-    .filter(({ id }) => incrementRequirements(design, id).length === 0)
-    .map(({ id }) =>
-      lint(
-        "unmapped-increment",
-        null,
-        `Increment ${id} maps to no REQ: cite it in a "REQ-<n> → ... ${id}" ## Approach bullet or name a REQ in its Scope.`
-      )
-    );
-
-/** The design row and scoped REQs of one increment; `problem` finishes "Governing design <path> ...". Plan lint and the verification scope share it. */
-export const resolveIncrement = (designText: string, increment: string) => {
-  const design = parseDesign(designText);
-
-  const row = design.ok
-    ? design.design.increments.find((entry) => entry.id === increment)
-    : undefined;
-
-  if (!design.ok || !row) {
-    return {
-      problem: design.ok
-        ? `has no increment ${increment}`
-        : "has blocking defects",
-    };
+  if (parsed.ok && increment !== undefined) {
+    return { increment };
   }
 
   return {
-    design: design.design,
-    row,
-    reqs: incrementRequirements(design.design, increment),
+    problem: parsed.ok ? `has no increment ${id}` : "has blocking defects",
+    ...(increment && { paths: increment.paths }),
   };
-};
-
-// SECTION: Parallel contract
-
-const BARE_ID = new RegExp(String.raw`^${INCREMENT_ID_SOURCE}$`, "u");
-
-interface Relation {
-  all: boolean;
-  ids: readonly string[];
-}
-
-/** `all` (only where `allowAll`), `none` or bare comma-separated IDs; an empty value reads as `none` and anything else is null. */
-const parseRelation = (value: string, allowAll: boolean): Relation | null => {
-  const text = value.trim() || "none";
-
-  if (text === "none" || (allowAll && text === "all")) {
-    return { all: text === "all", ids: [] };
-  }
-
-  const ids = text.split(",").map((id) => id.trim());
-
-  return ids.every((id) => BARE_ID.test(id)) ? { all: false, ids } : null;
-};
-
-interface Relations {
-  joins: Relation;
-  conflicts: Relation;
-}
-
-/** An increment's two relations; null while either field is unreadable. */
-const relationsOf = (fields: Record<string, string> | undefined) => {
-  const joins = parseRelation(detailField(fields, "Parallel with"), true);
-  const conflicts = parseRelation(detailField(fields, "Conflicts with"), false);
-
-  return joins === null || conflicts === null ? null : { joins, conflicts };
-};
-
-/** Faults inside one increment's readable relations: unknown or own IDs, `all` beside conflicts, an ID in both fields. */
-const incrementMessages = (
-  id: string,
-  { joins, conflicts }: Relations,
-  ids: readonly string[]
-) => [
-  ...(
-    [
-      ["Parallel with", joins],
-      ["Conflicts with", conflicts],
-    ] as const
-  ).flatMap(([field, relation]) =>
-    relation.ids
-      .filter((named) => named === id || !ids.includes(named))
-      .map((named) =>
-        named === id
-          ? `Increment ${id} "${field}" names itself.`
-          : `Increment ${id} "${field}" names unknown increment ${named}.`
-      )
-  ),
-  ...(joins.all && conflicts.ids.length > 0
-    ? [`Increment ${id} holds "Parallel with: all" beside conflicts.`]
-    : []),
-  ...conflicts.ids
-    .filter((named) => joins.ids.includes(named))
-    .map(
-      (named) =>
-        `Increment ${id} names ${named} in both "Parallel with" and "Conflicts with".`
-    ),
-];
-
-/** Each pair must agree: both list each other in `Conflicts with` or neither does, and both admit each other in `Parallel with` or neither does. */
-const pairMessages = (
-  ids: readonly string[],
-  pairs: ReadonlyMap<string, Relations>
-) => {
-  const joins = (from: string, to: string) =>
-    pairs.get(from)?.joins.all === true ||
-    pairs.get(from)?.joins.ids.includes(to) === true;
-
-  const conflicts = (from: string, to: string) =>
-    pairs.get(from)?.conflicts.ids.includes(to) === true;
-
-  return ids.flatMap((left, index) =>
-    ids.slice(index + 1).flatMap((right) => {
-      const pair = `Increments ${left} and ${right}`;
-
-      if (!pairs.has(left) || !pairs.has(right)) {
-        return [];
-      }
-
-      if (conflicts(left, right) !== conflicts(right, left)) {
-        return [
-          `${pair} disagree: only one lists the other in "Conflicts with".`,
-        ];
-      }
-
-      return joins(left, right) === joins(right, left)
-        ? []
-        : [`${pair} disagree: only one lists the other in "Parallel with".`];
-    })
-  );
-};
-
-/** Whole-design check of the `Parallel with` and `Conflicts with` fields; an omitted one reads as `none`. */
-const parallelDefects = (
-  ids: readonly string[],
-  details: Readonly<Record<string, Record<string, string>>>
-) => {
-  const pairs = new Map<string, Relations>();
-  const messages: string[] = [];
-
-  for (const id of ids) {
-    const fields = details[id];
-
-    for (const [field, allowAll] of [
-      ["Parallel with", true],
-      ["Conflicts with", false],
-    ] as const) {
-      const value = detailField(fields, field);
-
-      if (parseRelation(value, allowAll) === null) {
-        messages.push(
-          `Increment ${id} "${field}" must be ${allowAll ? "all, none" : "none"} or bare comma-separated increment IDs, found "${value}".`
-        );
-      }
-    }
-
-    const relations = relationsOf(fields);
-
-    if (relations !== null) {
-      pairs.set(id, relations);
-      messages.push(...incrementMessages(id, relations, ids));
-    }
-  }
-
-  return [...messages, ...pairMessages(ids, pairs)].map((message) =>
-    lint("parallel-contract", null, message)
-  );
-};
-
-/** The `others` that cannot run beside `id`: the pair is compatible only when each side admits the other through `Parallel with` (or `all`) and neither lists the other in `Conflicts with`. An omitted field reads as `none`; one that cannot be read makes the pair incompatible; an increment is never incompatible with itself. */
-export const incompatibleIncrements = (
-  design: Pick<ParsedDesign, "increments" | "details">,
-  id: string,
-  others: readonly string[]
-) => {
-  const admits = (from: string, to: string) => {
-    const relations = relationsOf(design.details[from]);
-
-    return (
-      relations !== null &&
-      !relations.conflicts.ids.includes(to) &&
-      (relations.joins.all || relations.joins.ids.includes(to))
-    );
-  };
-
-  return others.filter(
-    (other) => other !== id && !(admits(id, other) && admits(other, id))
-  );
 };

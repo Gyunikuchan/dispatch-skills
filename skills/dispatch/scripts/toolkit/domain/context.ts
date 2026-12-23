@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { defined } from "./defined.ts";
-import { linter } from "./document-lint.ts";
+import { linter, partitionFindings } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
 import {
@@ -269,13 +269,10 @@ const missingRefRequirement = (
 export const lintContextMap = (source: string, options: ContextLintOptions) => {
   const lines = structuralLines(source);
   const commit = contextCommit(source);
-  const defects: LintDefect[] = [];
-  const warnings: LintDefect[] = [];
+  const found: LintDefect[] = [];
 
   const add: AddIssue = (...args) => {
-    const issue = lint(...args);
-
-    (issue.severity === "defect" ? defects : warnings).push(issue);
+    found.push(lint(...args));
   };
 
   const commitLine =
@@ -366,5 +363,5 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     );
   }
 
-  return { ok: defects.length === 0, defects, warnings };
+  return partitionFindings(found);
 };

@@ -2,7 +2,7 @@ import { defined } from "./defined.ts";
 import {
   boxValues,
   documentTitle,
-  governedText,
+  labelledValues,
   lintDocumentShell,
   parseSummaryBox,
   SPEC_PIN_VALUE,
@@ -24,6 +24,7 @@ import {
   PLAN_HEADINGS,
   PLAN_SCHEMA,
   PROSE_PLACEHOLDER,
+  TRACE_FIELDS,
   TRACEABILITY_HEADING,
 } from "./plan-schema.ts";
 import { lintGlanceRestatesTaskMap, parseTaskMap } from "./plan-task-map.ts";
@@ -102,6 +103,8 @@ export const parsePlan = (source: string): PlanResult => {
     return { ok: false, defects, warnings };
   }
 
+  const [trace] = agentSubsections(lines, TRACEABILITY_HEADING);
+
   const plan: ParsedPlan = {
     title: documentTitle(source),
     box: boxValues(source),
@@ -112,11 +115,9 @@ export const parsePlan = (source: string): PlanResult => {
     checks,
     seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
-    traceability: keyValues(
-      lines,
-      agentSubsections(lines, TRACEABILITY_HEADING)
-    ),
-    governedText: governedText(source),
+    traceability: trace
+      ? labelledValues(lines.slice(trace.start + 1, trace.end), TRACE_FIELDS)
+      : null,
     sharedContext: sharedPlanContext(lines),
     taskMapHead: taskMap.head,
   };
@@ -246,27 +247,7 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
   return { what, visuals };
 };
 
-const keyValues = (
-  lines: readonly StructuralLine[],
-  [range]: readonly { start: number; end: number }[]
-) => {
-  if (!range) {
-    return null;
-  }
-
-  const values: Record<string, string> = {};
-
-  for (const { text } of lines.slice(range.start + 1, range.end)) {
-    const match = /^[-*+]\s+(?<cap1>[^:]+):\s*(?<cap2>.*)$/u.exec(text);
-
-    if (match?.[1] !== undefined) {
-      values[match[1].trim()] = (match[2] ?? "").trim();
-    }
-  }
-
-  return values;
-};
-
+/** The governing file that the `Parent:` label pins: a spec by hash, or a design by increment. */
 export const parentPin = (source: string) => {
   const value = parseSummaryBox(source)
     ?.entries.find((entry) => entry.label === "Parent")
@@ -280,7 +261,7 @@ export const parentPin = (source: string) => {
 
   if (spec) {
     return {
-      kind: "spec",
+      kind: "spec" as const,
       path: defined(spec[1]),
       hash: `sha256:${defined(spec[2])}`,
     };
@@ -290,7 +271,7 @@ export const parentPin = (source: string) => {
 
   return design
     ? {
-        kind: "design",
+        kind: "design" as const,
         path: defined(design[1]),
         increment: defined(design[2]),
       }

@@ -786,7 +786,7 @@ const checkDelegatedApproval = (
     throw delegationRefusal("the bound plan is not a repository file");
   }
 
-  const lint = lintArtifact(plan, { repositoryRoot: root, fold, bind });
+  const lint = lintArtifact(plan, { repositoryRoot: root, binding: bind.data });
 
   if (lint.errors.length > 0) {
     throw delegationRefusal(

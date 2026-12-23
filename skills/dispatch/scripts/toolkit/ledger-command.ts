@@ -79,7 +79,7 @@ export const ledgerAppend = async ({
         lintWarnings.push(
           ...assertLintClean(path.resolve(repositoryRoot, bound), {
             repositoryRoot,
-            bind,
+            binding: bind.data,
           })
         );
       }

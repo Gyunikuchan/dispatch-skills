@@ -267,21 +267,21 @@ test("templates: skeletons parse under layered lint", async (t) => {
       assert.deepEqual(defined(parsed.design.increments[0]).behaviour, [
         "Concrete behavior",
       ]);
-      assert.deepEqual(Object.keys(defined(parsed.design.details["I01"])), [
-        "Scope",
-        "Non-scope",
-        "Affected contracts",
-        "Validation",
-        "Rollback boundary",
-        "Parallel with",
-        "Conflicts with",
-        "Grounding leads",
-      ]);
+      assert.deepEqual(
+        Object.keys(defined(parsed.design.increments[0]).contract),
+        [
+          "Scope",
+          "Non-scope",
+          "Affected contracts",
+          "Validation",
+          "Rollback boundary",
+          "Parallel with",
+          "Conflicts with",
+          "Grounding leads",
+        ]
+      );
       assert.ok(!template.includes("Execution Status"));
       assert.ok(template.includes("### AD-<n> — <title>"));
-      assert.ok(
-        !parsed.design.governedText.includes("## Review Findings & Resolutions")
-      );
 
       // Structural damage to the skeleton blocks; presentation notices alone do not.
       const damaged = parseDesign(

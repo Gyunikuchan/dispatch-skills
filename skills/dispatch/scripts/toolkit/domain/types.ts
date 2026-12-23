@@ -178,8 +178,6 @@ export interface ParsedPlan {
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
   traceability: Readonly<Record<string, string>> | null;
-  /** Source with only `## Review Findings & Resolutions` excluded; the caller hashes it. */
-  governedText: string;
   /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
   /** The authored header and delimiter rows of the Task Map. */
@@ -194,16 +192,17 @@ export interface DesignIncrement {
   behaviour: readonly string[];
   prerequisites: readonly string[];
   paths: readonly string[];
+  /** The REQs of the Approach bullets that name the increment and of its Scope, in number order. */
+  requirements: readonly string[];
+  parallelWith: "all" | readonly string[];
+  conflictsWith: readonly string[];
+  /** Every authored contract field, in order; the design template's spelling names a known field. */
+  contract: Readonly<Record<string, string>>;
 }
 
 export interface ParsedDesign {
-  approachRequirements?: readonly string[];
-  title: string | null;
-  box: Readonly<Record<string, string>>;
+  approachRequirements: readonly string[];
   increments: readonly DesignIncrement[];
-  details: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  /** Source without `## Review Findings & Resolutions`; the caller hashes it. */
-  governedText: string;
 }
 
 // SECTION: Review recovery

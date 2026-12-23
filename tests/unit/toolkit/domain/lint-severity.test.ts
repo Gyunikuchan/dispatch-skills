@@ -416,7 +416,6 @@ test("traceability codes keep their emitter severity before lint blocks them", (
     checks: [],
     seams: [],
     traceability: null,
-    governedText: "",
     sharedContext: "",
     taskMapHead: "",
   };

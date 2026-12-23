@@ -10,11 +10,7 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
-import {
-  incompatibleIncrements,
-  incrementRequirements,
-  parseDesign,
-} from "./domain/design.ts";
+import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
@@ -236,7 +232,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
       : flagText(ctx, "parent-model-effort");
 
   const source = incrementBriefSource(ctx, id);
-  const { fold, specFile, designFile, design, row, seeded, hashes } = source;
+  const { fold, specFile, designFile, row, seeded, hashes } = source;
   const { repositoryRoot } = ctx.manifest;
   const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
@@ -249,12 +245,12 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     `- Summary: ${row.summary}`,
     `- Paths: ${row.paths.join(", ")}`,
     `- Design revision: ${textValue(hashes.design)}`,
-    `- Inherited requirements: ${incrementRequirements(design, id).join(", ") || "none"}`,
+    `- Inherited requirements: ${row.requirements.join(", ") || "none"}`,
     `- Design context maps: ${designContextMaps(ctx, source)}`,
     ...(row.behaviour.length > 0
       ? [`- Behaviour: ${row.behaviour.join(" ")}`]
       : []),
-    ...Object.entries(design.details[id] ?? {}).map(
+    ...Object.entries(row.contract).map(
       ([field, value]) => `- ${field}: ${value}`
     ),
     ...rowsOf(fold, "note")
