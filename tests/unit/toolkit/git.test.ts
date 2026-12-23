@@ -10,6 +10,7 @@ import {
   headBranch,
   headState,
   isAncestor,
+  refCommit,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type {
   GitDeps,
@@ -446,6 +447,59 @@ describe("Git idempotent reads added for contention", () => {
       );
       assert.equal(spawnRead.calls.length, 2, `${args[0]}: spawn EPERM`);
     }
+  });
+});
+
+describe("Git questions that exit 1 for no", () => {
+  const no = { exit: 1, stdout: "", stderr: "" };
+
+  test("exit 1 answers no, and a killed Git faults although it reports exit 1", async () => {
+    const answers = scripted("linux", [no]).deps;
+
+    assert.equal(await headBranch(answers, CWD), null);
+    assert.equal(await refCommit(answers, CWD, "refs/x"), undefined);
+    assert.equal(await isAncestor(answers, CWD, "a", "b"), false);
+
+    const killed = scripted("linux", [{ ...no, signal: "SIGKILL" }]).deps;
+
+    for (const question of [
+      headBranch(killed, CWD),
+      refCommit(killed, CWD, "refs/x"),
+      isAncestor(killed, CWD, "a", "b"),
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one question at a time names the one that fails
+      assert.match(await fault(question), /Git exited SIGKILL/u);
+    }
+  });
+
+  test("a commit that Git no longer holds is no ancestor and no descendant, and any other fatal error faults", async () => {
+    const fatal = { exit: 128, stdout: "", stderr: "fatal: from merge-base" };
+    const known = ok("abc\n");
+
+    assert.equal(
+      await isAncestor(
+        scripted("linux", [fatal, no, known]).deps,
+        CWD,
+        "a",
+        "b"
+      ),
+      false
+    );
+    assert.equal(
+      await isAncestor(
+        scripted("linux", [fatal, known, no]).deps,
+        CWD,
+        "a",
+        "b"
+      ),
+      false
+    );
+    assert.match(
+      await fault(
+        isAncestor(scripted("linux", [fatal, known]).deps, CWD, "a", "b")
+      ),
+      /^fatal: from merge-base/u
+    );
   });
 });
 

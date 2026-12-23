@@ -22,8 +22,8 @@ import {
   headState,
   isAncestor,
   isClean,
+  isSparseCheckout,
   parentsOf,
-  readOnlyEnv,
   refCommit,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
@@ -43,7 +43,6 @@ import { withLockFile } from "./lock.ts";
 import { capSummary, result, refuse } from "./output.ts";
 import { deliveredSourceRef } from "./refs.ts";
 
-/** How long `worktree deliver` waits for the repository delivery lock. */
 const DELIVER_LOCK_WAIT_MS = 10_000;
 
 type Dest = IntegrateRow<"opened">["data"]["dest"];
@@ -105,7 +104,7 @@ const commitToSync = async (
   dest: Dest
 ) => {
   const from = currentBase(fold);
-  const { branch, head } = await headState(deps, dest.path, readOnlyEnv());
+  const { branch, head } = await headState(deps, dest.path);
 
   // A pending sync completes against its recorded target, so only the branch is judged then.
   const pending = pendingSync(fold);
@@ -182,11 +181,11 @@ const requireCallerFree = async (
   stale?: StaleWrite
 ) => {
   const [sparse, stray] = await Promise.all([
-    git(caller.deps, caller.root, ["config", "--bool", "core.sparseCheckout"]),
+    isSparseCheckout(caller.deps, caller.root),
     strayStaged(caller, source, paths),
   ]);
 
-  if (sparse.stdout.trim() === "true") {
+  if (sparse) {
     refuse("unsupported-sparse");
   }
 
@@ -286,7 +285,7 @@ const requireApplied = async (delivery: Delivery) => {
   const { caller, dest, from, source, paths } = delivery;
 
   const [{ branch, head }, stray] = await Promise.all([
-    headState(caller.deps, caller.root, readOnlyEnv()),
+    headState(caller.deps, caller.root),
     strayStaged(caller, source, paths),
   ]);
 
@@ -340,7 +339,7 @@ const commitSource = async (delivery: Delivery, message: string) => {
   const index = await indexTree(caller);
   await deps.hook?.("deliver:before-commit");
   // NOTE: Git has no lock spanning read-tree and commit; the checks after the commit cover the remaining window.
-  const now = await headState(deps, root, readOnlyEnv());
+  const now = await headState(deps, root);
 
   if (now.branch !== dest.branch || now.head !== from) {
     // A caller still on its branch at a descendant of the base needs only a rerun, which syncs it.
@@ -381,7 +380,7 @@ const commitSource = async (delivery: Delivery, message: string) => {
   }
 
   await deps.hook?.("deliver:after-commit");
-  const { branch, head: commit } = await headState(deps, root, readOnlyEnv());
+  const { branch, head: commit } = await headState(deps, root);
 
   if (
     branch !== dest.branch ||

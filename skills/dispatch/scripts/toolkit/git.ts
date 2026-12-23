@@ -26,13 +26,11 @@ export interface GitDeps {
       cwd: string;
       env?: NodeJS.ProcessEnv;
       stdin?: string;
-      /** Pass the arguments without Node's Windows quoting, for a command line `cmd.exe` parses itself. */
-      verbatim?: true;
     }
   ) => Promise<GitResult>;
   /** Defaults to the running OS; tests set it to reach the Windows retry. */
   hostOs?: NodeJS.Platform;
-  /** Waits between retries; defaults to a timer so callers without it compile unchanged, tests inject it. */
+  /** Waits between retries; defaults to a timer. */
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -40,7 +38,6 @@ export interface GitDeps {
 // NOTE: under suite load on Windows, git.exe sometimes exits -1 (4294967295) with no output; the same read then succeeds.
 const SILENT_EXITS = new Set([-1, 4_294_967_295]);
 
-// One wait per retry; the sum stays within 250 ms.
 const RETRY_BACKOFF_MS = [50, 100] as const;
 
 const IDEMPOTENT_READS = new Set([
@@ -220,44 +217,44 @@ export const readOnlyEnv = (env?: NodeJS.ProcessEnv) => ({
   ...env,
 });
 
-/** The short branch name HEAD points at, or null for a detached HEAD (Git exits 1); any other failure is a fault. */
-export const headBranch = async (
-  deps: GitDeps,
-  root: string,
-  env?: NodeJS.ProcessEnv
-) => {
-  const args = ["symbolic-ref", "--quiet", "--short", "HEAD"];
-  const out = await git(deps, root, args, env);
+// NOTE: a killed Git also reports exit 1, so only an exit without a signal is an answer.
+const answersNo = (out: GitResult) =>
+  out.exit === 1 && out.signal === undefined;
 
-  if (out.exit === 1 && !out.stdout && !out.stderr) {
-    return null;
+/** The answer to a Git question that exits 1 for no, which reads as undefined; any other failure is a fault. */
+const gitAnswer = async (deps: GitDeps, cwd: string, args: string[]) => {
+  const out = await git(deps, cwd, args, readOnlyEnv());
+
+  if (out.exit !== 0 && !answersNo(out)) {
+    throw gitFault(args, cwd, out);
   }
 
-  if (out.exit !== 0) {
-    throw gitFault(args, root, out);
-  }
-
-  return out.stdout.trim();
+  return out.exit === 0 ? out.stdout.trim() : undefined;
 };
 
+/** The short branch name HEAD points at, or null for a detached HEAD. */
+export const headBranch = async (deps: GitDeps, root: string) =>
+  (await gitAnswer(deps, root, [
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "HEAD",
+  ])) ?? null;
+
 /** HEAD and the `headBranch` name in one Git call; `--abbrev-ref=loose` shortens as `symbolic-ref --short` does and prints `HEAD` only for a detached HEAD. */
-export const headState = async (
-  deps: GitDeps,
-  root: string,
-  env?: NodeJS.ProcessEnv
-) => {
+export const headState = async (deps: GitDeps, root: string) => {
   const out = await gitOk(
     deps,
     root,
     ["rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"],
-    env
+    readOnlyEnv()
   );
 
   const [head = "", abbrev] = out.split(/\r?\n/u);
 
   // NOTE: Git prints no name, with exit 0, for a branch it cannot shorten without ambiguity (`refs/heads/HEAD`).
   if (abbrev === undefined) {
-    return { head, branch: await headBranch(deps, root, env) };
+    return { head, branch: await headBranch(deps, root) };
   }
 
   return { head, branch: abbrev === "HEAD" ? null : abbrev };
@@ -316,45 +313,6 @@ export const withTempIndex = async <T>(
   }
 };
 
-const ancestry = async (
-  deps: GitDeps,
-  root: string,
-  ancestor: string,
-  descendant: string
-) => {
-  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
-
-  return { args, out: await git(deps, root, args, readOnlyEnv()) };
-};
-
-/** Whether `ancestor` is reachable from `descendant`; Git exits 1 for no and above 1 for a fault. */
-export const isAncestor = async (
-  deps: GitDeps,
-  root: string,
-  ancestor: string,
-  descendant: string
-) => {
-  const { args, out } = await ancestry(deps, root, ancestor, descendant);
-
-  if (out.exit > 1) {
-    throw gitFault(args, root, out);
-  }
-
-  return out.exit === 0;
-};
-
-/** Whether Git proves that `descendant` holds `ancestor`; a commit that Git pruned proves nothing. */
-export const provesAncestor = async (
-  deps: GitDeps,
-  root: string,
-  ancestor: string,
-  descendant: string
-) => {
-  const { out } = await ancestry(deps, root, ancestor, descendant);
-
-  return out.exit === 0;
-};
-
 // NOTE: a 16-hex prefix separates the conflict sets of one attempt.
 export const pathsDigest = (paths: readonly string[]) =>
   sha256(JSON.stringify(paths.toSorted())).slice(0, 16);
@@ -374,17 +332,43 @@ export const gitPaths = async (
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 
-/** The commit that `ref` names; undefined for a missing ref (Git exits 1), and a fault for any other failure. */
-export const refCommit = async (deps: GitDeps, cwd: string, ref: string) => {
-  const args = ["rev-parse", "--verify", "--quiet", ref];
-  const found = await git(deps, cwd, args, readOnlyEnv());
+/** The commit that `ref` names; undefined for a missing ref. */
+export const refCommit = async (deps: GitDeps, cwd: string, ref: string) =>
+  await gitAnswer(deps, cwd, ["rev-parse", "--verify", "--quiet", ref]);
 
-  if (found.exit !== 0 && found.exit !== 1) {
-    throw gitFault(args, cwd, found);
+/** Whether `ancestor` is reachable from `descendant`; no history joins a commit that Git no longer holds, such as a pruned one. */
+export const isAncestor = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
+  const out = await git(deps, root, args, readOnlyEnv());
+
+  if (out.exit === 0 || answersNo(out)) {
+    return out.exit === 0;
   }
 
-  return found.exit === 0 ? found.stdout.trim() : undefined;
+  // NOTE: Git exits 128 for a missing commit and for its other fatal errors alike.
+  if (out.exit === 128) {
+    const commits = await Promise.all(
+      [ancestor, descendant].map(
+        async (commit) => await refCommit(deps, root, `${commit}^{commit}`)
+      )
+    );
+
+    if (commits.includes(undefined)) {
+      return false;
+    }
+  }
+
+  throw gitFault(args, root, out);
 };
+
+export const isSparseCheckout = async (deps: GitDeps, cwd: string) =>
+  (await gitAnswer(deps, cwd, ["config", "--bool", "core.sparseCheckout"])) ===
+  "true";
 
 export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
   await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
@@ -403,7 +387,6 @@ export const parentsOf = async (deps: GitDeps, cwd: string, commit: string) => {
   return line.split(" ").slice(1);
 };
 
-/** The paths that one commit changed against its parent. */
 export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
   await gitPaths(
     deps,
@@ -428,11 +411,9 @@ interface DiffRange {
   cached?: true;
   /** Git's `--diff-filter` letters. */
   filter?: string;
-  /** Limits the result to these paths. */
   paths?: readonly string[];
 }
 
-/** The paths that differ between two states. */
 export const diffPaths = async (
   deps: GitDeps,
   cwd: string,

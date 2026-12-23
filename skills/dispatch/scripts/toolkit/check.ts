@@ -27,15 +27,16 @@ import type { Fold } from "./records.ts";
 // cmd.exe must receive the plan command without Node's argument quoting.
 const runShell = async (deps: CliDeps, command: string, cwd: string) =>
   await (hostOsOf(deps) === "win32"
-    ? deps.run(["cmd.exe", "/d", "/s", "/c", command], { cwd, verbatim: true })
+    ? deps.run(["cmd.exe", "/d", "/s", "/c", command], {
+        cwd,
+        windowsVerbatimArguments: true,
+      })
     : deps.run(["sh", "-c", command], { cwd }));
 
 const toRelPath = (base: string, target: string) =>
   toPosixPath(path.relative(base, target));
 
 // SECTION: Evidence layout
-// The check run stores its evidence here.
-
 const CHECK_EVIDENCE = "evidence";
 
 const checkEvidenceDir = (session: string) =>
