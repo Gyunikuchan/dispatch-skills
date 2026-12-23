@@ -1,5 +1,6 @@
 import { cleanupScope } from "./cleanup-scope.ts";
 import { boundRejections, roundApplies } from "./confirmations.ts";
+import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
@@ -410,6 +411,10 @@ export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
 
 // SECTION: predicate
 
+/** The first MUST rejection that still needs its confirmation round. */
+export const unconfirmedRejection = (states: readonly RejectionState[]) =>
+  states.find((state) => state.state !== "confirmed");
+
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
  * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows, then the user's `manual-complete` rows, wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
@@ -421,7 +426,7 @@ export const deliveryReadiness = async (
   cwd: string
 ): Promise<DeliveryBlock | null> => {
   const states = boundRejections(ctx, fold);
-  const pending = states.find((state) => state.state !== "confirmed");
+  const pending = unconfirmedRejection(states);
 
   if (pending) {
     return reviewBlock(
