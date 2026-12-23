@@ -129,7 +129,7 @@ export const saveRound = (
 
 // SECTION: The rows of a round
 
-export const CLEAN_REPLY = JSON.stringify({ status: "CLEAN", findings: [] });
+const CLEAN_REPLY = JSON.stringify({ status: "CLEAN", findings: [] });
 
 export const doneSlot = (slot: string, over: JsonObject = {}) => ({
   slot,
