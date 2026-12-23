@@ -82,7 +82,7 @@ const openCommit = async (tx: LedgerTransaction, ctx: HandlerContext) => {
   refuseIntegrationPending(tx.fold);
   refuseSyncPending(tx.fold);
 
-  const { path: cwd } = await ensureIntegration(tx, ctx);
+  const cwd = await ensureIntegration(tx, ctx);
 
   return {
     cwd,

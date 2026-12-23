@@ -348,6 +348,42 @@ describe("integrate steps on the Git model", () => {
     }
   });
 
+  it("opens the integration on the branch that a failed worktree add left", async () => {
+    const r = await checkRepo();
+
+    try {
+      const branch = "dispatch/test/integration";
+      const base = await r.gitOut(["rev-parse", "HEAD"]);
+
+      r.git.fail(
+        (args) => args[0] === "worktree" && args.includes("-b"),
+        { exit: 128, stderr: "fatal: could not check out" },
+        1
+      );
+
+      const failed = await r.run(["worktree", "create", "T1"]);
+
+      assert.equal(failed.exit, 2);
+      assert.equal(rows(r, "opened").length, 0);
+
+      // Git creates the branch before the checkout and keeps it when the checkout fails.
+      await r.gitOut(["branch", branch]);
+
+      const made = await r.run(["worktree", "create", "T1"]);
+
+      assert.equal(made.exit, 0, JSON.stringify(made.output));
+      assert.deepEqual(
+        rows(r, "opened").map(({ data }) => [
+          "branch" in data && data.branch,
+          "base" in data && data.base,
+        ]),
+        [[branch, base]]
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
+
   it("recovers fix records only from matching fix trailers", async () => {
     const r = await checkRepo();
 

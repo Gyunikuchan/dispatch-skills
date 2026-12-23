@@ -349,10 +349,10 @@ export const checkRun = async (ctx: HandlerContext) => {
     return checkRunResult(state);
   }
 
-  const integration = await openIntegration(ctx);
+  const cwd = await openIntegration(ctx);
 
   // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
-  if (!isCleanTree(await currentTree(deps, session, integration.path))) {
+  if (!isCleanTree(await currentTree(deps, session, cwd))) {
     refuse(
       "integration-dirty",
       "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"
@@ -362,7 +362,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   const env: RunEnv = {
     session,
     deps,
-    cwd: integration.path,
+    cwd,
     runId: crypto.randomUUID(),
     reuseFrom: values["no-reuse"] === true ? undefined : fold,
   };

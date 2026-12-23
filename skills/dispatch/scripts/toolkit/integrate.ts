@@ -29,7 +29,6 @@ import type { Fold } from "./records.ts";
 import { abandonedRef } from "./refs.ts";
 import { candidate, isStale } from "./writers.ts";
 
-/** The one task argument; a task that the plan lacks refuses. */
 const plannedTask = (ctx: HandlerContext) => {
   const id = present(ctx.args[0], "the task ID argument");
   taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
@@ -160,7 +159,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
     const hash = launch.finished.data.candidate;
 
     const active = pendingIntegration(tx.fold);
-    const { path: cwd } = await ensureIntegration(tx, ctx);
+    const cwd = await ensureIntegration(tx, ctx);
 
     if (active) {
       const pick = await pickState(ctx, cwd, hash);
@@ -243,7 +242,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     checkGate(ctx, tx.fold);
     const active = pendingIntegration(tx.fold);
-    const { path: cwd } = await ensureIntegration(tx, ctx);
+    const cwd = await ensureIntegration(tx, ctx);
 
     if (active?.data.task !== id) {
       return refuse(
@@ -291,7 +290,7 @@ export const abort = async (ctx: HandlerContext) => {
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const owned = pendingIntegration(tx.fold)?.data.task === id;
     const launch = candidate(tx.fold, id);
-    const { path: cwd } = await ensureIntegration(tx, ctx);
+    const cwd = await ensureIntegration(tx, ctx);
 
     if (!owned && (await cherryHead(ctx, cwd)) !== undefined) {
       refuse("wrong-task");
