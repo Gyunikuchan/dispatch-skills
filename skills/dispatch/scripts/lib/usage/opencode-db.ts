@@ -1,13 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
-import { xdgDir } from "./platform.ts";
-import { getSqlite } from "./sqlite.ts";
+import { xdgDir } from "../platform.ts";
 
 export interface OpencodeMessage {
   depth: number;
-  sessionId?: string;
+  sessionId: string;
   createdMs: number;
   model: string | null;
   effort: string | null;
@@ -29,8 +27,8 @@ export interface OpencodeRead {
   truncated: "sessions" | "rows" | null;
   userMessageTimes?: number[];
   userTurnsTruncated?: true;
-  // Keyed by session id; only the first user message text of each session that has one.
-  userTexts?: Map<string, string>;
+  /** The first user message text of each descendant session that has one, by session id. */
+  userTexts: Map<string, string>;
 }
 
 export interface OpencodeReadOptions {
@@ -38,8 +36,6 @@ export interface OpencodeReadOptions {
   toMs: number;
   maxSessions?: number;
   maxRows?: number;
-  includeSessionIdentity?: true;
-  includeUserTexts?: true;
 }
 
 const DEFAULT_MAX_SESSIONS = 256;
@@ -205,19 +201,20 @@ const readToolCounts = (
 // A text read failure leaves the texts unknown; usage rows never depend on them.
 const readUserTexts = (
   db: DatabaseSync,
-  placeholders: string,
-  ids: string[]
-): Map<string, string> | undefined => {
-  let texts: Map<string, string> | undefined;
+  ids: readonly string[]
+): Map<string, string> => {
+  const found = new Map<string, string>();
+
+  if (ids.length === 0) {
+    return found;
+  }
 
   try {
-    const found = new Map<string, string>();
-
     const rows = db
       .prepare(
         `SELECT session_id, substr(json_extract(data, '$.text'), 1, ?) AS text
         FROM session_message
-        WHERE type = 'user' AND session_id IN (${placeholders})
+        WHERE type = 'user' AND session_id IN (${ids.map(() => "?").join(",")})
         ORDER BY session_id, time_created, id`
       )
       .all(USER_TEXT_BYTES, ...ids);
@@ -237,13 +234,11 @@ const readUserTexts = (
         );
       }
     }
-
-    texts = found;
   } catch {
-    // NOTE: A read failure leaves the texts unknown.
+    return new Map();
   }
 
-  return texts;
+  return found;
 };
 
 // Tool counts belong to assistant messages; the part tables hold none for a compaction call.
@@ -255,7 +250,6 @@ const toolCallsOf = (msgId: SqlCell, toolCounts: Map<string, number> | null) =>
 const buildMessage = (
   row: OpencodeRow,
   depths: Map<string, number>,
-  options: OpencodeReadOptions,
   toolCounts: Map<string, number> | null
 ): OpencodeMessage | "unrecorded" | null => {
   const sessionId = row["session_id"];
@@ -298,7 +292,7 @@ const buildMessage = (
 
   return {
     depth: messageDepth,
-    ...(options.includeSessionIdentity && { sessionId }),
+    sessionId,
     createdMs,
     model:
       typeof providerId === "string" && typeof modelId === "string"
@@ -316,26 +310,20 @@ const buildMessage = (
   };
 };
 
-export const readOpencodeMessages: (
-  dbPath: string,
+export const readOpencodeMessages = (
+  db: DatabaseSync,
   rootSessionId: string,
   options: OpencodeReadOptions
-) => OpencodeRead = (dbPath, rootSessionId, options) => {
-  // A read-only open of a missing file must not create it; stat keeps the native ENOENT code for callers.
-  fs.statSync(dbPath);
+): OpencodeRead => {
   const maxSessions = cap(options.maxSessions, DEFAULT_MAX_SESSIONS);
   const maxRows = cap(options.maxRows, DEFAULT_MAX_ROWS);
-  const { DatabaseSync } = getSqlite();
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const walk = walkDepths(db, rootSessionId, maxSessions);
+  let truncated: OpencodeRead["truncated"] = walk.truncated;
+  const { ids, depths } = walk;
+  const placeholders = ids.map(() => "?").join(",");
 
-  try {
-    const walk = walkDepths(db, rootSessionId, maxSessions);
-    let truncated: OpencodeRead["truncated"] = walk.truncated;
-    const { ids, depths } = walk;
-    const placeholders = ids.map(() => "?").join(",");
-
-    const rows = db
-      .prepare(`
+  const rows = db
+    .prepare(`
       SELECT id, session_id, type, time_created,
         json_type(data, '$.tokens') IS NULL AS no_tokens,
         json_extract(data, '$.tokens.input') AS input,
@@ -354,37 +342,37 @@ export const readOpencodeMessages: (
       ORDER BY time_created, id
       LIMIT ?
     `)
-      .all(...ids, options.fromMs, options.toMs, maxRows + 1);
+    .all(...ids, options.fromMs, options.toMs, maxRows + 1);
 
-    const toolCounts = readToolCounts(db, placeholders, ids, options);
+  const toolCounts = readToolCounts(db, placeholders, ids, options);
 
-    const messages: OpencodeMessage[] = [];
-    let skipped = 0;
-    let unrecorded = 0;
+  const messages: OpencodeMessage[] = [];
+  let skipped = 0;
+  let unrecorded = 0;
 
-    for (const row of rows.slice(0, maxRows)) {
-      const message = buildMessage(row, depths, options, toolCounts);
+  for (const row of rows.slice(0, maxRows)) {
+    const message = buildMessage(row, depths, toolCounts);
 
-      if (message === null) {
-        skipped += 1;
-        continue;
-      }
-
-      if (message === "unrecorded") {
-        unrecorded += 1;
-        continue;
-      }
-
-      messages.push(message);
+    if (message === null) {
+      skipped += 1;
+      continue;
     }
 
-    // Session truncation wins: it limits which sessions the row cap is applied to.
-    if (rows.length > maxRows && truncated === null) {
-      truncated = "rows";
+    if (message === "unrecorded") {
+      unrecorded += 1;
+      continue;
     }
 
-    const userRows = db
-      .prepare(`
+    messages.push(message);
+  }
+
+  // Session truncation wins: it limits which sessions the row cap is applied to.
+  if (rows.length > maxRows && truncated === null) {
+    truncated = "rows";
+  }
+
+  const userRows = db
+    .prepare(`
       SELECT time_created
       FROM session_message
       WHERE type = 'user' AND session_id = ?
@@ -392,29 +380,22 @@ export const readOpencodeMessages: (
       ORDER BY time_created, id
       LIMIT ?
     `)
-      .all(rootSessionId, options.fromMs, options.toMs, maxRows + 1);
+    .all(rootSessionId, options.fromMs, options.toMs, maxRows + 1);
 
-    const userTurnsTruncated = userRows.length > maxRows;
+  const userTurnsTruncated = userRows.length > maxRows;
 
-    const userTexts = options.includeUserTexts
-      ? readUserTexts(db, placeholders, ids)
-      : undefined;
-
-    return {
-      messages,
-      skipped,
-      ...(unrecorded > 0 && { unrecorded }),
-      truncated,
-      ...(userTurnsTruncated
-        ? { userTurnsTruncated: true as const }
-        : {
-            userMessageTimes: userRows
-              .map((r) => r["time_created"])
-              .filter(token),
-          }),
-      ...(userTexts !== undefined && { userTexts }),
-    };
-  } finally {
-    db.close();
-  }
+  return {
+    messages,
+    skipped,
+    ...(unrecorded > 0 && { unrecorded }),
+    truncated,
+    ...(userTurnsTruncated
+      ? { userTurnsTruncated: true as const }
+      : {
+          userMessageTimes: userRows
+            .map((r) => r["time_created"])
+            .filter(token),
+        }),
+    userTexts: readUserTexts(db, ids.slice(1)),
+  };
 };

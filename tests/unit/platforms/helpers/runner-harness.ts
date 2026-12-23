@@ -12,7 +12,7 @@ import type {
   StdoutReport,
   StdoutUsage,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
-import { usageFs } from "../../../helpers/usage-fs.ts";
+import { missingDb, usageFs } from "../../../helpers/usage-fs.ts";
 
 /** The runner test harness: fake process, manual clock, in-memory fs and usage ports. */
 export const defaultFiles = () => ({
@@ -35,6 +35,7 @@ export const memUsageFs = (
     stat: (file) => now().stat(file),
     read: (file, maxBytes) => now().read(file, maxBytes),
     decompress: null,
+    readDb: missingDb,
     ...extra,
   };
 };

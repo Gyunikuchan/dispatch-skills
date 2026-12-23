@@ -11,6 +11,7 @@ import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { agyDb } from "../../../helpers/usage-db.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const createAgyFs = (
@@ -25,16 +26,11 @@ const createAgyFs = (
 
   return {
     ...base,
-    sqliteGenMetadata: (file: string) => {
-      const normalized = path.normalize(file);
-      const entry = sqliteDbs[normalized] ?? sqliteDbs[file];
+    readDb: agyDb((file) => {
+      const entry = sqliteDbs[path.normalize(file)] ?? sqliteDbs[file];
 
-      if (typeof entry === "function") {
-        return entry();
-      }
-
-      return entry ?? null;
-    },
+      return typeof entry === "function" ? entry() : (entry ?? []);
+    }),
   };
 };
 

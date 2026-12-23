@@ -26,7 +26,8 @@ import type {
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
-import { usageFs, query, lines } from "../../../helpers/usage-fs.ts";
+import { opencodeDb } from "../../../helpers/usage-db.ts";
+import { missingDb, usageFs, query, lines } from "../../../helpers/usage-fs.ts";
 
 // A query's own session id would name the session and bypass the env lookups under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
@@ -158,11 +159,11 @@ test("registry requires a registered host and its declared safe session id", () 
       { ...input, env: () => id },
       {
         ...usageFs({}),
-        opencodeMessages: () => {
+        readDb: opencodeDb("ses_session-1", () => {
           openCalls += 1;
 
-          return { messages: [], skipped: 0, truncated: null };
-        },
+          return {};
+        }),
       }
     );
 
@@ -175,6 +176,28 @@ test("registry requires a registered host and its declared safe session id", () 
   }
 
   assert.equal(openCalls, 1);
+});
+
+test("the node database port opens a file read-only and never creates a missing one", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-db-"));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const missing = path.join(dir, "nested", "missing.db");
+
+  assert.throws(() => nodeHostUsageFs.readDb(missing, () => 0), {
+    code: "ENOENT",
+  });
+  assert.equal(fs.existsSync(missing), false);
+
+  const file = path.join(dir, "store.db");
+  new DatabaseSync(file).close();
+
+  assert.throws(() => {
+    nodeHostUsageFs.readDb(file, (db) => {
+      db.exec("CREATE TABLE t (id INTEGER)");
+    });
+  }, /readonly/u);
 });
 
 test("reader caps growing plain files and decoded compressed data", () => {
@@ -194,6 +217,7 @@ test("reader caps growing plain files and decoded compressed data", () => {
       return Buffer.alloc(max);
     },
     decompress: nodeHostUsageFs.decompress,
+    readDb: nodeHostUsageFs.readDb,
   };
 
   const budget = { remaining: 4 };
@@ -250,6 +274,7 @@ test("reader caps growing plain files and decoded compressed data", () => {
     decompress: () => {
       throw Object.assign(new Error("large"), { code: "ERR_BUFFER_TOO_LARGE" });
     },
+    readDb: missingDb,
   };
 
   const overflowBudget = { remaining: MAX_FILE_BYTES * 2 };
@@ -464,13 +489,6 @@ test("agy adapter is registered and reads sqlite gen_metadata via nodeHostUsageF
     } finally {
       db.close();
     }
-
-    assert.ok(
-      nodeHostUsageFs.sqliteGenMetadata,
-      "sqliteGenMetadata is defined on nodeHostUsageFs"
-    );
-    const readBlobs = nodeHostUsageFs.sqliteGenMetadata(dbPath);
-    assert.equal(readBlobs?.length, 1);
 
     const result = readHostUsage(
       "agy",

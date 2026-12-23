@@ -3,12 +3,11 @@ import zlib from "node:zlib";
 
 import { nodeErrorCode } from "../fs-ext.ts";
 import { hasText } from "../json.ts";
-import { readOpencodeMessages } from "../opencode-db.ts";
 import { sessionEnv } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
+import { getSqlite } from "../sqlite.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
-import { readAgySqliteGenMetadata } from "./agy.ts";
 import {
   addRebuilds,
   boundModels,
@@ -714,7 +713,16 @@ export const nodeHostUsageFs: HostUsageFs = {
       ? (data, maxBytes) =>
           zlib.zstdDecompressSync(data, { maxOutputLength: maxBytes })
       : null,
-  sqliteGenMetadata: (file) =>
-    readAgySqliteGenMetadata(file, { throwOnError: true }),
-  opencodeMessages: readOpencodeMessages,
+  readDb(file, use) {
+    // NOTE: SQLite reports a missing file without its native code.
+    fs.statSync(file);
+    const { DatabaseSync } = getSqlite();
+    const db = new DatabaseSync(file, { readOnly: true });
+
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  },
 };

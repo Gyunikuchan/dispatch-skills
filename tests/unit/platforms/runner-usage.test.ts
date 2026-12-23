@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { OpencodeRead } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import type {
   HostUsageFs,
   MeasuredUsage,
@@ -27,6 +26,8 @@ import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
+import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
   flush,
   harness,
@@ -625,7 +626,7 @@ test("session window: incomplete read falls back to stdout with transcript unava
 const recordedStep = {
   depth: 0,
   createdMs: 0,
-  model: "m",
+  model: "p/m",
   effort: null,
   input: 100,
   output: 10,
@@ -649,18 +650,8 @@ const opencodeStdout = (tokens?: { input: number; output: number }) =>
       : []),
   ].join("\n");
 
-const opencodeSessionFs = (read: Partial<OpencodeRead>) =>
-  memUsageFs(
-    {},
-    {
-      opencodeMessages: () => ({
-        messages: [],
-        skipped: 0,
-        truncated: null,
-        ...read,
-      }),
-    }
-  );
+const opencodeSessionFs = (store: OpencodeStore) =>
+  memUsageFs({}, { readDb: opencodeDb("ses_oc_1", () => store) });
 
 const opencodeReporting = (input: number) =>
   withReport(opencode, {
@@ -756,12 +747,11 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
     // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs on its own harness in order.
     const { delivered } = await continueInterrupted(opencode, {
       usageFs: {
-        opencodeMessages: () => ({
-          messages: [...messages],
-          skipped: 0,
+        readDb: opencodeDb(INTERRUPTED_SESSION, () => ({
+          atMs: RECOVERED_RECORD_MS,
+          messages,
           unrecorded: 1,
-          truncated: null,
-        }),
+        })),
       },
     });
 
@@ -1970,7 +1960,7 @@ test("interrupted launch: an Antigravity recovered window and resume window each
   const { done, delivered } = await continueInterrupted(agy, {
     files,
     usageFs: {
-      sqliteGenMetadata: () => agyGenBlobs(files[AGY_TRANSCRIPT]),
+      readDb: agyDb(() => agyGenBlobs(files[AGY_TRANSCRIPT])),
     },
     stdout: AGY_STDOUT,
     afterRecovered: () => {
@@ -2018,15 +2008,7 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
   ];
 
   const usageFs: Partial<HostUsageFs> = {
-    opencodeMessages: (_dbPath, _sessionId, options) => ({
-      messages: messages.filter(
-        (message) =>
-          message.createdMs >= options.fromMs &&
-          message.createdMs <= options.toMs
-      ),
-      skipped: 0,
-      truncated: null,
-    }),
+    readDb: opencodeDb(INTERRUPTED_SESSION, () => ({ messages })),
   };
 
   const { done, delivered } = await continueInterrupted(opencode, {

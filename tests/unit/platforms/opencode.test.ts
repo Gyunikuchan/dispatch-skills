@@ -3,11 +3,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  OpencodeMessage,
-  OpencodeRead,
-  OpencodeReadOptions,
-} from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { effectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import {
   opencode,
@@ -24,6 +19,8 @@ import type {
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import { defined } from "../../helpers/guards.ts";
+import { opencodeDb } from "../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "./helpers/runner-harness.ts";
 
@@ -758,24 +755,9 @@ test("opencode large tool events keep usage", () => {
   });
 });
 
-type UsageReader = (
-  dbPath: string,
-  sessionId: string,
-  options: OpencodeReadOptions
-) => OpencodeRead;
-
-const readResult = (
-  messages: OpencodeMessage[],
-  truncated: OpencodeRead["truncated"] = null
-) => ({
-  messages,
-  skipped: 0,
-  truncated,
-});
-
 const readLaunch = (
   stdout: string,
-  read: UsageReader,
+  storeOf: (file: string) => OpencodeStore,
   over: { startMs?: number; endMs?: number; env?: Record<string, string> } = {}
 ) =>
   sessionReadOf(opencode, stdout, {
@@ -783,62 +765,54 @@ const readLaunch = (
     endMs: 200,
     resumed: true,
     ...over,
-    fs: { ...usageFs({}), opencodeMessages: read },
+    fs: { ...usageFs({}), readDb: opencodeDb("ses", storeOf) },
   });
 
 test("opencode session read sums DB rows for the session and descendants with per-model effort keys", () => {
-  const calls: {
-    dbPath: string;
-    sessionId: string;
-    options: OpencodeReadOptions;
-  }[] = [];
+  const files: string[] = [];
 
-  const read: UsageReader = (dbPath, sessionId, options) => {
-    calls.push({ dbPath, sessionId, options });
+  const storeOf = (file: string) => {
+    files.push(file);
 
-    return readResult([
-      {
-        depth: 0,
-        createdMs: 150,
-        model: "opencode-go/deepseek-v4.1-flash",
-        effort: "high",
-        input: 10,
-        output: 2,
-        reasoning: 1,
-        cacheRead: 3,
-        cacheWrite: 0,
-      },
-      {
-        depth: 1,
-        createdMs: 160,
-        model: "opencode-go/deepseek-v4.1-flash",
-        effort: "high",
-        input: 5,
-        output: 1,
-      },
-      {
-        depth: 2,
-        createdMs: 170,
-        model: "lmstudio/qwen3.8-27b",
-        effort: "low",
-        input: 7,
-        output: 3,
-        reasoning: 2,
-      },
-    ]);
+    return {
+      messages: [
+        {
+          depth: 0,
+          createdMs: 150,
+          model: "opencode-go/deepseek-v4.1-flash",
+          effort: "high",
+          input: 10,
+          output: 2,
+          reasoning: 1,
+          cacheRead: 3,
+          cacheWrite: 0,
+        },
+        {
+          depth: 1,
+          createdMs: 160,
+          model: "opencode-go/deepseek-v4.1-flash",
+          effort: "high",
+          input: 5,
+          output: 1,
+        },
+        {
+          depth: 2,
+          createdMs: 170,
+          model: "lmstudio/qwen3.8-27b",
+          effort: "low",
+          input: 7,
+          output: 3,
+          reasoning: 2,
+        },
+      ],
+    };
   };
 
-  const session = readLaunch(jsonStep({ input: 1, output: 1 }), read, {
+  const session = readLaunch(jsonStep({ input: 1, output: 1 }), storeOf, {
     env: { XDG_DATA_HOME: "/data" },
   });
 
-  assert.deepEqual(calls, [
-    {
-      dbPath: path.join("/data", "opencode", "opencode.db"),
-      sessionId: "ses",
-      options: { fromMs: 100, toMs: 200, includeSessionIdentity: true },
-    },
-  ]);
+  assert.deepEqual(files, [path.join("/data", "opencode", "opencode.db")]);
   assert.equal(session?.complete, true);
   const usage = session?.usage;
   assert.deepEqual(
@@ -888,33 +862,27 @@ test("opencode session read sums DB rows for the session and descendants with pe
 });
 
 test("opencode session read bounds a resumed session read to the launch window", () => {
-  let seen: OpencodeReadOptions | undefined;
-
-  const read: UsageReader = (_dbPath, _sessionId, options) => {
-    seen = options;
-
-    return readResult([
-      {
-        depth: 0,
-        createdMs: 1500,
-        model: "p/m",
-        effort: "max",
-        input: 8,
-        output: 2,
-      },
-    ]);
+  const step = {
+    depth: 0,
+    createdMs: 1500,
+    model: "p/m",
+    effort: "max",
+    input: 8,
+    output: 2,
   };
 
-  const session = readLaunch(jsonStep(), read, {
-    startMs: 1500,
-    endMs: 2500,
-  });
+  const session = readLaunch(
+    jsonStep(),
+    () => ({
+      messages: [
+        { ...step, createdMs: 1499, input: 100 },
+        step,
+        { ...step, createdMs: 2501, input: 100 },
+      ],
+    }),
+    { startMs: 1500, endMs: 2500 }
+  );
 
-  assert.deepEqual(seen, {
-    fromMs: 1500,
-    toMs: 2500,
-    includeSessionIdentity: true,
-  });
   assert.equal(session?.complete, true);
   assert.equal(session?.usage?.input, 8);
   assert.equal(session?.usage?.actualEffort, "max");
@@ -937,7 +905,7 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
     reasoningInOutput: false,
   };
 
-  const partial: OpencodeMessage[] = [
+  const partial = [
     {
       depth: 0,
       createdMs: 150,
@@ -948,20 +916,19 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
     },
   ];
 
-  const cases: [string, UsageReader][] = [
+  const cases: [string, () => OpencodeStore][] = [
     [
       "read error",
       () => {
         throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       },
     ],
-    ["no rows", () => readResult([])],
-    ["truncated sessions", () => readResult(partial, "sessions")],
-    ["truncated rows", () => readResult(partial, "rows")],
+    ["no rows", () => ({})],
+    ["truncated sessions", () => ({ messages: partial, over: "sessions" })],
   ];
 
-  for (const [label, read] of cases) {
-    assert.equal(readLaunch(stdout, read)?.complete, false, label);
+  for (const [label, storeOf] of cases) {
+    assert.equal(readLaunch(stdout, storeOf)?.complete, false, label);
     assert.deepEqual(
       opencode.report(stdout).usage?.counters,
       stdoutUsage,

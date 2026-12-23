@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
@@ -6,7 +5,6 @@ import { types } from "node:util";
 import { hasText } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
-import { getSqlite } from "../sqlite.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   MAX_FILE_BYTES,
@@ -49,6 +47,13 @@ const transcriptPath = (root: string, id: string) =>
 const conversationDb = (root: string, id: string) =>
   path.join(root, "conversations", `${id}.db`);
 
+// A cell that is no blob decodes like an empty one, to a generation without a model.
+const generationBlobs = (db: DatabaseSync) =>
+  db
+    .prepare("SELECT data FROM gen_metadata ORDER BY idx")
+    .all()
+    .map(({ data }) => (types.isUint8Array(data) ? data : new Uint8Array(0)));
+
 /** One agy profile's store under the user's home. */
 export const agyProfileRoot = (home: string, profile: string) =>
   path.join(home, ".gemini", profile);
@@ -86,7 +91,7 @@ const collectAgyUsage: (
     const dbFile = conversationDb(root, id);
 
     try {
-      const statDb = fsPort.sqliteGenMetadata ? fsPort.stat(dbFile) : null;
+      const statDb = fsPort.stat(dbFile);
 
       if (!statDb) {
         return [];
@@ -101,7 +106,7 @@ const collectAgyUsage: (
         query.budget.remaining = 0;
         note(notes, role, "read budget reached");
       } else if (limit > 0) {
-        const blobs = fsPort.sqliteGenMetadata?.(dbFile) ?? [];
+        const blobs = fsPort.readDb(dbFile, generationBlobs);
 
         query.budget.remaining = Math.max(
           0,
@@ -1055,73 +1060,5 @@ const skipField = (wire: number, buf: Uint8Array, cur: [number]) => {
     cur[0] = Math.min(cur[0] + 4, buf.length);
   } else {
     cur[0] = buf.length;
-  }
-};
-
-export const readAgySqliteGenMetadata = (
-  dbPath: string,
-  options?: { maxBytes?: number; throwOnError?: boolean }
-) => {
-  try {
-    const maxBytes = options?.maxBytes;
-
-    if (maxBytes !== undefined) {
-      let totalSize = 0;
-
-      try {
-        const s = fs.statSync(dbPath);
-        totalSize += s.size;
-      } catch (error) {
-        if (options?.throwOnError === true) {
-          throw error;
-        }
-
-        return null;
-      }
-
-      try {
-        const wal = fs.statSync(`${dbPath}-wal`);
-        totalSize += wal.size;
-      } catch {
-        // An absent write-ahead log adds no bytes.
-      }
-
-      if (totalSize > maxBytes) {
-        if (options?.throwOnError === true) {
-          throw new Error(
-            `file size ${totalSize} exceeds maxBytes ${maxBytes}`
-          );
-        }
-
-        return null;
-      }
-    }
-
-    const { DatabaseSync } = getSqlite();
-    let db: DatabaseSync | null = null;
-
-    try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
-      const stmt = db.prepare("SELECT data FROM gen_metadata ORDER BY idx");
-
-      // A non-blob cell keeps the typed-array constructor's length coercion.
-      return stmt
-        .all()
-        .map(({ data }) =>
-          types.isUint8Array(data) ? data : new Uint8Array(Number(data))
-        );
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // A failed close must not hide the read result or its error.
-      }
-    }
-  } catch (error) {
-    if (options?.throwOnError === true) {
-      throw error;
-    }
-
-    return null;
   }
 };

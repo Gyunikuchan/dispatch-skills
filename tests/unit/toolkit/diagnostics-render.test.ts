@@ -56,7 +56,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
-import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
+import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
@@ -1010,6 +1010,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       fs.writeFileSync(config, '{"diagnostics":false}');
       assert.equal(
@@ -1097,6 +1098,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       await hostTest_integrate(f, hostTest_gitState(f.session));
       await hostTest_evidenceForPlan(f, hostTest_TREE);
@@ -2013,6 +2015,7 @@ test("round workload render reads each host session once and flags over-budget t
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
 
       const writeRun = () => {

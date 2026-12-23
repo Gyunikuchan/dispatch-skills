@@ -70,7 +70,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
-import { query, usageFs } from "../../helpers/usage-fs.ts";
+import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
   captureRuns,
@@ -3013,6 +3013,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
               : null,
           read: () => content,
           decompress: null,
+          readDb: missingDb,
         },
       };
 
@@ -3350,6 +3351,7 @@ const claudeHostDeps = (
       read: (file: string) =>
         file.endsWith("agent-1.jsonl") ? subagent : main,
       decompress: null,
+      readDb: missingDb,
     },
   };
 };
@@ -6715,6 +6717,7 @@ const claudeFamilyFs = (family: TranscriptFamily) => {
       return buffer(defined(linesOf(file)));
     },
     decompress: null,
+    readDb: missingDb,
   };
 };
 

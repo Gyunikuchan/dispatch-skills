@@ -3,11 +3,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type {
-  OpencodeMessage,
-  OpencodeRead,
-  OpencodeReadOptions,
-} from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
@@ -18,6 +13,8 @@ import type {
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { agyDb, opencodeDb } from "../../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../../helpers/usage-db.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
@@ -334,15 +331,9 @@ test("codex delegate reads session in window, ignores unrelated concurrent rollo
   assert.equal(usageOf(freshRes)?.input, 50);
 });
 
-const makeFs = (
-  readImpl: (
-    dbPath: string,
-    sessionId: string,
-    opts: OpencodeReadOptions
-  ) => OpencodeRead
-) => ({
+const makeFs = (storeOf: () => OpencodeStore) => ({
   ...usageFs({}),
-  opencodeMessages: readImpl,
+  readDb: opencodeDb("sess-1", storeOf),
 });
 
 test("opencode delegate reads DB in window, marks truncated or skipped incomplete, and skips query when budget is spent", () => {
@@ -366,8 +357,6 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
         output: 5,
       },
     ],
-    skipped: 0,
-    truncated: null,
   }));
 
   const ok = readDelegateSession(baseQuery({ platform: "opencode", fs: okFs }));
@@ -383,14 +372,13 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
       {
         depth: 0,
         createdMs: 12_000,
-        model: "m",
+        model: "p/m",
         effort: null,
         input: 10,
         output: 1,
       },
     ],
-    skipped: 0,
-    truncated: "rows",
+    over: "sessions",
   }));
 
   assert.equal(
@@ -404,14 +392,13 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
       {
         depth: 0,
         createdMs: 12_000,
-        model: "m",
+        model: "p/m",
         effort: null,
         input: 10,
         output: 1,
       },
     ],
     skipped: 1,
-    truncated: null,
   }));
 
   assert.equal(
@@ -422,11 +409,10 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
 
   let called = 0;
 
-  const spentFs = makeFs((_db, _id, _opts) => {
+  const spentFs = makeFs(() => {
     called += 1;
 
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    return { messages: [] as OpencodeMessage[], skipped: 0, truncated: null };
+    return {};
   });
 
   const spent = readDelegateSession(
@@ -437,7 +423,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   assert.equal(called, 0);
 });
 
-const unrecordedRead = (over: Partial<OpencodeRead> = {}) =>
+const unrecordedRead = (over: OpencodeStore = {}) =>
   readDelegateSession(
     baseQuery({
       platform: "opencode",
@@ -446,16 +432,14 @@ const unrecordedRead = (over: Partial<OpencodeRead> = {}) =>
           {
             depth: 0,
             createdMs: 12_000,
-            model: "m",
+            model: "p/m",
             effort: null,
             input: 10,
             output: 1,
             toolCalls: 2,
           },
         ],
-        skipped: 0,
         unrecorded: 1,
-        truncated: null,
         ...over,
       })),
     })
@@ -474,7 +458,7 @@ test("opencode delegate keeps the usage of a read whose only defect is an unreco
     [["partial", 1, 2]]
   );
 
-  const bare = unrecordedRead({ messages: [] });
+  const bare = unrecordedRead({ messages: [], atMs: 12_000 });
 
   assert.equal(bare.complete, false);
   assert.equal(bare.unrecordedSteps, true);
@@ -485,16 +469,16 @@ test("opencode delegate drops the usage of an unrecorded step read with any othe
   const invalid = {
     depth: 0,
     createdMs: 12_000,
-    model: "m",
+    model: "p/m",
     effort: null,
     input: -1,
     output: 1,
   };
 
-  const defects: Partial<OpencodeRead>[] = [
+  const defects: OpencodeStore[] = [
     { skipped: 1 },
-    { truncated: "rows" },
-    { truncated: "sessions" },
+    { over: "rows" },
+    { over: "sessions" },
     { messages: [invalid] },
   ];
 
@@ -536,7 +520,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
       }),
       [dbFile]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [blob],
+    readDb: agyDb(() => [blob]),
   });
 
   const resumedWhole = readDelegateSession(
@@ -680,15 +664,10 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
       return Buffer.alloc(0);
     },
     decompress: null,
-    opencodeMessages() {
+    readDb() {
       accesses += 1;
 
-      return { messages: [], skipped: 0, truncated: null };
-    },
-    sqliteGenMetadata() {
-      accesses += 1;
-
-      return null;
+      throw new Error("unexpected database read");
     },
   };
 
@@ -996,7 +975,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
         }),
       [`${appDataDir}/conversations/sess-1.db`]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [
+    readDb: agyDb(() => [
       buildGenMetadataBlob({
         input: 0,
         output: 310,
@@ -1005,7 +984,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
         displayName: "Gemini Helium (High)",
         lastStepIndex: 0,
       }),
-    ],
+    ]),
   };
 
   const usage = defined(

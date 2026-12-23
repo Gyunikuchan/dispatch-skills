@@ -50,6 +50,7 @@ import {
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { missingDb } from "../../../helpers/usage-fs.ts";
 
 // SECTION: Diagnostics reports
 
@@ -1619,6 +1620,7 @@ test("host platform edges render adapter coverage or explicit unavailability", (
     stat: () => null,
     read: () => Buffer.alloc(0),
     decompress: null,
+    readDb: missingDb,
   };
 
   const hostUsage = readHostUsage(

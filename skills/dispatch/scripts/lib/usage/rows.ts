@@ -1,4 +1,5 @@
-import type { readOpencodeMessages } from "../opencode-db.ts";
+import type { DatabaseSync } from "node:sqlite";
+
 import type { PlatformId } from "../platform-registry.ts";
 import type {
   DispatchRole,
@@ -345,8 +346,8 @@ export interface HostUsageFs {
   stat: (file: string) => { size: number; mtimeMs: number } | null;
   read: (file: string, maxBytes: number) => Buffer;
   decompress: ((data: Buffer, maxBytes: number) => Buffer) | null;
-  sqliteGenMetadata?: (file: string) => readonly Uint8Array[] | null;
-  opencodeMessages?: typeof readOpencodeMessages;
+  /** Opens the database read-only for the call; a missing file throws ENOENT and stays missing. */
+  readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
 export interface HostUsageResult {

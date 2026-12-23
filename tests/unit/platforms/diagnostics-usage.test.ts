@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
   agy as agyHost,
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
-  readAgySqliteGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import {
@@ -33,6 +30,7 @@ import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
+import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
 import { sessionReadOf } from "./helpers/runner-harness.ts";
@@ -540,36 +538,6 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       effort: null,
     }
   );
-
-  // 3. readAgySqliteGenMetadata
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-test-"));
-
-  try {
-    const dbPath = path.join(tmpDir, "test.db");
-    const db = new DatabaseSync(dbPath);
-    db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-
-    const insertStmt = db.prepare(
-      "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)"
-    );
-
-    insertStmt.run(0, blob);
-    db.close();
-
-    const readBlobs = readAgySqliteGenMetadata(dbPath);
-    assert.equal(readBlobs?.length, 1);
-    assert.deepEqual(readBlobs[0], blob);
-
-    // 64 MiB MAX_FILE_BYTES cap
-    assert.equal(readAgySqliteGenMetadata(dbPath, { maxBytes: 10 }), null);
-    assert.throws(
-      () =>
-        readAgySqliteGenMetadata(dbPath, { maxBytes: 10, throwOnError: true }),
-      /maxBytes/u
-    );
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
 });
 
 /** One agy launch whose transcript is gone: the generations of its conversation store name the models of its report. */
@@ -595,11 +563,11 @@ const agyAttributed = (
       ...usageFs({
         [`/home/.gemini/antigravity-cli/conversations/${id}.db`]: "sqlite",
       }),
-      sqliteGenMetadata: () => {
+      readDb: agyDb(() => {
         opened += 1;
 
         return blobs;
-      },
+      }),
     },
     budget: { remaining: budget },
   });
@@ -827,7 +795,7 @@ test("each platform's stdout names the session whose store holds the launch", ()
   // OpenCode sessionID
   const opencodeFs = {
     ...usageFs({}),
-    opencodeMessages: () => ({
+    readDb: opencodeDb("o-sess-1", () => ({
       messages: [
         {
           depth: 0,
@@ -838,9 +806,7 @@ test("each platform's stdout names the session whose store holds the launch", ()
           output: 6,
         },
       ],
-      skipped: 0,
-      truncated: null,
-    }),
+    })),
   };
 
   const opencodeRes = sessionReadOf(
@@ -860,7 +826,7 @@ test("each platform's stdout names the session whose store holds the launch", ()
   const agyTranscript =
     "/home/.gemini/antigravity-cli/brain/a-sess-1/.system_generated/logs/transcript.jsonl";
 
-  const agyDb = "/home/.gemini/antigravity-cli/conversations/a-sess-1.db";
+  const agyFile = "/home/.gemini/antigravity-cli/conversations/a-sess-1.db";
 
   const agyBlob = buildGenMetadataBlob({
     input: 40,
@@ -879,9 +845,9 @@ test("each platform's stdout names the session whose store holds the launch", ()
         input_tokens: 40,
         output_tokens: 8,
       }),
-      [agyDb]: Buffer.from("sqlite"),
+      [agyFile]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [agyBlob],
+    readDb: agyDb(() => [agyBlob]),
   };
 
   for (const payload of [
@@ -1220,7 +1186,7 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
         ),
         [`/home/.gemini/antigravity/conversations/${id}.db`]: Buffer.alloc(10),
       }),
-      sqliteGenMetadata: () => blobs,
+      readDb: agyDb(() => blobs),
     }
   );
 

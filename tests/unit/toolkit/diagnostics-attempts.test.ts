@@ -32,6 +32,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
+import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
 import {
@@ -1434,8 +1435,9 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
         "/home/.gemini/antigravity-cli/conversations/conv-init.db": "sqlite",
         "/home/.gemini/antigravity-cli/conversations/conv-resume.db": "sqlite",
       }),
-      sqliteGenMetadata: (file: string) =>
-        file.includes("conv-init") ? [turnInit] : [turnInit, turnResume],
+      readDb: agyDb((file) =>
+        file.includes("conv-init") ? [turnInit] : [turnInit, turnResume]
+      ),
     };
 
     const usageOf = (stdout: string) =>
