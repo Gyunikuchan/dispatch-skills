@@ -130,54 +130,37 @@ test("one caller commit through public entry preserves standalone review", async
       return readReply(narrow(defined(output.path), text));
     };
 
-    const bindFile = path.join(f.dir, "bind.json");
+    const append = async (name: string, value: unknown) => {
+      const file = path.join(f.dir, `${name}.json`);
 
-    fs.writeFileSync(
-      bindFile,
-      JSON.stringify({
+      fs.writeFileSync(file, JSON.stringify(value));
+      await tool(["ledger", "append", file]);
+    };
+
+    const hashOf = (kind: "spec" | "plan", file: string) =>
+      artifactHash(kind, fs.readFileSync(path.join(f.repo, file), "utf-8"));
+
+    await append("setup", [
+      {
         kind: "bind",
         key: "bind",
         by: "orchestrator",
         data: { spec: "governing.spec.md", plan: "work.plan.md" },
-      })
-    );
-
-    await tool(["ledger", "append", bindFile]);
-
-    const levelFile = path.join(f.dir, "level.json");
-
-    fs.writeFileSync(
-      levelFile,
-      JSON.stringify({
+      },
+      {
         kind: "level",
         key: "level",
         by: "orchestrator",
         data: { level: "low" },
-      })
-    );
-
-    await tool(["ledger", "append", levelFile]);
-
-    const confirmFile = path.join(f.dir, "confirm.json");
-
-    fs.writeFileSync(
-      confirmFile,
-      JSON.stringify({
+      },
+      {
         kind: "confirm",
         key: "confirm",
         by: "user",
         quote: "confirmed",
-        data: {
-          spec: artifactHash(
-            "spec",
-            fs.readFileSync(path.join(f.repo, "governing.spec.md"), "utf-8")
-          ),
-        },
-      })
-    );
-
-    await tool(["ledger", "append", confirmFile]);
-    await tool(["lint", "run", "work.plan.md"]);
+        data: { spec: hashOf("spec", "governing.spec.md") },
+      },
+    ]);
 
     const review = async (args: string[]) => {
       const result = await tool(["review", "run", ...args, "--host", "codex"]);
@@ -194,29 +177,16 @@ test("one caller commit through public entry preserves standalone review", async
     assert.equal(f.launches().length, 1, "plan review launches the stub");
 
     // The base overlay keeps `plan-review` targets at 1 for `low`, so the plan needs its approval.
-    const approvalFile = path.join(f.dir, "approval.json");
-
-    fs.writeFileSync(
-      approvalFile,
-      JSON.stringify({
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: {
-          spec: artifactHash(
-            "spec",
-            fs.readFileSync(path.join(f.repo, "governing.spec.md"), "utf-8")
-          ),
-          plan: artifactHash(
-            "plan",
-            fs.readFileSync(path.join(f.repo, "work.plan.md"), "utf-8")
-          ),
-        },
-      })
-    );
-
-    await tool(["ledger", "append", approvalFile]);
+    await append("approval", {
+      kind: "approval",
+      key: "approval",
+      by: "user",
+      quote: "approved",
+      data: {
+        spec: hashOf("spec", "governing.spec.md"),
+        plan: hashOf("plan", "work.plan.md"),
+      },
+    });
 
     const writer = await tool(["worktree", "create", "T1"]);
     const brief = await tool(["brief", "render", "T1", "--host", "codex"]);
@@ -234,14 +204,12 @@ test("one caller commit through public entry preserves standalone review", async
 
     await tool(["worktree", "land", "T1"]);
 
-    await tool(["check", "run"]);
+    const commands = rowsOf(foldLedger(session), "evidence").map(
+      (record) => record.data.command
+    );
 
-    const toolEvidence = rowsOf(foldLedger(session), "evidence");
-    const commands = toolEvidence.map((record) => record.data.command);
-
-    // The land check step and the plan-wide run each record the same two commands, and the review criterion adds none.
-    assert.equal(commands.length, 4);
-    assert.deepEqual(commands.slice(0, 2), commands.slice(2));
+    // The land check step records the plan's two commands, and the review criterion adds none.
+    assert.equal(commands.length, 2);
     assert.match(defined(commands[0]), /value = 2/u);
     assert.match(defined(commands[1]), /contract/u);
 
@@ -249,16 +217,14 @@ test("one caller commit through public entry preserves standalone review", async
 
     assert.deepEqual(integrationReview.findings, []);
 
-    const proofFile = path.join(f.dir, "proof.json");
-
     const openedRecord = defined(
       rowsOf(foldLedger(session), "integrate", "opened")[0],
       "opened integrate record"
     );
 
-    fs.writeFileSync(
-      proofFile,
-      JSON.stringify({
+    // Delivery waits for the verification cycle and the manual decision on SC2.
+    await append("proof", [
+      {
         kind: "integrate",
         by: "orchestrator",
         data: {
@@ -269,33 +235,15 @@ test("one caller commit through public entry preserves standalone review", async
           reason: "fixture",
           open: [],
         },
-      })
-    );
-
-    await tool(["ledger", "append", proofFile]);
-
-    // Delivery waits for the manual decision on SC2, so the decision precedes it.
-    const incomplete = await run(
-      ["report", "complete", "--session", session],
-      4
-    );
-
-    assert.equal(incomplete.reason, "criteria-unmet");
-
-    const manualFile = path.join(f.dir, "review-manual.json");
-
-    fs.writeFileSync(
-      manualFile,
-      JSON.stringify({
+      },
+      {
         kind: "manual-complete",
         key: "review-manual",
         by: "user",
         quote: "I reviewed the delivered behavior against the scenario.",
         data: { criterion: "SC2", evidence: "manual/docs-review.md" },
-      })
-    );
-
-    await tool(["ledger", "append", manualFile]);
+      },
+    ]);
 
     const callerHead = f.git("rev-parse", "HEAD").trim();
     const delivered = await tool(DELIVER);

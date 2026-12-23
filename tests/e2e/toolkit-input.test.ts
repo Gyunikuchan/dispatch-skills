@@ -6,7 +6,6 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
   currentHashes,
@@ -22,7 +21,6 @@ import {
   defined,
   flag,
   narrow,
-  nullable,
   optional,
   text,
   withFields,
@@ -36,7 +34,7 @@ const runCli = (
   args: string[],
   options: {
     cwd: string;
-    stdin?: string;
+    stdin: string;
   }
 ) => {
   const res = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
@@ -61,24 +59,14 @@ const runCli = (
     withFields({
       ok: flag,
       summary: text,
-      path: nullable(text),
       reason: optional(text),
       hint: optional(text),
     })
   );
 
-  const value: JsonValue | null =
-    output.path === null || output.path === ""
-      ? null
-      : parseJson(
-          fs.readFileSync(defined(output.path, "output path"), "utf-8")
-        );
-
   return {
     exit: res.status ?? -1,
     output,
-    value,
-    stderr: res.stderr,
   };
 };
 
@@ -102,44 +90,34 @@ const shQuote = (value: string) =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
 describe("CLI payload matrix and shell quoting", () => {
-  // NOTE: the file, inline and conflict forms are unit cases (input.test.ts readTextPayload, deliver refusals); one real pipe proves the process stdin bytes reach the commit.
-  test("worktree deliver takes the commit message from piped stdin -", async () => {
-    const repo = await toolkitRepo();
+  // NOTE: every payload flag reads stdin through input.ts (unit cases in input.test.ts); one real pipe proves the process stdin bytes.
+  test("a payload of - reads the bytes of a real pipe, without its BOM", async () => {
+    const r = await toolkitRepo();
 
     try {
-      await repo.approve();
-      await repo.level("low");
+      const words = "feat: 日本語 café";
 
-      const created = await repo.run(["worktree", "create", "T1"]);
-
-      assert.equal(created.exit, 0);
-
-      fs.writeFileSync(
-        path.join(repo.session, ".state/worktrees/T1-1/src/file.ts"),
-        "update stdin\n"
+      const appended = runCli(
+        ["ledger", "append", "-", "--session", r.session],
+        {
+          cwd: r.root,
+          stdin: `\uFEFF${JSON.stringify({
+            kind: "note",
+            by: "orchestrator",
+            key: "piped",
+            data: { text: words },
+          })}\n`,
+        }
       );
 
-      const landed = await repo.run(["worktree", "land", "T1"]);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-      const rechecked = await repo.run(["check", "run"]);
-
-      assert.equal(rechecked.exit, 0);
-
-      await repo.seedVerified();
-
-      const message = "feat: deliver via stdin 日本語 café";
-
-      const delivered = runCli(
-        ["worktree", "deliver", "--commit", "-", "--session", repo.session],
-        { cwd: repo.root, stdin: `\uFEFF${message}\n` }
+      assert.equal(appended.exit, 0, JSON.stringify(appended.output));
+      assert.equal(
+        rowsOf(foldLedger(r.session), "note").find((row) => row.key === "piped")
+          ?.data.text,
+        words
       );
-
-      assert.equal(delivered.exit, 0, JSON.stringify(delivered.output));
-      assert.equal(repo.git(["log", "-1", "--format=%B"]).trim(), message);
     } finally {
-      repo.cleanup();
+      r.cleanup();
     }
   });
 
@@ -150,9 +128,6 @@ describe("CLI payload matrix and shell quoting", () => {
       const r = await toolkitRepo();
 
       try {
-        await r.approve();
-        await r.level("low");
-
         const utf8Msg = "feat(ps): 日本語 café — αβγ";
 
         const records = JSON.stringify([
@@ -211,7 +186,6 @@ describe("CLI payload matrix and shell quoting", () => {
         await r.approve();
         await r.level("low");
 
-        // 2. PowerShell inline quoting for --text (delegate run) and --json (lint run) with spaces and quotes
         const initRes = await f.launch([
           "session",
           "init",
