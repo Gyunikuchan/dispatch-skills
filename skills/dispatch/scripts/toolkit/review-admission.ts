@@ -12,12 +12,8 @@ import {
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { rerunGranted } from "./repository-reports.ts";
-import {
-  reviewDirectory,
-  savedRound,
-  savedRounds,
-  valueOrRefuse,
-} from "./review-state.ts";
+import { reviewDirectory, savedRound, savedRounds } from "./review-state.ts";
+import { valueOrRefuse } from "./stored-file.ts";
 
 // SECTION: Ceiling
 

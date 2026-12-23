@@ -47,9 +47,9 @@ import {
   reviewRulingSnapshot,
   roundMoved,
   savedRounds,
-  valueOrRefuse,
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
+import { valueOrRefuse } from "./stored-file.ts";
 
 // SECTION: Saved review files
 const recoveryPath = (

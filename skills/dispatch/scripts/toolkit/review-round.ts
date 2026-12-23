@@ -129,7 +129,6 @@ import {
   isFinalizedFindings,
   isWholeTargetRound,
   readRound,
-  readStoredAs,
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewPacketFile,
@@ -142,7 +141,6 @@ import {
   sameReviewCapture,
   savedRounds,
   targetSnapshotFile,
-  valueOrRefuse,
 } from "./review-state.ts";
 import type {
   ReviewTarget,
@@ -150,6 +148,7 @@ import type {
   RoundFinding,
   RoundMode,
 } from "./review-state.ts";
+import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
 interface Replacement {
   targets: readonly RosterSlot[];
