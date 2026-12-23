@@ -3,8 +3,8 @@ import path from "node:path";
 
 import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
-  closesFence,
-  openingFence,
+  CODE_SPAN,
+  structuralLines,
 } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { isMain, toolingRoot } from "./cli-args.ts";
 
@@ -85,94 +85,6 @@ const parseGlossaryTable = (source: string): ParsedGlossary => {
   return { banned, meanings, hasMeaningColumn };
 };
 
-const findClosingTicks = (line: string, from: number, length: number) => {
-  let cursor = from;
-
-  while (cursor < line.length) {
-    const idx = line.indexOf("`", cursor);
-
-    if (idx === -1) {
-      return -1;
-    }
-
-    let end = idx + 1;
-
-    while (line[end] === "`") {
-      end += 1;
-    }
-
-    if (end - idx === length) {
-      return end;
-    }
-
-    cursor = end;
-  }
-
-  return -1;
-};
-
-// Strip HTML comments outside inline code spans and inline code spans outside HTML comments (CommonMark).
-const stripLineCommentsAndCode = (
-  line: string,
-  initiallyInComment: boolean
-) => {
-  let prose = "";
-  let cursor = 0;
-  let inComment = initiallyInComment;
-
-  while (cursor < line.length) {
-    if (inComment) {
-      const close = line.indexOf("-->", cursor);
-
-      if (close === -1) {
-        break;
-      }
-
-      inComment = false;
-      prose += " ";
-      cursor = close + 3;
-
-      continue;
-    }
-
-    const tick = line.indexOf("`", cursor);
-    const open = line.indexOf("<!--", cursor);
-
-    if (tick === -1 && open === -1) {
-      prose += line.slice(cursor);
-
-      break;
-    }
-
-    if (open !== -1 && (tick === -1 || open < tick)) {
-      prose += line.slice(cursor, open);
-      inComment = true;
-      cursor = open + 4;
-
-      continue;
-    }
-
-    prose += line.slice(cursor, tick);
-    let endTick = tick + 1;
-
-    while (line[endTick] === "`") {
-      endTick += 1;
-    }
-
-    const closer = findClosingTicks(line, endTick, endTick - tick);
-
-    if (closer === -1) {
-      prose += line.slice(tick, endTick);
-      cursor = endTick;
-    } else {
-      prose += " ";
-      cursor = closer;
-    }
-  }
-
-  return { prose, inComment };
-};
-
 const scanProseLine = (
   file: string,
   lineNumber: number,
@@ -211,37 +123,16 @@ const scanProseForTerms = (
   startLine = 1
 ) => {
   const errors: string[] = [];
-  let fence: ReturnType<typeof openingFence> = null;
-  let inComment = false;
 
-  for (const [index, line] of text.split(/\r?\n/u).entries()) {
-    // Freeze fence state inside open HTML comments so commented fences cannot invert prose scanning.
-    if (!inComment) {
-      if (fence !== null) {
-        if (closesFence(line, fence)) {
-          fence = null;
-        }
-
-        continue;
-      }
-
-      const opening = openingFence(line);
-
-      if (opening !== null) {
-        fence = opening;
-
-        continue;
-      }
-    }
-
-    const stripped = stripLineCommentsAndCode(line, inComment);
-    ({ inComment } = stripped);
-
-    if (stripped.prose.trim() !== "") {
-      errors.push(
-        ...scanProseLine(file, startLine + index, stripped.prose, banned)
-      );
-    }
+  for (const { line, prose } of structuralLines(text)) {
+    errors.push(
+      ...scanProseLine(
+        file,
+        startLine + line - 1,
+        prose.replaceAll(CODE_SPAN, " "),
+        banned
+      )
+    );
   }
 
   return errors;

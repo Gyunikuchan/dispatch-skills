@@ -1,8 +1,4 @@
-// Design parse + lint + governed text. Increment selection by
-// graph row order belongs to the design machine, not here.
-
 import {
-  CODE_SPAN,
   SPEC_PIN_VALUE,
   hasBehaviour,
   labelledValues,
@@ -10,6 +6,7 @@ import {
   lintDocumentShell,
   RESOLUTION_HEADING,
 } from "./document-lint.ts";
+import type { LintDefect } from "./document-lint.ts";
 import {
   INCREMENT_ID_SOURCE,
   isIncrementId,
@@ -17,6 +14,7 @@ import {
   REQ_ID_SOURCE,
 } from "./ids.ts";
 import {
+  CODE_SPAN,
   isDetailOpen,
   sectionRanges,
   splitRow,
@@ -24,7 +22,7 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
-import type { DesignIncrement, LintDefect, ParsedDesign } from "./types.ts";
+import type { DesignIncrement, ParsedDesign } from "./types.ts";
 
 const REQUIREMENT_REF = new RegExp(String.raw`\b${REQ_ID_SOURCE}\b`, "gu");
 

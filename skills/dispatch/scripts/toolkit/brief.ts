@@ -12,7 +12,7 @@ import {
   writeBrief,
 } from "./brief-shared.ts";
 import { readRepositoryFile } from "./contained-path.ts";
-import { mapEntries } from "./domain/context.ts";
+import { mapEntries, parseContextMap } from "./domain/context.ts";
 import {
   headingSlug,
   sectionOf,
@@ -105,7 +105,7 @@ const scopeMapEntries = (
     (file) => planPathKey(file.replace(/\/$/u, ""))
   );
 
-  const matched = mapEntries(map).filter((entry) =>
+  const matched = mapEntries(parseContextMap(map)).filter((entry) =>
     entry.refs.some((ref) =>
       owned.some((file) => `${planPathKey(ref.path)}/`.startsWith(`${file}/`))
     )

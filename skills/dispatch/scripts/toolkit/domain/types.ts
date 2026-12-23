@@ -83,10 +83,6 @@ export interface StepBack {
   fixInduced?: [count: number, total: number];
 }
 
-// SECTION: Lint
-
-export type { LintDefect } from "./document-lint.ts";
-
 // SECTION: Plan
 
 export type EvidenceClass = "check" | "review" | "inspect";

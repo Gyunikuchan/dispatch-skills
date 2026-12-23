@@ -7,9 +7,8 @@ import { repositoryFile, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import {
   citedPaths,
-  contextCommit,
-  isValidCommit,
   lintContextMap,
+  parseContextMap,
 } from "./domain/context.ts";
 import type { ContextPathStatus } from "./domain/context.ts";
 import {
@@ -19,8 +18,9 @@ import {
   validateIncrementRequirements,
 } from "./domain/design.ts";
 import { partitionFindings } from "./domain/document-lint.ts";
+import type { LintDefect } from "./domain/document-lint.ts";
 import { parentPin, parsePlan } from "./domain/plan-parse.ts";
-import { lint as lintDefect } from "./domain/plan-schema.ts";
+import { advisoryLint, lint } from "./domain/plan-schema.ts";
 import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
 import {
   outsideIncrementFindings,
@@ -29,8 +29,8 @@ import {
 } from "./domain/plan-trace.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
-import type { LintDefect, ParsedPlan } from "./domain/types.ts";
-import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
+import type { ParsedPlan } from "./domain/types.ts";
+import { diffPaths, gitPaths, readOnlyEnv, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 import type { BoundPaths } from "./records.ts";
@@ -50,7 +50,6 @@ interface Governing {
   path: string;
   /** Null when the file is missing or unreadable. */
   text: string | null;
-  /** Named by the binding, which fails closed; a `Parent:` pin only warns. */
   bound: boolean;
 }
 
@@ -76,21 +75,13 @@ const governingFile = (
       };
 };
 
-/** A finding about an unusable governing file, which a pin only warns of. */
-const unusable = (
-  { bound }: Governing,
-  code: Parameters<typeof lintDefect>[0],
-  message: string
-): LintDefect => {
-  const finding = lintDefect(code, null, message);
-
-  return bound ? finding : { ...finding, severity: "warning" };
-};
+/** A bound governing file that cannot serve fails closed; a pinned one only warns. */
+const governingLint = ({ bound }: Governing) => (bound ? lint : advisoryLint);
 
 const unreadable = (governing: Governing) =>
-  unusable(
-    governing,
+  governingLint(governing)(
     "governing-missing",
+    null,
     governing.bound
       ? `Bound governing ${governing.kind} ${governing.path} is missing or unreadable.`
       : `Pinned governing ${governing.kind} ${governing.path} cannot be read; requirement traceability is unchecked.`
@@ -114,9 +105,9 @@ const requirementFindings = (
   return parsed.ok
     ? check(parsed.spec.reqIds)
     : [
-        unusable(
-          spec,
+        governingLint(spec)(
           "governing-missing",
+          null,
           `Governing spec ${spec.path} has blocking defects; requirement traceability is unchecked.`
         ),
       ];
@@ -133,7 +124,7 @@ const incrementPlanFindings = (
     return [
       design.bound
         ? unreadable(design)
-        : lintDefect(
+        : lint(
             "outside-increment",
             null,
             `Pinned design increment ${id} in ${design.path} cannot be read; plan paths are unchecked.`
@@ -151,9 +142,9 @@ const incrementPlanFindings = (
 
   if (increment === undefined) {
     return [
-      unusable(
-        design,
+      governingLint(design)(
         "design-traceability",
+        null,
         `Governing design ${design.path} ${resolved.problem}; traceability is unchecked.`
       ),
       ...outside,
@@ -164,7 +155,7 @@ const incrementPlanFindings = (
     ...(increment.requirements.length
       ? validateSpecTraceability(plan, increment.requirements)
       : [
-          lintDefect(
+          lint(
             "scoped-requirement-missing",
             null,
             `Increment ${id} has no REQ in ${design.path} ## Approach or its Scope line; traceability cannot pass vacuously.`
@@ -202,9 +193,9 @@ const planFindings = (
     // NOTE: a warning, not a defect: spec-only pins stay legal for bound designs.
     ...(design && design.text !== null
       ? [
-          unusable(
-            { ...design, bound: false },
+          advisoryLint(
             "design-traceability",
+            null,
             "Bound design plans should pin an increment ID in `Parent:` (for example `design.md · I01`); design traceability is unchecked."
           ),
         ]
@@ -212,7 +203,7 @@ const planFindings = (
   ];
 };
 
-/** A caller-named file (absolute, or relative to the working directory); null when missing, unreadable or not a regular file. */
+/** A caller-named file; null when missing, unreadable or not a regular file. */
 const readCallerFile = (file: string) => {
   try {
     return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
@@ -228,7 +219,6 @@ const refuse = (message: string): never => {
 const readArtifact = (file: string) =>
   readCallerFile(file) ?? refuse(`artifact is missing or unreadable: ${file}`);
 
-/** Traceability of a parsed plan or design to its governing artifacts. */
 const governingFindings = (
   result: ReturnType<typeof parsePlan> | ReturnType<typeof parseDesign>,
   context: GoverningContext
@@ -319,12 +309,13 @@ export const lintContextMapFile = async (
   repositoryRoot: string
 ) => {
   const source = readArtifact(file);
-  const commit = contextCommit(source);
+  const map = parseContextMap(source);
+  const { commit } = map;
 
   const lintWith = (
     pathStatus: ReadonlyMap<string, ContextPathStatus> | null
   ) => {
-    const { defects: errors, warnings } = lintContextMap(source, {
+    const { defects: errors, warnings } = lintContextMap(map, {
       readRepoFile: repositoryReader(repositoryRoot),
       pathStatus,
     });
@@ -337,24 +328,16 @@ export const lintContextMapFile = async (
     };
   };
 
-  if (!isValidCommit(commit)) {
+  if (commit === null) {
     return lintWith(new Map());
   }
 
-  const verify = ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`];
-  const resolved = await git(deps, repositoryRoot, verify, readOnlyEnv());
+  const sha = await refCommit(deps, repositoryRoot, `${commit}^{commit}`);
+  const cited = citedPaths(map);
 
-  if (resolved.exit !== 0 && resolved.exit !== 1) {
-    throw gitFault(verify, repositoryRoot, resolved);
+  if (sha === undefined || cited.length === 0) {
+    return lintWith(sha === undefined ? null : new Map());
   }
-
-  const cited = citedPaths(source);
-
-  if (resolved.exit === 1 || cited.length === 0) {
-    return lintWith(resolved.exit === 1 ? null : new Map());
-  }
-
-  const sha = resolved.stdout.trim();
 
   const [entries, differing] = await Promise.all([
     gitPaths(
@@ -402,10 +385,8 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
     refuse("--fix applies to a .plan.md artifact");
   }
 
-  const source = readArtifact(file);
-  const parts = source.split(/(?<=\n)/u);
-  const fixed = syncTaskMapTitles(parts);
-  const parsed = parsePlan(parts.join(""));
+  const { source, fixed } = syncTaskMapTitles(readArtifact(file));
+  const parsed = parsePlan(source);
 
   if (!parsed.ok) {
     return refuse(
@@ -425,7 +406,7 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
       );
     }
 
-    writeAtomic(fs.realpathSync(file), parts.join(""));
+    writeAtomic(fs.realpathSync(file), source);
   }
 
   return fixed;

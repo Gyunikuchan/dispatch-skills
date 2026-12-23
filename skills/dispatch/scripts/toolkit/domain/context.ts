@@ -62,25 +62,7 @@ const REQUIRED_LINE_SECTIONS = new Set<ContextSection>([
   "Surprises",
 ]);
 
-const entries = (
-  lines: ReturnType<typeof structuralLines>,
-  section: ContextSection
-) =>
-  sectionRanges(lines, `## ${section}`)
-    .flatMap((range) => lines.slice(range.start + 1, range.end))
-    .filter((entry) => entry.text.trim())
-    .map((entry) => ({ line: entry.line, text: entry.text.trim() }));
-
 const COMMIT = /^>\s*\*\*Commit:\*\*\s*(?<cap1>.*?)\s*$/u;
-
-export const isValidCommit = (commit: string | null): commit is string =>
-  commit !== null && /^[0-9a-f]{7,64}$/iu.test(commit);
-
-/** The map's `Commit:` value, or null when absent. */
-export const contextCommit = (source: string) =>
-  structuralLines(source)
-    .map((entry) => COMMIT.exec(entry.original)?.[1]?.trim() ?? null)
-    .find((value) => value !== null) ?? null;
 
 const referenceOf = (value: string, allowBare: boolean): FileRef | null => {
   const ref = value.trim();
@@ -125,23 +107,46 @@ const normalizeWhitespace = (value: string) =>
 const sectionReferences = (section: ContextSection, entry: string) =>
   inlineReferences(entry, section === "Coverage" || section === "Precedent");
 
-/** Every entry of the map's sections, one per line, in section order, with the references that it cites. */
-export const mapEntries = (source: string) => {
+export const parseContextMap = (source: string) => {
   const lines = structuralLines(source);
+  const commitLine = lines.find((entry) => COMMIT.test(entry.original));
+  const commit = COMMIT.exec(commitLine?.original ?? "")?.[1] ?? "";
 
-  return CONTEXT_SECTIONS.flatMap((section) =>
-    entries(lines, section).map((entry) => ({
-      ...entry,
-      section,
-      refs: sectionReferences(section, entry.text),
-    }))
-  );
+  return {
+    /** Null for an absent or malformed value. */
+    commit: /^[0-9a-f]{7,64}$/iu.test(commit) ? commit : null,
+    commitLine: commitLine?.line ?? null,
+    sections: CONTEXT_SECTIONS.map((section) => {
+      const ranges = sectionRanges(lines, `## ${section}`);
+
+      return {
+        section,
+        present: ranges.length > 0,
+        entries: ranges
+          .flatMap((range) => lines.slice(range.start + 1, range.end))
+          .map((entry) => ({ line: entry.line, text: entry.text.trim() }))
+          .filter(({ text }) => text)
+          .map((entry) => ({
+            ...entry,
+            section,
+            refs: sectionReferences(section, entry.text),
+          })),
+      };
+    }),
+    bytes: Buffer.byteLength(source, "utf-8"),
+  };
 };
 
+type ContextMap = ReturnType<typeof parseContextMap>;
+
+/** Every entry of the map, one per line, in section order. */
+export const mapEntries = (map: ContextMap) =>
+  map.sections.flatMap((section) => section.entries);
+
 /** Every safe path that the map cites, once each. */
-export const citedPaths = (source: string) => [
+export const citedPaths = (map: ContextMap) => [
   ...new Set(
-    mapEntries(source)
+    mapEntries(map)
       .flatMap((entry) => entry.refs.map((ref) => ref.path))
       .filter(safeRelativePath)
   ),
@@ -266,37 +271,28 @@ const missingRefRequirement = (
 };
 
 /** Checks map refs, invariant quotes and each cited path's Git status through the caller's readers. */
-export const lintContextMap = (source: string, options: ContextLintOptions) => {
-  const lines = structuralLines(source);
-  const commit = contextCommit(source);
+export const lintContextMap = (
+  { commit, commitLine, sections, bytes }: ContextMap,
+  { pathStatus, readRepoFile }: ContextLintOptions
+) => {
   const found: LintDefect[] = [];
 
   const add: AddIssue = (...args) => {
     found.push(lint(...args));
   };
 
-  const commitLine =
-    lines.find((entry) => COMMIT.test(entry.original))?.line ?? null;
-
-  const { pathStatus } = options;
-
-  if (!isValidCommit(commit) || pathStatus === null) {
+  if (commit === null || pathStatus === null) {
     add(
       "context-commit",
       commitLine,
-      isValidCommit(commit)
-        ? `Commit ${commit} does not resolve to a commit in this repository.`
-        : "Commit must be a bare hexadecimal revision from 7 to 64 characters."
+      commit === null
+        ? "Commit must be a bare hexadecimal revision from 7 to 64 characters."
+        : `Commit ${commit} does not resolve to a commit in this repository.`
     );
   }
 
-  const read = options.readRepoFile;
-  const all = mapEntries(source);
-
-  for (const section of CONTEXT_SECTIONS) {
-    const sectionRangesForName = sectionRanges(lines, `## ${section}`);
-
-    if (!sectionRangesForName.length) {
+  for (const { section, present, entries } of sections) {
+    if (!present) {
       if (section !== "Conventions") {
         add(
           "context-missing-section",
@@ -308,7 +304,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       continue;
     }
 
-    for (const entry of all.filter((item) => item.section === section)) {
+    for (const entry of entries) {
       const { refs } = entry;
 
       const requirement = missingRefRequirement(section, refs, entry.text);
@@ -318,7 +314,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       }
 
       const checked = refs.map((ref) =>
-        checkReference(ref, entry.line, read, add)
+        checkReference(ref, entry.line, readRepoFile, add)
       );
 
       if (section === "Invariants") {
@@ -327,9 +323,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
 
       // A missing file already reports `context-ref-missing`, so it adds no second defect.
       const unclean =
-        isValidCommit(commit) &&
-        pathStatus !== null &&
-        !entry.text.includes(MARKER)
+        commit !== null && pathStatus !== null && !entry.text.includes(MARKER)
           ? checked.filter(
               (item) =>
                 item.content !== null &&
@@ -346,8 +340,6 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       }
     }
   }
-
-  const bytes = Buffer.byteLength(source, "utf-8");
 
   if (bytes > MAP_HARD_LIMIT) {
     add(

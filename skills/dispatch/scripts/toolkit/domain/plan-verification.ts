@@ -1,3 +1,4 @@
+import type { LintDefect } from "./document-lint.ts";
 import {
   isDetailOpen,
   sectionRanges,
@@ -6,7 +7,6 @@ import {
 import type { StructuralLine } from "./markdown-structure.ts";
 import { normalizePlanPath } from "./plan-paths.ts";
 import { CHECKS_HEADING, lint, PLAN_HEADINGS } from "./plan-schema.ts";
-import type { LintDefect } from "./types.ts";
 
 export const agentSubsections = (
   lines: readonly StructuralLine[],

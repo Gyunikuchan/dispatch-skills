@@ -7,6 +7,7 @@ import {
   parseSummaryBox,
   SPEC_PIN_VALUE,
 } from "./document-lint.ts";
+import type { LintDefect } from "./document-lint.ts";
 import {
   isDetailWrapper,
   sectionRanges,
@@ -29,9 +30,7 @@ import {
 } from "./plan-schema.ts";
 import { lintGlanceRestatesTaskMap, parseTaskMap } from "./plan-task-map.ts";
 import { agentSubsections, parseVerification } from "./plan-verification.ts";
-import type { LintDefect, ParsedPlan } from "./types.ts";
-
-// SECTION: Plan parse
+import type { ParsedPlan } from "./types.ts";
 
 type PlanResult =
   | { ok: true; plan: ParsedPlan; warnings: LintDefect[] }

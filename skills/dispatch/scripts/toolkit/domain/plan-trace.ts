@@ -1,9 +1,9 @@
-// Traceability of a parsed plan to its governing design increment and spec.
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
+import type { LintDefect } from "./document-lint.ts";
 import { lint } from "./plan-schema.ts";
 import { toPosixPath } from "./relative-path.ts";
-import type { LintDefect, ParsedPlan, PlanChange } from "./types.ts";
+import type { ParsedPlan, PlanChange } from "./types.ts";
 
 const normalizeScopePath = (value: string) =>
   toPosixPath(value).replace(/^\.\//u, "");

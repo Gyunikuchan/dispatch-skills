@@ -1,4 +1,3 @@
-// Derived views of a parsed plan for its consumers: a task writer slice and task Markdown.
 import { PLAN_HEADINGS } from "./plan-schema.ts";
 import type { ParsedPlan } from "./types.ts";
 

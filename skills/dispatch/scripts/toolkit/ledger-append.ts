@@ -78,7 +78,7 @@ export const assertHandWritten = (record: LedgerRecord) => {
   }
 };
 
-interface AppendResult {
+export interface AppendResult {
   seq: number;
   deduped: boolean;
 }

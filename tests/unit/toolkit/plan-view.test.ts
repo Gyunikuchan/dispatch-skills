@@ -137,6 +137,20 @@ describe("plan view", () => {
       );
     }
 
+    const withCode = (code: string) =>
+      parsed(
+        PLAN.replace(
+          "- Purpose: implements behavior.",
+          `- Purpose: implements behavior.\n  \`\`\`ts\n  ${code}\n  \`\`\``
+        )
+      );
+
+    assert.notEqual(
+      taskSection(withCode("open();"), "T1"),
+      taskSection(withCode("close();"), "T1"),
+      "a changed code fence of a change note makes the launch stale"
+    );
+
     // The command list is plan-wide, so a changed command never moves a task's identity.
     assert.equal(
       taskSection(plan, "T1"),
