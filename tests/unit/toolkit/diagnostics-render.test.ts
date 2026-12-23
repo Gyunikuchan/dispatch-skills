@@ -4,7 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  isRecord,
+  sortedJson,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
@@ -37,7 +40,6 @@ import type {
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -656,7 +658,7 @@ const hostTest_evidence = async (
 
   const digest = crypto
     .createHash("sha256")
-    .update(stableValue(data))
+    .update(sortedJson(data))
     .digest("hex");
 
   const evidencePath = `.state/evidence/${digest}.json`;

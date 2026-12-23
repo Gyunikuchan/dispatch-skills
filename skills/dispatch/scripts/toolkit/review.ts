@@ -10,6 +10,7 @@ import {
   parseLiteNoteKey,
   REVIEW_KINDS,
   reviewId,
+  reviewPhase,
   worktreeSeries,
 } from "./domain/ids.ts";
 import type { ReviewKind } from "./domain/types.ts";
@@ -307,8 +308,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const { pins, overrides, modelPlatform, roster } = resolveLaunch(
     ctx.values,
-    kind,
-    level,
+    { level, policy: ctx.phases[reviewPhase(kind)] },
     deps,
     { overridesShapeRoster: false }
   );

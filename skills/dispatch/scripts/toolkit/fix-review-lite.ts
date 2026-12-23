@@ -13,8 +13,8 @@ import {
   templatesDir,
   warningCount,
   writeBrief,
+  RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
-import { DEFAULT_RESEARCH_REPLY_LIMIT } from "./domain/context.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
@@ -820,7 +820,7 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
         ? `\n\n- Withheld paths. Never read them, even as a search hit:\n\n${list(collected.withheld)}`
         : "",
       consumerSearch: consumerSearchText(collected.excludes),
-      replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+      replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
 
     const text = renderBriefTemplate(ctx.deps.skillRoot, "fix-review-lite", {

@@ -33,6 +33,7 @@ const PURE = new Set<Layer>(["policy"]);
 
 // The lib modules `policy` may import; they must themselves stay pure.
 const POLICY_SHARED = new Set([
+  `${SCRIPTS}lib/config-types.ts`,
   `${SCRIPTS}lib/platform-registry.ts`,
   `${SCRIPTS}lib/level.ts`,
   `${SCRIPTS}lib/failure-class.ts`,
@@ -252,7 +253,7 @@ describe("toolkit import boundary", () => {
     }
 
     for (const specifier of [
-      "./domain/plan.ts",
+      "./domain/plan-parse.ts",
       "../platforms/types.ts",
       "../lib/session.ts",
       "../policy/roster.ts",

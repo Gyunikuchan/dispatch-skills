@@ -10,10 +10,10 @@ import {
   excludeSpec,
   safePathspec,
 } from "./domain/fix-review-lite.ts";
-import type { Citation } from "./domain/fix-review-lite.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import type { AcceptedFix, InterRound } from "./domain/prompt.ts";
 import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
+import type { FileRef } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
 import { acceptedFindings, currentSeverity } from "./domain/severity.ts";
 import { diffPaths, git, gitPaths, readOnlyEnv } from "./git.ts";
@@ -50,7 +50,7 @@ const realpathOrNull = (file: string) => {
   }
 };
 
-const span = (citation: Citation) => {
+const span = (citation: FileRef) => {
   if (citation.start === null) {
     return citation.path;
   }
@@ -207,7 +207,7 @@ export const resolveCitations = ({
 
   for (const citation of addedCitations(diff)) {
     // NOTE: normalize to the repository-relative POSIX path so `./a.ts:1` and `a.ts:1` share one entry and one check.
-    const normalized: Citation = {
+    const normalized: FileRef = {
       ...citation,
       path: path.posix.normalize(citation.path),
     };

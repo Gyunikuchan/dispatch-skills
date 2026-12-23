@@ -1,5 +1,5 @@
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isNonBlank } from "../lib/json.ts";
+import { isNonBlank, sortedJson } from "../lib/json.ts";
 import {
   integrationLaneState,
   refuseNonCleanupPaths,
@@ -11,7 +11,6 @@ import {
   resolveCleanup,
 } from "./cleanup-lanes.ts";
 import { cleanupScope, isCleanupOwned } from "./cleanup-scope.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { latestCleanup } from "./evidence.ts";
 import { formatFixCommit, isFixFor, parseFixCommit } from "./fix-commit.ts";
 import {
@@ -143,7 +142,7 @@ const commitFix = async (
         made.cleanup !== undefined ||
         (reviewFix !== undefined &&
           (made.reviewFix === undefined ||
-            stableValue(made.reviewFix) !== stableValue(reviewFix)))
+            sortedJson(made.reviewFix) !== sortedJson(reviewFix)))
       ) {
         refuse("no-changes");
       }
@@ -222,7 +221,7 @@ const commitTestCleanup = async (
     } else if (made?.cleanup !== undefined || counts.deleted || counts.merged) {
       if (
         made?.session !== session ||
-        made.cleanup !== stableValue(counts) ||
+        made.cleanup !== sortedJson(counts) ||
         (stated !== undefined && !isFixFor(made, session, stated))
       ) {
         refuse("no-changes");

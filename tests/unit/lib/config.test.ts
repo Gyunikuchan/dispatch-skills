@@ -5,24 +5,34 @@ import { test } from "node:test";
 
 import {
   DEFAULT_WRITE_CONCURRENCY,
-  loadCandidateConfig,
-  loadConfig,
+  parseConfig,
   parseJsonc,
-  resolveWriteConcurrency,
+  readConfig,
   stripJsonc,
-  validateConfig,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
+import type { ReadFile } from "../../../skills/dispatch/scripts/lib/config.ts";
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonValue } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { writeConcurrency } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { defined } from "../../helpers/guards.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
 
-const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const contextLimit = (entry: unknown) =>
+  isRecord(entry) ? entry["context-limit"] : undefined;
 
-const contextLimit = (entry: JsonValue | undefined) =>
-  isObject(entry) ? entry["context-limit"] : undefined;
+const validateConfig = (value: unknown) => {
+  assert.ok(isRecord(value));
+
+  return parseConfig(value).problems;
+};
+
+/** The parsed file that `read` supplies; its problems do not matter to the caller. */
+const parsedFile = (read: ReadFile) => {
+  const file = readConfig("/s", read);
+  assert.ok(file.state === "ok" || file.state === "invalid", file.state);
+
+  return file;
+};
 
 // SECTION: Configuration loading and validation
 
@@ -38,36 +48,21 @@ test("config resolution is first-existing-wins with no merge", () => {
     ],
   ]);
 
-  const local = loadConfig("/s", (file) => files.get(file) ?? null);
+  const local = parsedFile((file) => files.get(file) ?? null);
   assert.equal(local.path, path.join("/s", "config.local.jsonc"));
-  assert.deepEqual(local.config, {
+  assert.deepEqual(local.source, {
     reasoning: { claude: [] },
     coding: {},
     utility: {},
     phases: {},
   });
 
-  const only = loadConfig("/s", (file) =>
+  const only = parsedFile((file) =>
     file.endsWith(`${path.sep}config.jsonc`) ? (files.get(file) ?? null) : null
   );
 
-  assert.deepEqual(only.config["phases"], { x: 1 });
-  assert.throws(
-    () => loadConfig("/s", () => null),
-    /Config file not found.*config\.sample\.jsonc/u
-  );
-  // A read error other than absence propagates instead of falling through to config.jsonc.
-  assert.throws(
-    () =>
-      loadConfig("/s", (file) => {
-        if (file.endsWith("config.local.jsonc")) {
-          throw Object.assign(new Error("EACCES"), { code: "EACCES" });
-        }
-
-        return files.get(file) ?? null;
-      }),
-    /EACCES/u
-  );
+  assert.equal(only.path, path.join("/s", "config.jsonc"));
+  assert.deepEqual(only.source["phases"], { x: 1 });
 });
 
 test("JSONC comments and trailing commas strip without touching strings", () => {
@@ -170,9 +165,9 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     )
   );
 
-  assert.ok(isObject(sample));
+  assert.ok(isRecord(sample));
   const utilitySample = sample["utility"];
-  assert.ok(isObject(utilitySample), "sample has utility");
+  assert.ok(isRecord(utilitySample), "sample has utility");
   assert.equal(contextLimit(utilitySample["claude"]), 200_000);
 
   for (const [platform, entry] of Object.entries(utilitySample)) {
@@ -242,13 +237,13 @@ test("utility validates entries, requires context-limit, and rejects context-lim
     /coding\.codex\.low has unrecognized key "context-limit"/u
   );
 
-  // loadConfig defaults utility and coding to {}
-  const loaded = loadConfig("/s", (file) =>
+  // An omitted utility or coding table is empty
+  const loaded = parsedFile((file) =>
     file.endsWith("config.jsonc") ? JSON.stringify(minimal) : null
   );
 
-  assert.deepEqual(loaded.config["utility"], {});
-  assert.deepEqual(loaded.config["coding"], {});
+  assert.deepEqual(loaded.config.utility, {});
+  assert.deepEqual(loaded.config.coding, {});
 });
 
 test("phases.only errors name reasoning platforms", () => {
@@ -303,46 +298,47 @@ test("write-concurrency validates positive integers and accepts omission", () =>
   }
 });
 
-const onlyConfig = (text: string | null) => (file: string) =>
-  file.endsWith("config.jsonc") ? text : null;
+/** The write concurrency that a config.jsonc with `text` gives; null gives no file. */
+const configuredWrites = (text: string | null) => {
+  const root = path.resolve("config-test-root");
+  const restore = memoryFs(root);
+
+  try {
+    if (text !== null) {
+      fs.writeFileSync(path.join(root, "config.jsonc"), text);
+    }
+
+    return writeConcurrency(root);
+  } finally {
+    restore();
+  }
+};
 
 test("write-concurrency resolves to the configured value and to the default 5 when omitted", () => {
   assert.equal(DEFAULT_WRITE_CONCURRENCY, 5);
   assert.equal(
-    resolveWriteConcurrency(
-      "/skill",
-      onlyConfig(JSON.stringify({ ...minimal, "write-concurrency": 2 }))
-    ),
+    configuredWrites(JSON.stringify({ ...minimal, "write-concurrency": 2 })),
     2
   );
-  assert.equal(
-    resolveWriteConcurrency("/skill", onlyConfig(JSON.stringify(minimal))),
-    5
-  );
+  assert.equal(configuredWrites(JSON.stringify(minimal)), 5);
 });
 
 test("write-concurrency keeps the configured value when optional tables are null", () => {
   assert.equal(
-    resolveWriteConcurrency(
-      "/skill",
-      onlyConfig(
-        JSON.stringify({
-          ...minimal,
-          "write-concurrency": 2,
-          coding: null,
-          phases: null,
-        })
-      )
+    configuredWrites(
+      JSON.stringify({
+        ...minimal,
+        "write-concurrency": 2,
+        coding: null,
+        phases: null,
+      })
     ),
     2
   );
 });
 
 test("write-concurrency falls back to the default 5 when no config file exists", () => {
-  assert.equal(
-    resolveWriteConcurrency("/skill", () => null),
-    5
-  );
+  assert.equal(configuredWrites(null), 5);
 });
 
 test("write-concurrency falls back to the default 5 for an unparsable, non-object or invalid config", () => {
@@ -353,22 +349,8 @@ test("write-concurrency falls back to the default 5 for an unparsable, non-objec
     JSON.stringify({ "write-concurrency": 2 }),
     '{"unknown":true}',
   ]) {
-    assert.equal(resolveWriteConcurrency("/skill", onlyConfig(text)), 5, text);
+    assert.equal(configuredWrites(text), 5, text);
   }
-});
-
-test("write-concurrency read faults propagate instead of falling back to the default", () => {
-  assert.throws(
-    () =>
-      resolveWriteConcurrency("/skill", (file) => {
-        if (file.endsWith("config.local.jsonc")) {
-          throw Object.assign(new Error("EACCES"), { code: "EACCES" });
-        }
-
-        return onlyConfig(JSON.stringify(minimal))(file);
-      }),
-    /EACCES/u
-  );
 });
 
 // SECTION: Reasoning platform unknown keys
@@ -426,7 +408,7 @@ test("pricing override is a known table that validation never inspects", () => {
   ]);
 
   assert.deepEqual(
-    loadConfig("/s", (file) => files.get(file) ?? null).config["pricing"],
+    parsedFile((file) => files.get(file) ?? null).config.pricing,
     { a: 1 }
   );
 
@@ -435,12 +417,12 @@ test("pricing override is a known table that validation never inspects", () => {
   ]);
 
   assert.equal(
-    "pricing" in loadConfig("/s", (file) => unset.get(file) ?? null).config,
+    "pricing" in parsedFile((file) => unset.get(file) ?? null).config,
     false
   );
 });
 
-// SECTION: Platform aliases and shared candidate reader
+// SECTION: Platform aliases
 
 test("every platform alias canonicalizes to its platform in reasoning keys", () => {
   const targets = [{ low: { model: "m" } }];
@@ -507,56 +489,33 @@ test("sandbox is accepted only for sandboxed platforms, aliases included", () =>
   }
 });
 
-test("candidate reader returns the first existing candidate and reports a seen file", () => {
-  const files = new Map([
-    [path.join("/s", "config.local.jsonc"), '{ "phases": { "a": 1 } }'],
-    [path.join("/s", "config.jsonc"), '{ "phases": { "b": 2 } }'],
-  ]);
+test("the config reader separates a missing config from a faulty one and never falls through a faulty candidate", () => {
+  const missing = readConfig("/s", () => null);
 
-  const local = loadCandidateConfig("/s", (file) => files.get(file) ?? null);
-
-  assert.ok(local.ok);
-  assert.equal(local.path, path.join("/s", "config.local.jsonc"));
-
-  const fallback = loadCandidateConfig("/s", (file) =>
-    file.endsWith("config.jsonc") ? (files.get(file) ?? null) : null
+  assert.ok(missing.state === "absent");
+  assert.match(
+    missing.message,
+    /Config file not found.*config\.sample\.jsonc/u
   );
 
-  assert.ok(fallback.ok);
-  assert.equal(fallback.path, path.join("/s", "config.jsonc"));
-});
-
-test("candidate reader separates a missing config from a faulty one", () => {
-  const missing = loadCandidateConfig("/s", () => null);
-
-  assert.equal(missing.ok, false);
-  assert.equal(missing.ok ? "" : missing.path, null);
-  assert.match(missing.ok ? "" : missing.message, /Config file not found/u);
-
-  const unparsable = loadCandidateConfig("/s", (file) =>
+  const unparsable = readConfig("/s", (file) =>
     file.endsWith("config.jsonc") ? "{" : null
   );
 
-  assert.equal(unparsable.ok, false);
-  assert.equal(
-    unparsable.ok ? null : unparsable.path,
-    path.join("/s", "config.jsonc")
-  );
+  assert.ok(unparsable.state === "unreadable");
+  assert.equal(unparsable.path, path.join("/s", "config.jsonc"));
 
-  const unreadable = loadCandidateConfig("/s", (file) => {
+  const unreadable = readConfig("/s", (file) => {
     if (file.endsWith("config.local.jsonc")) {
       throw Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
     }
 
-    return null;
+    return JSON.stringify(minimal);
   });
 
-  assert.equal(unreadable.ok, false);
-  assert.equal(
-    unreadable.ok ? null : unreadable.path,
-    path.join("/s", "config.local.jsonc")
-  );
-  assert.match(unreadable.ok ? "" : unreadable.message, /EACCES/u);
+  assert.ok(unreadable.state === "unreadable");
+  assert.equal(unreadable.path, path.join("/s", "config.local.jsonc"));
+  assert.match(unreadable.message, /EACCES/u);
 });
 
 const wrapUpProblems = (wrapUp: JsonValue) =>

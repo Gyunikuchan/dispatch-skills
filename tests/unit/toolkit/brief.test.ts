@@ -22,11 +22,11 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { MAP_HARD_LIMIT } from "../../../skills/dispatch/scripts/toolkit/domain/context.ts";
-import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
-  parsePlan,
+  taskMarkdown,
   selectTaskBrief,
-} from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -4005,7 +4005,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
   assert.equal(parsed.ok, true);
   const selected = selectTaskBrief(parsed.plan, "T1");
   assert.ok(selected);
-  const markdown = taskMarkdown(fencedHeadingPlan, selected);
+  const markdown = taskMarkdown(selected);
   assert.match(markdown, /## Fenced Heading Two/u);
   assert.match(markdown, /### Fenced Heading Three/u);
   assert.match(markdown, /#### \[NEW\] src\/first\.ts/u);

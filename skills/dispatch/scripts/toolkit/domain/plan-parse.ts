@@ -2,7 +2,7 @@ import { defined } from "./defined.ts";
 import {
   boxValues,
   documentTitle,
-  governedText,
+  labelledValues,
   lintDocumentShell,
   parseSummaryBox,
   SPEC_PIN_VALUE,
@@ -16,7 +16,6 @@ import type { StructuralLine } from "./markdown-structure.ts";
 import { parseChanges } from "./plan-changes.ts";
 import { parseCriteria } from "./plan-criteria.ts";
 import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
-import { PROSE_PLACEHOLDER, lintGlanceRestatesTaskMap } from "./plan-lint.ts";
 import {
   AGENT_CONSTRAINTS_HEADING,
   CHECKS_HEADING,
@@ -24,16 +23,12 @@ import {
   lint,
   PLAN_HEADINGS,
   PLAN_SCHEMA,
+  PROSE_PLACEHOLDER,
+  TRACE_FIELDS,
   TRACEABILITY_HEADING,
 } from "./plan-schema.ts";
-import { parseTaskMap } from "./plan-task-map.ts";
-import {
-  agentSubsections,
-  parseSeamDeclarations,
-  parseTestPaths,
-  parseVerification,
-  seamsFromDeclarations,
-} from "./plan-verification.ts";
+import { lintGlanceRestatesTaskMap, parseTaskMap } from "./plan-task-map.ts";
+import { agentSubsections, parseVerification } from "./plan-verification.ts";
 import type { LintDefect, ParsedPlan } from "./types.ts";
 
 // SECTION: Plan parse
@@ -46,32 +41,24 @@ type PlanResult =
 export const parsePlan = (source: string): PlanResult => {
   const lines = structuralLines(source);
   const out: LintDefect[] = [];
-  const { changes, tasks: sections } = parseChanges(lines, out);
-  const taskRows = parseTaskMap(lines, out);
-  const tasks = joinTaskMap(sections, taskRows, out);
-  const { checks, none, manual } = parseVerification(lines, out);
+  const { sections, changes } = parseChanges(lines, out);
+  const taskMap = parseTaskMap(lines, out);
+  const tasks = joinTaskMap(sections, taskMap.rows, out);
+  const { checks, noneLine, seams, testPaths } = parseVerification(lines, out);
   const criteria = parseCriteria(lines, out);
-  const seamDeclarations = parseSeamDeclarations(lines);
-  const seams = seamsFromDeclarations(seamDeclarations);
-  const testPaths = parseTestPaths(lines, out);
-
   const checked = criteria.some(({ evidence }) => evidence === "check");
 
-  if (checked && none !== null) {
+  if (checked && noneLine !== null) {
     out.push(
       lint(
         "checks-command",
-        none.line,
+        noneLine,
         "- None: cannot stand beside a check criterion; list the commands that prove it."
       )
     );
   }
 
-  if (
-    checked &&
-    !seams.length &&
-    !seamDeclarations.some(({ value }) => /^none$/iu.test(value))
-  ) {
+  if (checked && seams?.length === 0) {
     const [range] = [
       ...agentSubsections(lines, CHECKS_HEADING),
       ...sectionRanges(lines, PLAN_HEADINGS.agentDetails),
@@ -87,7 +74,7 @@ export const parsePlan = (source: string): PlanResult => {
   }
 
   lintTaskSections(sections, out);
-  const overlapWarnings = lintTasks(tasks, changes, criteria, out);
+  lintTasks(tasks, changes, criteria, out);
 
   if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
     out.push(
@@ -95,7 +82,7 @@ export const parsePlan = (source: string): PlanResult => {
     );
   }
 
-  lintGlanceRestatesTaskMap(lines, taskRows, out);
+  lintGlanceRestatesTaskMap(lines, taskMap.rows, out);
 
   for (const entry of lines) {
     if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(/`[^`]*`/gu, ""))) {
@@ -116,27 +103,23 @@ export const parsePlan = (source: string): PlanResult => {
     return { ok: false, defects, warnings };
   }
 
-  const governed = governedText(source);
+  const [trace] = agentSubsections(lines, TRACEABILITY_HEADING);
 
   const plan: ParsedPlan = {
     title: documentTitle(source),
     box: boxValues(source),
     glance: parseGlance(lines),
-    keyDecisions: bullets(lines, PLAN_HEADINGS.decisions),
-    criteria: criteria.map(({ draft, ...criterion }) => criterion),
-    tasks: tasks.map(({ draft, ...task }) => task),
+    criteria,
+    tasks,
     changes,
-    verification: { manual },
     checks,
-    seams,
+    seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
-    warnings: overlapWarnings,
-    traceability: keyValues(
-      lines,
-      agentSubsections(lines, TRACEABILITY_HEADING)
-    ),
-    governedText: governed,
-    sharedContext: sharedPlanContext(governed),
+    traceability: trace
+      ? labelledValues(lines.slice(trace.start + 1, trace.end), TRACE_FIELDS)
+      : null,
+    sharedContext: sharedPlanContext(lines),
+    taskMapHead: taskMap.head,
   };
 
   return { ok: true, plan, warnings };
@@ -171,9 +154,7 @@ const unfoldedLines = (entries: readonly StructuralLine[]) => {
 };
 
 /** Shared writer context: the sections that bind every task plus `### Constraints` of `## Agent Details`, as authored without fold wrappers. */
-const sharedPlanContext = (text: string) => {
-  const lines = structuralLines(text);
-
+const sharedPlanContext = (lines: readonly StructuralLine[]) => {
   const constraints = agentSubsections(lines, AGENT_CONSTRAINTS_HEADING)
     .slice(0, 1)
     .filter(({ start, end }) =>
@@ -195,20 +176,6 @@ const sharedPlanContext = (text: string) => {
     .join("\n\n");
 };
 
-const bullets = (lines: readonly StructuralLine[], heading: string) => {
-  const [range] = sectionRanges(lines, heading);
-
-  if (!range) {
-    return [];
-  }
-
-  return lines.slice(range.start + 1, range.end).flatMap(({ text }) => {
-    const match = /^[-*+]\s+(?<cap1>.+)$/u.exec(text);
-
-    return match?.[1] === undefined ? [] : [match[1].trim()];
-  });
-};
-
 export const parseGlance = (lines: readonly StructuralLine[]) => {
   const [range] = sectionRanges(lines, PLAN_HEADINGS.glance);
 
@@ -217,8 +184,8 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
   }
 
   const entries = lines.slice(range.start + 1, range.end);
-  const values = { what: "", how: "" };
-  let active: keyof typeof values | null = null;
+  let what = "";
+  let active: "what" | "how" | null = null;
   let lastSummaryIndex = -1;
   let visualStart: number | null = null;
 
@@ -241,13 +208,20 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
 
     if (bullet) {
       active = bullet[1]?.toLowerCase() === "what" ? "what" : "how";
-      values[active] = bullet[2]?.trim() ?? "";
+
+      if (active === "what") {
+        what = bullet[2]?.trim() ?? "";
+      }
+
       lastSummaryIndex = index;
       continue;
     }
 
     if (active && /^ {2,}\S/u.test(entry.text)) {
-      values[active] += `${values[active] ? "\n" : ""}${entry.text.trim()}`;
+      if (active === "what") {
+        what += `${what ? "\n" : ""}${entry.text.trim()}`;
+      }
+
       lastSummaryIndex = index;
       continue;
     }
@@ -270,30 +244,10 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
           .join("\n")
           .replaceAll(/^(?:\r?\n)+|(?:\r?\n)+$/gu, "");
 
-  return { ...values, visuals };
+  return { what, visuals };
 };
 
-const keyValues = (
-  lines: readonly StructuralLine[],
-  [range]: readonly { start: number; end: number }[]
-) => {
-  if (!range) {
-    return null;
-  }
-
-  const values: Record<string, string> = {};
-
-  for (const { text } of lines.slice(range.start + 1, range.end)) {
-    const match = /^[-*+]\s+(?<cap1>[^:]+):\s*(?<cap2>.*)$/u.exec(text);
-
-    if (match?.[1] !== undefined) {
-      values[match[1].trim()] = (match[2] ?? "").trim();
-    }
-  }
-
-  return values;
-};
-
+/** The governing file that the `Parent:` label pins: a spec by hash, or a design by increment. */
 export const parentPin = (source: string) => {
   const value = parseSummaryBox(source)
     ?.entries.find((entry) => entry.label === "Parent")
@@ -307,7 +261,7 @@ export const parentPin = (source: string) => {
 
   if (spec) {
     return {
-      kind: "spec",
+      kind: "spec" as const,
       path: defined(spec[1]),
       hash: `sha256:${defined(spec[2])}`,
     };
@@ -317,7 +271,7 @@ export const parentPin = (source: string) => {
 
   return design
     ? {
-        kind: "design",
+        kind: "design" as const,
         path: defined(design[1]),
         increment: defined(design[2]),
       }

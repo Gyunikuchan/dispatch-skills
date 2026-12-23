@@ -1,6 +1,6 @@
 import { sha256 } from "../lib/hash.ts";
+import { sortedJson } from "../lib/json.ts";
 import type { CleanupCounts } from "./cleanup-lanes.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { validateReviewFix } from "./records.ts";
@@ -17,7 +17,7 @@ const encode = (text: string) => Buffer.from(text).toString("base64url");
 const decode = (data: string) =>
   Buffer.from(data, "base64url").toString("utf-8");
 
-const digestOf = (value: ReviewFix) => `sha256:${sha256(stableValue(value))}`;
+const digestOf = (value: ReviewFix) => `sha256:${sha256(sortedJson(value))}`;
 
 /** The header text of `why`: whitespace collapses and the text clips to 85 characters. */
 const headerReason = (why: string) =>
@@ -48,13 +48,13 @@ export const formatFixCommit = ({
   `${HEADER}${headerReason(why)}`,
   `${SESSION}${session}`,
   ...(cleanup
-    ? [dataTrailers(TEST_CLEANUP_DATA, stableValue(cleanup)).join("\n")]
+    ? [dataTrailers(TEST_CLEANUP_DATA, sortedJson(cleanup)).join("\n")]
     : []),
   ...(reviewFix
     ? [
         [
           `${REVIEW_FIX}${digestOf(reviewFix)}`,
-          ...dataTrailers(FIX_DATA, stableValue(reviewFix)),
+          ...dataTrailers(FIX_DATA, sortedJson(reviewFix)),
         ].join("\n"),
       ]
     : []),

@@ -1,33 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/json.ts";
+import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
+import { documentKind, lintDocument } from "./claims-lint.ts";
 import { reviewId } from "./domain/ids.ts";
-import { specStatusLine, withSpecApproval } from "./domain/spec.ts";
-import { stableValue } from "./domain/stable-value.ts";
+import { withSpecApproval } from "./domain/spec.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
+import type { DirectFieldSpec } from "./input.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import {
-  fixPlan,
-  documentKind,
-  lintArtifact,
-  lintLine,
-  lintDocument,
-  lintContextMapFile,
-} from "./lint.ts";
+import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import { binding, rowsOf, validateRecord } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import {
+  binding,
+  EDIT_INPUT_FIELDS,
+  rowsOf,
+  validateEditInput,
+} from "./records.ts";
+import type { EditInput, Fold, LedgerRecord } from "./records.ts";
 import { reviewDirectory, savedRounds, valueOrRefuse } from "./review-state.ts";
 
 /** The artifact hash that the latest completed round of a review snapshotted as its target. */
@@ -91,13 +90,7 @@ const lintBound = (fold: Fold, file: string, repositoryRoot: string) =>
 const appendLintEdit = async (
   session: string,
   artifactPath: string,
-  fields: {
-    class: string;
-    affects: string[];
-    rationale: string;
-    diffRef: string;
-    before?: string;
-  },
+  fields: EditInput,
   deps: LockDeps
 ) =>
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
@@ -112,9 +105,9 @@ const appendLintEdit = async (
 
     const { kind: artifact, hash: after } = value;
 
-    const bound = artifact === "context" ? undefined : current?.[artifact];
+    const bound = current?.[artifact];
 
-    if (artifact === "context" || bound === undefined) {
+    if (bound === undefined) {
       throw new ToolError(
         1,
         "invalid-record",
@@ -167,7 +160,7 @@ const appendLintEdit = async (
         ...details,
       };
 
-      if (stableValue(previous.data) === stableValue(candidate)) {
+      if (sortedJson(previous.data) === sortedJson(candidate)) {
         return {
           value,
           edit: {
@@ -250,10 +243,10 @@ const appendLintEdit = async (
 
 // SECTION: Lint modes
 // Each mode bars the flags of the others; a plain artifact lint takes only the edit flags.
-const DIRECT_EDIT = [
+const DIRECT_EDIT: readonly DirectFieldSpec[] = [
   { flag: "class", key: "class" },
   { flag: "rationale", key: "rationale" },
-  { flag: "affects", key: "affects" },
+  { flag: "affects", key: "affects", list: true },
   { flag: "diff-ref", key: "diffRef" },
 ];
 
@@ -368,7 +361,6 @@ const confirmSpec = async (
 
     const file = fs.realpathSync(artifactPath);
     const source = fs.readFileSync(file, "utf-8");
-    const status = specStatusLine(source);
 
     const stamped = withSpecApproval(
       source,
@@ -376,7 +368,7 @@ const confirmSpec = async (
       new Date(ctx.deps.clock()).toISOString().slice(0, 10)
     );
 
-    // `artifactHash` is the hash authority: refuse before any record if the stamp would move it.
+    // A line separator in the quote would end the Status line, so refuse before any record if the stamp moves the hash.
     if (artifactHash("spec", stamped) !== value.hash) {
       throw refuse("would change the spec hash; drop line separators");
     }
@@ -389,7 +381,7 @@ const confirmSpec = async (
       data: { spec: value.hash },
     });
 
-    const needsStamp = specStatusLine(stamped) !== status;
+    const needsStamp = stamped !== source;
 
     if (needsStamp) {
       writeAtomic(file, stamped);
@@ -398,23 +390,6 @@ const confirmSpec = async (
     return { value, confirm, stamped: needsStamp };
   });
 };
-
-interface LintEditFields {
-  class: string;
-  affects: string[];
-  rationale: string;
-  diffRef: string;
-  before?: string;
-}
-
-const isLintEditFields = (value: unknown): value is LintEditFields =>
-  isRecord(value) &&
-  typeof value["class"] === "string" &&
-  Array.isArray(value["affects"]) &&
-  value["affects"].every((item) => typeof item === "string") &&
-  typeof value["rationale"] === "string" &&
-  typeof value["diffRef"] === "string" &&
-  (value["before"] === undefined || typeof value["before"] === "string");
 
 const readLintEditFields = (ctx: HandlerContext) => {
   const input = readJsonPayload(ctx, {
@@ -438,55 +413,25 @@ const readLintEditFields = (ctx: HandlerContext) => {
     );
   }
 
-  // A direct flag carries the affected IDs as one comma-separated string.
-  const fields =
-    typeof ctx.values["affects"] === "string"
-      ? {
-          ...input,
-          affects: ctx.values["affects"].split(",").map((id) => id.trim()),
-        }
-      : input;
-
-  const allowed = ["class", "affects", "rationale", "diffRef", "before"];
-  const unknownKey = Object.keys(fields).find((key) => !allowed.includes(key));
+  const unknownKey = Object.keys(input).find(
+    (key) => !EDIT_INPUT_FIELDS.includes(key)
+  );
 
   if (unknownKey !== undefined) {
     throw new ToolError(
       1,
       "invalid-input",
-      `Unknown --edit field: ${unknownKey}. Allowed fields: ${allowed.join(", ")}.`
+      `Unknown --edit field: ${unknownKey}. Allowed fields: ${EDIT_INPUT_FIELDS.join(", ")}.`
     );
   }
 
-  // The ledger supplies these fields under the session lease. Use valid placeholders to check caller fields now.
-  const placeholder = `sha256:${"0".repeat(64)}`;
-
   try {
-    validateRecord({
-      kind: "edit",
-      by: "orchestrator",
-      key: "lint-edit:plan:1",
-      data: {
-        before: placeholder,
-        ...fields,
-        artifact: "plan",
-        after: placeholder,
-      },
-    });
+    return validateEditInput(input);
   } catch (error) {
-    if (error instanceof ToolError) {
-      throw new ToolError(1, "invalid-input", error.message);
-    }
-
-    throw error;
+    throw error instanceof ToolError
+      ? new ToolError(1, "invalid-input", error.message)
+      : error;
   }
-
-  // validateRecord already refused a wrong shape; this carries that proof into the type.
-  if (!isLintEditFields(fields)) {
-    throw new ToolError(1, "invalid-input", "--edit fields are invalid");
-  }
-
-  return fields;
 };
 
 /** The `lint run` grammar; its positional refusal quotes it. */
@@ -554,6 +499,7 @@ export const lintRun = async (ctx: HandlerContext) => {
   let checked: (
     | Awaited<ReturnType<typeof appendLintEdit>>
     | Awaited<ReturnType<typeof confirmSpec>>
+    | { value: Awaited<ReturnType<typeof lintContextMapFile>> }
   ) & { fixed?: string[] };
 
   try {
@@ -574,11 +520,13 @@ export const lintRun = async (ctx: HandlerContext) => {
     } else {
       const { repositoryRoot } = manifest;
 
-      checked = {
-        value: isContext
-          ? await lintContextMapFile(deps, artifactPath, repositoryRoot)
-          : lintBound(foldLedger(session), artifactPath, repositoryRoot),
-      };
+      checked = isContext
+        ? {
+            value: await lintContextMapFile(deps, artifactPath, repositoryRoot),
+          }
+        : {
+            value: lintBound(foldLedger(session), artifactPath, repositoryRoot),
+          };
     }
   } catch (error) {
     throw withBrief ? inStep(error, "edit") : error;

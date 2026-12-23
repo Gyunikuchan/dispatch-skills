@@ -1,13 +1,15 @@
-import { goodName, loadConfig } from "../../lib/config.ts";
+import { configProblems, goodName, readConfig } from "../../lib/config.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
-import type { Level } from "../../lib/level.ts";
-import { normalizePlatform } from "../../lib/platform-registry.ts";
 import { hostSandboxed } from "../../lib/platform.ts";
 import { parsePins, resolveRoster, slotRoute } from "../../policy/roster.ts";
-import type { Pins, Roster, Underfill } from "../../policy/roster.ts";
-import { reviewPhase } from "../domain/ids.ts";
+import type {
+  Pins,
+  Roster,
+  RosterInput,
+  Underfill,
+} from "../../policy/roster.ts";
 import type { CliDeps, HandlerContext } from "../handler.ts";
-import { isPhaseTable, isReasoningTable, present } from "../narrow.ts";
+import { present } from "../narrow.ts";
 import { clipBytes, ToolError } from "../output.ts";
 import type { fallbacksOf } from "./store.ts";
 
@@ -56,24 +58,32 @@ const readOverrides = (values: HandlerContext["values"]) => {
   return overrides;
 };
 
+/** The reasoning table that staffs a fan-out, which cannot run without a valid config. */
+const reasoningOf = (skillRoot: string) => {
+  const file = readConfig(skillRoot);
+
+  if (file.state !== "ok") {
+    throw new Error(configProblems(file).join(" "));
+  }
+
+  return file.config.reasoning;
+};
+
 const SINGLE_PLATFORM_MODEL =
   "--model needs --pins naming one platform, or reasoning with one platform";
 
 // A platform-specific model ID must never reach another platform or a fallback reserve; returns the one platform that may take it.
-const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
+const assertModelPinnable = (
+  pins: Pins | null,
+  reasoning: RosterInput["reasoning"]
+) => {
   if (pins?.kind === "platforms" && pins.keys.length === 1) {
     return present(pins.keys[0], "the pinned platform");
   }
 
-  const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
+  const [only, ...rest] = Object.keys(reasoning);
 
-  const platforms = isReasoningTable(reasoning)
-    ? new Set(Object.keys(reasoning).map(normalizePlatform))
-    : new Set<string>();
-
-  const [only] = platforms;
-
-  if (platforms.size !== 1 || only === undefined) {
+  if (only === undefined || rest.length > 0) {
     throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
@@ -87,44 +97,30 @@ const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
  */
 export const resolveLaunch = (
   values: HandlerContext["values"],
-  kind: "delegate" | "plan" | "design" | "code",
-  level: Level,
+  phase: Pick<RosterInput, "level" | "policy">,
   deps: CliDeps,
   { overridesShapeRoster }: { overridesShapeRoster: boolean }
 ) => {
   const pins = parsePinsFlag(values["pins"]);
   const overrides = readOverrides(values);
+  const reasoning = reasoningOf(deps.skillRoot);
 
   const modelPlatform =
     overrides.model === undefined
       ? undefined
-      : assertModelPinnable(pins, deps.skillRoot);
-
-  const { config } = loadConfig(deps.skillRoot);
-  const phases: unknown = config["phases"];
-  const reasoning: unknown = config["reasoning"];
-
-  if (!isReasoningTable(reasoning)) {
-    throw new ToolError(1, "invalid-input", "Config reasoning must be a table");
-  }
+      : assertModelPinnable(pins, reasoning);
 
   let roster: Roster;
 
   try {
     roster = resolveRoster({
-      level,
+      ...phase,
       reasoning,
       orchestrator: deps.orchestrator,
       liveness: deps.liveness,
       ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
       ...(pins && { pins }),
       ...(overridesShapeRoster && { overrides }),
-      ...(kind !== "delegate" && {
-        policy: present(
-          isPhaseTable(phases) ? phases : undefined,
-          "config phases"
-        )[reviewPhase(kind)],
-      }),
     });
   } catch (error) {
     throw new ToolError(1, "invalid-input", errorMessage(error));

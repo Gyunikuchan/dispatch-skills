@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { LaunchEntry } from "../lib/config-types.ts";
 import type { Level } from "../lib/level.ts";
-import { normalizePlatform } from "../lib/platform-registry.ts";
-import { hostOsOf, launchLine, summaryLaunch } from "../lib/platform.ts";
+import { hostOsOf, summaryLaunch } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
-import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
-import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
+import { resolveLevel } from "../policy/roster.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
@@ -15,8 +14,7 @@ import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readHostConfig, utilityEntry } from "./host-config.ts";
-import { isCodingTable } from "./narrow.ts";
+import { readHostConfig, withLaunch } from "./host-config.ts";
 import {
   capSummary,
   clipBytes,
@@ -26,19 +24,17 @@ import {
 import { renderTemplate } from "./template-blocks.ts";
 
 interface LaunchValues {
-  model: string[] | null;
+  model: readonly string[] | null;
   effort: string | null;
   launchAs: string | null;
 }
 
-export const launchValues = (
-  resolved: ResolvedSubagent | ResolvedUtility | undefined
-) =>
-  resolved
+const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
+  entry
     ? {
-        model: resolved.models,
-        effort: resolved.effort,
-        launchAs: launchLine(resolved.models, resolved.effort),
+        model: entry.models,
+        effort: entry.effort,
+        launchAs: withLaunch(entry).launchAs,
       }
     : { model: null, effort: null, launchAs: null };
 
@@ -90,42 +86,21 @@ export const briefSummary = (
   return heading + launch + ending;
 };
 
-/** Launch values from the `coding` table at the ledger level for a lead or writer; null values when the host or config does not resolve. */
-export const codingLaunchValues = (
-  config: ReturnType<typeof readHostConfig>["config"],
-  host: string | undefined,
-  level: Level
-) => {
-  if (config === null || host === undefined || host === "") {
-    return launchValues(undefined);
-  }
-
-  const normalized = normalizePlatform(host);
-  const section = config["coding"];
-  const codingTable = isCodingTable(section) ? section : undefined;
-
-  const key =
-    codingTable === undefined
-      ? undefined
-      : Object.keys(codingTable).find(
-          (candidate) => normalizePlatform(candidate) === normalized
-        );
-
-  const entry =
-    key !== undefined && codingTable !== undefined
-      ? resolveLevel(codingTable[key], level)
-      : undefined;
-
-  return launchValues(entry ? resolveSubagent(entry) : undefined);
-};
-
 /** The host config, utility entry and launch values of one worker render; an invalid config refuses here, so call it before the render's first write or launch. */
 export const resolveHost = (ctx: HandlerContext) => {
   const host = ctx.deps.orchestrator?.platform;
   const { config, warnings } = readHostConfig(ctx.deps.skillRoot, host);
-  const utility = utilityEntry(config, host);
+  const utility = host && config?.utility[host];
 
-  return { host, config, warnings, utility, launch: launchValues(utility) };
+  return {
+    host,
+    warnings,
+    utility,
+    launch: launchValues(utility),
+    /** Launch values of a lead or writer from the host's `coding` entry at `level`. */
+    codingLaunch: (level: Level) =>
+      launchValues(host && resolveLevel(config?.coding[host], level)),
+  };
 };
 
 export type Resolved = ReturnType<typeof resolveHost>;
@@ -148,9 +123,7 @@ export const dispatchRulesFor = (
     platform: ctx.deps.orchestrator?.platform ?? null,
     hostOs: hostOsOf(ctx.deps),
     diagnostics: diagnosticsOn(ctx.deps.skillRoot),
-    utility: utility
-      ? { launchAs: launchLine(utility.models, utility.effort) }
-      : null,
+    utility: utility ? withLaunch(utility) : null,
   });
 
 export const templatesDir = (skillRoot: string) =>
@@ -216,6 +189,13 @@ export const writeBrief = (
   fs.writeFileSync(file, text);
   ctx.deps.launch?.(role, file);
 };
+
+/** Research explorer inline reply size limit rendered into the explorer brief. */
+export const RESEARCH_REPLY_LIMIT = 8192;
+
+// One byte of reading per token of `context-limit`: on 330 Claude-host launches, startup plus 0.66 tokens per byte read put a 150 KB launch near 147,000 tokens.
+export const readingBudget = (contextLimit: number) =>
+  `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
 /** Writes the next brief of `kind` and builds its reply. Without `launch` the reply names no model, because the child takes it from its parent. */
 export const publishBrief = (

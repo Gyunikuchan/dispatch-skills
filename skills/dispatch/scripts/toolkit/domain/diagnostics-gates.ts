@@ -1,17 +1,13 @@
 import { TABLES } from "../../lib/config.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
-import { isNonBlank, isRecord as record } from "../../lib/json.ts";
+import { isNonBlank, isRecord as record, isCount } from "../../lib/json.ts";
 import { LEVELS } from "../../lib/level.ts";
 import { isIsoDate, pricingProblems } from "../../lib/pricing.ts";
 import { validSessionId } from "../../lib/session.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
-import {
-  baseCounters,
-  count as safeCount,
-  hasUsageTokens,
-} from "../../lib/usage/read.ts";
+import { baseCounters, hasUsageTokens } from "../../lib/usage/read.ts";
 import {
   addCounters,
   BANDS,
@@ -284,9 +280,9 @@ const copilotOf = (value: unknown) =>
     ? copilotDetails(value, value["billing"])
     : undefined;
 
-const count = (v: unknown) => (safeCount(v) ? v : undefined);
+const count = (v: unknown) => (isCount(v) ? v : undefined);
 
-const positiveCount = (v: unknown) => (safeCount(v) && v > 0 ? v : undefined);
+const positiveCount = (v: unknown) => (isCount(v) && v > 0 ? v : undefined);
 
 const millis = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0
@@ -742,7 +738,7 @@ const configValue = (v: unknown, depth: number): JsonValue => {
 };
 
 const isLifecycleMs = (x: unknown): x is number =>
-  Number.isSafeInteger(x) && Number(x) >= 0 && Number(x) <= 2_147_483_647;
+  isCount(x) && x <= 2_147_483_647;
 
 /** Exact-shape rows only; invalid rows are dropped rather than clamped into success, and each step appears once. */
 const lifecycleOf = (v: unknown) => {
@@ -1323,9 +1319,9 @@ const recoverySelectionDetails = (value: JsonObject) => {
     review === "code-integration" &&
     typeof targetHash === "string" &&
     /^[0-9a-f]{64}$/u.test(targetHash) &&
-    safeCount(round) &&
+    isCount(round) &&
     round >= 1 &&
-    safeCount(generation) &&
+    isCount(generation) &&
     generation >= 1;
 
   return valid
@@ -1350,7 +1346,7 @@ const recoveryExecutionDetails = (
   for (const key of ["reused", "launched", "unresolved"] as const) {
     const n = value[key];
 
-    if (safeCount(n) && n <= 1_000_000) {
+    if (isCount(n) && n <= 1_000_000) {
       result[key] = n;
     }
   }

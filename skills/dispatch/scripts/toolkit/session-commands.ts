@@ -4,7 +4,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
+import { sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -39,9 +41,8 @@ import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
-import type { CliDeps, HandlerContext, Phases } from "./handler.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
 import { designGates, incrementBoard } from "./increments.ts";
@@ -94,8 +95,8 @@ const verifySeededSession = (
 
     if (
       found === undefined ||
-      stableValue([found.by, found.quote, stored]) !==
-        stableValue([seed.by, seed.quote, seed.data])
+      sortedJson([found.by, found.quote, stored]) !==
+        sortedJson([seed.by, seed.quote, seed.data])
     ) {
       throw mismatch(`${dir} holds a different ${seed.kind} record`);
     }
@@ -290,8 +291,6 @@ export const seedIncrement = async ({
           repositoryRoot: repo,
           sessionTitle: safeTitle(title),
           createdAt: instant,
-          lastUsedAt: instant,
-          location: "workspace",
           host,
           increment,
           objective,
@@ -378,7 +377,7 @@ const describeSession = (dir: string) => {
     folderName: name,
     objective: manifest ? (manifest.objective ?? manifest.sessionTitle) : null,
     ...(manifest?.host !== undefined && { host: manifest.host }),
-    lastUsedAt: manifest?.lastUsedAt ?? null,
+    lastUsedAt: manifest?.createdAt ?? null,
     status: null,
   };
 

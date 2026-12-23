@@ -1,10 +1,9 @@
 import { criterionHeading, isRequirementId } from "./ids.ts";
 import { sectionRanges } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import type { Criterion } from "./plan-draft.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
-import type { EvidenceClass, LintDefect } from "./types.ts";
+import type { EvidenceClass, LintDefect, PlanCriterion } from "./types.ts";
 
 const EVIDENCE: readonly EvidenceClass[] = ["check", "review", "inspect"];
 
@@ -41,32 +40,11 @@ const readNote = (text: string) => {
   };
 };
 
-const startCriterion = (
-  text: string,
-  line: number,
-  ids: Set<string>,
-  out: LintDefect[]
-) => {
-  const id = criterionHeading(text);
+/** The ID and note of a `[SC#]` line; null without an ID, which leaves nothing to map or prove. */
+const readHead = (text: string, line: number, out: LintDefect[]) => {
+  const heading = criterionHeading(text);
 
-  const base: Criterion = {
-    id: "",
-    title: text,
-    line,
-    satisfies: [],
-    evidence: null,
-    review: null,
-    reviews: [],
-    enforcementInfeasibility: null,
-    draft: {
-      integration: null,
-      reviewLines: [],
-      critical: CRITICAL.test(text),
-      valid: false,
-    },
-  };
-
-  if (!id) {
+  if (!heading) {
     out.push(
       lint(
         "criterion-id",
@@ -75,22 +53,19 @@ const startCriterion = (
       )
     );
 
-    return base;
+    return null;
   }
 
-  if (ids.has(id.id)) {
-    out.push(lint("duplicate-id", line, `Duplicate criterion ${id.id}.`));
-  }
+  const { id } = heading;
+  const { title, satisfies, evidenceRaw } = readNote(heading.title);
+  const traced = satisfies.length > 0 && satisfies.every(isRequirementId);
 
-  ids.add(id.id);
-  const { title, satisfies, evidenceRaw } = readNote(id.title);
-
-  if (!satisfies.length || satisfies.some((item) => !isRequirementId(item))) {
+  if (!traced) {
     out.push(
       lint(
         "missing-satisfies",
         line,
-        `Criterion ${id.id} requires REQ-<n> IDs before · in its trailing (REQ-<n> · <class>).`
+        `Criterion ${id} requires REQ-<n> IDs before · in its trailing (REQ-<n> · <class>).`
       )
     );
   }
@@ -104,87 +79,80 @@ const startCriterion = (
         line,
         evidenceRaw !== null && evidenceRaw !== ""
           ? `Unknown Evidence class "${evidenceRaw}"; accepted classes are ${EVIDENCE.join(", ")}.`
-          : `Criterion ${id.id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE.join(", ")}.`
+          : `Criterion ${id} requires an Evidence class in its trailing (REQ-<n> · <class>): ${EVIDENCE.join(", ")}.`
       )
     );
   }
 
-  return {
-    ...base,
-    id: id.id,
-    title,
-    satisfies: satisfies.every(isRequirementId) ? satisfies : [],
-    evidence,
-    draft: { ...base.draft, valid: true },
-  };
+  return { id, title, satisfies: traced ? satisfies : [], evidence };
 };
 
-const readField = (
-  current: Criterion,
-  name: string,
-  value: string,
-  line: number
-) => {
-  switch (name.toLowerCase()) {
-    case "review": {
-      current.review = value;
-      current.reviews.push(value);
-      current.draft.reviewLines.push(line);
-      break;
+interface Field {
+  name: string;
+  value: string;
+  line: number;
+}
+
+/** The fields beneath a criterion line; any other line is a defect, so a retired syntax fails at its first line. */
+const readFields = (lines: readonly StructuralLine[], out: LintDefect[]) =>
+  lines.flatMap(({ text, line }): Field[] => {
+    const [, name, value = ""] = FIELD.exec(text) ?? [];
+
+    if (name !== undefined) {
+      return [{ name: name.toLowerCase(), value: value.trim(), line }];
     }
 
-    case "integration": {
-      current.draft.integration = value;
-      break;
+    if (text.trim()) {
+      out.push(
+        lint(
+          "criterion-format",
+          line,
+          `Unexpected line in Success Criteria: "${text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
+        )
+      );
     }
 
-    default: {
-      if (value) {
-        current.enforcementInfeasibility = value;
-      }
-    }
-  }
-};
+    return [];
+  });
 
-/** Reads each criterion line and the indented fields beneath it; any other line is a defect, so a retired syntax fails at its first line. */
-const readCriteria = (
-  section: readonly StructuralLine[],
+const parseCriterion = (
+  text: string,
+  head: StructuralLine,
+  body: readonly StructuralLine[],
   out: LintDefect[]
-) => {
-  const started: Criterion[] = [];
-  const ids = new Set<string>();
-  let current: Criterion | null = null;
+): PlanCriterion | null => {
+  const { line } = head;
+  const read = readHead(text, line, out);
+  const fields = readFields(body, out);
 
-  for (const entry of section) {
-    if (!entry.text.trim()) {
-      continue;
-    }
-
-    const item = ITEM.exec(entry.text)?.[1];
-
-    if (item !== undefined) {
-      current = startCriterion(item, entry.line, ids, out);
-      started.push(current);
-      continue;
-    }
-
-    const field = FIELD.exec(entry.text);
-
-    if (current && field?.[1] !== undefined) {
-      readField(current, field[1], (field[2] ?? "").trim(), entry.line);
-      continue;
-    }
-
-    out.push(
-      lint(
-        "criterion-format",
-        entry.line,
-        `Unexpected line in Success Criteria: "${entry.text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
-      )
-    );
+  if (read === null) {
+    return null;
   }
 
-  return { started, ids };
+  const reviews = fields.filter(({ name }) => name === "review");
+
+  const criterion = {
+    ...read,
+    line,
+    reviews: reviews.map(({ value }) => value),
+    enforcementInfeasibility:
+      fields.findLast(
+        ({ name, value }) =>
+          name === "enforcement infeasibility" && value !== ""
+      )?.value ?? null,
+    integration:
+      fields.findLast(({ name }) => name === "integration")?.value ?? null,
+    source: [
+      head,
+      ...body.filter((entry) => entry.fenced || entry.text.trim() !== ""),
+    ]
+      .map(({ original }) => original)
+      .join("\n"),
+  };
+
+  reviewDefects(criterion, reviews, CRITICAL.test(text), out);
+
+  return criterion;
 };
 
 export const parseCriteria = (
@@ -219,16 +187,36 @@ export const parseCriteria = (
     return [];
   }
 
-  const { started, ids } = readCriteria(
-    lines.slice(range.start + 1, range.end),
-    out
-  );
+  const section = lines.slice(range.start + 1, range.end);
 
-  for (const criterion of started) {
-    reviewDefects(criterion, out);
+  const starts = section.flatMap((entry, index) => {
+    const text = ITEM.exec(entry.text)?.[1];
+
+    return text === undefined ? [] : [{ index, entry, text }];
+  });
+
+  readFields(section.slice(0, starts[0]?.index), out);
+
+  const criteria: PlanCriterion[] = [];
+
+  for (const [at, { index, entry, text }] of starts.entries()) {
+    const body = section.slice(index + 1, starts[at + 1]?.index);
+    const criterion = parseCriterion(text, entry, body, out);
+
+    if (criterion === null) {
+      continue;
+    }
+
+    if (criteria.some(({ id }) => id === criterion.id)) {
+      out.push(
+        lint("duplicate-id", entry.line, `Duplicate criterion ${criterion.id}.`)
+      );
+    }
+
+    criteria.push(criterion);
   }
 
-  if (!ids.size) {
+  if (!criteria.length) {
     out.push(
       lint(
         "success-criteria",
@@ -238,7 +226,7 @@ export const parseCriteria = (
     );
   }
 
-  return started.filter((criterion) => criterion.draft.valid);
+  return criteria;
 };
 
 // Each label needs a non-empty value up to the next `;`.
@@ -258,40 +246,52 @@ const REVIEW_LABELS: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** A person or the host reads an `inspect` or `review` criterion through its `Review:` lines; a `check` criterion has the plan commands and takes no `Review:`. */
-const reviewDefects = (current: Criterion, out: LintDefect[]) => {
-  if (current.evidence === "check" && current.review !== null) {
+const reviewDefects = (
+  {
+    id,
+    line,
+    evidence,
+    enforcementInfeasibility,
+  }: Omit<PlanCriterion, "source">,
+  reviews: readonly Field[],
+  critical: boolean,
+  out: LintDefect[]
+) => {
+  const [first] = reviews;
+
+  if (evidence === "check" && first !== undefined) {
     out.push(
       lint(
         "criterion-format",
-        current.draft.reviewLines[0] ?? current.line,
-        `Criterion ${current.id} takes no Review: line; the plan commands prove a check criterion.`
+        first.line,
+        `Criterion ${id} takes no Review: line; the plan commands prove a check criterion.`
       )
     );
   }
 
   if (
-    current.evidence !== null &&
-    current.evidence !== "review" &&
-    current.enforcementInfeasibility !== null
+    evidence !== null &&
+    evidence !== "review" &&
+    enforcementInfeasibility !== null
   ) {
     out.push(
       lint(
         "criterion-format",
-        current.line,
-        `Criterion ${current.id} takes no Enforcement infeasibility: line; only a review criterion does.`
+        line,
+        `Criterion ${id} takes no Enforcement infeasibility: line; only a review criterion does.`
       )
     );
   }
 
-  if (!skipsToolEvidence(current.evidence)) {
+  if (!skipsToolEvidence(evidence)) {
     return;
   }
 
-  if (current.review === null) {
+  if (first === undefined) {
     out.push(
       lint(
         "criterion-review",
-        current.line,
+        line,
         "Review evidence requires Review: <artifact>; scenario: <scenario>; pass: <observable condition>."
       )
     );
@@ -299,25 +299,19 @@ const reviewDefects = (current: Criterion, out: LintDefect[]) => {
     return;
   }
 
-  for (const [index, review] of current.reviews.entries()) {
-    const line = current.draft.reviewLines[index] ?? current.line;
-
+  for (const review of reviews) {
     for (const [pattern, message] of REVIEW_LABELS) {
-      if (!pattern.test(review)) {
-        out.push(lint("criterion-review", line, message));
+      if (!pattern.test(review.value)) {
+        out.push(lint("criterion-review", review.line, message));
       }
     }
   }
 
-  if (
-    current.evidence === "review" &&
-    current.draft.critical &&
-    current.enforcementInfeasibility === null
-  ) {
+  if (evidence === "review" && critical && enforcementInfeasibility === null) {
     out.push(
       lint(
         "criterion-critical-review",
-        current.line,
+        line,
         "Critical correctness, safety, recovery, durability, or protocol review evidence requires Enforcement infeasibility: <reason>."
       )
     );

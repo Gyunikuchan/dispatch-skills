@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
+import { isCount } from "./json.ts";
 import { getSqlite } from "./sqlite.ts";
 
 export interface OpencodeMessage {
   depth: number;
-  sessionId?: string;
+  sessionId: string;
   createdMs: number;
   model: string | null;
   effort: string | null;
@@ -37,12 +38,8 @@ export interface OpencodeReadOptions {
   toMs: number;
   maxSessions?: number;
   maxRows?: number;
-  includeSessionIdentity?: true;
   includeUserTexts?: true;
 }
-
-const DEFAULT_MAX_SESSIONS = 256;
-const DEFAULT_MAX_ROWS = 100_000;
 
 // NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
 const USER_TEXT_BYTES = 16_384;
@@ -53,21 +50,13 @@ interface OpencodeRow {
   [field: string]: SqlCell;
 }
 
-const token = (value: SqlCell): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
 const optionalToken = (value: SqlCell): number | undefined | false => {
   if (value === null || value === undefined) {
     return undefined;
   }
 
-  return token(value) ? value : false;
+  return isCount(value) ? value : false;
 };
-
-const cap = (value: number | undefined, fallback: number) =>
-  value === undefined || !Number.isFinite(value)
-    ? fallback
-    : Math.max(0, Math.floor(value));
 
 /** OpenCode's data directory, which holds its session database. */
 export const opencodeDataDir = (
@@ -197,7 +186,7 @@ const readToolCounts = (
         const cnt = tr["tool_calls"];
 
         // Greatest, not sum: a message copied into both tables has equal counts in each.
-        if (typeof msgId === "string" && token(cnt)) {
+        if (typeof msgId === "string" && isCount(cnt)) {
           counts.set(msgId, Math.max(counts.get(msgId) ?? 0, cnt));
         }
       }
@@ -277,7 +266,7 @@ const buildMessage = (
   const { output } = row;
   const messageDepth = depths.get(sessionId);
 
-  if (messageDepth === undefined || !token(createdMs)) {
+  if (messageDepth === undefined || !isCount(createdMs)) {
     return null;
   }
 
@@ -286,7 +275,7 @@ const buildMessage = (
     return "unrecorded";
   }
 
-  if (!token(input) || !token(output)) {
+  if (!isCount(input) || !isCount(output)) {
     return null;
   }
 
@@ -306,7 +295,7 @@ const buildMessage = (
 
   return {
     depth: messageDepth,
-    ...(options.includeSessionIdentity && { sessionId }),
+    sessionId,
     createdMs,
     model:
       typeof providerId === "string" && typeof modelId === "string"
@@ -331,8 +320,7 @@ export const readOpencodeMessages: (
 ) => OpencodeRead = (dbPath, rootSessionId, options) => {
   // A read-only open of a missing file must not create it; stat keeps the native ENOENT code for callers.
   fs.statSync(dbPath);
-  const maxSessions = cap(options.maxSessions, DEFAULT_MAX_SESSIONS);
-  const maxRows = cap(options.maxRows, DEFAULT_MAX_ROWS);
+  const { maxSessions = 256, maxRows = 100_000 } = options;
   const { DatabaseSync } = getSqlite();
   const db = new DatabaseSync(dbPath, { readOnly: true });
 
@@ -418,7 +406,7 @@ export const readOpencodeMessages: (
         : {
             userMessageTimes: userRows
               .map((r) => r["time_created"])
-              .filter(token),
+              .filter(isCount),
           }),
       ...(userTexts !== undefined && { userTexts }),
     };

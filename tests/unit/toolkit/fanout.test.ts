@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { PhasePolicy } from "../../../skills/dispatch/scripts/lib/config-types.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   lastSeq,
@@ -20,10 +21,7 @@ import type {
   ModeId,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type {
-  PhasePolicy,
-  RosterSlot,
-} from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { RosterSlot } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
@@ -64,15 +62,24 @@ const docRows = (
   prefix = ".state/quota/"
 ) => readDb(f.session, (db) => listDocs(db, store, prefix));
 
-/** The roster a launch of `kind` resolves; only a delegate's overrides shape it. */
+type LaunchArgs = Parameters<typeof resolveLaunch>;
+
+/** The roster that a review launch resolves; its overrides shape no slot. */
 const rosterOf = (
   f: ReturnType<typeof sessionFixture>,
-  kind: Parameters<typeof resolveLaunch>[1],
-  values: Parameters<typeof resolveLaunch>[0] = {},
-  level: Parameters<typeof resolveLaunch>[2] = "medium"
+  phase: Partial<LaunchArgs[1]> = {},
+  values: LaunchArgs[0] = {}
 ) =>
-  resolveLaunch(values, kind, level, f.deps, {
-    overridesShapeRoster: kind === "delegate",
+  resolveLaunch(values, { level: "medium", ...phase }, f.deps, {
+    overridesShapeRoster: false,
+  }).roster;
+
+const delegateRosterOf = (
+  f: ReturnType<typeof sessionFixture>,
+  values: LaunchArgs[0]
+) =>
+  resolveLaunch(values, { level: "medium" }, f.deps, {
+    overridesShapeRoster: true,
   }).roster;
 
 /** Cooldown observation rows: every quota row except the generation markers. */
@@ -916,17 +923,21 @@ test("fan-out native-only roster remains available on its host", () => {
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
         reasoning: {
-          codex: { nativeSubagentsOnly: true, targets: [{ medium: {} }] },
-        },
-        phases: {
-          "plan-review": { targets: { medium: 1 }, rounds: { medium: 2 } },
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ medium: { model: "native", effort: "high" } }],
+          },
         },
       })
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "codex", model: null };
     f.deps.liveness = { codex: false };
-    const roster = rosterOf(f, "plan");
+
+    const roster = rosterOf(f, {
+      policy: { targets: { medium: 1 }, rounds: { medium: 2 } },
+    });
+
     assert.equal(roster.rounds, 2);
     assert.equal(roster.targets.length, 1);
     assert.equal(defined(roster.targets[0]).native, true);
@@ -944,15 +955,15 @@ test("resolveLaunch staffs one round for a partial code-review block and for a z
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "opencode", model: null };
 
-    const staffed = (level: "low" | "medium", review: PhasePolicy) => {
-      fs.writeFileSync(
-        path.join(skillRoot, "config.jsonc"),
-        JSON.stringify({
-          reasoning: { codex: { targets: [{ low: { model: "x" } }] } },
-          phases: { "code-review": review },
-        })
-      );
-      const roster = rosterOf(f, "code", {}, level);
+    fs.writeFileSync(
+      path.join(skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: { codex: { targets: [{ low: { model: "x" } }] } },
+      })
+    );
+
+    const staffed = (level: "low" | "medium", policy: PhasePolicy) => {
+      const roster = rosterOf(f, { level, policy });
 
       return [roster.rounds, roster.targets.length];
     };
@@ -972,7 +983,7 @@ test("resolveLaunch staffs one round for a partial code-review block and for a z
   }
 });
 
-test("resolveLaunch for delegate ignores phases and forwards model and effort overrides", () => {
+test("resolveLaunch without a phase policy staffs one round and forwards model and effort overrides", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -989,16 +1000,11 @@ test("resolveLaunch for delegate ignores phases and forwards model and effort ov
             ],
           },
         },
-        phases: {
-          "plan-review": { targets: { medium: 0 }, rounds: { medium: 0 } },
-        },
       })
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "opencode", model: null };
-    assert.equal(rosterOf(f, "plan").targets.length, 0);
-
-    const plain = rosterOf(f, "delegate");
+    const plain = rosterOf(f);
     assert.equal(plain.rounds, 1);
     assert.deepEqual(
       [...plain.targets, ...plain.reserves].map((s) => [s.model, s.effort]),
@@ -1008,7 +1014,7 @@ test("resolveLaunch for delegate ignores phases and forwards model and effort ov
       ]
     );
 
-    const overridden = rosterOf(f, "delegate", {
+    const overridden = delegateRosterOf(f, {
       model: "m",
       effort: "low",
     });
@@ -1040,21 +1046,24 @@ test("resolveLaunch applies pins and maps invalid pin errors to invalid-input", 
           codex: { targets: [{ medium: { model: "x" } }] },
           agy: { targets: [{ medium: { model: "a" } }] },
         },
-        phases: {
-          "plan-review": { targets: { medium: 1 }, rounds: { medium: 2 } },
-        },
       })
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "opencode", model: null };
     f.deps.liveness = { claude: true, codex: true, agy: true };
+
+    const pinned = (pins: string) =>
+      rosterOf(
+        f,
+        { policy: { targets: { medium: 1 }, rounds: { medium: 2 } } },
+        { pins }
+      );
+
     assert.equal(parsePinsFlag(undefined), null);
-    assert.equal(rosterOf(f, "plan", { pins: "(all)" }).targets.length, 3);
-    assert.equal(rosterOf(f, "plan", { pins: "(2)" }).targets.length, 2);
+    assert.equal(pinned("(all)").targets.length, 3);
+    assert.equal(pinned("(2)").targets.length, 2);
     assert.deepEqual(
-      rosterOf(f, "plan", { pins: "(codex,agy)" }).targets.map(
-        (s) => s.platform
-      ),
+      pinned("(codex,agy)").targets.map((s) => s.platform),
       ["codex", "agy"]
     );
     assert.throws(
@@ -1063,21 +1072,9 @@ test("resolveLaunch applies pins and maps invalid pin errors to invalid-input", 
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
     assert.throws(
-      () => rosterOf(f, "plan", { pins: "(unknown)" }),
+      () => pinned("(unknown)"),
       (e: unknown) =>
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
-    );
-    fs.writeFileSync(
-      path.join(skillRoot, "config.jsonc"),
-      JSON.stringify({ reasoning: [] })
-    );
-    assert.throws(
-      () => rosterOf(f, "delegate"),
-      (e: unknown) =>
-        e instanceof ToolError &&
-        e.exit === 1 &&
-        e.reason === "invalid-input" &&
-        e.message === "Config reasoning must be a table"
     );
   } finally {
     f.cleanup();
@@ -3491,18 +3488,19 @@ test("underfill names the sandbox gap through resolveLaunch and the note", () =>
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
         reasoning: {
-          opencode: { targets: [{ medium: {} }] },
-          codex: { targets: [{ medium: {} }] },
-        },
-        phases: {
-          "plan-review": { targets: { medium: 1 }, rounds: { medium: 1 } },
+          opencode: { targets: [{ medium: { model: "o" } }] },
+          codex: { targets: [{ medium: { model: "c" } }] },
         },
       })
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.sandboxSupported = { opencode: false };
-    const roster = rosterOf(f, "plan");
+
+    const roster = rosterOf(f, {
+      policy: { targets: { medium: 1 }, rounds: { medium: 1 } },
+    });
+
     assert.deepEqual(
       roster.targets.map((item) => item.slot),
       ["codex[0]"]
@@ -6869,17 +6867,18 @@ test("a launchable native returns first and defers unrelated orphans while forwa
 });
 
 test("host voice launches native for every nativeSubagentsOnly value", async () => {
-  for (const only of [true, false, undefined] as const) {
-    const delegate = {
-      targets: [{ low: { model: "m" } }],
-      ...(only !== undefined && { nativeSubagentsOnly: only }),
-    };
-
+  for (const only of [true, false]) {
     const roster = resolveRoster({
       level: "low",
       reasoning: {
-        claude: delegate,
-        agy: { targets: [{ low: { model: "a" } }] },
+        claude: {
+          targets: [{ low: { model: "m" } }],
+          nativeSubagentsOnly: only,
+        },
+        agy: {
+          targets: [{ low: { model: "a" } }],
+          nativeSubagentsOnly: false,
+        },
       },
       policy: { rounds: { low: 1 }, targets: { low: 2 } },
       orchestrator: { platform: "claude" },
@@ -6892,16 +6891,17 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
 
     assert.ok(
       hasHost,
-      `roster keeps host for only=${String(only)}: ${JSON.stringify(roster)}`
+      `roster keeps host for only=${only}: ${JSON.stringify(roster)}`
     );
     const f = sessionFixture({ memory: true });
 
     try {
       f.deps.orchestrator = { platform: "claude", model: null };
-      const dir = path.join(f.session, `host-native-${String(only)}`);
+      const dir = path.join(f.session, `host-native-${only}`);
 
-      const slotDef =
-        only === true ? slot("claude", "good", false, true) : slot("claude");
+      const slotDef = only
+        ? slot("claude", "good", false, true)
+        : slot("claude");
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const outcomes = await fanOut(
@@ -6918,9 +6918,9 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
       assert.equal(
         outcomes[0]?.state,
         "native",
-        `native descriptor for only=${String(only)}`
+        `native descriptor for only=${only}`
       );
-      assert.equal(f.launches.length, 0, `no CLI for only=${String(only)}`);
+      assert.equal(f.launches.length, 0, `no CLI for only=${only}`);
     } finally {
       f.cleanup();
     }

@@ -353,6 +353,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const okFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 10_000,
         model: "opencode-go/m1",
@@ -362,6 +363,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
         reasoning: 2,
       },
       {
+        sessionId: "ses_1",
         depth: 1,
         createdMs: 15_000,
         model: "opencode-go/m1",
@@ -385,6 +387,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const truncatedFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 12_000,
         model: "m",
@@ -406,6 +409,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const skippedFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 12_000,
         model: "m",
@@ -448,6 +452,7 @@ const unrecordedRead = (over: Partial<OpencodeRead> = {}) =>
       fs: makeFs(() => ({
         messages: [
           {
+            sessionId: "ses_0",
             depth: 0,
             createdMs: 12_000,
             model: "m",
@@ -487,6 +492,7 @@ test("opencode delegate keeps the usage of a read whose only defect is an unreco
 
 test("opencode delegate drops the usage of an unrecorded step read with any other defect", () => {
   const invalid = {
+    sessionId: "ses_0",
     depth: 0,
     createdMs: 12_000,
     model: "m",

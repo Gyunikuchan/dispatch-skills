@@ -1,7 +1,13 @@
 import path from "node:path";
 
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
+import {
+  isCount,
+  isNonBlank,
+  isPositiveInteger,
+  isRecord,
+  sortedJson,
+} from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isUserLevel, LEVELS } from "../lib/level.ts";
 import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
@@ -41,7 +47,6 @@ import {
   RULINGS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError, clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
@@ -158,10 +163,7 @@ const integer = check("an integer", isInteger);
 const bool = check("a boolean", (value) => typeof value === "boolean");
 const string = check("a string", isString);
 
-const seq = check(
-  "a non-negative integer",
-  (value): value is number => isInteger(value) && value >= 0
-);
+const seq = check("a non-negative integer", isCount);
 
 const launch = check("a positive ledger seq", isPositiveInteger);
 const positive = check("a positive integer", isPositiveInteger);
@@ -295,6 +297,23 @@ export type ReviewFix = Parsed<typeof reviewFix>;
 
 export const validateReviewFix = (input: unknown) =>
   reviewFix.parse(input, "reviewFix");
+
+// The caller of `lint run --edit` authors these; the append derives the artifact and the hashes, except a first `before`.
+const authoredEdit = {
+  class: choice("non-intent", "intent", "dependency", "discard"),
+  affects: array,
+  rationale: text,
+  diffRef: text,
+};
+
+const editInput = { ...authoredEdit, before: optional(hash) };
+
+export type EditInput = FieldData<typeof editInput>;
+
+export const EDIT_INPUT_FIELDS = Object.keys(editInput);
+
+export const validateEditInput = (input: unknown) =>
+  nested(editInput).parse(input, "data");
 
 const specPath = check(
   "a repository-relative path with forward slashes, no `..` segment and no scheme",
@@ -853,10 +872,7 @@ const LEDGER_KINDS = {
       artifact: choice(...ARTIFACT_KINDS),
       before: hash,
       after: hash,
-      class: choice("non-intent", "intent", "dependency", "discard"),
-      affects: array,
-      rationale: text,
-      diffRef: text,
+      ...authoredEdit,
     },
     key: "required",
   },
@@ -1392,4 +1408,4 @@ const phaseData = (
 };
 
 export const defaultKey = (record: RecordInput): string =>
-  `sha256:${sha256(stableValue({ kind: record.kind, data: record.data }))}`;
+  `sha256:${sha256(sortedJson({ kind: record.kind, data: record.data }))}`;

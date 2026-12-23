@@ -9,7 +9,7 @@ import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
-import { selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
+import { selectTaskBrief, taskMarkdown } from "./domain/plan-views.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { latestCleanup } from "./evidence.ts";
@@ -299,10 +299,7 @@ export const captureReviewTarget = async (
       summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
     }
   } else if (target === "task") {
-    const planPath = requireBoundPlan(
-      current,
-      "Review of a task needs a bound plan"
-    );
+    requireBoundPlan(current, "Review of a task needs a bound plan");
 
     const launch = launches(current, requested).findLast(
       (entry) => "finished" in entry
@@ -325,10 +322,7 @@ export const captureReviewTarget = async (
       throw new ToolError(1, "invalid-input", `Unknown task ${requested}`);
     }
 
-    summary = taskMarkdown(
-      fs.readFileSync(path.resolve(manifest.repositoryRoot, planPath), "utf-8"),
-      brief
-    );
+    summary = taskMarkdown(brief);
   } else {
     if (target === "worktree") {
       ({ base, head } = await worktreeSnapshot(deps, cwd, session));

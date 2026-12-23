@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { PhasePolicy } from "../policy/roster.ts";
+import type { PhasePolicy } from "../lib/config-types.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import type { ParsedDesign } from "./domain/types.ts";
 import { confirmGate, designApprovalCurrent } from "./gates.ts";

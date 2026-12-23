@@ -138,8 +138,6 @@ const NO_MANIFEST: Manifest = {
   repositoryRoot: path.resolve("no-repository"),
   sessionTitle: "S",
   createdAt: "2026-01-01T00:00:00.000Z",
-  lastUsedAt: "2026-01-01T00:00:00.000Z",
-  location: "workspace",
 };
 
 /** The hint of `action` under its contract's rule; a case with no candidate reads no manifest. */

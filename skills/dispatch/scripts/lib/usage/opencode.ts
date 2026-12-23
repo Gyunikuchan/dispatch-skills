@@ -1,14 +1,8 @@
+import { isCount } from "../json.ts";
 import { opencodeDataDir, opencodeDbPath } from "../opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "../opencode-db.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
-import {
-  count,
-  jsonLines,
-  note,
-  readErrorReason,
-  row,
-  stageAt,
-} from "./read.ts";
+import { jsonLines, note, readErrorReason, row, stageAt } from "./read.ts";
 import type {
   DiagnosticUsage,
   HostNotes,
@@ -56,13 +50,8 @@ const buildRow = (
   };
 
   if (hostRow.role === "subagent") {
-    const launchText =
-      message.sessionId === undefined
-        ? undefined
-        : userTexts?.get(message.sessionId);
-
     hostRow.dispatchRole = dispatchRoleOf(
-      launchText,
+      userTexts?.get(message.sessionId),
       query.sessionName,
       query.launches,
       query.parentLaunches
@@ -70,11 +59,8 @@ const buildRow = (
   }
 
   if (result.response) {
-    const actor = message.depth === 0 ? query.sessionId : message.sessionId;
-
-    if (actor !== undefined) {
-      hostRow.responseActor = actor;
-    }
+    hostRow.responseActor =
+      message.depth === 0 ? query.sessionId : message.sessionId;
   }
 
   if (message.cacheRead !== undefined) {
@@ -99,7 +85,7 @@ const recordChildSessions = (
   const ids = new Set<string>();
 
   for (const { depth, sessionId } of messages) {
-    if (depth > 0 && sessionId !== undefined) {
+    if (depth > 0) {
       ids.add(sessionId);
     }
   }
@@ -188,9 +174,6 @@ const collectOpencodeUsage: (
     read = fs.opencodeMessages(dbPath, query.sessionId, {
       fromMs: query.startMs,
       toMs: query.endMs,
-      ...((result.response !== undefined || launched) && {
-        includeSessionIdentity: true,
-      }),
       ...(launched && { includeUserTexts: true }),
     });
   } catch (error) {
@@ -260,7 +243,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
     const rawInput = tokens?.["input"];
     const rawOutput = tokens?.["output"];
 
-    if (!tokens || !count(rawInput) || !count(rawOutput)) {
+    if (!tokens || !isCount(rawInput) || !isCount(rawOutput)) {
       return undefined;
     }
 
@@ -284,7 +267,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
         continue;
       }
 
-      if (!count(value)) {
+      if (!isCount(value)) {
         return undefined;
       }
 

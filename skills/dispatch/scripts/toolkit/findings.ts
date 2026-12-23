@@ -139,7 +139,7 @@ export const roundCause = (input: {
       counts.fixInduced += 1;
     } else if (finding.recurrence || finding.unresolved) {
       counts.recurring += 1;
-    } else if (finding.origin === undefined || finding.origin === "unknown") {
+    } else if (finding.origin === "unknown") {
       counts.unknownOrigin += 1;
     } else {
       counts.new += 1;

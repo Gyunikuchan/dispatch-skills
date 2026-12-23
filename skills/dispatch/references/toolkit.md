@@ -521,7 +521,7 @@ Resume selection. After the [SKILL.md](../SKILL.md) resume rules, reactivate the
 ### session list
 
 <!-- GENERATED: session:list -->
-`session list [--limit <n>]`<!-- END GENERATED: session:list --> lists the retained sessions of the current repository, newest first. It takes no `--session-dir` or `--host`; `--limit` is a positive integer (default 20). It reads the session folders under `.scratch/dispatch-skills/` and orders them by the `at` of the last ledger record, else `manifest.lastUsedAt`. Stdout: {ok:true, summary, sessions}, with `sessions` empty when the folder is missing.
+`session list [--limit <n>]`<!-- END GENERATED: session:list --> lists the retained sessions of the current repository, newest first. It takes no `--session-dir` or `--host`; `--limit` is a positive integer (default 20). It reads the session folders under `.scratch/dispatch-skills/` and orders them by the `at` of the last ledger record, else `manifest.createdAt`. Stdout: {ok:true, summary, sessions}, with `sessions` empty when the folder is missing.
 A row is `{folderName, objective, host?, lastUsedAt, status, unreadable?, error?, legacy?}`. `objective` is `manifest.objective`, else `manifest.sessionTitle`; `status` is the resume `{next, reason, action?}`. A legacy folder gives `legacy: true` and `status: null`, with `objective` and `lastUsedAt` from a readable legacy manifest, else null; every session-scoped action on it refuses `legacy-session`. An unreadable ledger keeps the manifest fields with `status: null`, `unreadable: true` and `error`; an unreadable manifest also gives `objective` and `lastUsedAt` as null. A bad row never aborts the listing. Pass the chosen folder to `session reactivate`.
 
 ### session seed-increment

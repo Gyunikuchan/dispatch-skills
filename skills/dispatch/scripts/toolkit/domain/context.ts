@@ -1,15 +1,16 @@
 import path from "node:path";
 
 import { defined } from "./defined.ts";
-import { linter } from "./document-lint.ts";
+import { linter, partitionFindings } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
 import {
-  lineCount,
-  LINE_REF,
+  lineRangeFits,
+  parseLineRef,
   safeRelativePath,
   toPosixPath,
 } from "./relative-path.ts";
+import type { FileRef } from "./relative-path.ts";
 
 const CONTEXT_SECTIONS = [
   "Map",
@@ -27,13 +28,6 @@ type ContextSection = (typeof CONTEXT_SECTIONS)[number];
 /** Map byte budget rendered into the explorer brief; the warning threshold for context maps, below the failure threshold `MAP_HARD_LIMIT`. */
 export const DEFAULT_MAP_BUDGET = 16_384;
 export const MAP_HARD_LIMIT = 2 * DEFAULT_MAP_BUDGET;
-
-// One byte of reading per token of `context-limit`: on 330 Claude-host launches, startup plus 0.66 tokens per byte read put a 150 KB launch near 147,000 tokens.
-export const readingBudget = (contextLimit: number) =>
-  `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
-
-/** Research explorer inline reply size limit rendered into the explorer brief. */
-export const DEFAULT_RESEARCH_REPLY_LIMIT = 8192;
 
 const lint = linter({
   "context-ref-unsafe": "defect",
@@ -56,12 +50,6 @@ interface ContextLintOptions {
   readRepoFile: (relativePath: string) => string | null;
   /** Status per cited path; `null` when Git cannot resolve `Commit:`. */
   pathStatus: ReadonlyMap<string, ContextPathStatus> | null;
-}
-
-interface ContextReference {
-  path: string;
-  start: number | null;
-  end: number | null;
 }
 
 const MARKER = "(uncommitted)";
@@ -94,34 +82,20 @@ export const contextCommit = (source: string) =>
     .map((entry) => COMMIT.exec(entry.original)?.[1]?.trim() ?? null)
     .find((value) => value !== null) ?? null;
 
-const pathOnlyReference = (
-  value: string,
-  allowBare = false
-): ContextReference | null => {
+const referenceOf = (value: string, allowBare: boolean): FileRef | null => {
   const ref = value.trim();
-  const withLines = LINE_REF.exec(ref);
 
-  if (withLines) {
-    return {
-      path: defined(withLines[1]),
-      start: Number(withLines[2]),
-      end:
-        withLines[3] === undefined
-          ? Number(withLines[2])
-          : Number(withLines[3]),
-    };
-  }
-
-  if (allowBare || /[/.\\]/u.test(ref) || /^[A-Za-z]:/u.test(ref)) {
-    return { path: ref, start: null, end: null };
-  }
-
-  return null;
+  return (
+    parseLineRef(ref) ??
+    (allowBare || /[/.\\]/u.test(ref) || /^[A-Za-z]:/u.test(ref)
+      ? { path: ref, start: null, end: null }
+      : null)
+  );
 };
 
 const inlineReferences = (text: string, allowBare: boolean) =>
   [...text.matchAll(/`(?<cap1>[^`]+)`/gu)].flatMap((match) => {
-    const ref = pathOnlyReference(defined(match[1]), allowBare);
+    const ref = referenceOf(defined(match[1]), allowBare);
 
     // A backslash citation reads as its POSIX form, so Git and the file checks see one path.
     return ref
@@ -176,13 +150,13 @@ export const citedPaths = (source: string) => [
 type AddIssue = (...args: Parameters<typeof lint>) => void;
 
 interface CheckedReference {
-  ref: ContextReference;
+  ref: FileRef;
   content: string | null;
   rangeValid: boolean;
 }
 
 const checkReference = (
-  ref: ContextReference,
+  ref: FileRef,
   line: number,
   read: (ref: string) => string | null,
   add: AddIssue
@@ -209,23 +183,11 @@ const checkReference = (
     return { ref, content: null, rangeValid: false };
   }
 
-  if (ref.start === null) {
-    return { ref, content, rangeValid: true };
-  }
-
-  const end = ref.end ?? ref.start;
-
-  if (
-    !Number.isSafeInteger(ref.start) ||
-    !Number.isSafeInteger(end) ||
-    ref.start < 1 ||
-    end < ref.start ||
-    end > lineCount(content)
-  ) {
+  if (ref.start !== null && !lineRangeFits(ref, content)) {
     add(
       "context-ref-range",
       line,
-      `Reference line range ${ref.start}-${end} is outside ${ref.path}.`
+      `Reference line range ${ref.start}-${ref.end} is outside ${ref.path}.`
     );
 
     return { ref, content, rangeValid: false };
@@ -261,8 +223,7 @@ const checkInvariantQuote = (
     return;
   }
 
-  const { start } = cited.ref;
-  const end = cited.ref.end ?? start;
+  const { start, end } = cited.ref;
 
   const selected = cited.content
     .split(/\r?\n/u)
@@ -280,7 +241,7 @@ const checkInvariantQuote = (
 
 const missingRefRequirement = (
   section: ContextSection,
-  refs: readonly ContextReference[],
+  refs: readonly FileRef[],
   text: string
 ) => {
   const missingLineRef =
@@ -308,13 +269,10 @@ const missingRefRequirement = (
 export const lintContextMap = (source: string, options: ContextLintOptions) => {
   const lines = structuralLines(source);
   const commit = contextCommit(source);
-  const defects: LintDefect[] = [];
-  const warnings: LintDefect[] = [];
+  const found: LintDefect[] = [];
 
   const add: AddIssue = (...args) => {
-    const issue = lint(...args);
-
-    (issue.severity === "defect" ? defects : warnings).push(issue);
+    found.push(lint(...args));
   };
 
   const commitLine =
@@ -405,5 +363,5 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     );
   }
 
-  return { ok: defects.length === 0, defects, warnings };
+  return partitionFindings(found);
 };

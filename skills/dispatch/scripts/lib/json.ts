@@ -19,6 +19,9 @@ export const parseJson: (text: string) => JsonValue = JSON.parse;
 export const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+export const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 /** A string with a non-whitespace character. */
 export const isNonBlank = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
@@ -29,3 +32,19 @@ export const hasText = (value: string | null | undefined): value is string =>
 
 export const isPositiveInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/** JSON with sorted object keys, so key order never makes two values differ. */
+export const sortedJson = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return `[${value.map(sortedJson).join(",")}]`;
+  }
+
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .toSorted()
+      .map((key) => `${JSON.stringify(key)}:${sortedJson(value[key])}`)
+      .join(",")}}`;
+  }
+
+  return JSON.stringify(value) ?? String(value);
+};

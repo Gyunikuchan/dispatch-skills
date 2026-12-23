@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveWriteConcurrency } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
+import { isPositiveInteger } from "../lib/json.ts";
 import {
   briefQuality,
   briefShortPath,
@@ -11,13 +11,13 @@ import {
   publishBrief,
   renderBriefTemplate,
   resolveHost,
+  readingBudget,
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { cleanupScope, testTouchedPaths } from "./cleanup-scope.ts";
 import { containedSessionPath } from "./contained-path.ts";
-import { readingBudget } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   currentTree,
@@ -28,6 +28,7 @@ import {
 import { recordedLevel } from "./gates.ts";
 import { commitPaths, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { writeConcurrency } from "./host-config.ts";
 import {
   currentBase,
   integrationCheckout,
@@ -68,9 +69,7 @@ const CYCLE = {
   accepts:
     "a positive integer or a digit string without leading zeros is required",
   read: (value: unknown) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 1
-      ? String(value)
-      : TEXT.read(value),
+    isPositiveInteger(value) ? String(value) : TEXT.read(value),
 };
 
 const VERIFIER_FIELDS = [
@@ -462,7 +461,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       credited: credit.credited.join("; "),
       carried: carriedList(carried.rows),
       retired: carried.retired.map((id) => `\`${id}\``).join(", "),
-      concurrency: String(resolveWriteConcurrency(ctx.deps.skillRoot)),
+      concurrency: String(writeConcurrency(ctx.deps.skillRoot)),
       evidenceDir: toPosixPath(evidenceDir),
       cycleDir: toPosixPath(cycleDir),
       cycleRel,

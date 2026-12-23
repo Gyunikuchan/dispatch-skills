@@ -4,12 +4,11 @@ import path from "node:path";
 
 import { errorMessage, strictlyWithin } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isRecord } from "../lib/json.ts";
+import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import {
   currentTree,
   isCleanTree,
@@ -183,7 +182,7 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     const result = await runShell(deps, command, cwd);
     const after = await testedTree(deps, session, cwd);
     const log = `$ ${command}\n${result.stdout}${result.stderr}`;
-    const stem = sha256(stableValue({ runId, command }));
+    const stem = sha256(sortedJson({ runId, command }));
     const logPath = path.join(checkEvidenceDir(session), `${stem}.log`);
     const file = path.join(checkEvidenceDir(session), `${stem}.json`);
 
@@ -227,7 +226,7 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
       {
         kind: "evidence",
         by: "tool",
-        key: `evidence:${sha256(stableValue({ runId, ...ledgerData }))}`,
+        key: `evidence:${sha256(sortedJson({ runId, ...ledgerData }))}`,
         data: ledgerData,
       },
     ],

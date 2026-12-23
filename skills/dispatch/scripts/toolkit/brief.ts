@@ -5,7 +5,6 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   briefSummary,
-  codingLaunchValues,
   resolveHost,
   templatesDir,
   warningCount,
@@ -18,13 +17,13 @@ import {
   sectionOf,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { planPathKey } from "./domain/plan-lint.ts";
+import { parsePlan } from "./domain/plan-parse.ts";
+import { planPathKey } from "./domain/plan-paths.ts";
 import {
-  parsePlan,
   selectTaskBrief,
   taskParts,
   writerPlanContext,
-} from "./domain/plan.ts";
+} from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
 import { gate, recordedLevel } from "./gates.ts";
@@ -237,7 +236,6 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
     bound,
     planFile,
     snapshot,
-    source,
     parsed,
     selected,
     lintWarnings,
@@ -283,7 +281,6 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     planFile,
     snapshot,
     launch,
-    source,
     parsed,
     selected,
     lintWarnings,
@@ -294,7 +291,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   // An invalid config refuses here, before the first brief write or launch.
   const tier = effectiveTier(postFold, task, selected.task.tier);
   const resolved = resolveWriterHost(ctx, task, tier);
-  const { section, criteria } = taskParts(source, selected);
+  const { section, criteria } = taskParts(selected);
 
   const worktree = path.resolve(ctx.session, launch.record.data.path);
 
@@ -352,9 +349,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   writeBrief(ctx, file, "writer", text);
 
   const writerValues =
-    tier === "utility"
-      ? resolved.launch
-      : codingLaunchValues(resolved.config, resolved.host, level);
+    tier === "utility" ? resolved.launch : resolved.codingLaunch(level);
 
   const { warnings } = resolved;
 

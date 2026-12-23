@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { CONFIG_CANDIDATES, parseJsonc } from "../lib/config.ts";
+import { readConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { generateSkillHashes } from "../lib/integrity.ts";
 import { renameRetrying } from "../lib/node-fs-ext.ts";
@@ -104,14 +104,14 @@ const assertDestinationFree = (destination: string) => {
 
 /** The first existing config of the checkout when Git ignores it; a tracked config stays as committed. */
 const ignoredActiveConfig = async (deps: GitDeps, root: string) => {
-  const name = CONFIG_CANDIDATES.find((candidate) =>
-    fs.existsSync(path.join(root, SKILL_TREE, candidate))
-  );
+  const config = readConfig(path.join(root, SKILL_TREE));
 
-  if (name === undefined) {
+  if (config.state === "absent") {
     return null;
   }
 
+  const file = config.path;
+  const name = path.basename(file);
   const args = ["check-ignore", "-q", "--", `${SKILL_TREE}/${name}`];
   const checked = await git(deps, root, args);
 
@@ -123,21 +123,21 @@ const ignoredActiveConfig = async (deps: GitDeps, root: string) => {
     throw gitFault(args, root, checked);
   }
 
-  const file = path.join(root, SKILL_TREE, name);
+  const fault = (detail: string) =>
+    refusal(`Active config ${file} is unreadable or invalid: ${detail}`);
+
+  if (config.state === "unreadable") {
+    throw fault(config.message);
+  }
 
   try {
     if (!fs.lstatSync(file).isFile()) {
       throw new Error("not a regular file");
     }
 
-    const bytes = fs.readFileSync(file);
-    parseJsonc(bytes.toString("utf-8"));
-
-    return { name, bytes };
+    return { name, bytes: fs.readFileSync(file) };
   } catch (error) {
-    throw refusal(
-      `Active config ${file} is unreadable or invalid: ${errorMessage(error)}`
-    );
+    throw fault(errorMessage(error));
   }
 };
 

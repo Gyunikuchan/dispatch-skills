@@ -3,8 +3,14 @@
 // heading and its first fence; substitution is single-pass over declared names, so undeclared grammar
 // placeholders (`<file>:L<line>`, `<tag>`) pass through and a value's own text is never re-scanned.
 
+import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import { FINDING_ID_SOURCE } from "./ids.ts";
+import {
+  closesFence,
+  openingFence,
+  structuralLines,
+} from "./markdown-structure.ts";
 
 /** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
 export const slotText = (markdown: string, name: string) => {
@@ -159,9 +165,6 @@ const DEFAULT_SECTION = "Prompt template";
 const SLOT_PATTERN = /<<slot:(?<cap1>[A-Za-z0-9_-]+)>>/gu;
 const VARIABLE_BULLET = /^-\s+`<(?<cap1>[^>]+)>`/u;
 
-const escapeRegExp = (text: string) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-
 // SECTION: Extraction
 
 /** Declared variables and fenced body of one `#… <section>` block. */
@@ -179,15 +182,14 @@ export const extractTemplate = (
 
   const variables: string[] = [];
   let open = -1;
-  let marker = "";
+  let fence: ReturnType<typeof openingFence> = null;
 
   for (let index = headingIndex + 1; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const fence = /^(?<cap1>`{3,}|~{3,})/u.exec(line)?.[1];
+    fence = openingFence(line);
 
-    if (fence !== undefined) {
+    if (fence !== null) {
       open = index;
-      marker = fence;
       break;
     }
 
@@ -198,18 +200,14 @@ export const extractTemplate = (
     }
   }
 
-  if (open === -1) {
+  if (fence === null) {
     throw new Error(`No fenced block found under section "${section}"`);
   }
 
-  // The closer must repeat the marker character at least as long, so shorter inner fences survive.
-  const closer = new RegExp(
-    `^${escapeRegExp(marker[0] ?? "`")}{${marker.length},}\\s*$`,
-    "u"
-  );
+  const opener = fence;
 
   const close = lines.findIndex(
-    (line, index) => index > open && closer.test(line)
+    (line, index) => index > open && closesFence(line, opener)
   );
 
   if (close === -1) {
@@ -226,29 +224,11 @@ const parseKindBlock = (markdown: string) => {
   const variables: string[] = [];
   const raw = new Map<string, string[]>();
   let current: string[] | null = null;
-  let fence: string | null = null;
 
-  for (const line of markdown.replaceAll("\r\n", "\n").split("\n")) {
-    const fenceMarker = /^(?<cap1>`{3,}|~{3,})\s*\S*\s*$/u.exec(line)?.[1];
+  for (const { text, original } of structuralLines(markdown)) {
+    const heading = /^##\s+(?<cap1>\S.*?)\s*$/u.exec(text)?.[1];
 
-    if (fenceMarker !== undefined) {
-      if (fence === null) {
-        fence = fenceMarker;
-      } else if (
-        fenceMarker.startsWith(fence.charAt(0)) &&
-        fenceMarker.length >= fence.length &&
-        /^(?<cap1>`+|~+)\s*$/u.test(line)
-      ) {
-        fence = null;
-      }
-    }
-
-    const heading =
-      fence !== null || fenceMarker !== undefined
-        ? null
-        : /^##\s+(?<cap1>\S.*?)\s*$/u.exec(line)?.[1];
-
-    if (heading !== undefined && heading !== null) {
+    if (heading !== undefined) {
       if (raw.has(heading)) {
         throw new Error(`Kind block declares section "${heading}" twice`);
       }
@@ -259,13 +239,13 @@ const parseKindBlock = (markdown: string) => {
     }
 
     if (current === null) {
-      const variable = VARIABLE_BULLET.exec(line)?.[1];
+      const variable = VARIABLE_BULLET.exec(text)?.[1];
 
       if (variable !== undefined) {
         variables.push(variable);
       }
     } else {
-      current.push(line);
+      current.push(original);
     }
   }
 

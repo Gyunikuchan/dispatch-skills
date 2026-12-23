@@ -1,7 +1,7 @@
+import type { PhasePolicy } from "../lib/config-types.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
-import type { PhasePolicy } from "../policy/roster.ts";
 import { artifactKinds, binding, latest, rowsOf } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 

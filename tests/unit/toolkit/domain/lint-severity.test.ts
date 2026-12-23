@@ -8,10 +8,8 @@ import {
   parseDesign,
   validateApproachRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import {
-  lint,
-  validateSpecTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
+import { validateSpecTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import { parseSpec } from "../../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import type { ParsedPlan } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 
@@ -400,7 +398,6 @@ test("traceability codes keep their emitter severity before lint blocks them", (
     title: null,
     box: {},
     glance: null,
-    keyDecisions: [],
     criteria: [
       {
         id: "SC1",
@@ -408,20 +405,19 @@ test("traceability codes keep their emitter severity before lint blocks them", (
         line: 3,
         satisfies: ["REQ-9"],
         evidence: null,
-        review: null,
         reviews: [],
         enforcementInfeasibility: null,
+        integration: null,
+        source: "",
       },
     ],
     tasks: [],
     changes: [],
-    verification: { manual: [] },
     checks: [],
     seams: [],
-    warnings: [],
     traceability: null,
-    governedText: "",
     sharedContext: "",
+    taskMapHead: "",
   };
 
   const planFindings = validateSpecTraceability(plan, ["REQ-1"]);

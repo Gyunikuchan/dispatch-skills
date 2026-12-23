@@ -81,15 +81,6 @@ test("roundCause: each primary reports the matching partition counts", () => {
   });
 });
 
-test("roundCause: a finding without origin counts as unknown-origin", () => {
-  const { origin: _origin, ...bare } = finding("R2-F001");
-
-  assert.deepEqual(cause([bare]), {
-    primary: "unknown-origin",
-    counts: { ...noCounts, unknownOrigin: 1 },
-  });
-});
-
 test("roundCause: each finding counts once, in precedence order", () => {
   const value = cause([
     finding("R2-F001", {
