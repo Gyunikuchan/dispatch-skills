@@ -1,4 +1,8 @@
-import { structuralLines, withoutSection } from "./markdown-structure.ts";
+import {
+  CODE_SPAN,
+  structuralLines,
+  withoutSection,
+} from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
@@ -374,10 +378,6 @@ export const lintDocumentShell = (
 };
 
 // SECTION: Filler notes
-
-// CommonMark spans close on a backtick run of the opener's exact length.
-export const CODE_SPAN =
-  /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
 
 const FILLER = new Set([
   "same",

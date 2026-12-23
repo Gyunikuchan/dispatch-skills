@@ -219,7 +219,6 @@ const refuse = (message: string): never => {
 const readArtifact = (file: string) =>
   readCallerFile(file) ?? refuse(`artifact is missing or unreadable: ${file}`);
 
-/** Traceability of a parsed plan or design to its governing artifacts. */
 const governingFindings = (
   result: ReturnType<typeof parsePlan> | ReturnType<typeof parseDesign>,
   context: GoverningContext

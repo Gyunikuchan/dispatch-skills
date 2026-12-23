@@ -1,5 +1,3 @@
-// Pure repo-relative line-reference validation for plan and design documents.
-
 import { defined } from "./defined.ts";
 import { governedLines, linter } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";

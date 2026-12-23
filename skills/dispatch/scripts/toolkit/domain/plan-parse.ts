@@ -32,8 +32,6 @@ import { lintGlanceRestatesTaskMap, parseTaskMap } from "./plan-task-map.ts";
 import { agentSubsections, parseVerification } from "./plan-verification.ts";
 import type { ParsedPlan } from "./types.ts";
 
-// SECTION: Plan parse
-
 type PlanResult =
   | { ok: true; plan: ParsedPlan; warnings: LintDefect[] }
   | { ok: false; defects: LintDefect[]; warnings: LintDefect[] };

@@ -476,7 +476,7 @@ const readBehaviour = (
   return [];
 };
 
-/** Normalize only task-owned file entries and their detail indentation. */
+/** Lifts the change entries that a task lists as bullets, with their details, to the top level. */
 const unnested = (entries: readonly StructuralLine[]) => {
   let nested = false;
 

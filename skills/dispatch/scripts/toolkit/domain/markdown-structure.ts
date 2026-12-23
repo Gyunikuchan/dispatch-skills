@@ -30,40 +30,19 @@ export const closesFence = (
   );
 };
 
+// CommonMark spans close on a backtick run of the opener's exact length.
+export const CODE_SPAN =
+  /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
+
+const CODE_OR_COMMENT = new RegExp(`${CODE_SPAN.source}|<!--`, "gu");
+
 // NOTE: `<!--` inside a closed inline code span is literal (CommonMark); unmatched backticks stay literal too.
 const commentOpenOutsideCode = (original: string, from: number) => {
-  const run = /`+/gu;
-  let cursor = from;
+  const opener = [...original.slice(from).matchAll(CODE_OR_COMMENT)].find(
+    ([match]) => match === "<!--"
+  );
 
-  for (;;) {
-    const open = original.indexOf("<!--", cursor);
-
-    if (open === -1) {
-      return -1;
-    }
-
-    run.lastIndex = cursor;
-    const opener = run.exec(original);
-
-    if (!opener || opener.index > open) {
-      return open;
-    }
-
-    cursor = run.lastIndex;
-    let closer: RegExpExecArray | null;
-
-    while (
-      (closer = run.exec(original)) &&
-      closer[0].length !== opener[0].length
-    ) {
-      void 0;
-      // Skip backtick runs of other lengths.
-    }
-
-    if (closer) {
-      cursor = run.lastIndex;
-    }
-  }
+  return opener ? from + opener.index : -1;
 };
 
 /** `line` with HTML comments removed, and whether a comment is still open at its end. */

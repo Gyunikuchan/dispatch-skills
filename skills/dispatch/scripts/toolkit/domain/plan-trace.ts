@@ -1,4 +1,3 @@
-// Traceability of a parsed plan to its governing design increment and spec.
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import type { LintDefect } from "./document-lint.ts";

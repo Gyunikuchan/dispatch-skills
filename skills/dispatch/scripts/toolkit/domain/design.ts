@@ -1,8 +1,4 @@
-// Design parse + lint + governed text. Increment selection by
-// graph row order belongs to the design machine, not here.
-
 import {
-  CODE_SPAN,
   SPEC_PIN_VALUE,
   hasBehaviour,
   labelledValues,
@@ -18,6 +14,7 @@ import {
   REQ_ID_SOURCE,
 } from "./ids.ts";
 import {
+  CODE_SPAN,
   isDetailOpen,
   sectionRanges,
   splitRow,

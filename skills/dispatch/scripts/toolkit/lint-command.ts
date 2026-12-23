@@ -15,6 +15,7 @@ import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import type { DirectFieldSpec } from "./input.ts";
 import { withLedger } from "./ledger-append.ts";
+import type { AppendResult } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
@@ -242,6 +243,18 @@ const appendLintEdit = async (
   });
 
 // SECTION: Lint modes
+
+/** What an artifact lint reports; each mode adds its own step. */
+interface LintOutcome {
+  value:
+    | ReturnType<typeof lintArtifact>
+    | Awaited<ReturnType<typeof lintContextMapFile>>;
+  fixed?: string[];
+  edit?: AppendResult & { before: string; after: string };
+  confirm?: AppendResult;
+  stamped?: boolean;
+}
+
 // Each mode bars the flags of the others; a plain artifact lint takes only the edit flags.
 const DIRECT_EDIT: readonly DirectFieldSpec[] = [
   { flag: "class", key: "class" },
@@ -304,11 +317,7 @@ const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
       fixed: fixPlan(artifactPath, () =>
         planLock(tx.fold, ctx.session, artifactPath)
       ),
-      value: lintBound(
-        foldLedger(ctx.session),
-        artifactPath,
-        ctx.manifest.repositoryRoot
-      ),
+      value: lintBound(tx.fold, artifactPath, ctx.manifest.repositoryRoot),
     })
   );
 
@@ -496,11 +505,7 @@ export const lintRun = async (ctx: HandlerContext) => {
   const artifactPath = path.resolve(target);
   const isContext = artifactKind(artifactPath) === "context";
 
-  let checked: (
-    | Awaited<ReturnType<typeof appendLintEdit>>
-    | Awaited<ReturnType<typeof confirmSpec>>
-    | { value: Awaited<ReturnType<typeof lintContextMapFile>> }
-  ) & { fixed?: string[] };
+  let checked: LintOutcome;
 
   try {
     if (editFields) {
@@ -532,18 +537,14 @@ export const lintRun = async (ctx: HandlerContext) => {
     throw withBrief ? inStep(error, "edit") : error;
   }
 
-  const { value } = checked;
+  const { value, fixed = [], edit, confirm, stamped } = checked;
   const ok = value.errors.length === 0;
-
-  const { fixed = [] } = "fixed" in checked ? checked : {};
 
   const items = [
     ...fixed.map((entry) => `fixed: ${entry}`),
     ...[...value.errors, ...value.warnings].map(lintLine),
   ];
 
-  const edit = "edit" in checked ? checked.edit : undefined;
-  const { confirm, stamped } = "confirm" in checked ? checked : {};
   const step = edit ?? confirm;
 
   const recorded = step
