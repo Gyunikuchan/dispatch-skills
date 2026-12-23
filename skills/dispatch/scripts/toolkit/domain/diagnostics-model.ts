@@ -31,7 +31,6 @@ import {
 } from "./diagnostics-gates.ts";
 import {
   bySeverity,
-  DIAGNOSTIC_THRESHOLDS,
   phaseName,
   heuristics,
   midOf,
@@ -335,7 +334,6 @@ export interface Unit {
   /** One object per launch whose session usage lacks a step, shared by its units, so a count adds the launch once. */
   unrecorded?: object;
   cost: Cost | undefined;
-  row: boolean;
   dispatchRole?: DispatchRole;
   /** The run-qualified label the agent table prints; absent when the source names no agent. */
   agent?: string;
@@ -509,7 +507,6 @@ const invocationUnits = (
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
       ...opt("unrecorded", unrecorded),
-      row: true,
       cost: priceUnit(
         pricer,
         configured ? model.slice(model.lastIndexOf("/") + 1) : model,
@@ -609,7 +606,6 @@ const hostUnitOf = (
   ...(!(h.reasoningInOutput === undefined) && {
     reasoningInOutput: h.reasoningInOutput,
   }),
-  row: true,
   cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
 });
 
@@ -1937,10 +1933,7 @@ const churnOfRun = (
     let churned = false;
 
     for (const round of nums) {
-      const past =
-        cap === undefined
-          ? round >= DIAGNOSTIC_THRESHOLDS.reviewRounds
-          : round > cap;
+      const past = cap !== undefined && round > cap;
 
       if (
         !past &&
@@ -2349,7 +2342,7 @@ type PhaseRow = Foldable & {
   label: string;
   phase: string;
   outcome?: string;
-  timing: readonly (number | undefined)[];
+  wallMs: number | undefined;
   items: readonly InvocationFacts[];
   pinned: boolean;
 };
@@ -2537,9 +2530,6 @@ const isGrounding = (o: RetroObservation) => o.id.startsWith("grounding-");
 
 // SECTION: Report sections
 
-/** The phase timing columns, in table order. */
-const PHASE_TIMING_KEYS = ["wallMs", "driverMs", "hostMs", "userMs"] as const;
-
 const unitGroupOf = (u: Unit, key: string) => {
   const units: Unit[] = [];
 
@@ -2562,10 +2552,6 @@ const unitGroupsOf = (units: readonly Unit[], byAgent = false) => {
   const groups = new Map<string, ReturnType<typeof unitGroupOf>>();
 
   for (const u of units) {
-    if (!u.row) {
-      continue;
-    }
-
     const key = [
       u.stage,
       u.platform,
@@ -2826,12 +2812,9 @@ const costPartOf = (part: { low: number; high: number } | undefined) =>
 
 /** Every cost driver, ranked by cost with unpriced drivers last by tokens, plus the rows the table prints: all of up to `driversAll` drivers, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
-  const all = [
-    ...unitsBy(
-      units.filter((u) => u.row),
-      driverKeyOf
-    ),
-  ].map(([key, own]) => driverOf(key, own));
+  const all = [...unitsBy(units, driverKeyOf)].map(([key, own]) =>
+    driverOf(key, own)
+  );
 
   const hasPriced = all.some((g) => g.cost.priced);
   const totalTokens = all.reduce((n, g) => n + g.tokens, 0);
@@ -3166,7 +3149,7 @@ export const sectionsOf = (
     const mkRow = (
       phase: string,
       outcome: string | undefined,
-      timing: readonly (number | undefined)[],
+      wallMs: number | undefined,
       items: readonly InvocationFacts[],
       own: readonly Unit[],
       key?: string
@@ -3175,7 +3158,7 @@ export const sectionsOf = (
       label,
       phase,
       ...opt("outcome", outcome),
-      timing,
+      wallMs,
       items,
       units: own,
       tokens: totals(unitSamples(own))?.all ?? 0,
@@ -3188,7 +3171,7 @@ export const sectionsOf = (
         mkRow(
           overviewPhase(p),
           p.outcome,
-          PHASE_TIMING_KEYS.map((k) => p[k]),
+          p.wallMs,
           run.invocations.filter((i) => i.phase === p.key),
           units.filter((u) => u.phase === p.key),
           p.key
@@ -3204,13 +3187,7 @@ export const sectionsOf = (
 
     if (before.length) {
       phaseRows.push(
-        mkRow(
-          "unattributed phase",
-          undefined,
-          [undefined, undefined, undefined, undefined],
-          unmatched,
-          before
-        )
+        mkRow("unattributed phase", undefined, undefined, unmatched, before)
       );
     }
 
@@ -3219,7 +3196,7 @@ export const sectionsOf = (
         mkRow(
           "all phases",
           run.outcome,
-          PHASE_TIMING_KEYS.map((k) => sum(run.phases.map((p) => p[k]))),
+          sum(run.phases.map((p) => p.wallMs)),
           run.invocations,
           units
         )
@@ -3231,7 +3208,7 @@ export const sectionsOf = (
     run: rest[0]?.run ?? 0,
     label: DASH,
     phase: smaller(rest),
-    timing: PHASE_TIMING_KEYS.map((_, k) => sum(rest.map((r) => r.timing[k]))),
+    wallMs: sum(rest.map((r) => r.wallMs)),
     items: rest.flatMap((r) => r.items),
     units: rest.flatMap((r) => r.units),
     tokens: 0,
@@ -3781,7 +3758,6 @@ export const sectionsOf = (
       foldTable(phaseRows, fold.phase, mergePhases, (r) => r.pinned).map(
         (r) => {
           const t = tokenClassesOf(unitSamples(r.units));
-          const [wallMs, driverMs, hostMs, userMs] = r.timing.map(countCell);
 
           return {
             run: r.run,
@@ -3790,10 +3766,11 @@ export const sectionsOf = (
               r.outcome === undefined
                 ? UNAVAILABLE_TEXT
                 : { state: "value", value: r.outcome },
-            wallMs: defined(wallMs),
-            driverMs: defined(driverMs),
-            hostMs: defined(hostMs),
-            userMs: defined(userMs),
+            wallMs: countCell(r.wallMs),
+            // NOTE: schema version 5 names these three times, which no capture records.
+            driverMs: UNAVAILABLE_COUNT,
+            hostMs: UNAVAILABLE_COUNT,
+            userMs: UNAVAILABLE_COUNT,
             invocations: r.items.length,
             input: t.input,
             cacheRead: t.cacheRead,
@@ -4547,7 +4524,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   const builds = runs.flatMap(
     (run): { version?: string | undefined; build?: string | undefined }[] =>
-      run.provenance ?? [{ version: run.version, build: run.build }]
+      run.provenance ?? [{}]
   );
 
   const [startedAt] = runs

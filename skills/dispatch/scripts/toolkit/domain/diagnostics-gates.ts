@@ -781,11 +781,7 @@ const coverageOf = (v: unknown) => {
   const reasons = [
     ...new Set(
       raw.flatMap((x) => {
-        const mapped = x === "no usage output" ? "no usage" : x;
-
-        const reason = COVERAGE_REASONS.find(
-          (candidate) => candidate === mapped
-        );
+        const reason = COVERAGE_REASONS.find((candidate) => candidate === x);
 
         return reason ? [reason] : [];
       })
@@ -1690,8 +1686,6 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
     }
   }
 
-  const fault = record(r["fault"]) ? r["fault"] : undefined;
-
   return {
     ...opt("recoverySelection", recoverySelectionOf(r["recoverySelection"])),
     ...opt("recoveryExecution", recoveryExecutionOf(r["recoveryExecution"])),
@@ -1759,25 +1753,8 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
       "level",
       LEVELS.find((v) => v === r["level"])
     ),
-    ...opt("pins", match(/^[A-Za-z0-9_.,:-]{1,96}$/u)(r["pins"])),
     ...opt("config", config),
     ...opt("outcome", token(r["outcome"])),
-    ...opt(
-      "fault",
-      fault && {
-        ...opt(
-          "effectId",
-          match(/^[a-z0-9-]+(?:\.[a-z0-9-]+){0,15}$/u)(fault["effectId"])
-        ),
-        cls: token(fault["cls"]) ?? DASH,
-        ...opt("hostWaitMs", millis(fault["hostWaitMs"])),
-        ...opt(
-          "waitBy",
-          (["user", "host"] as const).find((by) => by === fault["waitBy"])
-        ),
-        ...opt("driverMs", millis(fault["driverMs"])),
-      }
-    ),
     ...opt(
       "timingScope",
       r["timingScope"] === "tool-calls" ? ("tool-calls" as const) : undefined
@@ -1789,9 +1766,6 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
         name: PHASE_NAMES.find((name) => name === p["name"]) ?? DASH,
         ...opt("outcome", token(p["outcome"])),
         ...opt("wallMs", millis(p["wallMs"])),
-        ...opt("driverMs", millis(p["driverMs"])),
-        ...opt("hostMs", millis(p["hostMs"])),
-        ...opt("userMs", millis(p["userMs"])),
       })),
     invocations: list(r["invocations"]).flatMap(invocationOf),
     reviews: list(r["reviews"])
@@ -1807,16 +1781,6 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
 
         const reraised = reviewIds(v["reraised"]);
 
-        const escalation = record(v["escalation"])
-          ? v["escalation"]
-          : undefined;
-
-        const kind =
-          escalation?.["kind"] === "regression" ||
-          escalation?.["kind"] === "deadlock"
-            ? escalation["kind"]
-            : undefined;
-
         return [
           {
             ...opt("phase", phaseKey(v["phase"])),
@@ -1825,10 +1789,6 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
             rejected: count(v["rejected"]) ?? 0,
             ...opt("recurring", count(v["recurring"])),
             ...opt("reraised", reraised.length ? reraised : undefined),
-            ...opt(
-              "escalation",
-              kind && { kind, ids: reviewIds(escalation?.["ids"]) }
-            ),
             ...opt(
               "cap",
               cap !== undefined && cap <= MAX_REVIEW_ROUND_CAP ? cap : undefined

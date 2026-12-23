@@ -219,10 +219,7 @@ const shareBar = (percent: number | typeof NA | null) => {
 };
 
 const isShortPhase = (r: Sections["phaseRows"][number]) =>
-  !r.pinned &&
-  r.outcome === "ok" &&
-  r.timing[0] !== undefined &&
-  r.timing[0] < 1000;
+  !r.pinned && r.outcome === "ok" && r.wallMs !== undefined && r.wallMs < 1000;
 
 /** The phases of one run that ended `ok` in under 1 s share one row, which names each; `all phases` and `unattributed phase` are pinned. */
 const foldShortPhases = (
@@ -575,8 +572,6 @@ const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
     ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
     : DASH;
 
-const TIMING_COLS = ["Wall", "Driver", "Host", "User wait"] as const;
-
 const tokenColumns = [
   ":Uncached input",
   ":Cache read",
@@ -679,7 +674,7 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
   ]);
 
 /** The sections below the Summary, formatted from `sectionsOf` per fold. */
-// oxlint-disable-next-line eslint/complexity -- section text branches per run count, fault presence, and fold state.
+// oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
   runs: readonly RunFacts[],
   efficiency: ReturnType<typeof efficiencyOf>,
@@ -688,17 +683,7 @@ const sectionText = (
 ) => {
   const singleRun = runs.length === 1;
 
-  const notes = runs.flatMap((run, index) =>
-    run.fault
-      ? [
-          `- Run ${index + 1} fault: \`${run.fault.cls}\`${run.fault.effectId === undefined || run.fault.effectId === "" ? "" : ` in \`${run.fault.effectId}\``}; ${run.fault.waitBy === "user" ? "user" : "host"} wait ${formatDuration(run.fault.hostWaitMs)}; driver ${formatDuration(run.fault.driverMs)}.`,
-        ]
-      : []
-  );
-
-  const showTiming = TIMING_COLS.map((_, idx) =>
-    s.phaseRows.some((r) => r.timing[idx] !== undefined)
-  );
+  const showWall = s.phaseRows.some((r) => r.wallMs !== undefined);
 
   const yieldLines = s.yieldEntries.map(yieldLineOf);
 
@@ -958,9 +943,7 @@ const sectionText = (
         ...(singleRun ? [] : ["Run"]),
         "Phase",
         "Outcome",
-        ...TIMING_COLS.flatMap((column, index) =>
-          showTiming[index] === true ? [`:${column}`] : []
-        ),
+        ...(showWall ? [":Wall"] : []),
         ":Launches",
         ":Coverage",
         ":Cost",
@@ -973,15 +956,12 @@ const sectionText = (
           ...(singleRun ? [] : [r.label]),
           r.phase,
           r.outcome ?? DASH,
-          ...r.timing
-            .filter((_, idx) => showTiming[idx] === true)
-            .map(formatDuration),
+          ...(showWall ? [formatDuration(r.wallMs)] : []),
           String(r.items.length),
           delegateCoverageOf(r.items),
           costText(r.units),
         ])
       ),
-      ...(notes.length ? ["", ...notes] : []),
       "",
     ];
 
@@ -1146,13 +1126,11 @@ const appendix = (runs: readonly RunFacts[]) => {
 
   for (const [index, run] of runs.entries()) {
     lines.push(
-      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${run.pins ?? DASH} · ${run.outcome ?? DASH}.`,
+      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${DASH} · ${run.outcome ?? DASH}.`,
       ""
     );
 
-    for (const snapshot of run.provenance ?? [
-      { version: run.version, build: run.build, config: run.config },
-    ]) {
+    for (const snapshot of run.provenance ?? [{}]) {
       if (
         !hasText(snapshot.version) &&
         !hasText(snapshot.build) &&
@@ -1337,7 +1315,7 @@ export const renderDiagnostics = (
   );
 
   const metadataLines = [
-    `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{ version: run.version, build: run.build }]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
+    `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{}]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
     `- Host: ${hostsText} · OS: ${osText}`,
     ...(pricer
       ? [

@@ -36,22 +36,6 @@ export const PHASE_NAMES = [
   "delegate",
 ] as const;
 
-/** The review machine's halt on a re-raised fix (regression) or a pending rejection re-raised twice (deadlock). */
-interface Escalation {
-  kind: "regression" | "deadlock";
-  ids: readonly string[];
-}
-
-/** Review phases carry the review machine's convergence result (findings re-raised across rounds, any escalation) and the resolved round `cap`. */
-export interface Phase {
-  key: string;
-  name: (typeof PHASE_NAMES)[number];
-  outcome?: string;
-  reraised?: readonly string[];
-  escalation?: Escalation;
-  cap?: number;
-}
-
 /** Key order is severity order. Hosts send the keys; the report renders the labels. */
 export const CATEGORIES = {
   correctness: "Correctness / protocol",
@@ -80,9 +64,6 @@ export interface PhaseFacts {
   name: string;
   outcome?: string;
   wallMs?: number;
-  driverMs?: number;
-  hostMs?: number;
-  userMs?: number;
 }
 
 /** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
@@ -221,8 +202,8 @@ export interface InvocationFacts {
 }
 
 /**
- * `reraised` and `escalation` sit on a review's last round; they are the driver's own convergence result, never a re-derivation.
- * `cap` is the phase's resolved round cap on every round; absent, H2 falls back to `DIAGNOSTIC_THRESHOLDS.reviewRounds`.
+ * `reraised` sits on a review's last round; it is the driver's own convergence result, never a re-derivation.
+ * `cap` is the phase's resolved round cap on every round.
  * `cause` is the saved round cause's primary; absent on round 1, older sessions and invalid values.
  */
 export interface ReviewFacts {
@@ -232,7 +213,6 @@ export interface ReviewFacts {
   rejected: number;
   recurring?: number;
   reraised?: readonly string[];
-  escalation?: Escalation;
   cap?: number;
   cause?: RoundCausePrimary;
   /** Findings whose origin is `fix-induced`; present only when nonzero. */
@@ -383,17 +363,8 @@ export interface RunFacts {
   hostId?: string;
   verb?: string;
   level?: string;
-  pins?: string;
   config?: JsonObject;
   outcome?: string;
-  /** `hostWaitMs` is the wait before the failed send; `waitBy` says whether a person or the host held it. */
-  fault?: {
-    effectId?: string;
-    cls: string;
-    hostWaitMs?: number;
-    waitBy?: "user" | "host";
-    driverMs?: number;
-  };
   phases: PhaseFacts[];
   invocations: InvocationFacts[];
   reviews: ReviewFacts[];

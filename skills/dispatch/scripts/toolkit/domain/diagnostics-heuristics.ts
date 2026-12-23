@@ -22,7 +22,6 @@ import type {
   FindingSources,
   InvocationFacts,
   RecordKind,
-  ReviewFacts,
   RoleLabel,
   RunFacts,
   Stake,
@@ -31,7 +30,6 @@ import { plural } from "./sanitize.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 export const DIAGNOSTIC_THRESHOLDS = {
-  reviewRounds: 3,
   minSamples: 3,
   rejectedShare: 0.5,
   cacheReadShare: 0.5,
@@ -96,8 +94,6 @@ type MeteredInvocation = InvocationFacts & {
 };
 
 export type InvocationCost = (i: InvocationFacts) => Cost | undefined;
-
-type Escalation = NonNullable<ReviewFacts["escalation"]>;
 
 export const midOf = (cost: { low: number; high: number }) =>
   (cost.low + cost.high) / 2;
@@ -431,86 +427,33 @@ const h1Failures = (
   }
 };
 
-const convergenceDetail = (
-  run: RunFacts,
-  key: string,
-  rounds: number,
-  reraised: readonly string[],
-  escalation: Escalation | undefined,
-  cap: number | undefined
-) => {
-  // NOTE: a deadlock in the cap round without re-raised findings is the cap-ending refresh label; past the cap it marks designed continuation, so its fix must not raise the cap.
-  const capReached =
-    cap !== undefined &&
-    escalation?.kind === "deadlock" &&
-    rounds === cap &&
-    !reraised.length;
-
-  const pastCap =
-    cap !== undefined &&
-    rounds > cap &&
-    (escalation
-      ? escalation.kind === "deadlock" && !reraised.length
-      : reraised.length > 0);
-
-  const detail = [
-    plural(rounds, "round"),
-    ...(capReached ? [`cap reached (${cap})`] : []),
-    ...(pastCap ? [`continued past the cap (${cap})`] : []),
-    ...(reraised.length
-      ? [
-          `${plural(reraised.length, "finding")} re-raised across rounds${idList(reraised)}`,
-        ]
-      : []),
-    ...(escalation && !capReached
-      ? [`${escalation.kind} escalation${idList(escalation.ids)}`]
-      : []),
-  ];
-
-  return {
-    capReached,
-    evidence: `${phaseName(run, key)}: ${detail.join("; ")}.`,
-  };
-};
-
 const h2Reviews = (run: RunFacts, add: AddFinding) => {
-  const T = DIAGNOSTIC_THRESHOLDS;
-
   for (const [key, rows] of groups(run.reviews, (r) => r.phase ?? "")) {
     const rounds = Math.max(...rows.map((r) => r.round));
     const reraised = [...new Set(rows.flatMap((r) => r.reraised ?? []))];
 
-    const escalation = rows.findLast(
-      (r) => r.escalation !== undefined
-    )?.escalation;
-
-    // Known-cap continuation is designed; only a run without a recorded cap uses the fixed threshold.
-    const cap = rows.findLast((r) => r.cap !== undefined)?.cap;
-
-    const fallback = cap === undefined && rounds >= T.reviewRounds;
-
-    if (!fallback && !reraised.length && !escalation) {
+    if (!reraised.length) {
       continue;
     }
 
-    const { capReached, evidence } = convergenceDetail(
-      run,
-      key,
-      rounds,
-      reraised,
-      escalation,
-      cap
-    );
+    const cap = rows.findLast((r) => r.cap !== undefined)?.cap;
+
+    const detail = [
+      plural(rounds, "round"),
+      ...(cap !== undefined && rounds > cap
+        ? [`continued past the cap (${cap})`]
+        : []),
+      `${plural(reraised.length, "finding")} re-raised across rounds${idList(reraised)}`,
+    ];
 
     add({
       source: "H2",
       category: "review-convergence",
       component: "references/review-rules.md",
-      evidence,
+      evidence: `${phaseName(run, key)}: ${detail.join("; ")}.`,
       impact: "Each extra round adds voice launches and a host ruling turn.",
-      proposedFix: capReached
-        ? "Follow the step-back procedure: record a step-back outcome, rewrite the churning units or re-author the artifact, or narrow scope."
-        : "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it.",
+      proposedFix:
+        "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it.",
       sources: reviewSourcesOf(key),
     });
   }

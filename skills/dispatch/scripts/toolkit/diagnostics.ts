@@ -2352,7 +2352,7 @@ export const sessionFacts = (
         settings = captured;
       }
 
-      let nativeState: InvocationFacts["nativeState"];
+      let nativeState: NonNullable<InvocationFacts["nativeState"]>;
 
       if (slot.state === "done") {
         nativeState = "completed";
@@ -2381,8 +2381,6 @@ export const sessionFacts = (
         ({ nativeState } = captured);
         ({ outcome: projectedOutcome } = captured);
       }
-
-      nativeState ??= "pending";
 
       let attemptValue: InvocationFacts["attempt"] | undefined;
 

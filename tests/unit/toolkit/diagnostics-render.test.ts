@@ -151,7 +151,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
     reviews: [],
     invocations: [invocation],
     hostUsages: [hostUsage],
-    config: { pricing: rates },
+    provenance: [{ config: { pricing: rates } }],
   });
 
   assert.equal(facts.hostUsages?.[0]?.rows[0]?.model, model);
@@ -165,11 +165,12 @@ test("Copilot qualified models survive public collection gates rendering and exa
       (key) => key === `${model}#high`
     )
   );
-  assert.deepEqual(facts.config?.["pricing"], rates);
+  const pricing = facts.provenance?.[0]?.config?.["pricing"];
+  assert.deepEqual(pricing, rates);
 
   const pricer = resolvePricing(
     { asOf: "2026-11-24", source: [], models: {} },
-    facts.config?.["pricing"]
+    pricing
   );
 
   assert.ok(pricer);

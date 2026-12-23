@@ -62,8 +62,7 @@ const bare = (overrides: Partial<InvocationFacts> = {}) => {
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
-    version: "0.7.1",
-    build: "ab".repeat(32),
+    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
     host: "claude",
     verb: "review",
@@ -75,9 +74,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
         name: "code review",
         outcome: "complete",
         wallMs: 3_723_000,
-        driverMs: 45_000,
-        hostMs: 60_000,
-        userMs: 400,
       },
     ],
     invocations: [invocation()],
