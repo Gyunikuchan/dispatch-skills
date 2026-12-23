@@ -9,10 +9,11 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
-import { planSource, specSource } from "./helpers/spec.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
   const f = sessionFixture({ memory: true });
@@ -55,8 +56,8 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       );
 
     const hash = `sha256:${"a".repeat(64)}`;
-    f.artifact("s.spec.md", specSource());
-    f.artifact("p.plan.md", planSource());
+    f.artifact("s.spec.md", cleanSpec());
+    f.artifact("p.plan.md", cleanPlan());
 
     for (const spec of ["../escape", "C:/absolute", "missing"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -105,7 +106,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     );
     f.artifact("d.design.md", "design");
 
-    const addResult = await add("bind", {
+    const addResult = await recordBound(f, {
       ...bindInput.data,
       design: "d.design.md",
     });
@@ -144,7 +145,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       add("approval", hashes, { by: "user", quote: "yes" }),
       { reason: "approval-stale" }
     );
-    f.artifact("p.plan.md", planSource());
+    f.artifact("p.plan.md", cleanPlan());
     const callResult3 = await call({ ...approval, key: "approval-again" });
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -175,7 +176,7 @@ test("a plan-and-design bind keeps requiring an approval of all three artifacts"
     f.artifact("p.plan.md", "plan");
     f.artifact("d.design.md", "design");
 
-    await add("bind", {
+    await recordBound(f, {
       spec: "s.spec.md",
       plan: "p.plan.md",
       design: "d.design.md",

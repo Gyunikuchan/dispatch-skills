@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import { SESSION_DB } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
@@ -20,12 +19,26 @@ import {
   binding,
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import {
+  planHeader,
+  taskMap,
+  fileEntries,
+  successCriteria,
+  agentDetails,
+  traceability,
+} from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { designSource } from "../../helpers/review-fixture.ts";
+import {
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
+import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
+import { saveRound, doneSlot } from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
   corruptRejectionRound,
@@ -33,8 +46,10 @@ import {
   REJECTED_FINDING,
   REJECTED_REVIEW,
   rejectMust,
+  REJECTED_ROSTER,
+  rejectedFinding,
+  answeredRequest,
 } from "./helpers/rejection.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 test("design-stage bindings retain revisions and block plan-dependent effects until a complete rebind", async () => {
   const f = sessionFixture({ memory: true });
@@ -92,11 +107,11 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     f.artifact("mission.spec.md", "# Mission\n");
     const design = f.artifact("strategy.design.md", "# Strategy\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
-    await add("level", { level: "low" });
+    await recordLevel(f, "low");
 
     const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
@@ -188,15 +203,9 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     assert.equal(callResult2.exit, 0);
     const git = "a".repeat(40);
-    await add("integrate", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: git,
-      dest: { branch: "main", path: f.root },
-    });
+    await recordOpened(f, git);
     await add("integrate", { phase: "done", task: "T1", commit: git });
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
@@ -212,7 +221,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     assert.equal(effects, 0);
     f.artifact("work.plan.md", "# Work\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
       design: "strategy.design.md",
@@ -475,7 +484,7 @@ const boundPlan = async () => {
 
   f.artifact("s.spec.md", "Spec");
   f.artifact("p.plan.md", "A");
-  await add("bind", { spec: "s.spec.md", plan: "p.plan.md" });
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
   await add(
     "confirm",
     { spec: hashes().spec },
@@ -799,7 +808,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
     const user = { by: "user", quote: "Approve the design" };
     f.artifact("mission.spec.md", "# Mission\n");
     f.artifact("strategy.design.md", "# Strategy\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
@@ -927,9 +936,6 @@ test("a delegated approval refuses every record that is not the orchestrator car
   });
 });
 
-const DELEGATION_SPEC =
-  "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
-
 const DELEGATION_QUOTE = "Approve the design and every increment";
 const DELEGATION_REVIEW = "plan-work.plan";
 const DELEGATION_FINDING = "R1-F001";
@@ -938,19 +944,15 @@ const delegatedPlan = (design: string) =>
   [
     "# Work increment plan",
     "",
-    "> **Parent:** `work.design.md` · I01",
-    "> **Decide:** none",
-    "> **Risk:** low — isolated",
-    "> **Scope:** src/work.ts",
-    "",
+    ...planHeader({
+      parent: "`work.design.md` · I01",
+      risk: "low — isolated",
+      scope: "src/i01.ts",
+    }),
     "## At a Glance",
     "- Keeps captured work recoverable.",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Work | Captured work is recoverable. | none | SC1 |",
-    "",
+    ...taskMap([{ id: "T1", title: "Work", criteria: ["SC1"] }]),
     "## Proposed Changes",
     "### T1 — Work",
     "- Captured work stays recoverable after a crash.",
@@ -958,33 +960,17 @@ const delegatedPlan = (design: string) =>
     "<details>",
     "<summary>Worker spec & file changes</summary>",
     "",
-    "#### [NEW] src/work.ts",
-    "- Purpose: keeps captured work recoverable.",
+    ...fileEntries(["[NEW] src/i01.ts"]),
     "",
     "</details>",
     "",
-    "## Success Criteria",
-    "",
-    "- [SC1] Work is recoverable (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- Seams: none",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "### Technical-Design Traceability",
-    `- Approved revision: \`${artifactHash("design", design)}\``,
-    "- Increment ID and inherited contract: I01 — keeps work recoverable; reverting restores the commit.",
-    "- Prerequisite evidence: none",
-    "- Acceptance mapping: src/work.ts → SC1",
-    "",
-    "</details>",
-    "",
+    ...successCriteria([
+      { id: "SC1", title: "Work is recoverable", evidence: "check" },
+    ]),
+    ...agentDetails(
+      ["node --test tests/work.test.ts", "npm run lint"],
+      ["- Seams: none", "", ...traceability("I01", design, "src/i01.ts")]
+    ),
   ].join("\n");
 
 interface DelegationOptions {
@@ -1002,7 +988,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
 
   const design = designSource();
   fs.mkdirSync(path.join(root, ".git"));
-  fs.writeFileSync(path.join(root, "mission.spec.md"), DELEGATION_SPEC);
+  fs.writeFileSync(path.join(root, "mission.spec.md"), MISSION_SPEC);
   fs.writeFileSync(path.join(root, "work.design.md"), design);
   fs.writeFileSync(path.join(root, "work.plan.md"), delegatedPlan(design));
 
@@ -1106,35 +1092,8 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       data: { ...hashesOf(child), delegatedFrom: from },
     });
 
-  const reviewDirectory = path.join(
-    child,
-    ".state",
-    "reviews",
-    DELEGATION_REVIEW
-  );
-
-  const roster = [
-    {
-      slot: "claude[0]",
-      platform: "claude",
-      index: 0,
-      reserve: false,
-      native: false,
-    },
-  ];
-
-  const responder = {
-    slot: "claude[0]",
-    platform: "claude",
-    model: null,
-    native: false,
-  };
-
-  const metadata = (round: number) => ({
-    round,
-    generation: 1,
+  const metadata = () => ({
     cap: 1,
-    mode: "full",
     startSeq: foldLedger(child).lastSeq,
     target: defined(hashesOf(child).plan),
     spec: {
@@ -1142,79 +1101,16 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       hash: defined(hashesOf(child).spec),
     },
     artifactPath: path.join(root, "work.plan.md"),
-    roster,
+    roster: REJECTED_ROSTER,
   });
-
-  const rationale = "The plan bounds the writes";
-
-  /** Saves a finished round of the plan review: a confirmation-only round when `request` is set, otherwise one holding `findings`. */
-  const writeRound = (
-    round: number,
-    findings: readonly JsonObject[],
-    request?: RejectionRequest
-  ) => {
-    const dir = path.join(reviewDirectory, `round-${round}`);
-    fs.mkdirSync(path.join(dir, "gen-1", "slots"), { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "round.json"),
-      JSON.stringify({
-        ...metadata(round),
-        ...(request && { mode: "confirmation", requests: [request] }),
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: DELEGATION_REVIEW,
-        round,
-        findings,
-        failed: [],
-        ...(request && {
-          confirmations: [
-            {
-              ...request,
-              sourceSlot: "claude[0]",
-              decision: "agree",
-              replyRationale: rationale,
-              responder,
-            },
-          ],
-        }),
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "gen-1", "slots", "claude[0].json"),
-      JSON.stringify({
-        slot: "claude[0]",
-        state: "done",
-        responder,
-        ...(request && {
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: [
-              { requestId: request.requestId, decision: "agree", rationale },
-            ],
-          }),
-        }),
-      })
-    );
-  };
 
   /** Saves a finished plan review round with one finding of `severity`. */
   const review = (severity: string) => {
-    writeRound(1, [
-      {
-        id: DELEGATION_FINDING,
-        severity,
-        category: "correctness",
-        locus: "§ Work",
-        defect: "Unbounded writes",
-        proposedFix: "Bound writes",
-        sources: ["claude[0]"],
-        scope: "in",
-      },
-    ]);
+    saveRound(child, DELEGATION_REVIEW, 1, {
+      metadata: metadata(),
+      slots: [doneSlot("claude[0]")],
+      findings: [rejectedFinding(severity, DELEGATION_FINDING)],
+    });
   };
 
   const rule = async (ruling: string) =>
@@ -1235,7 +1131,14 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       loadRejections(child, foldLedger(child), [DELEGATION_REVIEW])[0]
     );
 
-    writeRound(2, [], request);
+    saveRound(child, DELEGATION_REVIEW, 2, {
+      metadata: {
+        ...metadata(),
+        mode: "confirmation",
+      },
+      requests: [request],
+      ...answeredRequest(request),
+    });
   };
 
   const edit = (file: string, change: (text: string) => string) => {

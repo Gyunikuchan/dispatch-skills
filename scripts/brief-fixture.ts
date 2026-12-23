@@ -13,12 +13,10 @@ import {
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
 import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
-import {
-  canonicalRepositoryRoot,
-  SESSION_ROOT,
-} from "../skills/dispatch/scripts/lib/session.ts";
+import { SESSION_ROOT } from "../skills/dispatch/scripts/lib/session.ts";
 import type { GitDeps } from "../skills/dispatch/scripts/toolkit/git.ts";
-import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
+import { stubDeps } from "../tests/helpers/cli-deps.ts";
+import { sessionManifest } from "../tests/helpers/session-world.ts";
 import {
   BRIEF_GOLDEN_INPUTS as FIXTURE,
   goldenDesignRecords,
@@ -260,15 +258,11 @@ const writeSession = (
   records: readonly { kind: string }[]
 ) => {
   createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName,
+    manifest: sessionManifest(layout.repo, folderName, {
       sessionId,
-      safeSessionId: sessionId,
-      repositoryRoot: canonicalRepositoryRoot(layout.repo),
       sessionTitle: "brief golden fixture",
       createdAt: FIXTURE.at,
-    },
+    }),
     records: records.map((entry, index) => ({
       seq: index + 1,
       at: FIXTURE.at,
@@ -395,7 +389,7 @@ const briefRunner = (
 ): BriefRunner => {
   const lines: string[] = [];
 
-  const deps: CliDeps = {
+  const deps = stubDeps({
     delegate: unused,
     modes: () => [],
     orchestrator: { platform: FIXTURE.host },
@@ -404,15 +398,12 @@ const briefRunner = (
     stdout: (line) => {
       lines.push(line);
     },
-    env: {},
-    clock: () => 0,
     sleep: unused,
     pid: 1,
     host: "brief-golden",
-    isAlive: () => false,
     skillRoot: layout.skillRoot,
     hostOs: FIXTURE.hostOs,
-  };
+  });
 
   return async (argv, session = layout.session) => {
     const action = argv.slice(0, 2).join(" ");

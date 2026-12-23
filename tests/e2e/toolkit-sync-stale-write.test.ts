@@ -3,20 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { rows, tree, refused, stopAt } from "./helpers/delivery-run.ts";
 import {
-  rows,
   prepared,
   integrationHead,
-  tree,
   callerCommit,
-  deliver,
-  refused,
-  stopAt,
   resolveInIntegration,
   checked,
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
-import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
+import { deliver, ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
 describe("stale caller write through a sync", () => {
   it("leaves a stale uncommitted write in the caller through a conflicting sync and withdraws it only when landing", async () => {

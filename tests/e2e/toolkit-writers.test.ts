@@ -7,9 +7,10 @@ import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { taskStep } from "../helpers/task-step.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isMessage = withFields({ message: text });
 
@@ -18,7 +19,7 @@ const submitStep = async (
   r: Awaited<ReturnType<typeof toolkitRepo>>,
   hook?: CliDeps["hook"]
 ) =>
-  await r.run(["worktree", "land", "T1"], hook, true, undefined, {
+  await r.run(["worktree", "land", "T1"], hook, {
     handler: taskStep(submit),
   });
 
@@ -42,7 +43,7 @@ const crash = (point: string) => (at: string) => {
 
 describe("toolkit writer worktrees", () => {
   it("submits modifications additions deletions and untracked files within ownership", async (t) => {
-    const source = planSource.replace(
+    const source = FILE_PLAN.replace(
       "#### [MODIFY] src/file.ts",
       "#### [MODIFY] src/file.ts\n- Purpose: file.\n#### [NEW] src/add.ts\n- Purpose: addition.\n#### [DELETE] src/delete.ts\n- Purpose: deletion.\n#### [NEW] src/untracked.ts"
     );

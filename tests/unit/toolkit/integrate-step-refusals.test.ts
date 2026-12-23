@@ -20,6 +20,7 @@ import {
   binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -27,64 +28,38 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
-import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
-const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "| T2 | Other | Works | none | SC2 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "### T2 — Other",
-  "#### [MODIFY] src/other.ts",
-  "- Purpose: implements more behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "- [SC2] Other works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf([
+  {
+    id: "T1",
+    title: "File",
+    criteria: ["SC1"],
+    files: ["[MODIFY] src/file.ts"],
+  },
+  {
+    id: "T2",
+    title: "Other",
+    criteria: ["SC2"],
+    files: ["[MODIFY] src/other.ts"],
+  },
+]);
 
 const bound = async () => {
   const f = sessionFixture({ memory: true });
 
-  f.artifact(
-    "work.spec.md",
-    "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
-  );
+  f.artifact("work.spec.md", minimalSpec());
   f.artifact("work.plan.md", PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind",
-      by: "orchestrator",
-      data: { spec: "work.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
   const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
@@ -203,35 +178,17 @@ test("worktree commit and abort refuse a missing or blank reason before any Git 
 
 // SECTION: Test cleanup commits across a late landing
 
-const CLEANUP_PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | Tests | Tests pass | none | SC1, SC2 |",
-  "## Proposed Changes",
-  "### T1 — Tests",
-  "#### [MODIFY] tests/step.ts",
-  "- Purpose: Tests behavior.",
-  "#### [MODIFY] tests/other.ts",
-  "- Purpose: Tests more behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Step passes (REQ-1 · check)",
-  "- [SC2] Other passes (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node --version`",
-  "- `node --help`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const CLEANUP_PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "Tests",
+      criteria: ["SC1", "SC2"],
+      files: ["[MODIFY] tests/step.ts", "[MODIFY] tests/other.ts"],
+    },
+  ],
+  { checks: ["node --version", "node --help"] }
+);
 
 const ZERO_COUNTS = '{"deleted":0,"merged":0}';
 const commitOf = (digit: string) => digit.repeat(40);
@@ -280,13 +237,7 @@ const withCleanup = async () => {
   );
 
   const open = async () => {
-    await append("integrate", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: commitOf("a"),
-      dest: { path: f.root, branch: "main" },
-    });
+    await recordOpened(f, commitOf("a"));
   };
 
   await open();
@@ -781,16 +732,7 @@ test("the integrate step follows the plan-review config: zero low targets skip a
       ["low", "no-candidate"],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- the later level record replaces the earlier one
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level-${level}`,
-          data: { level },
-        },
-        f.deps
-      );
+      await recordLevel(f, level);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
       const refused = await step("T1");

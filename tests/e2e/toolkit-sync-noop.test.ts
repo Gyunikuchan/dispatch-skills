@@ -6,16 +6,18 @@ import {
   rows,
   deliveredGuard,
   each,
-  prepared,
   head,
-  integrationHead,
   tree,
-  deliver,
   refused,
   stopAt,
+} from "./helpers/delivery-run.ts";
+import {
+  prepared,
+  integrationHead,
   parentsOf,
   checked,
 } from "./helpers/sync-fixture.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("caller sync into integration, caller already holds the commit", () => {
   it("merges a commit that the caller already holds and ends as a no-op without a second caller commit", async () => {

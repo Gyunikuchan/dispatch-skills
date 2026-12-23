@@ -14,6 +14,7 @@ import type {
   DispatchRulesRole,
 } from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 
 const skillRoot = path.resolve("skills/dispatch");
 
@@ -38,22 +39,9 @@ const render = (
     ...overrides,
   });
 
-/** Copy of the skill's dispatch-rules sources, so a test can remove or change one file. */
-const skillCopy = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-rules-"));
-
-  for (const rel of [
-    "references/templates/dispatch-rules.md",
-    "references/diagnostics.md",
-    "references/hosts/claude.md",
-    "references/hosts/windows.md",
-  ]) {
-    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-    fs.copyFileSync(path.join(skillRoot, rel), path.join(root, rel));
-  }
-
-  return root;
-};
+/** A copy of the skill, so a test can remove or change one file. */
+const skillCopy = () =>
+  copySkill(fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-rules-")));
 
 /** One tagged block of the template: the `##` heading that holds it, the roles it names and its text. */
 interface RuleBlock {

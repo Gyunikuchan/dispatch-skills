@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import {
@@ -25,6 +24,7 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, cleanSpec, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
   isError,
@@ -33,8 +33,9 @@ import {
   readJson,
   refusal,
 } from "../../helpers/guards.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
-import { planSource, specSource, warnedPlanSource } from "./helpers/spec.ts";
+import { saveRound } from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { leaseNames } from "./helpers/session.ts";
 
 const note = (key: string, text = key) => ({
   kind: "note",
@@ -551,36 +552,22 @@ test("severity correction and missing-bind approval rejections include current s
       }
     );
 
-    const reviewDir = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "plan-work.plan",
-      "round-1"
-    );
-
-    fs.mkdirSync(reviewDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(reviewDir, "findings.json"),
-      JSON.stringify({
-        review: "plan-work.plan",
-        round: 1,
-        findings: [
-          {
-            id: "R1-F001",
-            severity: "SHOULD",
-            impact: "degrades",
-            trigger: "realistic",
-          },
-          {
-            id: "R1-F002",
-            severity: "MUST",
-            impact: "critical",
-            trigger: "realistic",
-          },
-        ],
-      })
-    );
+    saveRound(f.session, "plan-work.plan", 1, {
+      findings: [
+        {
+          id: "R1-F001",
+          severity: "SHOULD",
+          impact: "degrades",
+          trigger: "realistic",
+        },
+        {
+          id: "R1-F002",
+          severity: "MUST",
+          impact: "critical",
+          trigger: "realistic",
+        },
+      ],
+    });
 
     const cases: [object, RegExp][] = [
       [
@@ -861,7 +848,7 @@ const PLAN_BIND = bindOf({ spec: "mission.spec.md", plan: "work.plan.md" });
 
 test("a bind of a plan with a lint error stores nothing of its batch and the key binds the repaired plan", async () => {
   const f = lintFixture({
-    "mission.spec.md": specSource(),
+    "mission.spec.md": cleanSpec(),
     "work.plan.md": "# Not a plan\n",
   });
 
@@ -882,7 +869,7 @@ test("a bind of a plan with a lint error stores nothing of its batch and the key
     assert.equal(refused.output.reason, "lint-errors");
     assert.deepEqual(foldLedger(f.session).records, []);
 
-    f.artifact("work.plan.md", planSource());
+    f.artifact("work.plan.md", cleanPlan());
     const bound = await f.append(batch);
 
     assert.equal(bound.exit, 0, bound.output.summary);
@@ -901,8 +888,8 @@ test("a bind of a plan with a lint error stores nothing of its batch and the key
 
 test("a bind lints its design only when it names no plan", async () => {
   const f = lintFixture({
-    "mission.spec.md": specSource(),
-    "work.plan.md": planSource(),
+    "mission.spec.md": cleanSpec(),
+    "work.plan.md": cleanPlan(),
     "work.design.md": "# Not a design\n",
   });
 
@@ -927,11 +914,11 @@ test("a bind lints its design only when it names no plan", async () => {
 
 test("a bind returns every lint warning, and no key for a clean plan", async () => {
   for (const [source, codes] of [
-    [warnedPlanSource(), ["missing-seams", "missing-section"]],
-    [planSource(), []],
+    [warnedPlan(), ["missing-seams", "missing-section"]],
+    [cleanPlan(), []],
   ] as const) {
     const f = lintFixture({
-      "mission.spec.md": specSource(),
+      "mission.spec.md": cleanSpec(),
       "work.plan.md": source,
     });
 

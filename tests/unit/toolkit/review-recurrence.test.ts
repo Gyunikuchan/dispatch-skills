@@ -17,6 +17,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   fixture,
@@ -432,20 +433,14 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await f.add("bind", {
+      await recordBound(f, {
         spec: "mission.spec.md",
         plan: "work.plan.md",
         design: "work.design.md",
       });
       const head = "a".repeat(40);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await f.add("integrate", {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base: head,
-        dest: { path: f.root, branch: "main" },
-      });
+      await recordOpened(f, head);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("integrate", { phase: "done", task: "T1", commit: head });
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await

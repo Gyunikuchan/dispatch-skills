@@ -7,16 +7,11 @@ import { test } from "node:test";
 
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
-  createSessionDb,
   listDocs,
   putDoc,
   writeDb,
-  writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import {
-  canonicalRepositoryRoot,
-  safePathId,
-} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   coverageState,
   liveCoverageSlots,
@@ -28,7 +23,15 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
+import {
+  saveRound,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
 // SECTION: In-memory review tree
@@ -91,40 +94,17 @@ const tree = () => {
     restoreFs();
   };
 
-  const session = path.join(
-    root,
-    ".scratch/dispatch-skills/20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(session, { recursive: true });
-  // The manifest roots the bound spec path when a test binds one.
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: safePathId("test"),
-      repositoryRoot: root,
-    },
-  });
+  const session = createSession(root);
 
   // oxlint-disable-next-line eslint/complexity -- put helper branches over every coverage input shape; splitting would scatter the fixture
   const put = (input: Put) => {
-    const dir = path.join(
-      session,
-      ".state/reviews",
-      REVIEW,
-      `round-${input.n}`
-    );
-
     const generation = input.generation ?? 1;
 
     const later = input.coverage ? "coverage" : "narrowed";
     const mode = input.mode ?? (input.n === 1 ? "full" : later);
     const whole = mode !== "narrowed";
 
-    writeJson(path.join(dir, "round.json"), {
-      round: input.n,
+    const metadata = {
       generation,
       cap: input.cap ?? 2,
       level: "medium",
@@ -152,42 +132,38 @@ const tree = () => {
       ],
       ...(input.coverage && { coverage: input.coverage }),
       ...(input.coverageUse && { coverageUse: input.coverageUse }),
-    });
-    const slots = path.join(dir, `gen-${generation}`, "slots");
+    };
 
-    for (const slot of input.done ?? []) {
-      writeJson(path.join(slots, `${slot}.json`), {
-        slot,
-        state: "done",
-        text: "report",
-        ...(input.substitute?.includes(slot) === true && {
-          responder: {
-            slot: "reserve[9]",
-            platform: "opencode",
-            model: null,
-            native: false,
-          },
-        }),
-      });
-    }
-
-    for (const slot of input.failed ?? []) {
-      writeJson(path.join(slots, `${slot}.json`), {
-        slot,
-        state: "failed",
-        cls: "timeout",
-        reason: "slow",
-      });
-    }
-
-    for (const slot of input.native ?? []) {
-      writeJson(path.join(slots, `${slot}.json`), {
+    const slots = [
+      ...(input.done ?? []).map((slot) =>
+        doneSlot(
+          slot,
+          input.substitute?.includes(slot) === true
+            ? {
+                responder: {
+                  slot: "reserve[9]",
+                  platform: "opencode",
+                  model: null,
+                  native: false,
+                },
+              }
+            : {}
+        )
+      ),
+      ...(input.failed ?? []).map((slot) => failedSlot(slot)),
+      ...(input.native ?? []).map((slot) => ({
         slot,
         state: "native",
         promptPath: "p.md",
         replyPath: "r.md",
-      });
-    }
+      })),
+    ];
+
+    const dir = saveRound(session, REVIEW, input.n, {
+      metadata,
+      slots,
+      ...(input.unfinished !== true && { findings: input.findings ?? [] }),
+    });
 
     // Each failed slot of the current generation carries its own failure entry, as the review run records it.
     const entries = new Map<number, Attempt[]>([
@@ -216,17 +192,8 @@ const tree = () => {
 
     for (const [gen, list] of entries) {
       if (list.length) {
-        writeJson(path.join(dir, `gen-${gen}`, "attempts.json"), list);
+        saveAttempts(dir, list, gen);
       }
-    }
-
-    if (input.unfinished !== true) {
-      writeJson(path.join(dir, "findings.json"), {
-        review: REVIEW,
-        round: input.n,
-        findings: input.findings ?? [],
-        failed: [],
-      });
     }
   };
 
@@ -629,20 +596,7 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
   });
 });
 
-// The quota store checks the manifest's repository root against the canonical root.
 const breakerStore = (t: ReturnType<typeof tree>) => {
-  const manifest = {
-    schemaVersion: 1,
-    folderName: path.basename(t.session),
-    sessionId: "test",
-    safeSessionId: safePathId("test"),
-    repositoryRoot: canonicalRepositoryRoot(t.root),
-  };
-
-  writeDb(t.session, (tx) => {
-    writeManifestBody(tx, manifest);
-  });
-
   const store = quotaStore(t.session, canonicalRepositoryRoot(t.root));
 
   return {
@@ -1219,34 +1173,10 @@ test("coverage admission grants, reuses grants and reports state problems", () =
       run: () => {
         withTree((t) => {
           for (const review of ["plan-work.plan", "design-work.design"]) {
-            const dir = path.join(
-              t.session,
-              ".state/reviews",
-              review,
-              "round-1"
-            );
-
-            t.write(path.join(dir, "round.json"), {
-              round: 1,
-              generation: 1,
-              mode: "full",
-              cap: 1,
-              roster: [],
-              startSeq: 0,
-            });
-            t.write(path.join(dir, "gen-1/attempts.json"), [
-              { slot: A, seq: 1, wholeTarget: true, outcome: "timeout" },
-            ]);
-            t.write(path.join(dir, "gen-1/slots", `${A}.json`), {
-              slot: A,
-              state: "failed",
-              cls: "timeout",
-              reason: "slow",
-            });
-            t.write(path.join(dir, "findings.json"), {
-              review,
-              round: 1,
-              cap: 1,
+            saveRound(t.session, review, 1, {
+              metadata: { cap: 1, startSeq: 0 },
+              slots: [failedSlot(A)],
+              attempts: [failedAttempt(A, 1)],
               findings: [],
             });
             assert.deepEqual(admission(t.session, fold(), review).budget, {

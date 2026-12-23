@@ -1,21 +1,25 @@
-import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { createSessionDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendOne } from "./append-one.ts";
+import {
+  taskMap,
+  fileEntries,
+  successCriteria,
+  agentDetails,
+  cleanDesign,
+  contextMap,
+} from "./artifacts.ts";
 import { defaultTestHost } from "./default-host.ts";
-import { jsonValue, readJson, text } from "./guards.ts";
-import { memoryFs } from "./memory-fs.ts";
-import { useMemorySessionDb } from "./session-db.ts";
+import { jsonValue, readJson } from "./guards.ts";
+import { recordBound } from "./ledger-setup.ts";
+import { sessionFixture } from "./session-world.ts";
+import { copySkill } from "./skill-copy.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 
@@ -76,39 +80,29 @@ export const treeSnapshot = (directory: string) => {
   return entries;
 };
 
+/** The confirmed spec of the fixture session. */
+export const MISSION_SPEC =
+  "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
+
+const CHECKS = ["node --test tests/work.test.ts", "npm run lint"];
+
 /** A plan that lints clean against the fixture spec; `work` fills the `## Work` section tests edit. */
 export const planSource = (work = "Original body.") =>
   [
     "# Work",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Work | Captured work is recoverable. | none | SC1 |",
-    "",
+    ...taskMap([{ id: "T1", title: "Work", criteria: ["SC1"] }]),
     "## Proposed Changes",
     "### T1 — Work",
-    "#### [NEW] src/work.ts",
-    "- Purpose: keeps captured work recoverable.",
+    ...fileEntries(["[NEW] src/work.ts"]),
     "",
     "## Work",
     work,
     "",
-    "## Success Criteria",
-    "",
-    "- [SC1] Work is recoverable (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "</details>",
-    "",
+    ...successCriteria([
+      { id: "SC1", title: "Work is recoverable", evidence: "check" },
+    ]),
+    ...agentDetails(CHECKS),
     "## Review Findings & Resolutions",
     "Driver log.",
     "",
@@ -121,131 +115,40 @@ export const taskPlan = (
   [
     "# Work",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...tasks.map(
-      ([id, title], index) =>
-        `| ${id} | ${title} | ${title} is recoverable. | none | SC${index + 1} |`
+    ...taskMap(
+      tasks.map(([id, title], index) => ({
+        id,
+        title,
+        criteria: [`SC${index + 1}`],
+      }))
     ),
-    "",
     "## Proposed Changes",
     ...tasks.flatMap(([id, title, constraint]) => [
       `### ${id} — ${title}`,
       `- Constraints: ${constraint}`,
-      `#### [NEW] src/${id.toLowerCase()}.ts`,
-      "- Purpose: keeps work recoverable.",
+      ...fileEntries([`[NEW] src/${id.toLowerCase()}.ts`]),
       "",
     ]),
-    "## Success Criteria",
-    "",
-    ...tasks.map(
-      ([, title], index) => `- [SC${index + 1}] ${title} works (REQ-1 · check)`
+    ...successCriteria(
+      tasks.map(([, title], index) => ({
+        id: `SC${index + 1}`,
+        title: `${title} works`,
+        evidence: "check",
+      }))
     ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "</details>",
-    "",
+    ...agentDetails(CHECKS),
     "## Review Findings & Resolutions",
     "",
   ].join("\n");
 
-/** A design that lints clean against the fixture spec; `body` fills `## Architecture & Boundaries`. */
+/** A design that lints clean against the fixture spec; `body` fills `## Architecture & Boundaries`. It ends in governed text, so a test appends a line to edit it. */
 export const designSource = (body = "Single writer.", title = "Gate design") =>
-  [
-    `# ${title}`,
-    "",
-    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** low — fixture",
-    "> **Increments:** 1",
-    "",
-    "## At a Glance",
-    "- Captured work stays recoverable.",
-    "",
-    "## Approach",
-    "- REQ-1 → Keep captured work recoverable in `I01`.",
-    "",
-    "## Architecture & Boundaries",
-    body,
-    "",
-    "## Alternatives & Decisions",
-    "- Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "- Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    "| I01 | Step | none | `src/work.ts` |",
-    "",
-    "## Increment Details",
-    "### I01",
-    "- I01 keeps work recoverable.",
-    "<details>",
-    "<summary>Increment contract</summary>",
-    "",
-    "- Scope: `REQ-1`",
-    "- Non-scope: none",
-    "- Affected contracts: none",
-    "- Validation: node --test",
-    "- Rollback boundary: Revert the `commit`",
-    "- Parallel with: none",
-    "- Conflicts with: none",
-    "</details>",
-    "",
-    "## Final Integration",
-    "- Run everything.",
-    "",
-  ].join("\n");
+  cleanDesign()
+    .replace("# Importer design", () => `# ${title}`)
+    .replace("\nHow.\n", () => `\n${body}\n`)
+    .replace(/## Review Findings & Resolutions\n[\s\S]*$/u, "");
 
-export const CONTEXT_MAP =
-  "# Context map: work\n\n> **Commit:** abc123\n>\n> **Tool:** text\n\n## Map\n- Work — `work.plan.md:1`\n";
-
-const templates = [
-  "review-prompt.md",
-  "review-prompt-plan.md",
-  "review-prompt-design.md",
-  "review-prompt-code.md",
-  "quality-bar.md",
-  "review-severity.md",
-].map(
-  (file) =>
-    [
-      file,
-      fs.readFileSync(
-        path.resolve("skills/dispatch/references/templates", file),
-        "utf-8"
-      ),
-    ] as const
-);
-
-interface CliOutput {
-  ok: boolean;
-  summary: string;
-  path: string | null;
-  reason?: string;
-}
-
-const isCliOutput = (value: unknown): value is CliOutput =>
-  typeof value === "object" &&
-  value !== null &&
-  "ok" in value &&
-  typeof value.ok === "boolean" &&
-  "summary" in value &&
-  typeof value.summary === "string" &&
-  "path" in value &&
-  (value.path === null || typeof value.path === "string") &&
-  (!("reason" in value) || typeof value.reason === "string");
+export const CONTEXT_MAP = contextMap("- Work — `work.plan.md:1`");
 
 const tryReadHost = (session: string) => {
   try {
@@ -264,106 +167,9 @@ const tryNormalize = (host: string) => {
 };
 
 export const fixture = async (bound = true, confirmed = true) => {
-  // A shallow virtual root avoids physical ancestor probes in quota-path validation.
-  const root = path.join(
-    path.parse(os.tmpdir()).root,
-    `review-${crypto.randomUUID()}`
-  );
+  const f = sessionFixture({ memory: true });
+  const skill = copySkill(path.join(f.root, "skill"));
 
-  const restoreFs = memoryFs(root);
-  const restoreDb = useMemorySessionDb(root);
-
-  const cleanup = () => {
-    restoreDb();
-    restoreFs();
-  };
-
-  const session = path.join(
-    root,
-    ".scratch/dispatch-skills/20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(session, { recursive: true });
-
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: fs.realpathSync(root),
-    },
-  });
-
-  const lines: string[] = [];
-
-  const launches: {
-    platform: Parameters<CliDeps["delegate"]>[0];
-    request: Parameters<CliDeps["delegate"]>[1];
-    mode: Parameters<CliDeps["delegate"]>[2];
-  }[] = [];
-
-  const deps: CliDeps = {
-    run: async () =>
-      await Promise.reject(new Error("Unit tests must not spawn processes")),
-    delegate: async () =>
-      await Promise.reject(new Error("Unscripted delegate")),
-    modes: () => ["cli"],
-    orchestrator: null,
-    liveness: {
-      claude: true,
-      agy: true,
-      codex: true,
-      copilot: true,
-      opencode: true,
-    },
-    stdout: (line) => {
-      lines.push(line);
-    },
-    env: {},
-    clock: () => 0,
-    sleep: async () => {
-      await Promise.resolve();
-    },
-    pid: 42,
-    host: "test-host",
-    isAlive: () => false,
-    skillRoot: path.resolve("skills/dispatch"),
-  };
-
-  const f = {
-    root,
-    session,
-    lines,
-    launches,
-    deps,
-    cleanup,
-    artifact: (name: string, source: string) => {
-      const file = path.join(root, name);
-      fs.writeFileSync(file, source);
-
-      return file;
-    },
-    output: () => {
-      assert.equal(lines.length, 1);
-      const value: unknown = JSON.parse(lines[0] ?? "");
-      assert.ok(isCliOutput(value), "unexpected CLI output shape");
-
-      return value;
-    },
-  };
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(path.join(skill, "references/templates"), { recursive: true });
-
-  for (const [file, source] of templates) {
-    fs.writeFileSync(path.join(skill, "references/templates", file), source);
-  }
-
-  fs.copyFileSync(
-    path.resolve("skills/dispatch/references/spec-stage.md"),
-    path.join(skill, "references/spec-stage.md")
-  );
   f.deps.skillRoot = skill;
   f.deps.configRoot = skill;
 
@@ -395,10 +201,7 @@ export const fixture = async (bound = true, confirmed = true) => {
 
   config();
 
-  const spec = f.artifact(
-    "mission.spec.md",
-    "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n"
-  );
+  const spec = f.artifact("mission.spec.md", MISSION_SPEC);
 
   const plan = f.artifact("work.plan.md", planSource());
 
@@ -417,7 +220,7 @@ export const fixture = async (bound = true, confirmed = true) => {
   };
 
   if (bound) {
-    await add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   }
 
   const confirm = async (specPath = spec) => {
@@ -456,11 +259,9 @@ export const fixture = async (bound = true, confirmed = true) => {
     f.lines.length = 0;
 
     const host = (() => {
-      // SAFETY: fixture orchestrator is null or a stub carrying platform; the cast narrows a known test stub.
-      const platform = (f.deps.orchestrator as { platform: string } | null)
-        ?.platform;
+      const platform = f.deps.orchestrator?.platform;
 
-      if (text(platform) && platform !== "") {
+      if (platform !== undefined) {
         return normalizePlatform(platform);
       }
 

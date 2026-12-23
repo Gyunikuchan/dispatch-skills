@@ -1,265 +1,57 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { sortedJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { withHeader } from "../../helpers/artifacts.ts";
 import {
   defined,
-  flag,
   jsonObject,
   listOf,
-  nullable,
   optional,
-  parseJson,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { integrationGit } from "./helpers/integration-git.ts";
+import { recordPlanChecks } from "../../helpers/ledger-setup.ts";
+import type { StoredRound } from "../../helpers/review-round.ts";
+import { saveRound } from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { openIntegration } from "./helpers/integration-git.ts";
 import {
-  leaseNames,
-  sessionFixture,
-  skipLowApproval,
-} from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
-
-const planSource = (count = 4, risk?: string) => {
-  const ids = Array.from({ length: count }, (_, index) => `SC${index + 1}`);
-
-  const lines = [
-    "# Report fixture",
-    "",
-    ...(risk === undefined
-      ? []
-      : [
-          `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-          "> **Decide:** none",
-          `> **Risk:** ${risk} — completion gate fixture`,
-          "> **Scope:** report tests",
-          "",
-        ]),
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...ids.map(
-      (id, index) =>
-        `| T${index + 1} | Task ${index + 1} | Works | none | ${id} |`
-    ),
-    "",
-    "## Proposed Changes",
-  ];
-
-  for (const index of ids.keys()) {
-    lines.push(
-      `### T${index + 1} - Task ${index + 1}`,
-      `#### [NEW] src/task-${index + 1}.ts`,
-      "- Purpose: implements the fixture behavior.",
-      ""
-    );
-  }
-
-  lines.push(
-    "## Success Criteria",
-    "",
-    ...ids.map(
-      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
-    ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
-    "- `node contract-check.js`",
-    "",
-    "</details>",
-    ""
-  );
-
-  return lines.join("\n");
-};
-
-let eventNumber = 0;
-
-const invoke = async (
-  f: ReturnType<typeof sessionFixture>,
-  tool: string,
-  action: string,
-  ...args: string[]
-) => {
-  f.lines.splice(0);
-
-  const exit = await main(
-    [tool, action, ...args, "--session", f.session],
-    f.deps
-  );
-
-  assert.equal(f.lines.length, 1);
-
-  return {
-    exit,
-    output: parseJson(
-      defined(f.lines[0]),
-      withFields({
-        ok: flag,
-        reason: optional(text),
-        summary: text,
-        path: nullable(text),
-      })
-    ),
-  };
-};
-
-async function append(
-  f: ReturnType<typeof sessionFixture>,
-  record: JsonObject
-) {
-  const file = f.artifact(
-    `.scratch/event-${(eventNumber += 1)}.json`,
-    JSON.stringify(record)
-  );
-
-  const result = await invoke(f, "ledger", "append", file);
-  assert.equal(result.exit, 0, result.output.summary);
-
-  return result.output;
-}
+  REJECTED_ROSTER,
+  rejectedFinding,
+  answeredRequest,
+} from "./helpers/rejection.ts";
+import {
+  reportPlan,
+  append,
+  reportFixture,
+  invoke,
+  recordDelivered,
+} from "./helpers/report-fixture.ts";
+import { leaseNames, skipLowApproval } from "./helpers/session.ts";
 
 const fixture = async (
   count = 4,
   risk?: string,
-  source = planSource(count, risk)
-) => {
-  const f = sessionFixture({ memory: true });
-  const skillRoot = path.join(f.root, "isolated-skill");
-  fs.mkdirSync(skillRoot);
-  fs.writeFileSync(
-    path.join(skillRoot, "config.local.jsonc"),
-    '{"diagnostics": false}\n'
-  );
-  f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", specSource());
-  f.artifact("report.plan.md", source);
-  await append(f, {
-    kind: "bind",
-    by: "tool",
-    key: `bind:${(eventNumber += 1)}`,
-    data: { spec: "brief.spec.md", plan: "report.plan.md" },
-  });
-
-  return { ...f, skillRoot };
-};
-
-const integrate = async (f: ReturnType<typeof sessionFixture>) => {
-  const repo = await integrationGit(f);
-  await append(f, {
-    kind: "integrate",
-    by: "tool",
-    key: `integrate:opened:${(eventNumber += 1)}`,
-    data: {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: repo.base,
-      dest: { path: f.root, branch: "main" },
-    },
-  });
-
-  return repo;
-};
-
-const evidence = async (
-  f: ReturnType<typeof sessionFixture>,
-  command: string,
-  tree: string,
-  exit = 0
-) => {
-  const data = {
-    command,
-    tree,
-    clean: true,
-    before: tree,
-    after: tree,
-    exit,
-  };
-
-  const digest = crypto
-    .createHash("sha256")
-    .update(sortedJson(data))
-    .digest("hex");
-
-  const evidencePath = `.state/evidence/${digest}.json`;
-  const evidenceFile = path.join(f.session, evidencePath);
-  fs.mkdirSync(path.dirname(evidenceFile), { recursive: true });
-  fs.writeFileSync(evidenceFile, JSON.stringify(data));
-  await append(f, {
-    kind: "evidence",
-    by: "tool",
-    key: `evidence:${digest}`,
-    data: { ...data, path: evidencePath },
-  });
-
-  return evidencePath;
-};
-
-/** One run of the plan commands (all by default) on `tree`; `exits` gives a command its failing exit. */
-const evidenceForPlan = async (
-  f: ReturnType<typeof sessionFixture>,
-  tree: string,
-  commands?: string[],
-  exits: Record<string, number> = {}
-) => {
-  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-  const paths = new Map<string, string>();
-
-  for (const command of plan.checks) {
-    if (commands && !commands.includes(command)) {
-      continue;
-    }
-
-    paths.set(
-      command,
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await evidence(f, command, tree, exits[command] ?? 0)
-    );
-  }
-
-  return paths;
-};
-
-const deliver = async (f: ReturnType<typeof sessionFixture>, head: string) => {
-  await append(f, {
-    kind: "integrate",
-    by: "tool",
-    key: `integrate:delivered:${(eventNumber += 1)}`,
-    data: {
-      phase: "delivered",
-      dest: { path: f.root, branch: "main" },
-      from: head,
-      source: head,
-      noop: true,
-    },
-  });
-};
+  source = risk === undefined
+    ? reportPlan(count)
+    : withHeader(reportPlan(count), {
+        risk: `${risk} — completion gate fixture`,
+      })
+) => await reportFixture(source, { diagnostics: false });
 
 test("review tool rows do not complete a report, while manual evidence does", async () => {
-  const source = planSource(1).replace(
+  const source = reportPlan(1).replace(
     "(REQ-1 · check)",
     "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the delivered source; pass: the user records review evidence"
   );
@@ -267,9 +59,9 @@ test("review tool rows do not complete a report, while manual evidence does", as
   const f = await fixture(1, undefined, source);
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
 
     const rendered = await invoke(f, "report", "render");
     assert.match(
@@ -294,7 +86,7 @@ test("review tool rows do not complete a report, while manual evidence does", as
 });
 
 const inspectSource = () =>
-  planSource(1).replace(
+  reportPlan(1).replace(
     "(REQ-1 · check)",
     [
       "(REQ-1 · inspect)",
@@ -302,10 +94,9 @@ const inspectSource = () =>
     ].join("\n")
   );
 
-const rulingRecord = (data: JsonObject): JsonObject => ({
+const rulingRecord = (data: JsonObject) => ({
   kind: "ruling",
   by: "orchestrator",
-  key: `ruling:${(eventNumber += 1)}`,
   data,
 });
 
@@ -313,9 +104,9 @@ test("an inspection ruling on the delivered tree completes the report while an o
   const f = await fixture(1, undefined, inspectSource());
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
 
     const blocked = await invoke(f, "report", "complete");
     assert.equal(blocked.output.reason, "criteria-unmet");
@@ -369,8 +160,8 @@ test("an inspection ruling on an older tree leaves the report incomplete until r
   const f = await fixture(1, undefined, inspectSource());
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
     await append(
       f,
       rulingRecord({
@@ -380,8 +171,8 @@ test("an inspection ruling on an older tree leaves the report incomplete until r
       })
     );
     const next = await repo.commit({ "src/task-1.ts": "two\n" });
-    await evidenceForPlan(f, next.tree);
-    await deliver(f, next.head);
+    await recordPlanChecks(f, next.tree);
+    await recordDelivered(f, next.head);
 
     const stale = await invoke(f, "report", "complete");
     assert.equal(stale.output.reason, "criteria-unmet");
@@ -406,53 +197,23 @@ test("pending MUST rejection prevents report completion until attributed agreeme
   const f = await fixture(1);
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
-    const dir = path.join(f.session, ".state/reviews/plan-report.plan/round-1");
-    fs.mkdirSync(dir, { recursive: true });
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
+    const review = "plan-report.plan";
 
     const metadata = {
-      round: 1,
-      generation: 1,
-      mode: "full",
       cap: 1,
       startSeq: 0,
       target: "captured",
       spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
       artifactPath: path.join(f.root, "report.plan.md"),
-      roster: [
-        {
-          slot: "claude[0]",
-          platform: "claude",
-          index: 0,
-          reserve: false,
-          native: false,
-        },
-      ],
+      roster: REJECTED_ROSTER,
     };
 
-    const finding = {
-      id: "R1-F001",
-      severity: "MUST",
-      category: "correctness",
-      locus: "§ Work",
-      defect: "Unbounded writes",
-      proposedFix: "Bound writes",
-      sources: ["claude[0]"],
-      scope: "in",
-    };
+    const rejected = { metadata, findings: [rejectedFinding()] };
 
-    fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(metadata));
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: "plan-report.plan",
-        round: 1,
-        findings: [finding],
-        failed: [],
-      })
-    );
+    const dir = saveRound(f.session, review, 1, rejected);
     await append(f, {
       kind: "ruling",
       by: "orchestrator",
@@ -473,7 +234,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const invokeResult3 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult3.output.reason, "review-confirmation-required");
-    fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(metadata));
+    saveRound(f.session, review, 1, rejected);
     await append(f, {
       kind: "ruling",
       by: "orchestrator",
@@ -519,103 +280,41 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       loadRejections(f.session, foldLedger(f.session), ["plan-report.plan"])[0]
     );
 
-    const second = path.join(
-      f.session,
-      ".state/reviews/plan-report.plan/round-2"
-    );
-
-    fs.mkdirSync(second);
-    fs.writeFileSync(
-      path.join(second, "round.json"),
-      JSON.stringify({
-        ...metadata,
-        round: 2,
-        startSeq: foldLedger(f.session).lastSeq,
+    const answer = (reply: Partial<StoredRound>) => {
+      saveRound(f.session, review, 2, {
+        metadata: {
+          ...metadata,
+          startSeq: foldLedger(f.session).lastSeq,
+        },
         requests: [request],
-      })
-    );
-
-    const save = (confirmation: {
-      requestId: string;
-      decision: string;
-      replyRationale: string;
-      responder?: unknown;
-    }) => {
-      fs.writeFileSync(
-        path.join(second, "findings.json"),
-        JSON.stringify({
-          review: "plan-report.plan",
-          round: 2,
-          findings: [],
-          failed: [],
-          confirmations: [confirmation],
-        })
-      );
-      const slots = path.join(second, "gen-1/slots");
-      fs.mkdirSync(slots, { recursive: true });
-      fs.writeFileSync(
-        path.join(slots, "claude[0].json"),
-        JSON.stringify({
-          slot: "claude[0]",
-          state: "done",
-          responder: confirmation.responder,
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: [
-              {
-                requestId: confirmation.requestId,
-                decision: confirmation.decision,
-                rationale: confirmation.replyRationale,
-              },
-            ],
-          }),
-        })
-      );
+        ...reply,
+      });
     };
 
-    const reply = {
-      ...request,
-      sourceSlot: "claude[0]",
-      decision: "agree",
-      replyRationale: "The captured implementation has a bound",
-    };
-
-    save(reply);
+    answer(answeredRequest(request, { responder: null }));
     const invokeResult6 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult6.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      responder: {
-        slot: "agy[0]",
-        platform: "agy",
-        model: null,
-        native: false,
-      },
-    });
+    answer(
+      answeredRequest(request, {
+        responder: {
+          slot: "agy[0]",
+          platform: "agy",
+          model: null,
+          native: false,
+        },
+      })
+    );
     const invokeResult7 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult7.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      replyRationale: " ",
-      responder: {
-        slot: "claude[0]",
-        platform: "claude",
-        model: null,
-        native: false,
-      },
-    });
+    answer(answeredRequest(request, { rationale: " " }));
     const invokeResult8 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult8.output.reason, "review-confirmation-required");
-    fs.writeFileSync(
-      path.join(second, "findings.json"),
-      JSON.stringify({
-        review: "plan-report.plan",
-        round: 2,
-        findings: [],
+    answer({
+      findings: [],
+      result: {
         failed: [
           {
             slot: "claude[0]",
@@ -624,20 +323,12 @@ test("pending MUST rejection prevents report completion until attributed agreeme
             reason: "No reply",
           },
         ],
-      })
-    );
+      },
+    });
     const invokeResult9 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult9.output.reason, "review-confirmation-required");
-    save({
-      ...reply,
-      responder: {
-        slot: "claude[0]",
-        platform: "claude",
-        model: null,
-        native: false,
-      },
-    });
+    answer(answeredRequest(request));
     const invokeResult10 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult10.exit, 0);
@@ -650,20 +341,18 @@ test("report complete statuses enforces user records and counts unique integrate
   const f = await fixture(4);
 
   try {
-    const repo = await integrate(f);
+    const repo = await openIntegration(f);
 
     // Three commands pass, one fails and one never ran: every automated row lacks both of those.
-    await evidenceForPlan(
-      f,
-      repo.tree,
-      [
+    await recordPlanChecks(f, repo.tree, {
+      commands: [
         "node verify-1.js",
         "node verify-2.js",
         "node verify-3.js",
         "node contract-check.js",
       ],
-      { "node verify-3.js": 1 }
-    );
+      exits: { "node verify-3.js": 1 },
+    });
 
     const malformedReview = path.join(
       f.session,
@@ -693,7 +382,7 @@ test("report complete statuses enforces user records and counts unique integrate
       "ledger",
       "append",
       f.artifact(
-        `event-${(eventNumber += 1)}.json`,
+        "event.json",
         JSON.stringify({
           kind: "waiver",
           by: "orchestrator",
@@ -744,7 +433,6 @@ test("report complete statuses enforces user records and counts unique integrate
       await append(f, {
         kind: "integrate",
         by: "tool",
-        key: `done:${task}:${(eventNumber += 1)}`,
         data: { phase: "done", task, commit: repo.head },
       });
     }
@@ -752,19 +440,16 @@ test("report complete statuses enforces user records and counts unique integrate
     await append(f, {
       kind: "integrate",
       by: "tool",
-      key: `started:${(eventNumber += 1)}`,
       data: { phase: "started", task: "T3", candidate: repo.head },
     });
     await append(f, {
       kind: "integrate",
       by: "tool",
-      key: `fix:${(eventNumber += 1)}`,
       data: { phase: "fix", commit: repo.head, reason: "fixture repair" },
     });
     await append(f, {
       kind: "integrate",
       by: "tool",
-      key: `abandoned:${(eventNumber += 1)}`,
       data: {
         phase: "abandoned",
         task: "T4",
@@ -772,7 +457,7 @@ test("report complete statuses enforces user records and counts unique integrate
         reason: "fixture abandoned",
       },
     });
-    await deliver(f, repo.head);
+    await recordDelivered(f, repo.head);
     const recordCount = foldLedger(f.session).records.length;
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
@@ -837,9 +522,9 @@ const resumeReason = async (f: ReturnType<typeof sessionFixture>) => {
 
 const landedFixture = async () => {
   const f = await fixture(1);
-  const repo = await integrate(f);
-  await evidenceForPlan(f, repo.tree);
-  await deliver(f, repo.head);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
 
   return f;
 };
@@ -933,7 +618,7 @@ for (const item of nextActionCases) {
     const reviewLine =
       "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome";
 
-    const source = planSource(1).replace(
+    const source = reportPlan(1).replace(
       "(REQ-1 · check)",
       item.evidence === "check"
         ? "(REQ-1 · check)"
@@ -944,13 +629,13 @@ ${reviewLine}`
     const f = await fixture(1, undefined, source);
 
     try {
-      const repo = await integrate(f);
+      const repo = await openIntegration(f);
 
       // Every plan command passes except for a check criterion, so only the class under test is missing.
       await (item.evidence === "check"
         ? Promise.resolve()
-        : evidenceForPlan(f, repo.tree));
-      await deliver(f, repo.head);
+        : recordPlanChecks(f, repo.tree));
+      await recordDelivered(f, repo.head);
 
       const refused = await invoke(f, "report", "complete");
       assert.equal(refused.exit, 4);
@@ -970,7 +655,7 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   const f = await fixture(1);
 
   try {
-    const repo = await integrate(f);
+    const repo = await openIntegration(f);
     const treeReadLocked: boolean[] = [];
 
     f.deps.run = async (argv, options) => {
@@ -981,8 +666,8 @@ test("report complete delivery binds evidence and delivery to the locked tree an
       return await repo.git.run(argv, options);
     };
 
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
     const invokeResult11 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult11.exit, 0);
@@ -991,7 +676,6 @@ test("report complete delivery binds evidence and delivery to the locked tree an
     await append(f, {
       kind: "integrate",
       by: "tool",
-      key: `fix-tree:${(eventNumber += 1)}`,
       data: {
         phase: "fix",
         commit: next.head,
@@ -1002,11 +686,11 @@ test("report complete delivery binds evidence and delivery to the locked tree an
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
 
-    await evidenceForPlan(f, next.tree);
+    await recordPlanChecks(f, next.tree);
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "undelivered");
-    await deliver(f, next.head);
+    await recordDelivered(f, next.head);
     const invokeResult12 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult12.exit, 0);
@@ -1023,11 +707,10 @@ test("report complete delivery binds evidence and delivery to the locked tree an
     assert.equal(result.output.reason, "no-integration");
 
     repo.git.worktree(repo.checkout, next.head);
-    const expanded = f.artifact("expanded.plan.md", planSource(2));
+    const expanded = f.artifact("expanded.plan.md", reportPlan(2));
     await append(f, {
       kind: "bind",
       by: "tool",
-      key: `rebind:${(eventNumber += 1)}`,
       data: { spec: "brief.spec.md", plan: path.relative(f.root, expanded) },
     });
     result = await invoke(f, "report", "complete");
@@ -1047,17 +730,16 @@ test("report complete low session accepts bound evidence and a user contract wai
 
   try {
     skipLowApproval(f);
-    const repo = await integrate(f);
+    const repo = await openIntegration(f);
     await append(f, {
       kind: "level",
       by: "tool",
-      key: `level:${(eventNumber += 1)}`,
       data: { level: "low" },
     });
 
-    const evidencePaths = await evidenceForPlan(f, repo.tree, [
-      "node verify-1.js",
-    ]);
+    const evidencePaths = await recordPlanChecks(f, repo.tree, {
+      commands: ["node verify-1.js"],
+    });
 
     await append(f, {
       kind: "waiver",
@@ -1071,7 +753,6 @@ test("report complete low session accepts bound evidence and a user contract wai
     await append(f, {
       kind: "edit",
       by: "tool",
-      key: `edit:${(eventNumber += 1)}`,
       data: {
         artifact: "plan",
         before: `sha256:${"1".repeat(64)}`,
@@ -1083,7 +764,7 @@ test("report complete low session accepts bound evidence and a user contract wai
       },
     });
     const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await deliver(f, repo.head);
+    await recordDelivered(f, repo.head);
 
     const result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
@@ -1129,13 +810,13 @@ test("report complete enforces review focus rules based on plan risk level", asy
   const fMed = await fixture(1, "med");
 
   try {
-    const repo = await integrate(fMed);
+    const repo = await openIntegration(fMed);
     let result = await invoke(fMed, "report", "complete");
     assert.equal(result.output.reason, "criteria-unmet");
-    await evidenceForPlan(fMed, repo.tree);
+    await recordPlanChecks(fMed, repo.tree);
     result = await invoke(fMed, "report", "complete");
     assert.equal(result.output.reason, "undelivered");
-    await deliver(fMed, repo.head);
+    await recordDelivered(fMed, repo.head);
     result = await invoke(fMed, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "focus-required");
@@ -1181,9 +862,9 @@ test("report complete enforces review focus rules based on plan risk level", asy
 
   try {
     skipLowApproval(fLow);
-    const repo = await integrate(fLow);
-    await evidenceForPlan(fLow, repo.tree);
-    await deliver(fLow, repo.head);
+    const repo = await openIntegration(fLow);
+    await recordPlanChecks(fLow, repo.tree);
+    await recordDelivered(fLow, repo.head);
     const result = await invoke(fLow, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
     assert.equal(
@@ -1201,8 +882,8 @@ test("a landed delivery completes by source and ignores later caller history", a
   const f = await fixture(1);
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
     await append(f, {
       kind: "integrate",
       by: "tool",
@@ -1304,9 +985,9 @@ test("report complete standalone summary writes the summary and returns summaryP
   const f = await fixture(1);
 
   try {
-    const repo = await integrate(f);
-    await evidenceForPlan(f, repo.tree);
-    await deliver(f, repo.head);
+    const repo = await openIntegration(f);
+    await recordPlanChecks(f, repo.tree);
+    await recordDelivered(f, repo.head);
 
     const summaryFile = path.join(f.session, "verification-summary.md");
 
@@ -1342,7 +1023,7 @@ test("report complete lists the integration changes against the current base aft
   const f = await fixture(1);
 
   try {
-    const repo = await integrate(f);
+    const repo = await openIntegration(f);
     // The caller moves on, and the sync brings its file into the integration.
     f.artifact("caller.txt", "caller\n");
     const caller = repo.git.commit(f.root);
@@ -1352,7 +1033,7 @@ test("report complete lists the integration changes against the current base aft
       "src/unplanned.ts": "extra\n",
     });
 
-    await evidenceForPlan(f, merge.tree);
+    await recordPlanChecks(f, merge.tree);
     await append(f, {
       kind: "integrate",
       by: "tool",

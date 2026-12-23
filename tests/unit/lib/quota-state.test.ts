@@ -14,7 +14,6 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
-  createSessionDb,
   listDocs,
   putDoc,
   readDb,
@@ -22,7 +21,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   deadCliFailures,
   emptyOutputBreakerOpen,
@@ -35,6 +33,7 @@ import {
 import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { memorySessionDbFactory } from "../../helpers/session-db.ts";
+import { createSession } from "../../helpers/session-world.ts";
 
 const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
 const HOUR = 3_600_000;
@@ -80,23 +79,7 @@ const setup = () => {
 
   const repo = path.join(root, "repo");
 
-  const sessionDir = path.join(
-    repo,
-    ".scratch",
-    "dispatch-skills",
-    "20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(sessionDir, { recursive: true });
-  createSessionDb(sessionDir, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(sessionDir),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: canonicalRepositoryRoot(repo),
-    },
-  });
+  const sessionDir = createSession(repo);
 
   const store = quotaStore(sessionDir, repo);
 

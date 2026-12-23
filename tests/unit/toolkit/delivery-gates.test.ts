@@ -20,11 +20,31 @@ import {
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import {
+  addCriterion,
+  planOf,
+  fileEntries,
+  withHeader,
+} from "../../helpers/artifacts.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+} from "../../helpers/ledger-setup.ts";
+import {
+  saveRound,
+  saveSlot,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const BASE = "a".repeat(40);
 const REVIEWED = "b".repeat(40);
@@ -34,34 +54,23 @@ const CALLER = "e".repeat(40);
 const MERGE = "f".repeat(40);
 const STRAY = "9".repeat(40);
 
-const PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1, SC2 |",
-  "## Proposed Changes",
-  "### T1 \u2014 File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Works (REQ-1 · check)",
-  "- [SC2] Also works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node check`",
-  "- `node check2`",
-  "- `node contract`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1", "SC2"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  {
+    checks: ["node check", "node check2", "node contract"],
+    criteria: [
+      { id: "SC1", title: "Works", evidence: "check" },
+      { id: "SC2", title: "Also works", evidence: "check" },
+    ],
+  }
+);
 
 const INSPECT_PLAN = PLAN.replace(
   "- [SC1] Works (REQ-1 · check)",
@@ -72,15 +81,10 @@ const INSPECT_PLAN = PLAN.replace(
 );
 
 // The inspect task also owns a file to add and a file to delete beyond the one its Review line names.
-const OWNED_PLAN = INSPECT_PLAN.replace(
-  "#### [NEW] src/file.ts\n- Purpose: behavior.",
+const OWNED_PLAN = INSPECT_PLAN.replace("#### [NEW] src/file.ts", () =>
   [
+    ...fileEntries(["[NEW] src/extra.ts", "[DELETE] src/old.ts"]),
     "#### [NEW] src/file.ts",
-    "- Purpose: behavior.",
-    "#### [NEW] src/extra.ts",
-    "- Purpose: added.",
-    "#### [DELETE] src/old.ts",
-    "- Purpose: retired.",
   ].join("\n")
 );
 
@@ -239,10 +243,8 @@ interface RoundSeed {
   requests?: object[];
   confirmations?: object[];
   slotText?: string;
-  responder?: object;
+  responder?: JsonObject;
 }
-
-const CLEAN_TEXT = '{"status":"CLEAN","findings":[]}';
 
 const put = (file: string, value: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -293,22 +295,16 @@ const build = async (plan = PLAN) => {
 
   const unique = (name: string) => `${name}-${(counter += 1)}`;
 
-  await append("bind", "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await append("level", "level", { level: "low" });
-  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
   });
 
-  await append("integrate", "opened", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "integration",
-    base: BASE,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, BASE);
 
   const spec = {
     path: fs.realpathSync.native(specPath),
@@ -320,11 +316,19 @@ const build = async (plan = PLAN) => {
 
   // Saves a round that started after every record so far.
   const round = (seed: RoundSeed) => {
-    const dir = roundDir(seed.n);
+    const failed = seed.outcome === "failed";
 
-    put(path.join(dir, "round.json"), {
-      round: seed.n,
-      generation: 1,
+    const reply = doneSlot(SLOT, {
+      ...(seed.slotText !== undefined && { text: seed.slotText }),
+      ...(seed.responder && { responder: seed.responder }),
+    });
+
+    const answered =
+      seed.mode === "confirmation" && seed.slotText === undefined
+        ? []
+        : [reply];
+
+    const metadata = {
       cap: 3,
       level: "low",
       startSeq: foldLedger(f.session).lastSeq,
@@ -336,47 +340,19 @@ const build = async (plan = PLAN) => {
       target: { base: seed.base ?? BASE, head: seed.head },
       roster: ROSTER,
       mode: seed.mode ?? "full",
-      ...(seed.requests && { requests: seed.requests }),
+    };
+
+    saveRound(f.session, "code-integration", seed.n, {
+      metadata,
+      requests: seed.requests,
+      slots: failed ? [failedSlot(SLOT)] : answered,
+      ...(failed && { attempts: [failedAttempt(SLOT, 2)] }),
+      ...(!failed &&
+        seed.unfinalized !== true && { findings: seed.findings ?? [] }),
+      ...(seed.confirmations && {
+        result: { confirmations: seed.confirmations },
+      }),
     });
-
-    const failed = seed.outcome === "failed";
-
-    if (seed.mode !== "confirmation") {
-      put(
-        path.join(dir, "gen-1/slots", `${SLOT}.json`),
-        failed
-          ? { slot: SLOT, state: "failed", cls: "timeout", reason: "slow" }
-          : {
-              slot: SLOT,
-              state: "done",
-              text: seed.slotText ?? CLEAN_TEXT,
-              ...(seed.responder && { responder: seed.responder }),
-            }
-      );
-    } else if (seed.slotText !== undefined) {
-      put(path.join(dir, "gen-1/slots", `${SLOT}.json`), {
-        slot: SLOT,
-        state: "done",
-        text: seed.slotText,
-        ...(seed.responder && { responder: seed.responder }),
-      });
-    }
-
-    if (failed) {
-      put(path.join(dir, "gen-1/attempts.json"), [
-        { slot: SLOT, seq: 2, wholeTarget: true, outcome: "timeout" },
-      ]);
-    }
-
-    if (!failed && seed.unfinalized !== true) {
-      put(path.join(dir, "findings.json"), {
-        review: "code-integration",
-        round: seed.n,
-        findings: seed.findings ?? [],
-        failed: [],
-        ...(seed.confirmations && { confirmations: seed.confirmations }),
-      });
-    }
   };
 
   const ruling = async (
@@ -505,22 +481,7 @@ const build = async (plan = PLAN) => {
 
   // Current check evidence for the head tree.
   const evidence = async () => {
-    const tree = treeAt(script, script.head);
-
-    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-    for (const [index, command] of checks.entries()) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await append("evidence", `ev-${index}-${tree}`, {
-        command,
-        tree,
-        clean: true,
-        before: tree,
-        after: tree,
-        exit: 0,
-        path: `.state/evidence/${index}.json`,
-      });
-    }
+    await recordPlanChecks(f, treeAt(script, script.head));
   };
 
   // The predicate reads the criteria rows, so a session has current evidence unless the case withholds it.
@@ -1252,31 +1213,17 @@ const slotsRound = (
   });
 
   for (const slot of slots.done ?? []) {
-    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "done",
-      text: CLEAN_TEXT,
-    });
+    saveSlot(dir, doneSlot(slot));
   }
 
   for (const slot of failed) {
-    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
-    });
+    saveSlot(dir, failedSlot(slot));
   }
 
   if (failed.length) {
-    s.put(
-      path.join(dir, "gen-1/attempts.json"),
-      failed.map((slot) => ({
-        slot,
-        seq: s.fold().lastSeq,
-        wholeTarget: true,
-        outcome: "timeout",
-      }))
+    saveAttempts(
+      dir,
+      failed.map((slot) => failedAttempt(slot, s.fold().lastSeq))
     );
   }
 };
@@ -2282,18 +2229,7 @@ test("delivery passes on a manual-complete of the current tree and asks again af
 // SECTION: focus
 
 const riskPlan = (risk: string) =>
-  PLAN.replace(
-    "# Work\n",
-    [
-      "# Work",
-      "",
-      `> **Parent:** \`s.spec.md\` \u00B7 sha256:${"a".repeat(64)}`,
-      "> **Decide:** none",
-      `> **Risk:** ${risk} \u2014 gate fixture`,
-      "> **Scope:** src/file.ts",
-      "",
-    ].join("\n")
-  );
+  withHeader(PLAN, { risk: `${risk} — gate fixture` });
 
 // The deliver gates: the readiness predicate, then the focus rule.
 const gates = async (s: Gates) => {

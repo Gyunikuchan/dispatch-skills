@@ -12,11 +12,10 @@ import {
   readJsonPayload,
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
@@ -28,38 +27,13 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
-
-const MINIMAL_PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+} from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,
@@ -106,17 +80,8 @@ const kindOf = (rendered: { value?: unknown }) =>
 
 const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
-  f.artifact("work.plan.md", MINIMAL_PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-brief",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  f.artifact("work.plan.md", FILE_PLAN);
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   f.deps.orchestrator = { platform: "codex" };
 
   // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
@@ -124,21 +89,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
     recursive: true,
   });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, "a".repeat(40));
 
   f.deps.run = async (argv) => {
     await Promise.resolve();
@@ -167,81 +118,22 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact(
     "work.plan.md",
-    [
-      "# Work",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | Tests | Tests pass | none | SC1 |",
-      "## Proposed Changes",
-      "### T1 — Tests",
-      "#### [MODIFY] tests/step.ts",
-      "- Purpose: Tests behavior.",
-      "## Success Criteria",
-      "",
-      "- [SC1] Tests pass (REQ-1 · check)",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      "- `node --version`",
-      "",
-      "</details>",
-      "",
-    ].join("\n")
+    planOf(
+      [
+        {
+          id: "T1",
+          title: "Tests",
+          criteria: ["SC1"],
+          files: ["[MODIFY] tests/step.ts"],
+        },
+      ],
+      { checks: ["node --version"] }
+    )
   );
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-brief",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      key: "opened-1",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: from,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await recordOpened(f, from);
 
-  const command = defined(
-    loadPlan(foldLedger(f.session), readManifest(f.session)).checks[0]
-  );
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "evidence",
-      key: "ev-1",
-      by: "tool",
-      data: {
-        command,
-        tree,
-        before: tree,
-        after: tree,
-        clean: true,
-        exit: 0,
-        path: ".state/evidence/test.json",
-      },
-    },
-    f.deps
-  );
+  await recordPlanChecks(f, tree);
 
   let head = from;
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -679,7 +571,7 @@ describe("unified payload input reader and handlers", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("verifier.spec.md", specSource());
+      f.artifact("verifier.spec.md", cleanSpec());
       f.deps.orchestrator = { platform: "codex" };
 
       const render = async (cycle: string) =>
@@ -955,7 +847,7 @@ describe("CLI payload forms", () => {
 
     try {
       await openBriefSession(f);
-      f.artifact("verifier.spec.md", specSource());
+      f.artifact("verifier.spec.md", cleanSpec());
 
       const host = ["--host", "codex"];
       const base = "a".repeat(40);
@@ -1001,35 +893,10 @@ describe("CLI payload forms", () => {
       ];
 
       // Briefs route through the config's tables, so they render against a skill with its own config.
-      const repoSkill = f.deps.skillRoot;
-      const configured = path.join(f.root, "configured-skill");
-
-      for (const entry of fs.readdirSync(path.join(repoSkill, "references"), {
-        recursive: true,
-        withFileTypes: true,
-      })) {
-        if (entry.isFile()) {
-          const from = path.join(entry.parentPath, entry.name);
-          const to = path.join(configured, path.relative(repoSkill, from));
-          fs.mkdirSync(path.dirname(to), { recursive: true });
-          fs.writeFileSync(to, fs.readFileSync(from));
-        }
-      }
-
-      fs.copyFileSync(
-        path.join(repoSkill, "SKILL.md"),
-        path.join(configured, "SKILL.md")
-      );
-
-      fs.writeFileSync(
-        path.join(configured, "config.jsonc"),
-        JSON.stringify({
-          reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-          utility: { codex: { model: "stub", "context-limit": 300_000 } },
-        })
-      );
-
-      f.deps.skillRoot = configured;
+      f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), {
+        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+        utility: { codex: { model: "stub", "context-limit": 300_000 } },
+      });
 
       for (const { action, payload, marker, warnings } of cases) {
         const json = JSON.stringify(payload);

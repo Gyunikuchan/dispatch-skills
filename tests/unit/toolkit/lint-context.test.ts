@@ -16,8 +16,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { gitModel } from "./helpers/git-model.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
 

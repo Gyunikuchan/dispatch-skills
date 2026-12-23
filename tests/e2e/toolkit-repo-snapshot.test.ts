@@ -3,17 +3,17 @@ import path from "node:path";
 import { it } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { narrow } from "../helpers/guards.ts";
 import {
   base,
   change,
   deliverCommit,
-  deliverGuard,
-  landTask,
   ready,
 } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliveredGuard, landTask } from "./helpers/delivery-run.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 /** The Git and ledger state a case can observe, with the root factored out so a copy and a fresh build compare equal. */
 const observed = (r: Repo) => {
@@ -37,7 +37,7 @@ const observed = (r: Repo) => {
 };
 
 it("a restored snapshot matches a fresh build and delivers the same tree", async () => {
-  const fresh = await toolkitRepo(planSource, base);
+  const fresh = await toolkitRepo(FILE_PLAN, base);
   const copy = await ready();
 
   try {
@@ -60,7 +60,7 @@ it("a restored snapshot matches a fresh build and delivers the same tree", async
         assert.equal(done.exit, 0, JSON.stringify(done));
 
         return {
-          committed: narrow(done.value, deliverGuard).committed,
+          committed: narrow(done.value, deliveredGuard).committed,
           tree: r.git(["rev-parse", "HEAD^{tree}"]),
           status: r.git(["status", "--porcelain"]),
         };

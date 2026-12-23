@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -13,7 +12,7 @@ import {
   reportName,
   reportRel,
 } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
-import { withCriteria } from "../../e2e/helpers/toolkit-repo.ts";
+import { withCriteria } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -24,9 +23,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened, checkEvidence } from "../../helpers/ledger-setup.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -260,16 +261,7 @@ const recordEvidence = async (
       kind: "evidence",
       by: "tool",
       key: `evidence:${command}:${evidencePath}`,
-      data: {
-        command,
-        tree: TREE,
-        before: TREE,
-        after: TREE,
-        clean: true,
-        exit: 0,
-        path: evidencePath,
-        ...over,
-      },
+      data: checkEvidence(command, TREE, { path: evidencePath, ...over }),
     },
     f.deps
   );
@@ -330,27 +322,9 @@ test("a first run renders one brief that names the spec, base, revision, report 
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** Copies the skill's references into a test skill root that holds `config`, and points the fixture's deps at it and at the codex host. */
+/** Points the fixture at a copy of the skill that holds `config`, and at the codex host. */
 const configureSkill = (f: Fixture, config: JsonObject) => {
-  const source = f.deps.skillRoot;
-  const skill = path.join(f.root, "configured-skill");
-
-  const copy = (from: string, to: string) => {
-    fs.mkdirSync(to, { recursive: true });
-
-    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        copy(path.join(from, entry.name), path.join(to, entry.name));
-      } else {
-        fs.copyFileSync(path.join(from, entry.name), path.join(to, entry.name));
-      }
-    }
-  };
-
-  copy(path.join(source, "references"), path.join(skill, "references"));
-  fs.copyFileSync(path.join(source, "SKILL.md"), path.join(skill, "SKILL.md"));
-  fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
-  f.deps.skillRoot = skill;
+  f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), config);
   f.deps.orchestrator = { platform: "codex" };
 };
 
@@ -997,38 +971,11 @@ const VALID_CLAIMS = JSON.stringify({
   concerns: [],
 });
 
-/** Runs `body` while the OS temporary directory holds a space, so every fixture path does. */
-const withSpacedTemp = async (body: () => Promise<void>) => {
-  const names = ["TMPDIR", "TMP", "TEMP"] as const;
-  const saved = names.map((name) => process.env[name]);
-  const spaced = path.join(path.parse(os.tmpdir()).root, "tmp with space");
-
-  for (const name of names) {
-    process.env[name] = spaced;
-  }
-
-  try {
-    await body();
-  } finally {
-    for (const [index, name] of names.entries()) {
-      const value = saved[index];
-
-      if (value === undefined) {
-        Reflect.deleteProperty(process.env, name);
-      } else {
-        process.env[name] = value;
-      }
-    }
-  }
-};
-
 /** Renders the brief, checks its lint command, then runs that command's arguments through the in-process CLI on a valid claims file. */
-const lintAsWritten = async (spaced: boolean) => {
-  const f = sessionFixture({ memory: true });
+const lintAsWritten = async (prefix: string) => {
+  const f = sessionFixture({ memory: true, prefix });
 
   try {
-    assert.equal(f.session.includes(" "), spaced);
-
     const { exit, brief } = await render(f, values(f));
     const { cli, claims, session } = LINT_COMMAND.exec(brief)?.groups ?? {};
 
@@ -1059,10 +1006,8 @@ const lintAsWritten = async (spaced: boolean) => {
 };
 
 test("the lint command has no placeholder, quotes its paths and passes as written, also when a path holds a space", async () => {
-  await lintAsWritten(false);
-  await withSpacedTemp(async () => {
-    await lintAsWritten(true);
-  });
+  await lintAsWritten("toolkit-");
+  await lintAsWritten("path with space-");
 });
 
 test("the brief bans Git writes and the toolkit in the checkout and session", async () => {
@@ -1102,13 +1047,7 @@ const recheckWorld = async (
     });
   }
 
-  await add(f, "integrate", "tool", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "dispatch/test/integration",
-    base: "a".repeat(40),
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, "a".repeat(40));
 
   await add(f, "integrate", "orchestrator", {
     phase: "verification",

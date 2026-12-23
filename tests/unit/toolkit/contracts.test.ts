@@ -19,7 +19,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
 const COMMIT = "b".repeat(40);

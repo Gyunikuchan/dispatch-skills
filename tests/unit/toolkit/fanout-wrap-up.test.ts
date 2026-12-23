@@ -10,11 +10,8 @@ import type {
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import {
-  fanOutcomes,
-  reviewLaunch,
-  sessionFixture,
-} from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { fanOutcomes, reviewLaunch } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
 
 const POLICY = {

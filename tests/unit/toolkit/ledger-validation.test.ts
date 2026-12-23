@@ -23,11 +23,12 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const record = (kind: string, data: JsonObject) => ({
   kind,
@@ -2440,21 +2441,7 @@ const manualCompleteSession = async () => {
     recursive: true,
   });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, "a".repeat(40));
 
   scripted.calls.length = 0;
 
@@ -2574,16 +2561,7 @@ test("an inspection ruling refuses a checkout that holds uncommitted work and st
   try {
     f.artifact("work.spec.md", "mission");
     f.artifact("work.plan.md", WAIVER_PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
     const inspect = async () =>
       await appendOne(
@@ -2668,7 +2646,7 @@ test("a manual-complete stores no tree and warns when no integration checkout is
 
 const WAIVER_PLAN = addCriterion(
   addCriterion(
-    planSource.replace(
+    FILE_PLAN.replace(
       "| T1 | File | Works | none | SC1 |",
       "| T1 | File | Works | none | SC1, SC2, SC3 |"
     ),
@@ -2695,16 +2673,7 @@ const waiverSession = async (bind = true) => {
   f.artifact("work.plan.md", WAIVER_PLAN);
 
   if (bind) {
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
   }
 
   const append = async (kind: string, data: JsonObject) =>

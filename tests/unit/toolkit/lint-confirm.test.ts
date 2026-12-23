@@ -12,6 +12,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { minimalSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -22,18 +23,10 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
-const SPEC = [
-  "# Spec",
-  "",
-  "> **Status:** draft",
-  "",
-  "## Requirements",
-  "### REQ-1 — Works",
-  "- Acceptance: works",
-  "",
-].join("\n");
+const SPEC = minimalSpec();
 
 const QUOTE = "I confirm the spec";
 const STAMP = `> **Status:** approved by user — "${QUOTE}" (1970-01-01)`;
@@ -49,16 +42,7 @@ const fixture = async (
   f.artifact("other.spec.md", source);
   f.artifact("p.plan.md", "# Plan\n");
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "s.spec.md", plan: "p.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
   const confirms = () =>
     foldLedger(f.session).records.filter((row) => row.kind === "confirm");

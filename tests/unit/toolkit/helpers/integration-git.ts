@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { recordOpened } from "../../../helpers/ledger-setup.ts";
+import type { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import type { sessionFixture } from "./session.ts";
 
 /**
  * Gives a memory session the verified Git model: `base` is the caller commit, and the integration checkout stands one
@@ -49,3 +50,13 @@ export const integrationGit = async (
 };
 
 export type IntegrationGit = Awaited<ReturnType<typeof integrationGit>>;
+
+/** The same checkouts with the integration recorded as opened. */
+export const openIntegration = async (
+  f: Pick<ReturnType<typeof sessionFixture>, "root" | "session" | "deps">
+) => {
+  const repo = await integrationGit(f);
+  await recordOpened(f, repo.base);
+
+  return repo;
+};

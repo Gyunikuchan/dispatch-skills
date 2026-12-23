@@ -21,6 +21,7 @@ import {
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
   dictionaryOf,
@@ -36,6 +37,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -46,11 +48,8 @@ import {
   taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { patchManifest } from "./helpers/session.ts";
-import {
-  planSource as cleanPlanSource,
-  warnedPlanSource,
-} from "./helpers/spec.ts";
 
 // SECTION: Later-round roster policy
 
@@ -3896,22 +3895,7 @@ const deadCoverage = async (
   const checkout = ".state/worktrees/integration";
   fs.mkdirSync(path.join(f.session, checkout), { recursive: true });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:opened",
-      data: {
-        phase: "opened",
-        path: checkout,
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, "a".repeat(40));
 
   await appendRecords(
     f.session,
@@ -4183,37 +4167,16 @@ const seedStoredRound = (
   round: number,
   { generation = 1, mode = "full", done = true } = {}
 ) => {
-  const dir = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`
-  );
-
-  fs.mkdirSync(path.join(dir, `gen-${generation}`, "slots"), {
-    recursive: true,
-  });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round,
+  saveRound(f.session, review, round, {
+    metadata: {
       generation,
-      cap: 2,
-      roster: [],
       startSeq: 0,
       target: { base: "a".repeat(40), head: String(round).repeat(40) },
       mode,
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, `gen-${generation}`, "slots", "reviewer.json"),
-    JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({ review, round, failed: [], findings: [] })
-  );
+    },
+    slots: [{ slot: "reviewer", state: done ? "done" : "failed" }],
+    findings: [],
+  });
 };
 
 test("completed rounds read the named review and carry each round's generation", async () => {
@@ -4442,13 +4405,13 @@ test("review run returns every lint warning with the round that it starts or sup
         } as typeof f.deps.orchestrator;
       }
 
-      fs.writeFileSync(f.plan, cleanPlanSource());
+      fs.writeFileSync(f.plan, cleanPlan());
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const clean = await f.call("plan", f.plan);
 
       assert.equal(lintValue(clean).lintWarnings, undefined);
 
-      fs.writeFileSync(f.plan, warnedPlanSource());
+      fs.writeFileSync(f.plan, warnedPlan());
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const moved = await f.call("plan", f.plan);
       const lines = defined(lintValue(moved).lintWarnings);

@@ -60,10 +60,7 @@ import {
   readReviews,
   recoveryTargetHash,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
-import type {
-  FindingsValue,
-  RoundMode,
-} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -74,8 +71,16 @@ import {
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import {
+  saveRound,
+  slotPath,
+  roundDirectory,
+} from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
+import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
   coolQuota,
@@ -86,12 +91,10 @@ import {
   fanOutcomes,
   listCaptures,
   patchManifest,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 /** The capture bodies of `session` in name order. */
 const captureBodies = (session: string) =>
@@ -235,57 +238,6 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
   }
 });
 
-// eslint-disable-next-line typescript/no-unnecessary-type-parameters -- generic preserves each caller's exact slot-row shape; concrete unions reject the partial fixture rows
-function saveRound<Outcome extends { slot: string; state: string }>(input: {
-  session: string;
-  review: string;
-  round: number;
-  roster: ReturnType<typeof rosterSlot>[];
-  outcomes: Outcome[];
-  findings?: unknown[];
-  /** Replaces the default `findings.json` body, e.g. with a `savedFindings` value. */
-  findingsFile?: unknown;
-  cap?: number;
-  generation?: number;
-}) {
-  const generation = input.generation ?? 1;
-  const reviewDir = path.join(input.session, ".state", "reviews", input.review);
-  const roundDir = path.join(reviewDir, `round-${input.round}`);
-  writeJson(path.join(roundDir, "round.json"), {
-    round: input.round,
-    generation,
-    mode: "full",
-    cap: input.cap ?? 4,
-    level: "high",
-    roster: input.roster,
-    scope: "Full review",
-    startSeq: 0,
-    spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-    target: { base: "a".repeat(40), head: "b".repeat(40) },
-  });
-
-  for (const outcome of input.outcomes) {
-    writeJson(
-      slotFile(reviewDir, input.round, outcome.slot, generation),
-      outcome
-    );
-  }
-
-  if (input.findingsFile !== undefined) {
-    writeJson(path.join(roundDir, "findings.json"), input.findingsFile);
-  } else if (input.findings) {
-    writeJson(path.join(roundDir, "findings.json"), {
-      review: input.review,
-      round: input.round,
-      cap: 4,
-      level: "high",
-      findings: input.findings,
-      clusters: [],
-      failed: input.outcomes.filter((outcome) => outcome.state === "failed"),
-    });
-  }
-}
-
 test("Copilot native replacement clears primary effort in persistence and saved replay", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -411,7 +363,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         attempt: 1,
       },
     ]);
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-alpha",
       round: 1,
@@ -453,7 +405,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         attempt: 2,
       },
     ]);
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-alpha",
       round: 1,
@@ -490,7 +442,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         attempt: 1,
       },
     ]);
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-alpha",
       round: 1,
@@ -519,7 +471,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       ["reserve", undefined, "completed", undefined]
     );
     const changedPrimary = { ...primary, model: "changed", effort: "low" };
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-alpha",
       round: 1,
@@ -674,7 +626,7 @@ test("native failed slots retain captured physical settings after roster changes
         effort: "low",
       }));
 
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review,
         round: 1,
@@ -782,7 +734,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
     assert.ok(invalid?.state === "native");
     assert.equal(invalid.error, "invalid reply");
-    saveRound({
+    saveReviewedRound({
       session: invalidFixture.session,
       review,
       round: 1,
@@ -842,7 +794,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       summary: "interrupted",
       value: null,
     });
-    saveRound({
+    saveReviewedRound({
       session: invalidFixture.session,
       review,
       round: 1,
@@ -978,7 +930,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       effort: "low",
     };
 
-    saveRound({
+    saveReviewedRound({
       session: fallbackFixture.session,
       review,
       round: 1,
@@ -1006,19 +958,6 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
   }
 });
 
-const rosterSlot = (
-  slot: string,
-  platform: string,
-  options: { native?: boolean; reserve?: boolean; model?: string } = {}
-) => ({
-  slot,
-  platform,
-  index: 0,
-  native: options.native ?? false,
-  reserve: options.reserve ?? false,
-  model: options.model ?? "model-a",
-});
-
 const finding = (
   id: string,
   marker: {
@@ -1039,20 +978,6 @@ const finding = (
   ...(marker.recurrence && { recurrence: marker.recurrence }),
   ...(marker.unresolved && { unresolved: marker.unresolved }),
 });
-
-const slotFile = (
-  reviewDir: string,
-  round: number,
-  slot: string,
-  generation = 1
-) =>
-  path.join(
-    reviewDir,
-    `round-${round}`,
-    `gen-${generation}`,
-    "slots",
-    `${slot}.json`
-  );
 
 const roundSubject = (
   session: string,
@@ -1556,7 +1481,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     writeCapture(f.session, "corrupt.json", { notACapture: true });
     writeCapture(f.session, "invalid.json", null);
     writeCapture(f.session, "open.json", captureBody("lint-run", { start: 0 }));
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-alpha",
       round: 1,
@@ -1576,7 +1501,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       ],
       findings: [finding("F1", { recurrence: { of: "F0" } })],
     });
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-beta",
       round: 1,
@@ -1839,7 +1764,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
       finding("F004", { unresolved: { of: "F002" } }),
     ];
 
-    saveRound({
+    saveReviewedRound({
       session: fixture.session,
       review: a,
       round: 1,
@@ -1865,7 +1790,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
       ],
       findings: first,
     });
-    saveRound({
+    saveReviewedRound({
       session: fixture.session,
       review: a,
       round: 2,
@@ -1894,7 +1819,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
       ],
       findings: reraised,
     });
-    saveRound({
+    saveReviewedRound({
       session: fixture.session,
       review: a,
       round: 3,
@@ -1909,7 +1834,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         },
       ],
     });
-    saveRound({
+    saveReviewedRound({
       session: fixture.session,
       review: "review-beta",
       round: 1,
@@ -2125,33 +2050,6 @@ const doneOutcomes: SlotOutcome[] = [
 ];
 
 /** The `findings.json` body that `finalizeRound` returns, with a `cause` from round 2. */
-const savedFindings = (input: {
-  review: string;
-  round: number;
-  cap: number;
-  mode?: RoundMode;
-  findings: Finding[];
-}): FindingsValue => {
-  const { mode, ...value } = input;
-
-  return {
-    ...value,
-    level: "high",
-    asOfSeq: 0,
-    units: [],
-    clusters: [],
-    failed: [],
-    confirmations: [],
-    ...(mode && {
-      cause: roundCause({
-        mode,
-        findings: input.findings,
-        replies: doneOutcomes,
-      }),
-    }),
-  };
-};
-
 const pastCapLines = (report: string) =>
   report.split("\n").filter((line) => line.startsWith("- Rounds past cap:"));
 
@@ -2188,21 +2086,26 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
       { round: 6, findings: [causeFinding("R6-F001", "original")] },
     ];
 
-    for (const { round, ...rest } of rounds) {
-      saveRound({
+    for (const { round, mode, findings } of rounds) {
+      saveReviewedRound({
         session: fixture.session,
         review: alpha,
         round,
         cap,
         roster,
         outcomes: doneOutcomes,
-        findingsFile: savedFindings({ review: alpha, round, cap, ...rest }),
+        findings,
+        ...(mode && {
+          result: {
+            cause: roundCause({ mode, findings, replies: doneOutcomes }),
+          },
+        }),
       });
     }
 
     // Every slot failed: no findings.json, so only round.json carries the cap.
     for (const round of [1, 2, 3]) {
-      saveRound({
+      saveReviewedRound({
         session: fixture.session,
         review: "review-beta",
         round,
@@ -2274,22 +2177,15 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
       [2, { primary: "bogus", counts: "many" }],
       [3, "fix-induced"],
     ] as const) {
-      saveRound({
+      saveReviewedRound({
         session: fixture.session,
         review,
         round,
         cap: 1,
         roster,
         outcomes: doneOutcomes,
-        findingsFile: {
-          ...savedFindings({
-            review,
-            round,
-            cap: 1,
-            findings: [causeFinding(`R${round}-F001`, "original")],
-          }),
-          cause,
-        },
+        findings: [causeFinding(`R${round}-F001`, "original")],
+        result: { cause },
       });
     }
 
@@ -2377,7 +2273,7 @@ test("review JSON errors identify malformed round, findings, and slot files", ()
       return file;
     },
     (session: string) => {
-      saveRound({
+      saveReviewedRound({
         session,
         review: "findings-review",
         round: 1,
@@ -2395,7 +2291,7 @@ test("review JSON errors identify malformed round, findings, and slot files", ()
       );
     },
     (session: string) => {
-      saveRound({
+      saveReviewedRound({
         session,
         review: "slot-review",
         round: 1,
@@ -2415,11 +2311,7 @@ test("review JSON errors identify malformed round, findings, and slot files", ()
         ],
       });
 
-      return slotFile(
-        path.join(session, ".state", "reviews", "slot-review"),
-        1,
-        "claude[0]"
-      );
+      return slotPath(roundDirectory(session, "slot-review", 1), "claude[0]");
     },
   ];
 
@@ -2882,56 +2774,11 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
     const f = sessionFixture({ memory: true });
 
     try {
-      const reviewA = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "code-a",
-        "round-1"
-      );
+      const roster = [rosterSlot("claude[0]", "claude", { model: "m" })];
 
-      const reviewB = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "code-b",
-        "round-1"
-      );
-
-      fs.mkdirSync(path.join(reviewA, "gen-1", "slots"), { recursive: true });
-      fs.mkdirSync(path.join(reviewB, "gen-1", "slots"), { recursive: true });
-      fs.writeFileSync(
-        path.join(reviewA, "round.json"),
-        JSON.stringify({
-          round: 1,
-          generation: 1,
-          cap: 2,
-          roster: [
-            {
-              slot: "claude[0]",
-              platform: "claude",
-              model: "m",
-              native: false,
-            },
-          ],
-        })
-      );
-      fs.writeFileSync(
-        path.join(reviewB, "round.json"),
-        JSON.stringify({
-          round: 1,
-          generation: 1,
-          cap: 2,
-          roster: [
-            {
-              slot: "claude[0]",
-              platform: "claude",
-              model: "m",
-              native: false,
-            },
-          ],
-        })
-      );
+      const metadata = { roster };
+      const reviewA = saveRound(f.session, "code-a", 1, { metadata });
+      const reviewB = saveRound(f.session, "code-b", 1, { metadata });
 
       const subjA = crypto
         .createHash("sha256")
@@ -3057,45 +2904,24 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       const review = "plan-yield-attempts";
 
       for (const round of [1, 2]) {
-        const roundDir = path.join(
-          f.session,
-          ".state",
-          "reviews",
+        saveReviewedRound({
+          session: f.session,
           review,
-          `round-${round}`
-        );
-
-        writeJson(path.join(roundDir, "round.json"), {
           round,
-          generation: 1,
-          mode: "full",
-          cap: 4,
-          level: "high",
-          roster: [
+          roster: [rosterSlot("opencode[0]", "opencode")],
+          outcomes: [
             {
               slot: "opencode[0]",
-              platform: "opencode",
-              index: 0,
-              native: false,
-              reserve: false,
-              model: "model-a",
+              state: "done",
+              text: "ok",
+              responder: {
+                slot: "opencode[0]",
+                platform: "opencode",
+                model: "model-a",
+                native: false,
+              },
             },
           ],
-          scope: "Full",
-          startSeq: 0,
-          spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-          target: { base: "a".repeat(40), head: "b".repeat(40) },
-        });
-        writeJson(path.join(roundDir, "gen-1", "slots", "opencode[0].json"), {
-          slot: "opencode[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "opencode[0]",
-            platform: "opencode",
-            model: "model-a",
-            native: false,
-          },
         });
       }
 
@@ -3237,32 +3063,6 @@ const reviewKey = (session: string, review: string) =>
     .digest("hex")
     .slice(0, 16)}`;
 
-const workloadRound = (
-  session: string,
-  review: string,
-  round: number,
-  generations = 1
-) => {
-  const roundDir = path.join(
-    session,
-    ".state",
-    "reviews",
-    review,
-    `round-${round}`
-  );
-
-  writeJson(path.join(roundDir, "round.json"), {
-    round,
-    generation: generations,
-    cap: 4,
-    roster: [],
-  });
-
-  for (let g = 1; g <= generations; g += 1) {
-    fs.mkdirSync(path.join(roundDir, `gen-${g}`), { recursive: true });
-  }
-};
-
 const workloadCapture = (
   session: string,
   name: string,
@@ -3396,8 +3196,8 @@ test("round workload counts observed calls per round window by phase key", () =>
   const f = sessionFixture({ memory: true });
 
   try {
-    workloadRound(f.session, "plan-a", 1);
-    workloadRound(f.session, "plan-a", 2);
+    saveRound(f.session, "plan-a", 1);
+    saveRound(f.session, "plan-a", 2);
     workloadCapture(
       f.session,
       "r1",
@@ -3458,7 +3258,7 @@ test("round workload attributes interleaved rounds of two reviews without double
   try {
     for (const review of ["plan-a", "plan-b"]) {
       for (const round of [1, 2]) {
-        workloadRound(f.session, review, round);
+        saveRound(f.session, review, round);
       }
     }
 
@@ -3523,7 +3323,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
     try {
       const review = "plan-a";
-      workloadRound(f.session, review, 1);
+      saveRound(f.session, review, 1);
       workloadCapture(
         f.session,
         "run",
@@ -3593,9 +3393,9 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
     try {
       const review = "plan-a";
-      workloadRound(f.session, review, 1);
-      workloadRound(f.session, review, 2);
-      workloadRound(f.session, "plan-b", 1);
+      saveRound(f.session, review, 1);
+      saveRound(f.session, review, 2);
+      saveRound(f.session, "plan-b", 1);
       workloadCapture(
         f.session,
         "r1",
@@ -4045,9 +3845,9 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     const f = sessionFixture({ memory: true });
 
     try {
-      workloadRound(f.session, "plan-mh", 1);
-      workloadRound(f.session, "plan-mh", 2);
-      workloadRound(f.session, "plan-mh", 3);
+      saveRound(f.session, "plan-mh", 1);
+      saveRound(f.session, "plan-mh", 2);
+      saveRound(f.session, "plan-mh", 3);
 
       const thread = hostThreadOf("claude", "host-1", f.session);
 
@@ -4110,9 +3910,9 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const fAmb = sessionFixture({ memory: true });
 
       try {
-        workloadRound(fAmb.session, "plan-amb", 1);
-        workloadRound(fAmb.session, "plan-amb", 2);
-        workloadRound(fAmb.session, "plan-amb", 3);
+        saveRound(fAmb.session, "plan-amb", 1);
+        saveRound(fAmb.session, "plan-amb", 2);
+        saveRound(fAmb.session, "plan-amb", 3);
         workloadCapture(
           fAmb.session,
           "a1",
@@ -4182,8 +3982,8 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     const f = sessionFixture({ memory: true });
 
     try {
-      workloadRound(f.session, "plan-sw", 1);
-      workloadRound(f.session, "plan-sw", 2);
+      saveRound(f.session, "plan-sw", 1);
+      saveRound(f.session, "plan-sw", 2);
 
       const measuredThread = hostThreadOf("claude", "host-1", f.session);
 
@@ -4244,8 +4044,8 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const fMixed = sessionFixture({ memory: true });
 
       try {
-        workloadRound(fMixed.session, "plan-mx", 1);
-        workloadRound(fMixed.session, "plan-mx", 2);
+        saveRound(fMixed.session, "plan-mx", 1);
+        saveRound(fMixed.session, "plan-mx", 2);
 
         const t = hostThreadOf("claude", "host-1", fMixed.session);
 
@@ -4302,7 +4102,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     const f = sessionFixture({ memory: true });
 
     try {
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "plan-rev",
         round: 1,
@@ -4324,7 +4124,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           },
         ],
       });
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "plan-rev",
         round: 1,
@@ -4346,7 +4146,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           },
         ],
       });
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "plan-rev",
         round: 2,
@@ -4354,7 +4154,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         roster: [rosterSlot("codex[0]", "codex", { native: true })],
         outcomes: [{ slot: "codex[0]", state: "native" }],
       });
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "plan-rev",
         round: 3,
@@ -4413,7 +4213,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     const f = sessionFixture({ memory: true });
 
     try {
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "code-mix",
         round: 1,
@@ -4436,7 +4236,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           { slot: "codex[0]", state: "native" },
         ],
       });
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "code-mix",
         round: 2,
@@ -4524,7 +4324,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
 
   try {
     // round 1: claude has one measured and one unmeasured launch, codex one unmeasured launch, gemini no launch
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-unit",
       round: 1,
@@ -4541,7 +4341,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
       ],
     });
     // round 2: a native slot with one measured CLI launch
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-unit",
       round: 2,
@@ -4550,7 +4350,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
       outcomes: [{ slot: "codex[0]", state: "native" }],
     });
     // round 3: one CLI launch without a turn count
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "code-unit",
       round: 3,
@@ -5009,7 +4809,7 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
     const ruled = (seq: number, id: string, ruling: string) =>
       choiceRuling(seq, `review:review-alpha:${id}`, ruling);
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "review-alpha",
       round: 1,
@@ -5029,7 +4829,7 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
       ],
       findings: [finding("F001"), finding("F002"), finding("F003")],
     });
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "review-alpha",
       round: 2,
@@ -5090,19 +4890,14 @@ test("review choices count the latest fix choice per finding and list every step
   try {
     const alpha = "review-alpha";
 
-    saveRound({
+    saveReviewedRound({
       session: fixture.session,
       review: alpha,
       round: 1,
       cap: 3,
       roster: [rosterSlot("claude[0]", "claude")],
       outcomes: doneOutcomes,
-      findingsFile: savedFindings({
-        review: alpha,
-        round: 1,
-        cap: 3,
-        findings: [causeFinding("R1-F001", "original")],
-      }),
+      findings: [causeFinding("R1-F001", "original")],
     });
 
     const accepted = (seq: number, id: string, fix?: string) =>
@@ -5564,21 +5359,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
 
     try {
       const skill = path.join(f.root, "skill");
-      fs.cpSync(
-        path.join(f.deps.skillRoot, "references"),
-        path.join(skill, "references"),
-        {
-          recursive: true,
-        }
-      );
-      fs.copyFileSync(
-        path.join(f.deps.skillRoot, "SKILL.md"),
-        path.join(skill, "SKILL.md")
-      );
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({ ...HOSTED_CONFIG, diagnostics: enabled })
-      );
+      copySkill(skill, { ...HOSTED_CONFIG, diagnostics: enabled });
       f.deps.skillRoot = skill;
 
       const values = path.join(f.session, "values.json");
@@ -5588,7 +5369,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
         JSON.stringify({
           checkoutPath: "checkout",
           base: "base",
-          specPath: f.artifact("spec.md", specSource()),
+          specPath: f.artifact("spec.md", cleanSpec()),
           cycle: "1",
           constraints: "Cycle 1. Re-check the proof.",
         })
@@ -5876,38 +5657,14 @@ test("a native slot takes its span from the one host subagent that names its pro
     const f = sessionFixture({ memory: true });
 
     try {
-      const roundDir = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "plan-a",
-        "round-1"
-      );
-
-      writeJson(path.join(roundDir, "round.json"), {
+      saveReviewedRound({
+        session: f.session,
+        review: "plan-a",
         round: 1,
-        generation: 1,
-        mode: "full",
-        cap: 4,
-        level: "high",
         roster: [
-          {
-            slot: "native[0]",
-            platform: "native",
-            index: 0,
-            native: true,
-            reserve: false,
-            model: "m",
-          },
+          rosterSlot("native[0]", "native", { native: true, model: "m" }),
         ],
-        scope: "Full review",
-        startSeq: 0,
-        spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-        target: { base: "a".repeat(40), head: "b".repeat(40) },
-      });
-      writeJson(path.join(roundDir, "gen-1", "slots", "native[0].json"), {
-        slot: "native[0]",
-        state: "native",
+        outcomes: [{ slot: "native[0]", state: "native" }],
       });
       writeCapture(
         f.session,
@@ -6144,37 +5901,17 @@ const HOSTED_CONFIG = {
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
-const skillWithConfig = (
-  root: string,
-  sourceRoot: string,
-  enabled: boolean
-) => {
-  const skill = path.join(root, "skill");
-
-  fs.cpSync(
-    path.join(sourceRoot, "references"),
-    path.join(skill, "references"),
-    {
-      recursive: true,
-    }
-  );
-  fs.copyFileSync(
-    path.join(sourceRoot, "SKILL.md"),
-    path.join(skill, "SKILL.md")
-  );
-  writeJson(path.join(skill, "config.jsonc"), {
+const skillWithConfig = (root: string, enabled: boolean) =>
+  copySkill(path.join(root, "skill"), {
     ...HOSTED_CONFIG,
     diagnostics: enabled,
   });
-
-  return skill;
-};
 
 test("launch record: brief explorer and brief orchestrator each record the brief they wrote", async () => {
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const skill = skillWithConfig(f.root, true);
     const deps = { ...f.deps, skillRoot: skill };
     seedDesignSession(f);
 
@@ -6222,8 +5959,8 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
-    f.artifact("mission.spec.md", specSource());
+    const skill = skillWithConfig(f.root, true);
+    f.artifact("mission.spec.md", cleanSpec());
 
     const exit = await main(
       [
@@ -6261,7 +5998,7 @@ test("launch record: a failed brief orchestrator writes no record", async () => 
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const skill = skillWithConfig(f.root, true);
 
     seedDesignSession(f);
 
@@ -6875,7 +6612,7 @@ test("a round keeps the parent's host tokens when the rendering session is its a
 
   try {
     const review = "plan-a";
-    workloadRound(f.session, review, 1);
+    saveRound(f.session, review, 1);
     // A capture without a host id belongs to the rendering host, here the subagent.
     workloadCapture(
       f.session,
@@ -6930,7 +6667,7 @@ const renderFromEnvB = (
     hostCapture(f, "host-a", 1000, 1100);
 
     if (round) {
-      workloadRound(f.session, "plan-a", 1);
+      saveRound(f.session, "plan-a", 1);
       workloadCapture(
         f.session,
         "run",
@@ -7009,7 +6746,7 @@ test("review facts record fix-induced counts and invocations record their review
     const review = "plan-a";
     const roster = [rosterSlot("claude[0]", "claude")];
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -7021,7 +6758,7 @@ test("review facts record fix-induced counts and invocations record their review
         causeFinding("R1-F003", "original"),
       ],
     });
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 2,
@@ -7089,7 +6826,7 @@ test("a superseded generation's launches record the round of their review", () =
   const f = sessionFixture({ memory: true });
 
   try {
-    workloadRound(f.session, "plan-a", 3, 2);
+    saveRound(f.session, "plan-a", 3, { metadata: { generation: 2 } });
     workloadCapture(
       f.session,
       "old",
@@ -7160,7 +6897,7 @@ test("the verb comes from the first artifact the ledger or round state holds", (
   assert.equal(verbOf(bind({ spec: "s", design: "d" })), "design");
   assert.equal(
     verbOf([], (session) => {
-      workloadRound(session, "plan-a", 1);
+      saveRound(session, "plan-a", 1);
     }),
     "review"
   );
@@ -7440,26 +7177,16 @@ test("a slot file of an earlier generation and a findings file with another shap
   const f = sessionFixture({ memory: true });
 
   try {
-    const roundDir = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "code-alpha",
-      "round-1"
-    );
-
-    writeJson(path.join(roundDir, "round.json"), {
+    saveReviewedRound({
+      session: f.session,
+      review: "code-alpha",
       round: 1,
       generation: 2,
-      mode: "full",
-      cap: 4,
-      level: "high",
       roster: [],
-      scope: "Full",
-      startSeq: 0,
-      spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-      target: { base: "a".repeat(40), head: "b".repeat(40) },
+      outcomes: [],
     });
+
+    const roundDir = roundDirectory(f.session, "code-alpha", 1);
 
     const corrupt = () =>
       sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")

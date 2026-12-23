@@ -17,19 +17,16 @@ import {
 import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { defined } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { OVERLAY_ROOT, readOverlay } from "../integration/scan.ts";
 
 const root = "skills/dispatch/";
 
 test("maintain detects contract block drift without writing", () => {
-  const source = path.join(OVERLAY_ROOT, root);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maintain-"));
 
   try {
-    fs.cpSync(path.join(source, "references"), path.join(dir, "references"), {
-      recursive: true,
-    });
-    fs.copyFileSync(path.join(source, "SKILL.md"), path.join(dir, "SKILL.md"));
+    copySkill(dir);
     const toolkitFile = path.join(dir, "references/toolkit.md");
 
     const original = fs
@@ -202,14 +199,10 @@ test("quality bar copy drops comment lines with their blank line, keeps inline t
 });
 
 test("maintain reports a stale or missing quality bar copy and writes it only in generation mode", () => {
-  const source = path.join(OVERLAY_ROOT, root);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maintain-copy-"));
 
   try {
-    fs.cpSync(path.join(source, "references"), path.join(dir, "references"), {
-      recursive: true,
-    });
-    fs.copyFileSync(path.join(source, "SKILL.md"), path.join(dir, "SKILL.md"));
+    copySkill(dir);
 
     const copyFile = path.join(dir, "references/quality-bar.md");
     const committed = fs.readFileSync(copyFile, "utf-8");

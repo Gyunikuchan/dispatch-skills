@@ -4,23 +4,22 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   base,
   deliverCommit,
-  gitHook,
-  head,
-  landTask,
   message,
   ready,
-  refused,
-  rows,
 } from "./helpers/deliver-fixture.ts";
 import {
-  planSource,
-  ruleFixesUnaffected,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+  rows,
+  head,
+  refused,
+  gitHook,
+  landTask,
+} from "./helpers/delivery-run.ts";
+import { ruleFixesUnaffected, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver landing recovery, refusals", () => {
   it("refuses caller-dirty and keeps a caller edit on a delivered path when the source changed", async () => {
@@ -60,21 +59,17 @@ describe("worktree deliver landing recovery, refusals", () => {
   });
 
   it("holds a second session out while the first holds the repository delivery lock", async () => {
-    const r = await toolkitRepo(planSource, base);
+    const r = await toolkitRepo(FILE_PLAN, base);
 
     try {
       const other = await r.second("other-session");
 
       await landTask(r);
       await landTask(other);
+      await other.seedDeliverable();
 
       const from = head(r);
-
-      // Check evidence rows are fixture seeding, not delivery state.
-      const entryCount = () =>
-        foldLedger(other.session).records.filter(
-          (record) => record.kind !== "evidence"
-        ).length;
+      const entryCount = () => foldLedger(other.session).records.length;
 
       const entries = entryCount();
 
@@ -95,8 +90,6 @@ describe("worktree deliver landing recovery, refusals", () => {
           held = await other.run(
             ["worktree", "deliver", "--commit", message(other)],
             undefined,
-            true,
-            undefined,
             instant
           );
 
@@ -115,11 +108,7 @@ describe("worktree deliver landing recovery, refusals", () => {
       assert.equal(second.exit, 3, JSON.stringify(second));
       assert.equal(second.output.reason, "lock-held");
       assert.equal(rows(other, "delivered").length, 0);
-      assert.equal(
-        entryCount(),
-        entries + 1,
-        "only the fixture verification record was added"
-      );
+      assert.equal(entryCount(), entries);
     } finally {
       r.cleanup();
     }

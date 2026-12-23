@@ -8,6 +8,7 @@ import { describe, test } from "node:test";
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -17,7 +18,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
   // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real cherry-pick conflict is a git-contract.ts scenario.
@@ -74,12 +75,12 @@ describe("summary byte cap", () => {
   });
 
   test("preserves a large verify check and its command output through a real process", async () => {
-    const source = planSource.replace(
+    const source = FILE_PLAN.replace(
       'node -e "process.exit(0)"',
       `node -e "process.stdout.write('x'.repeat(200000))"`
     );
 
-    assert.notEqual(source, planSource);
+    assert.notEqual(source, FILE_PLAN);
 
     const f = await toolkitRepo(source);
 

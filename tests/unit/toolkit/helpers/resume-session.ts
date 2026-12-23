@@ -5,58 +5,40 @@ import path from "node:path";
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   loadPlan,
   taskSection,
 } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { planOf } from "../../../helpers/artifacts.ts";
 import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+} from "../../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture, skipLowApproval } from "./session.ts";
+import { skipLowApproval } from "./session.ts";
 
-export const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "| T2 | Other | Works | T1 | SC2 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements file.",
-  "",
-  "### T2 — Other",
-  "#### [MODIFY] src/other.ts",
-  "- Purpose: implements other.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "- [SC2] Other works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
-
-// The ledger kinds that need a caller-chosen key.
-const KEYED = new Set(["bind", "level", "confirm"]);
+export const PLAN = planOf([
+  {
+    id: "T1",
+    title: "File",
+    criteria: ["SC1"],
+    files: ["[MODIFY] src/file.ts"],
+  },
+  {
+    id: "T2",
+    title: "Other",
+    prerequisites: "T1",
+    criteria: ["SC2"],
+    files: ["[MODIFY] src/other.ts"],
+  },
+]);
 
 const WORKTREES = ".state/worktrees";
 
@@ -98,16 +80,13 @@ export const resumeSession = async (
         by,
         data,
         ...(quote !== undefined && { quote }),
-        ...(KEYED.has(kind) && { key: kind }),
       },
       f.deps
     );
 
-  await add("bind", { spec: "work.spec.md", plan: "work.plan.md" });
-  await add("level", { level: "low" }, "orchestrator");
-
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await add("confirm", { spec: hashes.spec }, "user", "confirmed");
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
 
   const tree = async (cwd: string) => {
     const result = await git.run(["git", "rev-parse", "HEAD^{tree}"], { cwd });
@@ -129,13 +108,7 @@ export const resumeSession = async (
     plan,
     open: async () => {
       git.worktree(integration, base);
-      await add("integrate", {
-        phase: "opened",
-        path: `${WORKTREES}/integration`,
-        branch: "dispatch/test/integration",
-        base,
-        dest: { path: f.root, branch: "main" },
-      });
+      await recordOpened(f, base);
     },
     // Launch `task`; `checkedOut: false` leaves the recorded worktree absent.
     launch: async (task: string, launch = 1, checkedOut = true) => {
@@ -178,22 +151,11 @@ export const resumeSession = async (
     },
     // One evidence row per plan command (all by default), recorded at `at`.
     evidence: async (at: string, exit = 0, commands?: string[]) => {
-      for (const command of plan().checks) {
-        if (commands && !commands.includes(command)) {
-          continue;
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- rows append in order.
-        await add("evidence", {
-          command,
-          tree: at,
-          clean: true,
-          before: at,
-          after: at,
-          exit,
-          path: `.state/evidence/${rows().records.length}.json`,
-        });
-      }
+      await recordPlanChecks(f, at, {
+        run: `run-${rows().records.length}`,
+        exits: Object.fromEntries(plan().checks.map((one) => [one, exit])),
+        ...(commands && { commands }),
+      });
     },
     resume: async () => {
       f.lines.length = 0;

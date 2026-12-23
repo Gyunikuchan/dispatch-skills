@@ -9,19 +9,14 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  binding,
-  rowsOf as foldedRows,
-} from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf as foldedRows } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
-  contextMapSource,
-  planSource,
-} from "../../../e2e/helpers/toolkit-repo.ts";
+  contextMap,
+  FILE_PLAN,
+  minimalSpec,
+} from "../../../helpers/artifacts.ts";
 import {
   flag,
   narrow,
@@ -30,12 +25,15 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import {
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+} from "../../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../../helpers/main-with.ts";
 import { mainWith } from "../../../helpers/main-with.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture } from "./session.ts";
-
-export { planSource } from "../../../e2e/helpers/toolkit-repo.ts";
 
 const envelope = withFields({
   ok: flag,
@@ -44,14 +42,14 @@ const envelope = withFields({
   path: optional(nullable(text)),
 });
 
-export interface ShellResult {
+interface ShellResult {
   exit?: number;
   stdout?: string;
   stderr?: string;
 }
 
 /** What a plan command does in `cwd`: the files it writes, and its result. */
-export type ShellScript = (
+type ShellScript = (
   cwd: string
 ) => ShellResult | undefined | Promise<ShellResult | undefined>;
 
@@ -144,7 +142,7 @@ const runSnippet = (command: string, cwd: string): ShellResult | undefined => {
  * with no process spawned.
  */
 export const checkRepo = async (
-  source = planSource,
+  source = FILE_PLAN,
   files: Record<string, string> = {}
 ) => {
   const f = sessionFixture({ memory: true });
@@ -180,9 +178,8 @@ export const checkRepo = async (
   const base = {
     "src/file.ts": "initial\n",
     "work.plan.md": source,
-    "work.plan.context.md": contextMapSource,
-    "work.spec.md":
-      "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+    "work.plan.context.md": contextMap(),
+    "work.spec.md": minimalSpec(),
     ...files,
   };
 
@@ -194,30 +191,9 @@ export const checkRepo = async (
   git.init(f.root);
   git.commit(f.root, "base");
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "work.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
-  const bound = currentHashes(f.root, binding(foldLedger(f.session)));
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "confirm",
-      by: "user",
-      quote: "confirmed",
-      key: "confirm",
-      data: { spec: bound.spec },
-    },
-    f.deps
-  );
+  await recordConfirmed(f);
 
   const exec = async (
     args: string[],
@@ -255,17 +231,7 @@ export const checkRepo = async (
     git,
     run: exec,
     /** Appends the orchestrator's `level` record, as a plan with a brief needs. */
-    level: async (value = "low") =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level:${foldLedger(f.session).lastSeq}`,
-          data: { level: value },
-        },
-        f.deps
-      ),
+    level: async (value = "low") => await recordLevel(f, value),
     /** Appends an orchestrator `edit` record; without a change of the hash it only marks the affected tasks stale. */
     edit: async (data: JsonObject) =>
       await appendRecords(

@@ -3,76 +3,30 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
-  listOf,
   narrow,
-  nullable,
-  numeric,
   optional,
   text,
   withFields,
+  readJson,
 } from "../helpers/guards.ts";
-import type { Check } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import {
-  setupTestSkill,
-  toolkitRepo as createToolkitRepo,
-} from "./helpers/toolkit-repo.ts";
-
-const RoundFileGuard = withFields({
-  target: withFields({ base: text, head: text }),
-  generation: optional(numeric),
-  pins: optional(nullable(text)),
-  level: optional(text),
-});
-
-const CreatedGuard = withFields({ path: text });
-
-const PendingSlotDetailGuard = withFields({
-  slot: text,
-  replyPath: text,
-  attempt: optional(text),
-});
-
-const PendingRunGuard = withFields({
-  cliWave: optional(text),
-  pending: listOf(PendingSlotDetailGuard),
-});
-
-const createdPath = (result: { value: JsonValue }) =>
-  narrow(result.value, CreatedGuard).path;
-
-const pendingRun = (result: { value: JsonValue }) =>
-  narrow(result.value, PendingRunGuard);
-
-const readJson = <T>(filePath: string, guard: Check<T>) => {
-  const parsed = parseJson(fs.readFileSync(filePath, "utf-8"));
-
-  return narrow(parsed, guard);
-};
-
-const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
-  const fixture = await createToolkitRepo(...args);
-
-  const { deps } = fixture;
-
-  // Mock review platforms expose one CLI mode when the test marks them live.
-  deps.liveness = {};
-
-  deps.modes = (platform) => (deps.liveness[platform] === true ? ["cli"] : []);
-
-  return fixture;
-};
+  reviewRepo,
+  cleanReviewer,
+  createdPath,
+  pendingRun,
+  readRoundFile,
+} from "./helpers/review-run.ts";
 
 // A native-first voice beside one CLI voice: the CLI answers CLEAN and each native reply is written by the test.
 const nativeBesideCli = async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
+  f.deps.skillRoot = copySkill(path.join(f.session, "mixed-skill"), {
     reasoning: {
       claude: { targets: [{ low: { model: "native-model" } }] },
       agy: { targets: [{ low: { model: "cli-model" } }] },
@@ -81,18 +35,7 @@ const nativeBesideCli = async () => {
   });
   f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true, agy: true };
-  f.deps.delegate = async () => {
-    await Promise.resolve();
-
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify(CLEAN),
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+  f.deps.delegate = cleanReviewer;
 
   fs.writeFileSync(path.join(f.root, "src/file.ts"), "mixed change\n");
 
@@ -121,8 +64,7 @@ const nativeBesideCli = async () => {
         "low",
       ],
       undefined,
-      true,
-      countingRun
+      { run: countingRun }
     );
 
     return {
@@ -168,10 +110,10 @@ test("a call whose fan-out did no work reuses its capture and a call after fan-o
 
 // T1 is integrated and its integration review stops at the native reply, with the CLI voice already answered.
 const stoppedIntegrationReview = async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "recovery-skill", {
+    f.deps.skillRoot = copySkill(path.join(f.session, "recovery-skill"), {
       reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
@@ -309,7 +251,7 @@ test("implementation review recovery reuses saved work", async () => {
 
     const roundFile = defined(view.round, "view.round");
 
-    const before = readJson(path.join(f.session, roundFile), RoundFileGuard);
+    const before = readRoundFile(path.join(f.session, roundFile));
 
     assert.equal(before.pins, "(claude,agy)");
     assert.equal(before.level, "low");
@@ -374,7 +316,7 @@ test("implementation review recovery reuses saved work", async () => {
       JSON.stringify(recaptured.output)
     );
 
-    const after = readJson(path.join(f.session, roundFile), RoundFileGuard);
+    const after = readRoundFile(path.join(f.session, roundFile));
 
     assert.equal(
       after.generation,

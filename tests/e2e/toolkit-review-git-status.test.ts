@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -17,58 +18,26 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import {
-  setupTestSkill,
-  toolkitRepo as createToolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+  reviewRepo,
+  cleanReviewer,
+  createdPath,
+  pendingRun,
+  isRepositoryChange,
+  reviewResult,
+} from "./helpers/review-run.ts";
+import type { ReviewRepo } from "./helpers/review-run.ts";
 
-const RepoChangeEntryGuard = withFields({
-  cwd: text,
-  paths: listOf(text),
-});
-
-const CreatedGuard = withFields({ path: text });
-
-const PendingSlotDetailGuard = withFields({
-  slot: text,
-  replyPath: text,
-  promptPath: optional(text),
-  attempt: optional(text),
-});
-
-const PendingRunGuard = withFields({
-  cliWave: optional(text),
-  review: optional(text),
-  pending: listOf(PendingSlotDetailGuard),
-});
-
-const RepositoryCheckGuard = withFields({
-  state: text,
-  reason: optional(text),
-});
-
-const ReviewResultGuard = withFields({
-  path: optional(text),
-  review: optional(text),
-  round: optional(numeric),
-  repositoryChanges: optional(listOf(RepoChangeEntryGuard)),
-  repositoryCheck: optional(RepositoryCheckGuard),
-});
+// A report names a checkout by its stored path, which folds case on Windows.
+const isSameCheckout = (left: string, right: string) =>
+  canonicalRepositoryRoot(left) === canonicalRepositoryRoot(right);
 
 const StatusShowGuard = withFields({
   openRepositoryChanges: optional(listOf(isRecord)),
 });
-
-const createdPath = (result: { value: JsonValue }) =>
-  narrow(result.value, CreatedGuard).path;
-
-const pendingRun = (result: { value: JsonValue }) =>
-  narrow(result.value, PendingRunGuard);
-
-const reviewResult = (result: { value: JsonValue }) =>
-  narrow(result.value, ReviewResultGuard);
 
 const statusChanges = (result: { value: JsonValue }) =>
   narrow(result.value, StatusShowGuard).openRepositoryChanges;
@@ -91,33 +60,15 @@ const openChanges = (value: JsonValue) =>
     };
   });
 
-const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
-  const fixture = await createToolkitRepo(...args);
-
-  const { deps } = fixture;
-
-  // Mock review platforms expose one CLI mode when the test marks them live.
-  deps.liveness = {};
-
-  deps.modes = (platform) => (deps.liveness[platform] === true ? ["cli"] : []);
-
-  return fixture;
-};
-
 // Runs only the submit step of `worktree land`, so the task candidate stays unintegrated for a task review.
-const submitOnly = async (
-  f: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "run">,
-  task = "T1"
-) =>
-  await f.run(["worktree", "land", task], undefined, true, undefined, {
+const submitOnly = async (f: Pick<ReviewRepo, "run">, task = "T1") =>
+  await f.run(["worktree", "land", task], undefined, {
     handler: taskStep(submit),
   });
 
-type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
 // Sets up a native review round for T1 with one clean reviewer and one review level.
-const nativeRound = async (f: Repo) => {
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
+const nativeRound = async (f: ReviewRepo) => {
+  f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
     reasoning: {
       claude: { targets: [{ low: { model: "native-model" } }] },
     },
@@ -125,25 +76,14 @@ const nativeRound = async (f: Repo) => {
   });
   f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true };
-  f.deps.delegate = async () => {
-    await Promise.resolve();
-
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify(CLEAN),
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+  f.deps.delegate = cleanReviewer;
 
   await f.level("low");
   await f.approve();
 };
 
 // Creates T1 with a candidate edit to src/file.ts, then submits it without integrating; returns the task worktree.
-const submitCandidate = async (f: Repo) => {
+const submitCandidate = async (f: ReviewRepo) => {
   const made = await f.run(["worktree", "create", "T1"]);
 
   assert.equal(made.exit, 0, JSON.stringify(made.output));
@@ -159,7 +99,7 @@ const submitCandidate = async (f: Repo) => {
   return worktree;
 };
 
-const reviewRun = async (f: Repo, target: string) =>
+const reviewRun = async (f: ReviewRepo, target: string) =>
   await f.run([
     "review",
     "run",
@@ -173,7 +113,7 @@ const reviewRun = async (f: Repo, target: string) =>
   ]);
 
 // Launches a native round and waves it to pending; the caller edits the repository, then calls finishNativeRound.
-const launchNativeRound = async (f: Repo, target: string) => {
+const launchNativeRound = async (f: ReviewRepo, target: string) => {
   const launched = await reviewRun(f, target);
 
   assert.equal(launched.output.reason, "native-pending");
@@ -186,7 +126,7 @@ const launchNativeRound = async (f: Repo, target: string) => {
 };
 
 const finishNativeRound = async (
-  f: Repo,
+  f: ReviewRepo,
   target: string,
   waved: { value: JsonValue }
 ) => {
@@ -204,7 +144,7 @@ const finishNativeRound = async (
 };
 
 test("a native-round review lists each class of repository change and a task worktree edit, and skips ignored and session files", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     await nativeRound(f);
@@ -264,14 +204,14 @@ test("a native-round review lists each class of repository change and a task wor
     const dump = JSON.stringify(changes);
 
     // Each checkout reports under its own directory, so the worktree edit cannot stand in for a root change.
-    const listedUnder = (directory: string) =>
+    const listedUnder = (checkout: string) =>
       new Set(
-        narrow(changes, listOf(RepoChangeEntryGuard))
-          .filter((row) => path.resolve(row.cwd) === directory)
+        narrow(changes, listOf(isRepositoryChange))
+          .filter((row) => isSameCheckout(row.cwd, checkout))
           .flatMap((row) => row.paths)
       );
 
-    const listed = listedUnder(path.resolve(f.root));
+    const listed = listedUnder(f.root);
 
     assert.deepEqual([...listedUnder(worktree)], ["src/file.ts"], dump);
 
@@ -302,7 +242,7 @@ test("a native-round review lists each class of repository change and a task wor
           "utf-8"
         )
       ),
-      withFields({ repositoryChanges: listOf(RepoChangeEntryGuard) })
+      withFields({ repositoryChanges: listOf(isRepositoryChange) })
     );
 
     assert.deepEqual(persisted.repositoryChanges, changes);
@@ -322,7 +262,7 @@ test("a native-round review lists each class of repository change and a task wor
 });
 
 test("integration-root changes list an edit made during a native round", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     await nativeRound(f);
@@ -355,8 +295,8 @@ test("integration-root changes list an edit made during a native round", async (
 
     const entry = narrow(
       defined(reviewResult(done).repositoryChanges, "changes"),
-      listOf(RepoChangeEntryGuard)
-    ).find((row) => path.resolve(row.cwd) === path.resolve(f.integration));
+      listOf(isRepositoryChange)
+    ).find((row) => isSameCheckout(row.cwd, f.integration));
 
     assert.ok(
       defined(entry, "integration entry").paths.includes("src/file.ts"),
@@ -368,7 +308,7 @@ test("integration-root changes list an edit made during a native round", async (
 });
 
 test("repository changes report unavailable for a dirty submodule re-edit with ignore dirty", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     const subSrc = fs.mkdtempSync(path.join(os.tmpdir(), "submod-src-"));

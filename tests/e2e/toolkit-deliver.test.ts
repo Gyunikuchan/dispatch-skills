@@ -3,22 +3,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import {
+  saveRound,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../helpers/review-round.ts";
+import {
   assertMatchesSource,
   caller,
   change,
-  deliverGuard,
-  each,
   prepared,
   ref,
-  rows,
 } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery and cleanup", () => {
   it("delivery lands the verified tree as one caller commit and retains the source ref", async () => {
@@ -37,11 +40,11 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(DELIVER);
+      const first = await deliver(r);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
-      const firstValue = narrow(first.value, deliverGuard);
+      const firstValue = narrow(first.value, deliveredGuard);
 
       assert.equal(firstValue.source, source);
       assert.equal(firstValue.from, from);
@@ -113,11 +116,11 @@ describe("toolkit delivery and cleanup", () => {
 
       const recorded = foldLedger(r.session).records.length;
 
-      const again = await r.run(DELIVER);
+      const again = await deliver(r);
 
       assert.equal(again.exit, 0);
 
-      const againValue = narrow(again.value, deliverGuard);
+      const againValue = narrow(again.value, deliveredGuard);
 
       assert.equal(againValue.committed, false);
       assert.equal(againValue.commit, commit);
@@ -177,11 +180,11 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(DELIVER);
+      const first = await deliver(r);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
-      const firstValue = narrow(first.value, deliverGuard);
+      const firstValue = narrow(first.value, deliveredGuard);
 
       assert.equal(firstValue.noop, true);
       assert.equal(firstValue.committed, false);
@@ -200,9 +203,9 @@ describe("toolkit delivery and cleanup", () => {
         true
       );
 
-      const repeat = await r.run(DELIVER);
+      const repeat = await deliver(r);
 
-      assert.equal(narrow(repeat.value, deliverGuard).committed, false);
+      assert.equal(narrow(repeat.value, deliveredGuard).committed, false);
       assert.equal(rows(r, "delivered").length, 1);
       assert.equal(rows(r, "committed").length, 0);
 
@@ -237,7 +240,7 @@ describe("toolkit delivery and cleanup", () => {
         }
 
         if (mode === "changed-completed") {
-          const delivered = await r.run(DELIVER);
+          const delivered = await deliver(r);
 
           assert.equal(delivered.exit, 0);
           fs.writeFileSync(path.join(r.integration, "src/file.ts"), "later");
@@ -256,7 +259,7 @@ describe("toolkit delivery and cleanup", () => {
 
         const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
 
-        const retry = await r.run(DELIVER);
+        const retry = await deliver(r);
 
         assert.equal(retry.exit, 4, mode + JSON.stringify(retry));
         assert.equal(retry.output.reason, "recovery-blocked");
@@ -283,76 +286,45 @@ describe("toolkit delivery and cleanup", () => {
 // SECTION: coverage gate over saved code-integration rounds
 const [slotA, slotB, slotC] = ["codex[0]", "opencode[1]", "claude[2]"];
 
-const writeJsonFile = (file: string, value: JsonValue) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
-};
-
 // Writes a finished first round as `review run` leaves it, each failed slot with its failure entry.
 const coverageRound = (
   r: Repo,
   input: { roster: string[]; done: string[]; failed: string[] }
 ) => {
-  const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
   const { lastSeq } = foldLedger(r.session);
   const opener = defined(rows(r, "opened")[0], "opened");
 
-  writeJsonFile(path.join(dir, "round.json"), {
-    round: 1,
-    generation: 1,
-    cap: 3,
-    level: "low",
-    startSeq: 0,
-    mode: "full",
-    scope: "Full review",
-    spec: {
-      path: path.join(r.root, "work.spec.md"),
-      hash: `sha256:${"a".repeat(64)}`,
+  saveRound(r.session, "code-integration", 1, {
+    metadata: {
+      cap: 3,
+      level: "low",
+      startSeq: 0,
+      scope: "Full review",
+      spec: {
+        path: path.join(r.root, "work.spec.md"),
+        hash: `sha256:${"a".repeat(64)}`,
+      },
+      target: {
+        base: opener.data.base,
+        head: r.git(["rev-parse", "HEAD"], r.integration),
+      },
+      roster: input.roster.map((slot) => ({
+        slot,
+        platform: "codex",
+        index: 0,
+        reserve: false,
+      })),
     },
-    target: {
-      base: opener.data.base,
-      head: r.git(["rev-parse", "HEAD"], r.integration),
-    },
-    roster: input.roster.map((slot) => ({
-      slot,
-      platform: "codex",
-      index: 0,
-      reserve: false,
-    })),
-  });
-
-  for (const slot of input.done) {
-    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
-      responder: { slot, platform: "codex", model: null, native: false },
-    });
-  }
-
-  for (const slot of input.failed) {
-    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
-      slot,
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
-    });
-  }
-
-  writeJsonFile(
-    path.join(dir, "gen-1/attempts.json"),
-    input.failed.map((slot) => ({
-      slot,
-      seq: lastSeq,
-      wholeTarget: true,
-      outcome: "timeout",
-    }))
-  );
-  writeJsonFile(path.join(dir, "findings.json"), {
-    review: "code-integration",
-    round: 1,
+    slots: [
+      ...input.done.map((slot) =>
+        doneSlot(slot, {
+          responder: { slot, platform: "codex", model: null, native: false },
+        })
+      ),
+      ...input.failed.map((slot) => failedSlot(slot)),
+    ],
+    attempts: input.failed.map((slot) => failedAttempt(slot, lastSeq)),
     findings: [],
-    failed: input.failed,
   });
 };
 
@@ -361,7 +333,7 @@ describe("deliver coverage gate", () => {
     const { r } = await prepared();
 
     try {
-      const crash = await r.run(DELIVER, (p) => {
+      const crash = await deliver(r, (p) => {
         if (p === "deliver:after-started") {
           throw new Error("injected");
         }
@@ -391,10 +363,10 @@ describe("deliver coverage gate", () => {
         r.deps
       );
 
-      const retry = await r.run(DELIVER);
+      const retry = await deliver(r);
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.equal(narrow(retry.value, deliverGuard).committed, true);
+      assert.equal(narrow(retry.value, deliveredGuard).committed, true);
     } finally {
       r.cleanup();
     }

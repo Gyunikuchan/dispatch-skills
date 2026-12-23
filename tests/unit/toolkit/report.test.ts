@@ -9,7 +9,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -21,184 +20,50 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
-  flag,
   listOf,
-  nullable,
   numeric,
   optional,
-  parseJson,
   readJson,
   text as jsonText,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { integrationGit } from "./helpers/integration-git.ts";
+import {
+  checkEvidence,
+  recordPlanChecks,
+  recordBound,
+} from "../../helpers/ledger-setup.ts";
+import {
+  saveRound,
+  saveSlot,
+  saveAttempts,
+  doneSlot,
+  failedSlot,
+  failedAttempt,
+} from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
-import { sessionFixture, writeCapture } from "./helpers/session.ts";
+import {
+  reportPlan,
+  append,
+  reportFixture,
+  invoke,
+  recordDelivered,
+} from "./helpers/report-fixture.ts";
+import { writeCapture, writeJson } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
 const TREE = "b".repeat(40);
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
-
-const planSource = (count = 4) => {
-  const ids = Array.from({ length: count }, (_, index) => `SC${index + 1}`);
-
-  const lines = [
-    "# Report fixture",
-    "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...ids.map(
-      (id, index) =>
-        `| T${index + 1} | Task ${index + 1} | Works | none | ${id} |`
-    ),
-    "",
-    "## Proposed Changes",
-  ];
-
-  for (const index of ids.keys()) {
-    lines.push(
-      `### T${index + 1} - Task ${index + 1}`,
-      `#### [NEW] src/task-${index + 1}.ts`,
-      "- Purpose: implements the fixture behavior.",
-      ""
-    );
-  }
-
-  lines.push(
-    "## Success Criteria",
-    "",
-    ...ids.map(
-      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
-    ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
-    "- `node contract-check.js`",
-    "",
-    "</details>",
-    ""
-  );
-
-  return lines.join("\n");
-};
-
-const fixture = async (count = 4, source = planSource(count)) => {
-  const f = sessionFixture({ memory: true });
-  const skillRoot = path.join(f.root, "isolated-skill");
-  fs.mkdirSync(skillRoot);
-  f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", "# Brief\n");
-  f.artifact("report.plan.md", source);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "tool",
-      key: "bind:report",
-      data: { spec: "brief.spec.md", plan: "report.plan.md" },
-    },
-    f.deps
-  );
-
-  return { ...f, skillRoot };
-};
-
-const invoke = async (
-  f: ReturnType<typeof sessionFixture>,
-  tool: string,
-  action: string,
-  ...args: string[]
-) => {
-  f.lines.splice(0);
-
-  const exit = await main(
-    [tool, action, ...args, "--session", f.session],
-    f.deps
-  );
-
-  assert.equal(f.lines.length, 1);
-
-  return {
-    exit,
-    output: parseJson(
-      defined(f.lines[0]),
-      withFields({
-        ok: flag,
-        reason: optional(jsonText),
-        summary: jsonText,
-        path: nullable(jsonText),
-      })
-    ),
-  };
-};
-
-// Records one clean passing run per plan command on a tree.
-const passPlanChecks = async (
-  f: Awaited<ReturnType<typeof fixture>>,
-  tree: string
-) => {
-  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-  for (const [index, command] of plan.checks.entries()) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        data: {
-          command,
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 0,
-          path: `.state/evidence/check-${index}.json`,
-        },
-      },
-      f.deps
-    );
-  }
-};
-
-const openIntegration = async (f: Awaited<ReturnType<typeof fixture>>) => {
-  const repo = await integrationGit(f);
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:opened",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: repo.base,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
-
-  return repo;
-};
+const fixture = async (count = 4, source = reportPlan(count)) =>
+  await reportFixture(source);
 
 const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
   const repo = await openIntegration(f);
@@ -225,22 +90,7 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
     );
   }
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:delivered",
-      data: {
-        phase: "delivered",
-        dest: { path: f.root, branch: "main" },
-        from: repo.head,
-        source: repo.head,
-        noop: true,
-      },
-    },
-    f.deps
-  );
+  await recordDelivered(f, repo.head);
 
   return repo;
 };
@@ -430,7 +280,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
 
     const initial = hashes();
 
-    const editedPlan = planSource().replace(
+    const editedPlan = reportPlan().replace(
       "# Report fixture",
       "# First plan edited"
     );
@@ -452,16 +302,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
     );
 
     f.artifact("next.plan.md", editedPlan);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "tool",
-        key: "bind:next",
-        data: { spec: "./brief.spec.md", plan: "next.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "./brief.spec.md", plan: "next.plan.md" });
     assert.equal(hashes().plan, updated.plan);
     f.artifact(
       "next.plan.md",
@@ -501,7 +342,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
 });
 
 test("report render keeps tool evidence for review criteria in the missing section", async () => {
-  const source = planSource(1).replace(
+  const source = reportPlan(1).replace(
     "(REQ-1 · check)",
     "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the change; pass: the user records review evidence"
   );
@@ -510,7 +351,7 @@ test("report render keeps tool evidence for review criteria in the missing secti
 
   try {
     const { tree } = await openIntegration(f);
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const result = await invoke(f, "report", "render");
     assert.match(
@@ -537,22 +378,7 @@ test("report render shows each completed review round link", async () => {
       [1, "F001"],
       [2, "F002"],
     ] as const) {
-      const roundDir = path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "review-alpha",
-        `round-${round}`
-      );
-
-      writeJson(path.join(roundDir, "round.json"), {
-        round,
-        generation: 1,
-        mode: "full",
-        cap: 4,
-        roster: [],
-      });
-      writeJson(path.join(roundDir, "findings.json"), {
+      saveRound(f.session, "review-alpha", round, {
         findings: [{ id, severity: "SHOULD" }],
       });
     }
@@ -754,6 +580,56 @@ test("report complete returns the refused-note warning of the render", async () 
     assert.equal(rendered.exit, 0, rendered.output.summary);
     assert.equal(warning, warningOf(rendered.output));
     assert.ok(warning.includes("readme (unknown component)"), warning);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render leaves the retro warning to report complete", async () => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    await completeFixture(f);
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+    assert.equal(warningOf(rendered.output), undefined);
+    assert.doesNotMatch(rendered.output.summary, /retro/iu);
+
+    const completed = await invoke(f, "report", "complete");
+    assert.match(
+      defined(warningOf(completed.output)),
+      /^Host retro missing: /u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render names each integration change as a new, edited or deleted file", async () => {
+  const f = await fixture(1);
+
+  try {
+    f.artifact("edited.txt", "before\n");
+    f.artifact("removed.txt", "before\n");
+    const repo = await openIntegration(f);
+    fs.rmSync(path.join(repo.checkout, "removed.txt"));
+    await repo.commit({ "edited.txt": "after\n" });
+
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+
+    const { changes } = readJson(
+      defined(rendered.output.path),
+      withFields({
+        changes: listOf(withFields({ action: jsonText, path: jsonText })),
+      })
+    );
+
+    assert.deepEqual(
+      changes.map(({ action, path: file }) => `${action} ${file}`),
+      ["MODIFY edited.txt", "DELETE removed.txt", "NEW src/task-1.ts"]
+    );
   } finally {
     f.cleanup();
   }
@@ -987,17 +863,7 @@ test("report render states the plan risk tier alone when its Risk field has no e
     try {
       fs.writeFileSync(
         path.join(f.root, "report.plan.md"),
-        planSource(1).replace(
-          "# Report fixture",
-          [
-            "# Report fixture",
-            "",
-            `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-            "> **Decide:** none",
-            `> **Risk:** ${risk}`,
-            "> **Scope:** src",
-          ].join("\n")
-        )
+        withHeader(reportPlan(1), { risk })
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -1018,20 +884,16 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   const f = await fixture(1);
 
   try {
-    const source = planSource(1).replace(
-      "# Report fixture",
+    const source = withHeader(reportPlan(1), {
+      risk: "med — inspect the delivered behavior",
+    }).replace(
+      "## Task Map",
       [
-        "# Report fixture",
-        "",
-        `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-        "> **Decide:** none",
-        "> **Risk:** med — inspect the delivered behavior",
-        "> **Scope:** src",
-        "",
         "## At a Glance",
         "- **What:** Plan output is delivered without a legacy summary.",
         "- **How it works:** The renderer joins the bound plan with ledger facts.",
         "",
+        "## Task Map",
       ].join("\n")
     );
 
@@ -1059,20 +921,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         "",
       ].join("\n")
     );
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "tool",
-        key: "bind:report:design",
-        data: {
-          spec: "brief.spec.md",
-          plan: "report.plan.md",
-          design: "parent.design.md",
-        },
-      },
-      f.deps
-    );
+    await recordBound(f, {
+      spec: "brief.spec.md",
+      plan: "report.plan.md",
+      design: "parent.design.md",
+    });
     await appendRecords(
       f.session,
       {
@@ -1091,28 +944,16 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       f.deps
     );
 
-    const priorReview = path.join(
-      f.session,
-      ".state/reviews/review-alpha/round-1"
-    );
-
-    writeJson(path.join(priorReview, "round.json"), {
-      round: 1,
-      generation: 1,
-      mode: "full",
-      cap: 3,
-      spec: { path: "/work.spec.md", hash: "x" },
-      target: { base: "c".repeat(40), head: "d".repeat(40) },
-      roster: [],
-    });
-    writeJson(path.join(priorReview, "findings.json"), {
-      review: "review-alpha",
-      round: 1,
+    saveRound(f.session, "review-alpha", 1, {
+      metadata: {
+        cap: 3,
+        spec: { path: "/work.spec.md", hash: "x" },
+        target: { base: "c".repeat(40), head: "d".repeat(40) },
+      },
       findings: [
         { id: "R1-F001", severity: "SHOULD" },
         { id: "R1-F002", severity: "SHOULD" },
       ],
-      failed: [],
     });
     await appendRecords(
       f.session,
@@ -1156,11 +997,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const fold = foldLedger(f.session);
     const artifacts = currentHashes(f.root, binding(fold));
 
-    const reviewDir = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-3"
-    );
-
     const finding = {
       id: "R3-F001",
       severity: "SHOULD",
@@ -1172,40 +1008,35 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       scope: "in",
     };
 
-    writeJson(path.join(reviewDir, "round.json"), {
-      round: 3,
-      generation: 1,
+    const integrationRound = (head: string) => ({
       cap: 3,
-      startSeq: fold.lastSeq,
-      target: { base, head: baseline },
-      mode: "full",
-      scope: "Full review",
+      startSeq: foldLedger(f.session).lastSeq,
+      target: { base, head },
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
       roster: [{ slot: "reviewer", reserve: false }],
     });
-    writeJson(path.join(reviewDir, "findings.json"), {
-      review: "code-integration",
-      round: 3,
+
+    saveRound(f.session, "code-integration", 3, {
+      metadata: { ...integrationRound(baseline), scope: "Full review" },
+      slots: [
+        doneSlot("reviewer", {
+          text: JSON.stringify({
+            status: "FINDINGS",
+            findings: [
+              {
+                impact: "degrades",
+                trigger: "realistic",
+                locus: "src/task-1.ts:L1",
+                tag: "correctness",
+                defect: finding.defect,
+                proposedFix: finding.proposedFix,
+              },
+            ],
+          }),
+        }),
+      ],
       findings: [finding],
-      failed: [],
-    });
-    writeJson(path.join(reviewDir, "gen-1/slots/reviewer.json"), {
-      slot: "reviewer",
-      state: "done",
-      text: JSON.stringify({
-        status: "FINDINGS",
-        findings: [
-          {
-            impact: "degrades",
-            trigger: "realistic",
-            locus: "src/task-1.ts:L1",
-            tag: "correctness",
-            defect: finding.defect,
-            proposedFix: finding.proposedFix,
-          },
-        ],
-      }),
     });
     await appendRecords(
       f.session,
@@ -1222,7 +1053,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0);
@@ -1323,33 +1154,14 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     );
     assert.doesNotMatch(appendix, /Review Fixes/u);
 
-    const nextDir = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-4"
-    );
-
-    writeJson(path.join(nextDir, "round.json"), {
-      round: 4,
-      generation: 1,
-      cap: 3,
-      startSeq: foldLedger(f.session).lastSeq,
-      target: { base, head: commit },
-      mode: "rereview",
-      scope: "Re-review round 4 (full)",
-      artifacts,
-      spec: { path: "/work.spec.md", hash: artifacts.spec },
-      roster: [{ slot: "reviewer", reserve: false }],
-    });
-    writeJson(path.join(nextDir, "findings.json"), {
-      review: "code-integration",
-      round: 4,
+    saveRound(f.session, "code-integration", 4, {
+      metadata: {
+        ...integrationRound(commit),
+        mode: "rereview",
+        scope: "Re-review round 4 (full)",
+      },
+      slots: [doneSlot("reviewer")],
       findings: [],
-      failed: [],
-    });
-    writeJson(path.join(nextDir, "gen-1/slots/reviewer.json"), {
-      slot: "reviewer",
-      state: "done",
-      text: JSON.stringify({ status: "CLEAN", findings: [] }),
     });
     const reviewed = await invoke(f, "report", "render");
     assert.equal(reviewed.exit, 0);
@@ -1377,17 +1189,13 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       )
     );
 
-    const unfinished = path.join(
-      f.session,
-      ".state/reviews/code-integration/round-5"
-    );
-
-    writeJson(path.join(unfinished, "round.json"), {
-      round: 5,
-      generation: 2,
-      target: { head: commit },
-      mode: "rereview",
-      scope: "Re-review round 5 (full)",
+    saveRound(f.session, "code-integration", 5, {
+      metadata: {
+        generation: 2,
+        target: { head: commit },
+        mode: "rereview",
+        scope: "Re-review round 5 (full)",
+      },
     });
 
     for (const removed of [false, true]) {
@@ -1456,56 +1264,33 @@ for (const roundKind of [
       const repo = await completeFixture(f);
       const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
 
-      await passPlanChecks(f, tree);
-
-      const dir = path.join(
-        f.session,
-        ".state/reviews/code-integration/round-2"
-      );
-
-      const roster = [
-        { slot: "codex[0]", reserve: false },
-        { slot: "codex[1]", reserve: true },
-      ];
+      await recordPlanChecks(f, tree);
 
       const round = {
-        round: 2,
         generation: 2,
-        cap: 2,
         target: { head },
         scope:
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
         mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
-        roster,
+        roster: [
+          { slot: "codex[0]", reserve: false },
+          { slot: "codex[1]", reserve: true },
+        ],
       };
 
-      writeJson(path.join(dir, "round.json"), round);
+      const dir = saveRound(f.session, "code-integration", 2, {
+        metadata: round,
+        slots: [
+          roundKind === "all-failed"
+            ? failedSlot("codex[0]")
+            : doneSlot("codex[0]"),
+        ],
+        ...(roundKind !== "unfinished" && { findings: [] }),
+      });
 
-      if (roundKind !== "unfinished") {
-        writeJson(path.join(dir, "findings.json"), {
-          findings: [],
-          failed: [],
-        });
-      }
-
-      for (const generation of [1, 2]) {
-        const outcome =
-          generation === 2 && roundKind === "all-failed"
-            ? {
-                slot: "codex[0]",
-                state: "failed",
-                cls: "timeout",
-                reason: "timeout",
-              }
-            : { slot: "codex[0]", state: "done", text: "{}" };
-
-        writeJson(
-          path.join(dir, `gen-${generation}`, "slots/codex[0].json"),
-          outcome
-        );
-      }
+      saveSlot(dir, doneSlot("codex[0]"));
 
       const status = async () => {
         const result = await invoke(f, "report", "render");
@@ -1527,18 +1312,16 @@ for (const roundKind of [
       }
 
       if (roundKind === "all-failed") {
-        writeJson(path.join(dir, "gen-2/slots/codex[0].json"), {
-          slot: "codex[0]",
-          state: "done",
-          text: "{}",
-          responder: { slot: "codex[1]" },
-        });
+        saveSlot(
+          dir,
+          doneSlot("codex[0]", { responder: { slot: "codex[1]" } }),
+          2
+        );
         assert.equal(await status(), "re-reviewed");
 
         // A reviewed commit that Git pruned proves no review, and the report still renders.
-        writeJson(path.join(dir, "round.json"), {
-          ...round,
-          target: { head: "e".repeat(40) },
+        saveRound(f.session, "code-integration", 2, {
+          metadata: { ...round, target: { head: "e".repeat(40) } },
         });
 
         assert.equal(await status(), "verified but not re-reviewed");
@@ -1556,42 +1339,23 @@ test("walkthrough reports coverage unreadable state and open slots beside review
     const repo = await completeFixture(f);
     await commitReviewFix(f, repo, 1, "repair accepted SHOULD");
 
-    const dir = path.join(f.session, ".state/reviews/code-integration/round-1");
-    const slots = path.join(dir, "gen-1/slots");
-
-    writeJson(path.join(dir, "round.json"), {
-      round: 1,
-      generation: 1,
-      cap: 3,
-      startSeq: 0,
-      mode: "full",
-      scope: "Full review",
-      target: { base: repo.base, head: repo.head },
-      spec: {
-        path: path.join(f.root, "brief.spec.md"),
-        hash: `sha256:${"a".repeat(64)}`,
+    const dir = saveRound(f.session, "code-integration", 1, {
+      metadata: {
+        cap: 3,
+        startSeq: 0,
+        scope: "Full review",
+        target: { base: repo.base, head: repo.head },
+        spec: {
+          path: path.join(f.root, "brief.spec.md"),
+          hash: `sha256:${"a".repeat(64)}`,
+        },
+        roster: [
+          { slot: "codex[0]", reserve: false },
+          { slot: "opencode[1]", reserve: false },
+        ],
       },
-      roster: [
-        { slot: "codex[0]", reserve: false },
-        { slot: "opencode[1]", reserve: false },
-      ],
-    });
-    writeJson(path.join(dir, "findings.json"), {
-      review: "code-integration",
-      round: 1,
+      slots: [doneSlot("opencode[1]"), failedSlot("codex[0]")],
       findings: [],
-      failed: [],
-    });
-    writeJson(path.join(slots, "opencode[1].json"), {
-      slot: "opencode[1]",
-      state: "done",
-      text: "{}",
-    });
-    writeJson(path.join(slots, "codex[0].json"), {
-      slot: "codex[0]",
-      state: "failed",
-      cls: "timeout",
-      reason: "slow",
     });
 
     const render = async () => {
@@ -1608,9 +1372,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
     const unreadable = await render();
     assert.match(unreadable, /^- Coverage state unreadable$/mu);
     assert.match(unreadable, /R1-F001/u);
-    writeJson(path.join(dir, "gen-1/attempts.json"), [
-      { slot: "codex[0]", seq: 1, wholeTarget: true, outcome: "timeout" },
-    ]);
+    saveAttempts(dir, [failedAttempt("codex[0]", 1)]);
     assert.match(await render(), /^- Open coverage slots: codex\[0\]$/mu);
   } finally {
     f.cleanup();
@@ -1754,7 +1516,7 @@ test("report render reports missing after a later failure on the same tree", asy
 
   try {
     const { tree } = await openIntegration(f);
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const [command] = loadPlan(
       foldLedger(f.session),
@@ -1768,24 +1530,11 @@ test("report render reports missing after a later failure on the same tree", asy
       /SC verified 2, manual 0, waived 0, missing 0/u
     );
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: "ev-sc1-fail",
-        data: {
-          command: defined(command),
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 1,
-          path: ".state/evidence/sc1-fail.json",
-        },
-      },
-      f.deps
-    );
+    await append(f, {
+      kind: "evidence",
+      by: "tool",
+      data: checkEvidence(defined(command), tree, { exit: 1 }),
+    });
 
     const failed = await invoke(f, "report", "render");
     assert.equal(failed.exit, 0);
@@ -1815,7 +1564,7 @@ const putRoot = (f: { root: string }, relative: string, body: string) => {
 const summaryAfterCleanSync = async (changed: boolean) => {
   const f = await fixture(
     1,
-    planSource(1).replace(
+    reportPlan(1).replace(
       "(REQ-1 · check)",
       "(REQ-1 · inspect)\n  - Review: artifact: src/task-1.ts; scenario: read it; pass: it matches"
     )
@@ -1824,23 +1573,15 @@ const summaryAfterCleanSync = async (changed: boolean) => {
   try {
     const repo = await openIntegration(f);
 
-    const append = async (
-      kind: string,
-      key: string,
-      data: JsonObject,
-      by = "tool"
-    ) => await appendRecords(f.session, { kind, by, key, data }, f.deps);
-
-    await append(
-      "ruling",
-      "inspection-1",
-      {
+    await append(f, {
+      kind: "ruling",
+      by: "orchestrator",
+      data: {
         subject: "inspection:SC1",
         ruling: "met",
         rationale: "read src/task-1.ts",
       },
-      "orchestrator"
-    );
+    });
 
     const callerFile = {
       [changed ? "src/task-1.ts" : "src/caller.ts"]: "caller\n",
@@ -1853,12 +1594,16 @@ const summaryAfterCleanSync = async (changed: boolean) => {
     const caller = repo.git.commit(f.root);
     const merge = await repo.commit(callerFile);
 
-    await append("integrate", "integrate:synced", {
-      phase: "synced",
-      from: repo.base,
-      to: caller,
-      head: repo.head,
-      merge: merge.head,
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "synced",
+        from: repo.base,
+        to: caller,
+        head: repo.head,
+        merge: merge.head,
+      },
     });
 
     const rendered = await invoke(f, "report", "render");
@@ -2372,6 +2117,7 @@ test("report render proof warnings name each spec form and stay silent for a no-
 
     await withProof(async (f) => {
       putRoot(f, SPEC, specSource(1));
+      putRoot(f, "brief.spec.md", "# Brief\n");
 
       await (noOp
         ? addNoOp(f, 1, data)
@@ -2815,11 +2561,7 @@ const unboundFixture = async (bind?: JsonObject) => {
       }
     }
 
-    await appendRecords(
-      f.session,
-      { kind: "bind", by: "tool", key: "bind:unbound", data: bind },
-      f.deps
-    );
+    await recordBound(f, bind);
   }
 
   return f;

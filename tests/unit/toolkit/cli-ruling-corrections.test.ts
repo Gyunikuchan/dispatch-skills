@@ -5,10 +5,11 @@ import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
+import { saveRound } from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 interface Seeded {
   id: string;
@@ -35,23 +36,7 @@ const correctionHarness = () => {
   };
 
   const seed = (review: string, findings: readonly Seeded[]) => {
-    const directory = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      review,
-      "round-1"
-    );
-
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(
-      path.join(directory, "round.json"),
-      JSON.stringify({ round: 1, generation: 1, cap: 2, roster: [] })
-    );
-    fs.writeFileSync(
-      path.join(directory, "findings.json"),
-      JSON.stringify({ review, round: 1, findings })
-    );
+    saveRound(f.session, review, 1, { findings });
   };
 
   const ruling = async (subject: string, data: JsonObject = {}) =>
@@ -75,16 +60,7 @@ const correctionHarness = () => {
       "# Work\n\n## Review Findings & Resolutions\nDriver note.\n"
     );
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   };
 
   const stored = () => foldLedger(f.session).records;

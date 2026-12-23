@@ -8,7 +8,7 @@ import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handle
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
-import { addCriterion, planSource } from "../../../e2e/helpers/toolkit-repo.ts";
+import { addCriterion, FILE_PLAN } from "../../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -31,7 +31,7 @@ const envelopeShape = withFields({
   help: optional(text),
 });
 
-export const landSummary = withFields({
+const landSummary = withFields({
   tasks: listOf(
     withFields({
       task: text,
@@ -151,15 +151,13 @@ export const conflictInIntegration = async (r: CheckRepo) => {
 };
 
 export const twoTasks = addCriterion(
-  planSource
-    .replace(
-      "| T1 | File | Works | none | SC1 |",
-      "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
-    )
-    .replace(
-      "## Success Criteria",
-      "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
-    ),
+  FILE_PLAN.replace(
+    "| T1 | File | Works | none | SC1 |",
+    "| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | none | SC2 |"
+  ).replace(
+    "## Success Criteria",
+    "### T2 — Other\n#### [MODIFY] src/file.ts\n- Purpose: other.\n\n## Success Criteria"
+  ),
   {
     id: "SC2",
     title: "Other works",

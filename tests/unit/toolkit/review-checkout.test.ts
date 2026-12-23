@@ -27,6 +27,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { defined } from "../../helpers/guards.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { sessionManifest } from "../../helpers/session-world.ts";
 
 // A fake Git answers only the reads the checkout capture issues; tiers 1-5 spawn nothing.
 interface FakeRepo {
@@ -275,13 +276,7 @@ test("a task target's worktree lookup surfaces a corrupt ledger instead of compa
 
   try {
     createSessionDb(own, {
-      manifest: {
-        schemaVersion: 1,
-        folderName: path.basename(own),
-        sessionId: "test",
-        safeSessionId: "test",
-        repositoryRoot: checkout,
-      },
+      manifest: sessionManifest(checkout, path.basename(own)),
     });
     writeDb(own, (tx) => {
       insertLedgerRows(tx, [

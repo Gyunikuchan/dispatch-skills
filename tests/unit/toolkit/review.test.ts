@@ -13,6 +13,7 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { planOf } from "../../helpers/artifacts.ts";
 import {
   both,
   defined,
@@ -29,6 +30,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
+import { recordOpened, recordLevel } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   designSource,
@@ -37,6 +39,7 @@ import {
   report,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 
 const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
@@ -994,13 +997,13 @@ const singlePlanTarget = (f: ReviewFixture) => {
 };
 
 const seedRound = (f: ReviewFixture, round: number) => {
-  const directory = path.join(f.directory, `round-${round}`);
-  fs.mkdirSync(directory, { recursive: true });
-  const metadata = narrow(f.read(round - 1, "round.json"), jsonObject);
-  fs.writeFileSync(
-    path.join(directory, "round.json"),
-    JSON.stringify({ ...metadata, round, generation: 1 })
-  );
+  saveRound(f.session, PLAN_REVIEW, round, {
+    metadata: {
+      ...narrow(f.read(round - 1, "round.json"), jsonObject),
+      round,
+      generation: 1,
+    },
+  });
 };
 
 const seededFinding = (id: string, severity: "MUST" | "SHOULD") => ({
@@ -1021,13 +1024,9 @@ const seedCompletedRound = (
   rulingSnapshot = "[]",
   startSeq = 0
 ) => {
-  const directory = path.join(f.directory, `round-${round}`);
   const plan = fs.readFileSync(f.plan, "utf-8");
 
   const metadata = {
-    round,
-    generation: 1,
-    cap: 2,
     level: "medium",
     roster: [
       {
@@ -1050,32 +1049,17 @@ const seedCompletedRound = (
     artifactPath: fs.realpathSync.native(f.plan),
   };
 
-  fs.mkdirSync(directory, { recursive: true });
+  const directory = saveRound(f.session, PLAN_REVIEW, round, {
+    metadata,
+    findings,
+    result: { cap: 2, level: "medium", clusters: [] },
+  });
+
   fs.writeFileSync(path.join(directory, "target.snapshot.md"), plan);
-  fs.writeFileSync(
-    path.join(directory, "round.json"),
-    JSON.stringify(metadata)
-  );
-  fs.writeFileSync(
-    path.join(directory, "findings.json"),
-    JSON.stringify({
-      review: PLAN_REVIEW,
-      round,
-      cap: 2,
-      level: "medium",
-      findings,
-      clusters: [],
-      failed: [],
-    })
-  );
 
   // cap₁ comes from round 1, so a seeded later round needs its baseline metadata.
   if (round !== 1) {
-    fs.mkdirSync(path.join(f.directory, "round-1"), { recursive: true });
-    fs.writeFileSync(
-      path.join(f.directory, "round-1", "round.json"),
-      JSON.stringify({ ...metadata, round: 1 })
-    );
+    saveRound(f.session, PLAN_REVIEW, 1, { metadata });
   }
 };
 
@@ -2717,7 +2701,7 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
       await seedAcceptedCeiling(f);
       await grantCeiling(f);
       setPlanRounds(f, "high", 8);
-      await f.add("level", { level: "high" });
+      await recordLevel(f, "high");
       await seedAcceptedRound(f, 5);
       await seedAcceptedRound(f, 6);
       const result = await callDefaultLevel(f);
@@ -2741,7 +2725,7 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
       singlePlanTarget(f);
       setPlanRounds(f, "high", 8);
       seedCompletedRound(f, 1, []);
-      await f.add("level", { level: "high" });
+      await recordLevel(f, "high");
       const second = await callDefaultLevel(f);
       assert.equal(second.exit, 0, JSON.stringify(second));
       assert.equal(
@@ -2874,32 +2858,17 @@ test("review budget matches admission after rulings and ceiling resolutions", as
 
 // SECTION: Confirmation-only fast path
 
-const VALID_TASK_PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node check`",
-  "- `node contract`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const VALID_TASK_PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  { checks: ["node check", "node contract"] }
+);
 
 const delegateSlots = (f: ReviewFixture) =>
   f.launches.map((launch) => launch.platform);
@@ -2999,24 +2968,12 @@ const seedConfirmationRound = (
   metadata: JsonObject,
   findings: object[] = []
 ) => {
-  const dir = path.join(f.directory, `round-${round}`);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({ ...metadata, round })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({
-      review: PLAN_REVIEW,
-      round,
-      cap: 2,
-      level: "medium",
-      findings,
-      clusters: [],
-      failed: [],
-    })
-  );
+  const dir = saveRound(f.session, PLAN_REVIEW, round, {
+    metadata: { ...metadata, round },
+    findings,
+    result: { cap: 2, level: "medium", clusters: [] },
+  });
+
   fs.writeFileSync(
     path.join(dir, "target.snapshot.md"),
     fs.readFileSync(f.plan, "utf-8")
@@ -3081,7 +3038,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         `- Spec Hash: ${round.spec.hash}`,
         `- Target: ${path.join(f.directory, "round-2.input.md")}`,
         `- Target Revision: ${round.target}`,
-        `- Checkout Path: ${fs.realpathSync(f.root)}`,
+        `- Checkout Path: ${readManifest(f.session).repositoryRoot}`,
         `- Plan: ${path.join(f.directory, "round-2.input.md")}`,
         `- Scope: ${round.scope}`,
         "- Finding: R1-F001",
@@ -3226,13 +3183,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       base: "c".repeat(40),
       head: "d".repeat(40),
       seed: async (f: ReviewFixture) => {
-        await f.add("integrate", {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base: "c".repeat(40),
-          dest: { path: f.root, branch: "main" },
-        });
+        await recordOpened(f, "c".repeat(40));
         await f.add("integrate", {
           phase: "done",
           task: "T1",
@@ -4233,13 +4184,7 @@ const integrationPath = ".state/worktrees/integration";
 
 const openReviewIntegration = async (f: ReviewFixture) => {
   fs.mkdirSync(path.join(f.session, integrationPath), { recursive: true });
-  await f.add("integrate", {
-    phase: "opened",
-    path: integrationPath,
-    branch: "integration",
-    base: INTEGRATION_BASE,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, INTEGRATION_BASE);
   await f.add("integrate", {
     phase: "done",
     task: "T1",

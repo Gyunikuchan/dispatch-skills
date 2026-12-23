@@ -15,25 +15,16 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import {
-  initSession,
-  readManifest,
-} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import {
-  binding,
-  rowsOf,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   flag,
@@ -43,8 +34,17 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+  recordApproved,
+} from "../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { saveIntegrationRound } from "../../helpers/review-round.ts";
+import { sessionManifest } from "../../helpers/session-world.ts";
 
 const envelopeGuard = withFields({
   ok: flag,
@@ -71,97 +71,15 @@ export const DELIVER = [
   "deliver the increment",
 ];
 
-export const planSource = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
-
-/** One plan criterion line, `- [<id>] <title> (<satisfies> · <evidence>)`, with the `Review:` lines that an `inspect` or `review` criterion takes. */
-export interface PlanCriterion {
-  id: string;
-  title: string;
-  evidence: "check" | "inspect" | "review";
-  /** The requirement IDs of the line; `REQ-1` when absent. */
-  satisfies?: string;
-  reviews?: readonly string[];
-}
-
-const criterionLines = ({
-  id,
-  title,
-  evidence,
-  satisfies = "REQ-1",
-  reviews = [],
-}: PlanCriterion) => [
-  `- [${id}] ${title} (${satisfies} · ${evidence})`,
-  ...reviews.map((review) => `  - Review: ${review}`),
-];
-
-const AFTER_CRITERIA = "\n\n## Agent Details";
-
-/** Appends `criterion` after the last criterion of a plan whose criteria end at `## Agent Details`. */
-export const addCriterion = (plan: string, criterion: PlanCriterion) => {
-  assert.ok(plan.includes(AFTER_CRITERIA), "plan has no Agent Details anchor");
-
-  return plan.replace(
-    AFTER_CRITERIA,
-    () => `\n${criterionLines(criterion).join("\n")}${AFTER_CRITERIA}`
-  );
-};
-
-/** Replaces the criteria of a plan whose `## Success Criteria` section ends at `## Agent Details` with `criteria`. */
-export const withCriteria = (
-  plan: string,
-  criteria: readonly PlanCriterion[]
+/** Delivers after seeding what the test did not record itself; `hook` fires at the named delivery points. */
+export const deliver = async (
+  r: Pick<ToolkitRepo, "run" | "seedDeliverable">,
+  hook?: CliDeps["hook"]
 ) => {
-  const section = /## Success Criteria\n[\s\S]*?## Agent Details/u;
-  assert.ok(section.test(plan), "plan has no Success Criteria section");
+  await r.seedDeliverable();
 
-  return plan.replace(
-    section,
-    () =>
-      `## Success Criteria\n\n${criteria.flatMap(criterionLines).join("\n")}\n\n## Agent Details`
-  );
+  return await r.run(DELIVER, hook);
 };
-
-// Plan and design lint require a sibling context map; Coverage stays empty so plan lint adds no coverage warnings.
-export const contextMapSource = [
-  "# Context map: work",
-  "",
-  "> **Commit:** 0000000",
-  ">",
-  "> **Tool:** text",
-  "",
-  "## Map",
-  "",
-  "## Coverage",
-  "",
-].join("\n");
 
 /** Initializes a Git repository on branch main with a fixed identity and no line-ending conversion; a `message` commits `files`. */
 export const initRepo = (
@@ -250,10 +168,9 @@ const getBaseTemplate = () => {
       {
         "src/file.ts": "initial\n",
         ".gitignore": "20261023T0000Z-test/\nignored\n",
-        "work.plan.md": planSource,
-        "work.plan.context.md": contextMapSource,
-        "work.spec.md":
-          "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+        "work.plan.md": FILE_PLAN,
+        "work.plan.context.md": contextMap(),
+        "work.spec.md": minimalSpec(),
       },
       "base"
     );
@@ -312,70 +229,22 @@ const repoAt = async (root: string, bind: boolean) => {
 
   // Each session folder binds the same spec and plan and gets its own run helpers.
   const attach = async (target: string, seed = true) => {
+    const world = { session: target, deps };
+
     if (seed) {
-      await appendRecords(
-        target,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "work.spec.md", plan: "work.plan.md" },
-        },
-        deps
-      );
-      const bound = currentHashes(root, binding(foldLedger(target)));
-      await appendRecords(
-        target,
-        {
-          kind: "confirm",
-          by: "user",
-          quote: "confirmed",
-          key: "confirm",
-          data: { spec: bound.spec },
-        },
-        deps
-      );
+      await recordBound(world, { spec: "work.spec.md", plan: "work.plan.md" });
+      await recordConfirmed(world);
     }
 
     const approve = async () => {
-      const hashes = currentHashes(root, binding(foldLedger(target)));
-      await appendRecords(
-        target,
-        {
-          kind: "confirm",
-          by: "user",
-          quote: "confirmed",
-          key: `confirm:${foldLedger(target).lastSeq}`,
-          data: { spec: hashes.spec },
-        },
-        deps
-      );
+      await recordConfirmed(world);
 
-      return await appendRecords(
-        target,
-        {
-          kind: "approval",
-          by: "user",
-          quote: "approved",
-          key: `approval:${foldLedger(target).lastSeq}`,
-          data: hashes,
-        },
-        deps
-      );
+      return await recordApproved(world);
     };
 
     // The base overlay keeps `plan-review` targets at 1 for `low`, so a low session needs the plan approval its flows once skipped.
     const level = async (value = "low") => {
-      const recorded = await appendRecords(
-        target,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level:${foldLedger(target).lastSeq}`,
-          data: { level: value },
-        },
-        deps
-      );
+      const recorded = await recordLevel(world, value);
 
       if (value === "low") {
         await approve();
@@ -396,7 +265,7 @@ const repoAt = async (root: string, bind: boolean) => {
         deps
       );
 
-    // Delivery needs a completed review of the integration; a test that saved no round gets a clean one at HEAD.
+    // A test that saved no integration round gets a clean one at HEAD.
     const seedReviewed = () => {
       const fold = foldLedger(target);
       const reviews = path.join(target, ".state/reviews/code-integration");
@@ -411,16 +280,16 @@ const repoAt = async (root: string, bind: boolean) => {
           fs.readdirSync(reviews).some((name) => /^round-\d+$/u.test(name))
         )
       ) {
-        captureIntegrationReview({
-          session: target,
-          root,
-          git,
-          integration: path.join(target, ".state/worktrees/integration"),
-        });
+        saveIntegrationRound(
+          { session: target, root },
+          git(
+            ["rev-parse", "HEAD"],
+            path.join(target, ".state/worktrees/integration")
+          )
+        );
       }
     };
 
-    // Delivery needs a current verification outcome; tests that drive the CLI directly seed it here.
     const seedProof = async () => {
       const fold = foldLedger(target);
 
@@ -459,7 +328,7 @@ const repoAt = async (root: string, bind: boolean) => {
       }
     };
 
-    // Delivery needs current check evidence on the integration tree; a test that ran no check gets it at the first delivery of a session, so a later tree move still needs its own check.
+    // Seeded once per session, so a later tree move still needs its own check.
     let evidenceSeeded = false;
 
     const seedEvidence = async () => {
@@ -482,32 +351,22 @@ const repoAt = async (root: string, bind: boolean) => {
       });
     };
 
-    const seedVerified = async () => {
+    /** Records what `worktree deliver` needs and the test did not record: a review round, check evidence and a verification outcome. */
+    const seedDeliverable = async () => {
       seedReviewed();
+      await seedEvidence();
       await seedProof();
     };
 
     const run = async (
       args: string[],
       hook?: CliDeps["hook"],
-      seedVerification = true,
-      gitRun = deps.run,
       overrides: Partial<StubDeps> = {}
     ) => {
-      if (args[0] === "worktree" && args[1] === "deliver") {
-        seedReviewed();
-
-        if (seedVerification) {
-          await seedEvidence();
-          await seedProof();
-        }
-      }
-
       const lines: string[] = [];
 
       const exit = await mainWith([...withHost(args), "--session", target], {
         ...deps,
-        run: gitRun,
         stdout: (line) => {
           lines.push(line);
         },
@@ -590,7 +449,7 @@ const repoAt = async (root: string, bind: boolean) => {
     return {
       session: target,
       run,
-      seedVerified,
+      seedDeliverable,
       spawned,
       concurrent,
       publish,
@@ -632,7 +491,7 @@ const repoAt = async (root: string, bind: boolean) => {
 };
 
 export const toolkitRepo = async (
-  source = planSource,
+  source = FILE_PLAN,
   files: Record<string, string> = {}
 ) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
@@ -641,8 +500,8 @@ export const toolkitRepo = async (
 
   fs.cpSync(getBaseTemplate(), root, { recursive: true });
 
-  if (source !== planSource || Object.keys(files).length > 0) {
-    if (source !== planSource) {
+  if (source !== FILE_PLAN || Object.keys(files).length > 0) {
+    if (source !== FILE_PLAN) {
       fs.writeFileSync(path.join(root, "work.plan.md"), source);
     }
 
@@ -658,13 +517,7 @@ export const toolkitRepo = async (
   // The spawned toolkit reads this file, so it is a real database, not the in-memory one.
   fs.mkdirSync(session);
   createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: root,
-    },
+    manifest: sessionManifest(root, path.basename(session)),
   });
 
   return await repoAt(root, true);
@@ -686,29 +539,7 @@ const recordPassingChecks = async (r: {
     encoding: "utf-8",
   }).stdout.trim();
 
-  const { checks } = loadPlan(foldLedger(r.session), readManifest(r.session));
-
-  for (const command of checks) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-    await appendRecords(
-      r.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: `ev-${command}-${tree}`,
-        data: {
-          command,
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 0,
-          path: `.state/evidence/${checks.indexOf(command)}.json`,
-        },
-      },
-      r.deps
-    );
-  }
+  await recordPlanChecks(r, tree);
 };
 
 // The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact, and notes its lite review.
@@ -756,103 +587,4 @@ export const ruleFixesUnaffected = async (
       r.deps
     );
   }
-};
-
-export const captureIntegrationReview = (
-  r: {
-    session: string;
-    root: string;
-    git: (args: string[], cwd?: string) => string;
-    integration: string;
-  },
-  round = 1,
-  findings: JsonObject[] = []
-) => {
-  const dir = path.join(
-    r.session,
-    `.state/reviews/code-integration/round-${round}`
-  );
-
-  fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
-
-  const [opened] = rowsOf(foldLedger(r.session), "integrate", "opened");
-
-  assert.ok(opened, "opened integrate record");
-
-  const { base } = opened.data;
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round,
-      startSeq: foldLedger(r.session).lastSeq,
-      generation: 1,
-      cap: 3,
-      roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
-      mode: "full",
-      scope: "Full review",
-      artifacts: hashes,
-      spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
-      target: { base, head: r.git(["rev-parse", "HEAD"], r.integration) },
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "gen-1/slots/reviewer.json"),
-    JSON.stringify({
-      slot: "reviewer",
-      state: "done",
-      text: '{"status":"CLEAN","findings":[]}',
-      responder: {
-        slot: "reviewer",
-        platform: "codex",
-        model: null,
-        native: false,
-      },
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({ review: "code-integration", round, failed: [], findings })
-  );
-
-  return dir;
-};
-
-// NOTE: a hosted brief render refuses an invalid config, so the default config holds one reasoning target.
-const VALID_SKILL_CONFIG: JsonObject = {
-  reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
-};
-
-export const setupTestSkill = (
-  deps: CliDeps,
-  session: string,
-  name = "skill",
-  config: JsonObject = VALID_SKILL_CONFIG
-) => {
-  const skill = path.join(session, name);
-  fs.mkdirSync(path.join(skill, "references"), { recursive: true });
-  fs.cpSync(
-    path.join(deps.skillRoot, "references/templates"),
-    path.join(skill, "references/templates"),
-    {
-      recursive: true,
-    }
-  );
-  fs.cpSync(
-    path.join(deps.skillRoot, "references/hosts"),
-    path.join(skill, "references/hosts"),
-    { recursive: true }
-  );
-
-  // NOTE: a brief render reads the host, OS and diagnostics files its dispatch-rules section names, so the copy holds them.
-  for (const file of ["spec-stage.md", "diagnostics.md"]) {
-    fs.copyFileSync(
-      path.join(deps.skillRoot, "references", file),
-      path.join(skill, "references", file)
-    );
-  }
-
-  fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
-
-  return skill;
 };

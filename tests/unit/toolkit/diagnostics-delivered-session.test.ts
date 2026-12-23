@@ -6,12 +6,11 @@ import { test } from "node:test";
 
 import { measureRuns, parsePairs } from "../../../scripts/measure-runs.ts";
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -21,50 +20,20 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import {
   patchManifest,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
 
-const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements file.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
-
 // A one-task session that delivered its source: the integrated task, its evidence on the delivered tree and the landed delivery.
 const deliveredSession = async () => {
   // NOTE: the run measure resolves the session folder with `realpath.native`, which the memory FS does not model, so this session lives on disk.
-  const s = await resumeSession(PLAN, {}, false);
+  const s = await resumeSession(FILE_PLAN, {}, false);
 
   await s.open();
   await s.launch("T1");
@@ -303,25 +272,12 @@ const designWithIncrements = async (windows: [number, number][]) => {
   for (const [index, [start, end]] of windows.entries()) {
     const id = `I0${index + 1}`;
 
-    const dir = path.join(
-      f.root,
-      ".scratch",
-      "dispatch-skills",
-      `2026102${index}T0001Z-i0${index + 1}`
-    );
-
-    fs.mkdirSync(dir, { recursive: true });
-    createSessionDb(dir, {
-      manifest: {
-        schemaVersion: 1,
-        folderName: path.basename(dir),
-        sessionId: id,
-        safeSessionId: id,
-        repositoryRoot: canonicalRepositoryRoot(f.root),
-        increment: id,
-      },
+    const dir = createSession(f.root, `2026102${index}T0001Z-i0${index + 1}`, {
+      sessionId: id,
+      increment: id,
+      createdAt: new Date(start).toISOString(),
     });
-    patchManifest(dir, { createdAt: new Date(start).toISOString() });
+
     // oxlint-disable-next-line eslint/no-await-in-loop -- ledger appends run in order
     await appendRecords(
       dir,

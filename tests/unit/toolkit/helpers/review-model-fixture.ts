@@ -22,6 +22,7 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import { recordOpened } from "../../../helpers/ledger-setup.ts";
 import { CLEAN, fixture } from "../../../helpers/review-fixture.ts";
 import { gitModel } from "./git-model.ts";
 
@@ -89,7 +90,7 @@ export const FindingsFile = withFields({
   failed: listOf(withFields({ slot: text })),
 });
 
-export const CheckoutReport = withFields({
+const CheckoutReport = withFields({
   asOfSeq: optional(numeric),
   repositoryChanges: optional(listOf(RepoChange)),
 });
@@ -181,7 +182,7 @@ export const modelRepository = (
 const TASK_PATH = ".state/worktrees/T1-1";
 
 /** T1 holds one candidate commit in its own worktree, as `worktree create` and the submit step of `worktree land` leave it. */
-export const submittedTask = async (f: ReviewFixture) => {
+const submittedTask = async (f: ReviewFixture) => {
   const { git, base, unmodelled } = modelRepository(f);
   const worktree = path.join(f.session, TASK_PATH);
 
@@ -422,13 +423,7 @@ export const coverageReview = async (rounds: number) => {
 
   const head = git.commit(checkout);
 
-  await f.add("integrate", {
-    phase: "opened",
-    path: relative,
-    branch: "integration",
-    base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, base);
   await f.add("integrate", { phase: "done", task: "T1", commit: head });
 
   const failing = new Set<string>();
@@ -557,13 +552,7 @@ export const openIntegration = async (
   const checkout = path.join(f.session, relative);
 
   git.worktree(checkout, base);
-  await f.add("integrate", {
-    phase: "opened",
-    path: relative,
-    branch: "integration",
-    base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, base);
 
   let head = base;
 

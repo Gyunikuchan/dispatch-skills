@@ -38,6 +38,13 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { isRelativeLinkTarget } from "../../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import {
+  cleanSpec,
+  minimalSpec,
+  planHeader,
+  taskMap,
+  successCriteria,
+} from "../../helpers/artifacts.ts";
+import {
   anything,
   defined,
   flag,
@@ -52,34 +59,39 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  openedIntegration,
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { dropAttemptStates, storedAttempts } from "./helpers/lane-manifest.ts";
 import {
-  copyDispatchRulesSources,
   leaseNames,
-  sessionFixture,
   skipLowApproval,
   writePhasesConfig,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 const PLAN = `# Scoped work
 
-> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}
-> **Decide:** none
-> **Risk:** low — brief fixture
-> **Scope:** brief tests
-
+${planHeader().join("\n")}
 ## At a Glance
 Shared gated context 日本語.
 ## Background
 Private background detail.
-## Task Map
-| ID | Title | Outcome | Prerequisites | Criteria |
-| --- | --- | --- | --- | --- |
-| T1 | First | First works | none | SC1 |
-| T2 | Second | Second works | T1 | SC2 |
-## Key Interfaces & Data
+${taskMap([
+  { id: "T1", title: "First", outcome: "First works", criteria: ["SC1"] },
+  {
+    id: "T2",
+    title: "Second",
+    outcome: "Second works",
+    prerequisites: "T1",
+    criteria: ["SC2"],
+  },
+]).join("\n")}## Key Interfaces & Data
 Shared interface detail.
 ## Proposed Changes
 ### T1 — First
@@ -103,11 +115,10 @@ Shared interface detail.
 Private open question.
 ## Out of Scope
 Private out-of-scope detail.
-## Success Criteria
-
-- [SC1] First works (REQ-1 · check)
-- [SC2] Second works (REQ-1 · check)
-
+${successCriteria([
+  { id: "SC1", title: "First works", evidence: "check" },
+  { id: "SC2", title: "Second works", evidence: "check" },
+]).join("\n")}
 ## Agent Details
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
@@ -131,15 +142,7 @@ const bindings = new Map<boolean, SeedRow[]>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
-sharedFixture.artifact("mission.spec.md", specSource());
-
-let cachedQuality: string | null = null;
-
-const getQuality = (root: string) =>
-  (cachedQuality ??= fs.readFileSync(
-    path.join(root, "references/templates/quality-bar.md"),
-    "utf-8"
-  ));
+sharedFixture.artifact("mission.spec.md", cleanSpec());
 
 let cachedWriterTemplate: string | null = null;
 
@@ -262,17 +265,9 @@ const fixture = async (design = false, source = PLAN) => {
       recursive: true,
     });
 
-    await add(
-      "integrate",
-      {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-      { by: "tool" }
-    );
+    await add("integrate", openedIntegration(f.root, "a".repeat(40)), {
+      by: "tool",
+    });
 
     f.deps.run = async (argv) => {
       await Promise.resolve();
@@ -360,7 +355,7 @@ describe("writer brief", () => {
       assert.equal(missing.exit, 4);
       assert.equal(missing.output.reason, "missing-approval");
       await f.approve();
-      await f.add("level", { level: "medium" });
+      await recordLevel(f, "medium");
       // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
       const unknown = await f.call("UNKNOWN");
       assert.equal(unknown.exit, 1);
@@ -417,7 +412,7 @@ describe("writer brief", () => {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.add("bind", bound);
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.add("level", { level: "low" });
+        await recordLevel(f, "low");
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.launch();
         const worktree = path.join(f.session, ".state/worktrees/T1-1");
@@ -729,7 +724,7 @@ describe("writer brief", () => {
 });
 
 // Every REQ and DEC is sequential and clean, as a governing spec must be; REQ-11 sits only inside a fence.
-const CITED_SPEC = specSource(10)
+const CITED_SPEC = cleanSpec(10)
   .replace(
     "### REQ-1 — Title 1\n",
     "### REQ-1 — Works\nOne body.\n\n```md\n### REQ-11 — Fenced\nFenced body.\n```\n"
@@ -984,16 +979,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
     await f.approve();
     await f.launch();
 
-    const skill = path.join(f.root, "friction-skill");
-    limitSkill(skill, skillRoot);
-    f.deps.skillRoot = skill;
-
-    for (const name of ["writer-brief.md", "verifier-brief.md"]) {
-      fs.copyFileSync(
-        path.join(skillRoot, "references", "templates", name),
-        path.join(skill, "references", "templates", name)
-      );
-    }
+    f.deps.skillRoot = limitSkill(path.join(f.root, "friction-skill"));
 
     const map = {
       objective: "Map.",
@@ -1071,7 +1057,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       ["verifier", verifier, ["`concerns: <n>`"]],
     ] as const;
 
-    const config = path.join(skill, "config.jsonc");
+    const config = path.join(f.deps.skillRoot, "config.jsonc");
     const base = readJson(config, jsonObject);
 
     const setDiagnostics = (diagnostics: boolean) => {
@@ -1106,44 +1092,19 @@ test("diagnostics add only the friction request to each subagent reply list", as
   }
 });
 
-/** Skill root whose claude-code utility entry has a 150,000-token limit, with the explorer templates copied in. */
-const limitSkill = (skill: string, skillRoot: string) => {
-  const templates = path.join(skill, "references", "templates");
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const name of ["explorer-brief.md", "context-map.md"]) {
-    fs.copyFileSync(
-      path.join(skillRoot, "references", "templates", name),
-      path.join(templates, name)
-    );
-  }
-
-  fs.writeFileSync(
-    path.join(templates, "quality-bar.md"),
-    getQuality(skillRoot)
-  );
-  fs.copyFileSync(
-    path.join(skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, skillRoot);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-      utility: {
-        "claude-code": {
-          model: ["cheap-a", "cheap-b"],
-          effort: "medium",
-          "context-limit": 150_000,
-        },
-        "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
+/** A copy of the skill whose claude-code utility entry has a 150,000-token limit. */
+const limitSkill = (skill: string) =>
+  copySkill(skill, {
+    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+    utility: {
+      "claude-code": {
+        model: ["cheap-a", "cheap-b"],
+        effort: "medium",
+        "context-limit": 150_000,
       },
-    })
-  );
-
-  return skill;
-};
+      "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
+    },
+  });
 
 describe("explorer brief", () => {
   test("explorer map brief renders complete with no unfilled placeholder", async () => {
@@ -1250,10 +1211,7 @@ describe("explorer brief", () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
-    const skill = limitSkill(
-      path.join(f.root, "explorer-skill-sc4"),
-      skillRoot
-    );
+    const skill = limitSkill(path.join(f.root, "explorer-skill-sc4"));
 
     try {
       await f.approve();
@@ -1413,10 +1371,7 @@ describe("explorer brief", () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
-    const skill = limitSkill(
-      path.join(f.root, "explorer-skill-sc5"),
-      skillRoot
-    );
+    const skill = limitSkill(path.join(f.root, "explorer-skill-sc5"));
 
     try {
       await f.approve();
@@ -1944,22 +1899,6 @@ describe("explorer map brief selection", () => {
   });
 });
 
-/** Copies a real directory tree into the active (possibly in-memory) filesystem. */
-const copyTree = (source: string, target: string) => {
-  fs.mkdirSync(target, { recursive: true });
-
-  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-    const from = path.join(source, entry.name);
-    const to = path.join(target, entry.name);
-
-    if (entry.isDirectory()) {
-      copyTree(from, to);
-    } else {
-      fs.copyFileSync(from, to);
-    }
-  }
-};
-
 test("agy briefs carry the host-neutral launch line", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
@@ -1968,28 +1907,13 @@ test("agy briefs carry the host-neutral launch line", async () => {
   try {
     await f.approve();
 
-    const skill = path.join(f.root, "agy-skill");
-    fs.mkdirSync(skill, { recursive: true });
-    fs.copyFileSync(
-      path.join(skillRoot, "SKILL.md"),
-      path.join(skill, "SKILL.md")
-    );
-    copyTree(
-      path.join(skillRoot, "references"),
-      path.join(skill, "references")
-    );
-
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
-        utility: {
-          agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
-        },
-        coding: { agy: { low: { model: "agy-writer" } } },
-      })
-    );
-    f.deps.skillRoot = skill;
+    f.deps.skillRoot = copySkill(path.join(f.root, "agy-skill"), {
+      reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
+      utility: {
+        agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
+      },
+      coding: { agy: { low: { model: "agy-writer" } } },
+    });
     f.deps.orchestrator = { platform: "agy" };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
@@ -2231,9 +2155,6 @@ describe("test-cleanup brief", () => {
 const PINNED_PLAN = PLAN.replace(
   "#### [NEW] src/second.ts\n- Purpose: Private second detail.",
   "#### [NEW] src/second.ts\n- Purpose: Private second detail.\n#### [NEW] docs/pinned.md\n- Purpose: Pinned doc."
-).replace(
-  "  - Changes: src/second.ts\n",
-  "  - Changes: src/second.ts, docs/pinned.md\n"
 );
 
 const RECORDED_BASE = "a".repeat(40);
@@ -3169,28 +3090,7 @@ test("brief results name the host model and effort", async () => {
   await f.openIntegration();
   const { skillRoot, orchestrator } = f.deps;
   const skill = path.join(f.root, "launch-skill");
-  const templates = path.join(skill, "references", "templates");
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const name of [
-    "writer-brief.md",
-    "explorer-brief.md",
-    "test-cleanup-brief.md",
-    "verifier-brief.md",
-    "quality-bar.md",
-    "context-map.md",
-  ]) {
-    fs.copyFileSync(
-      path.join(skillRoot, "references", "templates", name),
-      path.join(templates, name)
-    );
-  }
-
-  fs.copyFileSync(
-    path.join(skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, skillRoot);
+  copySkill(skill);
   const configPath = path.join(skill, "config.jsonc");
 
   const writeConfig = () => {
@@ -3384,9 +3284,9 @@ test("brief results name the host model and effort", async () => {
     );
     assert.ok(expClaude.summary.includes(expClaude.launchAs));
     // No utility entry gives null launch values, independent of writer entries or level.
-    await f.add("level", { level: "high" });
+    await recordLevel(f, "high");
     const expAgyHigh = await explorerValue("agy");
-    await f.add("level", { level: "low" });
+    await recordLevel(f, "low");
     const expAgyLow = await explorerValue("agy");
 
     for (const value of [expAgyHigh, expAgyLow]) {
@@ -3520,41 +3420,9 @@ test("brief results name the host model and effort", async () => {
 
 // SECTION: worker renders and the config
 
-/** A skill root holding every template a worker render reads and a `config.jsonc` with the given text (none when null). */
-const workerSkill = (f: Fixture, name: string, config: string | null) => {
-  const source = path.resolve("skills/dispatch");
-  const skill = path.join(f.root, name);
-  const templates = path.join(skill, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const template of [
-    "writer-brief.md",
-    "explorer-brief.md",
-    "test-cleanup-brief.md",
-    "verifier-brief.md",
-    "increment-orchestrator-brief.md",
-    "quality-bar.md",
-    "context-map.md",
-  ]) {
-    fs.copyFileSync(
-      path.join(source, "references", "templates", template),
-      path.join(templates, template)
-    );
-  }
-
-  fs.copyFileSync(
-    path.join(source, "references", "spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, source);
-
-  if (config !== null) {
-    fs.writeFileSync(path.join(skill, "config.jsonc"), config);
-  }
-
-  return skill;
-};
+/** A copy of the skill with `config` as the text of its config file (none when null). */
+const workerSkill = (f: Fixture, name: string, config: string | null) =>
+  copySkill(path.join(f.root, name), config ?? undefined);
 
 const VALID_WORKER_CONFIG = JSON.stringify({
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
@@ -3834,7 +3702,7 @@ const tierFixture = async (source: string, config: string) => {
 
   await f.approve();
   await f.launch();
-  await f.add("level", { level: "high" });
+  await recordLevel(f, "high");
   f.deps.orchestrator = { platform: "codex" };
   f.deps.skillRoot = workerSkill(f, "tier-skill", config);
 
@@ -4495,24 +4363,9 @@ const LEAD_CONFIG = {
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
-/** Points `f` at a skill root with the verifier templates and a `config.jsonc` (none when `config` is null; a string is written as is). */
+/** Points `f` at a copy of the skill with `config` (none when null; a string is written as is). */
 const leadSkill = (f: Fixture, config: unknown) => {
-  const source = path.resolve("skills/dispatch");
-  const skill = path.join(f.root, "lead-skill");
-  const templates = path.join(skill, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-
-  fs.copyFileSync(
-    path.join(source, "references", "templates", "verifier-brief.md"),
-    path.join(templates, "verifier-brief.md")
-  );
-
-  fs.copyFileSync(
-    path.join(source, "references", "spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, source);
+  const skill = copySkill(path.join(f.root, "lead-skill"));
 
   const configFile = path.join(skill, "config.jsonc");
 
@@ -4699,10 +4552,7 @@ const designFixture = async (
   options: DesignSessionOptions = {}
 ) => {
   const f = sessionFixture({ memory: true });
-  f.artifact(
-    "mission.spec.md",
-    "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
-  );
+  f.artifact("mission.spec.md", minimalSpec());
   const design = await seedDesignSession(f, f.session, rows, options);
 
   for (const [id, phase] of marks) {
@@ -4720,30 +4570,9 @@ const orchestratorFlags = (id: string) => [
   "claude-sonnet, high",
 ];
 
-// The template and the dispatch-rules sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
-const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
-  const root = path.join(f.root, name);
-  const templates = path.join(root, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-  fs.copyFileSync(
-    path.join(
-      f.deps.skillRoot,
-      "references",
-      "templates",
-      "increment-orchestrator-brief.md"
-    ),
-    path.join(templates, "increment-orchestrator-brief.md")
-  );
-
-  copyDispatchRulesSources(root, f.deps.skillRoot);
-
-  if (config !== undefined) {
-    fs.writeFileSync(path.join(root, "config.jsonc"), config);
-  }
-
-  return root;
-};
+// A copy with a chosen config sets the diagnostics state.
+const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
+  copySkill(path.join(f.root, name), config);
 
 /** Runs `brief orchestrator` with the given arguments and returns the exit code, the output and, on success, the stored value. */
 const runOrchestratorBrief = async (
@@ -5541,32 +5370,9 @@ const openVerifyIntegration = async (
   f.artifact("work.plan.md", PLAN);
   fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind-verify",
-      data: { spec: BOUND_SPEC, plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: INTEGRATION_PATH,
-        branch: "dispatch/test/integration",
-        base: INTEGRATION_BASE,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, INTEGRATION_BASE);
 };
 
 /** Runs `brief verifier` with only the values given, so every other value must come from a record. */
@@ -5766,16 +5572,7 @@ test("verifier values: a value with neither a given value nor a record refuses b
     f.artifact(BOUND_SPEC, specWithCriteria(3));
     f.artifact("work.plan.md", "# Plan");
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind-only",
-        data: { spec: BOUND_SPEC, plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
     for (const missing of ["checkoutPath", "base", "cycle"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

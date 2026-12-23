@@ -15,7 +15,7 @@ import type {
 import { missingDb, usageFs } from "../../../helpers/usage-fs.ts";
 
 /** The runner test harness: fake process, manual clock, in-memory fs and usage ports. */
-export const defaultFiles = () => ({
+const defaultFiles = () => ({
   "/r/p.md": "Review it",
 });
 
@@ -166,7 +166,7 @@ export const memFs = (
 };
 
 /** Manual clock: timers fire only when the test advances time. */
-export const manualClock = () => {
+const manualClock = () => {
   let now = 0;
 
   const timers: { at: number; ms: number; fn: () => void; live: boolean }[] =

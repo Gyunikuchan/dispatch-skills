@@ -11,46 +11,14 @@ import {
   checks,
   ownedPaths,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 
-const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Constraints",
-  "",
-  "- Keep the public API.",
-  "",
+// The Constraints and the blank line between two checks are legal; a reader of either section skips them.
+const PLAN = FILE_PLAN.replace(
   "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "",
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "### Technical-Design Traceability",
-  "",
-  "- Approved revision: none",
-  "",
-  "</details>",
-  "",
-].join("\n");
+  "### Constraints\n\n- Keep the public API.\n\n### Checks & Seams"
+).replace('exit(0)"`\n', 'exit(0)"`\n\n');
 
 const parsed = (source = PLAN) => {
   const result = parsePlan(source);

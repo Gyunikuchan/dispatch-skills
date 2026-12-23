@@ -49,12 +49,12 @@ import {
   text as stringField,
   withFields,
 } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   coolQuota,
   fanOutcomes,
   fanOutIn,
   reviewLaunch,
-  sessionFixture,
 } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
 

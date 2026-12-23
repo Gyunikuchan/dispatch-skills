@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   defined,
   flag,
@@ -14,13 +15,10 @@ import {
 import {
   deliverCommit,
   deliveredPaths,
-  gitHook,
-  head,
   ready,
-  rows,
   subject,
-  tree,
 } from "./helpers/deliver-fixture.ts";
+import { rows, head, tree, gitHook } from "./helpers/delivery-run.ts";
 
 describe("worktree deliver commit hooks", () => {
   it("commits exactly the delivered paths on the caller branch, runs hooks and records the commit", async () => {
@@ -91,7 +89,14 @@ describe("worktree deliver commit hooks", () => {
       assert.match(r.git(["status", "--porcelain"]), /\?\? scratch/u);
       assert.deepEqual(
         rows(r, "delivered").map((record) => record.data),
-        [{ phase: "delivered", dest: { path: r.root, branch }, from, source }]
+        [
+          {
+            phase: "delivered",
+            dest: { path: canonicalRepositoryRoot(r.root), branch },
+            from,
+            source,
+          },
+        ]
       );
       assert.deepEqual(
         rows(r, "committed").map((record) => record.data),

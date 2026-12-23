@@ -17,7 +17,6 @@ import {
   doctorFault,
   doctorReport,
 } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defined,
@@ -31,7 +30,9 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import { recordLevel } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { leaseNames } from "./helpers/session.ts";
 
 const statusCheck = withFields({ status: text, error: optional(text) });
 
@@ -167,16 +168,7 @@ test("doctor report resolves writers and level and reports integrity and config 
         launchAs: "launch: model first, effort low, else second",
       },
     });
-    await appendRecords(
-      f.session,
-      {
-        kind: "level",
-        by: "orchestrator",
-        key: "level",
-        data: { level: "high" },
-      },
-      f.deps
-    );
+    await recordLevel(f, "high");
     report = await run();
     assert.equal(report.level, "high");
     assert.deepEqual(report.coding?.["codex"], {

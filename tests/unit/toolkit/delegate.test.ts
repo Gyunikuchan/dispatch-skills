@@ -25,7 +25,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { leaseNames } from "./helpers/session.ts";
 
 const answerCheck = withFields({
   slot: text,

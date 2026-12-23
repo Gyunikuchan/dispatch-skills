@@ -23,28 +23,21 @@ import type {
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { defined } from "../../helpers/guards.ts";
+import {
+  saveSlot,
+  slotPath,
+  roundDirectory,
+} from "../../helpers/review-round.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
+import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   captureRuns,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
-
-const rosterSlot = (
-  slot: string,
-  platform: string,
-  options: { native?: boolean; reserve?: boolean; model?: string } = {}
-) => ({
-  slot,
-  platform,
-  index: 0,
-  native: options.native ?? false,
-  reserve: options.reserve ?? false,
-  model: options.model ?? "model-a",
-});
 
 const finding = (
   id: string,
@@ -66,20 +59,6 @@ const finding = (
   ...(marker.recurrence && { recurrence: marker.recurrence }),
   ...(marker.unresolved && { unresolved: marker.unresolved }),
 });
-
-const slotFile = (
-  reviewDir: string,
-  round: number,
-  slot: string,
-  generation = 1
-) =>
-  path.join(
-    reviewDir,
-    `round-${round}`,
-    `gen-${generation}`,
-    "slots",
-    `${slot}.json`
-  );
 
 const roundSubject = (
   session: string,
@@ -149,52 +128,6 @@ const ruling = (
   },
 });
 
-const saveRound = (input: {
-  session: string;
-  review: string;
-  round: number;
-  roster: ReturnType<typeof rosterSlot>[];
-  outcomes: unknown[];
-  findings?: unknown[];
-  generation?: number;
-}) => {
-  const generation = input.generation ?? 1;
-  const reviewDir = path.join(input.session, ".state", "reviews", input.review);
-  const roundDir = path.join(reviewDir, `round-${input.round}`);
-  writeJson(path.join(roundDir, "round.json"), {
-    round: input.round,
-    generation,
-    mode: "full",
-    cap: 4,
-    level: "high",
-    roster: input.roster,
-    scope: "Full review",
-    startSeq: 0,
-    spec: { path: "spec.md", hash: `sha256:${"a".repeat(64)}` },
-    target: { base: "a".repeat(40), head: "b".repeat(40) },
-  });
-
-  for (const outcome of input.outcomes) {
-    const { slot } = narrow(outcome, withFields({ slot: text }));
-    writeJson(slotFile(reviewDir, input.round, slot, generation), outcome);
-  }
-
-  if (input.findings) {
-    writeJson(path.join(roundDir, "findings.json"), {
-      review: input.review,
-      round: input.round,
-      cap: 4,
-      level: "high",
-      findings: input.findings,
-      clusters: [],
-      failed: input.outcomes.filter(
-        (outcome) =>
-          narrow(outcome, withFields({ state: text })).state === "failed"
-      ),
-    });
-  }
-};
-
 /** Each issue as `[key, canonical, severity, ruling, rows]`; keys drop the review hash and round so one review reads at a glance. */
 const shortKey = (key: string) => key.split("/").slice(2).join("/");
 
@@ -253,7 +186,7 @@ test("review yield credits every source of an issue and counts each issue once",
   try {
     const review = "plan-yield";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -435,7 +368,7 @@ test("unconfigured native responder renders unavailable instead of the roster mo
   const f = sessionFixture({ memory: true });
 
   try {
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-null-model",
       round: 1,
@@ -482,7 +415,7 @@ test("review yield credits the model of the answering attempt when a reserve ser
   try {
     const review = "plan-reserve-alias";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -582,7 +515,7 @@ test("review yield keeps a row per attempted model and counts its cost and runti
   try {
     const review = "plan-retry-capture";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -666,11 +599,10 @@ test("review yield reads earlier generations from slot texts and folds a repeat 
 
   try {
     const review = "plan-rerun";
-    const reviewDir = path.join(f.session, ".state", "reviews", review);
     const repeated = "the work section never states how a retry stops";
     const earlierOnly = "the review scope omits the migration step";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 2,
@@ -695,7 +627,7 @@ test("review yield reads earlier generations from slot texts and folds a repeat 
       ["codex[0]", "codex", "model-b", repeated],
     ] as const) {
       writeJson(
-        slotFile(reviewDir, 2, slot, 1),
+        slotPath(roundDirectory(f.session, review, 2), slot),
         done(slot, platform, model, failureReport(defect))
       );
     }
@@ -765,11 +697,10 @@ test("review yield folds an earlier-generation repeat into the current issue thr
 
   try {
     const review = "plan-rerun";
-    const reviewDir = path.join(f.session, ".state", "reviews", review);
     const repeated = "the work section never states how a retry stops";
     const earlierOnly = "the review scope omits the migration step";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 2,
@@ -796,7 +727,7 @@ test("review yield folds an earlier-generation repeat into the current issue thr
       ["codex[0]", "codex", "model-b", repeated],
     ] as const) {
       writeJson(
-        slotFile(reviewDir, 2, slot, 1),
+        slotPath(roundDirectory(f.session, review, 2), slot),
         done(slot, platform, model, failureReport(defect))
       );
     }
@@ -850,10 +781,9 @@ test("review yield counts one issue for a defect two sources raised in an earlie
 
   try {
     const review = "plan-merged";
-    const reviewDir = path.join(f.session, ".state", "reviews", review);
     const defect = "the work section never states how a retry stops";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -870,7 +800,7 @@ test("review yield counts one issue for a defect two sources raised in an earlie
       ["codex[0]", "codex", "model-b"],
     ] as const) {
       writeJson(
-        slotFile(reviewDir, 1, slot, 1),
+        slotPath(roundDirectory(f.session, review, 1), slot),
         done(slot, platform, model, failureReport(defect))
       );
     }
@@ -900,7 +830,7 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
   try {
     const review = "plan-dup";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -966,7 +896,7 @@ test("two runs that each raise R1-F001 in code-integration round 1 count two iss
 
   try {
     const runs = sessions.map((f) => {
-      saveRound({
+      saveReviewedRound({
         session: f.session,
         review: "code-integration",
         round: 1,
@@ -1212,7 +1142,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const configured = "configured/alpha";
     const observed = "actual/alpha";
     const subject = roundSubject(f.session, review, 1);
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -1460,7 +1390,7 @@ test("review round counts a launch with an unrecorded step as measured turns and
   try {
     const review = "plan-unrecorded";
 
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review,
       round: 1,
@@ -1537,7 +1467,7 @@ test("review yield counts everything each reviewer raised, across rounds, review
       done("claude[0]", "claude", "model-a", body);
 
     // Round 1 keeps an earlier generation; claude states one finding twice and one that the rubric omits.
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-raised",
       round: 1,
@@ -1566,16 +1496,11 @@ test("review yield counts everything each reviewer raised, across rounds, review
         },
       ],
     });
-    writeJson(
-      slotFile(
-        path.join(f.session, ".state", "reviews", "plan-raised"),
-        1,
-        "claude[0]",
-        1
-      ),
+    saveSlot(
+      roundDirectory(f.session, "plan-raised", 1),
       claudeReply(replyOfRatings(["minor", own]))
     );
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "plan-raised",
       round: 2,
@@ -1587,7 +1512,7 @@ test("review yield counts everything each reviewer raised, across rounds, review
       ],
     });
     // Round 1 of a second review is a second round.
-    saveRound({
+    saveReviewedRound({
       session: f.session,
       review: "design-raised",
       round: 1,

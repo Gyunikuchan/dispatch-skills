@@ -10,11 +10,8 @@ import {
   savedOutcome,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import {
-  fanOutcomes,
-  reviewLaunch,
-  sessionFixture,
-} from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { fanOutcomes, reviewLaunch } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
 
 type Mode = "native-first" | "native-only" | "cli";

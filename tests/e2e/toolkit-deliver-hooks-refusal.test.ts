@@ -3,17 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { deliverCommit, noCommit, ready } from "./helpers/deliver-fixture.ts";
 import {
-  deliverCommit,
-  each,
-  gitHook,
-  head,
-  noCommit,
-  ready,
-  refused,
   rows,
+  each,
+  head,
   tree,
-} from "./helpers/deliver-fixture.ts";
+  refused,
+  gitHook,
+} from "./helpers/delivery-run.ts";
 
 describe("worktree deliver commit hooks, refusals and failures", () => {
   it("refuses and names the commit when a hook moves the caller to another branch", async () => {

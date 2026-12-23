@@ -12,7 +12,6 @@ import {
   openSessionDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
-  canonicalRepositoryRoot,
   readManifest,
   scanSession,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -22,6 +21,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { minimalSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -32,7 +32,10 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import {
+  sessionFixture,
+  sessionManifest,
+} from "../../helpers/session-world.ts";
 
 const LEGACY_FILES = [
   ["manifest.json"],
@@ -63,14 +66,11 @@ const legacyRepo = () => {
     return { exit, ...f.output() };
   };
 
-  const legacyManifest = (name: string) => ({
-    schemaVersion: 1,
-    folderName: name,
-    sessionId: "legacy-id",
-    safeSessionId: "legacy-id",
-    repositoryRoot: canonicalRepositoryRoot(f.root),
-    objective: "Retired objective",
-  });
+  const legacyManifest = (name: string) =>
+    sessionManifest(f.root, name, {
+      sessionId: "legacy-id",
+      objective: "Retired objective",
+    });
 
   const legacy = (name: string, files: readonly string[]) => {
     const dir = path.join(sessions, name);
@@ -290,10 +290,7 @@ test("session list marks every legacy folder and older database and keeps listin
 test("a child seeded from a design session resumes from its own session database", async () => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
-  f.artifact(
-    "mission.spec.md",
-    "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
-  );
+  f.artifact("mission.spec.md", minimalSpec());
 
   f.artifact(
     "increments.design.md",

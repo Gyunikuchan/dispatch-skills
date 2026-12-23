@@ -1,26 +1,25 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { describe, it } from "node:test";
 
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import {
-  base,
-  createdGuard,
   deliveredGuard,
   each,
   head,
   tree,
-  deliver,
   refused,
+  landTask,
+} from "./helpers/delivery-run.ts";
+import {
+  base,
   resolveInIntegration,
   checked,
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
-import type { Repo } from "./helpers/sync-fixture.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const parallelPlan = planSource.replace(
+const parallelPlan = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",
   [
     "- Purpose: implements behavior.",
@@ -42,25 +41,6 @@ const parallelFiles = {
   ...base,
   "src/other.ts": "other\n",
   "src/multi.txt": lines(),
-};
-
-type Session = Pick<Repo, "level" | "run" | "session" | "integration">;
-
-// One integrated increment of a session: its writer changes the given files.
-const incrementOf = async (s: Session, files: Record<string, string>) => {
-  await s.level();
-
-  const made = await s.run(["worktree", "create", "T1"]);
-  const writer = path.join(s.session, narrow(made.value, createdGuard).path);
-
-  for (const [name, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(writer, name)), { recursive: true });
-    fs.writeFileSync(path.join(writer, name), content);
-  }
-
-  const landed = await s.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed));
 };
 
 // The two sessions of a case play symmetric roles, so each case lands in one order and the cases split the orders between them.
@@ -110,8 +90,8 @@ describe("parallel sessions delivering into one caller branch", () => {
         const twin = await r.second("20261023T0002Z-twin");
         const start = head(r);
 
-        await incrementOf(r, increments.a);
-        await incrementOf(twin, increments.b);
+        await landTask(r, increments.a);
+        await landTask(twin, increments.b);
 
         const [first, second] =
           increments.first === "a" ? [r, twin] : [twin, r];

@@ -3,23 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { loadPlan } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   abandonedRef,
   candidateRef,
 } from "../../../../skills/dispatch/scripts/toolkit/refs.ts";
 import {
-  contextMapSource,
-  planSource,
-} from "../../../e2e/helpers/toolkit-repo.ts";
+  contextMap,
+  FILE_PLAN,
+  minimalSpec,
+} from "../../../helpers/artifacts.ts";
 import {
   defined,
   parseJson,
@@ -28,11 +22,19 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+  INTEGRATION_BRANCH,
+  INTEGRATION_PATH,
+} from "../../../helpers/ledger-setup.ts";
+import { saveIntegrationRound } from "../../../helpers/review-round.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture } from "./session.ts";
 
-export const BRANCH = "dispatch/test/integration";
-export const INTEGRATION = ".state/worktrees/integration";
 export const HASH = `sha256:${"a".repeat(64)}`;
 
 const cleanupValue = withFields({
@@ -71,12 +73,9 @@ export const world = async (options: { bound?: boolean } = {}) => {
   fs.writeFileSync(path.join(root, "src/file.ts"), "initial\n");
 
   if (options.bound === true) {
-    fs.writeFileSync(path.join(root, "work.plan.md"), planSource);
-    fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMapSource);
-    fs.writeFileSync(
-      path.join(root, "work.spec.md"),
-      "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n"
-    );
+    fs.writeFileSync(path.join(root, "work.plan.md"), FILE_PLAN);
+    fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMap());
+    fs.writeFileSync(path.join(root, "work.spec.md"), minimalSpec());
   }
 
   const base = model.commit(root, "base");
@@ -113,44 +112,13 @@ export const world = async (options: { bound?: boolean } = {}) => {
   };
 
   if (options.bound === true) {
-    await appendRecords(
-      session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
-
-    const bound = currentHashes(root, binding(foldLedger(session)));
-
-    await appendRecords(
-      session,
-      {
-        kind: "confirm",
-        by: "user",
-        quote: "confirmed",
-        key: "confirm",
-        data: { spec: bound.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      session,
-      {
-        kind: "level",
-        by: "orchestrator",
-        key: "level:3",
-        data: { level: "low" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
+    await recordConfirmed(f);
+    await recordLevel(f, "low");
   }
 
   const dest = { path: root, branch: "main" };
-  const integration = path.join(session, INTEGRATION);
+  const integration = path.join(session, INTEGRATION_PATH);
 
   const registered = async () => {
     const listing = await git(root, "worktree", "list", "--porcelain");
@@ -169,15 +137,17 @@ export const world = async (options: { bound?: boolean } = {}) => {
     );
   };
 
-  await git(root, "worktree", "add", "-b", BRANCH, integration, base);
+  await git(
+    root,
+    "worktree",
+    "add",
+    "-b",
+    INTEGRATION_BRANCH,
+    integration,
+    base
+  );
   control(integration);
-  await add("integrate", {
-    phase: "opened",
-    path: INTEGRATION,
-    branch: BRANCH,
-    base,
-    dest,
-  });
+  await recordOpened(f, base);
 
   let launches = 0;
 
@@ -327,79 +297,18 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   const has = async (name: string) => (await ref(name)) !== undefined;
 
-  const setRefAlias = setRef;
-
   /** A finished clean review round of the integration at its current head, as `review run` leaves it. */
   const review = async (round = 1, findings: JsonObject[] = []) => {
-    const dir = path.join(
-      session,
-      `.state/reviews/code-integration/round-${round}`
-    );
-
-    fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-
-    const hashes = currentHashes(root, binding(foldLedger(session)));
     const head = await git(integration, "rev-parse", "HEAD");
 
-    fs.writeFileSync(
-      path.join(dir, "round.json"),
-      JSON.stringify({
-        round,
-        startSeq: foldLedger(session).lastSeq,
-        generation: 1,
-        cap: 3,
-        roster: [
-          { slot: "reviewer" },
-          { slot: "unused-reserve", reserve: true },
-        ],
-        mode: "full",
-        scope: "Full review",
-        artifacts: hashes,
-        spec: { path: path.join(root, "work.spec.md"), hash: hashes.spec },
-        target: { base, head },
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "gen-1/slots/reviewer.json"),
-      JSON.stringify({
-        slot: "reviewer",
-        state: "done",
-        text: '{"status":"CLEAN","findings":[]}',
-      })
-    );
-    fs.writeFileSync(
-      path.join(dir, "findings.json"),
-      JSON.stringify({
-        review: "code-integration",
-        round,
-        failed: [],
-        findings,
-      })
-    );
+    saveIntegrationRound(f, head, { round, findings });
   };
 
   /** Current check evidence for every automated criterion on the integration head tree. */
   const evidence = async () => {
     const tree = await git(integration, "rev-parse", "HEAD^{tree}");
 
-    const { checks } = loadPlan(foldLedger(session), readManifest(session));
-
-    for (const command of checks) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await add(
-        "evidence",
-        {
-          command,
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 0,
-          path: `.state/evidence/${checks.indexOf(command)}.json`,
-        },
-        `ev-${command}-${tree}`
-      );
-    }
+    await recordPlanChecks(f, tree);
   };
 
   /** The check evidence and the verification outcome a delivery needs, recorded by the orchestrator. */
@@ -473,7 +382,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
     evidence,
     deliverCli,
     has,
-    setRef: setRefAlias,
+    setRef,
     isRegistered,
     registered,
     relative: (dir: string) => slash(path.relative(session, dir)),

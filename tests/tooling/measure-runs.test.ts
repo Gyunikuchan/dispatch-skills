@@ -17,7 +17,6 @@ import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import {
-  createSessionDb,
   getDoc,
   insertLedgerRows,
   readDb,
@@ -38,8 +37,11 @@ import {
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
+import { saveRound } from "../helpers/review-round.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
+import { sessionManifest, createSession } from "../helpers/session-world.ts";
 import { slotRequest } from "../helpers/slot-request.ts";
 import { writeCapture, captureBody } from "../unit/toolkit/helpers/session.ts";
 
@@ -78,22 +80,14 @@ const unusedPort = (): never => {
 };
 
 // Unused ports reject loudly, so a measurement that starts to need one fails its test.
-const cliDeps = (ports: Partial<CliDeps>) => ({
-  delegate: unusedPort,
-  modes: unusedPort,
-  orchestrator: null,
-  liveness: {},
-  run: unusedPort,
-  stdout: unusedPort,
-  env: {},
-  clock: unusedPort,
-  sleep: unusedPort,
-  pid: 0,
-  host: "",
-  isAlive: unusedPort,
-  skillRoot: "",
-  ...ports,
-});
+const cliDeps = (ports: Partial<CliDeps>) =>
+  stubDeps({
+    modes: unusedPort,
+    clock: unusedPort,
+    sleep: unusedPort,
+    isAlive: unusedPort,
+    ...ports,
+  });
 
 /** A temporary repository with in-memory session databases; `files` keeps real ones for a test that needs the bytes or a nested connection. */
 const fixture = ({ files = false }: { files?: boolean } = {}) => {
@@ -142,33 +136,25 @@ const subjectFor = (base: string, round: number, generation = 1) =>
     )
   );
 
-const sessionBody = (fx: Fixture, name: string, sessionId: string) => ({
-  schemaVersion: 1,
-  folderName: name,
-  sessionId,
-  safeSessionId: sessionId,
-  repositoryRoot: fx.root,
-  sessionTitle: "fixture",
-  createdAt: CREATED,
-});
+const sessionBody = (fx: Fixture, name: string, sessionId: string) =>
+  sessionManifest(fx.root, name, {
+    sessionId,
+    sessionTitle: "fixture",
+    createdAt: CREATED,
+  });
 
 const sessionFolder = (fx: Fixture, name: string) =>
   path.join(fx.root, ".scratch", "dispatch-skills", name);
 
 const makeSession = (
   fx: Fixture,
-  options: { name?: string; sessionId?: string } = {}
-) => {
-  const name = options.name ?? SESSION;
-  const session = sessionFolder(fx, name);
-  fs.mkdirSync(session, { recursive: true });
-
-  createSessionDb(session, {
-    manifest: sessionBody(fx, name, options.sessionId ?? "host-1"),
+  { name = SESSION, sessionId = "host-1" } = {}
+) =>
+  createSession(fx.root, name, {
+    sessionId,
+    sessionTitle: "fixture",
+    createdAt: CREATED,
   });
-
-  return session;
-};
 
 // A folder that holds a legacy manifest and no database: every session gate refuses it.
 const makeLegacySession = (fx: Fixture, name: string) => {
@@ -183,30 +169,7 @@ const makeLegacySession = (fx: Fixture, name: string) => {
 };
 
 const writeRound = (session: string, round: number, completed: boolean) => {
-  const roundDir = path.join(
-    session,
-    ".state",
-    "reviews",
-    REVIEW,
-    `round-${round}`
-  );
-
-  writeJson(path.join(roundDir, "round.json"), {
-    round,
-    generation: 1,
-    cap: 4,
-    roster: [],
-  });
-  fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
-
-  if (completed) {
-    writeJson(path.join(roundDir, "findings.json"), {
-      review: REVIEW,
-      round,
-      cap: 4,
-      findings: [],
-    });
-  }
+  saveRound(session, REVIEW, round, completed ? { findings: [] } : {});
 };
 
 const CAPTURE_PREFIX = ".state/diagnostics/";
@@ -532,13 +495,7 @@ test("fails the run naming the side when the session folder is missing or the ma
     );
     const session = makeSession(fx);
     writeDb(session, (tx) => {
-      writeManifestBody(tx, {
-        schemaVersion: 1,
-        folderName: "other-name",
-        sessionId: "host-1",
-        safeSessionId: "host-1",
-        repositoryRoot: fx.root,
-      });
+      writeManifestBody(tx, sessionBody(fx, "other-name", "host-1"));
     });
     assert.throws(
       () => measureSides(fx, [{ session, host: "claude" }]),
@@ -1583,18 +1540,12 @@ test("Efficiency measures keep their denominators and evidence", () => {
     const session = makeSession(fx);
     writeRound(session, 1, true);
     writeRound(session, 2, true);
-    const roundDir = path.join(session, ".state", "reviews", REVIEW, "round-1");
-    writeJson(path.join(roundDir, "round.json"), {
-      round: 1,
-      generation: 2,
-      cap: 4,
-      roster: [{ slot: "claude[0]" }, { slot: "native[0]" }],
-    });
-    writeJson(path.join(roundDir, "gen-2", "slots", "native.json"), {
-      slot: "native[0]",
-      state: "native",
-    });
-    writeJson(path.join(roundDir, "findings.json"), {
+    saveRound(session, REVIEW, 1, {
+      metadata: {
+        generation: 2,
+        roster: [{ slot: "claude[0]" }, { slot: "native[0]" }],
+      },
+      slots: [{ slot: "native[0]", state: "native" }],
       findings: [
         { id: "f1", recurrence: { of: "old" } },
         { id: "f2", recurrence: { of: "old" } },

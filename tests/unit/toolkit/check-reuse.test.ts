@@ -7,6 +7,7 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -15,7 +16,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
+import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 
 const isCheckRun = withFields({
@@ -31,7 +32,7 @@ const PASS = 'node -e "process.exit(0)"';
 /** A plan whose criterion command appends to an ignored file, so each execution is countable. */
 const APPEND = `node -e "require('fs').appendFileSync('ignored','x')"`;
 
-const appendPlan = planSource.replace(PASS, APPEND);
+const appendPlan = FILE_PLAN.replace(PASS, APPEND);
 
 const marks = (r: CheckRepo) =>
   fs.readFileSync(path.join(r.integration, "ignored"), "utf-8");
@@ -120,7 +121,7 @@ describe("toolkit check reuse", () => {
 
   test("a failing rerun on the same tree keeps the pass record, leaves the command out of the index and the latest result wins", async () => {
     const toggle = `node -e "process.exit(require('fs').readFileSync('ignored','utf-8').trim()==='pass'?0:1)"`;
-    const r = await checkRepo(planSource.replace(PASS, toggle));
+    const r = await checkRepo(FILE_PLAN.replace(PASS, toggle));
 
     try {
       const mode = (value: "pass" | "fail") => {

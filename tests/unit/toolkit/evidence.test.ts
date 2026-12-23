@@ -25,6 +25,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { unaddressedRequiredFixes } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { defined } from "../../helpers/guards.ts";
+import { checkEvidence } from "../../helpers/ledger-setup.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const toolFold = (data: JsonObject[]) => ({
@@ -48,16 +49,11 @@ const manual = (criterion: string, quote: string, file: string) => ({
   data: { criterion, evidence: file, tree: "head-tree" },
 });
 
-const evidence = (command: string, patch: JsonObject = {}) => ({
-  command,
-  tree: "head-tree",
-  clean: true,
-  before: "head-tree",
-  after: "head-tree",
-  exit: 0,
-  path: `evidence/${command}.md`,
-  ...patch,
-});
+const evidence = (command: string, patch: JsonObject = {}) =>
+  checkEvidence(command, "head-tree", {
+    path: `evidence/${command}.md`,
+    ...patch,
+  });
 
 const ledgerFold = (
   input: {

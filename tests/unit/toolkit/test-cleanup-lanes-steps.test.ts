@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { FILE_PLAN, planOf } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -16,13 +17,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
-import {
-  copyDispatchRulesSources,
-  skipLowApproval,
-} from "./helpers/session.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 import {
   cleanups,
   crashAfterCommit,
@@ -32,41 +31,22 @@ import {
 // SECTION: Test cleanup classification
 // `brief test-cleanup` classifies the integration diff itself: a diff with no test path appends the skip checkpoint, any other diff renders the brief.
 
-const pinnedPlan = planSource.replace(
+const pinnedPlan = FILE_PLAN.replace(
   "#### [MODIFY] src/file.ts",
   "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] docs/pinned.md"
 );
 
 assert.notEqual(
   pinnedPlan,
-  planSource,
+  FILE_PLAN,
   "the changed file heading is in the plan"
 );
 
-const SKILL_CONFIG = {
-  reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
-};
-
-/** Points the fixture at a configured copy of the skill files a brief render reads, because the shipped skill root has no config in CI and the render then warns about it. */
+/** Points the fixture at a configured copy of the skill, because the shipped skill root has no config in CI and the render then warns about it. */
 const configureSkill = (r: CheckRepo) => {
-  const source = r.deps.skillRoot;
-  const skill = path.join(r.root, ".scratch/skill");
-
-  fs.mkdirSync(skill, { recursive: true });
-  copyDispatchRulesSources(skill, source);
-
-  for (const file of ["spec-stage.md", "templates/test-cleanup-brief.md"]) {
-    fs.copyFileSync(
-      path.join(source, "references", file),
-      path.join(skill, "references", file)
-    );
-  }
-
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(SKILL_CONFIG)
-  );
-  r.deps.skillRoot = skill;
+  r.deps.skillRoot = copySkill(path.join(r.root, ".scratch/skill"), {
+    reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+  });
 };
 
 const isClassified = withFields({
@@ -178,48 +158,25 @@ describe("brief test-cleanup classification", () => {
 // SECTION: Lane-mode test cleanup
 // Above the line threshold `brief test-cleanup` splits the integration's test files into lanes and a sweep; one commit records every lane report as a single cleanup checkpoint.
 
-const lanePlan = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1, SC2 |",
-  "| T2 | Other | Works | none | SC3 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "#### [NEW] tests/a.test.ts",
-  "- Purpose: tests a.",
-  "#### [NEW] tests/b.test.ts",
-  "- Purpose: tests b.",
-  "#### [MODIFY] tests/legacy.test.ts",
-  "- Purpose: tests legacy behavior.",
-  "",
-  "### T2 — Other",
-  "#### [NEW] src/other.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "- [SC2] Legacy works (REQ-1 · check)",
-  "- [SC3] Other works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const lanePlan = planOf([
+  {
+    id: "T1",
+    title: "File",
+    criteria: ["SC1", "SC2"],
+    files: [
+      "[MODIFY] src/file.ts",
+      "[NEW] tests/a.test.ts",
+      "[NEW] tests/b.test.ts",
+      "[MODIFY] tests/legacy.test.ts",
+    ],
+  },
+  {
+    id: "T2",
+    title: "Other",
+    criteria: ["SC3"],
+    files: ["[NEW] src/other.ts"],
+  },
+]);
 
 const legacyTest = "tests/legacy.test.ts";
 

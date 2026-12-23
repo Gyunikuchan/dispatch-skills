@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type {
   JsonObject,
   JsonValue,
@@ -35,7 +36,9 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -1280,16 +1283,7 @@ test("spec identity refuses a missing spec or a directory and names the bound sp
     putRoot(f, SPEC_PATH, specSource(1));
     putRoot(f, "docs/verified.plan.md", "# Plan\n");
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind-spec",
-        by: "orchestrator",
-        data: { spec: SPEC_PATH, plan: "docs/verified.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: SPEC_PATH, plan: "docs/verified.plan.md" });
 
     for (const spec of ["docs/missing.spec.md", "docs"]) {
       for (const data of [{ spec }, { ...NO_OP, spec }]) {
@@ -2141,22 +2135,7 @@ test("concern ruling leaves rulings of other subjects without a concern warning"
 const FIX_A = "1".repeat(40);
 const FIX_B = "2".repeat(40);
 
-const appendOpened = async (f: Fixture) =>
-  await appendOne(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: HEAD,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+const appendOpened = async (f: Fixture) => await recordOpened(f, HEAD);
 
 const appendFix = async (f: Fixture, commit: string) =>
   await appendOne(
@@ -2548,77 +2527,21 @@ const DESIGN_PATH = "docs/verified.design.md";
 
 // I01 owns REQ-3, I02 owns REQ-1 and REQ-2, and I03 owns no REQ.
 const incrementDesign = () =>
-  [
-    "# Importer design",
-    "",
-    `> **Parent:** \`verified.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** med — touches ingestion",
-    "> **Increments:** 3",
-    "",
-    "## At a Glance",
-    "- Stage the importer.",
-    "",
-    "## Approach",
-    "- REQ-3 → Persist rows in `I01`.",
-    "- REQ-1, REQ-2 → Load rows in `I02`.",
-    "",
-    "## Architecture & Boundaries",
-    "How.",
-    "",
-    "## Alternatives & Decisions",
-    "Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    ...["I01", "I02", "I03"].map(
-      (id) => `| ${id} | Step ${id} | none | src/${id.toLowerCase()}.ts |`
-    ),
-    "",
-    "## Increment Details",
-    ...["I01", "I02", "I03"].flatMap((id) => [
-      `### ${id} Step`,
-      `- ${id} behaviour is implemented.`,
-      "<details>",
-      "<summary>Increment contract</summary>",
-      "",
-      `- Scope: src/${id.toLowerCase()}.ts`,
-      "- Non-scope: other modules",
-      `- Affected contracts: \`${id} contract\``,
-      `- Validation: node --test ${id}`,
-      `- Rollback boundary: revert \`${id} contract\``,
-      "- Parallel with: all",
-      "- Conflicts with: none",
-      "</details>",
-      "",
-    ]),
-    "## Final Integration",
-    "Run everything.",
-    "",
-    "## Review Findings & Resolutions",
-    "*No reviews conducted yet.*",
-    "",
-  ].join("\n");
+  incrementDesignSource([
+    ["I01", "none", "all", "none"],
+    ["I02", "none", "all", "none"],
+    ["I03", "none", "all", "none"],
+  ]).replace(
+    "REQ-1 strategy\nWhat.",
+    "- REQ-3 → Persist rows in `I01`.\n- REQ-1, REQ-2 → Load rows in `I02`."
+  );
 
 // Turns the fixture session into the session of one increment of a bound design.
 const bindIncrement = async (f: Fixture, increment: string) => {
   putRoot(f, SPEC_PATH, specSource(3));
   putRoot(f, DESIGN_PATH, incrementDesign());
   patchManifest(f.session, { increment });
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-increment",
-      by: "orchestrator",
-      data: { spec: SPEC_PATH, design: DESIGN_PATH },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: SPEC_PATH, design: DESIGN_PATH });
 };
 
 const failedRow = (id: string, req: string, issue: string) =>

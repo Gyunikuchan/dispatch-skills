@@ -20,7 +20,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { listCaptures, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { listCaptures } from "./helpers/session.ts";
 
 const SENTINEL = "a".repeat(64);
 const CACHE_KEY = ".state/build-cache.json";
