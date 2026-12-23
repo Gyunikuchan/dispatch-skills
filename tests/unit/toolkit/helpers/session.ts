@@ -26,7 +26,11 @@ import type {
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import { cliHealth } from "../../../../skills/dispatch/scripts/toolkit/cli-health.ts";
-import type { ReviewLaunch } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import { fanOut } from "../../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import type {
+  FanOutInput,
+  ReviewLaunch,
+} from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
   CliDeps,
   SlotRequest,
@@ -61,6 +65,28 @@ export const reviewLaunch = (
   pinned: false,
   ...extra,
 });
+
+export type FixtureFanOut = Omit<FanOutInput, "cwd" | "sessionRoot"> &
+  Partial<Pick<FanOutInput, "cwd" | "sessionRoot">>;
+
+type FanOutArgs = [input: FixtureFanOut, f: { session: string; deps: CliDeps }];
+
+/** Runs a fan-out in the fixture's session, from its repository root unless the input names another directory. */
+export const fanOutIn = async (...[input, f]: FanOutArgs) =>
+  await fanOut(
+    {
+      cwd: readManifest(f.session).repositoryRoot,
+      sessionRoot: f.session,
+      ...input,
+    },
+    f.deps
+  );
+
+export const fanOutcomes = async (...args: FanOutArgs) => {
+  const { outcomes } = await fanOutIn(...args);
+
+  return outcomes;
+};
 
 const CAPTURE_PREFIX = ".state/diagnostics/";
 

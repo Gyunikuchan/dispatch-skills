@@ -19,7 +19,6 @@ import {
   REPLIES_DIR,
   savedOrphans,
   savedOutcome,
-  sessionOf,
   SLOTS_DIR,
   throwRejected,
   writeState,
@@ -101,11 +100,7 @@ const openGeneration = (
 ) => {
   const ordinals = new Map<string, number>();
   const emit = emitter(deps.diagnostics, input.dir, ordinals);
-  const { dir } = input;
-  const session = sessionOf(dir);
-  const manifest = readManifest(session);
-  const cwd = input.cwd ?? manifest.repositoryRoot;
-
+  const { dir, sessionRoot: session } = input;
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
 
   for (const name of [PROMPTS_DIR, SLOTS_DIR, REPLIES_DIR, "logs"]) {
@@ -141,8 +136,9 @@ const openGeneration = (
 
   const voice = cliVoice(input, deps, {
     ...(wrapUp && { wrapUp }),
-    cwd,
-    health: cliHealth(quotaStore(session, manifest.repositoryRoot)),
+    health: cliHealth(
+      quotaStore(session, readManifest(session).repositoryRoot)
+    ),
     deadline,
     emit,
     beginAttempt: (logical) => {
@@ -159,7 +155,6 @@ const openGeneration = (
   });
 
   const native = nativeVoice(input, {
-    cwd,
     emit,
     onLaunch: () => {
       if (!state.nativeLaunched) {
@@ -202,7 +197,7 @@ const openGeneration = (
 /**
  * Advances every slot of one generation: `nextStep` decides from the saved files, this driver performs.
  * Each outcome and each move of the reserve is saved before the next one, so a repeated call continues an interrupted one.
- * A slot absent from the result waits for the next call.
+ * A slot absent from `outcomes` waits for the next call.
  */
 export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const { dir, nativeFailures = [] } = input;
@@ -257,11 +252,9 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     )
   );
 
-  for (const attempt of new Set(nativeFailures.map((entry) => entry.attempt))) {
-    if (!openAttempts.has(attempt)) {
-      input.onIgnoredReport?.(attempt);
-    }
-  }
+  const ignoredReports = [
+    ...new Set(nativeFailures.map((entry) => entry.attempt)),
+  ].filter((attempt) => !openAttempts.has(attempt));
 
   const outcomes = new Map<string, SlotOutcome>();
   const steps = entries.map(({ step }) => step);
@@ -348,6 +341,8 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     generation.setWave("done");
   }
 
+  let ran = steps.some((step) => step.do !== "keep" && step.do !== "retry");
+
   // The native voices ran beside the CLI voices: a valid reply on disk saves the host a call.
   if (phase === "cli" && !handsOver) {
     for (const { slot } of entries) {
@@ -355,6 +350,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
       if (step.do === "settle") {
         outcomes.set(slot.slot, native.settle(slot, step));
+        ran = true;
       }
     }
   }
@@ -362,11 +358,19 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   // An earlier failure gets its one retry in the call that settles the last native voice, so the host never waits on both.
   const isLast = ![...outcomes.values()].some(isOpen);
 
-  await forEach(async ({ slot, step }) =>
-    step.do === "retry" && isLast
-      ? await cascade.retry(slot, step.failed)
-      : undefined
-  );
+  if (isLast) {
+    ran ||= steps.some((step) => step.do === "retry");
 
-  return entries.flatMap(({ slot }) => outcomes.get(slot.slot) ?? []);
+    await forEach(async ({ slot, step }) =>
+      step.do === "retry" ? await cascade.retry(slot, step.failed) : undefined
+    );
+  }
+
+  return {
+    outcomes: entries.flatMap(({ slot }) => outcomes.get(slot.slot) ?? []),
+    /** Whether a voice launched, answered or ended in this call; otherwise the call only read saved outcomes. */
+    ran,
+    /** The reported attempts that no slot held when the call started. */
+    ignoredReports,
+  };
 };

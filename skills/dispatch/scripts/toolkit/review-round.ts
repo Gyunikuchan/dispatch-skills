@@ -50,17 +50,12 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import { fanOut } from "./fanout.ts";
 import {
-  nativePendingNote,
   fallbackNote,
+  nativePendingReply,
   underfillNote,
 } from "./fanout/launch.ts";
 import type { Overrides } from "./fanout/launch.ts";
-import {
-  cliWaveState,
-  fallbacksOf,
-  wrapUpsOf,
-  nativeSummaryItems,
-} from "./fanout/store.ts";
+import { cliWaveState, fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
@@ -163,23 +158,6 @@ const UNCHANGED_TARGET =
 
 const UNCHANGED_TEXT =
   "none; the governed text is unchanged since the previous round.";
-
-// Launching a voice, saving a CLI outcome or settling a reply rewrites a file under the fan-out directory; an unreadable listing returns a unique symbol, so it never matches and counts as work.
-const fanoutFingerprint = (dir: string) => {
-  try {
-    return fs
-      .readdirSync(dir, { recursive: true })
-      .map((name) => {
-        const stat = fs.statSync(path.join(dir, String(name)));
-
-        return `${String(name)}:${stat.size}:${stat.mtimeMs}`;
-      })
-      .toSorted()
-      .join("\n");
-  } catch {
-    return Symbol("unreadable");
-  }
-};
 
 const reviewWarning = async (
   ctx: HandlerContext,
@@ -1318,7 +1296,6 @@ interface RoundLaunch {
   fanoutDir: string;
   warningPrefix: string;
   warningValue: { warning?: string; lintWarnings?: string[] };
-  ignoredFailureReports: string[];
 }
 
 /** Launches or resumes the reviewers; a native descriptor returns the pending result, and a moved target or ruling supersedes and refuses. */
@@ -1352,7 +1329,6 @@ const fanOutRound = async (
     fanoutDir,
     warningPrefix,
     warningValue,
-    ignoredFailureReports,
   } = launch;
 
   const bound = binding(cache.fold());
@@ -1481,9 +1457,6 @@ const fanOutRound = async (
     // The runner falls back to `${logPath}.spill.md`.
   }
 
-  // When no voice ran, nothing could move the target, so the earlier capture still holds.
-  const fingerprintBefore = fanoutFingerprint(fanoutDir);
-
   const wrapUp = resolveWrapUp(ctx.phases[reviewPhase(kind)], round.level);
 
   // A confirmation-only voice continues the session that round n-1 left in its source slot.
@@ -1493,7 +1466,11 @@ const fanOutRound = async (
     ? readRound(previousDir)?.generation
     : undefined;
 
-  const replies = await fanOut(
+  const {
+    outcomes: replies,
+    ran,
+    ignoredReports,
+  } = await fanOut(
     {
       dir: fanoutDir,
       slots: round.roster,
@@ -1512,21 +1489,19 @@ const fanOutRound = async (
         ...(wrapUp && { wrapUp }),
       },
       nativeFailures,
-      onIgnoredReport: (attempt) => {
-        ignoredFailureReports.push(attempt);
-      },
     },
     deps
   );
 
   observeRecovery?.(replies);
 
+  // When no voice ran, nothing could move the target, so the earlier capture still holds.
   const captured = await refuseIfMoved(
     view,
     roundState,
     round,
     "fan-out",
-    fanoutFingerprint(fanoutDir) === fingerprintBefore ? current : undefined
+    ran ? undefined : current
   );
 
   const native = replies.filter((reply) => reply.state === "native");
@@ -1554,10 +1529,7 @@ const fanOutRound = async (
     const fallbacks = fallbacksOf(fanoutDir);
 
     return {
-      nativePending: {
-        ok: false,
-        exit: 4,
-        reason: "native-pending",
+      nativePending: nativePendingReply(native, wave, {
         value: {
           review,
           round: n,
@@ -1565,22 +1537,19 @@ const fanOutRound = async (
           ...warningValue,
           ...(wave !== undefined && { cliWave: wave }),
           ...(fallbacks.length && { fallbacks }),
-          ...(ignoredFailureReports.length && { ignoredFailureReports }),
+          ...(ignoredReports.length && {
+            ignoredFailureReports: ignoredReports,
+          }),
           ...blocked.fields,
           ...(round.underfill && { underfill: round.underfill }),
         },
-        summary: summaryWithItems(
-          `${warningPrefix}review ${review}: ${nativePendingNote(
-            native.length,
-            wave
-          )}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
-          nativeSummaryItems(native)
-        ),
-      },
+        before: `${warningPrefix}review ${review}: `,
+        after: `${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
+      }),
     } as const;
   }
 
-  return { replies, captured } as const;
+  return { replies, captured, ignoredReports } as const;
 };
 
 // SECTION: Settle and finalize
@@ -1589,9 +1558,16 @@ const fanOutRound = async (
 // oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
 const settleRound = async (
   view: RoundView,
-  launch: RoundLaunch,
-  replies: readonly SlotOutcome[],
-  captured: Capture
+  round: Round,
+  {
+    replies,
+    captured,
+    ignoredReports,
+  }: {
+    replies: readonly SlotOutcome[];
+    captured: Capture;
+    ignoredReports: readonly string[];
+  }
 ) => {
   const {
     ctx: { session, manifest, deps },
@@ -1605,8 +1581,6 @@ const settleRound = async (
   } = view.env;
 
   const { n, dir, earlier, pendingFile } = view;
-
-  const { round, ignoredFailureReports } = launch;
 
   // A failed compare never blocks finalization, because that would lose the replies.
   const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
@@ -1637,8 +1611,8 @@ const settleRound = async (
   ) {
     const { notice } = blockedReport(directory, n);
 
-    const ignoredSuffix = ignoredFailureReports.length
-      ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
+    const ignoredSuffix = ignoredReports.length
+      ? `; ignored reports: ${ignoredReports.join(", ")}`
       : "";
 
     const failedSummary = `${
@@ -1780,12 +1754,13 @@ const roundResult = (
   view: RoundView,
   launch: RoundLaunch,
   pending: Finalized,
+  ignoredReports: readonly string[],
   { findingsFile, rulingsFile }: Awaited<ReturnType<typeof publishRound>>
 ) => {
   const { ctx, cache, kind, review, directory } = view.env;
   const { session, manifest } = ctx;
   const { n, dir } = view;
-  const { round, warningPrefix, warningValue, ignoredFailureReports } = launch;
+  const { round, warningPrefix, warningValue } = launch;
 
   const counts = (severity: string) =>
     pending.findings.filter((finding) => finding.severity === severity).length;
@@ -1872,7 +1847,7 @@ const roundResult = (
       ...(rulingsFile !== undefined && { rulingsFile }),
       ...warningValue,
       ...(replyWarnings.length > 0 && { warnings: replyWarnings }),
-      ...(ignoredFailureReports.length && { ignoredFailureReports }),
+      ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),
       ...(pending.repositoryChanges && {
         repositoryChanges: pending.repositoryChanges,
       }),
@@ -1979,8 +1954,9 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       ...(warning && { warning }),
       ...(lintCount > 0 && { lintWarnings }),
     },
-    ignoredFailureReports: [],
   };
+
+  let ignoredReports: readonly string[] = [];
 
   const observeRecovery =
     review === INTEGRATION_REVIEW && typeof round.target !== "string"
@@ -2008,10 +1984,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       return fanned.nativePending;
     }
 
-    pending = await settleRound(view, launch, fanned.replies, fanned.captured);
+    ({ ignoredReports } = fanned);
+    pending = await settleRound(view, round, fanned);
   }
 
   const published = await publishRound(view, roundState, round, pending);
 
-  return roundResult(view, launch, pending, published);
+  return roundResult(view, launch, pending, ignoredReports, published);
 };

@@ -90,16 +90,18 @@ const invalidateReply = (replyPath: string) => {
 
 /** The launch, reply and end of native voices; every outcome is saved before it returns. */
 export const nativeVoice = (
-  input: Pick<FanOutInput, "dir" | "sessionRoot" | "prompt" | "validate">,
+  input: Pick<
+    FanOutInput,
+    "cwd" | "dir" | "sessionRoot" | "prompt" | "validate"
+  >,
   ports: {
-    cwd: string;
     emit: Emit;
     onLaunch: () => void;
     launch: ((role: LaunchRole, file: string) => void) | undefined;
   }
 ) => {
-  const { dir } = input;
-  const { cwd, emit, onLaunch, launch } = ports;
+  const { cwd, dir } = input;
+  const { emit, onLaunch, launch } = ports;
 
   const save = <T extends SlotOutcome>(outcome: T) => {
     writeJsonAtomic(slotFile(dir, outcome.slot), outcome);

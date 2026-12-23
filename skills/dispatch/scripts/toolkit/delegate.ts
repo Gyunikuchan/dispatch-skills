@@ -13,22 +13,18 @@ import { fanOut } from "./fanout.ts";
 import {
   assertHostNotSandboxed,
   fallbackNote,
+  nativePendingReply,
   resolveLaunch,
   underfillNote,
-  nativePendingNote,
 } from "./fanout/launch.ts";
 import type { Overrides } from "./fanout/launch.ts";
-import {
-  fallbacksOf,
-  nativeSummaryItems,
-  cliWaveState,
-} from "./fanout/store.ts";
+import { fallbacksOf, cliWaveState } from "./fanout/store.ts";
 import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readNativeFailures, readTextPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
-import { summaryWithItems, ToolError } from "./output.ts";
+import { ToolError } from "./output.ts";
 
 interface DelegateKeyInput extends Overrides {
   host: string | null;
@@ -132,9 +128,8 @@ export const delegateRun = async (ctx: HandlerContext) => {
         : last + 1;
 
     const dir = path.join(directory, `attempt-${attempt}`);
-    const ignoredFailureReports: string[] = [];
 
-    const outcomes = await fanOut(
+    const { outcomes, ignoredReports } = await fanOut(
       {
         dir,
         slots: [...slots.targets, ...slots.reserves],
@@ -153,9 +148,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
               };
         },
         nativeFailures,
-        onIgnoredReport: (ignored) => {
-          ignoredFailureReports.push(ignored);
-        },
       },
       deps
     );
@@ -188,26 +180,19 @@ export const delegateRun = async (ctx: HandlerContext) => {
       native,
       ...(fallbacks.length && { fallbacks }),
       ...(wave !== undefined && { cliWave: wave }),
-      ...(ignoredFailureReports.length && { ignoredFailureReports }),
+      ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),
       ...(slots.underfill && { underfill: slots.underfill }),
     };
 
-    const summary = `delegate: ${answers.length} answers, ${failed.length} failed${notes}`;
+    const counts = `delegate: ${answers.length} answers, ${failed.length} failed`;
+    const summary = `${counts}${notes}`;
 
     if (native.length) {
-      return {
-        ok: false,
-        exit: 4,
-        reason: "native-pending",
-        summary: summaryWithItems(
-          `delegate: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
-            native.length,
-            wave
-          )}${notes}`,
-          nativeSummaryItems(native)
-        ),
+      return nativePendingReply(native, wave, {
         value,
-      };
+        before: `${counts}: `,
+        after: notes,
+      });
     }
 
     if (!answers.length) {

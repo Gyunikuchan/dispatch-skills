@@ -5,16 +5,17 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { RosterSlot } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import {
   readFanoutState,
   savedOutcome,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import type {
-  FanOutInput,
-  SlotOutcome,
-} from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import { reviewLaunch, sessionFixture } from "./helpers/session.ts";
+import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import {
+  fanOutcomes,
+  reviewLaunch,
+  sessionFixture,
+} from "./helpers/session.ts";
+import type { FixtureFanOut } from "./helpers/session.ts";
 
 type Mode = "native-first" | "native-only" | "cli";
 
@@ -155,7 +156,7 @@ const run = async (
     };
   };
 
-  const input: FanOutInput = {
+  const input: FixtureFanOut = {
     dir,
     slots,
     prompt: "question",
@@ -174,7 +175,7 @@ const run = async (
 
       try {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each call continues from the files of the one before
-        outcomes = await fanOut(input, f.deps);
+        outcomes = await fanOutcomes(input, f);
       } catch (error) {
         if (!dead) {
           throw error;
