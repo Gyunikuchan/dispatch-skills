@@ -36,6 +36,9 @@ test("retro instruction matches the toolkit's field, id, category and size contr
   assert.ok(
     instruction.includes(`at most ${DIAGNOSTIC_LIMITS.fieldBytes} bytes`)
   );
+  assert.ok(
+    instruction.includes(`max ${DIAGNOSTIC_LIMITS.observations} items`)
+  );
 });
 
 test("phase prose completes the report before cleaning owned worktrees", () => {
@@ -102,11 +105,17 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
 test("grounding retro item names a component and category the toolkit accepts", () => {
   const instruction = read("references/diagnostics.md");
   // NOTE: parity: the toolkit picks grounding rows by the `grounding-` id prefix and names `grounding-<phase>` in its hint.
-  assert.ok(instruction.includes("id: grounding-<phase>"));
+  assert.ok(instruction.includes("id `grounding-<phase>`"));
   assert.ok(COMPONENTS.has("references/grounding.md"));
-  assert.ok(instruction.includes("component: references/grounding.md"));
+  assert.ok(instruction.includes("component `references/grounding.md`"));
   assert.ok("information-access" in CATEGORIES);
-  assert.ok(instruction.includes("category: information-access"));
+  assert.ok(instruction.includes("category `information-access`"));
+  assert.ok(
+    instruction.includes(
+      // NOTE: parity: the triage retro view parses this evidence form.
+      "evidence `changed <n>, missed <n>, host <model>, explorer <model>; <main fact>`"
+    )
+  );
 });
 
 // NOTE: `serializeDiagnostics` spreads the untruncated model, so the model type names the JSON keys.

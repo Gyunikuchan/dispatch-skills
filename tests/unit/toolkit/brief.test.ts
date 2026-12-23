@@ -38,7 +38,9 @@ import {
   anything,
   defined,
   flag,
+  jsonObject,
   listOf,
+  narrow,
   nullable,
   numeric,
   optional,
@@ -1042,6 +1044,136 @@ test("writer brief keeps the task behaviour and criterion line of collapsed plan
     assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
   } finally {
     g.cleanup();
+  }
+});
+
+test("diagnostics add only the friction request to each subagent reply list", async () => {
+  const f = await fixture();
+  const { skillRoot } = f.deps;
+
+  try {
+    await f.approve();
+    await f.launch();
+
+    const skill = path.join(f.root, "friction-skill");
+    limitSkill(skill, skillRoot);
+    f.deps.skillRoot = skill;
+
+    for (const name of ["writer-brief.md", "verifier-brief.md"]) {
+      fs.copyFileSync(
+        path.join(skillRoot, "references", "templates", name),
+        path.join(skill, "references", "templates", name)
+      );
+    }
+
+    const map = {
+      objective: "Map.",
+      questions: "- Q?",
+      outputPath: ".scratch/session/work.plan.context.md",
+    };
+
+    const research = { objective: "Research.", questions: "- Q?" };
+
+    const explorer =
+      (values: ExplorerValues, flags: string[] = []) =>
+      async () => {
+        const rendered = await renderExplorer(
+          f,
+          "friction-explorer",
+          values,
+          flags
+        );
+
+        return rendered.brief;
+      };
+
+    const verifier = async () => {
+      f.lines.length = 0;
+
+      const valuesPath = path.join(f.session, "friction-verifier.json");
+      fs.writeFileSync(
+        valuesPath,
+        JSON.stringify({
+          checkoutPath: "checkout",
+          base: "base",
+          specPath: "mission.spec.md",
+          cycle: "1",
+        })
+      );
+      assert.equal(
+        await main(
+          [
+            "brief",
+            "verifier",
+            valuesPath,
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+          ],
+          f.deps
+        ),
+        0,
+        JSON.stringify(f.lines)
+      );
+
+      const { briefPath } = readJson(
+        defined(f.output().path),
+        withFields({ briefPath: text })
+      );
+
+      return fs.readFileSync(briefPath, "utf-8");
+    };
+
+    const writer = async () => {
+      const result = await f.call();
+      assert.equal(result.exit, 0, JSON.stringify(f.lines));
+
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion
+      return fs.readFileSync(narrow(result.value.path, text), "utf-8");
+    };
+
+    // Each entry holds the reply-list text that the request follows, once per reply list; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
+    const renders = [
+      ["explorer map", explorer(map), ["`Not covered` entries"]],
+      ["explorer solo", explorer(map, ["--solo"]), ["`Not covered` entries"]],
+      ["explorer research", explorer(research), ["dynamic dispatch"]],
+      ["writer", writer, ["`concerns: <n>`", "and check results"]],
+      ["verifier", verifier, ["`concerns: <n>`"]],
+    ] as const;
+
+    const config = path.join(skill, "config.jsonc");
+    const base = readJson(config, jsonObject);
+
+    const setDiagnostics = (diagnostics: boolean) => {
+      fs.writeFileSync(config, JSON.stringify({ ...base, diagnostics }));
+    };
+
+    for (const [label, render, anchors] of renders) {
+      /* oxlint-disable eslint/no-await-in-loop -- sequential awaits build and observe fixture state */
+      setDiagnostics(false);
+      const off = await render();
+      setDiagnostics(true);
+      const on = await render();
+      /* oxlint-enable eslint/no-await-in-loop */
+
+      const request =
+        /(?:; and |\n- )only when a Dispatch instruction [^\n]*?absolute path/gu;
+
+      const found = [...on.matchAll(request)];
+      assert.equal(found.length, anchors.length, label);
+
+      for (const [index, anchor] of anchors.entries()) {
+        const at = defined(found[index]).index;
+        assert.ok(on.slice(0, at).endsWith(anchor), `${label}: ${anchor}`);
+      }
+
+      assert.equal(on.replaceAll(request, ""), off, label);
+      assert.doesNotMatch(off, /Dispatch friction/u, label);
+    }
+  } finally {
+    f.deps.skillRoot = skillRoot;
+    f.cleanup();
   }
 });
 

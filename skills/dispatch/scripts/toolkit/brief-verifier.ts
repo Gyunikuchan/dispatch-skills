@@ -8,6 +8,7 @@ import {
   briefQuality,
   briefShortPath,
   dispatchRulesFor,
+  frictionRequest,
   prepareBriefDirectory,
   publishUtilityBrief,
   resolveHost,
@@ -497,6 +498,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ...values,
       constraints: constraints ?? "",
       level,
+      friction: frictionRequest(ctx, "; and "),
       contextLimit: resolved.utility
         ? readingBudget(resolved.utility.contextLimit)
         : "",

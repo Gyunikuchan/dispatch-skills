@@ -8,6 +8,7 @@ import {
   briefQuality,
   briefSummary,
   codingLaunchValues,
+  frictionRequest,
   prepareBriefDirectory,
   resolveHost,
   warningCount,
@@ -350,6 +351,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     }),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
+    friction: frictionRequest(ctx, "; and "),
     scratchDir: statePath(ctx.session, "scratch"),
     contracts: parsed.plan.checks
       .map((command) => `- \`${command}\``)

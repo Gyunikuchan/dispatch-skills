@@ -6,6 +6,7 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   dispatchRulesFor,
+  frictionRequest,
   prepareBriefDirectory,
   publishUtilityBrief,
   resolveHost,
@@ -121,6 +122,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     budget,
     dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
+    friction: frictionRequest(ctx, "\n- "),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {

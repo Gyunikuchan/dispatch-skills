@@ -150,6 +150,12 @@ export const dispatchRulesFor = (
       : null,
   });
 
+/** The reply-list item that asks a subagent for Dispatch friction, led by `separator`; empty with diagnostics off, so that render keeps its bytes. */
+export const frictionRequest = (ctx: HandlerContext, separator: string) =>
+  diagnosticsOn(ctx.deps.skillRoot)
+    ? `${separator}only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines \`Dispatch friction: <rule>; <what happened>; <cost>\`, with no user source or absolute path`
+    : "";
+
 export const templatesDir = (skillRoot: string) =>
   path.join(skillRoot, "references", "templates");
 
