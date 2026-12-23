@@ -52,7 +52,6 @@ type DeliveryRoute =
   | "fix-review-lite-pending";
 
 export interface DeliveryBlock {
-  /** The refusal reason of `worktree deliver`. */
   reason: string;
   route: DeliveryRoute;
   message?: string;

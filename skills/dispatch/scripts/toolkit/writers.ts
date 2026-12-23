@@ -15,7 +15,7 @@ import {
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readRequiredReason } from "./input.ts";
-import { taskIntegrated } from "./integration-state.ts";
+import { integratedTasks } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
@@ -503,8 +503,10 @@ export const create = async (
       }
 
       if (!open) {
+        const integrated = integratedTasks(tx.fold);
+
         const pending = prerequisites.filter(
-          (task) => taskIntegrated(tx.fold, task) === undefined
+          (task) => !integrated.includes(task)
         );
 
         if (pending.length) {

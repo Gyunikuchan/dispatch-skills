@@ -48,7 +48,6 @@ export const isCleanTree = (current: CurrentTree) =>
 
 // SECTION: Criterion states
 
-/** Every state a criterion status reports. */
 export const CRITERION_STATES = [
   "verified",
   "inspected",

@@ -5,7 +5,6 @@ import fs from "node:fs";
 /** The session-relative directory that holds every verification cycle. */
 export const VERIFICATION_DIR = "verification";
 
-/** The session-relative directory of one verification cycle, `verification/<cycle>`. */
 export const cycleRel = (cycle: number | string) =>
   `${VERIFICATION_DIR}/${cycle}`;
 
@@ -15,11 +14,9 @@ const RUN_FILE = {
   report: /^report(?:-(?<run>[2-9]|[1-9]\d+))?\.txt$/u,
 };
 
-/** The claims file of run `run` in a cycle directory. */
 export const claimsName = (run: number) =>
   run === 1 ? "claims.json" : `claims-${run}.json`;
 
-/** The report file of run `run` in a cycle directory. */
 export const reportName = (run: number) =>
   run === 1 ? "report.txt" : `report-${run}.txt`;
 

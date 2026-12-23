@@ -46,7 +46,6 @@ interface VerifiedScope {
   warning?: string;
 }
 
-/** The rows that derive the outcome and the REQ gaps. */
 interface ScopedRows {
   rows: readonly ClaimRow[];
   reqs: VerifiedScope["reqs"];
