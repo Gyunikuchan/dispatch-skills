@@ -50,13 +50,8 @@ const buildRow = (
   };
 
   if (hostRow.role === "subagent") {
-    const launchText =
-      message.sessionId === undefined
-        ? undefined
-        : userTexts?.get(message.sessionId);
-
     hostRow.dispatchRole = dispatchRoleOf(
-      launchText,
+      userTexts?.get(message.sessionId),
       query.sessionName,
       query.launches,
       query.parentLaunches
@@ -64,11 +59,8 @@ const buildRow = (
   }
 
   if (result.response) {
-    const actor = message.depth === 0 ? query.sessionId : message.sessionId;
-
-    if (actor !== undefined) {
-      hostRow.responseActor = actor;
-    }
+    hostRow.responseActor =
+      message.depth === 0 ? query.sessionId : message.sessionId;
   }
 
   if (message.cacheRead !== undefined) {
@@ -93,7 +85,7 @@ const recordChildSessions = (
   const ids = new Set<string>();
 
   for (const { depth, sessionId } of messages) {
-    if (depth > 0 && sessionId !== undefined) {
+    if (depth > 0) {
       ids.add(sessionId);
     }
   }
@@ -182,9 +174,6 @@ const collectOpencodeUsage: (
     read = fs.opencodeMessages(dbPath, query.sessionId, {
       fromMs: query.startMs,
       toMs: query.endMs,
-      ...((result.response !== undefined || launched) && {
-        includeSessionIdentity: true,
-      }),
       ...(launched && { includeUserTexts: true }),
     });
   } catch (error) {

@@ -56,8 +56,6 @@ const fixture = () => {
     repositoryRoot: root,
     sessionTitle: "Review findings",
     createdAt: "2026-10-28T00:00:00.000Z",
-    lastUsedAt: "2026-10-28T00:00:00.000Z",
-    location: "workspace",
   };
 
   createSessionDb(session, { manifest: { ...manifest } });

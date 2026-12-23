@@ -1006,9 +1006,7 @@ test("session list marks legacy folders without opening them and keeps listing t
         repositoryRoot: l.root,
         sessionTitle: "old title",
         objective: "Retired objective",
-        createdAt: "2026-12-08T06:00:00.000Z",
-        lastUsedAt: "2026-12-08T06:30:00.000Z",
-        location: "workspace",
+        createdAt: "2026-12-08T06:30:00.000Z",
       });
 
     for (const [name, files] of [

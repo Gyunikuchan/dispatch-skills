@@ -20,9 +20,8 @@ export type FindingOrigin = "original" | "fix-induced" | "unknown";
 export interface Finding {
   id: string;
   severity: Severity;
-  /** Reviewer rating; absent on findings stored before the two-dimension format. */
-  impact?: Impact;
-  trigger?: Trigger;
+  impact: Impact;
+  trigger: Trigger;
   category: string;
   locus: string;
   defect: string;
@@ -32,8 +31,8 @@ export interface Finding {
   dupOf?: string;
   /** Sanitized reviewer tag kept when the category is `uncategorized`. */
   originalTag?: string;
-  /** Whether an earlier fix caused the defect; absent on findings stored before origin existed. */
-  origin?: FindingOrigin;
+  /** Whether an earlier fix caused the defect. */
+  origin: FindingOrigin;
   /** Other distinct proposed fixes from merged duplicates, in source order; absent when none. */
   alternateFixes?: readonly string[];
   /** Tags of merged duplicates (`originalTag`, else the known tag before `spec` folds into `intent`), distinct, in source order, never the survivor's own; absent when none. */
@@ -43,7 +42,10 @@ export interface Finding {
 }
 
 /** A parsed finding before the round assigns its id. */
-export type DraftFinding = Omit<Finding, "id" | "dupOf">;
+/** A finding of one reply; the round decides an origin that the reviewer left out. */
+export type DraftFinding = Omit<Finding, "id" | "dupOf" | "origin"> & {
+  origin?: FindingOrigin;
+};
 
 /** Why a round after round 1 ran; precedence order, highest first. */
 export const ROUND_CAUSES = [

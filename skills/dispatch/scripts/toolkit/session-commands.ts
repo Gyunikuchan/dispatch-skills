@@ -335,8 +335,6 @@ export const seedIncrement = async ({
           repositoryRoot: repo,
           sessionTitle: safeTitle(title),
           createdAt: instant,
-          lastUsedAt: instant,
-          location: "workspace",
           host,
           increment,
           objective,
@@ -423,7 +421,7 @@ const describeSession = (dir: string) => {
     folderName: name,
     objective: manifest ? (manifest.objective ?? manifest.sessionTitle) : null,
     ...(manifest?.host !== undefined && { host: manifest.host }),
-    lastUsedAt: manifest?.lastUsedAt ?? null,
+    lastUsedAt: manifest?.createdAt ?? null,
     status: null,
   };
 

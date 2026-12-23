@@ -264,8 +264,6 @@ const writeSession = (
       repositoryRoot: canonicalRepositoryRoot(layout.repo),
       sessionTitle: "brief golden fixture",
       createdAt: FIXTURE.at,
-      lastUsedAt: FIXTURE.at,
-      location: "workspace",
     },
     records: records.map((entry, index) => ({
       seq: index + 1,

@@ -120,6 +120,7 @@ const threeAssistantMessages: MessageSeed[] = [
 // The messages of threeAssistantMessages with no toolCalls key; token counters are still read.
 const expectedMessagesWithoutToolCounts = [
   {
+    sessionId: "root",
     depth: 0,
     createdMs: 1000,
     model: null,
@@ -128,6 +129,7 @@ const expectedMessagesWithoutToolCounts = [
     output: 2,
   },
   {
+    sessionId: "root",
     depth: 0,
     createdMs: 2000,
     model: null,
@@ -136,6 +138,7 @@ const expectedMessagesWithoutToolCounts = [
     output: 4,
   },
   {
+    sessionId: "root",
     depth: 0,
     createdMs: 3000,
     model: null,
@@ -194,6 +197,7 @@ test("readOpencodeMessages returns root and nested descendant messages with mode
     {
       messages: [
         {
+          sessionId: "root",
           depth: 0,
           createdMs: 1000,
           model: "opencode-go/deepseek-v4.1-flash",
@@ -205,6 +209,7 @@ test("readOpencodeMessages returns root and nested descendant messages with mode
           cacheWrite: 1,
         },
         {
+          sessionId: "child",
           depth: 1,
           createdMs: 2000,
           model: "opencode-go/muse-spark",
@@ -213,6 +218,7 @@ test("readOpencodeMessages returns root and nested descendant messages with mode
           output: 5,
         },
         {
+          sessionId: "grandchild",
           depth: 2,
           createdMs: 3000,
           model: "opencode-go/muse-spark",
@@ -298,6 +304,7 @@ test("readOpencodeMessages filters to the window and counts rows without valid c
     {
       messages: [
         {
+          sessionId: "root",
           depth: 0,
           createdMs: 1500,
           model: "opencode-go/deepseek-v4.1-flash",
@@ -352,6 +359,7 @@ test("readOpencodeMessages returns a compaction record with tokens as compaction
 
   assert.deepEqual(read.messages, [
     {
+      sessionId: "root",
       depth: 0,
       createdMs: 1000,
       model: "opencode-go/deepseek-v4.1-flash",
@@ -360,6 +368,7 @@ test("readOpencodeMessages returns a compaction record with tokens as compaction
       output: 2,
     },
     {
+      sessionId: "root",
       depth: 0,
       createdMs: 2000,
       model: "opencode-go/deepseek-v4.1-flash",
@@ -409,6 +418,7 @@ test("readOpencodeMessages returns descendant messages when the root has none", 
     readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 }).messages,
     [
       {
+        sessionId: "child",
         depth: 1,
         createdMs: 2000,
         model: "opencode-go/child-model",
@@ -417,6 +427,7 @@ test("readOpencodeMessages returns descendant messages when the root has none", 
         output: 3,
       },
       {
+        sessionId: "child",
         depth: 1,
         createdMs: 3000,
         model: null,
@@ -479,23 +490,13 @@ test("readOpencodeMessages caps descendant sessions with one session cap across 
     maxSessions: 2,
   });
 
-  const identified = readOpencodeMessages(breadthPath, "root", {
-    fromMs: 0,
-    toMs: 10_000,
-    maxSessions: 2,
-    includeSessionIdentity: true,
-  });
-
   assert.deepEqual(
-    identified.messages.map((message) => [message.sessionId, message.depth]),
+    breadth.messages.map((message) => [message.sessionId, message.depth]),
     [
       ["root", 0],
       ["a", 1],
       ["b", 1],
     ]
-  );
-  assert.ok(
-    breadth.messages.every((message) => !Object.hasOwn(message, "sessionId"))
   );
   assert.equal(breadth.truncated, "sessions");
   assert.deepEqual(

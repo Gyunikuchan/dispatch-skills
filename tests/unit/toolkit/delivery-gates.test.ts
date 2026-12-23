@@ -209,6 +209,7 @@ const must = (
   proposedFix: "Bound the writes",
   sources: ["reviewer"],
   scope: "in",
+  origin: "original",
   ...extra,
 });
 

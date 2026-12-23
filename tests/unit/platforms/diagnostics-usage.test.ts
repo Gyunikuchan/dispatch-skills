@@ -799,6 +799,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
     opencodeMessages: () => ({
       messages: [
         {
+          sessionId: "ses_0",
           depth: 0,
           createdMs: startMs + 1000,
           model: "opencode-go/m1",

@@ -36,7 +36,16 @@ const message = (
   input: number,
   output: number,
   extra: Partial<OpencodeMessage> = {}
-) => ({ depth, createdMs, model, effort, input, output, ...extra });
+): OpencodeMessage => ({
+  sessionId: `ses_${depth}`,
+  depth,
+  createdMs,
+  model,
+  effort,
+  input,
+  output,
+  ...extra,
+});
 
 test("turns: opencode host usage keeps each message model and effort for host and nested subagent rows", () => {
   let seen:
@@ -83,7 +92,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
   assert.deepEqual(seen, {
     db: opencodeDbPath("/home", session),
     id: "ses_host-1",
-    options: { fromMs: 2000, toMs: 5000, includeSessionIdentity: true },
+    options: { fromMs: 2000, toMs: 5000 },
   });
   assert.equal(result.unavailable, undefined);
   assert.deepEqual(result.rows, [
@@ -322,7 +331,8 @@ test("opencode host usage reports no records only when no valid message remains"
       stage: "plan",
       role: "subagent",
       basis: "opencode-assistant-message",
-      coverage: "partial",
+      agent: "subagent-1",
+      coverage: "complete",
       observed: 1,
       uncachedInput: 4,
       dispatchRole: "unknown",
@@ -339,6 +349,7 @@ test("opencode host usage reports no records only when no valid message remains"
     {
       stage: "plan",
       role: "subagent",
+      agent: "subagent-1",
       model: "m",
       turns: 1,
       maxDepth: 1,
@@ -574,7 +585,7 @@ test("dispatch role: no user text is read when the query holds no launch record"
   assert.equal(seen?.includeUserTexts, undefined);
 });
 
-test("dispatch role: the launched read asks for user texts and session identities", () => {
+test("dispatch role: the launched read asks for user texts", () => {
   let seen: OpencodeReadOptions | undefined;
 
   opencode.read(
@@ -589,7 +600,6 @@ test("dispatch role: the launched read asks for user texts and session identitie
   assert.deepEqual(seen, {
     fromMs: 0,
     toMs: 10_000,
-    includeSessionIdentity: true,
     includeUserTexts: true,
   });
 });

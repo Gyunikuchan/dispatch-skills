@@ -7,7 +7,7 @@ import { getSqlite } from "./sqlite.ts";
 
 export interface OpencodeMessage {
   depth: number;
-  sessionId?: string;
+  sessionId: string;
   createdMs: number;
   model: string | null;
   effort: string | null;
@@ -38,12 +38,8 @@ export interface OpencodeReadOptions {
   toMs: number;
   maxSessions?: number;
   maxRows?: number;
-  includeSessionIdentity?: true;
   includeUserTexts?: true;
 }
-
-const DEFAULT_MAX_SESSIONS = 256;
-const DEFAULT_MAX_ROWS = 100_000;
 
 // NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
 const USER_TEXT_BYTES = 16_384;
@@ -61,11 +57,6 @@ const optionalToken = (value: SqlCell): number | undefined | false => {
 
   return isCount(value) ? value : false;
 };
-
-const cap = (value: number | undefined, fallback: number) =>
-  value === undefined || !Number.isFinite(value)
-    ? fallback
-    : Math.max(0, Math.floor(value));
 
 /** OpenCode's data directory, which holds its session database. */
 export const opencodeDataDir = (
@@ -304,7 +295,7 @@ const buildMessage = (
 
   return {
     depth: messageDepth,
-    ...(options.includeSessionIdentity && { sessionId }),
+    sessionId,
     createdMs,
     model:
       typeof providerId === "string" && typeof modelId === "string"
@@ -329,8 +320,7 @@ export const readOpencodeMessages: (
 ) => OpencodeRead = (dbPath, rootSessionId, options) => {
   // A read-only open of a missing file must not create it; stat keeps the native ENOENT code for callers.
   fs.statSync(dbPath);
-  const maxSessions = cap(options.maxSessions, DEFAULT_MAX_SESSIONS);
-  const maxRows = cap(options.maxRows, DEFAULT_MAX_ROWS);
+  const { maxSessions = 256, maxRows = 100_000 } = options;
   const { DatabaseSync } = getSqlite();
   const db = new DatabaseSync(dbPath, { readOnly: true });
 
