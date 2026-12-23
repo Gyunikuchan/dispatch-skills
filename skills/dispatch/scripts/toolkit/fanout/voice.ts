@@ -6,25 +6,13 @@ import {
   retriesAfterResume,
 } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
-import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
-import { isRecord } from "../../lib/json.ts";
-import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
+import { errorMessage } from "../../lib/fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
-import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { CONTINUE_PROMPT, sumSessionUsage } from "../../platforms/runner.ts";
-import {
-  DEFAULT_OUTPUT_CAP_BYTES,
-  LAUNCH_MARKS,
-  launchMarksOf,
-  MAX_RESUMES,
-} from "../../platforms/types.ts";
-import type {
-  Invocation,
-  LaunchStart,
-  UsageBaseline,
-} from "../../platforms/types.ts";
+import type { RunOutcome, ModeId, Invocation } from "../../platforms/types.ts";
+import { DEFAULT_OUTPUT_CAP_BYTES } from "../../platforms/types.ts";
 import { nextPosition } from "../../policy/cascade.ts";
 import { deadCliBreakerOpen } from "../../policy/quota.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
@@ -32,16 +20,22 @@ import type { cliHealth } from "../cli-health.ts";
 import { failureReasonDisplay } from "../domain/blocker.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
-import { mergeBlocked, savedOutcome } from "./store.ts";
 import type {
+  VoiceEnd,
   BlockedAttempt,
   Emit,
   FailedOutcome,
   FanOutInput,
   SlotOutcome,
-  Validation,
   VoiceFailure,
 } from "./store.ts";
+import { mergeBlocked, savedOutcome } from "./store.ts";
+import {
+  freshSession,
+  MAX_REPORT_RESUMES,
+  openVoiceSession,
+} from "./voice-session.ts";
+import type { VoiceStart } from "./voice-session.ts";
 import type { wrapUpCoordinator } from "./wrap-up.ts";
 
 type VoiceOutcome = Exclude<SlotOutcome, { state: "native" }>;
@@ -49,83 +43,6 @@ type VoiceOutcome = Exclude<SlotOutcome, { state: "native" }>;
 type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
-
-const hasUsageCounters = (part: unknown) =>
-  isRecord(part) &&
-  [
-    "input",
-    "output",
-    "cacheRead",
-    "cacheWrite",
-    "cacheWrite5m",
-    "cacheWrite1h",
-    "reasoning",
-  ].every((key) => {
-    const field = part[key];
-
-    return field === undefined
-      ? key !== "input" && key !== "output"
-      : typeof field === "number" && Number.isFinite(field) && field >= 0;
-  });
-
-const isSavedUsage = (value: unknown): value is DiagnosticUsage => {
-  if (!isRecord(value)) {
-    return false;
-  }
-
-  if (
-    !hasUsageCounters(value) ||
-    value["scope"] !== "invocation" ||
-    (value["provenance"] !== "session" && value["provenance"] !== "stdout") ||
-    value["inputSemantics"] !== "uncached"
-  ) {
-    return false;
-  }
-
-  const { actualModels } = value;
-
-  if (
-    actualModels !== undefined &&
-    (!Array.isArray(actualModels) ||
-      !actualModels.every((item) => typeof item === "string"))
-  ) {
-    return false;
-  }
-
-  const { models } = value;
-
-  return (
-    models === undefined ||
-    (isRecord(models) && Object.values(models).every(hasUsageCounters))
-  );
-};
-
-const savedUsage = (value: unknown) =>
-  isSavedUsage(value) ? value : undefined;
-
-// An invalid saved launch is dropped whole; it never marks the state stale.
-const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-
-  const { startMs } = value;
-
-  if (
-    typeof startMs !== "number" ||
-    !Number.isSafeInteger(startMs) ||
-    startMs < 0 ||
-    LAUNCH_MARKS.some(
-      (mark) => value[mark] !== undefined && value[mark] !== true
-    )
-  ) {
-    return undefined;
-  }
-
-  return { startMs, ...launchMarksOf(value) };
-};
-
-const MAX_REPORT_RESUMES = 3;
 
 // A report resume asks the same session for only the final report. Its prompt
 // sits beside the voice prompt because the runner reads the body from promptPath.
@@ -159,7 +76,7 @@ export const cliVoice = (
   const { cwd, health, deadline, rerun, emit, beginAttempt, setFailures } =
     ports;
 
-  // oxlint-disable-next-line eslint/complexity -- voice launch branches per platform id, model shape, and mode availability.
+  // oxlint-disable-next-line eslint/complexity -- one closure holds the breakers and the cascade, which share the attempt state.
   const runVoice = async (
     wrapUpSlot: WrapUpSlot | undefined,
     physical: RosterSlot,
@@ -283,7 +200,6 @@ export const cliVoice = (
 
     let blocked: BlockedAttempt[] = [];
 
-    let position = { model: 0, mode: 0 };
     const targetForEmit: RosterSlot = { ...physical, slot: logicalSlot };
 
     // A reserve runs on its own 30-minute budget from its start; targets share the wave deadline.
@@ -291,269 +207,58 @@ export const cliVoice = (
       ? deps.clock() + VOICE_DEADLINE_MS
       : deadline;
 
-    let reportResumes = 0;
-    let resumeSessionId: string | null = null;
-    let resumesUsed = 0;
+    const reportPromptPath = reportResumePromptPath(promptPath);
 
-    let sessionUsage: DiagnosticUsage | undefined;
-    let usageBaseline: UsageBaseline = "cumulative";
-    let usageWindowEndMs: number | undefined;
-    const logPath = path.join(input.dir, "logs", `${logicalSlot}.log`);
-
-    const statePath = path.join(input.dir, "logs", `${logicalSlot}.state.json`);
-
-    let crossRun = false;
-    // The launch continues the session a failed alias left; the next alias keeps it.
-    let handoff = false;
-    // The session comes from an earlier round: it gets the whole prompt and never a handoff.
-    let seeded = false;
-    let pending: "stall" | "report" = "stall";
-    let restart: string | undefined;
-    // The open launch stays in the state file until its row is recorded; a continuation passes its saved start once.
-    let openLaunch: LaunchStart | undefined;
-    let pendingOpenLaunch: LaunchStart | undefined;
-
-    // A fresh provider session starts with no resumes, usage window or pending report.
-    const resetSession = () => {
-      resumesUsed = 0;
-      reportResumes = 0;
-      resumeSessionId = null;
-      sessionUsage = undefined;
-      usageBaseline = "cumulative";
-      usageWindowEndMs = undefined;
-      pending = "stall";
-      handoff = false;
-      crossRun = false;
-      seeded = false;
-    };
-
-    interface SlotState {
-      physicalSlot: string;
-      platform: string;
-      model: string | null;
-      position: { model: number; mode: number };
-      pending: "stall" | "report";
-      resumesUsed: number;
-      reportResumes: number;
-      sessionId: string | null;
-      handoff?: boolean;
-      mode?: string;
-      seeded?: boolean;
-      sessionUsage?: DiagnosticUsage;
-      usageBaseline?: UsageBaseline;
-      usageWindowEndMs?: number;
-      openLaunch?: LaunchStart;
-    }
-
-    let saved: Partial<SlotState> | undefined;
-
-    const priorOutcome = rerun
-      ? savedOutcome(input.dir, logicalSlot)
+    const priorState = rerun
+      ? savedOutcome(input.dir, logicalSlot)?.state
       : undefined;
 
-    if (priorOutcome?.state === "done" || priorOutcome?.state === "failed") {
-      restart = "saved outcome retake";
-    } else {
-      try {
-        const parsed: unknown = JSON.parse(fs.readFileSync(statePath, "utf-8"));
+    const files = openVoiceSession(input.dir, logicalSlot, {
+      physicalSlot: physical.slot,
+      platform,
+      models,
+      modes,
+      reportPromptPath,
+    });
 
-        if (
-          parsed !== null &&
-          parsed !== undefined &&
-          typeof parsed === "object" &&
-          !Array.isArray(parsed)
-        ) {
-          saved = parsed;
-        } else {
-          restart = "stale: unreadable state";
-        }
-      } catch {
-        if (rerun) {
-          restart = "stale: missing or unreadable state";
-        }
-      }
-    }
+    const { logPath } = files;
+    // A saved answer or failure that runs again starts over.
+    const retake = priorState === "done" || priorState === "failed";
+    const interrupted = retake ? undefined : files.load();
+    const priorDir = input.review?.priorDir;
 
-    let leftover = "";
-    let logPreserved = true;
+    const prior =
+      retake ||
+      priorDir === undefined ||
+      physical.slot !== logicalSlot ||
+      files.launchedBefore()
+        ? undefined
+        : files.loadPrior(priorDir);
 
-    try {
-      leftover = fs.readFileSync(logPath, "utf-8");
-
-      if (leftover) {
-        fs.appendFileSync(`${logPath}.stalled`, leftover);
-      }
-    } catch (error) {
-      if (nodeErrorCode(error) !== "ENOENT") {
-        logPreserved = false;
-      }
-    }
-
-    if (saved) {
-      const pos = saved.position;
-
-      const validBaseline: UsageBaseline | undefined =
-        saved.usageBaseline === "cumulative" || saved.usageBaseline === "none"
-          ? saved.usageBaseline
-          : undefined;
-
-      const validWindowEnd =
-        typeof saved.usageWindowEndMs === "number" &&
-        Number.isFinite(saved.usageWindowEndMs)
-          ? saved.usageWindowEndMs
-          : undefined;
-
-      if (
-        saved.physicalSlot !== physical.slot ||
-        saved.platform !== platform ||
-        !pos ||
-        typeof pos.model !== "number" ||
-        typeof pos.mode !== "number" ||
-        !Number.isInteger(pos.model) ||
-        !Number.isInteger(pos.mode) ||
-        pos.model < 0 ||
-        pos.model >= models.length ||
-        pos.mode < 0 ||
-        pos.mode >= modes.length ||
-        saved.model !== (models[pos.model] ?? null)
-      ) {
-        restart = "stale: slot, platform, model or position changed";
-      } else if (
-        SPECS[platform].resumeUsage === "cumulative" &&
-        saved.sessionUsage !== undefined &&
-        !savedUsage(saved.sessionUsage)
-      ) {
-        restart = "stale: invalid session usage";
-      } else if (
-        saved.pending === "report" &&
-        !fs.existsSync(reportResumePromptPath(promptPath))
-      ) {
-        restart = "stale: missing report prompt";
-      } else if (
-        typeof saved.resumesUsed !== "number" ||
-        typeof saved.reportResumes !== "number" ||
-        !Number.isInteger(saved.resumesUsed) ||
-        saved.resumesUsed < 0 ||
-        saved.resumesUsed >= MAX_RESUMES ||
-        !Number.isInteger(saved.reportResumes) ||
-        saved.reportResumes < 0 ||
-        saved.reportResumes > MAX_REPORT_RESUMES ||
-        (saved.pending !== "stall" && saved.pending !== "report")
-      ) {
-        restart = "stale: invalid resume state";
-      } else {
-        let id = validSessionId(saved.sessionId);
-
-        if (id === null && leftover) {
-          id = validSessionId(SPECS[platform].attemptSession?.(leftover, {}));
-        }
-
-        if (id === null) {
-          restart = "stale: no valid session ID";
-        } else if (
-          SPECS[platform].resumeUsage === "cumulative" &&
-          validBaseline === undefined
-        ) {
-          restart = "stale: invalid session usage";
-        } else {
-          position = pos;
-          ({ resumesUsed } = saved);
-          ({ reportResumes } = saved);
-          resumeSessionId = id;
-          ({ pending } = saved);
-          sessionUsage =
-            SPECS[platform].resumeUsage === "cumulative"
-              ? savedUsage(saved.sessionUsage)
-              : undefined;
-          // A cumulative platform without a valid baseline restarted above.
-          usageBaseline = validBaseline ?? "none";
-          usageWindowEndMs = validWindowEnd;
-          crossRun = true;
-          handoff = saved.handoff === true;
-          seeded = saved.seeded === true;
-          openLaunch = validOpenLaunch(saved.openLaunch);
-          pendingOpenLaunch = openLaunch;
-        }
-      }
-    }
-
-    const prior = input.review?.priorSessions[logicalSlot];
-
-    // A state file means this generation already launched the voice, so it never seeds twice.
-    if (
-      prior?.platform === platform &&
-      physical.slot === logicalSlot &&
-      restart !== "saved outcome retake" &&
-      !fs.existsSync(statePath)
-    ) {
-      const at = {
-        model: models.indexOf(prior.model),
-        mode: modes.map(String).indexOf(prior.mode),
+    let {
+      session,
+      position,
+      // The open launch stays in the state file until its row is recorded.
+      openLaunch,
+    }: VoiceStart = interrupted ??
+      prior ?? {
+        session: freshSession(),
+        position: { model: 0, mode: 0 },
+        openLaunch: undefined,
       };
 
-      if (at.model !== -1 && at.mode !== -1) {
-        const cumulative = SPECS[platform].resumeUsage === "cumulative";
+    // The first launch hands the interrupted one to the runner, once.
+    let launchToRecover = openLaunch;
+    // Until the first launch ends, a failure may be the saved session's own fault.
+    let loaded = interrupted !== undefined;
 
-        position = at;
-        resumeSessionId = prior.sessionId;
-        seeded = true;
-        restart = undefined;
-        sessionUsage = cumulative ? savedUsage(prior.sessionUsage) : undefined;
-        // Without the prior total a cumulative report has no known baseline.
-        usageBaseline =
-          prior.usageBaseline === "cumulative" &&
-          (!cumulative || sessionUsage !== undefined)
-            ? "cumulative"
-            : "none";
-        usageWindowEndMs =
-          typeof prior.usageWindowEndMs === "number" &&
-          Number.isFinite(prior.usageWindowEndMs)
-            ? prior.usageWindowEndMs
-            : undefined;
-      }
-    }
-
-    let stateEnabled = logPreserved;
-
-    const disableState = () => {
-      stateEnabled = false;
-
-      try {
-        fs.rmSync(statePath, { force: true });
-      } catch {
-        void 0;
-        // State writes stay disabled; a leftover file is rejected as stale.
-      }
+    const resetSession = () => {
+      session = freshSession();
+      loaded = false;
     };
 
-    const checkpoint = (model: string | null) => {
-      if (!stateEnabled) {
-        return;
-      }
-
-      try {
-        writeJsonAtomic(statePath, {
-          physicalSlot: physical.slot,
-          platform,
-          model,
-          mode: modes[position.mode],
-          position,
-          pending,
-          resumesUsed,
-          reportResumes,
-          sessionId: resumeSessionId,
-          ...(handoff && { handoff }),
-          ...(seeded && { seeded }),
-          usageBaseline,
-          ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
-          ...(openLaunch !== undefined && { openLaunch }),
-          ...(restart !== undefined && restart !== "" && { restart }),
-          ...(sessionUsage &&
-            SPECS[platform].resumeUsage === "cumulative" && { sessionUsage }),
-        });
-      } catch {
-        disableState();
-      }
+    const checkpoint = () => {
+      files.checkpoint({ session, position, openLaunch });
     };
 
     // A slot that starts its own cascade again drops the failures of the earlier one.
@@ -590,6 +295,308 @@ export const cliVoice = (
       allDead = undefined;
     }
 
+    /** The prompt of the next launch: the whole one, only its report, or a nudge to continue. */
+    const nextPrompt = () => {
+      if (session.pending === "report") {
+        return reportPromptPath;
+      }
+
+      if (
+        session.origin === "confirmation" ||
+        !(loaded || session.origin === "handoff")
+      ) {
+        return promptPath;
+      }
+
+      const continuePath = `${promptPath}.continue.md`;
+
+      fs.writeFileSync(continuePath, CONTINUE_PROMPT, { mode: 0o600 });
+
+      return continuePath;
+    };
+
+    const launch = async (
+      { model, mode }: { model: string | null; mode: ModeId },
+      activePromptPath: string,
+      timeoutMs: number,
+      wrapUp: ReturnType<WrapUpSlot["attempt"]> | undefined
+    ) => {
+      const { sessionId, sessionUsage, usageBaseline, usageWindowEndMs } =
+        session;
+
+      const recover = launchToRecover;
+      const observed = new Set<Invocation>();
+      let resumeCallback = false;
+
+      launchToRecover = undefined;
+
+      const recordUsage = (row: Invocation) => {
+        observed.add(row);
+        session.usageBaseline = row.usageBaseline ?? session.usageBaseline;
+        session.usageWindowEndMs =
+          row.usageWindowEndMs ?? session.usageWindowEndMs;
+
+        if (SPECS[platform].resumeUsage === "cumulative" && row.usage) {
+          try {
+            session.sessionUsage = sumSessionUsage([
+              session.sessionUsage,
+              row.usage,
+            ]);
+          } catch {
+            session.sessionUsage = undefined;
+          }
+        }
+
+        // A row with the saved start is that launch's record, so the launch is no longer open.
+        if (openLaunch !== undefined && row.startMs === openLaunch.startMs) {
+          openLaunch = undefined;
+        }
+
+        checkpoint();
+      };
+
+      const { outcome, invocations } = await deps.delegate(
+        platform,
+        {
+          promptPath: activePromptPath,
+          model,
+          effort: physical.effort ?? null,
+          sandbox: physical.sandbox ?? true,
+          schemaPath: null,
+          resume: sessionId,
+          ...(activePromptPath !== promptPath && {
+            inlineNudge: true as const,
+          }),
+          cwd,
+          resumesUsed: session.resumesUsed,
+          ...(sessionUsage !== undefined && { priorUsage: sessionUsage }),
+          ...(recover !== undefined && { openLaunch: recover }),
+          usageBaseline,
+          ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
+          timeoutMs,
+          ...(wrapUp && { softWrapUp: wrapUp.softWrapUp }),
+          outputCapBytes:
+            SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
+          attachments: [],
+          logPath,
+          briefPath: `${logPath}.spill.md`,
+          // Fresh launches only: a resume keeps its per-attempt spill file.
+          ...(input.review &&
+            sessionId === null && {
+              stableBriefPath: path.join(
+                input.review.spillDir,
+                `brief-${logicalSlot.replaceAll(/[^A-Za-z0-9._-]/gu, "-")}.md`
+              ),
+            }),
+          onResume: (id, count) => {
+            resumeCallback = true;
+            session.sessionId = id;
+            session.resumesUsed = count;
+            session.pending = "stall";
+            checkpoint();
+          },
+          onLaunch: (started) => {
+            openLaunch = started;
+            checkpoint();
+          },
+          onInvocation: (row) => {
+            if (!observed.has(row)) {
+              recordUsage(row);
+            }
+          },
+          ...(input.sessionRoot !== undefined && {
+            sessionRoot: input.sessionRoot,
+          }),
+          ...(logicalSlot !== physical.slot && { targetSlot: logicalSlot }),
+        },
+        mode
+      );
+
+      for (const row of invocations) {
+        if (!observed.has(row)) {
+          recordUsage(row);
+        }
+      }
+
+      // Fakes may return rows without invoking the callback. Wrap-up resumes ride outside the stall count.
+      if (!resumeCallback) {
+        session.resumesUsed += invocations
+          .slice(1)
+          .filter((row) => row.nudge === true && row.wrapUp !== true).length;
+      }
+
+      session.sessionId =
+        validSessionId(outcome.sessionId) ?? session.sessionId;
+      checkpoint();
+
+      return outcome;
+    };
+
+    /** Asks the same session for its missing report; false when it has none or its tries are spent. */
+    const askForReport = (rejected: VoiceEnd) => {
+      if (
+        rejected.cls !== "no-report" ||
+        session.sessionId === null ||
+        session.reportResumes >= MAX_REPORT_RESUMES ||
+        deps.clock() >= voiceDeadline
+      ) {
+        return false;
+      }
+
+      // A reply without a report is a live CLI; the resume skips the settle of a failed attempt.
+      allDead &&= isSlotSkipClass(rejected.cls);
+      session.reportResumes += 1;
+      session.pending = "report";
+
+      try {
+        fs.copyFileSync(logPath, `${logPath}.no-report`);
+      } catch {
+        void 0;
+        // The log copy is evidence only; the resume proceeds without it.
+      }
+
+      fs.writeFileSync(reportPromptPath, reportResumePrompt(rejected.reason), {
+        mode: 0o600,
+      });
+
+      return true;
+    };
+
+    /** Launches and says whether the same model starts over, because a session saved by an interrupted call failed. */
+    const launchOrRestart = async (
+      ...args: Parameters<typeof launch>
+    ): Promise<{ outcome: RunOutcome; restart: boolean }> => {
+      const { origin } = session;
+
+      try {
+        const outcome = await launch(...args);
+
+        return {
+          outcome,
+          restart: loaded && origin === "own" && outcome.status === "fail",
+        };
+      } catch (error) {
+        // A resume that throws fails its attempt: a confirmation starts fresh and the next alias takes the handoff.
+        const fails =
+          origin === "confirmation" ||
+          (origin === "handoff" && position.model + 1 < models.length);
+
+        if (!fails && !loaded) {
+          throw error;
+        }
+
+        openLaunch = undefined;
+
+        return {
+          outcome: {
+            status: "fail",
+            cls: "launch-error",
+            detail: errorMessage(error),
+          },
+          restart: !fails,
+        };
+      }
+    };
+
+    /** Launches one model in one mode until it answers or fails. */
+    const runAttempt = async (target: {
+      model: string | null;
+      mode: ModeId;
+    }): Promise<
+      | { answer: string }
+      /** `cutShort`: the latest fresh launch was stopped early to wrap up. */
+      | (VoiceEnd & { cutShort: boolean })
+    > => {
+      let early: ReturnType<WrapUpSlot["attempt"]> | undefined;
+
+      const end = (cls: FailureClass, reason: string) => ({
+        cls,
+        reason,
+        cutShort: early?.triggered() === true,
+      });
+
+      for (;;) {
+        const budget = voiceDeadline - deps.clock();
+
+        if (budget <= 0) {
+          return end("timeout", "Fan-out deadline passed");
+        }
+
+        beginAttempt(logicalSlot);
+        attemptBegun = true;
+
+        const fresh = session.sessionId === null;
+
+        files.beginLaunch({ fresh });
+
+        const wrapUp = fresh ? wrapUpSlot?.attempt() : undefined;
+
+        early = wrapUp ?? early;
+
+        if (
+          loaded &&
+          session.origin !== "handoff" &&
+          session.pending === "stall"
+        ) {
+          session.resumesUsed += 1;
+        }
+
+        const activePromptPath = nextPrompt();
+
+        checkpoint();
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each launch continues the session the one before left
+        const { outcome, restart } = await launchOrRestart(
+          target,
+          activePromptPath,
+          budget,
+          wrapUp
+        );
+
+        if (restart) {
+          openLaunch = undefined;
+          resetSession();
+          continue;
+        }
+
+        loaded = false;
+
+        if (session.origin === "handoff") {
+          session.origin = "own";
+        }
+
+        if (outcome.status === "fail") {
+          if (outcome.cls === "quota") {
+            health.quotaFailed({ platform, ...target }, deps.clock());
+          }
+
+          return end(outcome.cls, outcome.detail);
+        }
+
+        const checked = input.validate(outcome.text, logicalSlot);
+
+        emit(targetForEmit, {
+          kind: "validation",
+          surface: "cli",
+          outcome: checked.ok ? "ok" : checked.cls,
+        });
+
+        if (checked.ok) {
+          return { answer: checked.text ?? outcome.text };
+        }
+
+        if (checked.blocked) {
+          blocked = mergeBlocked(blocked, [
+            { platform, model: target.model, ...checked.blocked },
+          ]);
+        }
+
+        if (!askForReport(checked)) {
+          return end(checked.cls, checked.reason);
+        }
+      }
+    };
+
     for (;;) {
       const now = deps.clock();
 
@@ -602,348 +609,36 @@ export const cliVoice = (
       const model = models[position.model] ?? null;
       const mode = present(modes[position.mode], "platform mode");
 
-      const quotaKey = { platform, model, mode };
-      let failure: Extract<Validation, { ok: false }>;
-      // The signal of this cascade attempt's latest fresh launch.
-      let early: ReturnType<WrapUpSlot["attempt"]> | undefined;
+      const ended = health.quotaCooling({ platform, model, mode }, now)
+        ? {
+            cls: "quota" as const,
+            reason: "skipped-quota: quota-cooldown",
+            cutShort: false,
+          }
+        : // oxlint-disable-next-line eslint/no-await-in-loop -- the next model runs only after this one failed
+          await runAttempt({ model, mode });
 
-      if (health.quotaCooling(quotaKey, now)) {
-        failure = {
-          ok: false,
-          cls: "quota",
-          reason: "skipped-quota: quota-cooldown",
+      if ("answer" in ended) {
+        settleAttempt(model, false);
+        settleRound();
+
+        return {
+          slot: logicalSlot,
+          state: "done",
+          text: ended.answer,
+          responder: { slot: physical.slot, platform, model, native: false },
+          ...(blocked.length && { blocked }),
         };
-      } else {
-        for (;;) {
-          const budget = voiceDeadline - deps.clock();
-
-          if (budget <= 0) {
-            failure = {
-              ok: false,
-              cls: "timeout",
-              reason: "Fan-out deadline passed",
-            };
-            break;
-          }
-
-          beginAttempt(logicalSlot);
-          attemptBegun = true;
-          stateEnabled = logPreserved;
-
-          if (resumeSessionId === null) {
-            sessionUsage = undefined;
-            usageBaseline = "cumulative";
-            usageWindowEndMs = undefined;
-
-            // Clear the previous attempt before publishing a fresh session checkpoint.
-            try {
-              if (fs.existsSync(logPath) && logPreserved) {
-                const old = fs.readFileSync(logPath);
-
-                if (old.length && !leftover) {
-                  fs.appendFileSync(`${logPath}.stalled`, old);
-                }
-
-                fs.writeFileSync(logPath, "");
-              }
-            } catch {
-              disableState();
-            }
-          }
-
-          const fresh =
-            resumeSessionId === null ? wrapUpSlot?.attempt() : undefined;
-
-          early = fresh ?? early;
-          leftover = "";
-
-          const continued =
-            (crossRun || handoff) && !seeded && pending === "stall";
-
-          const launchedHandoff = handoff;
-
-          if (crossRun && !handoff && pending === "stall") {
-            resumesUsed += 1;
-          }
-
-          const continuePath = `${promptPath}.continue.md`;
-
-          if (continued) {
-            fs.writeFileSync(continuePath, CONTINUE_PROMPT, { mode: 0o600 });
-          }
-
-          checkpoint(model);
-          const observed = new Set<Invocation>();
-          let resumeCallback = false;
-
-          // oxlint-disable-next-line eslint/no-loop-func -- recordUsage intentionally folds the latest per-model usage inside this sequential model loop.
-          const recordUsage = (row: Invocation) => {
-            if (row.usageBaseline !== undefined) {
-              ({ usageBaseline } = row);
-            }
-
-            if (row.usageWindowEndMs !== undefined) {
-              ({ usageWindowEndMs } = row);
-            }
-
-            if (SPECS[platform].resumeUsage === "cumulative" && row.usage) {
-              try {
-                sessionUsage = sumSessionUsage([sessionUsage, row.usage]);
-              } catch {
-                sessionUsage = undefined;
-              }
-            }
-
-            // A row with the saved start is that launch's record, so the launch is no longer open.
-            if (
-              openLaunch !== undefined &&
-              row.startMs === openLaunch.startMs
-            ) {
-              openLaunch = undefined;
-            }
-
-            checkpoint(model);
-          };
-
-          let result: Awaited<ReturnType<CliDeps["delegate"]>>;
-          const launchToRecover = pendingOpenLaunch;
-
-          pendingOpenLaunch = undefined;
-
-          try {
-            let activePromptPath = promptPath;
-
-            if (continued) {
-              activePromptPath = continuePath;
-            } else if (pending === "report" && resumeSessionId !== null) {
-              activePromptPath = reportResumePromptPath(promptPath);
-            }
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            result = await deps.delegate(
-              platform,
-              {
-                promptPath: activePromptPath,
-                model,
-                effort: physical.effort ?? null,
-                sandbox: physical.sandbox ?? true,
-                schemaPath: null,
-                resume: resumeSessionId,
-                ...(activePromptPath !== promptPath && {
-                  inlineNudge: true as const,
-                }),
-                cwd,
-                resumesUsed,
-                ...(resumeSessionId !== null &&
-                  sessionUsage !== undefined && { priorUsage: sessionUsage }),
-                ...(launchToRecover !== undefined && {
-                  openLaunch: launchToRecover,
-                }),
-                usageBaseline,
-                ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
-                timeoutMs: budget,
-                ...(fresh && { softWrapUp: fresh.softWrapUp }),
-                outputCapBytes:
-                  SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
-                attachments: [],
-                logPath,
-                briefPath: `${logPath}.spill.md`,
-                // Fresh launches only: a resume keeps its per-attempt spill file.
-                ...(input.review &&
-                  !crossRun &&
-                  pending === "stall" &&
-                  resumeSessionId === null && {
-                    stableBriefPath: path.join(
-                      input.review.spillDir,
-                      `brief-${logicalSlot.replaceAll(/[^A-Za-z0-9._-]/gu, "-")}.md`
-                    ),
-                  }),
-                // oxlint-disable-next-line eslint/no-loop-func -- onResume intentionally mutates this iteration's resume state during the in-iteration delegate call.
-                onResume: (id, count) => {
-                  resumeCallback = true;
-                  resumeSessionId = id;
-                  resumesUsed = count;
-                  pending = "stall";
-                  checkpoint(model);
-                },
-                // oxlint-disable-next-line eslint/no-loop-func -- onLaunch intentionally records each launch start into this sequential model loop's state.
-                onLaunch: (launch) => {
-                  openLaunch = launch;
-                  checkpoint(model);
-                },
-                onInvocation: (row) => {
-                  if (!observed.has(row)) {
-                    observed.add(row);
-                    recordUsage(row);
-                  }
-                },
-                ...(!(input.sessionRoot === undefined) && {
-                  sessionRoot: input.sessionRoot,
-                }),
-                ...(!(logicalSlot === physical.slot) && {
-                  targetSlot: logicalSlot,
-                }),
-              },
-              mode
-            );
-          } catch (error) {
-            if (seeded) {
-              failure = {
-                ok: false,
-                cls: "launch-error",
-                reason: errorMessage(error),
-              };
-              break;
-            }
-
-            // A handoff that throws fails its alias, so the next alias still resumes the session.
-            if (launchedHandoff && position.model + 1 < models.length) {
-              crossRun = false;
-              openLaunch = undefined;
-              failure = {
-                ok: false,
-                cls: "launch-error",
-                reason: errorMessage(error),
-              };
-              break;
-            }
-
-            if (!crossRun) {
-              throw error;
-            }
-
-            crossRun = false;
-            restart = "failed cross-run resume: launch error";
-            openLaunch = undefined;
-            resetSession();
-            continue;
-          }
-
-          for (const row of result.invocations) {
-            if (!observed.has(row)) {
-              recordUsage(row);
-            }
-          }
-
-          // Fakes may return rows without invoking the callback. Wrap-up resumes ride outside the stall count.
-          if (!resumeCallback) {
-            resumesUsed += result.invocations
-              .slice(1)
-              .filter(
-                (invocation) =>
-                  invocation.nudge === true && invocation.wrapUp !== true
-              ).length;
-          }
-
-          resumeSessionId =
-            validSessionId(result.outcome.sessionId) ?? resumeSessionId;
-
-          checkpoint(model);
-
-          if (
-            crossRun &&
-            !launchedHandoff &&
-            !seeded &&
-            result.outcome.status === "fail"
-          ) {
-            crossRun = false;
-            restart = `failed cross-run resume: ${result.outcome.cls}`;
-            openLaunch = undefined;
-            resetSession();
-            continue;
-          }
-
-          crossRun = false;
-          handoff = false;
-
-          if (result.outcome.status === "ok") {
-            const checked = input.validate(result.outcome.text, logicalSlot);
-            emit(targetForEmit, {
-              kind: "validation",
-              surface: "cli",
-              outcome: checked.ok ? "ok" : checked.cls,
-            });
-
-            if (checked.ok) {
-              settleAttempt(model, false);
-              settleRound();
-
-              return {
-                slot: logicalSlot,
-                state: "done",
-                text: checked.text ?? result.outcome.text,
-                responder: {
-                  slot: physical.slot,
-                  platform,
-                  model,
-                  native: false,
-                },
-                ...(blocked.length && { blocked }),
-              };
-            }
-
-            failure = checked;
-
-            if (checked.blocked) {
-              blocked = mergeBlocked(blocked, [
-                { platform, model, ...checked.blocked },
-              ]);
-            }
-
-            const sessionId = validSessionId(result.outcome.sessionId);
-
-            if (sessionId !== null) {
-              resumeSessionId = sessionId;
-            }
-
-            if (
-              checked.cls === "no-report" &&
-              resumeSessionId !== null &&
-              reportResumes < MAX_REPORT_RESUMES &&
-              deps.clock() < voiceDeadline
-            ) {
-              // A reply without a report is a live CLI; the resume skips the settle below.
-              allDead &&= isSlotSkipClass(checked.cls);
-              reportResumes += 1;
-              pending = "report";
-
-              try {
-                fs.copyFileSync(logPath, `${logPath}.no-report`);
-              } catch {
-                void 0;
-                // The log copy is evidence only; the resume proceeds without it.
-              }
-
-              fs.writeFileSync(
-                reportResumePromptPath(promptPath),
-                reportResumePrompt(checked.reason),
-                { mode: 0o600 }
-              );
-              continue;
-            }
-          } else {
-            failure = {
-              ok: false,
-              cls: result.outcome.cls,
-              reason: result.outcome.detail,
-            };
-
-            if (failure.cls === "quota") {
-              health.quotaFailed(quotaKey, deps.clock());
-            }
-          }
-
-          break;
-        }
       }
 
-      // The seeded session ends with its first failure, so no later model takes it over.
-      if (seeded) {
+      const { cls, reason, cutShort } = ended;
+
+      // The session of an earlier round ends with its first failure, so no later model takes it over.
+      if (session.origin === "confirmation") {
         openLaunch = undefined;
         resetSession();
 
-        if (retriesAfterResume(failure.cls)) {
-          restart = `failed confirmation resume: ${failure.cls}`;
+        if (retriesAfterResume(cls)) {
           position = { model: 0, mode: 0 };
           allDead = true;
           continue;
@@ -951,16 +646,16 @@ export const cliVoice = (
       }
 
       // An attempt cut short early says nothing about a dead CLI or model.
-      if (early?.triggered() === true) {
+      if (cutShort) {
         allDead = false;
       } else {
-        settleAttempt(model, failure.cls === "empty-output");
-        allDead &&= isSlotSkipClass(failure.cls);
+        settleAttempt(model, cls === "empty-output");
+        allDead &&= isSlotSkipClass(cls);
       }
 
-      noteFailure(model, failure.cls, failure.reason);
+      noteFailure(model, cls, reason);
 
-      const next = nextPosition(position, failure.cls, {
+      const next = nextPosition(position, cls, {
         models,
         modes,
         modeCascadeOn: SPECS[platform].modeCascadeOn,
@@ -972,27 +667,29 @@ export const cliVoice = (
       emit(targetForEmit, {
         kind: "routing",
         state: next === null ? "stop" : move,
-        cls: failure.cls,
+        cls,
       });
 
-      if (next !== null) {
-        position = next;
+      if (next === null) {
+        settleRound(cls);
 
-        if (sameMode && resumeSessionId !== null) {
-          resumesUsed = 0;
-          reportResumes = 0;
-          pending = "stall";
-          handoff = true;
-        } else {
-          resetSession();
-        }
-
-        continue;
+        return failed(cls, reason, blocked);
       }
 
-      settleRound(failure.cls);
+      position = next;
 
-      return failed(failure.cls, failure.reason, blocked);
+      if (sameMode && session.sessionId !== null) {
+        // The next alias continues the session of the failed one.
+        session = {
+          ...session,
+          origin: "handoff",
+          pending: "stall",
+          resumesUsed: 0,
+          reportResumes: 0,
+        };
+      } else {
+        resetSession();
+      }
     }
   };
 

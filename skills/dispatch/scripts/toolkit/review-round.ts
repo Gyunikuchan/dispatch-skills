@@ -55,7 +55,7 @@ import {
   wrapUpsOf,
   nativeSummaryItems,
 } from "./fanout/store.ts";
-import type { SlotOutcome, Validation, PriorSession } from "./fanout/store.ts";
+import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import {
   admission,
   finalizeRound,
@@ -130,7 +130,6 @@ import {
   headOf,
   label,
   isWholeTargetRound,
-  priorSlotSession,
   readRound,
   readStoredJson,
   reviewFindingsFile,
@@ -1587,18 +1586,6 @@ const fanOutRound = async (
     ? readRound(previousDir)?.generation
     : undefined;
 
-  const priorSessions: Record<string, PriorSession> = {};
-
-  if (previousGeneration !== undefined) {
-    for (const slot of requestsBySlot.keys()) {
-      const prior = priorSlotSession(previousDir, previousGeneration, slot);
-
-      if (prior) {
-        priorSessions[slot] = prior;
-      }
-    }
-  }
-
   const replies = await fanOut(
     {
       dir: fanoutDir,
@@ -1612,7 +1599,9 @@ const fanOutRound = async (
         wholeTarget: isWholeTargetRound(round),
         spillDir,
         pinned: Boolean(pins),
-        priorSessions,
+        ...(previousGeneration !== undefined && {
+          priorDir: reviewGenerationDirectory(previousDir, previousGeneration),
+        }),
         ...(wrapUp && { wrapUp }),
       },
       nativeFailures,

@@ -207,7 +207,6 @@ export const slotCascade = (
           )
         : await save(slot, failed);
     },
-
     /** Gives a failure from an earlier call its one more voice. */
     retry: async (slot: RosterSlot, failed: FailedOutcome) => {
       if (slotRoute(slot, host) === "cli") {

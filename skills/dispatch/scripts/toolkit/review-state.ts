@@ -9,7 +9,6 @@ import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
-import { validSessionId } from "../lib/session.ts";
 import type { Underfill, RosterSlot } from "../policy/roster.ts";
 import {
   INTEGRATION_REVIEW,
@@ -33,8 +32,8 @@ import type {
   Severity,
   StepBack,
 } from "./domain/types.ts";
-import { slotFile, SLOTS_DIR } from "./fanout/store.ts";
-import type { FanoutState, PriorSession, SlotOutcome } from "./fanout/store.ts";
+import { SLOTS_DIR } from "./fanout/store.ts";
+import type { FanoutState, SlotOutcome } from "./fanout/store.ts";
 import { ToolError } from "./output.ts";
 import type { Hashes, LedgerRecord } from "./records.ts";
 
@@ -675,50 +674,6 @@ export const completedReviewRounds = (
 /** The round that later gates and lite reviews treat as the one reviewed: the last finished round that did not only re-ask rejections. */
 export const reviewedRound = (rounds: readonly CompletedRound[]) =>
   rounds.findLast((round) => round.done && !round.confirmationOnly);
-
-/** The session in which a source slot's own CLI voice answered in one generation; undefined for any other answer or an unreadable file. */
-export const priorSlotSession = (
-  roundDir: string,
-  generation: number,
-  slot: string
-): PriorSession | undefined => {
-  const dir = reviewGenerationDirectory(roundDir, generation);
-  const outcome = readStored(slotFile(dir, slot));
-  const state = readStored(path.join(dir, "logs", `${slot}.state.json`));
-
-  if (
-    outcome.state !== "ok" ||
-    !isRecord(outcome.value) ||
-    outcome.value["state"] !== "done" ||
-    !isRecord(outcome.value["responder"]) ||
-    outcome.value["responder"]["native"] !== false ||
-    outcome.value["responder"]["slot"] !== slot ||
-    state.state !== "ok" ||
-    !isRecord(state.value) ||
-    state.value["physicalSlot"] !== slot
-  ) {
-    return undefined;
-  }
-
-  const { platform, model, mode } = state.value;
-  const saved = state.value["sessionId"];
-  const sessionId = typeof saved === "string" ? validSessionId(saved) : null;
-
-  return sessionId !== null &&
-    typeof platform === "string" &&
-    (typeof model === "string" || model === null) &&
-    typeof mode === "string"
-    ? {
-        sessionId,
-        platform,
-        model,
-        mode,
-        sessionUsage: state.value["sessionUsage"],
-        usageBaseline: state.value["usageBaseline"],
-        usageWindowEndMs: state.value["usageWindowEndMs"],
-      }
-    : undefined;
-};
 
 // SECTION: Review tree
 

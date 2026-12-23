@@ -132,17 +132,6 @@ const parseSavedOutcome = (text: string) => {
   return parsed;
 };
 
-/** The CLI session a voice left in an earlier round; usage fields are saved values the voice validates. */
-export interface PriorSession {
-  sessionId: string;
-  platform: string;
-  model: string | null;
-  mode: string;
-  sessionUsage?: unknown;
-  usageBaseline?: unknown;
-  usageWindowEndMs?: unknown;
-}
-
 export interface ReviewLaunch {
   round: { review: string; round: number };
   /** Whether the round reviews its whole target; saved with each failed attempt. */
@@ -151,8 +140,8 @@ export interface ReviewLaunch {
   spillDir: string;
   /** Explicit pins skip the dead-CLI open check. */
   pinned: boolean;
-  /** By logical slot, the session a confirmation-only voice resumes. */
-  priorSessions: Readonly<Record<string, PriorSession>>;
+  /** The generation directory of the round whose sessions a confirmation-only voice resumes. */
+  priorDir?: string;
   /** When to wrap up a slow CLI voice early. */
   wrapUp?: WrapUpPolicy;
 }

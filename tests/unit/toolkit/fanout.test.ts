@@ -7628,6 +7628,9 @@ const seedResumeState = (
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
+      origin: "own",
+      mode: "cli",
+      usageBaseline: "none",
       ...extra,
     })
   );
@@ -7899,6 +7902,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         resumesUsed: 1,
         reportResumes: 0,
         sessionId: "ses_abc",
+        origin: "own",
+        mode: "cli",
+        usageBaseline: "none",
       })
     );
     const calls: { resume: string | null; model: string | null }[] = [];
@@ -7920,14 +7926,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         undefined,
         "a fresh launch keeps the full guardrail"
       );
-
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const state = JSON.parse(
-        fs.readFileSync(path.join(logs, "opencode[0].state.json"), "utf-8")
-      );
-
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.match(state.restart, /failed cross-run resume/u);
 
       return {
         outcome: {
@@ -7968,6 +7966,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "ses_abc",
+        origin: "own",
+        mode: "cli",
+        usageBaseline: "none",
       })
     );
     let throws = 0;
@@ -7979,18 +7980,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       if ((req.resume ?? "") !== "") {
         throw new Error("spawn");
       }
-
-      assert.match(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(
-          fs.readFileSync(
-            path.join(throwLogs, "opencode[0].state.json"),
-            "utf-8"
-          )
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        ).restart,
-        /launch error/u
-      );
 
       return {
         outcome: {
@@ -8049,6 +8038,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             resumesUsed: 1,
             reportResumes: 0,
             sessionId: "old",
+            origin: "own",
+            mode: "cli",
+            usageBaseline: "none",
           })
         );
         const calls: { model: string | null; resume: string | null }[] = [];
@@ -8081,11 +8073,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           [{ model: "first", resume: null }],
           outcome.state
         );
-        assert.equal(
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-          "saved outcome retake"
-        );
       }
     } finally {
       f.cleanup();
@@ -8113,20 +8100,15 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "old",
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       fs.writeFileSync(path.join(logs, "opencode[0].log"), "previous");
       f.deps.delegate = async (_p, req) => {
         await Promise.resolve();
         assert.equal(req.resume, null);
-        assert.match(
-          // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-          JSON.parse(
-            fs.readFileSync(path.join(logs, "opencode[0].state.json"), "utf-8")
-            // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          ).restart,
-          /stale/u
-        );
 
         return {
           outcome: {
@@ -8180,6 +8162,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: null,
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       fs.writeFileSync(logPath, "partial output without the exit envelope");
@@ -8212,11 +8197,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         calls,
         [{ model: "first", resume: null }],
         `${platform} does not recover an ID from partial exit-only output`
-      );
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-        "stale: no valid session ID"
       );
       assert.equal(
         fs.readFileSync(`${logPath}.stalled`, "utf-8"),
@@ -8397,6 +8377,9 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       fs.writeFileSync(path.join(logs, "opencode[0].log"), "old log");
@@ -8445,6 +8428,9 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 2,
           reportResumes: 0,
           sessionId: null,
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       fs.writeFileSync(
@@ -8506,6 +8492,9 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       f.deps.delegate = async (_p, req) => {
@@ -8711,6 +8700,8 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_abc",
+          origin: "own",
+          mode: "cli",
           usageBaseline: "cumulative",
           usageWindowEndMs: 1234,
           sessionUsage: usage,
@@ -8792,7 +8783,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
   }
 });
 
-test("saved session usage: pre-change, includes-cache, and missing-baseline slots take stale restart", async () => {
+test("saved session usage: pre-change, includes-cache, and missing-baseline slots launch fresh", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -8808,6 +8799,8 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_old",
+          origin: "own",
+          mode: "cli",
           usageBaseline: "cumulative",
           sessionUsage: {
             input: 10,
@@ -8829,6 +8822,8 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_ic",
+          origin: "own",
+          mode: "cli",
           usageBaseline: "cumulative",
           sessionUsage: {
             input: 10,
@@ -8850,6 +8845,8 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_nb1",
+          origin: "own",
+          mode: "cli",
           sessionUsage: {
             input: 10,
             output: 2,
@@ -8870,6 +8867,8 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_nb2",
+          origin: "own",
+          mode: "cli",
         },
       },
     ];
@@ -8907,19 +8906,13 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
         { dir, slots: [slot("codex")], prompt: "question", validate },
         f.deps
       );
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-        "stale: invalid session usage",
-        c.name
-      );
     }
   } finally {
     f.cleanup();
   }
 });
 
-test("saved session usage: usageBaseline none resumes without restart and passes usageWindowEndMs to report resume", async () => {
+test("saved session usage: usageBaseline none resumes and passes usageWindowEndMs to report resume", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -8939,6 +8932,8 @@ test("saved session usage: usageBaseline none resumes without restart and passes
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "thread_none",
+        origin: "own",
+        mode: "cli",
         usageBaseline: "none",
         usageWindowEndMs: 5000,
       })
@@ -9005,8 +9000,6 @@ test("saved session usage: usageBaseline none resumes without restart and passes
     assert.equal(calls, 2);
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const saved = JSON.parse(fs.readFileSync(statePath, "utf-8"));
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.restart, undefined);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(saved.usageBaseline, "none");
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -9456,6 +9449,9 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
+      origin: "own",
+      mode: "cli",
+      usageBaseline: "none",
     })
   );
 };
@@ -10004,6 +10000,9 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
+          usageBaseline: "none",
         })
       );
       f.deps.delegate = async (platform, request, mode) => {
@@ -10792,7 +10791,7 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
           assert.ok(isRecord(state));
           assert.equal(state["sessionId"], "S");
           assert.deepEqual(state["position"], { model: 1, mode: 0 });
-          assert.equal(state["handoff"], true);
+          assert.equal(state["origin"], "handoff");
 
           stopped = true;
           throw new Error("interrupted");
@@ -10868,7 +10867,9 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "S",
-        handoff: true,
+        origin: "handoff",
+        mode: "cli",
+        usageBaseline: "none",
       })
     );
     const seen: unknown[] = [];

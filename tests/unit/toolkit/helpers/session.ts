@@ -59,7 +59,6 @@ export const reviewLaunch = (
   wholeTarget: true,
   spillDir: path.join(f.session, "spill"),
   pinned: false,
-  priorSessions: {},
   ...extra,
 });
 
