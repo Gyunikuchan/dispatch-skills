@@ -5,26 +5,15 @@ import { lint } from "./plan-schema.ts";
 import { toPosixPath } from "./relative-path.ts";
 import type { ParsedPlan, PlanChange } from "./types.ts";
 
-const normalizeScopePath = (value: string) =>
-  toPosixPath(value).replace(/^\.\//u, "");
-
+/** Whether an increment's path, directory or glob covers `file`, a path as the plan parser normalizes it. */
 const incrementPathMatches: (file: string, scope: string) => boolean = (
   file,
   scope
 ) => {
-  const target = normalizeScopePath(file);
-  const pattern = normalizeScopePath(scope);
-
-  if (
-    target.split("/").some((part) => part === "." || part === "..") ||
-    target.startsWith("/") ||
-    /^[a-z]:/iu.test(target)
-  ) {
-    return false;
-  }
+  const pattern = toPosixPath(scope).replace(/^\.\//u, "");
 
   if (pattern.endsWith("/")) {
-    return target.startsWith(pattern);
+    return file.startsWith(pattern);
   }
 
   const braces = /\{(?<cap1>[^{}]+)\}/u.exec(pattern);
@@ -33,7 +22,7 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
     return defined(braces[1])
       .split(",")
       .some((part) =>
-        incrementPathMatches(target, pattern.replace(braces[0], part))
+        incrementPathMatches(file, pattern.replace(braces[0], part))
       );
   }
 
@@ -60,7 +49,7 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
     }
   }
 
-  return new RegExp(`^${expression}$`, "u").test(target);
+  return new RegExp(`^${expression}$`, "u").test(file);
 };
 
 /** One finding per change path outside the increment's Paths, on that change's line: a bound design blocks it, a `Parent:` pin alone warns. */

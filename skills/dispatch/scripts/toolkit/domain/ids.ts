@@ -3,7 +3,7 @@
 import path from "node:path";
 
 import { sha256 } from "../../lib/hash.ts";
-import { ToolError } from "../output.ts";
+import { ToolError } from "../../lib/tool-error.ts";
 
 // SECTION: document IDs
 export const CRITERION_ID_SOURCE = "SC[1-9][0-9]*";
