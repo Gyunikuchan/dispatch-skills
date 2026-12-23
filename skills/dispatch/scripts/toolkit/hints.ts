@@ -14,9 +14,10 @@ import {
   pendingSync,
 } from "./integration-state.ts";
 import { confirmGate, gate, levelGate } from "./ledger.ts";
+import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { isPhase, latest, openEscalations, rowsOf } from "./records.ts";
+import { latest, openEscalations, recordedHead, rowsOf } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
@@ -383,7 +384,7 @@ export const stepHint = ({
     );
   }
 
-  // Row 14: non-stale finished candidate ready after every plan check has a pass on the live tree or a waiver by name, the pass later than the last integrated task's done record and any fix or test-cleanup.
+  // Row 14: non-stale finished candidate ready after every plan check has a pass on the live tree or a waiver by name, the pass later than the last record of an integration commit.
   const tasks = [
     ...new Set(rowsOf(fold, "writer").map((record) => record.data.task)),
   ];
@@ -403,12 +404,9 @@ export const stepHint = ({
     try {
       const plan = loadPlan(fold, manifest);
 
-      const lastDone = fold.records.findLast(
-        (record) =>
-          record.seq > integration.seq && isPhase(record, "integrate", "done")
-      );
+      const landed = rowsOf(fold, "integrate", "done").length > 0;
 
-      if (lastDone && plan.checks.length > 0) {
+      if (landed && plan.checks.length > 0) {
         if (action !== "check run" && action !== "worktree land") {
           // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
           return undefined;
@@ -426,13 +424,12 @@ export const stepHint = ({
           return undefined;
         }
 
-        const lastFix = fold.records.findLast(
-          (record) =>
-            record.seq > lastDone.seq &&
-            isPhase(record, "integrate", "fix", "test-cleanup")
+        const lastCommit = present(
+          rowsOf(fold, "integrate").findLast(
+            (row) => recordedHead(row) !== undefined
+          ),
+          "the record of the last integration commit"
         );
-
-        const minSeq = lastFix?.seq ?? lastDone.seq;
 
         const states = commandStates(fold, plan.checks, {
           headTree: liveTree,
@@ -441,7 +438,7 @@ export const stepHint = ({
 
         if (
           states.missing.length > 0 ||
-          states.passed.some(({ seq }) => seq <= minSeq)
+          states.passed.some(({ seq }) => seq <= lastCommit.seq)
         ) {
           // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
           return undefined;

@@ -37,7 +37,7 @@ import {
   VERIFICATION_SUBJECT,
 } from "./domain/ids.ts";
 import { admission } from "./findings.ts";
-import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
+import { diffPaths, gitOk, gitRaw, parentsOf, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   generatedPaths,
@@ -575,24 +575,6 @@ const integrationRoot = (ctx: HandlerContext, fold: Fold) =>
     integrationCheckout(ctx.session, fold) ?? ctx.manifest.repositoryRoot
   );
 
-/** The Git reads of one lite brief: each runs from the repository root without an optional lock. */
-const gitReads = (ctx: HandlerContext) => {
-  const root = canonical(ctx.manifest.repositoryRoot);
-  const env = readOnlyEnv();
-
-  return {
-    read: async (args: string[]) => await gitRaw(ctx.deps, root, args, env),
-    // The paths that a range changes, so a deleted or renamed path counts on both sides.
-    changedBetween: async (from: string, to: string) =>
-      await gitPaths(
-        ctx.deps,
-        root,
-        ["diff", "--name-only", "--no-renames", "-z", from, to],
-        env
-      ),
-  };
-};
-
 /** Scans the listing of `root` and the changed paths for sensitive ones; `root` is the checkout the reader searches, so the scan covers every path the reader can reach. A flagged path drops out of every section through its exclude and comes back as withheld, so no range prints its content. The session scope stays repository-relative, so it follows the caller root. */
 const scanChanged = async (
   ctx: HandlerContext,
@@ -630,7 +612,7 @@ interface DiffRange {
 
 /** One labelled `git diff` section per range, each with every excluded path as an exclude pathspec. */
 const diffSections = async (
-  read: (args: string[]) => Promise<string>,
+  ctx: HandlerContext,
   ranges: readonly DiffRange[],
   excludes: readonly string[]
 ) => {
@@ -638,18 +620,23 @@ const diffSections = async (
 
   for (const { title, from, to, pathspec } of ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    const diff = await read([
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
-      from,
-      to,
-      "--",
-      pathspec,
-      ...excludes.map(excludeSpec),
-    ]);
+    const diff = await gitRaw(
+      ctx.deps,
+      canonical(ctx.manifest.repositoryRoot),
+      [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        from,
+        to,
+        "--",
+        pathspec,
+        ...excludes.map(excludeSpec),
+      ],
+      readOnlyEnv()
+    );
 
     sections.push(`=== ${title} ===\n${diff || "(no change)\n"}`);
   }
@@ -761,27 +748,33 @@ const readSyncRanges = async (
   fold: Fold,
   owed: SyncDebt
 ) => {
-  const { read, changedBetween } = gitReads(ctx);
+  const repository = canonical(ctx.manifest.repositoryRoot);
   const root = integrationRoot(ctx, fold);
-  const parents = await read(["rev-list", "--parents", "-n", "1", owed.merge]);
-  const [, first, second] = parents.trim().split(" ");
+  const [first, second] = await parentsOf(ctx.deps, repository, owed.merge);
 
   // A sync that the integration already held records its head, which has at most one parent and so no sides to compare.
-  const mergeBase =
-    first !== undefined && second !== undefined
-      ? await read(["merge-base", first, second])
-      : "";
-
   const sides =
     first !== undefined && second !== undefined
-      ? { first, second, base: mergeBase.trim() }
+      ? {
+          first,
+          second,
+          base: await gitOk(
+            ctx.deps,
+            repository,
+            ["merge-base", first, second],
+            readOnlyEnv()
+          ),
+        }
       : undefined;
 
   const repairPaths = new Set<string>();
 
   for (const commit of owed.repairs) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    for (const file of await changedBetween(`${commit}^`, commit)) {
+    for (const file of await diffPaths(ctx.deps, repository, {
+      from: `${commit}^`,
+      to: commit,
+    })) {
       repairPaths.add(file);
     }
   }
@@ -816,7 +809,7 @@ const readSyncRanges = async (
   ];
 
   return {
-    diff: await diffSections(read, ranges, scan.excludes),
+    diff: await diffSections(ctx, ranges, scan.excludes),
     root,
     sides,
     shown,
@@ -929,7 +922,7 @@ const readCodeRanges = async (
     throw new Error("the round file is missing");
   }
 
-  const { read, changedBetween } = gitReads(ctx);
+  const repository = canonical(ctx.manifest.repositoryRoot);
   const integration = review === INTEGRATION_REVIEW;
   const recorded = integration ? codeFixes(fold, selection.reviewedSeq) : [];
   const covered = liteCoveredCommits(fold);
@@ -950,11 +943,7 @@ const readCodeRanges = async (
       throw new Error("the round records no reviewed snapshot");
     }
 
-    const snapshot = await worktreeSnapshot(
-      ctx.deps,
-      canonical(ctx.manifest.repositoryRoot),
-      ctx.session
-    );
+    const snapshot = await worktreeSnapshot(ctx.deps, repository, ctx.session);
 
     ranges = [
       {
@@ -970,7 +959,7 @@ const readCodeRanges = async (
 
   for (const { from, to } of ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    for (const file of await changedBetween(from, to)) {
+    for (const file of await diffPaths(ctx.deps, repository, { from, to })) {
       changed.add(file);
     }
   }
@@ -982,7 +971,7 @@ const readCodeRanges = async (
   const scan = await scanChanged(ctx, root, [...changed]);
 
   return {
-    diff: await diffSections(read, ranges, scan.excludes),
+    diff: await diffSections(ctx, ranges, scan.excludes),
     specPath: saved.spec.path,
     fixes,
     reviewedHead,

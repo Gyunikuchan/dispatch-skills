@@ -17,7 +17,7 @@ import type { CriterionStatus } from "./evidence.ts";
 import { admission } from "./findings.ts";
 import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
-import { gitOk, isAncestor, readOnlyEnv } from "./git.ts";
+import { gitOk, headCommit, isAncestor, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import { generatedPaths, owedSyncReview } from "./integration-state.ts";
@@ -191,7 +191,7 @@ const convergence = async (
     );
   }
 
-  const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+  const head = await headCommit(ctx.deps, cwd);
 
   if (
     head !== reviewed.head &&

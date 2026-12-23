@@ -15,7 +15,7 @@ import { parsePlan } from "./domain/plan-parse.ts";
 import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
-import { git, gitPaths, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
@@ -706,14 +706,7 @@ const codePacket = async (
   const recent = new Set(
     since === undefined
       ? []
-      : await gitPaths(deps, cwd, [
-          "diff",
-          "--name-only",
-          "-z",
-          "--no-renames",
-          since,
-          head,
-        ])
+      : await diffPaths(deps, cwd, { from: since, to: head })
   );
 
   return renderPacket(

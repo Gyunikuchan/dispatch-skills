@@ -59,7 +59,7 @@ import {
 import type { ReviewBudget } from "./findings.ts";
 import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRound } from "./fix-review-lite.ts";
-import { gitOk, unmergedPaths } from "./git.ts";
+import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
@@ -333,10 +333,10 @@ const deriveStatusSections = async (
         exists,
         dirty: exists
           ? // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            !!(await gitOk(deps, cwd, ["status", "--porcelain"]))
+            !(await isClean(deps, cwd))
           : false,
         // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        head: exists ? await gitOk(deps, cwd, ["rev-parse", "HEAD"]) : "",
+        head: exists ? await headCommit(deps, cwd) : "",
       });
     }
   }
@@ -372,9 +372,7 @@ const deriveStatusSections = async (
     if (checkedIntegration.ok) {
       const { cwd, exists } = checkedIntegration;
 
-      const head = exists
-        ? await gitOk(deps, cwd, ["rev-parse", "HEAD"])
-        : null;
+      const head = exists ? await headCommit(deps, cwd) : null;
 
       const pending = pendingIntegration(fold);
 
@@ -1013,10 +1011,7 @@ const completedDesign = async (
     return view;
   }
 
-  const head = await gitOk(deps, manifest.repositoryRoot, [
-    "rev-parse",
-    "HEAD",
-  ]);
+  const head = await headCommit(deps, manifest.repositoryRoot);
 
   const integrated = rowsOf(fold, "integrate", "final-integration").some(
     (row) => row.data.head === head
@@ -1751,15 +1746,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const target = { base, head };
 
     // A sync that leaves the tree of the base unchanged has nothing to capture.
-    const trees = synced
-      ? await gitOk(deps, cwd, [
-          "rev-parse",
-          `${base}^{tree}`,
-          `${head}^{tree}`,
-        ])
-      : "";
-
-    const sameTree = synced && new Set(trees.split(/\r?\n/u)).size === 1;
+    const sameTree =
+      synced &&
+      (await treeOf(deps, cwd, base)) === (await treeOf(deps, cwd, head));
 
     const capture = sameTree
       ? undefined

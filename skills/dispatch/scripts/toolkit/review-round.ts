@@ -68,7 +68,7 @@ import {
   stepBackMark,
 } from "./findings.ts";
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
-import { git, gitPaths, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
@@ -933,13 +933,12 @@ const startGeneration = async (
   } else if (n > 1) {
     const changed = changedSincePrevious(
       kind === "code"
-        ? await gitPaths(deps, manifest.repositoryRoot, [
-            "diff",
-            "--name-only",
-            "-z",
-            label(present(priorTargets[n - 1], "the previous round target")),
-            label(captured.target),
-          ])
+        ? await diffPaths(deps, manifest.repositoryRoot, {
+            from: label(
+              present(priorTargets[n - 1], "the previous round target")
+            ),
+            to: label(captured.target),
+          })
         : []
     );
 
@@ -1839,10 +1838,10 @@ const settleRound = async (
   if (target === "integration") {
     for (const [number, priorTarget] of Object.entries(priorTargets)) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      changedSince[Number(number)] = await gitPaths(
+      changedSince[Number(number)] = await diffPaths(
         deps,
         manifest.repositoryRoot,
-        ["diff", "--name-only", "-z", label(priorTarget), label(round.target)]
+        { from: label(priorTarget), to: label(round.target) }
       );
     }
 
