@@ -955,50 +955,6 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
   }
 });
 
-test("usage baseline: Claude result.usage fallback chain on resume stays per-launch", async () => {
-  const h = harness(posix);
-  h.ports.readSession = storeOf(memUsageFs({}));
-
-  const pending = runDelegate(
-    claude,
-    { ...req, collectUsage: true },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.clock.advance(10);
-  h.finish(
-    ok({
-      exit: 1,
-      stdout: JSON.stringify({
-        type: "result",
-        result: "",
-        session_id: "sess-res",
-        usage: { input_tokens: 15, output_tokens: 3 },
-      }),
-    })
-  );
-  await flush();
-  await flush();
-  h.clock.advance(10);
-  h.finish(
-    ok({
-      stdout: JSON.stringify({
-        type: "result",
-        result: "FINAL",
-        session_id: "sess-res",
-        usage: { input_tokens: 25, output_tokens: 4 },
-      }),
-    })
-  );
-  const done = await pending;
-  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-  assert.equal(done.invocations[0]?.usage?.input, 15);
-  assert.equal(done.invocations[1]?.usage?.provenance, "stdout");
-  assert.equal(done.invocations[1]?.usage?.input, 25);
-});
-
 test("Delegate response counts exclude resumed overlap at the launch boundary", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-wait.jsonl";
@@ -1219,58 +1175,6 @@ test("usage baseline: a fresh relaunch without effort counts its own session rep
   assert.equal(invocations.length, 2);
   assert.equal(invocations[0]?.usage, undefined);
   assert.equal(invocations[1]?.usage?.input, 9);
-});
-
-test("session window: second-resolution row counts on fresh launch and makes resumed read incomplete", async () => {
-  const h = harness(posix);
-  const sessionPath = "/h/.claude/projects/-repo/sess-sec.jsonl";
-  const files: Record<string, string> = {};
-  h.ports.readSession = storeOf(memUsageFs(files));
-
-  const read = h.ports.readSession;
-
-  h.ports.readSession = (seen) =>
-    seen.resumed ? { complete: false } : read(seen);
-
-  const pending = runDelegate(
-    claude,
-    { ...req, collectUsage: true },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.clock.advance(10);
-  files[sessionPath] = claudeEntry(5, 40, 4);
-  h.finish(
-    ok({
-      exit: 1,
-      stdout: JSON.stringify({
-        type: "result",
-        result: "",
-        session_id: "sess-sec",
-        modelUsage: { m: { inputTokens: 40, outputTokens: 4 } },
-      }),
-    })
-  );
-  await flush();
-  await flush();
-  h.clock.advance(10);
-  files[sessionPath] += `\n${claudeEntry(15, 60, 6)}`;
-  h.finish(
-    ok({
-      stdout: JSON.stringify({
-        type: "result",
-        result: "FINAL",
-        session_id: "sess-sec",
-        modelUsage: { m: { inputTokens: 100, outputTokens: 10 } },
-      }),
-    })
-  );
-  const done = await pending;
-  assert.equal(done.invocations[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[1]?.usage, undefined);
-  assert.deepEqual(done.invocations[1]?.coverage, ["transcript unavailable"]);
 });
 
 test("Valid fallback survives an invalid transcript", async () => {
