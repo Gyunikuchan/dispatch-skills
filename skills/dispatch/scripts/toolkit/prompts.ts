@@ -95,11 +95,9 @@ const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
 /** Where a prompt reads its templates: a round passes a memoizing reader so its slots share one read. */
 interface TemplateSource {
   skillRoot: string;
-  /** Reads one template file by absolute path. */
   readTemplate?: (file: string) => string;
 }
 
-/** Reads a file of the skill's `references` directory. */
 const referenceReader =
   ({ skillRoot, readTemplate = readUtf8 }: TemplateSource) =>
   (name: string) =>
@@ -107,7 +105,6 @@ const referenceReader =
 
 const FRAME_FILE = "templates/review-prompt.md";
 
-/** The fenced body of one section of the shared frame file. */
 const frameSection = (frame: string, name: string) =>
   extractTemplate(frame, name).template;
 

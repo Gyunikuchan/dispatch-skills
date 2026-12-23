@@ -67,7 +67,6 @@ const ceilingState = (
   return {
     ceiling,
     deferred: defers.has(prefix + ceiling),
-    // The id of the open ceiling escalation, if any.
     open: [...latestEscalations(records)].find(
       ([id, row]) => id.startsWith(prefix) && row.data.state === "open"
     )?.[0],

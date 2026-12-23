@@ -1,5 +1,3 @@
-// Pure fix-review-lite helpers: citations from added diff lines, the consumer-search command and the lite note skeleton.
-
 import { defined } from "./defined.ts";
 import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";

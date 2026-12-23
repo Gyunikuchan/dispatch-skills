@@ -21,7 +21,7 @@ import { savedOutcome } from "./store.ts";
 export const MAX_REPORT_RESUMES = 3;
 
 /** What a CLI voice needs to continue the provider session of its last launch. */
-export interface VoiceSession {
+interface VoiceSession {
   /** Null until the provider names one, so the next launch is fresh. */
   sessionId: string | null;
   /** `handoff`: a failed alias left the session to the next one. `confirmation`: an earlier round left it; it gets the whole prompt and no later alias takes it over. */

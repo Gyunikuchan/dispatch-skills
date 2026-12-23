@@ -140,7 +140,6 @@ export const slotCascade = (
     return withBlocked(substitute, failed.blocked);
   };
 
-  /** Runs the CLI voice of `slot` itself, then the reserve when it fails. */
   const cliThenReserve = async (
     slot: RosterSlot,
     blocked: readonly BlockedAttempt[] | undefined,

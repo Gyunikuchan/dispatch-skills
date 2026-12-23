@@ -193,7 +193,6 @@ const parses = (text: string) => {
 const MAX_CANDIDATES = 1024;
 const FENCE = "```";
 
-/** Index just past the last character before i that is not whitespace. */
 const endOfPrior = (text: string, i: number) => {
   let index = i;
 
@@ -332,7 +331,7 @@ interface Confirmation {
 }
 
 /** A stored request and the finding-ID alias reviewers see in the prompt and reply with. */
-export interface ExpectedRequest {
+interface ExpectedRequest {
   requestId: string;
   alias: string;
 }
@@ -357,7 +356,6 @@ export const requestAliases = (
       : finding,
   }));
 
-/** The confirmation requests that one reviewer slot answers. */
 export const slotRequests = <
   Request extends { sourceSlots: readonly string[] },
 >(
@@ -377,7 +375,6 @@ const fail = (kind: ReportFailureKind, detail: string): ReportResult => ({
   failure: { kind, detail },
 });
 
-/** The JSON value a reply ends with, or undefined when it holds none. */
 const replyValue = (text: string): JsonValue | undefined => {
   try {
     return parseJson(extractJsonText(text));
@@ -663,7 +660,6 @@ const parseFinding = (
   return { ok: true, value: { draft, dedupKey, folded: extras.length } };
 };
 
-/** Adds each fix that differs from the survivor's fix, in source order and without repeats; the field stays absent when none. */
 const addAlternateFixes = (
   survivor: Pick<Finding, "proposedFix" | "alternateFixes">,
   fixes: readonly string[]
@@ -686,7 +682,6 @@ const tagOf = (
   finding.sourceTag?.replace(ADJACENT_PREFIX, "") ??
   finding.category;
 
-/** Adds each tag that differs from the survivor's own tag, in source order and without repeats; the field stays absent when none. */
 const addAlternateTags = (
   survivor: Pick<
     DraftFinding,
@@ -1051,7 +1046,6 @@ export const collectFindings = (
     const id = findingId(round, index + 1);
     const key = identityKey(draft);
 
-    // Round 1 has no earlier fix; later rounds keep a reviewer's known value and mark every other reply `unknown`.
     const origin: FindingOrigin = originOf(round, draft.origin);
 
     const first = out.find(
@@ -1063,7 +1057,6 @@ export const collectFindings = (
       first.sources = [...new Set([...first.sources, ...draft.sources])];
       first.origin = mergeOrigin(first.origin, origin) ?? "unknown";
 
-      // An in-scope report anywhere keeps the finding in scope.
       if (draft.scope === "in") {
         first.scope = "in";
       }

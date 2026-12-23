@@ -52,7 +52,6 @@ import {
 import type { Round } from "./review-state.ts";
 
 // SECTION: Saved review files
-/** The real path of a saved review file or directory; undefined while it is absent. */
 const recoveryPath = (
   session: string,
   relative: string,
@@ -224,7 +223,6 @@ export interface ReviewStep {
 
 export const EVIDENCE_MAX_CHARS = 300;
 
-/** The step of a read that threw. */
 export const unreadableStep = (error: unknown) => ({
   reason: "state-unreadable" as const,
   evidence: errorMessage(error).slice(0, EVIDENCE_MAX_CHARS),

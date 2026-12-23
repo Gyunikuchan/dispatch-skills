@@ -87,7 +87,7 @@ export type OwedLite =
   | (OwedRound & { kind: "code"; commits: string[] })
   | (OwedRound & { kind: "plan" | "design" });
 
-export interface OwedLiteResult {
+interface OwedLiteResult {
   owed?: OwedLite;
   /** The absolute path of the plan or design that the owed review checks; absent for a code review. */
   artifact?: string;
@@ -174,7 +174,6 @@ const owedArtifactRound = (
     : { owed: debt };
 };
 
-/** The debt of the bound plan, else of the bound design. */
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
   const [bound] = boundReviews(
     binding(fold),

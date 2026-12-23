@@ -65,7 +65,6 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
   const applies = roundApplies(session, fold, review);
   const root = reviewDirectory(session, review);
 
-  /** The stored value, or null for a missing file. */
   const trusted = <T>(read: Stored<T>) => {
     if (read.state === "ok") {
       return read.value;
@@ -90,7 +89,6 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
     ({ number, dir, round, complete }) => {
       const metadata = trusted(round);
 
-      // A round without a round file never started.
       if (!metadata) {
         return [];
       }

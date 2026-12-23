@@ -76,11 +76,9 @@ export const reviewFindingsFile = (roundDir: string) =>
 export const reviewPendingFile = (roundDir: string) =>
   path.join(roundDir, "pending.json");
 
-/** The governed target text a plan or design round reviewed. */
 export const targetSnapshotFile = (roundDir: string) =>
   path.join(roundDir, "target.snapshot.md");
 
-/** The spec text a plan or design round reviewed against. */
 export const specSnapshotFile = (roundDir: string) =>
   path.join(roundDir, "spec.snapshot.md");
 
@@ -88,7 +86,7 @@ export const specSnapshotFile = (roundDir: string) =>
 export const reviewerInputPath = (reviewDir: string, roundNumber: number) =>
   path.join(reviewDir, `round-${roundNumber}.input.md`);
 
-export const reviewRoundNumber = (name: string) => {
+const reviewRoundNumber = (name: string) => {
   const match = /^round-(?<cap1>[1-9]\d*)$/u.exec(name);
 
   return match ? Number(match[1]) : undefined;

@@ -94,7 +94,6 @@ const emitter =
 const isDeferrable = (step: Step) =>
   step.do === "run" || (step.do === "end" && step.deferrable);
 
-/** Opens the saved state of one generation and the voices that can answer its slots. */
 const openGeneration = (
   input: FanOutInput,
   deps: CliDeps,

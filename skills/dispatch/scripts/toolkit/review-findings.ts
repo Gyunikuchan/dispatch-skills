@@ -267,7 +267,6 @@ const roundSummary = (
   return `- **Round ${round.round}**${multiReview ? ` (\`${line(round.review)}\`)` : ""}: ${plural(round.findings, "finding")}${breakdown} — [full findings](${link})`;
 };
 
-/** The per-round findings summary: counts, then one line per round with its findings table folded, open only while a finding awaits a ruling. */
 export const renderFindingsSection = (
   rows: readonly ReviewRow[],
   rounds: readonly RoundLink[],

@@ -42,8 +42,7 @@ type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
 
-// A report resume asks the same session for only the final report. Its prompt
-// sits beside the voice prompt because the runner reads the body from promptPath.
+// The runner reads a prompt only from a file, so the report resume has its own beside the voice prompt.
 const reportResumePromptPath = (promptPath: string) =>
   path.join(
     path.dirname(promptPath),
@@ -448,7 +447,6 @@ export const cliVoice = (
       }
     };
 
-    /** Launches one model in one mode until it answers or fails. */
     const runAttempt = async (target: {
       model: string | null;
       mode: ModeId;

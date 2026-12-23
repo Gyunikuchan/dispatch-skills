@@ -104,7 +104,6 @@ export const nativeLaunchAs = (
   effort: string | undefined
 ) => launchLine(nativeModels(model), effort ?? null);
 
-/** Distinct first-model summary launch lines for pending native descriptors. */
 export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
   ...new Set(
     outcomes.map((outcome) =>
@@ -163,19 +162,14 @@ export interface FanOutInput {
   onIgnoredReport?: (attempt: string) => void;
 }
 
-/** The fan-out state file of one generation directory. */
 export const fanoutStateFile = (dir: string) => path.join(dir, "fanout.json");
 
-/** The prompts directory of one generation directory. */
 export const PROMPTS_DIR = "prompts";
 
-/** The replies directory of one generation directory. */
 export const REPLIES_DIR = "replies";
 
-/** The saved-outcome directory of one generation directory. */
 export const SLOTS_DIR = "slots";
 
-/** The saved outcome file of one slot. */
 export const slotFile = (dir: string, slot: string) =>
   path.join(dir, SLOTS_DIR, `${slot}.json`);
 
@@ -185,11 +179,10 @@ export const replyName = (slot: string, nonce: string) => `${slot}.${nonce}.md`;
 /** The prompt file of a native attempt; `<slot>.md` beside it is the CLI voice's. */
 export const nativePromptName = (slot: string) => `${slot}.native.md`;
 
-/** The failed attempts of one generation directory. */
 export const attemptsFile = (dir: string) => path.join(dir, "attempts.json");
 
 /** One failed attempt of a review slot; coverage counts them. */
-export interface FailedAttempt {
+interface FailedAttempt {
   slot: string;
   seq: number;
   wholeTarget: boolean;
@@ -242,7 +235,6 @@ const ATTEMPT_ID = new RegExp(
 /** A native attempt ID `<physical slot>#<nonce>`. */
 export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 
-/** The physical slot an attempt ID names. */
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
 
 /** A well-formed attempt ID's slot and 6-hex nonce, as `makeNonce` writes it; recovery trusts no other form. */
@@ -389,7 +381,6 @@ export const fallbacksOf = (dir: string) => {
   }
 };
 
-/** The early wrap-ups a generation recorded. */
 export const wrapUpsOf = (dir: string) => {
   try {
     return readState(dir).wrapUps ?? {};
@@ -403,7 +394,6 @@ export const writeState = (dir: string, state: FanoutState) => {
   writeJsonAtomic(fanoutStateFile(dir), state);
 };
 
-/** The saved outcome of `slot`, or undefined when none is saved. */
 export const savedOutcome = (
   dir: string,
   slot: string
