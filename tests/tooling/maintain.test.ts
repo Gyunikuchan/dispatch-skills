@@ -14,8 +14,8 @@ import {
   ACTION_CONTRACTS,
   stripGeneratedMarkers,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
-import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { defined } from "../helpers/guards.ts";
 import { OVERLAY_ROOT, readOverlay } from "../integration/scan.ts";
 

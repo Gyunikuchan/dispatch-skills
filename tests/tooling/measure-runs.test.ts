@@ -20,7 +20,6 @@ import {
   createSessionDb,
   getDoc,
   insertLedgerRows,
-  putDoc,
   readDb,
   writeDb,
   writeManifestBody,
@@ -42,6 +41,7 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
+import { writeCapture, captureBody } from "../unit/toolkit/helpers/session.ts";
 
 const CREATED = "2020-01-01T00:00:00.000Z";
 const E0 = Date.parse(CREATED);
@@ -211,32 +211,18 @@ const writeRound = (session: string, round: number, completed: boolean) => {
 
 const CAPTURE_PREFIX = ".state/diagnostics/";
 
-/** Stores one capture row named like its former file (`<ref>.json` or `<ref>.json.failure.json`). */
-const storeCapture = (session: string, name: string, body: unknown) => {
-  writeDb(session, (tx) => {
-    putDoc(tx, "diagnostics", `${CAPTURE_PREFIX}${name}`, body);
-  });
-};
-
-const writeCapture = (
+const runCapture = (
   session: string,
   name: string,
-  capture: { start: number; end?: number },
-  phase: string | undefined,
+  times: { start: number; end?: number },
+  call: string,
   invocations: unknown[] = []
 ) => {
-  storeCapture(session, `${name}.json`, {
-    capture: {
-      state: capture.end === undefined ? "opened" : "completed",
-      ...capture,
-    },
-    phases:
-      phase !== undefined && phase !== null && phase !== ""
-        ? [{ key: phase, name: "plan review" }]
-        : [],
-    invocations,
-    reviews: [],
-  });
+  writeCapture(
+    session,
+    `${name}.json`,
+    captureBody(call, { ...times, invocations })
+  );
 };
 
 // A reviewer run without usage is an unpriced unit.
@@ -252,7 +238,6 @@ const FIXTURE_COST =
   1_000_000;
 
 const reviewRun = (subject: string) => ({
-  phase: "review-run-plan",
   subject,
   attempt: 1,
   platform: "claude",
@@ -270,27 +255,27 @@ const writeRoundFixture = (session: string, base: string = session) => {
     writeRound(session, round, round !== 3);
   }
 
-  writeCapture(
+  runCapture(
     session,
     "review-1",
     { start: E0 + 1000, end: E0 + 4000 },
     "review-run-plan",
     [reviewRun(subjectFor(base, 1))]
   );
-  writeCapture(
+  runCapture(
     session,
     "ledger",
     { start: E0 + 2000, end: E0 + 2100 },
     "ledger-append"
   );
-  writeCapture(
+  runCapture(
     session,
     "review-2",
     { start: E0 + 10_000, end: E0 + 12_000 },
     "review-run-plan",
     [reviewRun(subjectFor(base, 2))]
   );
-  writeCapture(
+  runCapture(
     session,
     "review-3",
     { start: E0 + 20_000, end: E0 + 21_000 },
@@ -693,7 +678,7 @@ const tagHostSession = (session: string, name: string, hostId: string) => {
   tagged["host"] = "claude";
   tagged["hostId"] = hostId;
   tagged["hostThread"] = hostThreadOf("claude", hostId, session);
-  storeCapture(session, `${name}.json`, tagged);
+  writeCapture(session, `${name}.json`, tagged);
 };
 
 test("captures from a second host session leave the measurement on the rendering host session only", () => {
@@ -891,11 +876,11 @@ test("Matched comparisons disclose cost scope and basis", async () => {
     now += 10;
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
     const later = Date.parse("2021-01-01T00:00:00.000Z");
-    writeCapture(
+    runCapture(
       generic,
       "run",
       { start: later, end: later + 10 },
-      delegate.phase,
+      "delegate-run",
       [
         {
           ...delegate,
@@ -1038,14 +1023,13 @@ test("a priced delegate unit with transcript-unavailable coverage marks cost par
     const session = makeSession(fx);
     writeRoundFixture(session);
     writeClaudeTranscript(fx, "host-1", [usageLine("a", E0 + 1500, 100, 50)]);
-    writeCapture(
+    runCapture(
       session,
       "delegate",
       { start: E0 + 3000, end: E0 + 3500 },
-      undefined,
+      "delegate-run",
       [
         {
-          phase: "delegate-run",
           attempt: 1,
           platform: "claude",
           model: "m",
@@ -1188,11 +1172,13 @@ test("a corrupt capture marks cost partial and calls and host tokens partial in 
     const session = makeSession(fx);
     writeRoundFixture(session);
     writeClaudeTranscript(fx, "host-1", [usageLine("a", E0 + 1500, 100, 50)]);
-    storeCapture(session, "broken.json", { unexpected: true });
+    writeCapture(session, "broken.json", { unexpected: true });
     const side = measureOne(fx, { session, host: "claude" });
     assert.equal(side.cost.priced, true);
     assert.equal(side.cost.partial, true);
     assert.ok(side.cost.reasons.includes("captures partial"));
+    assert.deepEqual(side.partial, { calls: true, hostTokens: true });
+
     assert.ok(
       side.unavailable.includes("perRound calls partial: captures partial (1)")
     );
@@ -1220,6 +1206,7 @@ test("an unparsed host transcript line marks host tokens partial in the entry an
       "not json",
     ]);
     const side = measureOne(fx, { session, host: "claude" });
+    assert.deepEqual(side.partial, { calls: false, hostTokens: true });
     assert.ok(side.unavailable.includes("hostTokens partial: unparsed lines"));
     const out = path.join(fx.root, "out");
     assert.equal(runSingleSide(fx, session, out).code, 0);
@@ -1336,10 +1323,7 @@ test("a subagent-only note leaves host tokens unflagged while cost stays partial
     const side = measureOne(fx, { session, host: "claude" });
     assert.equal(side.cost.partial, true);
     assert.ok(side.cost.reasons.includes("unparsed lines"));
-    assert.equal(
-      side.unavailable.some((entry) => entry.startsWith("hostTokens partial:")),
-      false
-    );
+    assert.deepEqual(side.partial, { calls: false, hostTokens: false });
     const out = path.join(fx.root, "out");
     assert.equal(runSingleSide(fx, session, out).code, 0);
     assert.match(
@@ -1357,18 +1341,18 @@ test("comparison and report reject the same malformed host model attribution", (
   try {
     const session = makeSession(fx);
     const end = E0 + 2000;
-    writeCapture(session, "work", { start: E0, end }, "review-run-plan");
+    runCapture(session, "work", { start: E0, end }, "review-run-plan");
     writeClaudeTranscript(fx, "host-1", [
       usageLine("host", E0 + 1000, 100, 5, "https://route/m"),
     ]);
     const side = measureOne(fx, { session, host: "claude" });
 
-    const deps = cliDeps({
+    const deps = {
       orchestrator: orchestratorFor("claude"),
       clock: () => end,
       env: { ...fx.env, CLAUDE_CODE_SESSION_ID: "host-1" },
       hostUsageFs: nodeHostUsageFs,
-    });
+    };
 
     const run = sessionFacts(session, foldLedger(session), "measured", {
       manifest: readManifest(session),
@@ -1619,7 +1603,7 @@ test("Efficiency measures keep their denominators and evidence", () => {
       ],
     });
     writeClaudeTranscript(fx, "host-1", [usageLine("host", E0 + 1100, 30, 5)]);
-    writeCapture(
+    runCapture(
       session,
       "work",
       { start: E0 + 1000, end: E0 + 4000 },
@@ -1923,35 +1907,17 @@ const writeResultAt = (
 };
 
 // Capture times here are offsets from session creation.
-const writeTimedCapture = (
-  session: string,
-  name: string,
-  capture: { start: number; end?: number },
-  phases: { key: string; wallMs?: number }[]
-) => {
-  storeCapture(session, `${name}.json`, {
-    capture: {
-      state: capture.end === undefined ? "opened" : "completed",
-      start: E0 + capture.start,
-      ...(capture.end !== undefined && { end: E0 + capture.end }),
-    },
-    phases: phases.map((phase) => ({ name: "plan review", ...phase })),
-    invocations: [],
-    reviews: [],
-  });
-};
-
 const writeCaptureAt = (
   session: string,
   name: string,
-  capture: { start: number; end: number },
-  phase: string | undefined
+  { start, end }: { start: number; end?: number },
+  call = "check-run"
 ) => {
-  writeTimedCapture(
+  runCapture(
     session,
     name,
-    capture,
-    phase === undefined ? [] : [{ key: phase }]
+    { start: E0 + start, ...(end !== undefined && { end: E0 + end }) },
+    call
   );
 };
 
@@ -1986,12 +1952,7 @@ test("whole-run wall clock ends at the latest ledger, capture or result activity
         name: "ledger record latest",
         build: (session) => {
           writeLedgerAt(session, [atOffset(10_000), atOffset(30_000)]);
-          writeCaptureAt(
-            session,
-            "c1",
-            { start: 1000, end: 20_000 },
-            undefined
-          );
+          writeCaptureAt(session, "c1", { start: 1000, end: 20_000 });
         },
         end: 30_000,
         present: [NO_SUCCESS],
@@ -2082,7 +2043,7 @@ test("whole-run wall clock ends at the latest ledger, capture or result activity
         name: "an opened capture after the report is excluded and counted as possible cleanup",
         build: (session) => {
           writeResultAt(session, "report-complete", 1, OK_REPORT, 60_000);
-          writeTimedCapture(session, "c1", { start: 120_000 }, []);
+          writeCaptureAt(session, "c1", { start: 120_000 });
         },
         end: 60_000,
         lowerBound: true,
@@ -2174,7 +2135,7 @@ test("whole-run wall clock ends at the latest ledger, capture or result activity
 
     const trailing = wallSession(fx, cases.length);
     writeResultAt(trailing, "report-complete", 1, OK_REPORT, 60_000);
-    writeTimedCapture(trailing, "c1", { start: 120_000 }, []);
+    writeCaptureAt(trailing, "c1", { start: 120_000 });
 
     assert.match(
       renderComparison(
@@ -2228,7 +2189,7 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
         name: "malformed capture",
         build: (session) => {
           writeLedgerAt(session, [atOffset(10_000)]);
-          storeCapture(session, "bad.json", { notACapture: true });
+          writeCapture(session, "bad.json", { notACapture: true });
         },
         end: 10_000,
         present: [/malformed or unreadable captures: 1/u],
@@ -2237,7 +2198,7 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
         name: "opened capture newer than every other timestamp",
         build: (session) => {
           writeLedgerAt(session, [atOffset(10_000)]);
-          writeTimedCapture(session, "c1", { start: 90_000 }, []);
+          writeCaptureAt(session, "c1", { start: 90_000 });
         },
         end: 90_000,
         present: [/opened captures without an end: 1/u],
@@ -2252,7 +2213,7 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
             "check-run"
           );
 
-          storeCapture(session, "c1.json.failure.json", {
+          writeCapture(session, "c1.json.failure.json", {
             kind: "storage-failure",
             count: 2,
           });
@@ -2430,20 +2391,18 @@ test("a malformed capture or a storage-failure marker marks the summed tool-call
 
   try {
     const timed = (session: string) => {
-      writeTimedCapture(session, "c1", { start: 1000, end: 3000 }, [
-        { key: "check-run", wallMs: 2000 },
-      ]);
+      writeCaptureAt(session, "c1", { start: 1000, end: 3000 });
     };
 
     const malformed = wallSession(fx, 0);
     timed(malformed);
 
-    storeCapture(malformed, "bad.json", { notACapture: true });
+    writeCapture(malformed, "bad.json", { notACapture: true });
 
     const failed = wallSession(fx, 1);
     timed(failed);
 
-    storeCapture(failed, "c1.json.failure.json", {
+    writeCapture(failed, "c1.json.failure.json", {
       kind: "storage-failure",
       count: 1,
     });
@@ -2487,9 +2446,7 @@ test("a side whose capture rows cannot be read counts one malformed scan and is 
   try {
     const session = wallSession(fx, 0);
 
-    writeTimedCapture(session, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run", wallMs: 2000 },
-    ]);
+    writeCaptureAt(session, "c1", { start: 1000, end: 3000 });
     writeDb(session, (tx) => {
       tx.exec("DROP TABLE docs");
     });
@@ -2502,20 +2459,18 @@ test("a side whose capture rows cannot be read counts one malformed scan and is 
   }
 });
 
-test("a capture missing a required array is malformed, gives no timing evidence and marks the duration partial", () => {
+test("a capture without its call is malformed, gives no timing evidence and marks the duration partial", () => {
   const fx = fixture();
 
   try {
     const session = wallSession(fx, 0);
 
-    writeTimedCapture(session, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run", wallMs: 2000 },
-    ]);
+    writeCaptureAt(session, "c1", { start: 1000, end: 3000 });
 
-    storeCapture(session, "c2.json", {
-      capture: { state: "completed", start: E0 + 5000, end: E0 + 90_000 },
-      phases: [{ name: "plan review", key: "check-run", wallMs: 1000 }],
-      reviews: [],
+    writeCapture(session, "c2.json", {
+      start: E0 + 5000,
+      result: { end: E0 + 90_000, outcome: "ok" },
+      invocations: [],
     });
 
     const pair = measureSides(fx, [{ session, host: "claude" }]);
@@ -2540,12 +2495,8 @@ test("summed tool-call duration totals timed phases and flags untimed ones", () 
 
   try {
     const exact = wallSession(fx, 0);
-    writeTimedCapture(exact, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run", wallMs: 1500 },
-    ]);
-    writeTimedCapture(exact, "c2", { start: 4000, end: 7000 }, [
-      { key: "ledger-append", wallMs: 2500 },
-    ]);
+    writeCaptureAt(exact, "c1", { start: 1000, end: 2500 });
+    writeCaptureAt(exact, "c2", { start: 4000, end: 6500 }, "ledger-append");
     const exactSide = measureOne(fx, { session: exact, host: "claude" });
     assert.deepEqual(exactSide.toolCall, { ms: 4000, untimed: 0 });
 
@@ -2554,35 +2505,27 @@ test("summed tool-call duration totals timed phases and flags untimed ones", () 
     assert.deepEqual(noneSide.toolCall, { ms: null, untimed: 0 });
 
     const untimedOnly = wallSession(fx, 2);
-    writeTimedCapture(untimedOnly, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run" },
-    ]);
+    writeCaptureAt(untimedOnly, "c1", { start: 1000 });
     assert.deepEqual(
       measureOne(fx, { session: untimedOnly, host: "claude" }).toolCall,
       { ms: null, untimed: 1 }
     );
 
     const opened = wallSession(fx, 3);
-    writeTimedCapture(opened, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run", wallMs: 2000 },
-    ]);
-    writeTimedCapture(opened, "c2", { start: 5000 }, []);
+    writeCaptureAt(opened, "c1", { start: 1000, end: 3000 });
+    writeCaptureAt(opened, "c2", { start: 5000 });
     assert.deepEqual(
       measureOne(fx, { session: opened, host: "claude" }).toolCall,
       { ms: 2000, untimed: 1 }
     );
 
-    // Two captures that share one phase key merge into one phase; the untimed one stays visible.
+    // Two captures that share one phase key merge into one phase.
     const merged = wallSession(fx, 4);
-    writeTimedCapture(merged, "c1", { start: 1000, end: 3000 }, [
-      { key: "check-run", wallMs: 2000 },
-    ]);
-    writeTimedCapture(merged, "c2", { start: 4000, end: 6000 }, [
-      { key: "check-run" },
-    ]);
+    writeCaptureAt(merged, "c1", { start: 1000, end: 3000 });
+    writeCaptureAt(merged, "c2", { start: 4000, end: 6000 });
     assert.deepEqual(
       measureOne(fx, { session: merged, host: "claude" }).toolCall,
-      { ms: 2000, untimed: 1 }
+      { ms: 4000, untimed: 0 }
     );
 
     const pair = measureSides(fx, [

@@ -1,56 +1,7 @@
-import type { FailureClass } from "../../lib/failure-class.ts";
-import type { JsonObject } from "../../lib/json.ts";
-import type { Cost, CostParts } from "../../lib/pricing.ts";
-import type {
-  DispatchRole,
-  LaunchRecord,
-} from "../../lib/usage/dispatch-role.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
-import type {
-  ActorUsage,
-  CallEvidence,
-  CoverageReason,
-  DelegateResponse,
-  DiagnosticModelUsage,
-  HostUsageFacts,
-  ResponseStage,
-  UsageSource,
-} from "../../lib/usage/rows.ts";
-import type { LifecycleStep } from "../../platforms/types.ts";
-import type {
-  RecoverySelection,
-  ReviewKind,
-  RoundCausePrimary,
-  STEP_BACK_OUTCOMES,
-} from "./types.ts";
-
-export const PHASE_NAMES = [
-  "plan",
-  "plan review",
-  "implementation",
-  "verification",
-  "code review",
-  "design",
-  "design review",
-  "integration review",
-  "delegate",
-] as const;
-
-/** The review machine's halt on a re-raised fix (regression) or a pending rejection re-raised twice (deadlock). */
-interface Escalation {
-  kind: "regression" | "deadlock";
-  ids: readonly string[];
-}
-
-/** Review phases carry the review machine's convergence result (findings re-raised across rounds, any escalation) and the resolved round `cap`. */
-export interface Phase {
-  key: string;
-  name: (typeof PHASE_NAMES)[number];
-  outcome?: string;
-  reraised?: readonly string[];
-  escalation?: Escalation;
-  cap?: number;
-}
+import type { CostParts, CostRange, PricedCost } from "../../lib/pricing.ts";
+import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
+import type { SeverityCounts } from "./diagnostics-facts.ts";
+import type { DispatchTier } from "./report-vocabulary.ts";
 
 /** Key order is severity order. Hosts send the keys; the report renders the labels. */
 export const CATEGORIES = {
@@ -63,373 +14,6 @@ export const CATEGORIES = {
 } as const;
 
 export type Category = keyof typeof CATEGORIES;
-
-export type ModelUsage = DiagnosticModelUsage;
-
-/** `input` is canonical uncached input; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
-export type Usage = ModelUsage & {
-  evidence?: CallEvidence;
-  actors?: ActorUsage[];
-  models?: Record<string, ModelUsage>;
-  reasoningInOutput?: boolean;
-};
-
-/** Tool-call durations can overlap; they do not measure session elapsed time. */
-export interface PhaseFacts {
-  key: string;
-  name: string;
-  outcome?: string;
-  wallMs?: number;
-  driverMs?: number;
-  hostMs?: number;
-  userMs?: number;
-}
-
-/** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
-export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
-export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
-export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
-export const DELEGATE_CHILD_PREFIX = "delegate-child-";
-
-/** The phase key of a review subject. */
-export const reviewKey = (subject: string) => `review-${subject}`;
-
-/** The agent id of a delegate (or its child subagent) from a 16-hex identity hash. */
-export const delegateAgentId = (child: boolean, hash: string) =>
-  `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
-
-/** Whether a value is an actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
-export const isActorAgent = (value: string) => {
-  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
-
-  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
-};
-
-/** Event state vocabularies: the event types derive from them and the sanitizer accepts exactly them. */
-export const ROUTING_STATES = [
-  "next-model",
-  "next-mode",
-  "reserve",
-  "stop",
-] as const;
-
-export const NATIVE_STATES = [
-  "pending",
-  "completed",
-  "invalid",
-  "failed",
-] as const;
-
-export const SLOT_STATES = ["done", "native", "failed"] as const;
-
-/** One launch attempt (`phase` is a phase key; `outcome` is `ok` or a failure class). */
-export type DiagnosticEvent = {
-  subject: string;
-  slot: string;
-  platform?: string;
-  model?: string;
-  effort?: string;
-  attempt: number;
-  targetSlot?: string;
-} & (
-  | { kind: "validation"; outcome: string; surface: "cli" | "native" }
-  | {
-      kind: "routing";
-      cls?: FailureClass;
-      state: (typeof ROUTING_STATES)[number];
-    }
-  | {
-      kind: "native";
-      state: (typeof NATIVE_STATES)[number];
-      replay?: boolean;
-    }
-  | {
-      kind: "slot";
-      cls?: FailureClass;
-      state: (typeof SLOT_STATES)[number];
-      replay?: boolean;
-    }
-);
-
-export type DelegateResponseFacts = DelegateResponse & {
-  stage: ResponseStage;
-  agent?: string;
-};
-
-interface InvocationResponses {
-  usageSource?: UsageSource | undefined;
-  coverage?: readonly CoverageReason[] | undefined;
-  responses?: readonly DelegateResponseFacts[] | undefined;
-}
-
-export const isSessionDelegate = (invocation: InvocationResponses) =>
-  invocation.usageSource !== "stdout" &&
-  invocation.coverage?.includes("transcript unavailable") !== true;
-
-const isObservedResponse = (
-  response: DelegateResponseFacts
-): response is DelegateResponseFacts & { observed: number } =>
-  response.coverage === "complete" && response.observed !== undefined;
-
-export const completeDelegateResponses = (invocation: InvocationResponses) => {
-  const delegates = isSessionDelegate(invocation)
-    ? invocation.responses?.filter((response) => response.role === "delegate")
-    : undefined;
-
-  return delegates !== undefined &&
-    delegates.length > 0 &&
-    delegates.every(isObservedResponse)
-    ? delegates
-    : undefined;
-};
-
-export interface InvocationFacts {
-  dispatchRole?: DispatchRole;
-  agentsDropped?: boolean;
-  phase: string;
-  platform: string;
-  model: string;
-  effort?: string;
-  configuredEffort?: string;
-  mode?: string;
-  surface: "cli" | "native";
-  launched: boolean;
-  durationMs?: number;
-  startMs?: number;
-  endMs?: number;
-  outcome: string;
-  usage?: Usage;
-  usageSource?: UsageSource;
-  reportedModels?: string[];
-  reportedModelAmbiguous?: true;
-  coverage?: CoverageReason[];
-  responses?: DelegateResponseFacts[];
-  superseded?: true;
-  slot?: string;
-  lifecycleSteps?: LifecycleStep[];
-  nudge?: true;
-  wrapUp?: true;
-  routingOutcome?: string;
-  slotState?: (typeof SLOT_STATES)[number];
-  validationOutcome?: string;
-  nativeState?: (typeof NATIVE_STATES)[number];
-  subject?: string;
-  /** The review round that owns `subject`; absent outside review launches. */
-  reviewRound?: number;
-  attempt?: number;
-  targetSlot?: string;
-}
-
-/**
- * `reraised` and `escalation` sit on a review's last round; they are the driver's own convergence result, never a re-derivation.
- * `cap` is the phase's resolved round cap on every round; absent, H2 falls back to `DIAGNOSTIC_THRESHOLDS.reviewRounds`.
- * `cause` is the saved round cause's primary; absent on round 1, older sessions and invalid values.
- */
-export interface ReviewFacts {
-  phase?: string;
-  round: number;
-  accepted: number;
-  rejected: number;
-  recurring?: number;
-  reraised?: readonly string[];
-  escalation?: Escalation;
-  cap?: number;
-  cause?: RoundCausePrimary;
-  /** Findings whose origin is `fix-induced`; present only when nonzero. */
-  fixInduced?: number;
-}
-
-/**
- * Per-review fix-choice counts and step-back outcomes, built from ledger rulings alone.
- * `phase` is the review key `ReviewFacts` uses; `stepBacks` keeps ledger order, repeats included.
- */
-export interface ReviewChoiceFacts {
-  phase: string;
-  proposed: number;
-  alternative: number;
-  stepBacks: { round: number; outcome: (typeof STEP_BACK_OUTCOMES)[number] }[];
-}
-
-/** `calls` is absent when the round has no start; `hostTokens` is absent when host usage is unavailable. */
-export interface RoundWorkload {
-  review: string;
-  round: number;
-  calls?: { total: number; phases: { key: string; count: number }[] };
-  hostTokens?: number;
-  hostTurns?: number;
-  /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
-  hostModels?: Record<string, ModelUsage>;
-  /** Set only when every host row of the round agrees. */
-  hostReasoningInOutput?: boolean;
-  reviewerTurns?: number;
-  /** Reviewer launches without a turn count; a native slot counts as one. */
-  reviewerTurnsUnmeasured?: number;
-  kind?: ReviewKind;
-}
-
-/** One launch of a reviewer row: usage and span, with the row's own platform, model and effort. */
-export type YieldAttempt = Pick<
-  InvocationFacts,
-  | "usage"
-  | "usageSource"
-  | "reportedModels"
-  | "reportedModelAmbiguous"
-  | "coverage"
-  | "startMs"
-  | "endMs"
->;
-
-export interface SeverityCounts {
-  MUST: number;
-  SHOULD: number;
-  CONSIDER: number;
-}
-
-/** A reviewer row: one platform, model and effort, with every launch it ran in the run's review rounds. A tool row has no model, effort or launch. */
-export interface YieldRowFacts {
-  kind: "platform" | "native" | "tool";
-  platform: string;
-  model: string | null;
-  effort: string | null;
-  attempts: YieldAttempt[];
-  /** Review rounds in which the row gave a completed reply. */
-  rounds: number;
-  /** Every finding in the row's own replies, by the severity that reviewer gave. */
-  raised: SeverityCounts;
-}
-
-/**
- * One finding of a round generation. `canonical` is the key of the issue it counts under: its own key, its original's when it is a duplicate, or a later generation's issue that repeats it.
- * `severity` and `ruling` are the canonical issue's; `ruling` is absent unless accepted or rejected. `rows` index `YieldFacts.rows`.
- */
-export interface YieldIssueFacts {
-  key: string;
-  canonical: string;
-  severity: "MUST" | "SHOULD" | "CONSIDER";
-  ruling?: "accepted" | "rejected";
-  rows: number[];
-}
-
-export interface YieldFacts {
-  rows: YieldRowFacts[];
-  issues: YieldIssueFacts[];
-}
-
-/** The run-independent identity of a reviewer row. */
-export const yieldRowKey = (
-  row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
-) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");
-
-export interface RecoveryExecution {
-  ref: string;
-  reused?: number;
-  launched?: number;
-  unresolved?: number;
-}
-
-export interface RunFacts {
-  launches?: LaunchRecord[];
-  recoverySelection?: RecoverySelection;
-  recoveryExecution?: RecoveryExecution;
-  recoverySelections?: (RecoverySelection & { ref: string })[];
-  recoveryExecutions?: RecoveryExecution[];
-  /** One record per host session; hold no raw host id. */
-  hostUsages?: HostUsageFacts[];
-  /** Host sessions the render could not read; adds to the coverage reason `host sessions unread`. */
-  unreadHostSessions?: number;
-  /** Raw usage rows this run holds that another run of the same report also holds; absent when none. */
-  usageCountedOnce?: number;
-  startedAt?: string;
-  /** Full UTC ISO instant of `startedAt`'s source; the date-only `startedAt` stays the pricing day. */
-  startedAtInstant?: string;
-  hosts?: string[];
-  timingScope?: "tool-calls";
-  capture?: {
-    state: "opened" | "completed";
-    start: number;
-    end?: number;
-    storageFailed?: number;
-  };
-  /** Epoch milliseconds from the earliest capture start to the latest recorded end; `lowerBound` when the latest-started capture has no end. */
-  captureSpan?: { start: number; end: number; lowerBound?: true };
-  retroState?:
-    | "missing"
-    | "unreadable"
-    | "malformed"
-    | "invalid"
-    | "empty"
-    | "collected";
-  collection?: {
-    completed?: number;
-    partial?: number;
-    corrupt?: number;
-    unreadable?: number;
-    incomplete?: number;
-    storageFailed?: number;
-  };
-  provenance?: { version?: string; build?: string; config?: JsonObject }[];
-  rejectedTools?: {
-    tool: string;
-    action: string;
-    cls: string;
-    message?: string;
-  }[];
-  relaunches?: number;
-  version?: string;
-  build?: string;
-  os?: string;
-  host?: string;
-  hostThread?: string;
-  hostId?: string;
-  verb?: string;
-  level?: string;
-  pins?: string;
-  config?: JsonObject;
-  outcome?: string;
-  /** `hostWaitMs` is the wait before the failed send; `waitBy` says whether a person or the host held it. */
-  fault?: {
-    effectId?: string;
-    cls: string;
-    hostWaitMs?: number;
-    waitBy?: "user" | "host";
-    driverMs?: number;
-  };
-  phases: PhaseFacts[];
-  invocations: InvocationFacts[];
-  reviews: ReviewFacts[];
-  reviewChoices?: ReviewChoiceFacts[];
-  reviewYield?: YieldFacts;
-  /** Distinct canonical issues of the run's findings, and the `duplicate` rulings that name no finding. */
-  yieldIssues?: { distinct: number; unresolved: number };
-  roundTiming?: {
-    review: string;
-    round: number;
-    /** The saved round's cap; reviews whose rounds all failed have no findings facts to carry it. */
-    cap?: number;
-    slots: {
-      slot: string;
-      /** Reserve slot that served this target slot; omitted when no reserve attempt launched. */
-      responder?: string;
-      attempts: {
-        startMs?: number;
-        endMs?: number;
-        surface?: "cli" | "native";
-        outcome?: string;
-        wrapUp?: true;
-      }[];
-    }[];
-  }[];
-  roundWorkload?: RoundWorkload[];
-  /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */
-  verification?: {
-    cycles: number;
-    durationMs: number;
-    verifiers: number;
-    untimed?: number;
-  };
-  /** Raw `RETRO` items; gated by `retroObservations` at render time. */
-  observations?: unknown;
-}
 
 export interface RetroObservation {
   id: string;
@@ -451,43 +35,6 @@ export const RETRO_REJECTIONS = [
 ] as const;
 
 export type RetroRejection = (typeof RETRO_REJECTIONS)[number];
-
-/**
- * Refusals a host could have avoided by checking a documented precondition before the call: the
- * refusal-reason set for capture and H8. Waits, faults, work outcomes and user-gate stops are excluded.
- * A reason outside this set is not counted; the set is maintained by hand, not checked for completeness.
- */
-export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
-  // Input
-  "invalid-input",
-  "invalid-record",
-  "invalid-review-fix",
-  "usage",
-  "key-conflict",
-  "missing-key",
-  // Record authority
-  "approval-stale",
-  "user-only",
-  // Call order
-  "out-of-scope",
-  "review-required",
-  "checks-required",
-  "verification-required",
-  "unrecorded-change",
-  "wrong-task",
-  "no-open-launch",
-  "no-candidate",
-  "no-pending-integration",
-  "no-integration",
-  "prerequisite-pending",
-  "sync-review-required",
-  "caller-dirty",
-  "caller-moved",
-  "staged-changes",
-  "stale-worktree",
-  "writer-open",
-  "missing-worktree",
-]);
 
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
@@ -527,12 +74,10 @@ export interface Finding {
   sources: FindingSources;
 }
 
-// NOTE: 1843 is the measured CRLF size of references/diagnostics.md with the cause-and-cost item, the triggers for every category and the grounding-round counts.
 export const DIAGNOSTIC_LIMITS = {
   observations: 20,
   fieldBytes: 512,
   reportBytes: 131_072,
-  instructionBytes: 1843,
 } as const;
 
 // NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.
@@ -551,60 +96,6 @@ export const LIST_CAPS = {
   driversMax: 12,
 } as const;
 
-const files = (dir: string, names: readonly string[], ext: string) =>
-  names.map((name) => `${dir}/${name}${ext}`);
-
-/** Dispatch-owned files a finding may name, relative to the skill root; mirrors the shipped tree. */
-// oxfmt-ignore
-export const COMPONENTS: ReadonlySet<string> = new Set([
-  // BEGIN GENERATED: diagnostic components
-  "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","quality-bar","review-coverage","review-rules","self-build","spec-authoring","spec-stage","toolkit","worktree-cleanup"], ".md"),
-  ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
-  "references/pricing.json",
-  ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
-  ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
-  ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
-  "scripts/dispatch.ts",
-  ...files("scripts/lib", ["canonical-markdown","config-types","config","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","node-fs-ext","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
-  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode-db","opencode","read","rows"], ".ts"),
-  "scripts/package.json",
-  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","launch","measure","node-process","opencode-runtime","opencode","os-path","owned-process","probe","process-policy","response","runner","sensitive-paths","types"], ".ts"),
-  ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
-  ...files("scripts/toolkit", ["append-rules","artifacts","bind-path","brief-orchestrator","brief-shared","brief-utility","brief-values","brief-verifier","brief","caller-sync","caller-tree","check","claim-table","claims-lint","cleanup-checkpoint","cleanup-lanes","cleanup-scope","cli-health","cli","commit","confirmations","contained-path","contracts","controller-capture","coverage","delegate","delegated-approval","deliver","delivery-gates","diagnostics-capture","diagnostics","dispatch-rules","doctor","evidence","fanout","findings","fix-commit","fix-review-lite","gates","git","handler","hints","host-config","increments","input","inspection-sync","integrate","integration-state","integration","land","ledger-append","ledger-command","ledger","lint-command","lint","lite-debt","lock","narrow","node-deps","output","plan-view","prompts","proof-view","records","refs","report","repository-reports","review-admission","review-binding","review-capture","review-checkout","review-findings","review-notices","review-packet","review-resume","review-round","review-state","review","session-commands","status","template-blocks","verification-layout","verification-record","verification-state","walkthrough","worktree-cleanup","worktree-control","writers"], ".ts"),
-  ...files("scripts/toolkit/domain", ["blocker","citations","code-symbol","context","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-model","diagnostics-render","diagnostics-types","document-lint","finding-units","fix-review-lite","ids","markdown-structure","plan-changes","plan-criteria","plan-graph","plan-parse","plan-paths","plan-schema","plan-task-map","plan-trace","plan-verification","plan-views","prerequisite-graph","prompt","relative-path","report","sanitize","severity","spec","types"], ".ts"),
-  ...files("scripts/toolkit/fanout", ["cascade","launch","native","reserve","step","store","voice-session","voice","wrap-up"], ".ts"),
-  // END GENERATED: diagnostic components
-]);
-
-export const DASH = "—";
-
-/** `1h 4m 12s` | `45s` | `<1s`; unavailable renders `—`. */
-export const formatDuration = (ms: number | undefined) => {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
-    return DASH;
-  }
-
-  if (ms < 1000) {
-    return "<1s";
-  }
-
-  const s = Math.floor(ms / 1000);
-
-  const h = Math.floor(s / 3600);
-
-  const m = Math.floor((s % 3600) / 60);
-
-  if (h > 0) {
-    return `${h}h ${m}m ${s % 60}s`;
-  }
-
-  return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
-};
-
-/** Marks a visible cell with no meaning, unlike `DASH`, which marks a value that was not measured. */
-export const NA = "n/a";
-
 /** A turn or tool-call total: a sum over units, a lower bound over units with no value, or no value. */
 export type CountValue =
   | { state: "exact"; value: number }
@@ -620,7 +111,7 @@ export interface AgentRow {
   run: number;
   id: string;
   dispatchRole: RoleLabel;
-  cost?: Cost;
+  cost?: PricedCost;
   /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
   costPartial: boolean;
 }
@@ -648,9 +139,7 @@ export type TextValue =
   | { state: "notApplicable" };
 
 /** A cost cell: the priced range, or `unavailable` where the cell prints `—`. */
-export type CostValue =
-  | { low: number; high: number }
-  | { state: "unavailable" };
+export type CostValue = CostRange | { state: "unavailable" };
 
 /** The values of one row of the Role, Tier or Stage table; each field is the value its cell formats. */
 export interface TurnRowValues {
@@ -910,15 +399,6 @@ export interface ReviewHealthValues {
   pastCap: PastCapRowValues[];
   choices: ReviewChoiceRowValues[];
 }
-
-/** The routing tier a role group rolls up to; `unknown` holds subagents and delegates no tier names. */
-export type DispatchTier =
-  | "host"
-  | "utility"
-  | "coding"
-  | "reasoning"
-  | "orchestrator"
-  | "unknown";
 
 /** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
 export interface TierRowValues extends TurnRowValues {

@@ -24,7 +24,7 @@ import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts
 import type { PlatformSpec } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";

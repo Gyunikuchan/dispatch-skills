@@ -22,12 +22,10 @@ if git diff --cached --name-only | grep -qE "$SKILL_PATTERN"; then
   git ls-files -z -- skills/dispatch package.json | git checkout-index -z --stdin --prefix="$staged/"
   node scripts/generate-hashes.ts --root "$staged"
 
-  # Stage the manifest and any regenerated diagnostic component list from the staged tree.
-  for file in skills/dispatch/skill-hashes.json skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts; do
-    git update-index --cacheinfo "100644,$(git hash-object -w "$staged/$file"),$file"
-  done
+  manifest=skills/dispatch/skill-hashes.json
+  git update-index --cacheinfo "100644,$(git hash-object -w "$staged/$manifest"),$manifest"
 
-  # Keep the working-tree copies matching the working tree.
+  # Keep the working-tree manifest matching the working tree.
   node scripts/generate-hashes.ts
 fi
 

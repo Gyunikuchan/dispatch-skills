@@ -3,11 +3,11 @@ import path from "node:path";
 import { GRADES } from "./claim-table.ts";
 import type { ClaimRow } from "./claim-table.ts";
 import type { CoverageState } from "./coverage.ts";
-import { formatDuration } from "./domain/diagnostics-types.ts";
 import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
+import { formatDuration } from "./domain/format.ts";
 import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {

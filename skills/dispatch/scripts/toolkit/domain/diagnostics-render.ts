@@ -1,51 +1,14 @@
-import { formatCost, sumCost } from "../../lib/pricing.ts";
+import { hasText } from "../../lib/json.ts";
+import { formatCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
-import { defined } from "./defined.ts";
-import { measured } from "./diagnostics-gates.ts";
-import { num, pct, sum } from "./diagnostics-heuristics.ts";
-import {
-  appendixPlatformOf,
-  cappedText,
-  configuredModelOf,
-  costNotesOf,
-  coverageRow,
-  delegateCoverageOf,
-  knownSourceNotes,
-  omittedAtCap,
-  rateNotes,
-  timingSlotsOf,
-  unique,
-  totals,
-  hasText,
-  printedSourcesOf,
-  costsOf,
-  responseTableGroups,
-  FOLD_ORDER,
-  foldTable,
-  appendixOutcomeCellOf,
-  appendixPhaseOf,
-  appendixModelOf,
-  reportData,
-  reportModel,
-} from "./diagnostics-model.ts";
-import type {
-  accountingRowsOf,
-  costDriversOf,
-  efficiencyOf,
-  UsageSample,
-  Totals,
-  Unit,
-  Fold,
-  PrintedFinding,
-  Sections,
-} from "./diagnostics-model.ts";
+import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
+import type { costDriversOf } from "./cost-drivers.ts";
+import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
+import { reportData, reportModel } from "./diagnostics-model.ts";
 import {
   CATEGORIES,
-  DASH,
   DIAGNOSTIC_LIMITS,
-  formatDuration,
-  NA,
   RETRO_REJECTIONS,
 } from "./diagnostics-types.ts";
 import type {
@@ -53,7 +16,6 @@ import type {
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
-  SeverityCounts,
   CountValue,
   CostValue,
   Finding,
@@ -62,14 +24,49 @@ import type {
   ReportModel,
   ReviewChurnValues,
   RoleCoverageValues,
-  RunFacts,
   Stake,
   SourceRef,
   TextValue,
+  RecoveryValues,
+  ReviewRoundRowValues,
+  TokenPlatformRowValues,
+  TokenStageRowValues,
+  TurnRowValues,
 } from "./diagnostics-types.ts";
-import { isArtifactReviewKind } from "./ids.ts";
+import { num, pct, DASH, formatDuration, NA } from "./format.ts";
+import {
+  appendixPlatformOf,
+  appendixOutcomeCellOf,
+  appendixPhaseOf,
+  appendixModelOf,
+} from "./invocation-rows.ts";
 import { foldDetails } from "./markdown-structure.ts";
+import { printedSourcesOf } from "./report-findings.ts";
+import type { PrintedFinding } from "./report-findings.ts";
+import {
+  configuredModelOf,
+  FOLD_ORDER,
+  mergePhases,
+  phaseValuesOf,
+} from "./report-sections.ts";
+import type {
+  accountingRowsOf,
+  Fold,
+  Sections,
+  PhaseRow,
+} from "./report-sections.ts";
+import {
+  cappedText,
+  omittedAtCap,
+  unique,
+  costValueOf,
+  shareValueOf,
+} from "./report-values.ts";
+import { responseTableGroups } from "./response-rows.ts";
 import { plural } from "./sanitize.ts";
+import { measured, sum, totals } from "./usage-math.ts";
+import type { Totals } from "./usage-math.ts";
+import type { Unit } from "./usage-units.ts";
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -86,6 +83,18 @@ const folded = (summary: string, body: readonly string[]) => {
 const tableHeader = (columns: readonly string[]) => [
   row(columns.map((column) => column.replace(/^:/u, ""))),
   row(columns.map((column) => (column.startsWith(":") ? "---:" : "---"))),
+];
+
+/** A table whose empty state is one row of `empty` cells. */
+const tableOrEmpty = (
+  columns: readonly string[],
+  rows: readonly string[],
+  empty: string
+) => [
+  ...tableHeader(columns),
+  ...(rows.length > 0
+    ? rows
+    : [row(new Array<string>(columns.length).fill(empty))]),
 ];
 
 const tokenCells = (t: Totals | undefined, prefix = "") =>
@@ -203,14 +212,12 @@ export const ratioText = (ratio: RatioValue) => {
   return `${pct(ratio.value)}${ratio.partial ? " (partial)" : ""}`;
 };
 
-const shareBar = (percent: number | typeof NA | null) => {
-  if (percent === NA) {
-    return NA;
+const shareBar = (share: CountValue) => {
+  if (share.state !== "exact") {
+    return countText(share);
   }
 
-  if (percent === null) {
-    return DASH;
-  }
+  const percent = share.value;
 
   const filled =
     percent >= 1 ? Math.min(10, Math.max(1, Math.round(percent / 10))) : 0;
@@ -218,18 +225,12 @@ const shareBar = (percent: number | typeof NA | null) => {
   return `${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}%`;
 };
 
-const isShortPhase = (r: Sections["phaseRows"][number]) =>
-  !r.pinned &&
-  r.outcome === "ok" &&
-  r.timing[0] !== undefined &&
-  r.timing[0] < 1000;
+const isShortPhase = (r: PhaseRow) =>
+  !r.pinned && r.outcome === "ok" && r.wallMs !== undefined && r.wallMs < 1000;
 
 /** The phases of one run that ended `ok` in under 1 s share one row, which names each; `all phases` and `unattributed phase` are pinned. */
-const foldShortPhases = (
-  rows: Sections["phaseRows"],
-  merge: Sections["mergePhases"]
-) =>
-  rows.flatMap<Sections["phaseRows"][number]>((r) => {
+const foldShortPhases = (rows: readonly PhaseRow[]) =>
+  rows.flatMap<PhaseRow>((r) => {
     if (!isShortPhase(r)) {
       return [r];
     }
@@ -243,7 +244,7 @@ const foldShortPhases = (
     return short[0] === r
       ? [
           {
-            ...merge(short),
+            ...mergePhases(short),
             label: r.label,
             phase: short.map((o) => o.phase).join(", "),
             outcome: "ok",
@@ -252,36 +253,34 @@ const foldShortPhases = (
       : [];
   });
 
-const costText = (units: readonly { cost?: Cost | undefined }[]) =>
-  formatCost(sumCost(costsOf(units)));
+export const costValueText = (cost: CostValue) =>
+  "low" in cost ? formatCost(cost) : DASH;
 
-const USAGE_SOURCES = [
-  "session",
-  "stdout",
-  "stdout fallback",
-  "legacy source unknown",
-  "unmeasured",
-] as const;
+const costText = (cost: Cost | undefined) => costValueText(costValueOf(cost));
 
 const sourceCountsText = (counts: Readonly<Record<string, number>>) =>
-  USAGE_SOURCES.flatMap((source) =>
-    (counts[source] ?? 0) > 0 ? [`${num(counts[source])} ${source}`] : []
+  Object.entries(counts).flatMap(([source, n]) =>
+    n > 0 ? [`${num(n)} ${source}`] : []
   );
 
 // The Coverage cell's counts come from the row's `counts` field; notes text stays beside them.
 const roleCoverageNotesOf = (
   runs: readonly RunFacts[],
-  delegateReasons: readonly string[],
   {
-    role,
+    value: { coverage: counts },
     gaps,
-    counts,
-  }: { role?: string; gaps: ReadonlySet<string>; counts: RoleCoverageValues }
+    reasons,
+  }: {
+    value: { coverage: RoleCoverageValues };
+    gaps: ReadonlySet<string>;
+    reasons: readonly string[];
+  },
+  role?: string
 ) => {
   const notes = [
     ...("state" in counts.sources
       ? []
-      : [...sourceCountsText(counts.sources), ...delegateReasons]),
+      : [...sourceCountsText(counts.sources), ...reasons]),
     ...(role === "delegate" ? [] : [...gaps]),
   ];
 
@@ -308,7 +307,7 @@ const roleCoverageNotesOf = (
   return notes;
 };
 
-const captureSpanText = (span: CountValue) =>
+const spanText = (span: CountValue) =>
   span.state === "exact" || span.state === "lowerBound"
     ? `${span.state === "lowerBound" ? "≥" : ""}${formatDuration(span.value)}`
     : DASH;
@@ -316,13 +315,11 @@ const captureSpanText = (span: CountValue) =>
 const liftedRateNote = (units: readonly Unit[]) => {
   const days = [
     ...new Set(
-      units.flatMap((u) => {
-        const b = u.cost?.rateBasis;
-
-        return b && b.origin === "shipped" && b.match === "generic"
+      basesOf(units).flatMap((b) =>
+        b.origin === "shipped" && b.match === "generic"
           ? [b.effectiveDay ?? "base fallback"]
-          : [];
-      })
+          : []
+      )
     ),
   ].toSorted();
 
@@ -349,7 +346,7 @@ const rebuildCellOf = (
 
   return rebuilds.count === 0
     ? "0"
-    : `${formatCost(rebuilds.cost)} · ${num(rebuilds.count)} · ${formatDuration(rebuilds.longestWaitMs)}`;
+    : `${costText(rebuilds.cost)} · ${num(rebuilds.count)} · ${formatDuration(rebuilds.longestWaitMs)}`;
 };
 
 /** Ranked `## Cost drivers` section: every driver of up to 10, else the rows to 80% cumulative share (5 to 12) and one remainder row with its cost per tier. */
@@ -397,12 +394,12 @@ const costDriverLines = (
           )
         ),
         listText(g.stages.map((s) => `${s.stage} ${shareText(s.share)}`)),
-        formatCost(g.cost),
-        shareBar(drivers.shares[idx] ?? null),
+        costText(g.cost),
+        shareBar(shareValueOf(drivers.shares[idx] ?? null)),
         shareText(drivers.cumulative[idx] ?? null),
         ...(["input", "cacheWrite", "cacheRead", "output"] as const).map(
           (key) => {
-            const part = g.cost.parts?.[key];
+            const part = g.cost.priced ? g.cost.parts?.[key] : undefined;
 
             return part ? costValueText(part) : DASH;
           }
@@ -411,7 +408,7 @@ const costDriverLines = (
         [
           // NOTE: the remainder row is the last row; it names its cost per tier.
           ...(more !== undefined && idx === drivers.display.length - 1
-            ? more.byTier.map((t) => `${t.tier} ${formatCost(t.cost)}`)
+            ? more.byTier.map((t) => `${t.tier} ${costText(t.cost)}`)
             : []),
           ...knownSourceNotes(g.units),
           ...rateNotes(g.units),
@@ -441,35 +438,16 @@ const responseCells = (
   toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
 
-const sampleCells = (samples: UsageSample[]) => {
-  const t = totals(samples);
-
-  return [
-    ...tokenCells(t),
-    t?.reasoning === undefined ? DASH : num(t.reasoning),
-  ];
-};
-
 /** The `<n> failed · <duration>` pair; empty when no attempt failed. */
-const failedText = (recovery: ReturnType<typeof efficiencyOf>["recovery"]) => {
+const failedText = (recovery: RecoveryValues) => {
   const { failedAttempts, failedDriverMs } = recovery;
 
   return (failedAttempts.state === "exact" ||
     failedAttempts.state === "lowerBound") &&
     failedAttempts.value > 0
-    ? ` · ${countText(failedAttempts)} failed · ${captureSpanText(failedDriverMs)}`
+    ? ` · ${countText(failedAttempts)} failed · ${spanText(failedDriverMs)}`
     : "";
 };
-
-export const costValueText = (cost: CostValue) =>
-  "low" in cost
-    ? formatCost({
-        low: cost.low,
-        high: cost.high,
-        priced: true,
-        reasons: new Set(),
-      })
-    : DASH;
 
 /** The review-churn text shared by the Summary and the recovery block; empty with no churn round. */
 const churnText = (churn: ReviewChurnValues) =>
@@ -497,7 +475,7 @@ const criticalMarkOf = (slot: { critical: boolean; lowerBound: boolean }) => {
 };
 
 const roundTimingLines = (
-  rounds: NonNullable<RunFacts["roundTiming"]>,
+  rounds: Sections["timing"],
   limit: number | undefined
 ) => {
   const kept = rounds.slice(0, limit ?? rounds.length);
@@ -517,16 +495,18 @@ const roundTimingLines = (
   ];
 
   for (const round of kept) {
-    for (const slot of timingSlotsOf(round)) {
+    for (const slot of round) {
       lines.push(
         row([
-          round.review,
-          String(round.round),
+          slot.review,
+          String(slot.round),
           slot.slot,
-          formatDuration(slot.startOffsetMs),
-          formatDuration(slot.wallMs),
-          formatDuration(slot.slackMs),
-          slot.unmeasured ?? criticalMarkOf(slot),
+          spanText(slot.startOffsetMs),
+          spanText(slot.wallMs),
+          spanText(slot.slackMs),
+          slot.unmeasured.state === "value"
+            ? slot.unmeasured.value
+            : criticalMarkOf(slot),
         ])
       );
     }
@@ -550,7 +530,7 @@ export const yieldCostText = (
   partial: boolean
 ) => {
   if ("low" in value) {
-    return `${formatCost({ low: value.low, high: value.high, priced: true, reasons: new Set() })}${partial ? " partial" : ""}`;
+    return `${formatCost(value)}${partial ? " partial" : ""}`;
   }
 
   return value.state === "unavailable" ? DASH : NA;
@@ -575,8 +555,6 @@ const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
     ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
     : DASH;
 
-const TIMING_COLS = ["Wall", "Driver", "Host", "User wait"] as const;
-
 const tokenColumns = [
   ":Uncached input",
   ":Cache read",
@@ -586,6 +564,16 @@ const tokenColumns = [
   "Coverage",
   "Cost notes",
   ":Cost",
+];
+
+/** The cells of `tokenColumns`. */
+const tokenRowCells = (r: TokenPlatformRowValues | TokenStageRowValues) => [
+  ...[r.input, r.cacheRead, r.cacheWrite, r.output, r.reasoning].map((n) =>
+    countText(n)
+  ),
+  r.coverage,
+  r.costNotes.join(", ") || DASH,
+  costValueText(r.cost),
 ];
 
 const responseColumns = [
@@ -679,25 +667,21 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
   ]);
 
 /** The sections below the Summary, formatted from `sectionsOf` per fold. */
-// oxlint-disable-next-line eslint/complexity -- section text branches per run count, fault presence, and fold state.
+// oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
-  runs: readonly RunFacts[],
-  efficiency: ReturnType<typeof efficiencyOf>,
-  s: Sections,
+  {
+    runs,
+    responses,
+    noLabel,
+    recovery: { values: recovery },
+    sections: s,
+  }: ReturnType<typeof reportData>,
   metadataLines: readonly string[]
 ) => {
   const singleRun = runs.length === 1;
 
-  const notes = runs.flatMap((run, index) =>
-    run.fault
-      ? [
-          `- Run ${index + 1} fault: \`${run.fault.cls}\`${run.fault.effectId === undefined || run.fault.effectId === "" ? "" : ` in \`${run.fault.effectId}\``}; ${run.fault.waitBy === "user" ? "user" : "host"} wait ${formatDuration(run.fault.hostWaitMs)}; driver ${formatDuration(run.fault.driverMs)}.`,
-        ]
-      : []
-  );
-
-  const showTiming = TIMING_COLS.map((_, idx) =>
-    s.phaseRows.some((r) => r.timing[idx] !== undefined)
+  const showWall = runs.some((run) =>
+    run.phases.some((p) => p.wallMs !== undefined)
   );
 
   const yieldLines = s.yieldEntries.map(yieldLineOf);
@@ -713,15 +697,13 @@ const sectionText = (
       : `- Step-backs: ${label}: ${cappedText({ kept: choice.steps.map((st) => `R${st.round} ${st.outcome}`), omitted: choice.omittedEntries })}`;
   };
 
-  const choiceBullets = [
-    ...s.choiceLines.flatMap((line) =>
-      s.keptChoices.has(line) ? [choiceLineOf(line.row)] : []
-    ),
+  const choiceBullets = (choices: readonly ReviewChoiceRowValues[]) => [
+    ...choices.map(choiceLineOf),
     ...capMarkerLines("- Fix choices:", s.omitted.fixChoiceLines),
     ...capMarkerLines("- Step-backs:", s.omitted.stepBackLines),
   ];
 
-  const healthRows = s.roundRows.map((v) =>
+  const healthRowOf = (v: ReviewRoundRowValues) =>
     row([
       ...(singleRun ? [] : [String(v.run)]),
       v.review,
@@ -732,23 +714,23 @@ const sectionText = (
       countText(v.accepted),
       countText(v.rejected),
       countText(v.recurring),
-    ])
-  );
+    ]);
 
   const reviewHealth = (fold: Fold) => {
     if (!s.hasReviewHealth) {
       return [];
     }
 
+    const health = s.reviewHealthValues(fold);
+    const choices = choiceBullets(health.choices);
     const out: string[] = ["## Review health", ""];
 
-    if (s.roundRows.length) {
-      const { reviewHeader } = s;
+    if (health.rounds > 0) {
       out.push(
-        `- ${plural(reviewHeader.reviews, "review")} · ${plural(reviewHeader.rounds, "round")} · Host turns ${countText(reviewHeader.hostTurns)} · Reviewer turns ${countText(reviewHeader.reviewerTurns)}`,
-        ...s.pastCapCut.kept.map(pastCapLineOf),
-        ...capMarkerLines("- Rounds past cap:", s.pastCapCut.omitted),
-        ...choiceBullets,
+        `- ${plural(health.reviews, "review")} · ${plural(health.rounds, "round")} · Host turns ${countText(health.hostTurns)} · Reviewer turns ${countText(health.reviewerTurns)}`,
+        ...health.pastCap.map(pastCapLineOf),
+        ...capMarkerLines("- Rounds past cap:", s.omitted.roundsPastCapLines),
+        ...choices,
         "",
         ...tableHeader([
           ...(singleRun ? [] : ["Run"]),
@@ -761,14 +743,14 @@ const sectionText = (
           ":Rejected",
           ":Recurring",
         ]),
-        ...healthRows.slice(0, fold.health),
-        ...foldNote(fold.health, healthRows.length, "review round rows"),
+        ...health.roundRows.map(healthRowOf),
+        ...foldNote(fold.health, health.rounds, "review round rows"),
         ""
       );
     }
 
-    if (!s.roundRows.length && choiceBullets.length) {
-      out.push(...choiceBullets, "");
+    if (health.rounds === 0 && choices.length > 0) {
+      out.push(...choices, "");
     }
 
     if (yieldLines.length) {
@@ -794,7 +776,7 @@ const sectionText = (
           "Notes",
         ]),
         ...yieldLines.slice(0, fold.yield),
-        yieldTotalLineOf(s.yieldTotal),
+        yieldTotalLineOf(health.yieldTotal),
         ...foldNote(fold.yield, yieldLines.length, "yield rows"),
         ""
       );
@@ -804,7 +786,7 @@ const sectionText = (
   };
 
   const groundingLines = () => {
-    if (!s.groundingCut.kept.length) {
+    if (s.groundingValues.length === 0) {
       return [];
     }
 
@@ -818,18 +800,18 @@ const sectionText = (
         "Assessment",
         "Proposed change",
       ]),
-      ...s.groundingCut.kept.map((g) =>
+      ...s.groundingValues.map((g) =>
         row([
           ...(singleRun ? [] : [String(g.run)]),
-          g.id.slice("grounding-".length),
+          g.phase,
           g.evidence,
-          g.impact,
-          g.proposedFix,
+          g.assessment,
+          g.proposedChange,
         ])
       ),
-      ...(s.groundingCut.omitted === 0
+      ...(s.omitted.groundingRows === 0
         ? []
-        : ["", omittedAtCap(s.groundingCut.omitted)]),
+        : ["", omittedAtCap(s.omitted.groundingRows)]),
       "",
     ];
   };
@@ -840,50 +822,37 @@ const sectionText = (
       "",
       "### Tokens by platform",
       "",
-      ...tableHeader(["Platform", ...tokenColumns]),
-      ...(s.platformRows.length
-        ? foldTable(s.platformRows, fold.platform, s.mergePlatforms).map((r) =>
-            row([
-              r.platform,
-              ...sampleCells(r.samples),
-              [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
-              [...r.costNotes, ...rateNotes(r.units)].join(", ") || DASH,
-              costText(r.units),
-            ])
-          )
-        : [row(new Array<string>(9).fill(DASH))]),
+      ...tableOrEmpty(
+        ["Platform", ...tokenColumns],
+        s
+          .platformValues(fold)
+          .map((r) => row([r.platform, ...tokenRowCells(r)])),
+        DASH
+      ),
       "",
       "### Tokens by stage",
       "",
       "Host/subagent stages are time-derived; delegates recorded.",
       "",
-      ...tableHeader([
-        "Stage",
-        "Platform",
-        "Role",
-        "Model",
-        "Effort",
-        ...tokenColumns,
-      ]),
-      ...(s.tokenRows.length
-        ? foldTable(s.tokenRows, fold.stage, s.mergeStages).map((entry) =>
+      ...tableOrEmpty(
+        ["Stage", "Platform", "Role", "Model", "Effort", ...tokenColumns],
+        s
+          .stageValues(fold)
+          .map((r) =>
             row([
-              entry.stage,
-              entry.platform,
-              entry.role,
-              configuredModelOf(entry.model, entry.configured, entry.advisor),
-              entry.effort,
-              ...sampleCells(entry.samples),
-              coverageRow(entry),
-              costNotesOf(entry).join(", ") || DASH,
-              costText(entry.units),
+              r.stage,
+              r.platform,
+              r.role,
+              r.model,
+              r.effort.state === "value" ? r.effort.value : DASH,
+              ...tokenRowCells(r),
             ])
-          )
-        : [row(new Array<string>(13).fill(DASH))]),
+          ),
+        DASH
+      ),
     ]);
 
   const tier2Efficiency = (fold: Fold) => {
-    const { recovery } = efficiency;
     const kept = s.responseAgentRows.slice(0, fold.responses);
     const showRecovery = fold.responses === undefined || fold.responses > 0;
 
@@ -892,8 +861,8 @@ const sectionText = (
         ? [
             `- CLI recovery: ${recovery.coverage}${failedText(recovery)}`,
             ...Object.entries(recovery.byCause).map(
-              ([cause, { count, cost }]) =>
-                `  - ${cause} · ${count} launches · ${cost ? formatCost({ ...cost, priced: true, reasons: new Set() }) + (cost.partial ? " (partial)" : "") : DASH} · driver ${captureSpanText(defined(recovery.causeDriverMs[cause]))}`
+              ([cause, { count, cost, partial, driverMs }]) =>
+                `  - ${cause} · ${count} launches · ${costValueText(cost)}${partial ? " (partial)" : ""} · driver ${spanText(driverMs)}`
             ),
             ...churnLines(recovery.reviewChurn),
             "",
@@ -902,7 +871,7 @@ const sectionText = (
       "### Context efficiency by stage and role",
       "",
       ...tableHeader(["Stage", "Role", ...responseColumns]),
-      ...responseTableGroups(efficiency.responses, false).map((entry) =>
+      ...responseTableGroups(responses, false).map((entry) =>
         row([entry.stage, entry.role, entry.basis, ...responseCells(entry)])
       ),
       "",
@@ -927,7 +896,7 @@ const sectionText = (
           entry.agent ?? DASH,
           entry.dispatchRole,
           entry.model.state === "value" ? entry.model.value : DASH,
-          formatCost(entry.cost),
+          costText(entry.cost),
           entry.basis,
           ...responseCells(entry),
           countText(entry.tokens),
@@ -942,7 +911,7 @@ const sectionText = (
           ]
         : []),
       "",
-      `Agents with no label: ${countText(efficiency.agents.noLabel)}.`,
+      `Agents with no label: ${countText(noLabel)}.`,
     ]);
   };
 
@@ -958,30 +927,24 @@ const sectionText = (
         ...(singleRun ? [] : ["Run"]),
         "Phase",
         "Outcome",
-        ...TIMING_COLS.flatMap((column, index) =>
-          showTiming[index] === true ? [`:${column}`] : []
-        ),
+        ...(showWall ? [":Wall"] : []),
         ":Launches",
         ":Coverage",
         ":Cost",
       ]),
-      ...foldShortPhases(
-        foldTable(s.phaseRows, fold.phase, s.mergePhases, (r) => r.pinned),
-        s.mergePhases
-      ).map((r) =>
-        row([
+      ...foldShortPhases(s.phaseRows(fold)).map((r) => {
+        const value = phaseValuesOf(r);
+
+        return row([
           ...(singleRun ? [] : [r.label]),
-          r.phase,
+          value.phase,
           r.outcome ?? DASH,
-          ...r.timing
-            .filter((_, idx) => showTiming[idx] === true)
-            .map(formatDuration),
-          String(r.items.length),
-          delegateCoverageOf(r.items),
-          costText(r.units),
-        ])
-      ),
-      ...(notes.length ? ["", ...notes] : []),
+          ...(showWall ? [spanText(value.wallMs)] : []),
+          String(value.invocations),
+          value.coverage,
+          costValueText(value.cost),
+        ]);
+      }),
       "",
     ];
 
@@ -993,19 +956,14 @@ const sectionText = (
       const storageFailed =
         sum(runs.map((run) => run.collection?.storageFailed)) ?? 0;
 
-      const eligible = workload.filter((round) =>
-        isArtifactReviewKind(round.kind)
-      );
-
-      const over = eligible.filter(
-        (round) => (round.calls?.total ?? 0) > 10 || (round.hostTurns ?? 0) > 25
-      );
+      const eligible = workload.filter((round) => round.budgeted);
+      const over = eligible.filter((round) => round.overBudget);
 
       let overText = "";
 
       if (fold.workload === undefined) {
         overText = over
-          .map((round) => `${round.review} round ${round.round}`)
+          .map(({ value }) => `${value.review} round ${value.round}`)
           .join(", ");
       } else if (over.length > 0) {
         overText = plural(over.length, "round");
@@ -1017,16 +975,12 @@ const sectionText = (
         ...tableHeader(["Review", ":Round", "Toolkit calls", ":Host tokens"]),
         ...workload
           .slice(0, fold.workload)
-          .map((round) =>
+          .map(({ value, callsByPhase }) =>
             row([
-              round.review,
-              String(round.round),
-              round.calls
-                ? `${num(round.calls.total)}${round.calls.phases.length ? `: ${round.calls.phases.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`
-                : DASH,
-              round.calls && round.hostTokens !== undefined
-                ? num(round.hostTokens)
-                : DASH,
+              value.review,
+              String(value.round),
+              `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
+              countText(value.hostTokens),
             ])
           ),
         "",
@@ -1146,13 +1100,11 @@ const appendix = (runs: readonly RunFacts[]) => {
 
   for (const [index, run] of runs.entries()) {
     lines.push(
-      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${run.pins ?? DASH} · ${run.outcome ?? DASH}.`,
+      `Run ${index + 1}: ${run.verb ?? DASH} · ${run.level ?? DASH} · pins ${DASH} · ${run.outcome ?? DASH}.`,
       ""
     );
 
-    for (const snapshot of run.provenance ?? [
-      { version: run.version, build: run.build, config: run.config },
-    ]) {
+    for (const snapshot of run.provenance ?? [{}]) {
       if (
         !hasText(snapshot.version) &&
         !hasText(snapshot.build) &&
@@ -1313,7 +1265,7 @@ export const renderDiagnostics = (
   const data = reportData(input, pricer);
   const { runs, retro, findings, cover, summaryValues } = data;
   const { total, rateBasis } = cover;
-  const { recovery } = data.efficiency;
+  const recovery = data.recovery.values;
   const collected = retro.filter((r) => r !== undefined);
 
   const retroRejections = RETRO_REJECTIONS.flatMap((reason) => {
@@ -1337,7 +1289,7 @@ export const renderDiagnostics = (
   );
 
   const metadataLines = [
-    `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{ version: run.version, build: run.build }]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
+    `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{}]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
     `- Host: ${hostsText} · OS: ${osText}`,
     ...(pricer
       ? [
@@ -1364,16 +1316,9 @@ export const renderDiagnostics = (
     toolkitCallsText = `Review-window toolkit calls ${countText(summaryValues.toolkitCalls)} (excl. report/diagnostics)`;
   }
 
-  const wasteCostText = recovery.wasteCost
-    ? `${formatCost({ ...recovery.wasteCost, priced: true, reasons: new Set() })}${recovery.wasteCost.partial ? " (partial)" : ""}`
-    : DASH;
+  const { waste } = summaryValues;
 
-  const noShareText = data.zeroWasteShare ? NA : DASH;
-
-  const wasteShareText =
-    recovery.wasteShare === null
-      ? noShareText
-      : `${pct(recovery.wasteShare)}${recovery.wastePartial ? " (partial)" : ""}`;
+  const wasteText = `${costValueText(waste.cost)}${waste.costPartial ? " (partial)" : ""} · share ${ratioText(waste.share)}`;
 
   // The columns after the first of the Role, Tier and Stage tables.
   const spendColumns = [
@@ -1389,23 +1334,19 @@ export const renderDiagnostics = (
 
   const spendRow = (
     label: string,
-    share: Parameters<typeof shareBar>[0],
-    g:
-      | (typeof data.roleGroups)[number]
-      | (typeof data.tierGroups)[number]
-      | (typeof data.stageGroups)[number],
+    value: TurnRowValues,
     coverage: string,
     limited?: boolean
   ) =>
     row([
       label,
-      shareBar(share),
-      formatCost(g.cost),
-      g.hasUsage ? num(g.tokens) : DASH,
-      ratioText(g.cacheHit),
-      countText(g.userTurns),
-      countText(g.llmTurns, limited),
-      toolCellOf(g.toolCalls, g.toolTurns, limited),
+      shareBar(value.share),
+      costValueText(value.cost),
+      countText(value.tokens),
+      ratioText(value.cacheHit),
+      countText(value.userTurns),
+      countText(value.llmTurns, limited),
+      toolCellOf(value.toolCalls, value.toolTurns, limited),
       coverage,
     ]);
 
@@ -1443,10 +1384,10 @@ export const renderDiagnostics = (
       ...labelled("Level", summaryValues.level),
       `Host: ${hostsText}`,
       `OS: ${osText}`,
-      `Capture span: ${captureSpanText(summaryValues.captureSpanMs)}`,
-      `Toolkit time: ${captureSpanText(summaryValues.toolkitMs)}`,
+      `Capture span: ${spanText(summaryValues.captureSpanMs)}`,
+      `Toolkit time: ${spanText(summaryValues.toolkitMs)}`,
     ].join(" · ")}`,
-    `- Estimated cost ${pricer ? formatCost(total) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
+    `- Estimated cost ${pricer ? costText(total) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
     "- Cost is a list-price equivalent: a subscription or free-tier launch shows a cost that was not billed.",
     `- Cache rebuilds (host and subagents): ${rebuildsText()}`,
     `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
@@ -1475,33 +1416,30 @@ export const renderDiagnostics = (
   const churn = churnText(recovery.reviewChurn);
 
   const tierLines = (fold: Fold) =>
-    data.tierGroups.length === 0
+    data.tierRows.length === 0
       ? []
       : [
           "### Spend & Turns by Tier",
           "",
           ...tableHeader(["Tier", ...spendColumns]),
-          ...data.tierGroups.slice(0, fold.tiers).map((g, i) => {
+          ...data.tierRows.slice(0, fold.tiers).map((r) => {
+            const { value } = r;
+
             const notes = [
-              ...roleCoverageNotesOf(runs, g.reasons, {
-                role: g.tier,
-                gaps: g.gaps,
-                counts: g.counts,
-              }),
-              ...(g.limited ? ["limited"] : []),
+              ...roleCoverageNotesOf(runs, r, value.tier),
+              ...(value.limited ? ["limited"] : []),
             ];
 
             return spendRow(
-              g.label,
-              data.tierShares[i] ?? null,
-              g,
+              value.label,
+              value,
               [
-                g.roles.join(" / "),
+                value.roles.join(" / "),
                 ...(notes.length ? [notes.join(", ")] : []),
               ].join(" · ")
             );
           }),
-          ...foldNote(fold.tiers, data.tierGroups.length, "tier rows"),
+          ...foldNote(fold.tiers, data.tierRows.length, "tier rows"),
           "",
         ];
 
@@ -1562,21 +1500,20 @@ export const renderDiagnostics = (
 
   const leadTail = (fold: Fold, keep: number, appendixPrinted: boolean) => [
     ...recoveryLines(runs),
-    `- Waste / recovery: ${wasteCostText} · share ${wasteShareText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
+    `- Waste / recovery: ${wasteText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
     ...warnings,
     "",
     ...findingLines(keep, appendixPrinted),
     "### Spend & Turns by Role",
     "",
     ...tableHeader(["Role", ...spendColumns]),
-    ...data.roleGroups.map((g, i) =>
+    ...data.roleRows.map((r) =>
       spendRow(
-        g.label,
-        data.roleShares[i] ?? null,
-        g,
+        r.value.label,
+        r.value,
         [
-          ...roleCoverageNotesOf(runs, cover.delegateReasons, g),
-          ...(g.limited ? ["limited"] : []),
+          ...roleCoverageNotesOf(runs, r, r.value.role),
+          ...(r.value.limited ? ["limited"] : []),
         ].join(", ") || "no recorded launches"
       )
     ),
@@ -1590,32 +1527,24 @@ export const renderDiagnostics = (
           "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
           "",
         ]),
-    ...tableHeader(["Stage", ...spendColumns]),
-    ...(data.stageGroups.length
-      ? data.stageGroups.map((g, i) =>
-          spendRow(
-            g.stage,
-            data.stageShares[i] ?? null,
-            g,
-            roleCoverageNotesOf(runs, g.reasons, {
-              gaps: g.gaps,
-              counts: g.counts,
-            }).join(", ") || "none",
-            g.limited
-          )
+    ...tableOrEmpty(
+      ["Stage", ...spendColumns],
+      data.stageRows.map((r) =>
+        spendRow(
+          r.value.stage,
+          r.value,
+          roleCoverageNotesOf(runs, r).join(", ") || "none",
+          r.value.limited
         )
-      : [row(new Array<string>(spendColumns.length + 1).fill(NA))]),
+      ),
+      NA
+    ),
     "",
     ...verificationLine(runs),
     ...costDriverLines(data.drivers, data.allUnits),
   ];
 
-  const sections = sectionText(
-    runs,
-    data.efficiency,
-    data.sections,
-    metadataLines
-  );
+  const sections = sectionText(data, metadataLines);
 
   const tail = appendix(runs);
   const { counts } = data;

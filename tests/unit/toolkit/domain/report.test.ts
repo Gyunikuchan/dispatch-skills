@@ -4,19 +4,19 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import {
-  retroObservations,
-  sanitizeFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   CATEGORIES,
   Finding,
-  InvocationFacts,
-  RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   REVIEW_TAGS_BY_KIND,
   collectFindings,
@@ -118,8 +118,7 @@ const invocation = (overrides: Partial<InvocationFacts> = {}) =>
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
-    version: "0.7.1",
-    build: "ab".repeat(32),
+    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
     host: "claude",
     verb: "review",
@@ -131,9 +130,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
         name: "code review",
         outcome: "complete",
         wallMs: 3_723_000,
-        driverMs: 45_000,
-        hostMs: 60_000,
-        userMs: 400,
       },
     ],
     invocations: [invocation()],
@@ -2278,8 +2274,8 @@ const cappedRounds = (
     ...(i === count - 1 && last),
   }));
 
-test("diagnostics amendment convergence: cap screening, reraises, escalations and wording", () => {
-  // diagnostics amendment convergence: evaluates caps, reraises, and escalations
+test("diagnostics amendment convergence: cap screening, reraises and wording", () => {
+  // diagnostics amendment convergence: evaluates caps and reraises
   {
     assert.deepEqual(
       only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
@@ -2330,45 +2326,6 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
       /1 finding re-raised across rounds \(R1-F001\)/u
     );
 
-    for (const kind of ["regression", "deadlock"] as const) {
-      const escalationOnly = assertStructure(
-        only(
-          heuristics(
-            facts({
-              reviews: [
-                {
-                  phase: "review",
-                  round: 4,
-                  accepted: 1,
-                  rejected: 0,
-                  cap: 3,
-                  escalation: { kind, ids: ["R1-F001"] },
-                },
-              ],
-            })
-          ),
-          "H2"
-        )[0],
-        "review-convergence"
-      );
-
-      assert.match(
-        escalationOnly.evidence,
-        kind === "deadlock"
-          ? /continued past the cap \(3\)/u
-          : /regression escalation \(R1-F001\)/u
-      );
-    }
-
-    assert.match(
-      assertStructure(
-        only(heuristics(facts({ reviews: acceptedRounds(3) })), "H2")[0],
-        "review-convergence"
-      ).evidence,
-      /code review: 3 rounds\./u,
-      "an absent cap uses the fallback threshold"
-    );
-
     const twoRoundReraised = assertStructure(
       only(
         heuristics(
@@ -2394,35 +2351,9 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
       twoRoundReraised.evidence,
       /code review: 2 rounds; 1 finding re-raised across rounds \(R1-F001\)\./u
     );
-
-    const twoRoundEscalated = assertStructure(
-      only(
-        heuristics(
-          facts({
-            reviews: [
-              { phase: "review", round: 1, accepted: 1, rejected: 0 },
-              {
-                phase: "review",
-                round: 2,
-                accepted: 0,
-                rejected: 0,
-                escalation: { kind: "regression", ids: ["R1-F001"] },
-              },
-            ],
-          })
-        ),
-        "H2"
-      )[0],
-      "review-convergence"
-    );
-
-    assert.match(
-      twoRoundEscalated.evidence,
-      /code review: 2 rounds; regression escalation \(R1-F001\)\./u
-    );
   }
 
-  // H2 wording separates designed continuation, cap arrival, and deadlock
+  // H2 wording names continuation past the cap
   {
     const h2 = (reviews: RunFacts["reviews"]) =>
       assertStructure(
@@ -2430,50 +2361,8 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
         "review-convergence"
       );
 
-    const capEnded = [1, 2, 3].map((round) => ({
-      phase: "review",
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 3,
-      ...(round === 3 && {
-        escalation: { kind: "deadlock" as const, ids: ["R3-F001"] },
-      }),
-    }));
-
-    const findingCap = assertStructure(
-      only(heuristics(facts({ reviews: capEnded })), "H2")[0],
-      "review-convergence"
-    );
-
-    assert.match(findingCap.evidence, /cap reached/u);
-    assert.doesNotMatch(findingCap.evidence, /deadlock/u);
-    assert.match(findingCap.proposedFix, /step-back/u);
-    assert.doesNotMatch(findingCap.proposedFix, /Raise the round cap/u);
-
-    const deadlocked = [1, 2, 3].map((round) => ({
-      phase: "review",
-      round,
-      accepted: 1,
-      rejected: 0,
-      cap: 3,
-      ...(round === 3 && {
-        reraised: ["R1-F001"],
-        escalation: { kind: "deadlock" as const, ids: ["R1-F001"] },
-      }),
-    }));
-
-    const findingDeadlock = assertStructure(
-      only(heuristics(facts({ reviews: deadlocked })), "H2")[0],
-      "review-convergence"
-    );
-
-    assert.match(findingDeadlock.evidence, /deadlock escalation \(R1-F001\)/u);
-    assert.doesNotMatch(findingDeadlock.evidence, /cap reached/u);
-
     const continued = h2(cappedRounds(4, { reraised: ["R1-F001"] }));
     assert.match(continued.evidence, /continued past the cap \(3\)/u);
-    assert.doesNotMatch(continued.evidence, /cap reached/u);
     assert.doesNotMatch(continued.proposedFix, /raise the (?<g1>round )?cap/iu);
     assert.equal(
       continued.impact,
@@ -2482,18 +2371,6 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
     assert.equal(
       continued.proposedFix,
       "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it."
-    );
-
-    const deadlockPast = h2(
-      cappedRounds(4, { escalation: { kind: "deadlock", ids: ["R1-F001"] } })
-    );
-
-    assert.match(deadlockPast.evidence, /continued past the cap \(3\)/u);
-    assert.match(deadlockPast.evidence, /deadlock escalation \(R1-F001\)/u);
-    assert.doesNotMatch(deadlockPast.evidence, /cap reached/u);
-    assert.doesNotMatch(
-      deadlockPast.proposedFix,
-      /raise the (?<g2>round )?cap/iu
     );
   }
 

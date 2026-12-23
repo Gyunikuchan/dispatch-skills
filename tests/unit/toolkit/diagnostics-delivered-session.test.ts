@@ -28,6 +28,7 @@ import {
   sessionFixture,
   writeCapture,
   writeJson,
+  captureBody,
 } from "./helpers/session.ts";
 
 const PLAN = [
@@ -246,16 +247,18 @@ const capture = (
   end: number,
   launches: { role: string; file: string }[]
 ) => {
-  writeCapture(session, `${name}.json`, {
-    host: "claude",
-    hostId: HOST,
-    hostThread: hostThreadOf("claude", HOST, session),
-    capture: { state: "completed", start, end },
-    phases: [],
-    invocations: [],
-    reviews: [],
-    launches,
-  });
+  writeCapture(
+    session,
+    `${name}.json`,
+    captureBody("lint-run", {
+      start,
+      end,
+      host: "claude",
+      hostId: HOST,
+      hostThread: hostThreadOf("claude", HOST, session),
+      launches,
+    })
+  );
 };
 
 const posix = (file: string) => file.split(path.sep).join("/");

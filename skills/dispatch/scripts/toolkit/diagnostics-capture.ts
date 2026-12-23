@@ -10,61 +10,33 @@ import {
 } from "../lib/integrity.ts";
 import { isRecord } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import {
-  getDoc,
-  listDocs,
-  putDoc,
-  readDb,
-  writeDb,
-} from "../lib/session-db.ts";
+import { getDoc, putDoc, readDb, writeDb } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { hostSessionId } from "../lib/session.ts";
-import type {
-  DispatchRole,
-  LaunchRecord,
-  LaunchRole,
-} from "../lib/usage/dispatch-role.ts";
+import type { DispatchRole } from "../lib/usage/dispatch-role.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
-import {
-  opt,
-  recoveryRef,
-  refusalMessage,
-  token,
-  normalizeUsage,
-  sanitizeFacts,
-} from "./domain/diagnostics-gates.ts";
+import type { CaptureRecord } from "./capture-store.ts";
+import { callStageOf, captureWriter, readCapture } from "./capture-store.ts";
+import { opt } from "./domain/defined.ts";
 import {
   delegateAgentId,
   REFUSED_REQUESTS,
-} from "./domain/diagnostics-types.ts";
-import type { RunFacts } from "./domain/diagnostics-types.ts";
+} from "./domain/diagnostic-events.ts";
+import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
+import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
+import { recoveryRef, refusalMessage } from "./domain/diagnostics-gates.ts";
+import { normalizeUsage } from "./domain/diagnostics-usage.ts";
 import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { CliDeps, HandlerResult } from "./handler.ts";
-import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { recoveryTargetHash } from "./review-state.ts";
 
-export const CAPTURE_FAILURE_SUFFIX = ".failure.json";
-
-/** Largest stored capture body, in UTF-8 bytes, that recovery reads. */
-const MAX_RECOVERY_BYTES = 128 * 1024;
-
-/** Docs keys keep the session-relative name each record had as a file. */
-const CAPTURE_PREFIX = `${STATE_DIR}/diagnostics/`;
 const BUILD_CACHE_KEY = `${STATE_DIR}/build-cache.json`;
-
-const captureKey = (ref: string) => `${CAPTURE_PREFIX}${ref}.json`;
-
-/** Every capture row of the session with its file-style name (`<ref>.json` or `<ref>.json.failure.json`) and parsed body, in name order; a failed read throws. */
-export const listCaptureRows = (session: string) =>
-  readDb(session, (db) => listDocs(db, "diagnostics", CAPTURE_PREFIX))
-    .map(({ key, body }) => ({ name: key.slice(CAPTURE_PREFIX.length), body }))
-    .filter(({ name }) => name.endsWith(".json"));
 
 // Diagnostics are optional evidence: a capture failure never changes a workflow outcome.
 const contained = <T>(body: () => T | undefined): T | undefined => {
@@ -153,37 +125,267 @@ const cachedBuild = (session: string, skillRoot: string) => {
   return build;
 };
 
-// Runner metadata is trusted past this check; `collect` contains any malformed row.
-const isInvocationRow = (value: unknown): value is Invocation =>
-  Boolean(value) && typeof value === "object";
-
 /** Diagnostics state for the host pointer; an unreadable or invalid config reads as off, since `doctor` reports it as `config-invalid`. */
 export const diagnosticsOn = (skillRoot: string) =>
   contained(() => diagnosticsEnabled(skillRoot)) ?? false;
 
-// The host stage a runner call reports; review calls map by their review kind.
-const hostStageOf = (
-  tool: string,
-  action: string,
-  kind: string | undefined
-): HostStage => {
-  if (tool === "delegate") {
-    return "delegate";
+const buildSnapshot = (session: string, skillRoot: string) =>
+  contained(() => {
+    const version = readVersion(skillRoot);
+
+    return {
+      ...(version !== undefined && version !== "" && { version }),
+      build: cachedBuild(session, skillRoot),
+    };
+  });
+
+// SECTION: Launches
+
+type DelegateRequest = Parameters<CliDeps["delegate"]>[1];
+
+/** The review slot, or the ask, that a launch serves. */
+interface Launch {
+  session: string;
+  directory: string;
+  slot: string | undefined;
+  targetSlot: string | undefined;
+  attempt: number;
+  stage: HostStage;
+  role: "reviewer" | undefined;
+}
+
+const SLOT_LOG = new RegExp(`^(${SLOT_LABEL_SOURCE})\\.log$`, "u");
+
+const named = (value: string | null | undefined) =>
+  typeof value === "string" && value !== "" ? value : undefined;
+
+const responsesOf = (row: Invocation, launch: Launch) =>
+  row.launched && Array.isArray(row.responses)
+    ? row.responses.map(({ actor, ...response }) => {
+        const { role } = response;
+
+        const agent =
+          actor === undefined
+            ? undefined
+            : delegateAgentId(
+                role === "subagent",
+                crypto
+                  .createHmac("sha256", path.resolve(launch.session))
+                  .update(JSON.stringify([row.platform, role, actor]))
+                  .digest("hex")
+                  .slice(0, 16)
+              );
+
+        const dispatchRole: DispatchRole =
+          role === "delegate" ? (launch.role ?? "unknown") : "unknown";
+
+        return {
+          ...response,
+          dispatchRole,
+          stage: launch.stage,
+          ...opt("agent", agent),
+        };
+      })
+    : [];
+
+const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
+  const usage =
+    row.usage && row.launched ? normalizeUsage(row.usage) : undefined;
+
+  const source = row.usage?.provenance;
+  const responses = responsesOf(row, launch);
+
+  const unnamedModel =
+    SPECS[row.platform].invocationAttribution?.measured === "measured-only"
+      ? "unavailable"
+      : "default";
+
+  return {
+    subject: diagnosticSubject(launch.directory),
+    attempt: launch.attempt,
+    platform: row.platform,
+    model: row.model ?? unnamedModel,
+    mode: row.mode,
+    surface: "cli",
+    launched: row.launched,
+    outcome: row.outcome,
+    agentsDropped: row.agentsDropped === true,
+    ...opt("configuredEffort", named(row.configuredEffort)),
+    ...opt("responses", responses.length > 0 ? responses : undefined),
+    ...opt("dispatchRole", launch.role),
+    ...opt("slot", named(launch.slot)),
+    ...opt("targetSlot", named(launch.targetSlot)),
+    ...opt("effort", named(row.effort)),
+    ...opt("durationMs", row.durationMs),
+    ...opt("startMs", row.startMs),
+    ...opt("endMs", row.endMs),
+    ...opt("usage", usage),
+    ...opt(
+      "usageSource",
+      usage && (source === "session" || source === "stdout")
+        ? source
+        : undefined
+    ),
+    ...opt("coverage", row.coverage),
+    ...opt("reportedModels", row.usage?.actualModels),
+    ...(row.usage?.models &&
+      Object.keys(row.usage.models).length > 0 &&
+      !usage?.models && { reportedModelAmbiguous: true as const }),
+    ...opt("lifecycleSteps", row.lifecycleSteps),
+    ...launchMarksOf(row),
+  };
+};
+
+// SECTION: Events
+
+/** Folds one slot event into the rows of its call. */
+const applyEvent = (rows: CapturedInvocation[], event: DiagnosticEvent) => {
+  const subject = diagnosticSubject(event.subject);
+  const targetSlot = named(event.targetSlot);
+
+  const ofSlot = (row: CapturedInvocation) =>
+    row.subject === subject && row.slot === event.slot;
+
+  const unlaunched = (
+    surface: CapturedInvocation["surface"],
+    outcome: string
+  ) => ({
+    subject,
+    slot: event.slot,
+    attempt: event.attempt,
+    ...opt("targetSlot", targetSlot),
+    platform: event.platform ?? "unavailable",
+    model: event.model ?? "unavailable",
+    launched: false as const,
+    surface,
+    outcome,
+  });
+
+  if (event.kind === "validation") {
+    const row = event.surface === "cli" ? rows.findLast(ofSlot) : undefined;
+
+    if (row) {
+      row.validationOutcome = event.outcome;
+    }
+
+    return;
   }
 
-  if (tool === "brief" && action === "verifier") {
-    return "verification";
+  if (event.kind === "native") {
+    const row: CapturedInvocation = {
+      ...unlaunched(
+        "native",
+        event.state === "completed" ? "ok" : `native-${event.state}`
+      ),
+      ...opt("effort", named(event.effort)),
+      nativeState: event.state,
+    };
+
+    const prior = rows.findIndex(
+      (saved) => saved.surface === "native" && ofSlot(saved)
+    );
+
+    if (prior === -1) {
+      rows.push(row);
+    } else {
+      rows[prior] = row;
+    }
+
+    return;
   }
 
-  if (tool !== "review") {
-    return "implementation";
+  let row = rows.findLast((saved) => saved.surface === "cli" && ofSlot(saved));
+
+  if (!row && event.cls) {
+    row = unlaunched("cli", event.cls);
+    rows.push(row);
   }
 
-  if (kind === "plan") {
-    return "plan review";
+  if (!row) {
+    return;
   }
 
-  return kind === "design" ? "design review" : "code review";
+  if (event.kind === "routing") {
+    row.routingOutcome = event.state;
+  } else {
+    row.slotState = event.state;
+  }
+
+  if (targetSlot !== undefined) {
+    row.targetSlot = targetSlot;
+  }
+};
+
+// SECTION: Recovery
+
+/** Follows the review generation that a call resumes from an earlier capture: which slots it reused and which it launched again. */
+const recoveryTracker = () => {
+  let resumed:
+    | { directory: string; ref: string; unresolved?: number }
+    | undefined;
+
+  const reused = new Set<string>();
+  const launched = new Set<string>();
+
+  return {
+    resume(ref: string, directory: string) {
+      const recovery: typeof resumed = { directory, ref };
+      resumed = recovery;
+
+      return (replies: readonly { slot: string; state: string }[]) => {
+        recovery.unresolved = new Set(
+          replies.flatMap(({ slot, state }) => (state === "done" ? [] : [slot]))
+        ).size;
+      };
+    },
+    launch(directory: string, slot: string | undefined) {
+      if (slot !== undefined && resumed?.directory === directory) {
+        launched.add(slot);
+      }
+    },
+    observe(event: DiagnosticEvent) {
+      if (
+        resumed?.directory === event.subject &&
+        ((event.kind === "slot" && event.state === "done") ||
+          (event.kind === "native" && event.state === "completed")) &&
+        event.replay === true
+      ) {
+        reused.add(event.targetSlot ?? event.slot);
+      }
+    },
+    execution() {
+      const saved = [...reused].filter((slot) => !launched.has(slot)).length;
+
+      return (
+        resumed && {
+          ref: resumed.ref,
+          ...opt("reused", saved || undefined),
+          ...opt("launched", launched.size || undefined),
+          ...opt("unresolved", resumed.unresolved),
+        }
+      );
+    },
+  };
+};
+
+// SECTION: Observer
+
+const hostIdentity = (session: string, deps: CliDeps) => {
+  const host = deps.orchestrator?.platform;
+
+  if (host === undefined) {
+    return {};
+  }
+
+  const hostId = hostSessionId(host, (key) => deps.env[key]);
+
+  return {
+    host,
+    ...(hostId !== undefined && {
+      hostThread: hostThreadOf(host, hostId, session),
+      hostId,
+    }),
+  };
 };
 
 /** Captures runner facts before semantic slot persistence, so retries and reserve calls survive recovery. */
@@ -197,386 +399,119 @@ export const observeTool = (
   | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
   | undefined =>
   contained(() => {
-    const { enabled, source: tables } = readDiagnosticsConfig(deps.skillRoot);
+    const { enabled, source: config } = readDiagnosticsConfig(deps.skillRoot);
 
     if (!enabled) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.
       return undefined;
     }
 
-    const started = deps.clock();
-
-    const phase = `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
-
-    const name = hostStageOf(tool, action, kind);
-
-    const hostPlatform = deps.orchestrator?.platform ?? null;
-
-    const hostId = hostPlatform
-      ? hostSessionId(hostPlatform, (key) => deps.env[key])
-      : undefined;
-
-    const facts: RunFacts = {
-      os: process.platform,
-      ...(deps.orchestrator && { host: deps.orchestrator.platform }),
-      ...(hostPlatform !== null &&
-        hostId !== undefined && {
-          hostThread: hostThreadOf(hostPlatform, hostId, session),
-          hostId,
-        }),
-      phases: [],
+    const record: CaptureRecord = {
+      tool,
+      action,
+      ...opt("kind", kind),
+      start: deps.clock(),
+      config,
+      ...hostIdentity(session, deps),
+      ...buildSnapshot(session, deps.skillRoot),
       invocations: [],
-      reviews: [],
     };
 
-    const ref = crypto.randomUUID();
-    const rowKey = captureKey(ref);
-    facts.capture = { state: "opened", start: started };
-    facts.config = tables;
-
-    contained(() => {
-      const version = readVersion(deps.skillRoot);
-
-      if (version !== undefined && version !== "") {
-        facts.version = version;
-      }
-
-      facts.build = cachedBuild(session, deps.skillRoot);
-    });
-
-    let pendingPersistence = false;
-
-    const persist = () => {
-      try {
-        writeDb(session, (tx) => {
-          putDoc(tx, "diagnostics", rowKey, sanitizeFacts(facts));
-        });
-        pendingPersistence = false;
-      } catch {
-        pendingPersistence = true;
-        const capture = present(facts.capture, "capture state");
-        capture.storageFailed = Math.min(
-          1_000_000,
-          (capture.storageFailed ?? 0) + 1
-        );
-
-        // Preserve the previous capture when an optional update fails; `pendingPersistence` still records the loss when the marker fails too.
-        contained(() => {
-          writeDb(session, (tx) => {
-            putDoc(tx, "diagnostics", rowKey + CAPTURE_FAILURE_SUFFIX, {
-              kind: "storage-failure",
-              count: capture.storageFailed,
-            });
-          });
-        });
-      }
-    };
-
+    const stage = callStageOf(record);
+    const writer = captureWriter(session);
+    const recovery = recoveryTracker();
     const attempts = new Map<string, number>();
     const seen = new WeakSet<object>();
-    let recoverySubject: string | undefined;
+    let saved = writer.save(record);
 
-    const reused = new Set<string>();
-    const launched = new Set<string>();
-    const launches: LaunchRecord[] = [];
+    const save = () => {
+      saved = writer.save(record);
 
-    // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
-    const invocationRole =
-      action === "run" && (tool === "review" || tool === "delegate")
-        ? ("reviewer" as const)
-        : undefined;
-
-    const launch = (role: LaunchRole, launchFile: string) => {
-      launches.push({
-        role,
-        file: launchDigest(toPosixPath(path.relative(session, launchFile))),
-      });
-      facts.launches = launches;
-      persist();
+      return saved;
     };
 
-    const collect = (
-      rows: unknown,
-      request: Parameters<CliDeps["delegate"]>[1]
-    ) => {
-      // oxlint-disable-next-line eslint/complexity -- row collection branches per row shape, seen set, and usage-scope class.
+    const collect = (rows: unknown, request: DelegateRequest) => {
       contained(() => {
-        if (!Array.isArray(rows)) {
-          return;
-        }
+        const slot = SLOT_LOG.exec(path.basename(request.logPath))?.[1];
+        const directory = path.dirname(path.dirname(request.logPath));
+        const key = JSON.stringify([directory, slot]);
 
-        const slot = new RegExp(`^(${SLOT_LABEL_SOURCE})\\.log$`, "u").exec(
-          path.basename(request.logPath)
-        )?.[1];
+        const entries: readonly unknown[] = Array.isArray(rows) ? rows : [];
 
-        const slotDirectory = path.dirname(path.dirname(request.logPath));
-        const subject = diagnosticSubject(slotDirectory);
-        const key = subject + slot;
-        let added = false;
-        const entries: readonly unknown[] = rows;
+        const fresh = entries.filter(
+          // Runner metadata is trusted past this check; `contained` holds any malformed row.
+          (row): row is Invocation =>
+            typeof row === "object" && row !== null && !seen.has(row)
+        );
 
-        for (const i of entries) {
-          if (!isInvocationRow(i) || seen.has(i)) {
-            continue;
-          }
-
+        for (const row of fresh) {
           const attempt = (attempts.get(key) ?? 0) + 1;
           attempts.set(key, attempt);
 
-          const usage =
-            i.usage && i.launched ? normalizeUsage(i.usage) : undefined;
+          record.invocations.push(
+            launchFacts(row, {
+              session,
+              directory,
+              slot,
+              targetSlot: request.targetSlot,
+              attempt,
+              stage,
+              // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
+              role:
+                action === "run" && (tool === "review" || tool === "delegate")
+                  ? "reviewer"
+                  : undefined,
+            })
+          );
 
-          const source = i.usage?.provenance;
-
-          const usageSource =
-            usage && (source === "session" || source === "stdout")
-              ? source
-              : undefined;
-
-          const responses =
-            i.launched && Array.isArray(i.responses)
-              ? i.responses.map(({ actor, ...response }) => {
-                  const { role } = response;
-
-                  const agent =
-                    actor === undefined
-                      ? undefined
-                      : delegateAgentId(
-                          role === "subagent",
-                          crypto
-                            .createHmac("sha256", path.resolve(session))
-                            .update(JSON.stringify([i.platform, role, actor]))
-                            .digest("hex")
-                            .slice(0, 16)
-                        );
-
-                  const dispatchRole: DispatchRole =
-                    role === "delegate"
-                      ? (invocationRole ?? "unknown")
-                      : "unknown";
-
-                  return {
-                    ...response,
-                    dispatchRole,
-                    stage: name,
-                    ...(agent !== undefined && agent !== "" && { agent }),
-                  };
-                })
-              : undefined;
-
-          facts.invocations.push({
-            phase,
-            subject,
-            attempt,
-            platform: i.platform,
-            model:
-              i.model ??
-              (SPECS[i.platform].invocationAttribution?.measured ===
-              "measured-only"
-                ? "unavailable"
-                : "default"),
-            mode: i.mode,
-            surface: "cli",
-            launched: i.launched,
-            outcome: i.outcome,
-            ...(i.configuredEffort !== undefined &&
-              i.configuredEffort !== "" && {
-                configuredEffort: i.configuredEffort,
-              }),
-            ...(responses !== undefined &&
-              responses.length > 0 && { responses }),
-            ...(invocationRole !== undefined && {
-              dispatchRole: invocationRole,
-            }),
-            agentsDropped: i.agentsDropped === true,
-            ...(slot !== undefined && slot !== "" && { slot }),
-            ...(request.targetSlot !== undefined &&
-              request.targetSlot !== "" && { targetSlot: request.targetSlot }),
-            ...(typeof i.effort === "string" &&
-              i.effort !== "" && { effort: i.effort }),
-            ...(!(i.durationMs === undefined) && { durationMs: i.durationMs }),
-            ...(!(i.startMs === undefined) && { startMs: i.startMs }),
-            ...(!(i.endMs === undefined) && { endMs: i.endMs }),
-            ...(usage && { usage }),
-            ...(usageSource && { usageSource }),
-            ...(i.coverage && { coverage: i.coverage }),
-            ...(i.usage?.actualModels && {
-              reportedModels: i.usage.actualModels,
-            }),
-            ...(i.usage?.models &&
-              Object.keys(i.usage.models).length &&
-              !usage?.models && { reportedModelAmbiguous: true as const }),
-            ...(i.lifecycleSteps && { lifecycleSteps: i.lifecycleSteps }),
-            ...launchMarksOf(i),
-          });
-          const logical = request.targetSlot ?? slot;
-
-          if (
-            i.launched &&
-            logical !== undefined &&
-            logical !== "" &&
-            recoverySubject === slotDirectory
-          ) {
-            launched.add(logical);
+          if (row.launched) {
+            recovery.launch(directory, named(request.targetSlot ?? slot));
           }
 
-          seen.add(i);
-          added = true;
+          seen.add(row);
         }
 
-        if (added || pendingPersistence) {
-          persist();
+        if (Array.isArray(rows) && (fresh.length > 0 || !saved)) {
+          save();
         }
       });
     };
-
-    persist();
 
     return {
       deps: {
         ...deps,
-        launch,
-        recovery(candidate, actual, subject) {
-          if (!recoveryRef(candidate)) {
-            // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
-            return undefined;
-          }
+        launch(role, file) {
+          record.launches = [
+            ...(record.launches ?? []),
+            {
+              role,
+              file: launchDigest(toPosixPath(path.relative(session, file))),
+            },
+          ];
+          save();
+        },
+        recovery(candidate, actual, directory) {
+          const ref = recoveryRef(candidate);
 
-          return contained(() => {
-            const saved = readDb(session, (db) =>
-              getDoc(db, "diagnostics", captureKey(candidate))
-            );
+          return ref === undefined
+            ? undefined
+            : contained(() => {
+                const selection = readCapture(session, ref)?.result
+                  ?.recoverySelection;
 
-            // NOTE: re-serializing the parsed body reproduces the stored text byte for byte.
-            if (
-              !isRecord(saved) ||
-              Buffer.byteLength(JSON.stringify(saved)) > MAX_RECOVERY_BYTES
-            ) {
-              // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
-              return undefined;
-            }
-
-            const capture = sanitizeFacts(saved);
-            const selection = capture.recoverySelection;
-
-            if (
-              capture.capture?.state !== "completed" ||
-              capture.capture.end === undefined ||
-              !capture.phases.some(
-                (p) => p.key === "status-show" && p.outcome === "ok"
-              ) ||
-              !selection ||
-              selection.review !== actual.review ||
-              selection.round !== actual.round ||
-              selection.generation !== actual.generation ||
-              selection.targetHash !== recoveryTargetHash(actual.target)
-            ) {
-              // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
-              return undefined;
-            }
-
-            recoverySubject = subject;
-
-            const execution: NonNullable<RunFacts["recoveryExecution"]> = {
-              ref: candidate,
-            };
-
-            facts.recoveryExecution = execution;
-
-            return (replies) => {
-              execution.unresolved = new Set(
-                replies
-                  .filter((reply) => reply.state !== "done")
-                  .map((reply) => reply.slot)
-              ).size;
-            };
-          });
+                return selection?.review === actual.review &&
+                  selection.round === actual.round &&
+                  selection.generation === actual.generation &&
+                  selection.targetHash === recoveryTargetHash(actual.target)
+                  ? recovery.resume(ref, directory)
+                  : undefined;
+              });
         },
         diagnostics(event) {
-          // oxlint-disable-next-line eslint/complexity -- event fold branches per slot/native state, validation outcome, and routing update.
           contained(() => {
-            if (
-              event.subject === recoverySubject &&
-              ((event.kind === "slot" && event.state === "done") ||
-                (event.kind === "native" && event.state === "completed")) &&
-              event.replay === true
-            ) {
-              reused.add(event.targetSlot ?? event.slot);
-            }
-
-            const subject = diagnosticSubject(event.subject);
-
-            const base = {
-              phase,
-              subject,
-              slot: event.slot,
-              attempt: event.attempt,
-              ...(event.targetSlot !== undefined &&
-                event.targetSlot !== "" && { targetSlot: event.targetSlot }),
-              platform: event.platform ?? "unavailable",
-              model: event.model ?? "unavailable",
-              launched: false,
-            };
-
-            if (event.kind === "validation" && event.surface === "cli") {
-              const row = facts.invocations.findLast(
-                (i) => i.subject === subject && i.slot === event.slot
-              );
-
-              if (row) {
-                row.validationOutcome = event.outcome;
-              }
-            } else if (event.kind === "native") {
-              const prior = facts.invocations.find(
-                (i) =>
-                  i.surface === "native" &&
-                  i.subject === subject &&
-                  i.slot === event.slot
-              );
-
-              const row = {
-                ...base,
-                ...(event.effort !== undefined &&
-                  event.effort !== "" && { effort: event.effort }),
-                surface: "native" as const,
-                outcome:
-                  event.state === "completed" ? "ok" : `native-${event.state}`,
-                nativeState: event.state,
-              };
-
-              if (prior) {
-                delete prior.effort;
-                Object.assign(prior, row);
-              } else {
-                facts.invocations.push(row);
-              }
-            } else if (event.kind === "routing" || event.kind === "slot") {
-              let row = facts.invocations.findLast(
-                (i) =>
-                  i.surface === "cli" &&
-                  i.subject === subject &&
-                  i.slot === event.slot
-              );
-
-              if (!row && event.cls) {
-                row = { ...base, surface: "cli", outcome: event.cls };
-                facts.invocations.push(row);
-              }
-
-              if (row) {
-                if (event.kind === "routing") {
-                  row.routingOutcome = event.state;
-                } else {
-                  row.slotState = event.state;
-                }
-
-                if (event.targetSlot !== undefined && event.targetSlot !== "") {
-                  row.targetSlot = event.targetSlot;
-                }
-              }
-            }
-
-            persist();
+            recovery.observe(event);
+            applyEvent(record.invocations, event);
+            save();
           });
         },
         async delegate(platform, request, mode) {
@@ -613,76 +548,30 @@ export const observeTool = (
           }
         },
       },
-      finish(outcome) {
+      finish(reply) {
         // A capture that cannot be finished offers no resume reference.
         return contained(() => {
-          facts.phases = [
-            {
-              key: phase,
-              name,
-              outcome: outcome.ok ? "ok" : (outcome.reason ?? "fault"),
-              wallMs: Math.max(0, deps.clock() - started),
-            },
-          ];
-          facts.capture = {
-            ...present(facts.capture, "capture state"),
-            state: "completed",
+          const outcome = reply.ok ? "ok" : (reply.reason ?? "fault");
+
+          record.result = {
             end: deps.clock(),
+            outcome,
+            ...opt(
+              "message",
+              REFUSED_REQUESTS.has(outcome)
+                ? refusalMessage(reply.summary)
+                : undefined
+            ),
+            ...opt(
+              "recoverySelection",
+              reply.ok ? reply.recoverySelection : undefined
+            ),
+            ...opt("recoveryExecution", recovery.execution()),
           };
 
-          if (
-            tool === "status" &&
-            action === "show" &&
-            outcome.ok &&
-            outcome.recoverySelection
-          ) {
-            const selection = sanitizeFacts({
-              ...facts,
-              recoverySelection: outcome.recoverySelection,
-            }).recoverySelection;
-
-            if (selection) {
-              facts.recoverySelection = selection;
-            }
-          }
-
-          const execution = facts.recoveryExecution;
-
-          if (execution) {
-            const saved = [...reused].filter(
-              (slot) => !launched.has(slot)
-            ).length;
-
-            if (saved) {
-              execution.reused = saved;
-            }
-
-            if (launched.size) {
-              execution.launched = launched.size;
-            }
-          }
-
-          const refusal = outcome.ok ? undefined : token(outcome.reason);
-
-          if (refusal !== undefined && REFUSED_REQUESTS.has(refusal)) {
-            facts.rejectedTools = [
-              {
-                tool,
-                action,
-                cls: refusal,
-                ...opt("message", refusalMessage(outcome.summary)),
-              },
-            ];
-          }
-
-          persist();
-
-          if (!pendingPersistence && facts.recoverySelection) {
-            return ref;
-          }
-
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the persisted and skipped branches.
-          return undefined;
+          return save() && record.result.recoverySelection
+            ? writer.ref
+            : undefined;
         });
       },
     };

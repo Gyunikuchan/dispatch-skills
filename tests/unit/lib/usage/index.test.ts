@@ -23,7 +23,7 @@ import type {
   StoreQuery,
   UsageRow,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
 import { opencodeDb } from "../../../helpers/usage-db.ts";

@@ -34,10 +34,10 @@ const PUBLISHER = path.resolve("tests/e2e/helpers/publish-records.ts");
 const CAPTURE_KEY = /^\.state\/diagnostics\/[\da-f-]{36}\.json$/u;
 
 const isCapture = withFields({
-  capture: withFields({ state: text }),
-  phases: listOf(anything),
+  tool: text,
+  action: text,
+  start: numeric,
   invocations: listOf(anything),
-  reviews: listOf(anything),
 });
 
 const note = (key: string) => ({
@@ -371,12 +371,7 @@ describe("session store across processes", () => {
       );
 
       for (const { key, body } of finalCaptures) {
-        assert.ok(
-          ["opened", "completed"].includes(
-            narrow(body, isCapture).capture.state
-          ),
-          key
-        );
+        assert.notEqual(narrow(body, isCapture).tool, "", key);
       }
 
       assert.equal(viewRows(session, "build_cache").length, 1);

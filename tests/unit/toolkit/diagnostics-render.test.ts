@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
 import {
   isRecord,
   sortedJson,
@@ -25,21 +26,20 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import {
-  normalizeUsage,
-  sanitizeFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import {
-  efficiencyOf,
-  unitsOf,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { costCoverage } from "../../../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
+import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
   ReviewChoiceFacts,
   RunFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
+import {
+  unitsOf,
+  pricedRunsOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -54,6 +54,7 @@ import {
   readJson,
   text,
   withFields,
+  pricedOf,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
@@ -68,6 +69,7 @@ import {
   sessionFixture,
   writeCapture,
   writeJson,
+  captureBody,
 } from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
 
@@ -152,7 +154,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
     reviews: [],
     invocations: [invocation],
     hostUsages: [hostUsage],
-    config: { pricing: rates },
+    provenance: [{ config: { pricing: rates } }],
   });
 
   assert.equal(facts.hostUsages?.[0]?.rows[0]?.model, model);
@@ -166,17 +168,20 @@ test("Copilot qualified models survive public collection gates rendering and exa
       (key) => key === `${model}#high`
     )
   );
-  assert.deepEqual(facts.config?.["pricing"], rates);
+  const pricing = facts.provenance?.[0]?.config?.["pricing"];
+  assert.deepEqual(pricing, rates);
 
   const pricer = resolvePricing(
     { asOf: "2026-11-24", source: [], models: {} },
-    facts.config?.["pricing"]
+    pricing
   );
 
   assert.ok(pricer);
   assert.ok(
     unitsOf(facts, pricer).every(
-      (u) => u.cost?.high === 140 && u.cost.rateBasis?.match === "qualified"
+      (u) =>
+        pricedOf(u.cost)?.high === 140 &&
+        pricedOf(u.cost).rateBasis?.match === "qualified"
     )
   );
   assert.match(renderDiagnostics([facts], pricer).text, new RegExp(model, "u"));
@@ -721,7 +726,7 @@ const stageRow = (text: string) =>
     defined(text.split("### Tokens by stage")[1])
       .split("\n")
       .find((line) =>
-        line.startsWith("| — | claude | delegate | claude-sonnet-5-5")
+        line.startsWith("| delegate | claude | delegate | claude-sonnet-5-5")
       )
   );
 
@@ -1589,10 +1594,16 @@ const timedRound = (
       fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
     );
 
+    const priced = pricedRunsOf([sanitizeFacts(facts)], undefined);
+
     return {
       markdown: fs.readFileSync(markdown, "utf-8"),
       json: isRecord(json) ? json : {},
-      span: efficiencyOf([sanitizeFacts(facts)]).criticalPath[0],
+      span: runEvidenceOf(
+        defined(priced[0]),
+        undefined,
+        costCoverage(priced, undefined)
+      ).criticalPath[0],
     };
   } finally {
     f.cleanup();
@@ -1936,43 +1947,34 @@ test("Overview lists each zero-invocation phase without folding", () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    writeCapture(f.session, "run-1.json", {
-      capture: { state: "completed", start: 1000, end: 5000 },
-      phases: [
-        {
-          key: "ledger-append",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 1000,
-        },
-        {
-          key: "lint-run",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 2000,
-        },
-        {
-          key: "check-run",
-          name: "implementation",
-          outcome: "ok",
-          wallMs: 1000,
-        },
+    for (const [call, start, end, invocations] of [
+      ["ledger-append", 1000, 2000, []],
+      ["lint-run", 2000, 4000, []],
+      [
+        "check-run",
+        4000,
+        5000,
+        [
+          {
+            attempt: 1,
+            platform: "claude",
+            model: "m",
+            mode: "cli",
+            surface: "cli",
+            launched: true,
+            outcome: "ok",
+            usage: { input: 10, output: 5 },
+          },
+        ],
       ],
-      invocations: [
-        {
-          phase: "check-run",
-          attempt: 1,
-          platform: "claude",
-          model: "m",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          usage: { input: 10, output: 5 },
-        },
-      ],
-      reviews: [],
-    });
+    ] as const) {
+      writeCapture(
+        f.session,
+        `${call}.json`,
+        captureBody(call, { start, end, invocations })
+      );
+    }
+
     const fold = { records: [], lastSeq: 0 };
 
     const facts = sessionFacts(f.session, fold, "complete", {
@@ -2132,23 +2134,25 @@ test("round workload render reads each host session once and flags over-budget t
       };
 
       const writeRun = () => {
-        writeCapture(f.session, "run.json", {
-          capture: { state: "completed", start: 1500, end: 1600 },
-          phases: [{ key: "review-run-plan", name: "plan review" }],
-          invocations: [
-            {
-              phase: "review-run-plan",
-              subject,
-              attempt: 1,
-              platform: "claude",
-              model: "m",
-              surface: "cli",
-              launched: true,
-              outcome: "ok",
-            },
-          ],
-          reviews: [],
-        });
+        writeCapture(
+          f.session,
+          "run.json",
+          captureBody("review-run-plan", {
+            start: 1500,
+            end: 1600,
+            invocations: [
+              {
+                subject,
+                attempt: 1,
+                platform: "claude",
+                model: "m",
+                surface: "cli",
+                launched: true,
+                outcome: "ok",
+              },
+            ],
+          })
+        );
       };
 
       assert.equal(
@@ -3088,43 +3092,38 @@ const renderHostSessions = (
           ? undefined
           : reviewRoundSubject(f.session, capture.review);
 
-      writeCapture(f.session, `${capture.name}.json`, {
-        ...(capture.host !== undefined && { host: capture.host }),
-        ...(capture.host !== undefined &&
-          capture.hostId !== undefined && {
-            hostId: capture.hostId,
-            hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
-          }),
-        ...(capture.host !== undefined &&
-          capture.hashOf !== undefined && {
-            hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
-          }),
-        capture: {
-          state: capture.end === undefined ? "opened" : "completed",
+      writeCapture(
+        f.session,
+        `${capture.name}.json`,
+        captureBody(subject === undefined ? "lint-run" : "review-run-plan", {
           start: capture.start,
-          ...(capture.end !== undefined && { end: capture.end }),
-        },
-        phases:
-          subject === undefined
-            ? []
-            : [{ key: "review-run-plan", name: "plan review" }],
-        invocations:
-          subject === undefined
-            ? []
-            : [
-                {
-                  phase: "review-run-plan",
-                  subject,
-                  attempt: 1,
-                  platform: "claude",
-                  model: "m",
-                  surface: "cli",
-                  launched: true,
-                  outcome: "ok",
-                },
-              ],
-        reviews: [],
-      });
+          end: capture.end,
+          ...(capture.host !== undefined && { host: capture.host }),
+          ...(capture.host !== undefined &&
+            capture.hostId !== undefined && {
+              hostId: capture.hostId,
+              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+            }),
+          ...(capture.host !== undefined &&
+            capture.hashOf !== undefined && {
+              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+            }),
+          invocations:
+            subject === undefined
+              ? []
+              : [
+                  {
+                    subject,
+                    attempt: 1,
+                    platform: "claude",
+                    model: "m",
+                    surface: "cli",
+                    launched: true,
+                    outcome: "ok",
+                  },
+                ],
+        })
+      );
     }
 
     const hostFs = usageFs(spec.transcripts);

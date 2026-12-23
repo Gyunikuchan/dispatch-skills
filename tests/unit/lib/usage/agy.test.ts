@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
-import { defined } from "../../../helpers/guards.ts";
+import { defined, pricedOf } from "../../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { agyDb } from "../../../helpers/usage-db.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
@@ -1184,7 +1184,7 @@ test("thinking tokens are part of output for host and subagent rows", () => {
     assert.equal(r.reasoning, 160);
     assert.equal(billedTokens(r, r.reasoningInOutput), 310);
     assert.equal(
-      pricer.price("gemini-helium", r, r.reasoningInOutput).low,
+      pricedOf(pricer.price("gemini-helium", r, r.reasoningInOutput)).low,
       (310 * 7.5) / 1_000_000
     );
   }

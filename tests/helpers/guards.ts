@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import type { Cost } from "../../skills/dispatch/scripts/lib/pricing.ts";
+
 export type JsonValue =
   | boolean
   | number
@@ -32,6 +34,15 @@ export const defined = <T>(value: T | null | undefined, what = "value") => {
   }
 
   return value;
+};
+
+/** The cost a test requires to be priced. */
+export const pricedOf = (cost: Cost | undefined) => {
+  if (cost?.priced !== true) {
+    return assert.fail("unpriced cost");
+  }
+
+  return cost;
 };
 
 export const anything: Check<unknown> = (_value): _value is unknown => true;

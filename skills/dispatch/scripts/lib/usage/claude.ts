@@ -236,11 +236,16 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 };
 
 /** The newest transcript of the session, or the reason that there is none. */
-const findTranscript = (
-  { cwd, sessionId }: StoreQuery,
-  fs: HostUsageFs,
-  root: string
+export const findClaudeTranscript = (
+  {
+    cwd,
+    sessionId,
+    home,
+    env,
+  }: Pick<StoreQuery, "cwd" | "sessionId" | "home" | "env">,
+  fs: HostUsageFs
 ): { file: string } | { unavailable: HostUnavailable } => {
+  const root = path.join(claudeStoreRoot(home, env), "projects");
   const found: { file: string; mtimeMs: number }[] = [];
   let failure: HostUnavailable | undefined;
 
@@ -292,11 +297,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     notes,
   };
 
-  const found = findTranscript(
-    query,
-    fs,
-    path.join(claudeStoreRoot(query.home, query.env), "projects")
-  );
+  const found = findClaudeTranscript(query, fs);
 
   if ("unavailable" in found) {
     return { ...result, unavailable: found.unavailable };

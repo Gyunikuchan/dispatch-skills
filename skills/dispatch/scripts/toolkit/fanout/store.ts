@@ -7,7 +7,7 @@ import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
-import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
+import type { DiagnosticEvent } from "../domain/diagnostic-events.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
 import { launchLine, summaryLaunch } from "../host-config.ts";

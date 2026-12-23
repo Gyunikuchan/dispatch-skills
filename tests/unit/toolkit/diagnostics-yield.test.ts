@@ -11,12 +11,12 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   RunFacts,
   YieldRowFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import {
@@ -24,6 +24,7 @@ import {
   sessionFixture,
   writeCapture,
   writeJson,
+  captureBody,
 } from "./helpers/session.ts";
 
 const rosterSlot = (
@@ -108,7 +109,6 @@ const attempt = (
     tokens?: number;
   }
 ) => ({
-  phase: "plan-review",
   subject,
   attempt: input.attempt ?? 1,
   platform: input.platform,
@@ -576,44 +576,50 @@ test("review yield keeps a row per attempted model and counts its cost and runti
       outcomes: [{ slot: "claude[0]", state: "failed", cls: "timeout" }],
     });
     const subject = roundSubject(f.session, review, 1);
-    writeCapture(f.session, "run-1.json", {
-      capture: { state: "completed", start: 1, end: 2 },
-      phases: [],
-      reviews: [],
-      invocations: [
-        attempt(subject, {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "model-a",
-          attempt: 1,
-          outcome: "auth",
-          tokens: 100,
-        }),
-        attempt(subject, {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "model-b",
-          attempt: 2,
-          outcome: "timeout",
-          tokens: 200,
-        }),
-      ],
-    });
-    writeCapture(f.session, "run-2.json", {
-      capture: { state: "completed", start: 3, end: 4 },
-      phases: [],
-      reviews: [],
-      invocations: [
-        attempt(subject, {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "model-a",
-          attempt: 1,
-          outcome: "timeout",
-          tokens: 300,
-        }),
-      ],
-    });
+    writeCapture(
+      f.session,
+      "run-1.json",
+      captureBody("review-run-plan", {
+        start: 1,
+        end: 2,
+        invocations: [
+          attempt(subject, {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "model-a",
+            attempt: 1,
+            outcome: "auth",
+            tokens: 100,
+          }),
+          attempt(subject, {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "model-b",
+            attempt: 2,
+            outcome: "timeout",
+            tokens: 200,
+          }),
+        ],
+      })
+    );
+    writeCapture(
+      f.session,
+      "run-2.json",
+      captureBody("review-run-plan", {
+        start: 3,
+        end: 4,
+        invocations: [
+          attempt(subject, {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "model-a",
+            attempt: 1,
+            outcome: "timeout",
+            tokens: 300,
+          }),
+        ],
+      })
+    );
 
     const facts = sessionFacts(
       f.session,
@@ -1080,21 +1086,24 @@ test("token table groups by effort and persists reasoning tokens", () => {
     );
     assert.match(
       table,
-      /^\| — \| codex \| delegate \| gpt \(configured\) \| low \| 100 \| — \| — \| 10 \| — \| 1\/1 measured \| — \| — \|$/mu
+      /^\| delegate \| codex \| delegate \| gpt \(configured\) \| low \| 100 \| — \| — \| 10 \| — \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| codex \| delegate \| gpt \(configured\) \| high \| 200 \| — \| — \| 20 \| — \| 1\/1 measured \| — \| — \|$/mu
+      /^\| delegate \| codex \| delegate \| gpt \(configured\) \| high \| 200 \| — \| — \| 20 \| — \| 1\/1 measured \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| copilot \| delegate \| auto \(configured\) \| high \| — \| — \| — \| — \| — \| 0\/1 measured \(no usage\) \| — \| — \|$/mu
+      /^\| delegate \| copilot \| delegate \| auto \(configured\) \| high \| — \| — \| — \| — \| — \| 0\/1 measured \(no usage\) \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| m \(configured\) \| high \| 100 \| 20 \| 3 \| 10 \| 7 \| 1\/1 measured \| — \| — \|$/mu
+      /^\| delegate \| claude \| delegate \| m \(configured\) \| high \| 100 \| 20 \| 3 \| 10 \| 7 \| 1\/1 measured \| — \| — \|$/mu
     );
-    assert.doesNotMatch(table, /^\| — \| codex \| delegate \| all models \|/mu);
+    assert.doesNotMatch(
+      table,
+      /^\| delegate \| codex \| delegate \| all models \|/mu
+    );
   } finally {
     f.cleanup();
   }
@@ -1445,23 +1454,26 @@ test("review round counts a launch with an unrecorded step as measured turns and
       roster: [rosterSlot("claude[0]", "claude")],
       outcomes: [done("claude[0]", "claude", "model-a")],
     });
-    writeCapture(f.session, "run-1.json", {
-      capture: { state: "completed", start: 1000, end: 2000 },
-      phases: [{ key: "plan-review", name: "plan review" }],
-      reviews: [],
-      invocations: [
-        {
-          ...attempt(roundSubject(f.session, review, 1), {
-            slot: "claude[0]",
-            platform: "opencode",
-            model: "model-a",
-          }),
-          usage: { input: 10, output: 1, turns: 5 },
-          usageSource: "session",
-          coverage: ["unrecorded steps"],
-        },
-      ],
-    });
+    writeCapture(
+      f.session,
+      "run-1.json",
+      captureBody("review-run-plan", {
+        start: 1000,
+        end: 2000,
+        invocations: [
+          {
+            ...attempt(roundSubject(f.session, review, 1), {
+              slot: "claude[0]",
+              platform: "opencode",
+              model: "model-a",
+            }),
+            usage: { input: 10, output: 1, turns: 5 },
+            usageSource: "session",
+            coverage: ["unrecorded steps"],
+          },
+        ],
+      })
+    );
 
     const facts = sessionFacts(
       f.session,

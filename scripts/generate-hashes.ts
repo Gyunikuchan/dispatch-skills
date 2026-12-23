@@ -5,77 +5,9 @@ import { nodeErrorCode } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
   checkIntegrity,
   generateSkillHashes,
-  hashSkillFile,
   MANIFEST_NAME,
 } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { isMain, toolingRoot } from "./cli-args.ts";
-
-const DIAGNOSTIC_TYPES = "scripts/toolkit/domain/diagnostics-types.ts";
-
-const COMPONENT_REGION =
-  /(?<start> {2}\/\/ BEGIN GENERATED: diagnostic components)(?<eol>\r?\n)[\s\S]*?(?<end> {2}\/\/ END GENERATED: diagnostic components)/u;
-
-const refreshComponents = (skill: string, entries: Record<string, string>) => {
-  if (!Object.hasOwn(entries, DIAGNOSTIC_TYPES)) {
-    return;
-  }
-
-  const file = path.join(skill, DIAGNOSTIC_TYPES);
-  const source = fs.readFileSync(file, "utf-8");
-
-  if (!COMPONENT_REGION.test(source)) {
-    throw new Error(
-      `Missing generated diagnostic component markers in ${file}`
-    );
-  }
-
-  const groups = new Map<
-    string,
-    { directory: string; extension: string; names: string[] }
-  >();
-
-  const standalone: string[] = [];
-
-  for (const relative of Object.keys(entries)) {
-    const directory = path.posix.dirname(relative);
-    const extension = path.posix.extname(relative);
-
-    if (directory === ".") {
-      standalone.push(relative);
-      continue;
-    }
-
-    const key = `${directory}:${extension}`;
-    const group = groups.get(key) ?? { directory, extension, names: [] };
-    group.names.push(path.posix.basename(relative, extension));
-    groups.set(key, group);
-  }
-
-  const lines = standalone.map((relative) => `  ${JSON.stringify(relative)},`);
-
-  for (const { directory, extension, names } of groups.values()) {
-    if (names.length === 1) {
-      lines.push(
-        `  ${JSON.stringify(`${directory}/${names[0]}${extension}`)},`
-      );
-    } else {
-      lines.push(
-        `  ...files(${JSON.stringify(directory)}, ${JSON.stringify(names)}, ${JSON.stringify(extension)}),`
-      );
-    }
-  }
-
-  const generated = source.replace(
-    COMPONENT_REGION,
-    (_match, start: string, eol: string, end: string) =>
-      [start, ...lines, end].join(eol)
-  );
-
-  if (generated !== source) {
-    fs.writeFileSync(file, generated);
-    entries[DIAGNOSTIC_TYPES] = hashSkillFile(file);
-  }
-};
 
 /** `$version` from the repository package.json; omitted when it is absent. */
 const packageVersion = (root: string) => {
@@ -118,7 +50,6 @@ export const hashes = (root: string, check = false) => {
   }
 
   const entries = generateSkillHashes(skill);
-  refreshComponents(skill, entries);
   const manifest = path.join(skill, MANIFEST_NAME);
   const generated = `${JSON.stringify({ ...packageVersion(root), ...entries }, null, 2)}\n`;
 

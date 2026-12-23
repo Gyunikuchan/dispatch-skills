@@ -5,23 +5,26 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import type {
+  Pricer,
+  PricedCost,
+} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import {
-  retroObservations,
-  sanitizeFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+  YieldRowFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
-import {
-  efficiencyOf,
-  FOLD_ORDER,
-  reconcileChecks,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import {
   costPerAcceptedText,
   costValueText,
@@ -32,21 +35,21 @@ import {
   renderDiagnostics,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
-  DelegateResponseFacts,
   ReportModel,
   Finding,
-  InvocationFacts,
   RatioValue,
-  RunFacts,
-  Usage,
-  YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   CATEGORIES,
-  COMPONENTS,
   DIAGNOSTIC_LIMITS,
-  formatDuration,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type {
+  DelegateResponseFacts,
+  Usage,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
+import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/report-sections.ts";
+import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
@@ -139,8 +142,7 @@ const yieldFacts = (
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const facts = (overrides: Partial<RunFacts> = {}) =>
   ({
-    version: "0.7.1",
-    build: "ab".repeat(32),
+    provenance: [{ version: "0.7.1", build: "ab".repeat(32) }],
     os: "windows",
     host: "claude",
     verb: "review",
@@ -152,9 +154,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
         name: "code review",
         outcome: "complete",
         wallMs: 3_723_000,
-        driverMs: 45_000,
-        hostMs: 60_000,
-        userMs: 400,
       },
     ],
     invocations: [invocation()],
@@ -230,6 +229,12 @@ const CLEAN =
 
 // SECTION: Finding origin
 
+type Snapshot = NonNullable<RunFacts["provenance"]>[number];
+
+const cleanConfig = (config: NonNullable<Snapshot["config"]>) =>
+  sanitizeFacts({ ...facts(), provenance: [{ config }] }).provenance?.[0]
+    ?.config;
+
 test("diagnostics config renders the utility entry", () => {
   const config = {
     utility: {
@@ -237,9 +242,8 @@ test("diagnostics config renders the utility entry", () => {
     },
   };
 
-  const sanitized = sanitizeFacts(facts({ config }));
-  assert.deepEqual(sanitized.config?.["utility"], config.utility);
-  const text = render([facts({ config })]);
+  assert.deepEqual(cleanConfig(config)?.["utility"], config.utility);
+  const text = render([facts({ provenance: [{ config }] })]);
   assert.match(text, /"utility": \{/u);
   assert.match(text, /"effort": "low"/u);
 });
@@ -268,34 +272,25 @@ test("pricing override snapshot keeps dotted ids and provider wildcards and drop
     "Upper/*": zero,
   };
 
-  const clean = sanitizeFacts(facts({ config: { pricing } })).config?.[
-    "pricing"
-  ];
+  const clean = cleanConfig({ pricing })?.["pricing"];
 
   assert.deepEqual(clean, {
     "gpt-6.1-terra": entry,
     "lmstudio/*": zero,
     "bedrock.claude-opus-5-5": zero,
   });
-  assert.deepEqual(
-    sanitizeFacts(facts({ config: { pricing: "cheap" } })).config?.["pricing"],
-    {}
-  );
+  assert.deepEqual(cleanConfig({ pricing: "cheap" })?.["pricing"], {});
 
   const many = Object.fromEntries(
     Array.from({ length: 40 }, (_, i) => [`model-${i}`, zero])
   );
 
   assert.equal(
-    Object.keys(
-      narrow(
-        sanitizeFacts(facts({ config: { pricing: many } })).config?.["pricing"],
-        jsonObject
-      )
-    ).length,
+    Object.keys(narrow(cleanConfig({ pricing: many })?.["pricing"], jsonObject))
+      .length,
     32
   );
-  const text = render([facts({ config: { pricing } })]);
+  const text = render([facts({ provenance: [{ config: { pricing } }] })]);
   assert.ok(
     text.includes('"gpt-6.1-terra"') &&
       text.includes('"lmstudio/*"') &&
@@ -500,9 +495,8 @@ test("diagnostics report: renders summary shell with sections, version, and dura
     at
   );
   assert.match(text, /^- Build: dispatch 0\.7\.1 · build abababababab$/mu);
-  const { version: _version, ...rest } = facts();
   assert.match(
-    render([{ ...rest, build: "not-a-hash" }]),
+    render([facts({ provenance: [{ build: "not-a-hash" }] })]),
     /^- Build: dispatch — · build —$/mu
   );
   assert.equal(formatDuration(3_723_000), "1h 2m 3s");
@@ -513,13 +507,10 @@ test("diagnostics report: renders summary shell with sections, version, and dura
 
 test("diagnostics report: renders duration, token, and estimate columns with unavailable handling", () => {
   const text = render([facts()]);
-  assert.match(
-    text,
-    /\| Phase \| Outcome \| Wall \| Driver \| Host \| User wait \|/u
-  );
+  assert.match(text, /\| Phase \| Outcome \| Wall \| Launches \|/u);
   assert.ok(
     text.includes(
-      "| code review · review | complete | 1h 2m 3s | 45s | 1m 0s | <1s | 1 | 1/1 measured |"
+      "| code review · review | complete | 1h 2m 3s | 1 | 1/1 measured |"
     ),
     text
   );
@@ -1230,19 +1221,21 @@ test("retro observations: validates ids, components, categories, content, and si
 });
 
 test("retro observations: sanitizes model and config facts", () => {
-  const raw = facts({
-    config: {
-      diagnostics: true,
-      "write-concurrency": 2,
-      "api-key": "secret-canary",
-      reasoning: {
-        codex: {
-          sandbox: true,
-          targets: [{ low: { model: "gpt-6-sol", effort: "medium" } }],
-        },
+  const config = {
+    diagnostics: true,
+    "write-concurrency": 2,
+    "api-key": "secret-canary",
+    reasoning: {
+      codex: {
+        sandbox: true,
+        targets: [{ low: { model: "gpt-6-sol", effort: "medium" } }],
       },
-      coding: { claude: { low: { model: "/opt/models/private" } } },
     },
+    coding: { claude: { low: { model: "/opt/models/private" } } },
+  };
+
+  const raw = facts({
+    provenance: [{ config }],
     invocations: [
       invocation({
         model: String.raw`C:\models\private`,
@@ -1274,7 +1267,7 @@ test("retro observations: sanitizes model and config facts", () => {
     ],
   });
 
-  assert.deepEqual(clean.config, {
+  assert.deepEqual(clean.provenance?.[0]?.config, {
     diagnostics: true,
     "write-concurrency": 2,
     reasoning: {
@@ -1304,12 +1297,16 @@ test("retro observations: rejects locators in ids models and config", () => {
   ]) {
     const text = render([
       facts({
-        config: {
-          reasoning: {
-            codex: { targets: [{ low: { model: locator } }] },
-            [locator]: { model: "gpt-6-sol" },
+        provenance: [
+          {
+            config: {
+              reasoning: {
+                codex: { targets: [{ low: { model: locator } }] },
+                [locator]: { model: "gpt-6-sol" },
+              },
+            },
           },
-        },
+        ],
         invocations: [
           invocation({
             model: locator,
@@ -1328,7 +1325,6 @@ test("retro observations: rejects locators in ids models and config", () => {
             accepted: 1,
             rejected: 0,
             reraised: [locator, "R1-F001"],
-            escalation: { kind: "deadlock", ids: [locator] },
           },
         ],
         observations: [observation({ id: locator })],
@@ -1343,7 +1339,7 @@ test("retro observations: rejects locators in ids models and config", () => {
     );
     assert.match(
       text,
-      /code review: 1 round; 1 finding re-raised across rounds \(R1-F001\); deadlock escalation\./u,
+      /code review: 1 round; 1 finding re-raised across rounds \(R1-F001\)\./u,
       "review ids"
     );
     assert.ok(
@@ -1368,11 +1364,15 @@ test("retro observations: rejects locators in ids models and config", () => {
 
   const text = render([
     facts({
-      config: {
-        reasoning: {
-          codex: { targets: names.map((model) => ({ low: { model } })) },
+      provenance: [
+        {
+          config: {
+            reasoning: {
+              codex: { targets: names.map((model) => ({ low: { model } })) },
+            },
+          },
         },
-      },
+      ],
       invocations: names.map((model) =>
         invocation({
           model,
@@ -1409,18 +1409,16 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
     objective: "objective-canary",
     argument: "argument-canary",
     sessionPath: "C:/sessions/canary",
-    version: "/opt/canary",
-    config: {
-      diagnostics: true,
-      "canary-key": "value",
-      phases: { "plan-review": { only: [String.raw`C:\canary`] } },
-    },
-    pins: "/home/canary",
-    fault: {
-      cls: "timeout",
-      effectId: "C:/canary/effect",
-      detail: "canary detail",
-    },
+    provenance: [
+      {
+        version: "/opt/canary",
+        config: {
+          diagnostics: true,
+          "canary-key": "value",
+          phases: { "plan-review": { only: [String.raw`C:\canary`] } },
+        },
+      },
+    ],
     phases: [
       {
         key: "review",
@@ -1446,7 +1444,6 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
         phase: "review",
         round: 1,
         reraised: ["C:/canary", "F1"],
-        escalation: { kind: "deadlock", ids: ["/home/canary"] },
         accepted: 0,
         rejected: 1,
       },
@@ -1734,6 +1731,35 @@ const cli = (startMs: number, endMs?: number) => ({
 
 // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 const slot = (slot: string, ...attempts: unknown[]) => ({ slot, attempts });
+
+test("a host response model with a locator never reaches the report", () => {
+  const text = render([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [],
+          responses: [
+            {
+              stage: "plan",
+              role: "host",
+              agent: "host-1",
+              basis: "claude-assistant-message",
+              coverage: "complete",
+              observed: 1,
+              models: {
+                "https://example.com/m#high": { input: 100, output: 5 },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  assert.match(text, /\| plan \| host \| host-1 \| host \| — \| — \|/u);
+  assert.doesNotMatch(text, /example\.com/u);
+});
 
 test("review timing renders attempts, gaps and compaction without leaking names", () => {
   // review timing preserves unknown slots and limits CLI spans to launched attempts
@@ -2482,7 +2508,6 @@ const multiRoundFixture = () => {
     startedAt: "2026-11-23T12:00:00Z",
     host: "claude",
     hosts: ["claude"],
-    hostThread: "0123456789abcdef",
     relaunches: 1,
     phases: [
       {
@@ -2490,36 +2515,24 @@ const multiRoundFixture = () => {
         name: "plan",
         outcome: "complete",
         wallMs: 120_000,
-        driverMs: 10_000,
-        hostMs: 90_000,
-        userMs: 5000,
       },
       {
         key: "plan-review",
         name: "plan review",
         outcome: "complete",
         wallMs: 180_000,
-        driverMs: 15_000,
-        hostMs: 120_000,
-        userMs: 5000,
       },
       {
         key: "implementation",
         name: "implementation",
         outcome: "complete",
         wallMs: 300_000,
-        driverMs: 20_000,
-        hostMs: 240_000,
-        userMs: 10_000,
       },
       {
         key: review,
         name: "code review",
         outcome: "complete",
         wallMs: 240_000,
-        driverMs: 25_000,
-        hostMs: 180_000,
-        userMs: 5000,
       },
       { key: "delegate", name: "delegate", outcome: "complete", wallMs: 400 },
     ],
@@ -4472,7 +4485,7 @@ test("count value: a collapsed notes cell without a note keeps a dash", () => {
 });
 
 test("count value: each run without a host read adds its own response gap row", () => {
-  const { responses } = efficiencyOf([
+  const { rows: responses } = responseEvidence([
     facts({ invocations: [] }),
     facts({ invocations: [] }),
   ]);
@@ -4485,7 +4498,7 @@ test("count value: each run without a host read adds its own response gap row", 
 });
 
 test("count value: each delegate launch without responses in one stage adds its own response gap row", () => {
-  const { responses } = efficiencyOf([
+  const { rows: responses } = responseEvidence([
     facts({ invocations: [invocation(), invocation()] }),
   ]);
 
@@ -5162,18 +5175,12 @@ const agentPhases = [
     name: "implementation",
     outcome: "complete",
     wallMs: 60_000,
-    driverMs: 5000,
-    hostMs: 30_000,
-    userMs: 1000,
   },
   {
     key: "check",
     name: "code review",
     outcome: "complete",
     wallMs: 60_000,
-    driverMs: 5000,
-    hostMs: 30_000,
-    userMs: 1000,
   },
 ];
 
@@ -5350,6 +5357,13 @@ test("no-label count: native and delegate identities above the label cap count t
   );
 
   assert.deepEqual(whole(model).agents.noLabel, { state: "exact", value: 4 });
+  // A cost driver never names a label that the agent table does not have.
+  assert.deepEqual(
+    whole(model).costDrivers.flatMap((driver) =>
+      driver.groups.flatMap((g) => (g.role === "delegate" ? [g.agent] : []))
+    ),
+    ["—"]
+  );
 });
 
 test("no-label count: a host read that dropped agents makes the count a lower bound of its unmeasured record", () => {
@@ -5684,10 +5698,6 @@ const boundRun = (index: number) =>
     host: boundToken("host", index),
     hosts: [boundToken("host", index)],
     os: boundToken("os", index),
-    launches: Array.from({ length: 256 }, (_, n) => ({
-      role: "explorer",
-      file: n.toString(16).padStart(16, "0"),
-    })),
     observations: Array.from({ length: 20 }, (_, n) =>
       observation({
         id: `grounding-${index}-${n}`,
@@ -7022,7 +7032,6 @@ test("diagnostics json privacy: the serialised report holds no canary string", (
     objective: "objective-canary",
     argument: "argument-canary",
     sessionPath: "C:/sessions/canary",
-    pins: "/home/canary",
   } as RunFacts;
 
   const { model } = renderDiagnostics([canaryRun], testPricer());
@@ -7067,6 +7076,7 @@ const churnFacts = (overrides: Partial<RunFacts> = {}) =>
       round,
       accepted: 1,
       rejected: 0,
+      cap: 2,
     })),
     roundWorkload: [1, 2, 3].map((round) => churnRound(round)),
     ...overrides,
@@ -7216,7 +7226,7 @@ test("recovery: a run without a failed attempt prints no failed pair and keeps a
   assert.doesNotMatch(text, /\d failed ·/u);
 });
 
-test("review churn: an absent cap treats the third round as churn and prices it from the round's host counters", () => {
+test("review churn: a round past the cap is churn, priced from the round's host counters", () => {
   const churn = recoveryOfRun([churnFacts()]).reviewChurn;
 
   assert.equal(churn.rounds, 1);
@@ -7656,10 +7666,6 @@ test("H12: review churn past the cap fires per run and cites the reviews; the ot
   assert.equal(defined(found[0]).component, "references/review-rules.md");
 });
 
-test("H12: an absent-cap third round counts as past the cap", () => {
-  assert.equal(findingsOf([churnFacts()], "H12").length, 1);
-});
-
 test("H12: under-cap fix-induced churn above the thresholds does not fire", () => {
   const scenario = churnFacts({
     reviews: [1, 2].map((round) => ({
@@ -7698,10 +7704,10 @@ test("summary and provenance: Verb and Level come from the first run with a valu
   const { text, model } = renderDiagnostics(
     [
       // An empty verb and level do not pass the gate, so the run holds neither.
-      facts({
+      sanitizeFacts({
+        ...facts({ startedAtInstant: "2026-11-23T12:00:00.000Z" }),
         verb: "",
         level: "",
-        startedAtInstant: "2026-11-23T12:00:00.000Z",
       }),
       facts({
         verb: "design",
@@ -8346,11 +8352,11 @@ test("the agent table shows tokens, cache hit and LLM turns, and a delegate row 
 
 // SECTION: Ranked findings, cache rebuild finding, and short phases
 
-const usd = (value: number) => ({
+const usd = (value: number): PricedCost => ({
   low: value,
   high: value,
   priced: true,
-  reasons: new Set<never>(),
+  reasons: new Set(),
 });
 
 const rebuildFindings = (total: number, cost: number) =>

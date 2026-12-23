@@ -104,7 +104,6 @@ const attempt = (
     tokens?: number;
   }
 ) => ({
-  phase: "plan-review",
   subject,
   attempt: input.attempt ?? 1,
   platform: input.platform,
@@ -2355,7 +2354,7 @@ test("links a completed explicit selection to observed logical slot work", async
     const incomplete = crypto.randomUUID();
     writeCapture(f.session, `${incomplete}.json`, {
       ...capture,
-      capture: { state: "opened", start: 0 },
+      result: undefined,
     });
     assert.equal(
       defined(defined(review).deps.recovery)(incomplete, actual, subject),
@@ -2500,14 +2499,10 @@ test("status returns a recovery ref only after an enabled capture completes", as
     const capture = narrow(
       listCaptures(f.session).find(({ name }) => name === `${resumeRef}.json`)
         ?.body,
-      withFields({
-        recoverySelection: jsonObject,
-        capture: withFields({ state: text }),
-      })
+      withFields({ result: withFields({ recoverySelection: jsonObject }) })
     );
 
-    assert.deepEqual(capture.recoverySelection, recoverySelection);
-    assert.equal(capture.capture.state, "completed");
+    assert.deepEqual(capture.result.recoverySelection, recoverySelection);
     assert.deepEqual(result, { ...value, resumeRef });
   } finally {
     f.cleanup();

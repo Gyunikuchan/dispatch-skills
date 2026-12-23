@@ -1,6 +1,3 @@
-// Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
-// Reads only; the sole writes are comparison.json and comparison.md in --out.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,11 +16,9 @@ import {
 import {
   formatCost,
   resolvePricing,
+  costRangeOf,
 } from "../skills/dispatch/scripts/lib/pricing.ts";
-import type {
-  CostReason,
-  Pricer,
-} from "../skills/dispatch/scripts/lib/pricing.ts";
+import type { Pricer } from "../skills/dispatch/scripts/lib/pricing.ts";
 import {
   statePath,
   stateRel,
@@ -34,33 +29,25 @@ import {
 } from "../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
+import { findClaudeTranscript } from "../skills/dispatch/scripts/lib/usage/claude.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
-import {
-  CAPTURE_FAILURE_SUFFIX,
-  diagnosticSubject,
-  listCaptureRows,
-} from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import {
-  isCaptureShape,
-  sessionFacts,
-} from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
-import {
-  billedTokens,
-  costCoverage,
-  efficiencyOf,
-} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
-import {
-  formatDuration,
-  reviewKey,
-} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { sessionFacts } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import type { CostCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
+import { costCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
+import { defined } from "../skills/dispatch/scripts/toolkit/domain/defined.ts";
+import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
+import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { formatDuration } from "../skills/dispatch/scripts/toolkit/domain/format.ts";
 import {
   isCriterionId,
   isGitObjectId,
 } from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
+import { pricedRunsOf } from "../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
-import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
 import { orchestratorFor } from "../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
 import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";
@@ -70,6 +57,11 @@ import {
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
 import { isMain } from "./cli-args.ts";
+import { runEvidenceOf } from "./measure-evidence.ts";
+import type { RunEvidence } from "./measure-evidence.ts";
+
+// Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
+// Reads only; the sole writes are comparison.json and comparison.md in --out.
 
 // SECTION: Types
 export interface PairSide {
@@ -118,15 +110,13 @@ export interface PerRound {
   hostTurns?: number;
 }
 
-type CostCoverage = ReturnType<typeof costCoverage>;
-
 type VerificationState = (typeof CRITERION_STATES)[number];
 
 type Verification = Record<VerificationState, number> & {
   criteria: { id: string; state: VerificationState }[];
 };
 
-type Efficiency = Omit<ReturnType<typeof efficiencyOf>, "responses"> & {
+type Efficiency = RunEvidence & {
   verification: Verification | null;
 };
 
@@ -150,6 +140,8 @@ export interface SideResult {
   rounds: { total: number; byReview: Record<string, number> };
   perRound: PerRound[];
   hostTokens?: number;
+  /** Totals that miss some of their evidence; `unavailable` holds the reasons. */
+  partial: { calls: boolean; hostTokens: boolean };
   denials: Denials;
   cost: {
     low: number;
@@ -199,10 +191,6 @@ const readErrorReason = (error: unknown) =>
   `read-error:${nodeErrorCode(error) ?? "EUNKNOWN"}`;
 
 const roundKey = (review: string, round: number) => `${review}\u0000${round}`;
-
-// NOTE: these prefixes are the contract between measureSide and the markdown flags; renderComparison matches on them.
-const CALLS_PARTIAL = "perRound calls partial:";
-const HOST_TOKENS_PARTIAL = "hostTokens partial:";
 
 // SECTION: Input
 
@@ -513,17 +501,6 @@ const statOrNull = (file: string) => {
 
 // SECTION: Wall clock
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-const captureEndOf = (start: unknown, end: unknown) => {
-  if (isFiniteNumber(end)) {
-    return end;
-  }
-
-  return end === undefined && isFiniteNumber(start) ? start : undefined;
-};
-
 interface CaptureScan {
   times: {
     startMs: number;
@@ -549,77 +526,34 @@ const scanCaptures = (folder: string) => {
     untimed: 0,
   };
 
-  let rows: ReturnType<typeof listCaptureRows>;
+  let stored: ReturnType<typeof readCaptures>;
 
   try {
-    rows = listCaptureRows(folder);
+    stored = readCaptures(folder);
   } catch {
     scan.malformed += 1;
 
     return scan;
   }
 
-  for (const { name, body: raw } of rows) {
-    if (name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)) {
-      scan.failures += 1;
-      scan.untimed += 1;
-      continue;
-    }
+  const { captures, corrupt, markers } = stored;
+  const opened = captures.filter(({ result }) => !result).length;
 
-    scan.files += 1;
-
-    if (!isCaptureShape(raw)) {
-      scan.malformed += 1;
-      scan.untimed += 1;
-      continue;
-    }
-
-    const { capture } = raw;
-    const start = isRecord(capture) ? capture["start"] : undefined;
-    const end = isRecord(capture) ? capture["end"] : undefined;
-
-    const phases: unknown[] = raw.phases;
-
+  return {
     // An opened capture has no end yet; its start is the latest time it proves.
-    const endMs = captureEndOf(start, end);
-
-    if (endMs === undefined) {
-      scan.malformed += 1;
-      scan.untimed += 1;
-      continue;
-    }
-
-    const opened = !isFiniteNumber(end);
-
-    scan.times.push({
-      startMs: isFiniteNumber(start) ? start : endMs,
-      endMs,
-      opened,
-      // NOTE: an opened capture persists `phases: []` until finish, so only a completed capture can prove cleanup.
-      cleanup:
-        !opened &&
-        phases.some(
-          (phase) => isRecord(phase) && phase["key"] === "worktree-cleanup"
-        ),
-    });
-
-    if (opened) {
-      scan.opened += 1;
-    }
-
-    if (
-      opened ||
-      phases.some(
-        (phase) =>
-          isRecord(phase) &&
-          !(isFiniteNumber(phase["wallMs"]) && phase["wallMs"] >= 0)
-      )
-    ) {
-      scan.untimed += 1;
-    }
-  }
-
-  return scan;
+    times: captures.map(({ tool, action, start, result }) => ({
+      startMs: start,
+      endMs: result?.end ?? start,
+      opened: !result,
+      // Only a completed call proves the cleanup.
+      cleanup: Boolean(result) && tool === "worktree" && action === "cleanup",
+    })),
+    files: captures.length + corrupt,
+    malformed: corrupt,
+    opened,
+    failures: markers,
+    untimed: opened + corrupt + markers,
+  };
 };
 
 interface ResultScan {
@@ -903,27 +837,6 @@ const hostTokensOf = (host: HostUsageFacts) =>
 
 const zeroCounts = () => ({ config: 0, hook: 0, other: 0 });
 
-/** Same location rule as the Claude usage reader: the newest `<projects>/<dir>/<id>.jsonl`. */
-const claudeTranscript = (
-  hostId: string,
-  env: NodeJS.ProcessEnv,
-  home: string
-) => {
-  const root = path.join(
-    USAGE_ADAPTERS.claude.storeRoot(home, (name) => env[name]),
-    "projects"
-  );
-
-  const candidates = listDir(root).flatMap((dir) => {
-    const file = path.join(root, dir, `${hostId}.jsonl`);
-    const stat = statOrNull(file);
-
-    return stat?.isFile() === true ? [{ file, mtimeMs: stat.mtimeMs }] : [];
-  });
-
-  return candidates.toSorted((a, b) => b.mtimeMs - a.mtimeMs)[0]?.file ?? null;
-};
-
 const subagentTranscripts = (dir: string) =>
   listDir(dir)
     .filter((name) => name.endsWith(".jsonl"))
@@ -960,11 +873,25 @@ const denialsOf = (
   }
 
   try {
-    const transcript = claudeTranscript(hostId, context.env, context.home);
+    const found = findClaudeTranscript(
+      {
+        sessionId: hostId,
+        home: context.home,
+        env: (name) => context.env[name],
+      },
+      nodeHostUsageFs
+    );
 
-    if (transcript === null) {
-      return { unavailable: "host transcript missing" };
+    if ("unavailable" in found) {
+      return {
+        unavailable:
+          found.unavailable === "host id file missing"
+            ? "host transcript missing"
+            : found.unavailable,
+      };
     }
+
+    const transcript = found.file;
 
     const headline = zeroCounts();
     const inWindow = zeroCounts();
@@ -1008,24 +935,6 @@ const denialsOf = (
 
 // SECTION: Measurement
 
-// NOTE: sessionFacts reads only orchestrator, env, clock and hostUsageFs here; any other runtime use fails loudly.
-const unused = (): never => {
-  throw new Error("measure-runs has no CLI runtime");
-};
-
-const UNUSED_CLI_DEPS = {
-  delegate: unused,
-  modes: unused,
-  liveness: {},
-  run: unused,
-  stdout: unused,
-  sleep: unused,
-  isAlive: unused,
-  pid: 0,
-  host: "",
-  skillRoot: "",
-} satisfies Partial<CliDeps>;
-
 const loadPricer = (pricing: { path: string; text: string }) => {
   let table: unknown;
 
@@ -1068,8 +977,7 @@ const measureSide = (
   const fold = foldOf(folder, unavailable);
   const env = hostEnvOf(options, side.host, nativeId);
 
-  const deps: CliDeps = {
-    ...UNUSED_CLI_DEPS,
+  const deps = {
     orchestrator: orchestratorFor(side.host),
     env,
     clock: () => endMs,
@@ -1139,16 +1047,15 @@ const measureSide = (
     phase.wallMs === undefined ? [] : [phase.wallMs]
   );
 
-  const { total, priced, unpriced, coverage, rateBasis } = costCoverage(
-    [facts],
-    pricer
-  );
+  const pricedRuns = pricedRunsOf([facts], pricer);
+  const cover = costCoverage(pricedRuns, pricer);
+  const { total, priced, unpriced, coverage, rateBasis } = cover;
 
   // Host-role notes only: a subagent note marks cost partial but leaves the host-token cell unflagged.
   const hostRoleNotes = Object.keys(host.notes?.host ?? {}).toSorted();
 
   if (hostRoleNotes.length) {
-    unavailable.push(`${HOST_TOKENS_PARTIAL} ${hostRoleNotes.join(", ")}`);
+    unavailable.push(`hostTokens partial: ${hostRoleNotes.join(", ")}`);
   }
 
   if (!total.priced) {
@@ -1192,8 +1099,8 @@ const measureSide = (
 
   if (partialCaptures > 0) {
     unavailable.push(
-      `${CALLS_PARTIAL} captures partial (${partialCaptures})`,
-      `${HOST_TOKENS_PARTIAL} captures partial (${partialCaptures})`
+      `perRound calls partial: captures partial (${partialCaptures})`,
+      `hostTokens partial: captures partial (${partialCaptures})`
     );
   }
 
@@ -1247,10 +1154,7 @@ const measureSide = (
     byReview[row.review] = (byReview[row.review] ?? 0) + 1;
   }
 
-  const { responses: _responses, ...efficiency } = efficiencyOf(
-    [facts],
-    pricer
-  );
+  const efficiency = runEvidenceOf(defined(pricedRuns[0]), pricer, cover);
 
   const verification = verificationOf(folder, side.reportComplete);
 
@@ -1284,10 +1188,13 @@ const measureSide = (
     },
     rounds: { total: rows.length, byReview },
     perRound,
+    partial: {
+      calls: partialCaptures > 0,
+      hostTokens: hostRoleNotes.length + partialCaptures > 0,
+    },
     denials,
     cost: {
-      low: total.low,
-      high: total.high,
+      ...costRangeOf(total),
       priced: total.priced,
       reasons: coverage.reasons,
       partial: coverage.partial,
@@ -1429,7 +1336,7 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
   if (
     sides.some(
       (side) =>
-        flagged(side, CALLS_PARTIAL) ||
+        side.partial.calls ||
         side.perRound.some((row) => row.calls === undefined)
     )
   ) {
@@ -1504,9 +1411,6 @@ export const measureRuns = (input: PairsFile, options: MeasureOptions) => {
 const withPartial = (text: string, partial: boolean) =>
   partial ? `${text} (partial)` : text;
 
-const flagged = (side: SideResult, prefix: string) =>
-  side.unavailable.some((entry) => entry.startsWith(prefix));
-
 const sumOf = (values: (number | undefined)[]) =>
   values.length === 0 || values.some((value) => value === undefined)
     ? "—"
@@ -1520,16 +1424,8 @@ const denialText = (side: SideResult) => {
     : `${denials.config} / ${denials.hook} / ${denials.other}`;
 };
 
-const costText = (side: SideResult) => {
-  const text = formatCost({
-    low: side.cost.low,
-    high: side.cost.high,
-    priced: side.cost.priced,
-    reasons: new Set<CostReason>(),
-  });
-
-  return side.cost.partial && side.cost.priced ? `${text} (partial)` : text;
-};
+const costText = ({ cost }: SideResult) =>
+  cost.priced ? withPartial(formatCost(cost), cost.partial) : "—";
 
 const labels = (values: readonly (string | null)[], fallback: string) =>
   values.map((value) => value ?? fallback).join(", ") || "—";
@@ -1597,13 +1493,13 @@ export const renderComparison = (comparison: Comparison) => {
       metric("Calls in rounds", (side) =>
         withPartial(
           sumOf(side.perRound.map((row) => row.calls)),
-          flagged(side, CALLS_PARTIAL)
+          side.partial.calls
         )
       ),
       metric("Host tokens in rounds", (side) =>
         withPartial(
           sumOf(side.perRound.map((row) => row.hostTokens)),
-          flagged(side, HOST_TOKENS_PARTIAL)
+          side.partial.hostTokens
         )
       ),
       metric("Denials (config / hook / other)", denialText),
@@ -1652,7 +1548,7 @@ export const renderComparison = (comparison: Comparison) => {
           Object.entries(recovery.byCause)
             .map(
               ([cause, { count, cost }]) =>
-                `${cause} ${count} (${cost ? withPartial(formatCost({ ...cost, priced: true, reasons: new Set() }), cost.partial) : "unavailable"})`
+                `${cause} ${count} (${cost ? withPartial(formatCost(cost), cost.partial) : "unavailable"})`
             )
             .join(" · ") || "—"
       ),

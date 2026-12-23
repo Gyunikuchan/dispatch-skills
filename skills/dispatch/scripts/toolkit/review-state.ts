@@ -745,6 +745,20 @@ export type ReviewRound = RoundFile & {
   findings: FindingsFile | null;
 };
 
+/** One review slot: its roster entry, its stored outcome, and the responder that answered it. */
+export const slotRecord = (
+  { roster, slots }: Pick<ReviewRound, "roster" | "slots">,
+  slot: string
+) => {
+  const outcome = slots.find((value) => value.slot === slot);
+
+  return {
+    target: roster.find((value) => value.slot === slot),
+    outcome,
+    responder: outcome?.state === "done" ? outcome.responder : undefined,
+  };
+};
+
 /** Initialized rounds with their current-generation slots and findings; a malformed file refuses as `review-corrupt`. */
 export const readReviews = (session: string) => {
   const { rounds, unreadable } = scanReviews(session);

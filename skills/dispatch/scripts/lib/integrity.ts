@@ -26,7 +26,7 @@ const jsonForm = (text: string) => {
 // Markdown and JSON formatter rewrites are not meaning changes, so they hash canonically. `.ts` stays exact
 // (CRLF-normalized only) because whitespace there can be meaningful and must not be hidden by a formatter.
 // `.gitattributes` checks out LF while `core.autocrlf` checkouts hold CRLF, so CRLF always normalizes to LF.
-export const hashSkillFile = (file: string) => {
+const hashSkillFile = (file: string) => {
   const text = fs.readFileSync(file, "utf-8");
 
   if (file.endsWith(".md")) {
