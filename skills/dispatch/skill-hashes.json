@@ -222,7 +222,7 @@
   "scripts/toolkit/template-blocks.ts": "83874ef3598f753a3b58fcc18cd2e721ca4c3150f8a5ec8cf1e2821a2f705a4f",
   "scripts/toolkit/verification-layout.ts": "1d3c49f1c28cf743ce853c05ad4e43b41ddd32cacacb02b82c468825dc3ff149",
   "scripts/toolkit/verification-record.ts": "188b186008e65cb2c91f52f032044e31b599de7b02003397e406b96aa09911ac",
-  "scripts/toolkit/walkthrough.ts": "904fb58ef52840250c1572debdc9c808fe4e91b262e672198ac455ad15f9ee67",
+  "scripts/toolkit/walkthrough.ts": "65b5af7c27d270a3e60eb27574c8d527abc7a73e88897f520764cb1e5b13eb1b",
   "scripts/toolkit/worktree-cleanup.ts": "7c44c32e4365ebc58628e5d4115dcef17ec839d89a8ac2540d00453e62b2d08c",
   "scripts/toolkit/writers.ts": "f18a30e67d06cddf65a90bc1335ba71f2d04de48a58692750096f9d565133311"
 }

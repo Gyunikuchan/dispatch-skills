@@ -317,10 +317,18 @@ test("templates: skeletons parse under layered lint", async (t) => {
         planPath: "example.plan.md",
         planHash: `sha256:${"b".repeat(64)}`,
         risk: "med",
+        repositoryRoot: ".",
+        verificationContext: {
+          seams: [],
+          executedChecks: [],
+          waivedChecks: [],
+          inspectedChecks: [],
+          declaredUnrunChecks: [],
+        },
+        visuals: "",
         delivered: null,
         glance: {
           what: "The example shows the result.",
-          how: "The report reads the bound plan.",
           visuals: "",
         },
         focus: { bullets: [] },
@@ -329,7 +337,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
             id: "T1",
             title: "Add a file",
             outcome: "The new file supports the feature.",
-            behaviour: ["The report describes the feature."],
           },
         ],
         statuses: [
