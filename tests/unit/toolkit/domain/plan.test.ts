@@ -446,6 +446,7 @@ test("presentation faults warn and leave the plan usable", () => {
       result.warnings.some((item) => item.code === code),
       label
     );
+    assert.ok(!findings(PLAN).includes(`warning ${code}`), `clean: ${label}`);
   }
 });
 

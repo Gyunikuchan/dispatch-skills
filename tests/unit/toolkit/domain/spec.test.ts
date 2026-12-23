@@ -147,9 +147,9 @@ test("spec lint names each section that is out of the template order", () => {
   const order = [
     "At a Glance",
     "Intent & Problem",
-    "Background",
     "Requirements",
     "Non-goals",
+    "Background",
     "Constraints",
     "Decisions",
     "Discussion Record",
@@ -162,6 +162,7 @@ test("spec lint names each section that is out of the template order", () => {
       /"(?<cap1>## [^"]+)"/u.exec(message)?.[1],
     ]),
     [
+      ["section-order", "## Background"],
       ["section-order", "## Decisions"],
       ["section-order", "## Open Questions"],
     ]
