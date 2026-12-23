@@ -3,14 +3,15 @@ import { describe, test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
-  criterionStatuses,
-  criterionStatusCounts,
-  verifiedStage,
   cleanupRequiredPaths,
   cleanupScope,
-  matchesDeclared,
+  isCleanupOwned,
   testTouchedPaths,
-  unaddressedRequiredFixes,
+} from "../../../skills/dispatch/scripts/toolkit/cleanup-scope.ts";
+import {
+  criterionStatusCounts,
+  criterionStatuses,
+  verifiedStage,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   gitPaths,
@@ -23,6 +24,7 @@ import {
   isKind,
   movesTree,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { unaddressedRequiredFixes } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { defined } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
@@ -633,8 +635,14 @@ test("gitPaths preserves leading whitespace on NUL-delimited filenames", async (
     "foo.ts\0src/two.ts\0"
   );
 
-  assert.equal(matchesDeclared(" foo.ts", ["foo.ts"]), false);
-  assert.equal(matchesDeclared("tests/sub/step.test.ts", ["tests/"]), true);
+  const scope = cleanupScope({
+    criteria: [],
+    tasks: [],
+    testPaths: ["foo.ts", "checks/"],
+  });
+
+  assert.equal(isCleanupOwned(" foo.ts", scope), false);
+  assert.equal(isCleanupOwned("checks/sub/step.ts", scope), true);
 });
 
 /** One plan with a `check` task, an `inspect` task, a `review` task and declared `Test paths:`. */

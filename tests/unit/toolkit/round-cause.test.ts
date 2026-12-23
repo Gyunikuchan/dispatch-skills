@@ -3,7 +3,10 @@ import { test } from "node:test";
 
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type {
+  FindingsValue,
+  RoundMode,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 
 type Saved = FindingsValue["findings"][number];
 
@@ -47,8 +50,8 @@ const noCounts = {
 const cause = (
   findings: readonly Saved[],
   replies: readonly SlotOutcome[] = [done],
-  scope: "standard" | "confirmation" | "coverage" = "standard"
-) => roundCause({ scope, findings, replies });
+  mode: RoundMode = "rereview"
+) => roundCause({ mode, findings, replies });
 
 test("roundCause: each primary reports the matching partition counts", () => {
   assert.deepEqual(cause([]), { primary: "clean", counts: noCounts });

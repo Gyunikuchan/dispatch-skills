@@ -37,11 +37,15 @@ export const boundPlanPath = (fold: Fold) => latest(fold, "bind")?.data.plan;
 
 const UNBOUND = "No bound plan";
 
-/** Refuses unless the latest `bind` record names a plan; reads no file. */
-export const requireBoundPlan = (fold: Fold) => {
-  if (boundPlanPath(fold) === undefined) {
-    throw new ToolError(4, "lint-errors", UNBOUND);
+/** The bound plan path; refuses when the latest `bind` record names none, and reads no file. */
+export const requireBoundPlan = (fold: Fold, reason = UNBOUND) => {
+  const plan = boundPlanPath(fold);
+
+  if (plan === undefined) {
+    throw new ToolError(4, "lint-errors", reason);
   }
+
+  return plan;
 };
 
 type BoundPlan =

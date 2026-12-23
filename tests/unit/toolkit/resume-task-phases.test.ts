@@ -8,8 +8,6 @@ import {
   openLaneState,
   writeLaneManifest,
 } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
-import { openingSeq } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
@@ -380,7 +378,6 @@ const launchedLanes = (s: Session, head: string) => {
   const opened = openLaneState(
     s.f.session,
     {
-      openingSeq: openingSeq(foldLedger(s.f.session)),
       base: s.base,
       head,
     },

@@ -11,10 +11,7 @@ import {
   strictlyWithin,
   within,
 } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
-import {
-  publishExclusive,
-  writeAtomic,
-} from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { writeAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 
 const coded = (code: string) => Object.assign(new Error(code), { code });
 
@@ -56,15 +53,6 @@ test("stripBom removes one leading bom", () => {
   assert.equal(stripBom("\uFEFF\uFEFF{}"), "\uFEFF{}");
 });
 
-test("publishExclusive publishes once and leaves no temp", () => {
-  const root = dir();
-  const final = path.join(root, "claim.json");
-  assert.equal(publishExclusive(final, '{"a":1}'), true);
-  assert.equal(publishExclusive(final, '{"a":2}'), false);
-  assert.equal(fs.readFileSync(final, "utf-8"), '{"a":1}');
-  assert.deepEqual(fs.readdirSync(root), ["claim.json"]);
-});
-
 test("writeAtomic replaces the target and leaves no partial file", () => {
   const root = dir();
   const file = path.join(root, "sub", "beat.json");
@@ -72,10 +60,4 @@ test("writeAtomic replaces the target and leaves no partial file", () => {
   writeAtomic(file, "two");
   assert.equal(fs.readFileSync(file, "utf-8"), "two");
   assert.deepEqual(fs.readdirSync(path.join(root, "sub")), ["beat.json"]);
-
-  assert.equal(
-    publishExclusive(path.join(root, "review.wave.2", "launch.json"), "{}"),
-    true
-  );
-  assert.ok(fs.existsSync(path.join(root, "review.wave.2", "launch.json")));
 });

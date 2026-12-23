@@ -3,18 +3,31 @@ import type { Manifest } from "../lib/session.ts";
 import {
   deleteLaneState,
   noLaneManifest,
-  nonCleanupPaths,
   openLaneState,
   planLanes,
   readLanes,
   readLaneState,
   unreadableLaneState,
 } from "./cleanup-lanes.ts";
-import { containedSessionPath } from "./contained-path.ts";
-import { CLEANUP_KEY, cleanupKey, isGitObjectId } from "./domain/ids.ts";
-import { cleanupScope, isCleanupOwned, testTouchedPaths } from "./evidence.ts";
-import type { CleanupScope } from "./evidence.ts";
-import { git, gitOk, gitPaths, gitRaw } from "./git.ts";
+import {
+  cleanupScope,
+  nonCleanupPaths,
+  testTouchedPaths,
+} from "./cleanup-scope.ts";
+import type { CleanupScope } from "./cleanup-scope.ts";
+import { CLEANUP_KEY, cleanupKey } from "./domain/ids.ts";
+import { latestCleanup } from "./evidence.ts";
+import { parseFixCommit } from "./fix-commit.ts";
+import {
+  diffPaths,
+  gitRaw,
+  headCommit,
+  headMessage,
+  isAncestor,
+  isClean,
+  parentsOf,
+  treeOf,
+} from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { NativeFailure } from "./handler.ts";
 import {
@@ -26,9 +39,8 @@ import { addedLateFixWarnings, withLedger } from "./ledger.ts";
 import type { LockDeps } from "./lock.ts";
 import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { isKind, isPhase } from "./records.ts";
+import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { TEST_CLEANUP_DATA } from "./review-fix.ts";
 
 const cleanupPaths = async (
   deps: GitDeps,
@@ -36,21 +48,9 @@ const cleanupPaths = async (
   base: string,
   head: string
 ) => {
-  if (base === head) {
-    return [];
-  }
+  const paths = await diffPaths(deps, cwd, { from: base, to: head });
 
-  const diff = await gitPaths(deps, cwd, [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    base,
-    head,
-    "--",
-  ]);
-
-  return diff.toSorted();
+  return paths.toSorted();
 };
 
 /** The open integration's recorded base, absolute checkout, HEAD and the paths changed since that base: the set a `skip` checkpoint proves. */
@@ -68,42 +68,37 @@ export const integrationDelta = async (
   }
 
   const { base } = opened.data;
-  const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
+  const head = await headCommit(deps, cwd);
 
   return {
     base,
     cwd,
     head,
-    openingSeq: opened.seq,
     paths: await cleanupPaths(deps, cwd, base, head),
   };
 };
 
-/** The lane state of the open integration; Git is read only when HEAD moved past the planned head. It only reads: the caller that plans deletes a stale state. */
+/** The lane state of the open integration. A `moved` manifest whose cleanup commit exists is `committed`: it awaits its record and stays for a commit retry. Git is read only for a moved one, and the caller that plans deletes a stale state. */
 export const integrationLaneState = async (
   session: string,
   fold: Fold,
   deps: GitDeps,
   cwd: string,
   head: string
-) =>
-  await readLaneState(session, fold, head, async () => {
-    const parent = await git(deps, cwd, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      "HEAD^",
-    ]);
+) => {
+  const state = readLaneState(session, fold, head);
 
-    const message = await gitOk(deps, cwd, ["log", "-1", "--format=%B"]);
+  if (state.kind !== "moved") {
+    return state;
+  }
 
-    return {
-      parent: parent.exit === 0 ? parent.stdout.trim() : null,
-      trailer: message
-        .split(/\r?\n/u)
-        .some((line) => line.startsWith(TEST_CLEANUP_DATA)),
-    };
-  });
+  const [parent] = await parentsOf(deps, cwd, head);
+  const made = parseFixCommit(await headMessage(deps, cwd));
+
+  return parent === state.manifest.head && made?.cleanup !== undefined
+    ? { kind: "committed" as const, manifest: state.manifest }
+    : state;
+};
 
 /** The lanes this brief call works from, or null when one worker handles the diff. An active, committed or moved manifest continues, with `--lane-failed` applied to its open attempts; with none, a large cleanup-owned delta plans lanes. A moved manifest with an open attempt stays: that worker may still edit this checkout, so the call warns and launches nothing, and the manifest is planned again once no attempt is open. */
 export const cleanupLanes = async (
@@ -151,7 +146,7 @@ export const cleanupLanes = async (
   }
 
   const lanes = await planLanes(
-    delta.paths.filter((file) => isCleanupOwned(file, scope)),
+    testTouchedPaths(delta.paths, scope),
     async () =>
       await gitRaw(deps, delta.cwd, [
         "diff",
@@ -168,7 +163,7 @@ export const cleanupLanes = async (
     ? {
         manifest: openLaneState(
           session,
-          { openingSeq: delta.openingSeq, base: delta.base, head: delta.head },
+          { base: delta.base, head: delta.head },
           lanes
         ),
         open: [],
@@ -227,40 +222,18 @@ export const refuseNonCleanupPaths = (
   }
 };
 
-const cleanCheckout = async (deps: GitDeps, cwd: string) =>
-  !(await gitOk(deps, cwd, [
-    "--no-optional-locks",
-    "status",
-    "--porcelain",
-    "--untracked-files=all",
-  ]));
-
+/** Records that the clean integration `head` needs no cleanup, because its diff touches no test path. */
 export const appendCleanupCheckpoint = async (
   session: string,
-  mode: unknown,
-  value: unknown,
+  requested: string,
   manifest: Manifest,
   deps: GitDeps & LockDeps
-) => {
-  const input = isRecord(value) ? value : null;
-
-  if (
-    mode !== "skip" ||
-    !input ||
-    Object.keys(input).join(",") !== "head" ||
-    !isGitObjectId(input["head"])
-  ) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a diff that touches no test path, and `worktree commit --test-cleanup-json` records zero counts"
-    );
-  }
-
-  return await withLedger(session, deps, async ({ fold, append }) => {
+) =>
+  await withLedger(session, deps, async ({ fold, append }) => {
     const opened = integrationRecord(fold);
+    const cwd = integrationCheckout(session, fold);
 
-    if (!opened || integrationClosedOrDelivered(fold)) {
+    if (!opened || cwd === null || integrationClosedOrDelivered(fold)) {
       throw new ToolError(
         4,
         "nothing-to-review",
@@ -268,10 +241,9 @@ export const appendCleanupCheckpoint = async (
       );
     }
 
-    const cwd = containedSessionPath(session, opened.data.path);
-    const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
+    const head = await headCommit(deps, cwd);
 
-    if (head !== input["head"]) {
+    if (head !== requested) {
       throw new ToolError(
         4,
         "target-moved",
@@ -279,18 +251,10 @@ export const appendCleanupCheckpoint = async (
       );
     }
 
-    const tree = await gitOk(deps, cwd, ["rev-parse", `${head}^{tree}`]);
-
-    if (!isGitObjectId(tree)) {
-      throw new ToolError(2, "fault", "Cannot establish the integration tree");
-    }
-
+    const tree = await treeOf(deps, cwd, head);
     const paths = await cleanupPaths(deps, cwd, opened.data.base, head);
 
-    if (
-      head !== (await gitOk(deps, cwd, ["rev-parse", "HEAD"])) ||
-      !(await cleanCheckout(deps, cwd))
-    ) {
+    if (head !== (await headCommit(deps, cwd)) || !(await isClean(deps, cwd))) {
       throw new ToolError(
         4,
         "target-moved",
@@ -335,9 +299,27 @@ export const appendCleanupCheckpoint = async (
       fold,
     };
   });
+
+/** The commit that the skip note `text` proves needs no cleanup: its tree and its paths since `base` still match. */
+const skipHolds = async (
+  deps: GitDeps,
+  cwd: string,
+  base: string,
+  checkpoint: string,
+  text: string
+) => {
+  const proof: unknown = JSON.parse(text);
+
+  return (
+    isRecord(proof) &&
+    proof["head"] === checkpoint &&
+    proof["tree"] === (await treeOf(deps, cwd, checkpoint)) &&
+    JSON.stringify(proof["paths"]) ===
+      JSON.stringify(await cleanupPaths(deps, cwd, base, checkpoint))
+  );
 };
 
-// oxlint-disable-next-line eslint/complexity -- checkpoint probe branches per integration record, note kind, and ancestry exit.
+/** Whether the latest cleanup or skip covers a commit that the clean `head` contains. */
 export const hasCleanupCheckpoint = async (
   fold: Fold,
   deps: GitDeps,
@@ -345,78 +327,30 @@ export const hasCleanupCheckpoint = async (
   head: string
 ) => {
   const opened = integrationRecord(fold);
+  const cleanup = latestCleanup(fold);
 
-  if (!opened) {
-    return false;
-  }
+  const skip = rowsOf(fold, "note").findLast(
+    (row) => row.by === "tool" && CLEANUP_KEY.has(row.key)
+  );
 
-  try {
-    const row = fold.records
-      .filter(
-        (candidate) =>
-          isPhase(candidate, "integrate", "test-cleanup") ||
-          isKind(candidate, "note")
-      )
-      .findLast(
-        (candidate) =>
-          candidate.seq > opened.seq &&
-          candidate.by === "tool" &&
-          (candidate.kind !== "note" ||
-            CLEANUP_KEY.parse(candidate.key)?.["openingSeq"] ===
-              String(opened.seq))
-      );
+  const current = skip && skip.seq > (cleanup?.seq ?? 0) ? skip : undefined;
 
-    if (!row) {
-      return false;
-    }
+  const checkpoint = current
+    ? CLEANUP_KEY.parse(current.key)?.["head"]
+    : cleanup?.data.to;
 
-    const checkpoint: unknown =
-      row.kind === "note" ? CLEANUP_KEY.parse(row.key)?.["head"] : row.data.to;
-
-    if (
-      !isGitObjectId(checkpoint) ||
-      !isGitObjectId(head) ||
-      !(await cleanCheckout(deps, cwd))
-    ) {
-      return false;
-    }
-
-    const ancestry = await git(deps, cwd, [
-      "merge-base",
-      "--is-ancestor",
-      checkpoint,
-      head,
-    ]);
-
-    if (ancestry.exit !== 0) {
-      return false;
-    }
-
-    if (row.kind !== "note") {
-      return true;
-    }
-
-    const proof: unknown = JSON.parse(row.data.text);
-
-    if (
-      !isRecord(proof) ||
-      proof["openingSeq"] !== opened.seq ||
-      proof["head"] !== checkpoint ||
-      !isGitObjectId(proof["tree"]) ||
-      proof["tree"] !==
-        (await gitOk(deps, cwd, ["rev-parse", `${checkpoint}^{tree}`]))
-    ) {
-      return false;
-    }
-
-    return (
-      Array.isArray(proof["paths"]) &&
-      JSON.stringify(proof["paths"]) ===
-        JSON.stringify(
-          await cleanupPaths(deps, cwd, opened.data.base, checkpoint)
-        )
-    );
-  } catch {
-    return false;
-  }
+  return (
+    opened !== undefined &&
+    checkpoint !== undefined &&
+    (await isClean(deps, cwd)) &&
+    (await isAncestor(deps, cwd, checkpoint, head)) &&
+    (current === undefined ||
+      (await skipHolds(
+        deps,
+        cwd,
+        opened.data.base,
+        checkpoint,
+        current.data.text
+      )))
+  );
 };

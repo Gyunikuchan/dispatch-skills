@@ -1855,7 +1855,9 @@ export const gitModel = (ignored: readonly string[] = []) => {
     const end = args.includes("-z") ? "\0" : "\n";
 
     return args.every((arg) =>
-      ["--name-only", "--diff-filter=U", "-z"].includes(arg)
+      ["--name-only", "--diff-filter=U", "--no-renames", "-z", "--"].includes(
+        arg
+      )
     ) && args.includes("--name-only")
       ? ok(
           [...(checkout.unmerged ?? [])]
@@ -1873,7 +1875,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     if (
       commit === undefined ||
       args.slice(0, -1).join(" ") !==
-        "--no-commit-id --name-only -r --no-renames -z"
+        "--no-commit-id --name-only --no-renames -r -z"
     ) {
       return unmodelled(["diff-tree", ...args]);
     }

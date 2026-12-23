@@ -6,13 +6,13 @@ import { describe, test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
 import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   readJsonPayload,
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
-import { commit } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   appendRecords,
   foldLedger,

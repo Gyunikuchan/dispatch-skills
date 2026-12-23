@@ -9,7 +9,6 @@ import type { RejectionState } from "./confirmations.ts";
 import { RESOLUTION_HEADING } from "./domain/document-lint.ts";
 import {
   parseReviewSubject,
-  reviewId,
   isArtifactReview,
   reviewSubject,
   stepBackSubject,
@@ -33,11 +32,12 @@ import {
 } from "./domain/severity.ts";
 import type { FindingRuling } from "./domain/severity.ts";
 import type { Finding, StepBack } from "./domain/types.ts";
-import { admission, renderBudget } from "./findings.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
-import { latest, rowsOf } from "./records.ts";
+import { rowsOf } from "./records.ts";
+import { admission, renderBudget } from "./review-admission.ts";
+import { boundReviews } from "./review-binding.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
@@ -504,21 +504,12 @@ export const refreshFindingsSection = (
 
   try {
     const fold = foldLedger(session);
-    const bound = latest(fold, "bind");
 
-    const [artifact] = (["plan", "design"] as const).flatMap((kind) => {
-      const relative: unknown = bound?.data[kind];
+    const artifact = boundReviews(fold, manifest).find(
+      (bound) => bound.review === review
+    )?.artifact;
 
-      if (typeof relative !== "string") {
-        return [];
-      }
-
-      const file = path.resolve(manifest.repositoryRoot, relative);
-
-      return reviewId(kind, file) === review ? [file] : [];
-    });
-
-    if (artifact === undefined || artifact === "") {
+    if (artifact === undefined) {
       return skip(`No bound plan or design matches review ${review}.`);
     }
 
@@ -533,7 +524,7 @@ export const refreshFindingsSection = (
 
     // Recomputed from the current ledger with the launch admission policy; showing it grants nothing.
     const budget = current.rounds.length
-      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review, 0).budget)}`
+      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review).budget)}`
       : undefined;
 
     const body = renderFindingsSection(

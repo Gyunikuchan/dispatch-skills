@@ -47,10 +47,7 @@ import type {
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import {
-  finalizeRound,
-  roundCause,
-} from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import {
   currentHashes,
   foldLedger,
@@ -61,6 +58,10 @@ import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   readReviews,
   recoveryTargetHash,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type {
+  FindingsValue,
+  RoundMode,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
   defined,
@@ -252,7 +253,7 @@ function saveRound<Outcome extends { slot: string; state: string }>(input: {
   roster: ReturnType<typeof rosterSlot>[];
   outcomes: Outcome[];
   findings?: unknown[];
-  /** Replaces the default `findings.json` body, e.g. with a `finalizeRound` value. */
+  /** Replaces the default `findings.json` body, e.g. with a `savedFindings` value. */
   findingsFile?: unknown;
   cap?: number;
   generation?: number;
@@ -263,6 +264,7 @@ function saveRound<Outcome extends { slot: string; state: string }>(input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: input.cap ?? 4,
     level: "high",
     roster: input.roster,
@@ -2151,39 +2153,28 @@ const doneOutcomes: SlotOutcome[] = [
   },
 ];
 
-/** The `findings.json` body `runReviewRound` saves: a `finalizeRound` value, plus `cause` from round 2. */
+/** The `findings.json` body that `finalizeRound` returns, with a `cause` from round 2. */
 const savedFindings = (input: {
   review: string;
   round: number;
   cap: number;
-  scope?: "standard" | "confirmation" | "coverage";
+  mode?: RoundMode;
   findings: Finding[];
-}) => {
-  const finalized = finalizeRound({
-    review: input.review,
-    round: input.round,
-    generation: 1,
-    cap: input.cap,
-    level: "high",
-    startSeq: 0,
-    replies: [],
-    prior: [],
-    priorTargets: {},
-    rulings: [],
-    kind: "plan",
-    artifact: "plan.md",
-    target: `sha256:${"b".repeat(64)}`,
-  });
-
-  const value = { ...finalized, findings: input.findings };
+}): FindingsValue => {
+  const { mode, ...value } = input;
 
   return {
     ...value,
-    escalations: undefined,
-    ...(input.scope && {
+    level: "high",
+    asOfSeq: 0,
+    units: [],
+    clusters: [],
+    failed: [],
+    confirmations: [],
+    ...(mode && {
       cause: roundCause({
-        scope: input.scope,
-        findings: value.findings,
+        mode,
+        findings: input.findings,
         replies: doneOutcomes,
       }),
     }),
@@ -2205,22 +2196,22 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
       { round: 1, findings: [causeFinding("R1-F001", "original")] },
       {
         round: 2,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R2-F001", "fix-induced")],
       },
       {
         round: 3,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R3-F001", "fix-induced")],
       },
       {
         round: 4,
-        scope: "coverage" as const,
+        mode: "coverage" as const,
         findings: [causeFinding("R4-F001", "original")],
       },
       {
         round: 5,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R5-F001", "unknown")],
       },
       { round: 6, findings: [causeFinding("R6-F001", "original")] },
@@ -3120,6 +3111,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         writeJson(path.join(roundDir, "round.json"), {
           round,
           generation: 1,
+          mode: "full",
           cap: 4,
           level: "high",
           roster: [
@@ -6074,6 +6066,7 @@ test("a native slot takes its span from the one host subagent that names its pro
       writeJson(path.join(roundDir, "round.json"), {
         round: 1,
         generation: 1,
+        mode: "full",
         cap: 4,
         level: "high",
         roster: [

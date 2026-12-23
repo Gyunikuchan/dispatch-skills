@@ -5,17 +5,13 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 
-import { isE2eFile } from "../../scripts/test-tiers.ts";
+import { inHermeticWorker } from "../../scripts/test-tiers.ts";
 
 export const HIDDEN_CONFIGS = ["config.local.jsonc", "config.jsonc"].map(
   (name) => path.resolve("skills/dispatch", name)
 );
 
-if (
-  process.env["NODE_TEST_CONTEXT"] !== undefined &&
-  process.env["NODE_TEST_CONTEXT"] !== "" &&
-  !process.argv.some(isE2eFile)
-) {
+if (inHermeticWorker()) {
   // NOTE: the default export is the shared module object; syncing updates `import { readFileSync }` bindings too.
   const read = fs.readFileSync;
   const hidden = new Set(HIDDEN_CONFIGS);

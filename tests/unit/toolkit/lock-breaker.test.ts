@@ -21,13 +21,13 @@ test("file lock skips dead breaker slots without displacing a live breaker", asy
     fs.writeFileSync(`${lock}.break.1`, live);
     fs.writeFileSync(
       lock,
-      JSON.stringify({ pid: 998, host: f.deps.host, at: "old", tool: "old" })
+      JSON.stringify({ pid: 998, host: f.deps.host, at: "old" })
     );
 
     f.deps.isAlive = (pid) => pid === 7;
     await assert.rejects(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      withLockFile(lock, "test", f.deps, 0, async () => "ran"),
+      withLockFile(lock, f.deps, 0, async () => "ran"),
       { exit: 3, reason: "lock-held", message: /pid 7 /u }
     );
     assert.equal(fs.readFileSync(`${lock}.break`, "utf-8"), dead);
@@ -38,7 +38,7 @@ test("file lock skips dead breaker slots without displacing a live breaker", asy
     fs.unlinkSync(`${lock}.break.1`);
     assert.equal(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      await withLockFile(lock, "test", f.deps, 0, async () => "ran"),
+      await withLockFile(lock, f.deps, 0, async () => "ran"),
       "ran"
     );
     assert.deepEqual(
@@ -62,7 +62,7 @@ test("file lock stale contenders preserve the replacement owner", async () => {
     const file = path.join(state, "test.lock");
     fs.writeFileSync(
       file,
-      JSON.stringify({ pid: 99, host: f.deps.host, at: "old", tool: "old" })
+      JSON.stringify({ pid: 99, host: f.deps.host, at: "old" })
     );
 
     const order: string[] = [];
@@ -73,7 +73,7 @@ test("file lock stale contenders preserve the replacement owner", async () => {
       pid: 43,
       isAlive: (pid: number) => {
         if (pid === 99 && !first) {
-          first = withLockFile(file, "a", f.deps, 0, async () => {
+          first = withLockFile(file, f.deps, 0, async () => {
             await Promise.resolve();
             order.push("A");
           });
@@ -88,7 +88,7 @@ test("file lock stale contenders preserve the replacement owner", async () => {
       },
     };
 
-    await withLockFile(file, "b", contender, 10_000, async () => {
+    await withLockFile(file, contender, 10_000, async () => {
       await Promise.resolve();
       order.push("B");
     });

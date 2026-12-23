@@ -5,6 +5,7 @@ import { normalizePlatform } from "../../lib/platform-registry.ts";
 import { hostSandboxed } from "../../lib/platform.ts";
 import { parsePins, resolveRoster, slotRoute } from "../../policy/roster.ts";
 import type { Pins, Roster, Underfill } from "../../policy/roster.ts";
+import { reviewPhase } from "../domain/ids.ts";
 import type { CliDeps, HandlerContext } from "../handler.ts";
 import { isPhaseTable, isReasoningTable, present } from "../narrow.ts";
 import { clipBytes, ToolError } from "../output.ts";
@@ -122,7 +123,7 @@ export const resolveLaunch = (
         policy: present(
           isPhaseTable(phases) ? phases : undefined,
           "config phases"
-        )[kind === "code" ? "code-review" : "plan-review"],
+        )[reviewPhase(kind)],
       }),
     });
   } catch (error) {

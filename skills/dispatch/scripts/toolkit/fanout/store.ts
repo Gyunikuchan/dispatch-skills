@@ -12,6 +12,7 @@ import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
+import { ToolError } from "../output.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 
@@ -107,8 +108,12 @@ export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
 ];
 
 // Only fan-out writes slot and state files; these guards prove the tag and the table, not every field.
-const isSavedOutcome = (value: unknown): value is SlotOutcome =>
-  isRecord(value) && typeof value["state"] === "string";
+export const isSlotOutcome = (value: unknown): value is SlotOutcome =>
+  isRecord(value) &&
+  typeof value["slot"] === "string" &&
+  (value["state"] === "done" ||
+    value["state"] === "native" ||
+    value["state"] === "failed");
 
 const isFanoutState = (value: unknown): value is FanoutState =>
   isRecord(value) &&
@@ -125,7 +130,7 @@ const isFanoutState = (value: unknown): value is FanoutState =>
 const parseSavedOutcome = (text: string) => {
   const parsed: unknown = parseJson(text);
 
-  if (!isSavedOutcome(parsed)) {
+  if (!isSlotOutcome(parsed)) {
     throw new TypeError("Saved slot outcome has no state");
   }
 
@@ -195,19 +200,42 @@ export interface FailedAttempt {
   outcome: string;
 }
 
+export const isFailedAttempts = (value: unknown): value is FailedAttempt[] =>
+  Array.isArray(value) &&
+  value.every(
+    (item) =>
+      isRecord(item) &&
+      typeof item["slot"] === "string" &&
+      Number.isSafeInteger(item["seq"]) &&
+      typeof item["wholeTarget"] === "boolean"
+  );
+
+const savedAttempts = (file: string) => {
+  const text = readTextIfPresent(file);
+  let saved: unknown;
+
+  try {
+    saved = text === null ? [] : parseJson(text);
+  } catch {
+    saved = undefined;
+  }
+
+  if (!isFailedAttempts(saved)) {
+    throw new ToolError(
+      2,
+      "review-corrupt",
+      `Malformed review JSON at ${file}`
+    );
+  }
+
+  return saved;
+};
+
 /** Appends one failed attempt. It precedes the failed slot file, because coverage reads a failed slot without an entry as unreadable. */
 export const appendFailedAttempt = (dir: string, attempt: FailedAttempt) => {
   const file = attemptsFile(dir);
-  const text = readTextIfPresent(file);
-  const saved: unknown = text === null ? [] : parseJson(text);
 
-  if (!Array.isArray(saved)) {
-    throw new TypeError(`Failed attempts are unreadable: ${file}`);
-  }
-
-  const rows: unknown[] = saved;
-
-  writeJsonAtomic(file, [...rows, attempt]);
+  writeJsonAtomic(file, [...savedAttempts(file), attempt]);
 };
 
 const ATTEMPT_ID = new RegExp(

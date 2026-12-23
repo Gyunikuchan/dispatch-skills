@@ -1,12 +1,15 @@
 import {
-  changedPaths,
+  diffPaths,
   git,
   gitFault,
-  gitOk,
-  gitPaths,
+  headCommit,
   isAncestor,
+  isClean,
+  parentsOf,
   pathsDigest,
   readOnlyEnv,
+  refCommit,
+  unmergedPaths,
 } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
@@ -29,24 +32,14 @@ const RERUN = "rerun worktree deliver";
 // SECTION: Git state of the integration worktree
 const observe = async (deps: SyncDeps, cwd: string) => {
   const [head, mergeHead, unmerged] = await Promise.all([
-    gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv()),
-    git(
-      deps,
-      cwd,
-      ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
-      readOnlyEnv()
-    ),
-    gitPaths(
-      deps,
-      cwd,
-      ["diff", "--name-only", "--diff-filter=U", "-z"],
-      readOnlyEnv()
-    ),
+    headCommit(deps, cwd),
+    refCommit(deps, cwd, "MERGE_HEAD"),
+    unmergedPaths(deps, cwd),
   ]);
 
   return {
     head,
-    mergeHead: mergeHead.exit ? undefined : mergeHead.stdout.trim(),
+    mergeHead,
     unmerged,
   };
 };
@@ -116,19 +109,10 @@ const resolvedPaths = async (
     throw gitFault(mergeArgs, cwd, automatic);
   }
 
-  const differing = await gitPaths(
-    deps,
-    cwd,
-    [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-      textValue(automatic.stdout.split("\n")[0]).trim(),
-      `${merge}^{tree}`,
-    ],
-    readOnlyEnv()
-  );
+  const differing = await diffPaths(deps, cwd, {
+    from: textValue(automatic.stdout.split("\n")[0]).trim(),
+    to: merge,
+  });
 
   return [...new Set([...conflicted, ...differing])].toSorted();
 };
@@ -161,21 +145,8 @@ const conflictRefusal = async (
   );
 };
 
-const parentsOf = async (deps: SyncDeps, cwd: string, commit: string) => {
-  const line = await gitOk(
-    deps,
-    cwd,
-    ["rev-list", "--parents", "-n", "1", commit],
-    readOnlyEnv()
-  );
-
-  return line.split(" ").slice(1);
-};
-
 const requireCleanIntegration = async (deps: SyncDeps, cwd: string) => {
-  const changed = await changedPaths(deps, cwd, "HEAD");
-
-  if (changed.length) {
+  if (!(await isClean(deps, cwd))) {
     refuse(
       "integration-dirty",
       `The integration worktree has uncommitted changes; commit or discard them, then ${RERUN}`
@@ -223,7 +194,7 @@ const beginSync = async (
   target: SyncTarget
 ) => {
   const { cwd } = target;
-  const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+  const head = await headCommit(deps, cwd);
   const base = { from: target.from, to: target.to, head };
 
   // An integration that already holds `to` needs no merge; the base still moves.
