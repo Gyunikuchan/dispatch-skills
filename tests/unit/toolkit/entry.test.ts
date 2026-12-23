@@ -618,7 +618,7 @@ const scratchFolder = (session: string) =>
   path.join(session, ".state", "scratch");
 
 const recoveryInstructions = (session: string) =>
-  `Ground first unless earlier grounding still holds. Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
+  `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${hostBriefFile(session)}.`;
 
 /** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (
@@ -1019,6 +1019,15 @@ test("session commands embed the host doctor and print host rules and name the h
         models: ["w-claude"],
         effort: null,
         launchAs: "launch: model w-claude, no effort set",
+      },
+    });
+    assert.deepEqual(created.doctor["utility"], {
+      claude: {
+        models: ["u-claude"],
+        effort: null,
+        contextLimit: 200_000,
+        readingBudget: "200 KB",
+        launchAs: "launch: model u-claude, no effort set",
       },
     });
 

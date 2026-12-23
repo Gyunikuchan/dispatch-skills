@@ -78,6 +78,7 @@ const doctorRunCheck = withFields({
         models: listOf(text),
         effort: nullable(text),
         contextLimit: numeric,
+        readingBudget: text,
         launchAs: text,
       })
     )
@@ -245,6 +246,7 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
       models: ["fast-explorer"],
       effort: "low",
       contextLimit: 300_000,
+      readingBudget: "300 KB",
       launchAs: "launch: model fast-explorer, effort low",
     });
 
@@ -385,24 +387,28 @@ test("doctor resolves the utility entry per canonical platform", async () => {
         models: ["cheap"],
         effort: "medium",
         contextLimit: 150_000,
+        readingBudget: "150 KB",
         launchAs: "launch: model cheap, effort medium",
       },
       codex: {
         models: ["mid-a", "mid-b"],
         effort: "low",
         contextLimit: 300_000,
+        readingBudget: "300 KB",
         launchAs: "launch: model mid-a, effort low, else mid-b",
       },
       agy: {
         models: ["agy-high"],
         effort: null,
         contextLimit: 300_000,
+        readingBudget: "300 KB",
         launchAs: "launch: model agy-high, no effort set",
       },
       opencode: {
         models: ["anthropic/claude-haiku"],
         effort: "low",
         contextLimit: 200_000,
+        readingBudget: "200 KB",
         launchAs: "launch: model anthropic/claude-haiku, effort low",
       },
     };
