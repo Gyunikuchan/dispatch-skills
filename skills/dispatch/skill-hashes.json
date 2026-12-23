@@ -179,7 +179,7 @@
   "scripts/toolkit/domain/invocation-rows.ts": "63ce4629b7b87e940a58221fde3bfd754acbc5b82a84ca1dfa5b7260462d7d4a",
   "scripts/toolkit/domain/markdown-structure.ts": "b0232842c6e30b74ef325a7062f3030d6f526b8cb0804eda96c5c6a5887aad4c",
   "scripts/toolkit/domain/plan-changes.ts": "076fe7a499175aa029ad11d915238277f30a376e3ee9329ee33b4ea4c531df85",
-  "scripts/toolkit/domain/plan-criteria.ts": "9694f91e9a61fbacb5f5f456ab56ae454ee79a7ee52373ef90797616fcb0ee06",
+  "scripts/toolkit/domain/plan-criteria.ts": "db2b38cbed4fde4969b12a3046896c2ac6763fd8c24ace341d74e51681a49d8b",
   "scripts/toolkit/domain/plan-graph.ts": "bdd497595a8698174d21694330c61ccd1505b57c4314e4988a070e5b38095751",
   "scripts/toolkit/domain/plan-parse.ts": "66526b99c59a815fa3a13bf5eb5aa115275a29f72fdb7ca8750125b5c863c2a1",
   "scripts/toolkit/domain/plan-paths.ts": "ec3fc0bdecb551236cdd04d9e0fbf747b76349a071404bdea5096fe0f945f5fb",

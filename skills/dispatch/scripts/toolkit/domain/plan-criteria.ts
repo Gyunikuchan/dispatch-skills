@@ -94,9 +94,17 @@ interface Field {
   line: number;
 }
 
+const unexpectedLine = ({ text, line }: StructuralLine) =>
+  lint(
+    "criterion-format",
+    line,
+    `Unexpected line in Success Criteria: "${text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
+  );
+
 /** The fields beneath a criterion line; any other line is a defect, so a retired syntax fails at its first line. */
 const readFields = (lines: readonly StructuralLine[], out: LintDefect[]) =>
-  lines.flatMap(({ text, line }): Field[] => {
+  lines.flatMap((entry): Field[] => {
+    const { text, line } = entry;
     const [, name, value = ""] = FIELD.exec(text) ?? [];
 
     if (name !== undefined) {
@@ -104,13 +112,7 @@ const readFields = (lines: readonly StructuralLine[], out: LintDefect[]) =>
     }
 
     if (text.trim()) {
-      out.push(
-        lint(
-          "criterion-format",
-          line,
-          `Unexpected line in Success Criteria: "${text.trim()}"; only [SC#] criterion lines and their Review:, Enforcement infeasibility: and Integration: fields belong here; commands go under ### Checks & Seams.`
-        )
-      );
+      out.push(unexpectedLine(entry));
     }
 
     return [];
@@ -196,7 +198,12 @@ export const parseCriteria = (
     return text === undefined ? [] : [{ index, entry, text }];
   });
 
-  readFields(section.slice(0, starts[0]?.index), out);
+  // A field above the first criterion belongs to none.
+  out.push(
+    ...section
+      .slice(0, starts[0]?.index)
+      .flatMap((entry) => (entry.text.trim() ? [unexpectedLine(entry)] : []))
+  );
 
   const criteria: PlanCriterion[] = [];
 
