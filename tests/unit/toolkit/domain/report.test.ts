@@ -112,7 +112,6 @@ const invocation = (overrides: Partial<InvocationFacts> = {}) =>
     outcome: "ok",
     usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as InvocationFacts;
 
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
@@ -135,7 +134,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
     invocations: [invocation()],
     reviews: [],
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as RunFacts;
 
 const observation = (overrides: JsonObject = {}) => ({
