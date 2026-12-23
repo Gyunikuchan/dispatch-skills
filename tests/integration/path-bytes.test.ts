@@ -18,12 +18,11 @@ import type { PackRow } from "../../scripts/pack-report.ts";
 import { cli, USAGE } from "../../scripts/path-bytes.ts";
 import type { CliOptions } from "../../scripts/path-bytes.ts";
 import {
-  BASELINE,
-  figureLines,
   measure,
+  READING_LIMITS,
+  readingLine,
   VERBS,
 } from "../../scripts/reading-size.ts";
-import type { Figures } from "../../scripts/reading-size.ts";
 import { defined } from "../helpers/guards.ts";
 import { OVERLAY_ROOT } from "./scan.ts";
 
@@ -51,32 +50,20 @@ const run = async (args: string[], options: CliOptions = {}) => {
 
 // SECTION: Reading gate
 
-const scaledBaseline = (scale: number) => {
-  const scaled = ({ total, editable }: Figures) => ({
-    total: total * scale,
-    editable: editable * scale,
-  });
-
-  return {
-    design: scaled(BASELINE.design),
-    review: scaled(BASELINE.review),
-    verify: scaled(BASELINE.verify),
-    plan: scaled(BASELINE.plan),
-    implement: scaled(BASELINE.implement),
-  };
-};
-
 test("the gate passes this checkout with one line and prints every figure on growth", async () => {
   assert.deepEqual(await run([]), {
     exit: 0,
-    stdout: "path-bytes: 5 paths within baseline\n",
+    stdout: "path-bytes: 5 paths within their limits\n",
     stderr: "",
   });
 
-  const grown = await run([], { baseline: scaledBaseline(0.5) });
+  const grown = await run([], {
+    limits: { ...READING_LIMITS, design: 1 },
+  });
+
   assert.equal(grown.exit, 1);
-  assert.match(grown.stdout, /verify total: \d+ bytes/u);
-  assert.match(grown.stderr, /^design total grew to /u);
+  assert.match(grown.stdout, /^verify: \d+ bytes/mu);
+  assert.match(grown.stderr, /^design reads \d+ bytes, above its limit 1\n$/u);
 });
 
 const show = (edit: (file: string) => string) => (args: string[]) => {
@@ -95,7 +82,7 @@ test("a commit is measured through git show, and a verb with an absent read is n
   assert.equal(whole.exit, 0);
   assert.equal(
     whole.stdout,
-    `${VERBS.flatMap((verb) => figureLines(verb, measure(readFile, verb))).join("\n")}\n`
+    `${VERBS.map((verb) => readingLine(verb, measure(readFile, verb))).join("\n")}\n`
   );
 
   const partial = await run(["--at", "fake"], {
@@ -116,8 +103,8 @@ test("a commit is measured through git show, and a verb with an absent read is n
     partial.stdout,
     /^plan: missing no file or section references\/quality-bar\.md#plan$/mu
   );
-  assert.doesNotMatch(partial.stdout, /verify total:|plan total:/u);
-  assert.match(partial.stdout, /review total:/u);
+  assert.doesNotMatch(partial.stdout, /^(?:verify|plan): \d/mu);
+  assert.match(partial.stdout, /^review: \d/mu);
 
   assert.deepEqual(
     await run(["--at", "missing"], {
@@ -324,7 +311,7 @@ test("report prints the fixture identity, per-verb reading and every pack row on
       fixtureIdentity(),
       "",
       "Per-verb mandatory reading (bytes)",
-      ...VERBS.flatMap((verb) => figureLines(verb, measure(readFile, verb))),
+      ...VERBS.map((verb) => readingLine(verb, measure(readFile, verb))),
       "",
       "Actor packs (static fixture; rendered = raw UTF-8 bytes the actor receives; portable = paths and line endings normalized)",
       ...packLines(rows),

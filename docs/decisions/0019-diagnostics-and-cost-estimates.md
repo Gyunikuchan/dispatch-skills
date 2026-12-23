@@ -98,7 +98,7 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
 - A reader must not use `diagnostics.json` after an unknown `schemaVersion` or when `truncated` is `true`.
 - A re-render after the host deleted old transcripts loses host spend; a longer host transcript retention keeps old sessions re-renderable.
 - Roles on Codex, and roles of agents that a child orchestrator launched in its own session, show `unknown` in the parent report; the increment session's report shows the role it recorded. Older captures hold no launch records, so their agents show `unknown` and their no-label count is a lower bound.
-- `diagnostics.json` is at most 1,048,576 bytes, eight times the report limit; no run-time cap is added.
+- `diagnostics.json` has no run-time size cap.
 - Residual: a secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.
 - Limits of the cost report, each with its effect:
   - A cache-rebuild cost is an estimate from token counts and leaves out platform delegates.

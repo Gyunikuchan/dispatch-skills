@@ -13,10 +13,10 @@ import {
 } from "./pack-report.ts";
 import type { Pack, PackFixtureOptions } from "./pack-report.ts";
 import {
-  BASELINE,
-  figureLines,
   growthErrors,
   measure,
+  READING_LIMITS,
+  readingLine,
   VERBS,
 } from "./reading-size.ts";
 
@@ -24,7 +24,7 @@ export interface CliOptions extends PackFixtureOptions {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
   git?: (args: string[]) => string;
-  baseline?: typeof BASELINE;
+  limits?: typeof READING_LIMITS;
   packs?: readonly Pack[];
 }
 
@@ -42,21 +42,19 @@ const runGit = (args: string[]) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-const verbLines = (read: Read, baseline = BASELINE) =>
-  VERBS.flatMap((verb) =>
-    figureLines(verb, measure(read, verb), baseline[verb])
-  );
+const verbLines = (read: Read, limits = READING_LIMITS) =>
+  VERBS.map((verb) => readingLine(verb, measure(read, verb), limits[verb]));
 
-/** Compares the per-verb reading of the checkout with its baseline. */
-const gate = ({ baseline = BASELINE }: CliOptions) => {
+/** Compares the per-verb reading of the checkout with its limits. */
+const gate = ({ limits = READING_LIMITS }: CliOptions) => {
   const errors = VERBS.flatMap((verb) =>
-    growthErrors(verb, measure(readSkillFile, verb), baseline[verb])
+    growthErrors(verb, measure(readSkillFile, verb), limits[verb])
   );
 
   // NOTE: the gate prints the full figures only on growth; a pass prints one line because `npm test` output enters every agent's context.
   const lines = errors.length
-    ? verbLines(readSkillFile, baseline)
-    : [`path-bytes: ${VERBS.length} paths within baseline`];
+    ? verbLines(readSkillFile, limits)
+    : [`path-bytes: ${VERBS.length} paths within their limits`];
 
   return { lines, errors };
 };
@@ -68,11 +66,11 @@ const atCommit = (commit: string, { git = runGit }: CliOptions) => {
   const read: Read = (file) =>
     git(["show", `${object}:skills/dispatch/${file}`]);
 
-  const lines = VERBS.flatMap((verb) => {
+  const lines = VERBS.map((verb) => {
     try {
-      return figureLines(verb, measure(read, verb));
+      return readingLine(verb, measure(read, verb));
     } catch (error) {
-      return [`${verb}: missing ${errorMessage(error)}`];
+      return `${verb}: missing ${errorMessage(error)}`;
     }
   });
 

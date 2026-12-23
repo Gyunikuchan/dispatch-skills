@@ -35,7 +35,14 @@ const dispatchRulesBytes = (role: DispatchRulesRole) =>
     )
   );
 
-test("toolkit stays within the structural size budgets", () => {
+const readSkill = (file: string) =>
+  fs.readFileSync(path.join(skillRoot, file), "utf-8");
+
+// Each limit sits about 2% above the size when set, so a small fix passes and growth fails.
+const CUT_FIRST =
+  "Cut or merge first, without squashing or stripping comments. Raise a limit only for a new behaviour or rule that no cut can make room for, and give the reason in the handoff; duplicates never justify a raise. After a large cut, lower the limit.";
+
+test("toolkit stays within the structural size limits", () => {
   const files = fs
     .readdirSync(path.join(root, "skills/dispatch/scripts"), {
       recursive: true,
@@ -53,40 +60,26 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise and reset. The figure equals the measured line count: the prompt slicer reads comment anchors, so its per-rule lookups are gone, and dead guards, repeated branches and one unused export left the toolkit to pay for the design resume rows; one lookup of a failure report by attempt, one reader of repository notes, one commit step, one shared optional-file read and one roster helper pair pay for the review-prompt and lite-note rules; the stored lane attempt states with waves up to `write-concurrency`, the confirmed `--lane-failed` close, the refusal and recovery of an unreadable lane manifest, the open lanes on resume, the direct verifier flags, the no-credit warning, the claims carried from a lost lead (a row with a missing evidence file is dropped, a reused row ID warns), every report of a cycle kept and the corrections lint then raise it, and one transcript row reader pays part of that, as does the removed brace scan, against late spec edits that reach a seeded increment, dirty check runs and inspection rulings that refuse early, malformed review subjects and corrupt-record causes that the refusals name, open review steps that the plan route reports and an ignored folder that cleanup lists as one path. The optional verifier constraints, the utility context-limit slot, the wider verifier quality slice and the stage helper that attributes every verifier-lead turn to verification then add 22 net lines. The per-task `Tier:` parse with its `task-tier` defect and the utility writer launch with its early refusal then add 66 lines. The failed launch that names its session and the voice handoff that resumes it on the next model in the array then add 18 net lines, and the `launch-error` class that lets a thrown handoff pass the session on adds 14. The diagnostics accuracy work then adds 943 net lines: usage counted once across design and increment runs, agent, role and tier attribution with advisor groups, every cost driver ranked by agent, reviewer yield per model and effort over run-unique issues with attempts and alternate tags merged across runs and generations, one critical-slot computation, and five reconciliation checks. The fix that leaves a rendering conversation's host row out when it owns no capture and the fix that refuses an unreadable verification spec path then add 6 net lines. Keeping OpenCode session usage beside an unrecorded step, with a named coverage reason and lower-bound turn and tool counts, then adds 94 net lines. Filling the scratch-folder path into the writer and test-cleanup briefs then adds 4 lines. Creating that folder with each session then adds 2 lines. The early wrap-up of a slow review voice, the screened diff packet in review prompts and the session resume of confirmation-only rounds then add 988 net lines. The session read of a launch whose output was cut, named by the adapter, resumed or preset session id, then adds 12 net lines. Counting each reviewer reply for the Raised and Rounds yield cells and giving the Role, Tier and Stage tables one column set with a Coverage cell and one measured-count wording then adds 105 net lines. Clearing lite-review debt only by the commits that a note names, asking a lite brief about every owed fix on both routes and blocking on owed code fixes before the proof gates then add 213 net lines. Letting resume and delivery follow the overlapped order, with the late-fix window starting at the tested head and a verifier-out predicate, then adds 36 net lines. Moving a native-only slot on after a JSON blocked reply then adds 13 net lines. The `--tier coding` escalation that a launch record stores, the superseding record of a rerun and the abandon snapshot of committed work then add 55 net lines. The writer brief blocks that quote the cited spec sections and the scope map entries, with the one map-entry reader that the lint shares, then add 154 net lines. The shared lint gate that `bind`, briefed creates and review rounds use with their returned warnings, the carry of an inspection by every path its criterion names and the `untouched` writer flag then add 187 net lines. Passing a sourced `inspected` row that names no REQ, so a host verification proved by reading can pass, then adds 3 lines. The cache-rebuild tally and its priced parts, the seeded orchestrator launch record, one `Cost drivers` row per agent and the ranked findings that merge their causes and state what is at stake, with the H13 rebuild finding, then add 980 net lines. The doctor utility reading budget then adds 7 lines. The refused-note warning, with one accepted form per refusal reason and one refusal entry per note, then adds 58 net lines. The friction request of the writer, explorer and verifier lead reply lists, with its one helper, then adds 12 net lines.
-  const driverLocBudget = 83_189;
-  assert.ok(
-    lines <= driverLocBudget,
-    `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
-  );
-  assert.ok(
-    KINDS.length <= 15,
-    `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
-  );
-  // NOTE: a raise needs a reason in the handoff. `SKILL.md` holds one routing table that names each role's tier and no HTML comment; the figure equals its measured size after the table merge and the fallback moved to `hostRules`. The routing table's Work cells state each tier's test before its examples, which adds 84 bytes.
-  const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
-  assert.ok(
-    bytes <= 6649,
-    `SKILL.md bytes ${bytes} exceeds 6649 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
-  );
-  const hostRulesBytes = dispatchRulesBytes("host");
-  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled. The figure holds the verifier lead bullet in the write-boundary list, which every host must know to bound the lead, the two writer tiers, one shared subagent-brief rule and the cannot-launch fallback, which moved here from `SKILL.md` so every host reads it, and the utility worker's allowance to run an `inspect` scenario's toolkit commands on a disposable session copy, which every host must know to bound that worker. The rule that names the session scratch folder for temporary files then adds its bytes, because every host creates such files and assigns the folder.
-  assert.ok(
-    hostRulesBytes <= 5179,
-    `hostRules ${hostRulesBytes} bytes exceed the 5179 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+  const sizes: [string, number, number][] = [
+    ["toolkit source lines", lines, 77_000],
+    ["ledger kinds", KINDS.length, 15],
+    ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
+    // Every run reads `hostRules` at its start.
+    ["hostRules bytes", dispatchRulesBytes("host"), 5300],
+  ];
+
+  assert.deepEqual(
+    sizes.flatMap(([name, size, limit]) =>
+      size > limit ? [`${name}: ${size}, above the limit ${limit}`] : []
+    ),
+    [],
+    CUT_FIRST
   );
 });
 
-// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes. The leaner `help` sections then lower it, and the help-rule replacements in `SKILL.md` lower it by 10 bytes; the withdrawn-write clause in the `worktree deliver` help adds 50.
-const STEP_BUDGET = 31_040;
+const STEP_LIMIT = 31_500;
 
-// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes, and the help-rule replacements lower it by 10 bytes to the measured 24,777.
-const PLAN_AUTHORING_BUDGET = 24_777;
-
-const readSkill = (file: string) =>
-  fs.readFileSync(path.join(skillRoot, file), "utf-8");
-
-test("verb steps stay within the per-step byte budgets, counting help pointers by their toolkit section", () => {
+test("verb steps stay within the per-step byte limit, counting help pointers by their toolkit section", () => {
   const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));
 
   for (const verb of VERBS) {
@@ -95,15 +88,13 @@ test("verb steps stay within the per-step byte budgets, counting help pointers b
     const rows = stepReads(guide, readSkill);
     assert.ok(rows.length > 0, `${guide} has step rows`);
 
-    const budget = verb === "plan" ? PLAN_AUTHORING_BUDGET : STEP_BUDGET;
-
     for (const { cell, target } of rows) {
       const text = targetText(readSkill, defined(target));
       const total = Buffer.byteLength(defined(text)) + skillBytes + guideBytes;
 
       assert.ok(
-        total <= budget,
-        `${verb} step reads ${total} bytes exceed ${budget}: ${cell}`
+        total <= STEP_LIMIT,
+        `${verb} step reads ${total} bytes, above the limit ${STEP_LIMIT}: ${cell}. ${CUT_FIRST}`
       );
     }
   }

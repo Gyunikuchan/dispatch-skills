@@ -5,9 +5,9 @@ import { test } from "node:test";
 
 import { linkTargets, requiredLinks } from "../../scripts/doc-links.ts";
 import {
-  figureLines,
   growthErrors,
   measure,
+  readingLine,
   VERB_READS,
   VERBS,
 } from "../../scripts/reading-size.ts";
@@ -43,7 +43,7 @@ test("the declared SKILL.md reads and link conditions each match the text that t
   }
 });
 
-test("measure counts each read once, follows the lifecycle links and leaves frozen documents out of the editable bytes", () => {
+test("measure counts each read once and follows the lifecycle links", () => {
   const files = new Map([
     ["SKILL.md", "S".repeat(1)],
     [
@@ -71,24 +71,24 @@ test("measure counts each read once, follows the lifecycle links and leaves froz
 
   const size = (file: string) => read(file).length;
 
-  const editable =
+  const lifecycle = "## Artifact lifecycle\n[hop](hop.md) [revise](#revision)";
+
+  const total =
     size("SKILL.md") +
     size("references/verbs/plan.md") +
     size("references/a.md") +
     size("references/hop.md") +
-    100_000;
-
-  const lifecycle = "## Artifact lifecycle\n[hop](hop.md) [revise](#revision)";
+    100_000 +
+    400 +
+    6000 +
+    lifecycle.length;
 
   const reads = { skill: ["references/mandated.md#one"] };
 
-  assert.deepEqual(measure(read, "plan", reads), {
-    total: editable + 400 + 6000 + lifecycle.length,
-    editable,
-  });
+  assert.equal(measure(read, "plan", reads), total);
 
   // A Windows checkout gives the same figures.
-  assert.deepEqual(
+  assert.equal(
     measure((file) => read(file).replaceAll("\n", "\r\n"), "plan", reads),
     measure(read, "plan", reads)
   );
@@ -100,25 +100,10 @@ test("measure counts each read once, follows the lifecycle links and leaves froz
   );
 });
 
-test("only a figure above the baseline is growth, and each line prints its reduction", () => {
-  const baseline = { total: 200, editable: 100 };
-
-  assert.deepEqual(
-    growthErrors("plan", { total: 200, editable: 99 }, baseline),
-    []
-  );
-  assert.deepEqual(
-    growthErrors("plan", { total: 201, editable: 101 }, baseline),
-    [
-      "plan total grew to 201 bytes above baseline 200",
-      "plan editable grew to 101 bytes above baseline 100",
-    ]
-  );
-  assert.deepEqual(
-    figureLines("plan", { total: 151, editable: 110 }, baseline),
-    [
-      "plan total: 151 bytes (baseline 200, 24.5%)",
-      "plan editable: 110 bytes (baseline 100, -10.0%)",
-    ]
-  );
+test("only a reading above its limit is growth", () => {
+  assert.deepEqual(growthErrors("plan", 200, 200), []);
+  assert.deepEqual(growthErrors("plan", 201, 200), [
+    "plan reads 201 bytes, above its limit 200",
+  ]);
+  assert.equal(readingLine("plan", 151, 200), "plan: 151 bytes (limit 200)");
 });

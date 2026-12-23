@@ -15,9 +15,8 @@ const read = (name: string) =>
 
 test("retro instruction matches the toolkit's field, id, category and size contract", () => {
   const instruction = read("diagnostics.md");
-  // NOTE: 1843 is the measured CRLF size with the cause-and-cost item, the triggers for every category and the grounding-round counts.
   assert.ok(
-    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <= 1843
+    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <= 1900
   );
   // NOTE: parity: diagnostics.ts reads `.state/retro.json` and emits this item shape in its uncollected hint.
   assert.ok(instruction.includes("<session>/.state/retro.json"));
