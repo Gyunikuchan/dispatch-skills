@@ -15,6 +15,7 @@ import {
 import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
+import { requirementRefs } from "./domain/ids.ts";
 import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -93,10 +94,15 @@ export const verifiedReqScope = (
 };
 
 /** A row grades the scope unless it cites REQs and none lies in it. */
-const gradesScope = (reqs: VerifiedScope["reqs"], { req }: ClaimRow) =>
-  reqs === undefined ||
-  uncoveredReqs(reqs, [req]).length < reqs.length ||
-  !/REQ-\d+/u.test(req);
+const gradesScope = (reqs: VerifiedScope["reqs"], { req }: ClaimRow) => {
+  const cited = requirementRefs(req);
+
+  return (
+    reqs === undefined ||
+    cited.length === 0 ||
+    cited.some((id) => reqs.includes(id))
+  );
+};
 
 /** The open issues that stay in scope: an issue leaves only when rows name it and every one of them lies outside the scope. */
 const openInScope = (

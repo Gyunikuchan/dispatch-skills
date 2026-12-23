@@ -34,6 +34,18 @@ export const isTaskId = whole(TASK_ID_SOURCE);
 export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
 
+const wholeWords = (source: string) => {
+  const token = new RegExp(String.raw`\b(?:${source})\b`, "gu");
+
+  return (text: string): readonly string[] => text.match(token) ?? [];
+};
+
+/** The REQ IDs that `text` names as whole words: `XREQ-1`, `REQ-1a` and `req-1` name none. */
+export const requirementRefs = wholeWords(REQ_ID_SOURCE);
+
+/** The REQ and DEC IDs that `text` names as whole words. */
+export const specRefs = wholeWords(`${REQ_ID_SOURCE}|${DEC_ID_SOURCE}`);
+
 export const criterionHeading = (text: string) => {
   const match = /^\[(?<cap1>[^\]]+)\]\s+/u.exec(text);
 

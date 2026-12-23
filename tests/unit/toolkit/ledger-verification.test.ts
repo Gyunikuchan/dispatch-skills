@@ -2648,6 +2648,20 @@ test("increment scope: an out-of-increment not proved row keeps the verification
   });
 });
 
+test("increment scope: a not proved row whose text only resembles a REQ still derives partial", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "XREQ-3", "no such requirement"))
+    );
+
+    assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
+    assert.equal(lastRecord(f).data.outcome, "partial");
+  });
+});
+
 test("increment scope: a standalone session derives partial from the same rows", async () => {
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, specSource(3));

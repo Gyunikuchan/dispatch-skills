@@ -2,7 +2,7 @@
 
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { isIssueId } from "./domain/ids.ts";
+import { isIssueId, requirementRefs } from "./domain/ids.ts";
 import { isEvidencePath, isPlainPath } from "./domain/relative-path.ts";
 import { ToolError } from "./output.ts";
 
@@ -72,17 +72,12 @@ export const CONCERN_TEXT_KEYS = [
   "alternative",
 ] as const;
 
-// Governing REQ identifiers are whole tokens: `REQ-12` does not cover `REQ-1`, and a lowercase or prefixed form covers nothing.
-const REQ_TOKEN = /(?<![A-Za-z0-9_-])REQ-\d+(?![A-Za-z0-9_])/gu;
-
 /** The governing REQ identifiers that no `req` field names, in spec order. */
 export const uncoveredReqs = (
   reqIds: readonly string[],
   reqFields: Iterable<string>
 ) => {
-  const covered = new Set(
-    [...reqFields].flatMap((field) => field.match(REQ_TOKEN) ?? [])
-  );
+  const covered = new Set([...reqFields].flatMap(requirementRefs));
 
   return reqIds.filter((id) => !covered.has(id));
 };
@@ -559,7 +554,7 @@ const isPassing = (row: ClaimRow) =>
   (row.grade === "tested" && row.evidence.length > 0) ||
   (row.grade === "inspected" &&
     row.source.length > 0 &&
-    row.req.match(REQ_TOKEN) === null);
+    requirementRefs(row.req).length === 0);
 
 /** The one total function from open issues, named files, rows and REQ gaps to the outcome; a gap keeps a record that names files from `proved`. */
 export const deriveOutcome = (
