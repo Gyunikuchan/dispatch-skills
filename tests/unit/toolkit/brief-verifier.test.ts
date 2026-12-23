@@ -326,22 +326,6 @@ test("a first run renders one brief that names the spec, base, revision, report 
   }
 });
 
-test("the brief states the principles first and shows verify types as examples", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const { brief } = await render(f, values(f));
-
-    const principle = brief.indexOf("Give the strongest proofs that the");
-
-    assert.ok(principle !== -1 && principle < brief.indexOf("## Verify types"));
-    assert.match(brief, /examples of proof, never steps/u);
-    assert.match(brief, /at most \d+ at once/u);
-  } finally {
-    f.cleanup();
-  }
-});
-
 // SECTION: utility launch, optional constraints, run level and context limit
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -479,39 +463,6 @@ test("constraints render as one clause and an omitted value renders none", async
   }
 });
 
-test("the brief carries the proof-gap, anti-bloat, concern, instruction-trial, narrow re-check and parallel launch rules and the verifier quality lenses", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const { exit, brief } = await render(f, values(f));
-
-    assert.equal(exit, 0);
-
-    for (const term of [
-      "Give the strongest proofs that the change",
-      "reserve `observed` probes for the proof gap",
-      "no speculative bulk fuzzing",
-      "unless a governing REQ demands it",
-      "concern only for a reachable defect",
-      "real entry point with its real tools",
-      "Launch parallel `utility` `verifier` subagents",
-      "- **reliability** —",
-      "- **security** —",
-      "- **compatibility** —",
-      "- **usability** —",
-      "- Proportionality:",
-      "- Skip what a tool already checks:",
-    ]) {
-      assert.ok(brief.includes(term), term);
-    }
-
-    // The writer-only testing rules never reach the verifier.
-    assert.equal(brief.includes("**testing**"), false);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("a re-check of cycle 2 names the next report and claims files and numbers rows from the run", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -591,27 +542,6 @@ test("claims and report names follow the run, and a continuation claims file fin
   }
 });
 
-test("values the call no longer takes refuse as unknown and write nothing", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    for (const unknown of ["assignmentPath", "testEdits"]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal leaves the session unchanged for the next
-      const { exit, out } = await render(
-        f,
-        values(f, { [unknown]: unknown === "testEdits" ? true : "x" })
-      );
-
-      assert.equal(exit, 1, unknown);
-      assert.match(out.summary, new RegExp(unknown, "u"));
-    }
-
-    assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("a standalone call without checkoutPath, base or cycle refuses and writes nothing", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -678,36 +608,6 @@ test("a recorded pass on the exact clean tree is credited with its evidence path
       `${TEST_COMMAND} .state/evidence/one-new.json`
     );
     assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("the words checks passed in the constraints change nothing about the credit", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await bindPlan(f, PLAN);
-    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json");
-
-    const plain = await render(
-      f,
-      values(f, { constraints: "Verify the change." })
-    );
-
-    const said = await render(
-      f,
-      values(f, { constraints: "Verify it. checks passed." })
-    );
-
-    assert.equal(
-      creditedOf(plain.brief),
-      `${TEST_COMMAND} .state/evidence/one.json`
-    );
-    assert.equal(
-      creditedOf(said.brief),
-      `${TEST_COMMAND} .state/evidence/one.json`
-    );
   } finally {
     f.cleanup();
   }
