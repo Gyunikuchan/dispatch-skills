@@ -1,7 +1,7 @@
 // Pure repo-relative line-reference validation for plan and design documents.
 
 import { defined } from "./defined.ts";
-import { linter, RESOLUTION_HEADING } from "./document-lint.ts";
+import { linter, RESOLUTION_TITLE } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import {
   closesFence,
@@ -40,9 +40,6 @@ const WELL_KNOWN_ROOT_FILES = new Set([
   "Rakefile",
   "Justfile",
 ]);
-
-const stripHeadingPrefix = (heading: string) =>
-  heading.replace(/^##\s+/u, "").trim();
 
 const peelContainers = (line: string, stack: readonly Container[]) => {
   let rest = line;
@@ -100,8 +97,6 @@ const openContainers = (line: string, stack: Container[]) => {
 };
 
 const governedCitationLines = (source: string) => {
-  const excludedHeadings = new Set([stripHeadingPrefix(RESOLUTION_HEADING)]);
-
   const out: { line: number; text: string }[] = [];
   const stack: Container[] = [];
 
@@ -153,7 +148,7 @@ const governedCitationLines = (source: string) => {
       const heading = /^## +(?<cap1>.+?)\s*$/u.exec(text);
 
       if (heading) {
-        inExcluded = excludedHeadings.has(defined(heading[1]).trim());
+        inExcluded = heading[1] === RESOLUTION_TITLE;
       }
     }
 
