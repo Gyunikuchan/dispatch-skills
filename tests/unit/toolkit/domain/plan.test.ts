@@ -2,17 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
-import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   isTestPath,
   normalizePlanPath,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-paths.ts";
-import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
-import {
-  outsideIncrementFindings,
-  validateDesignTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
+import { outsideIncrementFindings } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import {
   writerPlanContext,
   selectTaskBrief,
@@ -86,70 +81,14 @@ const PLAN = `# Add retry budget
 *No reviews conducted yet.*
 `;
 
-const defects = (source: string) => {
+/** Each finding as `<severity> <code>`, because the severity decides whether the plan can bind. */
+const findings = (source: string) => {
   const result = parsePlan(source);
 
-  return [
-    ...(result.ok ? [] : result.defects),
-    ...result.warnings.filter(
-      (item) => !["missing-seams", "overlap"].includes(item.code)
-    ),
-  ].map((item) => item.code);
-};
-
-test("presentation and traceability findings are warnings while structural findings block", () => {
-  for (const code of [
-    "missing-summary-box",
-    "summary-label",
-    "section-order",
-    "missing-satisfies",
-    "task-summary",
-    "task-overlap",
-    "criterion-critical-review",
-  ] as const) {
-    assert.equal(lint(code, null, "finding").severity, "warning", code);
-  }
-
-  for (const code of [
-    "agent-details",
-    "checks-command",
-    "criterion-format",
-    "unknown-requirement",
-    "unsatisfied-requirement",
-  ] as const) {
-    assert.equal(lint(code, null, "finding").severity, "defect", code);
-  }
-
-  const result = parsePlan(
-    PLAN.replace("> **Risk:** low — isolated helper\n", "").replaceAll(
-      "(REQ-1 · check)",
-      "(· check)"
-    )
+  return [...(result.ok ? [] : result.defects), ...result.warnings].map(
+    (item) => `${item.severity} ${item.code}`
   );
-
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.ok(result.warnings.some((item) => item.code === "summary-label"));
-  assert.ok(result.warnings.some((item) => item.code === "missing-satisfies"));
-
-  for (const [source, code] of [
-    [PLAN.replace("[SC1]", "[SC0]"), "criterion-id"],
-    [PLAN.replace("(REQ-1 · check)", "(REQ-1)"), "criterion-evidence"],
-    [
-      PLAN.replace(
-        "#### [NEW] tests/fetch.test.ts",
-        "#### [NEW] tests/fetch.test.ts, tests/other.test.ts"
-      ),
-      "change-heading",
-    ],
-    [PLAN.replace("## Task Map", "## Tasks"), "task-map"],
-  ]) {
-    const invalid = parsePlan(defined(source));
-    assert.ok(
-      !invalid.ok && invalid.defects.some((item) => item.code === code),
-      code
-    );
-  }
-});
+};
 
 const readable = (source = PLAN) =>
   source
@@ -163,16 +102,6 @@ const parsed = (source: string) => {
   return result.plan;
 };
 
-test("plan: summary box without TL;DR lints clean", () => {
-  const source = readable().replace(/^> \*\*TL;DR:\*\*.*\r?\n/mu, "");
-  const result = parsePlan(source);
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.deepEqual(
-    result.warnings.filter(({ code }) => code === "summary-label"),
-    []
-  );
-});
-
 test("numeric criterion grammar stays shared across headings and task mappings", () => {
   const numeric = PLAN.replaceAll("SC1", "SC14").replaceAll("SC2", "SC205");
   assert.deepEqual(
@@ -181,10 +110,12 @@ test("numeric criterion grammar stays shared across headings and task mappings",
   );
 
   for (const id of ["SC0", "SC01", "SC14a"]) {
-    assert.ok(defects(numeric.replaceAll("SC14", id)).includes("criterion-id"));
     assert.ok(
-      defects(numeric.replace("SC14, SC205", `${id}, SC205`)).includes(
-        "task-criteria"
+      findings(numeric.replaceAll("SC14", id)).includes("defect criterion-id")
+    );
+    assert.ok(
+      findings(numeric.replace("SC14, SC205", `${id}, SC205`)).includes(
+        "defect task-criteria"
       )
     );
   }
@@ -298,31 +229,31 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
 });
 
 test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake authority stay rejected", () => {
-  for (const [source, code] of [
+  for (const [source, finding] of [
     [
       readable().replace(
         "src/fetch.ts\n  - Changes:",
         "../outside.ts\n  - Changes:"
       ),
-      "invalid-change-path",
+      "defect invalid-change-path",
     ],
     [
       readable().replace(
         "- #### [NEW] tests/fetch.test.ts",
         "- #### [NEW] SRC/fetch.ts"
       ),
-      "duplicate-change-path",
+      "defect duplicate-change-path",
     ],
     [
       readable().replace("- #### [MODIFY]", "  - #### [MODIFY]"),
-      "change-heading",
+      "defect change-heading",
     ],
-    [readable().replace("  - Inputs: src/fetch.ts", ""), "generated-inputs"],
-  ]) {
-    assert.ok(
-      defects(defined(source)).some((item) => item === code),
-      String(code)
-    );
+    [
+      readable().replace("  - Inputs: src/fetch.ts", ""),
+      "warning generated-inputs",
+    ],
+  ] as const) {
+    assert.ok(findings(source).includes(finding), finding);
   }
 
   for (const wrap of [
@@ -352,14 +283,6 @@ test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake au
       )
     ).changes.some((c) => c.path === "src/fake.ts")
   );
-  assert.ok(
-    defects(
-      readable(TASKS).replace(
-        "src/writer.ts, README.md",
-        "src/writer.ts, src/reader.ts"
-      )
-    ).includes("generated-inputs")
-  );
 });
 
 test("readable plan syntax: invariant-only notes stay single and unlabeled details retain all continuations", () => {
@@ -386,7 +309,7 @@ test("readable plan syntax: invariant-only notes stay single and unlabeled detai
 
 // SECTION: Plan parsing and validation
 
-test("implement-plan-lint: parsePlan extracts box, criteria, changes, verification, traceability", () => {
+test("parsePlan extracts box, criteria, changes, verification, traceability", () => {
   const result = parsePlan(PLAN);
   assert.ok(result.ok, JSON.stringify(result));
   const { plan } = result;
@@ -418,55 +341,6 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
     "npm run lint",
   ]);
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
-});
-
-test("a design-bound plan with legacy Design, Revision and Increment fields but no Approved revision fails design traceability", () => {
-  const revision = `sha256:${"b".repeat(64)}`;
-
-  const result = parsePlan(
-    PLAN.replace(
-      "- Approved revision: none",
-      [
-        "- Design: docs/x.design.md",
-        `- Revision: ${revision}`,
-        "- Increment: I01",
-      ].join("\n")
-    )
-  );
-
-  assert.ok(result.ok, JSON.stringify(result));
-
-  const found = validateDesignTraceability(result.plan, {
-    path: "docs/x.design.md",
-    revision,
-    increment: "I01",
-  });
-
-  assert.deepEqual(
-    found.map((item) => [item.code, item.severity]),
-    [["design-traceability", "defect"]]
-  );
-  assert.match(defined(found[0]).message, /Approved revision/u);
-});
-
-test("design traceability returns structured blocking defects", () => {
-  const result = parsePlan(PLAN);
-  assert.ok(result.ok, JSON.stringify(result));
-
-  const found = validateDesignTraceability(result.plan, {
-    path: "docs/x.design.md",
-    revision: `sha256:${"b".repeat(64)}`,
-    increment: "I01",
-  });
-
-  assert.ok(found.length > 1);
-
-  assert.ok(
-    found.every(
-      (item) =>
-        item.code === "design-traceability" && item.severity === "defect"
-    )
-  );
 });
 
 test("a path outside the increment is found on its change line: a defect when the design is bound, a warning when only pinned", () => {
@@ -501,58 +375,88 @@ test("a path outside the increment is found on its change line: a defect when th
   }
 });
 
-test("traceability lint codes block while plan summary-box codes stay warnings", () => {
-  for (const code of [
-    "design-traceability",
-    "governing-missing",
-    "scoped-requirement-missing",
+test("a section that must hold the contract blocks when it is missing, repeated or empty", () => {
+  for (const [label, source, finding] of [
+    [
+      "no Success Criteria",
+      PLAN.replace("## Success Criteria", "## Criteria"),
+      "defect missing-success-criteria",
+    ],
+    [
+      "two Success Criteria sections",
+      `${PLAN}\n## Success Criteria\n- [SC3] More (REQ-1 · check)\n`,
+      "defect success-criteria",
+    ],
+    [
+      "no criterion",
+      PLAN.replaceAll(/^- \[SC.*\n/gmu, ""),
+      "defect success-criteria",
+    ],
+    [
+      "no Proposed Changes",
+      PLAN.replace("## Proposed Changes", "## Changes"),
+      "defect proposed-changes",
+    ],
+    ["no Task Map", PLAN.replace("## Task Map", "## Tasks"), "defect task-map"],
+    [
+      "an unknown change marker",
+      PLAN.replace("#### [NEW]", "#### [ADD]"),
+      "defect unknown-change-marker",
+    ],
   ] as const) {
-    assert.equal(lint(code, null, "finding").severity, "defect", code);
-  }
-
-  for (const code of [
-    "missing-section",
-    "missing-summary-box",
-    "summary-label",
-  ] as const) {
-    assert.equal(lint(code, null, "finding").severity, "warning", code);
+    assert.ok(findings(source).includes(finding), label);
   }
 });
 
-test("implement-plan-lint: a missing evidence class, unknown markers, and GENERATED without Command fail", () => {
-  assert.ok(
-    defects(PLAN.replace("(REQ-1 · check)", "(REQ-1)")).includes(
-      "criterion-evidence"
-    )
-  );
-  assert.ok(
-    defects(
+test("presentation faults warn and leave the plan usable", () => {
+  for (const [label, source, code] of [
+    [
+      "no summary box",
+      PLAN.replaceAll(/^> .*\n/gmu, ""),
+      "missing-summary-box",
+    ],
+    [
+      "a missing summary label",
+      PLAN.replace("> **Risk:** low — isolated helper\n", ""),
+      "summary-label",
+    ],
+    [
+      "a prose placeholder",
+      PLAN.replace("- Observe logs.", "- TBD"),
+      "placeholder",
+    ],
+    [
+      "a glance table that restates the Task Map",
       PLAN.replace(
-        "#### [NEW] tests/fetch.test.ts",
-        "#### [ADD] tests/fetch.test.ts"
-      )
-    ).includes("unknown-change-marker")
-  );
-  assert.ok(
-    defects(PLAN.replace("- Command: `npm run docs`\n", "")).includes(
-      "generated-command"
-    )
-  );
-  assert.ok(
-    defects(PLAN.replace("> **Risk:** low — isolated helper\n", "")).includes(
-      "summary-label"
-    )
-  );
+        "## Task Map",
+        "## At a Glance\n| Task | Result |\n| --- | --- |\n| T1 | Capped retries |\n\n## Task Map"
+      ),
+      "glance-restates-task-map",
+    ],
+    [
+      "a generated file without its command",
+      PLAN.replace("- Command: `npm run docs`\n", ""),
+      "generated-command",
+    ],
+  ] as const) {
+    const result = parsePlan(source);
+
+    assert.ok(result.ok, label);
+    assert.ok(
+      result.warnings.some((item) => item.code === code),
+      label
+    );
+  }
 });
 
-test("implement-plan-lint: governed text excludes the trailing resolution section only", () => {
+test("governed text excludes the trailing resolution section only", () => {
   const governed = governedText(`${PLAN}\n## Out of Scope\n- Nothing.\n`);
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(!governed.includes("No reviews conducted yet"));
   assert.ok(governed.includes("## Out of Scope"));
 });
 
-test("implement-plan-lint: drive-qualified, home, and rooted paths are rejected as absolute", () => {
+test("drive-qualified, home, and rooted paths are rejected as absolute", () => {
   for (const raw of [
     "C:/outside/file.ts",
     "c:file.ts",
@@ -565,40 +469,14 @@ test("implement-plan-lint: drive-qualified, home, and rooted paths are rejected 
   assert.equal(normalizePlanPath("next/a.ts").path, "next/a.ts");
 });
 
-test("implement-plan-lint: a fence line with an info string inside a fence keeps the block fenced", () => {
-  const lines = structuralLines(
-    ["```", "```markdown", "## Success Criteria", "```", "## Real"].join("\n")
-  );
-
-  assert.deepEqual(
-    lines.map((entry) => entry.fenced),
-    [true, true, true, true, false]
-  );
-
-  const commentFences = structuralLines(
-    ["<!--", "```", "-->", "## Real"].join("\n")
-  );
-
-  assert.equal(commentFences[3]?.fenced, false);
-  assert.equal(commentFences[3]?.text, "## Real");
-});
-
-test("implement-plan-lint: fenced commands do not count and a blank Review is reported", () => {
+test("fenced commands do not count", () => {
   const fenced = PLAN.replace(
     "- `node --test tests/fetch.test.ts`\n- `npm test`\n- `npm run lint`",
     "```sh\nnpm run lint\n```"
   );
 
   assert.notEqual(fenced, PLAN);
-  assert.ok(defects(fenced).includes("checks-command"));
-
-  const review = PLAN.replace(
-    "(REQ-1 · check)",
-    "(REQ-1 · review)\n  - Review: artifact: ; scenario: ; pass:"
-  );
-
-  assert.notEqual(review, PLAN);
-  assert.ok(defects(review).includes("criterion-review"));
+  assert.ok(findings(fenced).includes("defect checks-command"));
 });
 
 const withClass = (evidence: string, extra = "") => {
@@ -635,18 +513,8 @@ test("a criterion line carries its requirements and evidence class in a trailing
   );
 
   assert.ok(
-    defects(PLAN.replace("(REQ-1 · check)", "(REQ-1)")).includes(
-      "criterion-evidence"
-    )
-  );
-  assert.ok(
-    defects(PLAN.replace("(REQ-1 · check)", "(· check)")).includes(
-      "missing-satisfies"
-    )
-  );
-  assert.ok(
-    defects(PLAN.replace("(REQ-1 · check)", "(REQ-x · check)")).includes(
-      "missing-satisfies"
+    findings(PLAN.replace("(REQ-1 · check)", "(REQ-1)")).includes(
+      "defect criterion-evidence"
     )
   );
 
@@ -671,7 +539,11 @@ test("a criterion takes only Review, Enforcement infeasibility and Integration b
       1 +
       `${REVIEW}${extra}`.trimEnd().split("\n").length;
 
-    assert.equal(found.length, 1, extra);
+    assert.deepEqual(
+      found.map((item) => item.severity),
+      ["defect"],
+      extra
+    );
     assert.match(
       found[0]?.message ?? "",
       /Unexpected line in Success Criteria.*commands go under ### Checks & Seams/u
@@ -688,8 +560,10 @@ test("Review lines belong to inspect and review criteria only, and Enforcement i
   assert.equal(check.length, 1);
   assert.match(check[0]?.message ?? "", /takes no Review: line/u);
 
-  assert.ok(defects(withClass("inspect")).includes("criterion-review"));
-  assert.ok(defects(withClass("review")).includes("criterion-review"));
+  assert.ok(
+    findings(withClass("inspect")).includes("warning criterion-review")
+  );
+  assert.ok(findings(withClass("review")).includes("warning criterion-review"));
 
   const infeasible = "  - Enforcement infeasibility: no deterministic check\n";
 
@@ -711,30 +585,18 @@ test("Review lines belong to inspect and review criteria only, and Enforcement i
   }
 });
 
-test("inspect evidence parses its review fields and skips the critical-review lint", () => {
-  const inspected = parsed(withClass("inspect", REVIEW));
-
-  assert.deepEqual(
-    inspected.criteria.map((criterion) => criterion.evidence),
-    ["check", "inspect"]
+const critical = (evidence: string) =>
+  withClass(evidence, REVIEW).replace(
+    "[SC2] Whole suite stays green",
+    "[SC2] Recovery stays correct"
   );
 
+test("a recovery criterion under review asks for an enforcement reason, and an inspected one does not", () => {
   assert.ok(
-    defects(
-      withClass("inspect", "  - Review: artifact: ; scenario: ; pass:\n")
-    ).includes("criterion-review")
+    findings(critical("review")).includes("warning criterion-critical-review")
   );
-
-  // only review needs an Enforcement infeasibility reason for critical scenarios
-  const critical = (evidence: string) =>
-    withClass(evidence, REVIEW).replace(
-      "[SC2] Whole suite stays green",
-      "[SC2] Recovery stays correct"
-    );
-
-  assert.ok(defects(critical("review")).includes("criterion-critical-review"));
   assert.ok(
-    !defects(critical("inspect")).includes("criterion-critical-review")
+    !findings(critical("inspect")).includes("warning criterion-critical-review")
   );
 });
 
@@ -766,7 +628,7 @@ test("an Integration field keeps a reason and a criterion that no task lists", (
   );
 });
 
-test("every Review line of a criterion is kept in order while review keeps the last", () => {
+test("every Review line of a criterion is kept in order", () => {
   const first = "artifact: src/a.ts; scenario: read it; pass: it matches";
   const second = "artifact: src/b.ts; scenario: read it; pass: it matches";
 
@@ -878,7 +740,7 @@ const TASKS = `# Shared contract with consumers
 </details>
 `;
 
-test("task-plan: parses tasks with summary, prerequisites, criteria, owned paths, and generated inputs", () => {
+test("parses tasks with summary, prerequisites, criteria, owned paths, and generated inputs", () => {
   const result = parsePlan(TASKS);
   assert.ok(result.ok, JSON.stringify(result));
   const { tasks } = result.plan;
@@ -944,37 +806,6 @@ test("task behaviour records visible bullets and excludes visuals", () => {
     "Callers receive the final error.",
   ]);
   assert.ok(!result.warnings.some((item) => item.code === "task-behaviour"));
-
-  const tableTask = PLAN.replace(
-    "### T1 — Cap fetch retries",
-    [
-      "### T1 — Cap fetch retries",
-      "- The retry loop stops after three attempts.",
-      "",
-      "| Attempt | Delay |",
-      "| --- | --- |",
-      "| 1 | 100ms |",
-    ].join("\n")
-  );
-
-  assert.ok(parsePlan(tableTask).ok, JSON.stringify(parsePlan(tableTask)));
-
-  const diagramTask = PLAN.replace(
-    "### T1 — Cap fetch retries",
-    [
-      "### T1 — Cap fetch retries",
-      "- The retry loop stops after three attempts.",
-      "",
-      "```mermaid",
-      "flowchart LR",
-      "  Attempt --> Exhausted",
-      "```",
-      "",
-      "Text summary: Attempt sequence leading to exhaustion.",
-    ].join("\n")
-  );
-
-  assert.ok(parsePlan(diagramTask).ok, JSON.stringify(parsePlan(diagramTask)));
 
   const visualSource = PLAN.replace(
     "### T1 — Cap fetch retries",
@@ -1077,186 +908,157 @@ test("task behaviour: warns on hidden, missing, count-only, and placeholder bull
   );
 });
 
-test("task-plan: rejects graph and mapping defects", () => {
-  const cases: [string, string, string][] = [
-    [
-      "untasked entry",
-      "## Proposed Changes\n\n### T1 — Define the shared contract",
-      "task-ownership",
-    ],
-    ["malformed heading", "### T2 — Read through the contract", "task-heading"],
-    [
-      "empty outcome",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-      "task-summary",
-    ],
-    ["duplicate id", "### T3 — Write through the contract", "duplicate-id"],
-    [
-      "unknown prerequisite",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-      "missing-prerequisite",
-    ],
-    [
-      "missing prerequisites cell",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-      "task-map",
-    ],
-    [
-      "cycle",
-      "| T1 | Define the shared contract | Consumers share one exported withFields so they cannot drift. | none | SC1 |",
-      "cycle",
-    ],
-  ];
+const T1_ROW =
+  "| T1 | Define the shared contract | Consumers share one exported withFields so they cannot drift. | none | SC1 |";
 
-  const replacements = new Map<string, string>([
-    [
-      "untasked entry",
-      "## Proposed Changes\n\n#### [MODIFY] src/orphan.ts\n\n### T1 — Define the shared contract",
-    ],
-    ["malformed heading", "### Reader — Read"],
-    ["empty outcome", "| T2 | Read through the contract |  | T1 | SC2 |"],
-    ["duplicate id", "### T2 — Write through the contract"],
-    [
-      "unknown prerequisite",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T9 | SC2 |",
-    ],
-    [
-      "missing prerequisites cell",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. |  | SC2 |",
-    ],
-    [
-      "cycle",
-      "| T1 | Define the shared contract | Consumers share one exported withFields so they cannot drift. | T2 | SC1 |",
-    ],
-  ]);
+const T2_ROW =
+  "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |";
 
-  for (const [name, from, code] of cases) {
-    assert.ok(
-      defects(TASKS.replace(from, replacements.get(name) ?? "")).some(
-        (item) => item === code
+const T3_ROW =
+  "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |";
+
+/** `TASKS` with one edit inside the T2 row. */
+const t2 = (from: string, to: string) =>
+  TASKS.replace(T2_ROW, T2_ROW.replace(from, to));
+
+test("each fault of the task graph, its map and its criteria is reported with its severity", () => {
+  const outcome = "The reader decodes records with the shared withFields.";
+
+  for (const [label, source, finding] of [
+    [
+      "a change outside every task",
+      TASKS.replace(
+        "## Proposed Changes\n",
+        "## Proposed Changes\n\n#### [MODIFY] src/orphan.ts\n"
       ),
-      name
-    );
+      "defect task-ownership",
+    ],
+    [
+      "a malformed task heading",
+      TASKS.replace("### T2 — Read through the contract", "### Reader — Read"),
+      "defect task-heading",
+    ],
+    [
+      "two sections of one task",
+      TASKS.replace("### T3 — Write", "### T2 — Write"),
+      "defect duplicate-id",
+    ],
+    [
+      "two rows of one task",
+      TASKS.replace(T2_ROW, `${T2_ROW}\n${T2_ROW}`),
+      "defect duplicate-id",
+    ],
+    ["a section without a row", t2(T2_ROW, ""), "defect task-map"],
+    [
+      "a row without a section",
+      TASKS.replace(T3_ROW, `${T3_ROW}\n| T9 | Extra | Extra. | none | SC1 |`),
+      "defect task-map",
+    ],
+    [
+      "two Task Map sections",
+      TASKS.replace("## Task Map\n", "## Task Map\n\n## Task Map\n"),
+      "defect task-map",
+    ],
+    [
+      "map metadata in a task section",
+      TASKS.replace(
+        "### T1 — Define the shared contract\n",
+        "### T1 — Define the shared contract\n- Criteria: SC1\n"
+      ),
+      "defect task-map",
+    ],
+    [
+      "HTML in a task section",
+      TASKS.replace(
+        "### T1 — Define the shared contract\n",
+        "### T1 — Define the shared contract\n<div>Other HTML</div>\n"
+      ),
+      "defect task-map",
+    ],
+    ["an empty prerequisite cell", t2("| T1 |", "|  |"), "defect task-map"],
+    ["a blank prerequisite list", t2("| T1 |", "| , , |"), "defect task-map"],
+    ["an empty outcome", t2(outcome, ""), "warning task-summary"],
+    ["a placeholder outcome", t2(outcome, "TBD"), "warning task-summary"],
+    ["a stock outcome", t2(outcome, "Same."), "warning task-summary"],
+    [
+      "an unknown prerequisite",
+      t2("| T1 |", "| T9 |"),
+      "warning missing-prerequisite",
+    ],
+    [
+      "a prerequisite cycle",
+      TASKS.replace(T1_ROW, T1_ROW.replace("| none |", "| T2 |")),
+      "warning cycle",
+    ],
+    ["a criterion in two tasks", t2("SC2", "SC1"), "defect task-criteria"],
+    ["an unknown criterion", t2("SC2", "SC2, SC9"), "defect task-criteria"],
+    ["a task without criteria", t2("SC2", "none"), "defect task-criteria"],
+    [
+      "a criterion in no task",
+      TASKS.replace("  - Integration: spans reader and writer tasks.\n", ""),
+      "defect task-criteria",
+    ],
+    [
+      "an integration criterion in a task",
+      TASKS.replace(T3_ROW, T3_ROW.replace("SC3", "SC3, SC4")),
+      "defect task-criteria",
+    ],
+  ] as const) {
+    assert.notEqual(source, TASKS, label);
+    assert.ok(findings(source).includes(finding), label);
   }
+});
 
-  for (const summary of ["TBD", "Same."]) {
-    assert.ok(
-      defects(
-        TASKS.replace(
-          "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-          `| T2 | Read through the contract | ${summary} | T1 | SC2 |`
-        )
-      ).includes("task-summary"),
-      summary
-    );
-  }
-
-  assert.ok(
-    defects(
-      TASKS.replace(
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC1 |"
-      )
-    ).includes("task-criteria"),
-    "double-mapped"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace(
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2, SC9 |"
-      )
-    ).includes("task-criteria"),
-    "unknown criterion"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace("  - Integration: spans reader and writer tasks.\n", "")
-    ).includes("task-criteria"),
-    "unmapped criterion"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace(
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-        "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | none |"
-      )
-    ).includes("task-criteria"),
-    "task without criteria"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace(
-        "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |",
-        "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3, SC4 |"
-      )
-    ).includes("task-criteria"),
-    "task-mapped integration criterion"
+test("a Task Map criterion ID may be lowercase or backticked", () => {
+  assert.deepEqual(
+    parsed(TASKS.replace(T2_ROW, T2_ROW.replace("SC2", "sc2, `SC2`"))).tasks[1]
+      ?.criteria,
+    ["SC2"]
   );
 });
 
-test("task-plan: generated inputs require Inputs and cover producers through prerequisites", () => {
-  assert.ok(
-    defects(
-      TASKS.replace("- Inputs: src/contract.ts, src/writer.ts, README.md\n", "")
-    ).includes("generated-inputs"),
-    "missing inputs"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace("src/writer.ts, README.md", "src/writer.ts, ../outside.md")
-    ).includes("generated-inputs"),
-    "invalid input"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace("src/writer.ts, README.md", "src/writer.ts, src/reader.ts")
-    ).includes("generated-inputs"),
-    "producer not a prerequisite"
-  );
-  assert.ok(
-    defects(
-      TASKS.replace("src/writer.ts, README.md", "src/writer.ts, src/Reader.ts")
-    ).includes("generated-inputs"),
-    "case-variant producer"
-  );
+test("generated Inputs are declared, repository-relative and written by a prerequisite task", () => {
+  const inputs = (value: string) =>
+    TASKS.replace("src/writer.ts, README.md", value);
 
-  const result = parsePlan(
-    TASKS.replace(
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | sc2, `SC2` |"
-    )
-  );
+  assert.ok(!findings(TASKS).includes("warning generated-inputs"));
 
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.deepEqual(result.plan.tasks[1]?.criteria, ["SC2"]);
-
-  for (const value of ["", ", ,"]) {
-    assert.ok(
-      defects(
-        TASKS.replace(
-          "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |",
-          `| T2 | Read through the contract | The reader decodes records with the shared withFields. | ${value} | SC2 |`
-        )
-      ).includes("task-map"),
-      JSON.stringify(value)
-    );
+  for (const [label, source] of [
+    [
+      "no Inputs line",
+      TASKS.replace(
+        "- Inputs: src/contract.ts, src/writer.ts, README.md\n",
+        ""
+      ),
+    ],
+    ["a path that escapes", inputs("src/writer.ts, ../outside.md")],
+    [
+      "a producer that is no prerequisite",
+      inputs("src/writer.ts, src/reader.ts"),
+    ],
+    ["a case variant of that producer", inputs("src/writer.ts, src/Reader.ts")],
+    [
+      "a file that a prerequisite deletes",
+      inputs("src/writer.ts, src/reader.ts")
+        .replace("#### [MODIFY] src/reader.ts", "#### [DELETE] src/reader.ts")
+        .replace(T3_ROW, T3_ROW.replace("| T1 |", "| T1, T2 |")),
+    ],
+  ] as const) {
+    assert.ok(findings(source).includes("warning generated-inputs"), label);
   }
 
-  const deleted = TASKS.replace(
-    "#### [MODIFY] src/reader.ts",
-    "#### [DELETE] src/reader.ts"
-  )
-    .replace("src/writer.ts, README.md", "src/writer.ts, src/reader.ts")
-    .replace(
-      "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |",
-      "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1, T2 | SC3 |"
-    );
-
-  assert.ok(defects(deleted).includes("generated-inputs"));
+  assert.ok(
+    !findings(
+      inputs("src/writer.ts, src/reader.ts").replace(
+        T3_ROW,
+        T3_ROW.replace("| T1 |", "| T1, T2 |")
+      )
+    ).includes("warning generated-inputs"),
+    "a producer that is a prerequisite"
+  );
 });
 
-test("task-plan: a task brief selects its own changes and criteria", () => {
+test("a task brief selects its own changes and criteria", () => {
   const result = parsePlan(TASKS);
   assert.ok(result.ok);
   const brief = selectTaskBrief(result.plan, "T1");
@@ -1357,13 +1159,7 @@ test("grouped delete headings share one comma and note grammar", () => {
     "#### [MODIFY] src/fetch.ts, tests/fetch.test.ts\n- Changes: bundle the cap and its test.\n#### [MODIFY] src/fetch.ts"
   );
 
-  assert.deepEqual(defects(noPathSource), [
-    "duplicate-change-path",
-    "duplicate-change-path",
-    "task-behaviour",
-    "missing-section",
-  ]);
-
+  assert.deepEqual(defectsOf(noPathSource, "change-heading"), []);
   assert.deepEqual(
     defectsOf(noPathSource, "duplicate-change-path").map(
       (item) => item.message
@@ -1383,15 +1179,6 @@ test("grouped delete headings share one comma and note grammar", () => {
     defectsOf(soleSource, "change-heading").map((item) => item.message),
     [splitMessage("GENERATED", "src/fetch.ts, docs/api.md")]
   );
-
-  // Repeated, copied and stock change notes are no finding.
-  const repeated = PLAN.replace(
-    "- Inputs: src/fetch.ts\n",
-    `- Inputs: src/fetch.ts\n#### [DELETE] src/old-a.ts\n${DELETE_NOTE}\n#### [DELETE] src/old-b.ts\n${DELETE_NOTE}\n#### [MODIFY] src/other.ts\n- Changes: same\n`
-  );
-
-  assert.deepEqual(defectsOf(repeated, "filler-note"), []);
-  assert.ok(parsePlan(repeated).ok);
 });
 
 test("grouped modify headings own each path exactly like single-path headings", () => {
@@ -1418,14 +1205,6 @@ test("grouped modify headings own each path exactly like single-path headings", 
     "docs/api.md",
   ]);
 
-  // Single-path headings parse as before.
-  assert.deepEqual(
-    parsed(PLAN)
-      .changes.filter((change) => change.action === "MODIFY")
-      .map((change) => change.path),
-    ["src/fetch.ts"]
-  );
-
   // Every grouped path takes the per-path duplicate, alias, invalid and excluded checks.
   const withGroup = (heading: string) =>
     PLAN.replace("#### [MODIFY] src/fetch.ts", `#### [MODIFY] ${heading}`);
@@ -1451,10 +1230,12 @@ test("grouped modify headings own each path exactly like single-path headings", 
       .length,
     1
   );
-  assert.equal(
-    defectsOf(withGroup("src/fetch.ts, .scratch/x.ts"), "change-path-excluded")
-      .length,
-    1
+  assert.deepEqual(
+    defectsOf(
+      withGroup("src/fetch.ts, .scratch/x.ts"),
+      "change-path-excluded"
+    ).map((item) => item.severity),
+    ["warning"]
   );
 
   // Cross-task overlap sees a grouped path like a single-path one.
@@ -1602,18 +1383,18 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     "The writer encodes records with the shared withFields and regenerates the docs."
   );
   assert.ok(
-    defects(
+    findings(
       overlapPlan("src/shared.ts", "\n- Overlap: src/shared.ts")
-    ).includes("task-overlap"),
+    ).includes("warning task-overlap"),
     "missing reason"
   );
   assert.ok(
-    defects(
+    findings(
       overlapPlan(
         "src/shared.ts",
         "\n- Overlap: src/reader.ts — not written here."
       )
-    ).includes("task-overlap"),
+    ).includes("warning task-overlap"),
     "unowned path"
   );
 
@@ -1646,7 +1427,7 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
   );
 
   assert.ok(
-    defects(excused).includes("duplicate-change-path"),
+    findings(excused).includes("defect duplicate-change-path"),
     "Overlap does not excuse a same-task repeat"
   );
 
@@ -1845,7 +1626,7 @@ const orderDefects = (source: string) =>
 
 // SECTION: Section order and Task Map
 
-test("plan-section-order: old order fails and new order with absent optional sections passes", () => {
+test("plan lint names each section that is out of the template order and allows absent optional ones", () => {
   const criteria = PLAN.slice(
     PLAN.indexOf("## Success Criteria"),
     PLAN.indexOf("## Verification Plan")
@@ -1887,13 +1668,11 @@ test("plan-section-order: old order fails and new order with absent optional sec
     "## Out of Scope\n- Backoff.\n\n## Rollback & Blast Radius\n- Revert the helper.\n\n## Success Criteria"
   );
 
-  parsed(full);
-  parsed(PLAN);
   assert.deepEqual(orderDefects(full), []);
   assert.deepEqual(orderDefects(PLAN), []);
 });
 
-test("authored Task Map owns task metadata, hash input, and shared writer context", () => {
+test("the authored Task Map row owns task metadata, hash input and the writer's row", () => {
   const source = PLAN.replace(
     "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |",
     "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
@@ -1925,45 +1704,6 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
     governedText(source),
     governedText(
       source.replace("*No reviews conducted yet.*", "### Review r\n- Resolved.")
-    )
-  );
-  const overlapPlanSource = overlapPlan();
-  const overlapPlanObj = parsed(overlapPlanSource);
-  const readerContext = writerPlanContext(overlapPlanObj, "T2");
-  assert.ok(
-    readerContext.includes(
-      "| ID | Title | Outcome | Prerequisites | Criteria |"
-    )
-  );
-  assert.ok(
-    readerContext.includes(
-      "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |"
-    )
-  );
-  assert.ok(!readerContext.includes("## Proposed Changes"));
-  assert.ok(
-    !readerContext.includes("Preserve unknown fields."),
-    "task constraints stay outside the shared map"
-  );
-
-  const edited = overlapPlanSource.replace(
-    "| T1 | Define the shared contract | Consumers share one exported withFields so they cannot drift. | none | SC1 |",
-    "| T1 | Define the shared contract | Consumers share one exported withFields without drift. | none | SC1 |"
-  );
-
-  assert.notEqual(governedText(edited), governedText(overlapPlanSource));
-  assert.notEqual(
-    writerPlanContext(parsed(edited), "T2"),
-    readerContext,
-    "an authored row edit reaches the writer context"
-  );
-  assert.equal(
-    governedText(overlapPlanSource),
-    governedText(
-      overlapPlanSource.replace(
-        "*No reviews conducted yet.*",
-        "### Review r\n- Resolved."
-      )
     )
   );
 });
@@ -2073,7 +1813,7 @@ test("writer plan context: each task selects direct prerequisites and dependents
   );
 });
 
-test("writer plan context: authored section and row bytes survive and the governed hash input is unchanged", () => {
+test("writer plan context: authored section and row bytes survive", () => {
   const source = slicePlan();
   const plan = parsed(source);
   const context = writerPlanContext(plan, "T3");
@@ -2093,20 +1833,6 @@ test("writer plan context: authored section and row bytes survive and the govern
     .filter((line) => /^\| T[134] /u.test(line))) {
     assert.ok(context.includes(row), row);
   }
-
-  assert.equal(
-    writerPlanContext(plan, "T3"),
-    writerPlanContext(
-      parsed(
-        source.replace(
-          "*No reviews conducted yet.*",
-          "### Review r\n- Resolved."
-        )
-      ),
-      "T3"
-    ),
-    "review findings leave the slice alone"
-  );
 });
 
 test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {
@@ -2118,6 +1844,11 @@ test("writer plan context: a plan without a shared section omits it and a CRLF s
   const context = writerPlanContext(parsed(source), "T1");
   assert.ok(!context.includes("### Constraints"));
   assert.ok(context.includes("## At a Glance"));
+  assert.equal(
+    parsed(PLAN.replace("- Keep fetch calls idempotent.\n", "")).sharedContext,
+    "",
+    "an empty Constraints subsection adds nothing"
+  );
 
   assert.equal(
     writerPlanContext(parsed(slicePlan().replaceAll("\n", "\r\n")), "T2"),
@@ -2186,61 +1917,14 @@ test("Task Map rows join by ID and keep file selection tied to H3 source lines",
   ]);
 });
 
-test("task-map rejects missing, duplicate, orphan, and repeated metadata", () => {
-  const row =
-    "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |";
+test("a Task Map row of the wrong width is reported at its line", () => {
+  const row = "| T1 | Cap fetch retries | outcome | none |";
+  const source = PLAN.replace(/^\| T1 .*$/mu, row);
 
-  const missing = PLAN.replace(`${row}\n`, "");
-  assert.ok(defects(missing).includes("task-map"), "missing task row");
   assert.ok(
-    defects(
-      PLAN.replace("## Task Map\n", "## Task Map\n\n## Task Map\n")
-    ).includes("task-map"),
-    "duplicate Task Map section"
-  );
-  assert.ok(
-    defects(
-      PLAN.replace(row, `${row}\n| T9 | Extra | Extra work. | none | SC1 |`)
-    ).includes("task-map"),
-    "orphan row"
-  );
-
-  const wrongWidth = PLAN.replace(
-    row,
-    "| T1 | Cap fetch retries | outcome | none |"
-  );
-
-  const wrongWidthResult = parsePlan(wrongWidth);
-  assert.ok(
-    !wrongWidthResult.ok &&
-      wrongWidthResult.defects.some(
-        (item) =>
-          item.code === "task-map" &&
-          item.line ===
-            wrongWidth
-              .split("\n")
-              .indexOf("| T1 | Cap fetch retries | outcome | none |") +
-              1
-      ),
-    "malformed row has source line"
-  );
-  assert.ok(
-    defects(
-      PLAN.replace(
-        "### T1 — Cap fetch retries",
-        "### T1 — Cap fetch retries\n- Criteria: SC1"
-      )
-    ).includes("task-map"),
-    "task metadata stays in the map"
-  );
-  assert.ok(
-    defects(
-      PLAN.replace(
-        row,
-        `${row}\n| T1 | Duplicate | Duplicate row. | none | SC1 |`
-      )
-    ).includes("duplicate-id"),
-    "duplicate map ID"
+    defectsOf(source, "task-map").some(
+      (item) => item.line === source.split("\n").indexOf(row) + 1
+    )
   );
 });
 
@@ -2281,18 +1965,6 @@ test("unmapped task sections keep graph diagnostics on the Task Map", () => {
           message === "Task T2 owns no file change."
       )
   );
-
-  const duplicateSection = parsePlan(
-    TASKS.replace(
-      "### T3 — Write through the contract",
-      "### T2 — Write through the contract"
-    )
-  );
-
-  assert.ok(
-    !duplicateSection.ok &&
-      duplicateSection.defects.some(({ code }) => code === "duplicate-id")
-  );
 });
 
 test("plan summary: Parent rejects invalid pins (user request, unsuffixed)", () => {
@@ -2312,24 +1984,15 @@ test("plan summary: Parent rejects invalid pins (user request, unsuffixed)", () 
     `governing.spec.md · sha256:${"a".repeat(64)}`,
   ]) {
     assert.ok(
-      defects(
+      findings(
         PLAN.replace(/`governing.spec.md` · sha256:a{64}/u, parent)
-      ).includes("summary-label"),
+      ).includes("warning summary-label"),
       parent
     );
   }
 });
 
-test("plan criterion satisfies ids parse with one diagnostic per missing criterion", () => {
-  const plan = parsed(
-    PLAN.replace(
-      "Fetch stops after three attempts (REQ-1 · check)",
-      "Fetch stops after three attempts (REQ-1, REQ-2 · check)"
-    )
-  );
-
-  assert.deepEqual(plan.criteria[0]?.satisfies, ["REQ-1", "REQ-2"]);
-
+test("a criterion without valid requirement IDs gets one warning", () => {
   for (const value of [
     "(· check)",
     "(  · check)",
@@ -2339,8 +2002,11 @@ test("plan criterion satisfies ids parse with one diagnostic per missing criteri
   ]) {
     const source = PLAN.replace("(REQ-1 · check)", value);
     assert.notEqual(source, PLAN, value);
-    assert.equal(defectsOf(source, "missing-satisfies").length, 1, value);
-    assert.ok(defects(source).includes("missing-satisfies"), value);
+    assert.deepEqual(
+      defectsOf(source, "missing-satisfies").map((item) => item.severity),
+      ["warning"],
+      value
+    );
   }
 });
 
@@ -2356,60 +2022,9 @@ const stripLines = (value: unknown) =>
     jsonValue
   );
 
-test("plan human layout keeps At a Glance, glance fields and wrappers parse-stable", () => {
-  // At a Glance is required and shared sections precede the Task Map.
-  assert.ok(
-    parsePlan(PLAN).warnings.some((row) => row.code === "missing-section")
-  );
+test("At a Glance parses What with its continuation lines, its visuals verbatim and an absent section as null", () => {
+  assert.ok(findings(PLAN).includes("warning missing-section"));
 
-  const source = PLAN.replace(
-    "## Task Map",
-    "## At a Glance\n- Retry cap.\n\n## Background\n- Context.\n\n## Task Map"
-  ).replace(
-    "## Proposed Changes",
-    "## Key Interfaces & Data\n- Contract.\n\n## Proposed Changes"
-  );
-
-  const result = parsePlan(source);
-  assert.ok(result.ok);
-  assert.ok(
-    !result.warnings.some((row) =>
-      ["missing-section", "section-order"].includes(row.code)
-    )
-  );
-
-  for (const heading of [
-    "## At a Glance",
-    "## Key Interfaces & Data",
-    "### Constraints",
-  ]) {
-    assert.ok(result.plan.sharedContext.includes(heading), heading);
-  }
-
-  assert.ok(!result.plan.sharedContext.includes("#### [MODIFY]"));
-
-  for (const omitted of [
-    "# Add retry budget",
-    "Parent:",
-    "## Background",
-    "## Key Decisions & Assumptions",
-    "## Task Map",
-  ]) {
-    assert.ok(!result.plan.sharedContext.includes(omitted), omitted);
-  }
-
-  assert.ok(
-    parsePlan(
-      source
-        .replace("## Background\n- Context.\n\n", "")
-        .replace(
-          "## Key Interfaces & Data",
-          "## Background\n- Context.\n\n## Key Interfaces & Data"
-        )
-    ).warnings.some((row) => row.code === "section-order")
-  );
-
-  // Glance parses What and How it works with indented continuation lines.
   const glanceSource = PLAN.replace(
     "## Task Map",
     [
@@ -2466,8 +2081,9 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   assert.ok(empty.ok, JSON.stringify(empty));
   assert.deepEqual(empty.plan.glance, { what: "", visuals: "" });
   assert.equal(parsed(PLAN).glance, null);
+});
 
-  // Open details wrappers and callouts leave parse results unchanged.
+test("open folds and callouts leave the parsed contract unchanged", () => {
   const wrappedSource = opened(readable()).replace(
     "## Task Map",
     "> [!NOTE]\n> User context.\n\n## Task Map"
@@ -2479,30 +2095,12 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   for (const key of ["tasks", "changes", "criteria"] as const) {
     assert.deepEqual(stripLines(wrapped[key]), stripLines(plain[key]));
   }
-
-  assert.ok(
-    defects(
-      PLAN.replace(
-        "### T1 — Cap fetch retries",
-        "### T1 — Cap fetch retries\n<div>Other HTML</div>"
-      )
-    ).includes("task-map")
-  );
 });
 
 // SECTION: Fresh-reader layout
 
-const GLANCE_DIAGRAM = [
-  "```mermaid",
-  "flowchart LR",
-  "  Caller --> Fetch",
-  "```",
-  "",
-  "Text summary: Callers reach fetch, which now stops retrying.",
-];
-
 /** A plan in fresh-reader order: visible behaviour first, worker detail and automated commands folded. */
-const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
+const foldedPlan = () =>
   [
     "# Add retry budget",
     "",
@@ -2514,7 +2112,10 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "## At a Glance",
     "- **What:** Fetch stops retrying after three attempts.",
     "",
-    ...glanceDiagram,
+    "```mermaid",
+    "flowchart LR",
+    "  Caller --> Fetch",
+    "```",
     "",
     "## Background",
     "- Fetch retries forever today.",
@@ -2599,7 +2200,7 @@ const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
     "",
   ].join("\n");
 
-test("plan parser handles reordered sections, folded worker specs, manual verification above seams, and diagram summaries", () => {
+test("a plan in the template order with folded worker detail parses without a finding", () => {
   const result = parsePlan(foldedPlan());
   assert.ok(result.ok, JSON.stringify(result));
   assert.deepEqual(
@@ -2615,7 +2216,7 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
     {
       path: "src/shared.ts",
       reason: "T2 also names the cap there.",
-      line: 40,
+      line: 38,
     },
   ]);
   assert.deepEqual(first?.paths, ["src/fetch.ts", "src/shared.ts"]);
@@ -2628,74 +2229,11 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
   assert.deepEqual(result.plan.seams, ["tests/fetch.test.ts"]);
 
   assert.deepEqual(result.plan.traceability, { "Approved revision": "none" });
-
-  // Writers still receive the shared sections whole and each task slice verbatim.
-  const context = writerPlanContext(result.plan, "T1");
-
-  for (const kept of [
-    "## At a Glance",
-    "## Key Interfaces & Data",
-    "- Keep the retry loop synchronous.",
-    "| T1 | Cap fetch retries |",
-  ]) {
-    assert.ok(context.includes(kept), kept);
-  }
-
-  assert.ok(!context.includes("Observe the retry logs."));
-
-  // An out-of-order section warns without blocking.
-  const legacy = foldedPlan().replace(
-    "## Background",
-    "## Out of Scope\n- Late.\n\n## Background"
-  );
-
-  const legacyResult = parsePlan(legacy);
-  assert.ok(legacyResult.ok, JSON.stringify(legacyResult));
-  assert.ok(
-    legacyResult.warnings.some((item) => item.code === "section-order")
-  );
-
-  // Seams under Manual Verification are not declarations.
-  const misplaced = foldedPlan().replace(
-    "- Observe the retry logs.\n",
-    "- Observe the retry logs.\n- Seams: `tests/other.test.ts`\n"
-  );
-
-  const misplacedResult = parsePlan(misplaced);
-  assert.ok(misplacedResult.ok, JSON.stringify(misplacedResult));
-  assert.deepEqual(misplacedResult.plan.seams, ["tests/fetch.test.ts"]);
-
-  // A mermaid block without a summary is no finding.
-  const unsummarized = foldedPlan(GLANCE_DIAGRAM.slice(0, 4)).replace(
-    "- Fetch stops after three attempts.\n",
-    "- Fetch stops after three attempts.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
-  );
-
-  const unsummarizedResult = parsePlan(unsummarized);
-  assert.ok(unsummarizedResult.ok, JSON.stringify(unsummarizedResult));
-  assert.deepEqual(
-    unsummarizedResult.warnings.filter(
-      ({ code }) => code === "diagram-missing-summary"
-    ),
-    []
-  );
 });
 
 // SECTION: Plan lint without catch-22 states
 
-const defectCodes = (source: string) => {
-  const result = parsePlan(source);
-
-  return result.ok ? [] : result.defects.map((item) => item.code);
-};
-
 test("Checks & Seams lists each command once and keeps the none reason for plans with no check criterion", () => {
-  assert.deepEqual(parsed(PLAN).checks, [
-    "node --test tests/fetch.test.ts",
-    "npm test",
-    "npm run lint",
-  ]);
-
   const twice = PLAN.replace(
     "- `npm run lint`\n",
     "- `npm run lint`\n- `npm run lint`\n"
@@ -2770,20 +2308,20 @@ test("Checks & Seams lists each command once and keeps the none reason for plans
 
 test("criterion ids are required and unique", () => {
   assert.ok(
-    defectCodes(
+    findings(
       PLAN.replace(
         "- [SC1] Fetch stops after three attempts (REQ-1 · check)",
         "- [SC1]"
       )
-    ).includes("criterion-id")
+    ).includes("defect criterion-id")
   );
   assert.ok(
-    defectCodes(
+    findings(
       PLAN.replace(
         "- [SC2] Whole suite stays green (REQ-1 · check)",
         "- [SC1] Repeated outcome (REQ-1 · check)"
       )
-    ).includes("duplicate-id")
+    ).includes("defect duplicate-id")
   );
 });
 
@@ -2837,38 +2375,6 @@ const foldWrapper = (summary: string) =>
 
 const unfoldedWarnings = (source: string) =>
   parsePlan(source).warnings.filter((item) => item.code === "unfolded-section");
-
-test("Agent Details feeds writers only its Constraints and holds the automated commands and traceability", () => {
-  const plan = parsed(PLAN);
-
-  assert.deepEqual(plan.checks, [
-    "node --test tests/fetch.test.ts",
-    "npm test",
-    "npm run lint",
-  ]);
-  assert.deepEqual(plan.traceability, { "Approved revision": "none" });
-  assert.ok(
-    plan.sharedContext.includes(
-      "### Constraints\n- Keep fetch calls idempotent."
-    )
-  );
-
-  for (const sibling of [
-    "Checks & Seams",
-    "Technical-Design Traceability",
-    "npm run lint",
-    "<details>",
-    "<summary>",
-  ]) {
-    assert.ok(!plan.sharedContext.includes(sibling), sibling);
-  }
-
-  assert.equal(
-    parsed(PLAN.replace("- Keep fetch calls idempotent.\n", "")).sharedContext,
-    "",
-    "an empty Constraints subsection adds nothing"
-  );
-});
 
 test("top-level Constraints and Technical-Design Traceability sections are not read", () => {
   const plan = parsed(

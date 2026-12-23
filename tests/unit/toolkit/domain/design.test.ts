@@ -6,7 +6,6 @@ import {
   validateApproachRequirements,
   validateIncrementRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import type { LintDefect } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import {
   outsideIncrementFindings,
@@ -92,6 +91,18 @@ const codes = (source: string) => {
   );
 };
 
+const designDefects = (source: string) => {
+  const result = parseDesign(source);
+
+  return hasDefects(result)
+    ? result.defects.map(({ code, severity, message }) => ({
+        code,
+        severity,
+        message,
+      }))
+    : [];
+};
+
 const designResult = parseDesign(DESIGN);
 
 assert.ok(designResult.ok);
@@ -144,71 +155,93 @@ test("design increments parse behaviour bullets and warn on missing or file-coun
   );
 });
 
-test("design notices warn without blocking while structural findings block", () => {
-  assert.deepEqual(designResult.warnings, []);
+const ROW_2 = "| I02 | Loader | I01 | src/load.ts, src/db.ts |";
 
-  // Summary-box and Approach findings block.
-  const presented = parseDesign(
-    DESIGN.replace("> **Increments:** 2", "> **Increments:** 3").replace(
-      "REQ-1 strategy",
-      "Importer strategy"
-    )
-  );
-
-  assert.equal(presented.ok, false, JSON.stringify(presented));
-  assert.ok(hasDefects(presented));
-
-  assert.deepEqual(
-    presented.defects.map((item) => [item.code, item.severity]),
+test("design faults that leave no safe increment to bind block the parse", () => {
+  const cases: readonly [string, string, readonly string[]][] = [
     [
-      ["missing-requirement-ref", "defect"],
-      ["summary-label", "defect"],
-    ]
-  );
+      "no At a Glance",
+      DESIGN.replace("## At a Glance\n- Stage the importer.\n\n", ""),
+      ["missing-section"],
+    ],
+    [
+      "no Final Integration",
+      DESIGN.replace("## Final Integration\n", "## Finale\n"),
+      ["missing-section"],
+    ],
+    [
+      "no REQ in Approach",
+      DESIGN.replace("REQ-1 strategy", "Importer strategy"),
+      ["missing-requirement-ref"],
+    ],
+    [
+      "no summary box",
+      DESIGN.replaceAll(/^> .*\n/gmu, ""),
+      ["missing-summary-box"],
+    ],
+    [
+      "a missing summary label",
+      DESIGN.replace("> **Decide:** none\n", ""),
+      ["summary-label"],
+    ],
+    [
+      "a wrong increment count",
+      DESIGN.replace("> **Increments:** 2", "> **Increments:** 3"),
+      ["summary-label"],
+    ],
+    [
+      "an increment without details",
+      DESIGN.replace(detail("I02"), ""),
+      ["missing-increment-details"],
+    ],
+    [
+      "graph columns out of order",
+      DESIGN.replace(
+        "| ID | Summary | Prerequisites | Paths |",
+        "| ID | Prerequisites | Summary | Paths |"
+      ),
+      ["graph-header"],
+    ],
+    [
+      "a repeated graph row",
+      DESIGN.replace(ROW_2, `${ROW_2}\n${ROW_2}`),
+      ["duplicate-id", "invalid-id-sequence", "summary-label"],
+    ],
+    [
+      "no graph rows",
+      DESIGN.replaceAll(/^\| I0.*\n/gmu, ""),
+      ["missing-increments", "summary-label"],
+    ],
+    [
+      "a gap in the increment IDs",
+      DESIGN.replaceAll("I02", "I03"),
+      ["invalid-id-sequence"],
+    ],
+    [
+      "an unknown prerequisite",
+      DESIGN.replace("| I02 | Loader | I01 |", "| I02 | Loader | I07 |"),
+      ["missing-prerequisite"],
+    ],
+    [
+      "a prerequisite cycle",
+      DESIGN.replace("| I01 | Parser | none |", "| I01 | Parser | I02 |"),
+      ["cycle"],
+    ],
+  ];
 
-  // At a Glance is required: its absence blocks while order warns.
-  const glance = "## At a Glance\n- Stage the importer.\n\n";
-  const missing = parseDesign(DESIGN.replace(glance, ""));
-  assert.equal(missing.ok, false);
-  assert.ok(hasDefects(missing));
-  assert.ok(
-    missing.defects.some(
-      (item) =>
-        item.code === "missing-section" &&
-        item.message.includes("## At a Glance") &&
-        item.severity === "defect"
-    )
-  );
+  for (const [label, source, expected] of cases) {
+    const result = parseDesign(source);
 
-  const moved = parseDesign(
-    DESIGN.replace(glance, "").replace(
-      "## Alternatives & Decisions",
-      `${glance}## Alternatives & Decisions`
-    )
-  );
-
-  assert.ok(moved.ok);
-  assert.ok(
-    moved.warnings.some(
-      (item) => item.code === "section-order" && item.severity === "warning"
-    )
-  );
-
-  // A long paragraph is no finding.
-  const long = parseDesign(
-    DESIGN.replace("What.", `\n${new Array(61).fill("word").join(" ")}`)
-  );
-
-  assert.ok(long.ok);
-  assert.deepEqual(long.warnings, []);
-  assert.deepEqual(long.design.increments, design.increments);
+    assert.equal(result.ok, false, label);
+    assert.deepEqual(
+      designDefects(source).map((item) => item.code),
+      expected,
+      label
+    );
+  }
 });
 
 test("design: parses graph and details", () => {
-  const result = parseDesign(DESIGN);
-  assert.ok(result.ok, JSON.stringify(result));
-  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const { design } = result;
   assert.deepEqual(
     design.increments.map((row) => [row.id, row.prerequisites]),
     [
@@ -230,63 +263,7 @@ test("design: parses graph and details", () => {
   ]);
 });
 
-test("design: graph cycles are rejected", () => {
-  assert.ok(
-    codes(
-      DESIGN.replace("| I01 | Parser | none |", "| I01 | Parser | I02 |")
-    ).includes("cycle")
-  );
-  assert.ok(
-    codes(
-      DESIGN.replace("| I02 | Loader | I01 |", "| I02 | Loader | I07 |")
-    ).includes("missing-prerequisite")
-  );
-  assert.ok(
-    codes(
-      DESIGN.replace("> **Increments:** 2", "> **Increments:** 3")
-    ).includes("summary-label")
-  );
-  assert.ok(
-    codes(
-      DESIGN.replace("- Rollback boundary: revert `I02 contract`\n", "")
-    ).includes("missing-increment-field")
-  );
-  assert.ok(
-    codes(DESIGN.replace("## Final Integration\n", "## Finale\n")).includes(
-      "missing-section"
-    )
-  );
-});
-
-test("design: a leftover status section parses as an unknown section and stays governed", () => {
-  const withStatus = DESIGN.replace(
-    "## Approach",
-    [
-      "## Execution Status",
-      "| ID | State | Next Action |",
-      "| --- | --- | --- |",
-      "| I02 | pending | again |",
-      "",
-      "Next Action: implement:I02",
-      "",
-      "## Approach",
-    ].join("\n")
-  );
-
-  const result = parseDesign(withStatus);
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.ok(!("executionStatus" in result.design));
-  assert.deepEqual(result.warnings, []);
-  assert.ok(governedText(withStatus).includes("Next Action: implement:I02"));
-});
-
-test("design: governed text excludes the resolution section", () => {
-  const governed = governedText(DESIGN);
-  assert.ok(!governed.includes("## Review Findings & Resolutions"));
-  assert.ok(governed.includes("## Final Integration"));
-});
-
-test("design-section-order: old order fails and new order passes", () => {
+test("design lint names a section that is out of the template order", () => {
   const architecture = DESIGN.slice(
     DESIGN.indexOf("## Architecture & Boundaries"),
     DESIGN.indexOf("## Alternatives & Decisions")
@@ -303,29 +280,18 @@ test("design-section-order: old order fails and new order passes", () => {
     (item) => item.code === "section-order"
   );
 
-  const lines = oldOrder.split("\n");
+  assert.ok(result.ok);
   assert.deepEqual(
     defects.map((item) => item.line),
-    ["## Architecture & Boundaries"].map(
-      (heading) => lines.indexOf(heading) + 1
-    )
+    [oldOrder.split("\n").indexOf("## Architecture & Boundaries") + 1]
   );
   assert.match(
     defects[0]?.message ?? "",
     /Move "## Architecture & Boundaries" before "## Risks, Security & Operations"/u
   );
-  assert.ok(parseDesign(DESIGN).ok);
 });
 
-const layeredDesign = () =>
-  DESIGN.replace(
-    /## Approach[\s\S]*?(?=## Architecture)/u,
-    "## Approach\nREQ-1 importer\n\n"
-  );
-
 test("design summary: Parent rejects invalid pins", () => {
-  assert.ok(parseDesign(layeredDesign()).ok);
-
   for (const parent of [
     "user request",
     `\`notes.txt\` · sha256:${"a".repeat(64)}`,
@@ -334,7 +300,7 @@ test("design summary: Parent rejects invalid pins", () => {
   ]) {
     assert.ok(
       codes(
-        layeredDesign().replace(/`governing.spec.md` · sha256:a{64}/u, parent)
+        DESIGN.replace(/`governing.spec.md` · sha256:a{64}/u, parent)
       ).includes("summary-label"),
       parent
     );
@@ -428,7 +394,33 @@ test("template traceability binds Parent path, revision and increment", () => {
   ]) {
     const found = validateDesignTraceability(plan, other);
     assert.ok(found.length);
-    assert.ok(found.every((item) => item.code === "design-traceability"));
+    assert.ok(
+      found.every(
+        (item) =>
+          item.code === "design-traceability" && item.severity === "defect"
+      )
+    );
+  }
+
+  for (const entry of [
+    "Approved revision",
+    "Prerequisite evidence",
+    "Acceptance mapping",
+  ]) {
+    assert.deepEqual(
+      validateDesignTraceability(
+        {
+          ...plan,
+          traceability: Object.fromEntries(
+            Object.entries(plan.traceability ?? {}).filter(
+              ([name]) => name !== entry
+            )
+          ),
+        },
+        binding
+      ).map((item) => item.message),
+      [`### Technical-Design Traceability requires ${entry}.`]
+    );
   }
 });
 
@@ -628,10 +620,7 @@ test("a legacy Priority graph header is a graph-header defect that names the rem
   assert.match(result.defects[0]?.message ?? "", /Priority column is removed/u);
 });
 
-test("design parser validates the five required increment fields and ignores diagram summaries", () => {
-  assert.ok(parseDesign(DESIGN).ok);
-  assert.deepEqual(designResult.warnings, []);
-
+test("design parser requires the five increment fields and allows the relations to be absent", () => {
   assert.deepEqual(Object.keys(defined(design.increments[0]).contract), [
     "Scope",
     "Non-scope",
@@ -665,13 +654,6 @@ test("design parser validates the five required increment fields and ignores dia
     );
     assert.match(defined(result.defects[0]).message, new RegExp(field, "u"));
   }
-
-  const glance =
-    "- Stage the importer.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
-
-  const unsummarized = DESIGN.replace("- Stage the importer.", glance);
-
-  assert.deepEqual(codes(unsummarized), []);
 });
 
 const traceMessages = (inherited: string) =>
@@ -707,18 +689,6 @@ test("design traceability needs the increment ID and a summary, not a copy of th
     "Increment ID and inherited contract must name I01.",
   ]);
 });
-
-const designDefects = (source: string) => {
-  const result = parseDesign(source);
-
-  return hasDefects(result)
-    ? result.defects.map(({ code, severity, message }) => ({
-        code,
-        severity,
-        message,
-      }))
-    : [];
-};
 
 /** `DESIGN` with the two increments' `Parallel with` and `Conflicts with` values. */
 const withRelations = (

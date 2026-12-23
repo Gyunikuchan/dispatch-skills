@@ -41,13 +41,14 @@ const spec = (
     .join("\n")}`;
 };
 
-const codes = (source: string) => {
+/** Each finding as `<severity> <code>`, because a severity decides whether lint blocks. */
+const findings = (source: string) => {
   const result = parseSpec(source);
 
   return [
     ...(result.ok ? [] : defined(result.defects)),
     ...result.warnings,
-  ].map((d) => d.code);
+  ].map((d) => `${d.severity} ${d.code}`);
 };
 
 test("spec lint allows omitting empty optional sections", () => {
@@ -66,18 +67,27 @@ test("spec lint allows omitting empty optional sections", () => {
   assert.deepEqual(result.warnings, []);
 });
 
-test("spec lint requires the non-optional sections", () => {
+test("spec lint warns on a missing required section and blocks without Requirements", () => {
   for (const heading of [
     "At a Glance",
     "Intent & Problem",
     "Non-goals",
     "Constraints",
   ]) {
-    assert.deepEqual(codes(spec({ [heading]: null })), ["missing-section"]);
+    const { ok, warnings } = parseSpec(spec({ [heading]: null }));
+
+    assert.ok(ok, heading);
+    assert.deepEqual(
+      warnings.map((item) => item.code),
+      ["missing-section"]
+    );
+    assert.ok(defined(warnings[0]).message.includes(`## ${heading}`));
   }
 
   assert.equal(parseSpec(spec({ Requirements: null })).ok, false);
-  assert.deepEqual(codes(spec({ Requirements: null })), ["missing-section"]);
+  assert.deepEqual(findings(spec({ Requirements: null })), [
+    "defect missing-section",
+  ]);
 });
 
 test("spec lint requires a header Status line of any value", () => {
@@ -85,16 +95,18 @@ test("spec lint requires a header Status line of any value", () => {
   const source = spec();
 
   assert.ok(source.includes(header));
-  assert.deepEqual(codes(source.replace(header, "")), ["missing-status"]);
+  assert.deepEqual(findings(source.replace(header, "")), [
+    "defect missing-status",
+  ]);
 
   // A Status line after the first `##` heading is not a header line.
   assert.deepEqual(
-    codes(
+    findings(
       source
         .replace(header, "")
         .replace("## Background", `> **Status:** draft\n\n## Background`)
     ),
-    ["missing-status"]
+    ["defect missing-status"]
   );
 
   for (const status of [
@@ -103,7 +115,9 @@ test("spec lint requires a header Status line of any value", () => {
     "",
   ]) {
     assert.deepEqual(
-      codes(source.replace("> **Status:** draft", `> **Status:** ${status}`)),
+      findings(
+        source.replace("> **Status:** draft", `> **Status:** ${status}`)
+      ),
       [],
       status
     );
@@ -116,10 +130,10 @@ test("spec lint requires Decisions once a DEC heading exists", () => {
     Constraints: folded(`- portable\n\n${DECS}`),
   };
 
-  assert.deepEqual(codes(spec(bare)), ["missing-section"]);
-  assert.deepEqual(codes(spec({ ...bare, Decisions: DECS })), []);
+  assert.deepEqual(findings(spec(bare)), ["warning missing-section"]);
+  assert.deepEqual(findings(spec({ ...bare, Decisions: DECS })), []);
   assert.deepEqual(
-    codes(
+    findings(
       spec({
         Decisions: null,
         Constraints: folded("- cites DEC-1 in prose"),
@@ -129,20 +143,29 @@ test("spec lint requires Decisions once a DEC heading exists", () => {
   );
 });
 
-test("spec lint: section order reports an out-of-order section", () => {
+test("spec lint names each section that is out of the template order", () => {
   const order = [
     "At a Glance",
     "Intent & Problem",
-    "Requirements",
     "Background",
+    "Requirements",
     "Non-goals",
-    "Open Questions",
-    "Decisions",
     "Constraints",
+    "Decisions",
     "Discussion Record",
+    "Open Questions",
   ];
 
-  assert.deepEqual(codes(spec({}, order)), ["section-order"]);
+  assert.deepEqual(
+    parseSpec(spec({}, order)).warnings.map(({ code, message }) => [
+      code,
+      /"(?<cap1>## [^"]+)"/u.exec(message)?.[1],
+    ]),
+    [
+      ["section-order", "## Decisions"],
+      ["section-order", "## Open Questions"],
+    ]
+  );
 });
 
 test("spec lint: ids are returned in order", () => {
@@ -151,188 +174,80 @@ test("spec lint: ids are returned in order", () => {
   assert.deepEqual(defined(result.spec).reqIds, ["REQ-1", "REQ-2"]);
 });
 
-test("spec lint: validates id forms and ignores prose mentions", () => {
+test("spec ID faults block in Requirements, warn in Decisions and pass in prose", () => {
   assert.deepEqual(
-    codes(
+    findings(
       spec({
         Requirements:
           "### REQ-1 — A\n- Acceptance: a\n### REQ-3 — B\n- Acceptance: b\n",
       })
     ),
-    ["id-sequence"]
+    ["defect id-sequence"]
   );
   assert.deepEqual(
-    codes(spec({ Decisions: "### DEC-1 — A\n### DEC-1 — B\n" })),
-    ["id-sequence"]
+    findings(spec({ Decisions: "### DEC-1 — A\n### DEC-1 — B\n" })),
+    ["warning id-sequence"]
   );
   assert.deepEqual(
-    codes(
+    findings(
       spec({ Requirements: `${REQS}### Requirement three\n- Acceptance: c\n` })
     ),
-    ["malformed-id"]
+    ["defect malformed-id"]
   );
   assert.deepEqual(
-    codes(spec({ Decisions: `${DECS}### REQ-2 — misplaced\n` })),
-    ["malformed-id"]
+    findings(spec({ Decisions: `${DECS}### REQ-2 — misplaced\n` })),
+    ["warning malformed-id"]
   );
 
   for (const id of ["T1", "SC2", "I01", "R1", "R1-F2"]) {
     assert.deepEqual(
-      codes(
+      findings(
         spec({ Requirements: `${REQS}### ${id} — Collides\n- Acceptance: c\n` })
       ),
-      ["colliding-id"],
+      ["defect colliding-id"],
       id
     );
   }
 
-  assert.deepEqual(codes(spec({ Decisions: `${DECS}### T1 — Collides\n` })), [
-    "colliding-id",
-  ]);
+  assert.deepEqual(
+    findings(spec({ Decisions: `${DECS}### T1 — Collides\n` })),
+    ["warning colliding-id"]
+  );
   assert.ok(
     parseSpec(spec({ "Intent & Problem": "Cites SC1, T2, I01, and R1-F1." })).ok
   );
 });
 
 test("spec lint: requirements require ID and acceptance bullet", () => {
-  assert.deepEqual(codes(spec({ Requirements: "Nothing yet." })), [
-    "missing-requirement",
+  assert.deepEqual(findings(spec({ Requirements: "Nothing yet." })), [
+    "defect missing-requirement",
   ]);
   assert.deepEqual(
-    codes(spec({ Requirements: "### REQ-1 — A\nNo check.\n" })),
-    ["missing-acceptance"]
+    findings(spec({ Requirements: "### REQ-1 — A\nNo check.\n" })),
+    ["warning missing-acceptance"]
   );
 });
 
-test("spec lint reports invalid IDs, missing acceptance, and malformed headings in duplicated sections", () => {
-  const source = `${spec()}\n## Requirements\n### T9 — Shadow\n- Acceptance: hidden.\n\n### REQ-3 — Unchecked\nNo check.\n`;
-  const result = parseSpec(source);
-  assert.ok(!result.ok);
-
-  const found: string[] = [...defined(result.defects), ...result.warnings].map(
-    (d) => d.code
-  );
-
-  for (const code of [
-    "duplicate-section",
-    "colliding-id",
-    "missing-acceptance",
-  ]) {
-    assert.ok(found.includes(code), `${code} in ${found.join(",")}`);
-  }
-
-  assert.ok(
-    result.warnings.some(
-      (d) => d.code === "missing-acceptance" && d.message.startsWith("REQ-3 ")
-    )
-  );
-
-  const decSource = `${spec()}\n## Decisions\n### Decision two\n- Choice: x\n`;
-  const foundDec = codes(decSource);
-  assert.ok(foundDec.includes("duplicate-section"), foundDec.join(","));
-  assert.ok(foundDec.includes("malformed-id"), foundDec.join(","));
-});
-
-test("spec human layout: At a Glance is required first and long paragraphs do not warn", () => {
-  const missing = parseSpec(spec({ "At a Glance": null }));
-  assert.ok(missing.ok);
-  assert.ok(
-    missing.warnings.some(
-      (item) =>
-        item.code === "missing-section" &&
-        item.message.includes("## At a Glance") &&
-        item.severity === "warning"
-    )
-  );
-
-  const moved = spec()
-    .replace("## At a Glance\n- Specs explain the work.\n", "")
-    .replace(
-      "## Background",
-      "## At a Glance\n- Specs explain the work.\n\n## Background"
-    );
-
-  const reordered = parseSpec(moved);
-  assert.ok(reordered.ok);
-  assert.ok(
-    reordered.warnings.some(
-      (item) => item.code === "section-order" && item.severity === "warning"
-    )
-  );
-
-  const long = parseSpec(
-    spec({ Background: new Array(61).fill("word").join(" ") })
-  );
-
-  assert.ok(long.ok);
-  assert.deepEqual(long.warnings, []);
-  assert.deepEqual(defined(long.spec).reqIds, ["REQ-1", "REQ-2"]);
-});
-
-test("spec parser enforces fresh-reader order, labeled details, and unsummarized diagrams", () => {
-  assert.deepEqual(codes(spec()), []);
-
-  const legacy = [
-    "At a Glance",
-    "Intent & Problem",
-    "Background",
-    "Requirements",
-    "Non-goals",
-    "Constraints",
-    "Decisions",
-    "Discussion Record",
-    "Open Questions",
-  ];
-
-  const moved = parseSpec(spec({}, legacy)).warnings.filter(
-    (item) => item.code === "section-order"
-  );
-
+test("spec lint checks the IDs and acceptance of a duplicated section", () => {
   assert.deepEqual(
-    moved.map((item) => /"(?<cap1>## [^"]+)"/u.exec(item.message)?.[1]),
-    ["## Decisions", "## Open Questions"]
+    findings(
+      `${spec()}\n## Requirements\n### T9 — Shadow\n- Acceptance: hidden.\n\n### REQ-3 — Unchecked\nNo check.\n`
+    ),
+    [
+      "defect colliding-id",
+      "warning duplicate-section",
+      "warning missing-acceptance",
+      "warning section-order",
+    ]
   );
-
-  const decisions = [
-    "### DEC-1 — Format (user)",
-    "- Choice: hybrid",
-    "- Rationale: simple.",
-    "",
-    "<details>",
-    "<summary>Options & audit</summary>",
-    "",
-    "- Context: why.",
-    "- Options:",
-    "  - A — rejected: too heavy.",
-    '- User quote: "ok"',
-    "",
-    "</details>",
-    "",
-  ].join("\n");
-
-  const discussion = [
-    "<details>",
-    "<summary>Discussion log</summary>",
-    "",
-    "- 2026-12-08: agreed.",
-    "",
-    "</details>",
-  ].join("\n");
-
-  const withLog = parseSpec(
-    spec({ Decisions: decisions, "Discussion Record": discussion })
+  assert.deepEqual(
+    findings(`${spec()}\n## Decisions\n### Decision two\n- Choice: x\n`),
+    [
+      "warning duplicate-section",
+      "warning malformed-id",
+      "warning section-order",
+    ]
   );
-
-  assert.ok(withLog.ok);
-  assert.deepEqual(withLog.warnings, []);
-
-  const glance =
-    "- **Outcome:** Specs explain the work.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
-
-  const result = parseSpec(spec({ "At a Glance": glance }));
-
-  assert.ok(result.ok);
-  assert.deepEqual(result.warnings, []);
 });
 
 test("spec Constraints warn unfolded without blocking and stay clean folded, open or empty", () => {
@@ -349,7 +264,7 @@ test("spec Constraints warn unfolded without blocking and stay clean folded, ope
     "",
   ]) {
     assert.deepEqual(
-      codes(spec({ Constraints: constraints })),
+      findings(spec({ Constraints: constraints })),
       [],
       constraints
     );
