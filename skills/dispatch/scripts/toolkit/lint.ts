@@ -7,9 +7,8 @@ import { repositoryFile, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import {
   citedPaths,
-  contextCommit,
-  isValidCommit,
   lintContextMap,
+  parseContextMap,
 } from "./domain/context.ts";
 import type { ContextPathStatus } from "./domain/context.ts";
 import {
@@ -320,12 +319,13 @@ export const lintContextMapFile = async (
   repositoryRoot: string
 ) => {
   const source = readArtifact(file);
-  const commit = contextCommit(source);
+  const map = parseContextMap(source);
+  const { commit } = map;
 
   const lintWith = (
     pathStatus: ReadonlyMap<string, ContextPathStatus> | null
   ) => {
-    const { defects: errors, warnings } = lintContextMap(source, {
+    const { defects: errors, warnings } = lintContextMap(map, {
       readRepoFile: repositoryReader(repositoryRoot),
       pathStatus,
     });
@@ -338,12 +338,12 @@ export const lintContextMapFile = async (
     };
   };
 
-  if (!isValidCommit(commit)) {
+  if (commit === null) {
     return lintWith(new Map());
   }
 
   const sha = await refCommit(deps, repositoryRoot, `${commit}^{commit}`);
-  const cited = citedPaths(source);
+  const cited = citedPaths(map);
 
   if (sha === undefined || cited.length === 0) {
     return lintWith(sha === undefined ? null : new Map());
