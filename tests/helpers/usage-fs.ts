@@ -1,5 +1,14 @@
 import path from "node:path";
 
+import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/rows.ts";
+
+/** A `readDb` port of a machine without databases. */
+export const missingDb: HostUsageFs["readDb"] = (file) => {
+  throw Object.assign(new Error(`Missing fixture database ${file}`), {
+    code: "ENOENT",
+  });
+};
+
 /** A usage-reader fs port over fixed file bytes and mtimes; `reads` records every read path. */
 export const usageFs = (
   files: Record<string, string | Buffer>,
@@ -64,6 +73,7 @@ export const usageFs = (
       return data.subarray(0, max);
     },
     decompress: null,
+    readDb: missingDb,
   };
 };
 
@@ -76,7 +86,7 @@ export const query = {
   endMs: 10_000,
   home: "/home",
   // SAFETY: the host-environment contract returns a string or undefined; the mock has no variables.
-  // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the HostUsageQuery env contract.
+  // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the StoreQuery env contract.
   env: (_: string) => undefined,
   stages: [
     { stage: "spec" as const, atMs: 0 },

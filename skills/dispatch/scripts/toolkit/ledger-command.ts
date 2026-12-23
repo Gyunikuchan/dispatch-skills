@@ -1,16 +1,19 @@
 import fs from "node:fs";
-import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
+import type { Manifest } from "../lib/session.ts";
 import { appendCleanupCheckpoint } from "./cleanup-checkpoint.ts";
-import { reviewId } from "./domain/ids.ts";
+import { isGitObjectId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
-import { appendRecords, foldLedger, queryLedger } from "./ledger.ts";
+import { assertHandWritten, withPostFold } from "./ledger-append.ts";
+import { foldLedger, queryLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
-import { textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
-import type { Fold } from "./records.ts";
+import { isPhase } from "./records.ts";
+import type { LedgerRecord } from "./records.ts";
+import { boundReviews } from "./review-binding.ts";
 import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
 import { reviewDirectory } from "./review-state.ts";
 
@@ -21,6 +24,61 @@ const warnedSummary = (outcome: string, warnings: string[]) =>
       : outcome,
     warnings
   );
+
+/** The document reviews whose findings section a record changes. */
+const refreshedReviews = (
+  session: string,
+  repositoryRoot: string,
+  record: LedgerRecord
+) => {
+  // A bind that follows a review renders the rounds its refreshes skipped; a bind before any review leaves the artifact alone.
+  if (record.kind === "bind") {
+    return boundReviews(record.data, repositoryRoot).flatMap(({ review }) =>
+      fs.existsSync(reviewDirectory(session, review)) ? [review] : []
+    );
+  }
+
+  const review =
+    record.kind === "ruling" ? rulingReview(record.data.subject) : null;
+
+  return review === null ? [] : [review];
+};
+
+const refreshReview = (session: string, manifest: Manifest, review: string) => {
+  let reason = "";
+
+  const findingsSection = refreshFindingsSection(
+    session,
+    manifest,
+    review,
+    (why) => {
+      reason = why;
+    }
+  );
+
+  return {
+    findingsSection,
+    ...(reason !== "" && { findingsSectionReason: reason }),
+  };
+};
+
+/** The head of a `--cleanup skip` payload, which holds nothing else. */
+const skippedHead = (mode: unknown, value: unknown) => {
+  if (
+    mode !== "skip" ||
+    !isRecord(value) ||
+    Object.keys(value).join(",") !== "head" ||
+    !isGitObjectId(value["head"])
+  ) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a diff that touches no test path, and `worktree commit --test-cleanup-json` records zero counts"
+    );
+  }
+
+  return value["head"];
+};
 
 export const ledgerAppend = async ({
   session,
@@ -46,8 +104,7 @@ export const ledgerAppend = async ({
   if (values["cleanup"] !== undefined) {
     const { result: value, fold: postFold } = await appendCleanupCheckpoint(
       session,
-      values["cleanup"],
-      input,
+      skippedHead(values["cleanup"], input),
       manifest,
       deps
     );
@@ -64,138 +121,104 @@ export const ledgerAppend = async ({
     };
   }
 
-  let findingsSection: ReturnType<typeof refreshFindingsSection> | null = null;
-  let findingsSectionReason: string | undefined;
-  let postFold: Fold | undefined;
+  const items: readonly unknown[] = Array.isArray(input) ? input : [input];
+
+  if (items.length === 0) {
+    throw new ToolError(
+      1,
+      "invalid-record",
+      "record batch must be a non-empty array"
+    );
+  }
+
   const lintWarnings: string[] = [];
 
-  const appended = await appendRecords(session, input, deps, {
-    checkBind: (bind) => {
-      const bound = bind.data.plan ?? bind.data.design;
+  const admit = (record: LedgerRecord) => {
+    assertHandWritten(record);
 
-      if (bound !== undefined) {
-        const { repositoryRoot } = manifest;
+    if (record.kind !== "bind") {
+      return;
+    }
 
-        lintWarnings.push(
-          ...assertLintClean(path.resolve(repositoryRoot, bound), {
-            repositoryRoot,
-            bind,
-          })
-        );
-      }
-    },
-    onCommit: (fold) => {
-      postFold = fold;
-      const reviews = new Set<string>();
+    const { repositoryRoot } = manifest;
+    const [document] = boundReviews(record.data, repositoryRoot);
 
-      for (const item of Array.isArray(input) ? input : [input]) {
-        if (!isRecord(item)) {
-          continue;
-        }
+    if (document !== undefined) {
+      lintWarnings.push(
+        ...assertLintClean(document.artifact, {
+          repositoryRoot,
+          binding: record.data,
+        })
+      );
+    }
+  };
 
-        const record = item;
-        const { data } = record;
+  const { results, warnings, refreshed, stored, postFold } = await withPostFold(
+    session,
+    deps,
+    async ({ fold, appendBatch }) => {
+      const batch = await appendBatch(items, admit);
 
-        if (!isRecord(data)) {
-          continue;
-        }
+      const records = batch.results.map(({ seq }) =>
+        present(
+          fold.records.find((row) => row.seq === seq),
+          "an appended record"
+        )
+      );
 
-        // A bind that follows a review renders the rounds its refreshes skipped; a bind before any review leaves the artifact alone.
-        if (record["kind"] === "bind") {
-          for (const kind of ["plan", "design"] as const) {
-            const relative = data[kind];
+      const reviews = new Set(
+        records.flatMap((record) =>
+          refreshedReviews(session, manifest.repositoryRoot, record)
+        )
+      );
 
-            if (typeof relative !== "string") {
-              continue;
-            }
+      return {
+        ...batch,
+        // Refreshed inside the lease, so two appends cannot write the section out of order.
+        refreshed: [...reviews]
+          .map((review) => refreshReview(session, manifest, review))
+          .at(-1),
+        stored: present(records.at(-1), "an appended record"),
+      };
+    }
+  );
 
-            const review = reviewId(
-              kind,
-              path.resolve(manifest.repositoryRoot, relative)
-            );
-
-            if (fs.existsSync(reviewDirectory(session, review))) {
-              reviews.add(review);
-            }
-          }
-
-          continue;
-        }
-
-        if (record["kind"] !== "ruling") {
-          continue;
-        }
-
-        const { subject } = data;
-
-        const review =
-          typeof subject === "string" ? rulingReview(subject) : null;
-
-        if (review !== null) {
-          reviews.add(review);
-        }
-      }
-
-      for (const review of reviews) {
-        findingsSection = refreshFindingsSection(
-          session,
-          manifest,
-          review,
-          // oxlint-disable-next-line eslint/no-loop-func -- the reason callback runs synchronously inside refreshFindingsSection; no deferred capture occurs.
-          (reason) => {
-            findingsSectionReason = reason;
-          }
-        );
-
-        if (findingsSection !== "skipped") {
-          findingsSectionReason = undefined;
-        }
-      }
-    },
-  });
+  const deduped = results.every((row) => row.deduped);
 
   const value = {
-    ...appended,
+    seq: stored.seq,
+    deduped,
+    ...(Array.isArray(input) && { count: items.length, results }),
+    ...(warnings.length > 0 && { warnings }),
     ...(lintWarnings.length > 0 && { lintWarnings }),
-    ...(Boolean(findingsSection) && {
-      findingsSection,
-      ...(findingsSectionReason !== undefined &&
-        findingsSectionReason !== "" && { findingsSectionReason }),
-    }),
+    ...refreshed,
   };
 
   const outcome = Array.isArray(input)
-    ? `${appended.count} records (last seq ${appended.seq}${
-        appended.deduped ? ", all deduped" : ""
+    ? `${items.length} records (last seq ${stored.seq}${
+        deduped ? ", all deduped" : ""
       })`
-    : `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`;
+    : `seq ${stored.seq}${deduped ? " deduped" : " appended"}`;
 
   // A verification record may omit its outcome, so the summary states the stored one.
-  const last = postFold?.records.find((row) => row.seq === appended.seq);
+  const verified = isPhase(stored, "integrate", "verification")
+    ? `, outcome ${stored.data.outcome}`
+    : "";
 
-  const stored =
-    last?.kind === "integrate" && last.data.phase === "verification"
-      ? `, outcome ${textValue(last.data.outcome)}`
-      : "";
-
-  const summary = warnedSummary(`${outcome}${stored}`, [
-    ...(appended.warnings ?? []),
-    ...lintWarnings,
-  ]);
-
-  return { ok: true, value, summary, exit: 0, ...(postFold && { postFold }) };
+  return {
+    ok: true,
+    value,
+    summary: warnedSummary(`${outcome}${verified}`, [
+      ...warnings,
+      ...lintWarnings,
+    ]),
+    exit: 0,
+    postFold,
+  };
 };
 
 // oxlint-disable-next-line eslint/require-await -- handlers return a promise; the query path is synchronous.
-export const ledgerQuery = async ({
-  session,
-  values,
-  args,
-}: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "query takes only filters");
-  }
-
+export const ledgerQuery = async ({ session, values }: HandlerContext) => {
   const fold = foldLedger(session);
 
   const value = queryLedger(fold, {

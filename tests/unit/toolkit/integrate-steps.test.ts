@@ -9,6 +9,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -17,6 +18,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { twoTasks } from "./helpers/land-fixture.ts";
@@ -38,7 +40,7 @@ const candidate = async (r: CheckRepo, task = "T1", content = "writer\n") => {
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
   const submitted = await r.run(["worktree", "land", task], undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
   assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
@@ -60,7 +62,7 @@ const integrateStep = async (
       ...(ackStale === undefined ? [] : ["--ack-stale", ackStale]),
     ],
     hook,
-    { handler: integrate }
+    { handler: taskStep(integrate) }
   );
 
 const helperPlan = planSource.replace(
@@ -182,10 +184,7 @@ describe("integrate steps on the Git model", () => {
       await r.level();
       await candidate(r);
 
-      const bind = defined(
-        foldLedger(r.session).records.find((record) => record.kind === "bind"),
-        "bind record"
-      );
+      const bind = binding(foldLedger(r.session));
 
       const hashes = currentHashes(r.root, bind);
 
@@ -264,15 +263,7 @@ describe("integrate steps on the Git model", () => {
 
       assert.equal(aborted.exit, 0);
 
-      const hashes = currentHashes(
-        r.root,
-        defined(
-          foldLedger(r.session).records.find(
-            (record) => record.kind === "bind"
-          ),
-          "bind record"
-        )
-      );
+      const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
       await r.edit({
         artifact: "plan",

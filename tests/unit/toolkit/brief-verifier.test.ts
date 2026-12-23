@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   claimsName,
   cycleFiles,
@@ -367,7 +367,7 @@ const configureSkill = (f: Fixture, config: JsonObject) => {
   fs.copyFileSync(path.join(source, "SKILL.md"), path.join(skill, "SKILL.md"));
   fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
   f.deps.skillRoot = skill;
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
 };
 
 const CODING_BY_LEVEL = Object.fromEntries(

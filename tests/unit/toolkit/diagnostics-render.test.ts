@@ -5,7 +5,10 @@ import path from "node:path";
 import test from "node:test";
 
 import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
-import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  isRecord,
+  sortedJson,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
@@ -14,7 +17,6 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
@@ -33,16 +35,14 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
-import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   unitsOf,
   pricedRunsOf,
 } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   defined,
@@ -57,7 +57,8 @@ import {
   pricedOf,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
+import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
@@ -114,9 +115,9 @@ const copilotCalls = (model: string) => {
   const read = readDelegateSession({
     ...query,
     platform: "copilot",
+    cwd: "/work",
     fs,
     resumed: false,
-    collectResponses: true,
   });
 
   assert.ok(read.usage);
@@ -131,7 +132,7 @@ const copilotCalls = (model: string) => {
     launched: true,
     outcome: "ok",
     usageSource: "session" as const,
-    usage: defined(normalizeUsage(read.usage, "uncached")),
+    usage: defined(normalizeUsage(read.usage)),
     reportedModels: read.usage.actualModels,
     responses: read.responses.map((r, i) => ({
       ...r,
@@ -322,10 +323,10 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
           usage: {
             input: 70,
             output: 40,
-            copilot: {
-              tokenCoverage: "complete",
-              lineageCoverage: "unknown",
-              actorCoverage: "complete",
+            evidence: {
+              tokens: "complete",
+              lineage: "unknown",
+              actor: "complete",
               billing: {
                 coverage: "partial",
                 totalNanoAiu: 200,
@@ -357,9 +358,9 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
 
 test("renders copilot actor stages", () => {
   const evidence = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -379,7 +380,7 @@ test("renders copilot actor stages", () => {
           usage: {
             input: 11,
             output: 6,
-            copilot: evidence,
+            evidence,
             actors: [
               {
                 role: "delegate",
@@ -387,7 +388,7 @@ test("renders copilot actor stages", () => {
                 model: "m",
                 effort: "high",
                 depth: 1,
-                copilot: evidence,
+                evidence,
                 input: 10,
                 output: 5,
               },
@@ -398,7 +399,7 @@ test("renders copilot actor stages", () => {
                 model: "m2",
                 effort: null,
                 depth: 2,
-                copilot: evidence,
+                evidence,
                 input: 1,
                 output: 1,
               },
@@ -409,7 +410,7 @@ test("renders copilot actor stages", () => {
     },
   ]);
 
-  const details = report.slice(report.indexOf("Copilot accounting evidence"));
+  const details = report.slice(report.indexOf("Accounting evidence"));
 
   assert.deepEqual(
     details
@@ -663,7 +664,7 @@ const hostTest_evidence = async (
 
   const digest = crypto
     .createHash("sha256")
-    .update(stableValue(data))
+    .update(sortedJson(data))
     .digest("hex");
 
   const evidencePath = `.state/evidence/${digest}.json`;
@@ -969,7 +970,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const config = path.join(skill, "config.local.jsonc");
       f.deps.skillRoot = skill;
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 2000;
 
@@ -1016,6 +1017,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       fs.writeFileSync(config, '{"diagnostics":false}');
       assert.equal(
@@ -1078,7 +1080,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     try {
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.clock = () => 2000;
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
 
       const line = Buffer.from(
@@ -1103,6 +1105,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       await hostTest_integrate(f, hostTest_gitState(f.session));
       await hostTest_evidenceForPlan(f, hostTest_TREE);
@@ -1284,6 +1287,8 @@ const retroWarningCases = [
     },
     kind: "map",
     warning: "grounding",
+    // The refused-note text and the missing-grounding text together.
+    maxBytes: 350,
   },
   {
     name: "map with accepted grounding",
@@ -1302,7 +1307,13 @@ const retroWarningCases = [
 ];
 
 test("retro warning handles malformed, missing-grounding and clean retros", async () => {
-  for (const { name, setup, kind, warning } of retroWarningCases) {
+  for (const {
+    name,
+    setup,
+    kind,
+    warning,
+    maxBytes = 240,
+  } of retroWarningCases) {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -1356,13 +1367,116 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
               : "grounding-<phase>"
           )
         );
-        assert.ok(Buffer.byteLength(defined(value.warning)) <= 240);
+        assert.ok(Buffer.byteLength(defined(value.warning)) <= maxBytes);
         assert.ok(output.summary.includes(defined(value.warning)));
       }
     } finally {
       f.cleanup();
     }
   }
+});
+
+/** `diagnostics render` on `notes`, after a map explorer brief. */
+const renderedRetroWarning = async (notes: readonly unknown[]) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.skillRoot = path.join(f.root, "skill");
+    writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
+      diagnostics: true,
+    });
+    writeJson(path.join(f.session, ".state", "retro.json"), notes);
+    writeJson(
+      path.join(
+        f.session,
+        ".state",
+        "results",
+        "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+      ),
+      { kind: "map" }
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    const output = f.output();
+    assert.equal(output.ok, true);
+
+    const { warning } = readJson(
+      defined(output.path),
+      withFields({ warning: optional(text) })
+    );
+
+    assert.ok(output.summary.includes(warning ?? ""));
+
+    return warning;
+  } finally {
+    f.cleanup();
+  }
+};
+
+const retroNote = (id: string, fields: Record<string, string> = {}) => ({
+  ...groundingItem,
+  id,
+  ...fields,
+});
+
+test("diagnostics render names each refused note with its reason and accepted form", async () => {
+  const accepted = Array.from({ length: 14 }, (_, i) => retroNote(`ok-${i}`));
+
+  const warning = defined(
+    await renderedRetroWarning([
+      groundingItem,
+      retroNote("ok-0"),
+      retroNote("ok-0"),
+      retroNote("bad id"),
+      retroNote("readme", { component: "README.md" }),
+      retroNote("vibes", { category: "vibes" }),
+      retroNote("blank", { evidence: "" }),
+      ...accepted,
+    ])
+  );
+
+  for (const part of [
+    "ok-0 (duplicate id)",
+    "duplicate id: each id used once",
+    "note 4 (invalid id)",
+    "invalid id: 1-48 letters, digits, _ or -, no UUID or long hex string",
+    "readme (unknown component)",
+    "unknown component: a shipped Dispatch file",
+    "vibes (unknown category)",
+    "unknown category: correctness, token-economy,",
+    "blank (invalid text)",
+    "invalid text: evidence, impact and proposedFix",
+    "ok-13 (over cap)",
+    "over cap: at most 20 notes",
+    "Fix .state/retro.json, then run diagnostics render.",
+  ]) {
+    assert.ok(warning.includes(part), `${part}: ${warning}`);
+  }
+
+  assert.ok(!warning.includes("grounding-<phase>"), warning);
+  assert.equal(await renderedRetroWarning([groundingItem]), undefined);
+});
+
+test("diagnostics render bounds the refused-note warning and repeats no refused value", async () => {
+  const warning = defined(
+    await renderedRetroWarning(
+      Array.from({ length: 20 }, (_, i) =>
+        retroNote(`${"x".repeat(46)}${i + 10}`, {
+          component: "src/private-component.ts",
+          category: "private-category",
+          evidence: "https://private.invalid/evidence",
+        })
+      )
+    )
+  );
+
+  assert.equal(warning.split("(unknown component)").length - 1, 8, warning);
+  assert.ok(warning.includes("+12 more"), warning);
+  assert.ok(warning.includes("grounding-<phase>"), warning);
+  assert.ok(Buffer.byteLength(warning) <= SUMMARY_MAX_BYTES, warning);
+  assert.doesNotMatch(warning, /private/u);
 });
 
 test("subagent-1 alias numbers the first subagent independently of the host alias", () => {
@@ -1990,7 +2104,7 @@ test("round workload render reads each host session once and flags over-budget t
         .digest("hex")
         .slice(0, 16);
 
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 4000;
 
@@ -2016,6 +2130,7 @@ test("round workload render reads each host session once and flags over-budget t
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
 
       const writeRun = () => {

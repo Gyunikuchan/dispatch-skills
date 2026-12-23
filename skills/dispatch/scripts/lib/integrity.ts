@@ -6,29 +6,13 @@ import path from "node:path";
 
 import { canonicalMarkdown } from "./canonical-markdown.ts";
 import { sha256 } from "./hash.ts";
-import { isRecord } from "./json.ts";
+import { isRecord, sortedJson } from "./json.ts";
 
 export const MANIFEST_NAME = "skill-hashes.json";
 const SCRIPT_EXTENSION = /\.ts$/u;
 const REFERENCE_EXTENSION = /\.(?:md|json)$/u;
 
 // SECTION: skill file hashing
-
-// Key-sorted re-serialization so JSON key order and whitespace do not change the hash.
-export const sortedJson: (value: unknown) => string = (value) => {
-  if (Array.isArray(value)) {
-    return `[${value.map(sortedJson).join(",")}]`;
-  }
-
-  if (isRecord(value)) {
-    return `{${Object.keys(value)
-      .toSorted()
-      .map((key) => `${JSON.stringify(key)}:${sortedJson(value[key])}`)
-      .join(",")}}`;
-  }
-
-  return JSON.stringify(value);
-};
 
 // NOTE: unparseable JSON hashes as CRLF-normalized text so it still drifts deterministically.
 const jsonForm = (text: string) => {

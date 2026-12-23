@@ -1,4 +1,4 @@
-import { FAILURE_CLASSES } from "../../lib/failure-class.ts";
+import { isFailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
 import { sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
@@ -28,8 +28,6 @@ import { sum, isLaunchedCli } from "./usage-math.ts";
 import { costsOf, hasPartialCost, priceUnitFor } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
-const failureCauses: ReadonlySet<string> = new Set(FAILURE_CLASSES);
-
 const attemptCauseOf = (
   attempt: InvocationFacts,
   prior: InvocationFacts | undefined
@@ -52,7 +50,7 @@ const attemptCauseOf = (
 
     let cause = "unknown cause";
 
-    if (outcome !== undefined && outcome !== "" && failureCauses.has(outcome)) {
+    if (isFailureClass(outcome)) {
       cause = outcome;
     } else if (validation) {
       cause = "validation";

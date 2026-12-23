@@ -15,7 +15,7 @@ import {
   signalGroup,
   spawnTree,
 } from "./process-policy.ts";
-import type { OsEnv, ProbeOutput } from "./types.ts";
+import type { OsEnv, PlatformSpec, ProbeOutput } from "./types.ts";
 
 const CONCURRENCY = 4;
 const PROBE_MS = 10_000;
@@ -39,15 +39,34 @@ export type ProbeSandbox = "ok" | "unverified" | "unsupported" | "unavailable";
 const REMEDIATION = {
   "not-found": "Install the platform CLI and make its launcher discoverable.",
   timeout: "Check whether the platform starts promptly, then retry the probe.",
-  "unsupported-version": "Upgrade OpenCode to a release with standalone mode.",
-  "sandbox-unavailable": "Check bubblewrap and OpenCode state directories.",
   "sandbox-unsupported":
     "Set sandbox: false for this platform to opt out of OS isolation, or use an OS that supports its sandbox.",
   "config-error": "Check the platform configuration and available agents.",
   "probe-error": "Check that the installed platform CLI starts successfully.",
 } as const;
 
-export type ProbeFailureCategory = keyof typeof REMEDIATION | null;
+/** Failures whose way out the platform's spec states. */
+type SpecFailure = "unsupported-version" | "sandbox-unavailable";
+
+export type ProbeFailureCategory =
+  | keyof typeof REMEDIATION
+  | SpecFailure
+  | null;
+
+const remediationOf = (
+  { probe, sandbox }: PlatformSpec,
+  category: ProbeFailureCategory
+) => {
+  if (category === "unsupported-version") {
+    return probe?.upgrade ?? null;
+  }
+
+  if (category === "sandbox-unavailable") {
+    return sandbox?.check?.remediation ?? null;
+  }
+
+  return category === null ? null : REMEDIATION[category];
+};
 
 export interface PlatformProbeResult {
   platform: PlatformId;
@@ -197,7 +216,9 @@ const initialSandbox = (platform: PlatformId, osEnv: OsEnv): ProbeSandbox => {
     return "unverified";
   }
 
-  return sandbox?.unavailable?.(osEnv) === true ? "unavailable" : "unsupported";
+  return sandbox?.check?.toolMissing(osEnv) === true
+    ? "unavailable"
+    : "unsupported";
 };
 
 const numericVersion = (stdout: string) => {
@@ -241,7 +262,7 @@ const probePlatform = async (
     readiness,
     sandbox,
     failureCategory,
-    remediation: failureCategory === null ? null : REMEDIATION[failureCategory],
+    remediation: remediationOf(SPECS[platform], failureCategory),
   });
 
   const timeout = () => row("error", baseline, "timeout");
@@ -340,8 +361,8 @@ const probePlatform = async (
     }
   }
 
-  if (baseline === "unverified" && sandboxSpec?.verify !== undefined) {
-    const [command, ...args] = sandboxSpec.verify(cwd, osEnv, exists) ?? [];
+  if (baseline === "unverified" && sandboxSpec?.check !== undefined) {
+    const [command, ...args] = sandboxSpec.check.argv(cwd, osEnv, exists) ?? [];
 
     sandbox = "unavailable";
 
@@ -396,7 +417,7 @@ export const probePlatforms = async (
     osEnv,
     cwd: options.cwd ?? process.cwd(),
     exists: options.exists ?? fs.existsSync,
-    discovery: options.discovery ?? createNodeDiscovery(SPECS, osEnv),
+    discovery: options.discovery ?? createNodeDiscovery(osEnv),
     spawn: options.spawn ?? nodeProbeSpawn,
   };
 

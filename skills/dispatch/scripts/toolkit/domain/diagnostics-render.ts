@@ -50,7 +50,7 @@ import {
   phaseValuesOf,
 } from "./report-sections.ts";
 import type {
-  copilotRowsOf,
+  accountingRowsOf,
   Fold,
   Sections,
   PhaseRow,
@@ -1559,7 +1559,11 @@ export const renderDiagnostics = (
       ...sections.tier2Cost(fold),
       ...sections.tier2Efficiency(fold),
       ...sections.tier2Execution(fold),
-      ...copilotLines(data.copilotRows, counts.copilot, fold.copilot),
+      ...accountingLines(
+        data.accountingRows,
+        counts.accounting,
+        fold.accounting
+      ),
       ...(withAppendix
         ? tail
         : folded("Invocations, provenance, and configuration", [
@@ -1631,9 +1635,9 @@ export const renderDiagnostics = (
   };
 };
 
-/** The Copilot accounting appendix; `keep` rows print, past the detail cap or a fold the rest are counted. */
-const copilotLines = (
-  values: ReturnType<typeof copilotRowsOf>,
+/** The accounting appendix; `keep` rows print, past the detail cap or a fold the rest are counted. */
+const accountingLines = (
+  values: ReturnType<typeof accountingRowsOf>,
   count: number,
   keep = count
 ) => {
@@ -1652,7 +1656,7 @@ const copilotLines = (
       : []),
   ];
 
-  return folded("Copilot accounting evidence", [
+  return folded("Accounting evidence", [
     "Supported local records only; unknown formats and unresolved nesting limit coverage. Reported nano-AI units and premium-request multipliers are not USD or final charges. Token-priced costs are USD estimates.",
     "",
     ...tableHeader([
@@ -1677,14 +1681,12 @@ const copilotLines = (
           v.model || DASH,
           v.effort ?? DASH,
           v.depth === undefined ? DASH : String(v.depth),
-          v.copilot
-            ? `${v.copilot.tokenCoverage} / ${v.copilot.lineageCoverage} / ${v.copilot.actorCoverage}`
-            : "unknown",
-          v.copilot?.billing.totalNanoAiu === undefined
+          `${v.evidence.tokens} / ${v.evidence.lineage} / ${v.evidence.actor}`,
+          v.evidence.billing.totalNanoAiu === undefined
             ? DASH
-            : String(v.copilot.billing.totalNanoAiu),
-          v.copilot?.billing.multipliers?.join(", ") ?? DASH,
-          `${v.copilot?.billing.statuses?.join(", ") ?? DASH} / ${v.copilot?.billing.coverage ?? "unknown"}`,
+            : String(v.evidence.billing.totalNanoAiu),
+          v.evidence.billing.multipliers?.join(", ") ?? DASH,
+          `${v.evidence.billing.statuses?.join(", ") ?? DASH} / ${v.evidence.billing.coverage}`,
         ])
       ),
     ...(keep < values.length

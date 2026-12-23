@@ -1,6 +1,7 @@
 // The one impact x trigger table that derives finding severity, shared by reply parsing and rulings.
 
 import { isRecord } from "../../lib/json.ts";
+import type { JsonObject } from "../../lib/json.ts";
 import { reviewSubject, reviewSubjectPrefix } from "./ids.ts";
 import type { Impact, Severity, Trigger } from "./types.ts";
 
@@ -84,11 +85,14 @@ interface Ruling {
   data: unknown;
 }
 
-/** The rulings recorded for one finding of a review, in ledger order. */
+interface LedgerRow {
+  kind: string;
+  seq: number;
+  data: Readonly<JsonObject>;
+}
+
 /** Every ruling on a finding of one review. */
-export const reviewRulings = <
-  Row extends { kind: string; data: Readonly<Record<string, unknown>> },
->(
+export const reviewRulings = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string
 ) => {
@@ -105,9 +109,8 @@ export const reviewRulings = <
   });
 };
 
-export const findingRulings = <
-  Row extends { kind: string; data: Readonly<Record<string, unknown>> },
->(
+/** The rulings recorded for one finding of a review, in ledger order. */
+export const findingRulings = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string,
   id: string
@@ -118,6 +121,35 @@ export const findingRulings = <
     (row) => row.kind === "ruling" && row.data["subject"] === subject
   );
 };
+
+/** The ruling in force on a finding at ledger seq `throughSeq`. */
+export const latestRuling = <Row extends LedgerRow>(
+  rows: readonly Row[],
+  review: string,
+  id: string,
+  throughSeq = Infinity
+) => findingRulings(rows, review, id).findLast((row) => row.seq <= throughSeq);
+
+/** The findings whose latest ruling accepts them, with that ruling and its history; `since` keeps only rulings recorded after that ledger seq. */
+export const acceptedFindings = <Row extends LedgerRow, Finding extends object>(
+  rulings: readonly Row[],
+  review: string,
+  findings: readonly Finding[],
+  since = -Infinity
+) =>
+  findings.flatMap((finding) => {
+    if (!isRecord(finding) || typeof finding["id"] !== "string") {
+      return [];
+    }
+
+    const { id } = finding;
+    const history = findingRulings(rulings, review, id);
+    const ruling = history.at(-1);
+
+    return ruling?.data["ruling"] === "accepted" && ruling.seq > since
+      ? [{ finding, id, history, ruling }]
+      : [];
+  });
 
 const isImpact = (value: unknown): value is Impact =>
   IMPACTS.some((impact) => impact === value);

@@ -9,7 +9,6 @@ import type {
   Pricer,
   PricedCost,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,
@@ -44,7 +43,6 @@ import {
   CATEGORIES,
   DIAGNOSTIC_LIMITS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import { normalizeUsage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type {
   DelegateResponseFacts,
   Usage,
@@ -54,6 +52,8 @@ import { FOLD_ORDER } from "../../../../skills/dispatch/scripts/toolkit/domain/r
 import { responseEvidence } from "../../../../skills/dispatch/scripts/toolkit/domain/response-rows.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { missingDb } from "../../../helpers/usage-fs.ts";
 
 // SECTION: Diagnostics reports
 
@@ -589,12 +589,12 @@ test("diagnostics report: renders duration, token, and estimate columns with una
 });
 
 test("elapsed waits and partial usage remain explicit", () => {
-  const usage = normalizeUsage(
-    { input: 3000, cacheRead: 2000, output: 40, reasoning: 20 },
-    "includes-cache"
-  );
-
-  assert.ok(usage);
+  const usage = {
+    input: 1000,
+    cacheRead: 2000,
+    output: 40,
+    reasoning: 20,
+  };
 
   const run = facts({
     invocations: [
@@ -841,27 +841,11 @@ const measuredLine = (text: string) =>
   /^- Platform CLI measured tokens: .*$/mu.exec(text)?.[0];
 
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
-  const codex = normalizeUsage(
-    { input: 1000, cacheRead: 300, cacheWrite: 0, output: 50 },
-    "includes-cache"
-  );
-
-  const claude = normalizeUsage(
-    { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 },
-    "uncached"
-  );
-
-  assert.deepEqual(codex, {
-    input: 700,
-    cacheRead: 300,
-    cacheWrite: 0,
-    output: 50,
-  });
-  assert.deepEqual(codex, claude);
+  const usage = { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 };
 
   const [a, b] = [
-    heuristics(run("codex", codex)),
-    heuristics(run("claude", claude)),
+    heuristics(run("codex", usage)),
+    heuristics(run("claude", usage)),
   ];
 
   assert.deepEqual(
@@ -874,13 +858,8 @@ test("diagnostics report: equivalent codex and claude usage yield equal totals a
   );
 
   assert.equal(
-    measuredLine(render([run("codex", codex)])),
-    measuredLine(render([run("claude", claude)]))
-  );
-  assert.equal(
-    normalizeUsage({ input: 100, cacheRead: 300, output: 1 }, "includes-cache")
-      ?.input,
-    0
+    measuredLine(render([run("codex", usage)])),
+    measuredLine(render([run("claude", usage)]))
   );
 });
 
@@ -1022,12 +1001,24 @@ test("retro rejection reasons name each rejected item", () => {
     Object.values(attributed.rejectedBy).reduce((sum, n) => sum + n, 0),
     attributed.rejected
   );
+  assert.deepEqual(attributed.rejections, [
+    { position: 2, id: "ok", reason: "duplicate id" },
+    { position: 3, reason: "invalid id" },
+    { position: 4, id: "readme", reason: "unknown component" },
+    { position: 5, id: "vibes", reason: "unknown category" },
+    { position: 6, id: "empty-text", reason: "invalid text" },
+    { position: 7, id: "ok", reason: "duplicate id" },
+    { position: 8, id: "fine", reason: "unknown category" },
+  ]);
 
   const overCap = retroObservations(
     Array.from({ length: 21 }, (_, i) => observation({ id: `o${i + 1}` }))
   );
 
   assert.deepEqual(overCap.rejectedBy, { "over cap": 1 });
+  assert.deepEqual(overCap.rejections, [
+    { position: 21, id: "o21", reason: "over cap" },
+  ]);
   assert.equal(overCap.rejected, 1);
 
   assert.deepEqual(retroObservations("bad").rejectedBy, {});
@@ -1064,6 +1055,29 @@ test("retro rejection reasons name each rejected item", () => {
   );
 });
 
+test("grounding notes in the old and the counted form, with a slashed model ID, pass the gate and print", () => {
+  const notes = [
+    "changed 2, missed 0, host vendor/host-model, explorer route/vendor/explorer-model; one consumer changed the scope",
+    "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+  ].map((evidence, i) =>
+    observation({
+      id: `grounding-${i === 0 ? "plan" : "spec"}`,
+      component: "references/grounding.md",
+      category: "information-access",
+      evidence,
+    })
+  );
+
+  assert.equal(retroObservations(notes).rejected, 0);
+
+  const text = render([facts({ observations: notes })]);
+  const table = defined(text.split("### Grounding")[1]);
+
+  for (const { evidence } of notes) {
+    assert.ok(table.includes(`| ${evidence} |`), text);
+  }
+});
+
 test("retro observations: validates ids, components, categories, content, and size", () => {
   const ids = Array.from({ length: 21 }, (_, i) => `o${i + 1}`);
   const result = retroObservations(ids.map((id) => observation({ id })));
@@ -1077,6 +1091,7 @@ test("retro observations: validates ids, components, categories, content, and si
     values: [],
     rejected: 0,
     rejectedBy: {},
+    rejections: [],
   });
 
   for (const component of [
@@ -1093,6 +1108,7 @@ test("retro observations: validates ids, components, categories, content, and si
         values: [],
         rejected: 1,
         rejectedBy: { "unknown component": 1 },
+        rejections: [{ position: 1, id: "o1", reason: "unknown component" }],
       },
       component
     );
@@ -1638,19 +1654,24 @@ test("host platform edges render adapter coverage or explicit unavailability", (
     stat: () => null,
     read: () => Buffer.alloc(0),
     decompress: null,
+    readDb: missingDb,
   };
 
   const hostUsage = readHostUsage(
     "agy",
-    { startMs: 0, endMs: 10, home: "unused", env: () => "thread", stages: [] },
+    {
+      startMs: 0,
+      endMs: 10,
+      home: "unused",
+      env: () => "thread",
+      stages: [{ stage: "plan", atMs: 0 }],
+    },
     onlyFs,
     {
       agy: {
-        sessionEnv: ["CUSTOM_THREAD"],
         read: () => ({
-          rows: [
+          calls: [
             {
-              stage: "plan",
               role: "host",
               model: "stub-model",
               effort: null,

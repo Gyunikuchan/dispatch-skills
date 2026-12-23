@@ -1,31 +1,34 @@
-// OpenCode (spec §6.1): v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
+// OpenCode: v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
 // `Variant unavailable` asks the runner to rerun once without effort. A loopback
 // endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
 
 import type { JsonObject } from "../lib/json.ts";
-import { hasText, isRecord } from "../lib/json.ts";
+import { hasText, isCount } from "../lib/json.ts";
+import { xdgDir } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session.ts";
+import { row, transcriptRows } from "../lib/usage/read.ts";
+import { addCounters } from "../lib/usage/rows.ts";
+import type { Counters } from "../lib/usage/rows.ts";
 import {
-  OPENCODE_COMPLETION_USAGE,
-  opencodeUsage,
-} from "../lib/usage/opencode.ts";
-import {
-  nativeOpencodeIntrospection,
-  resolveEffectiveOpencodeLaunch,
+  effectiveOpencodeLaunch,
+  launchErrorClass,
+  readNativeOpencodeConfig,
+  nodePreparePorts,
   STANDALONE_UPGRADE,
   STANDALONE_DEBUG,
   unsupportedStandaloneDiagnostic,
 } from "./opencode-runtime.ts";
-import { osJoin } from "./os-path.ts";
+import type { PreparePorts } from "./opencode-runtime.ts";
+import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
-import { sessionUsageReader } from "./session-usage.ts";
 import type {
   LaunchRequest,
   OsEnv,
   Prelaunch,
-  PreparePorts,
   ProbeOutput,
+  ProcessResult,
+  RunOutcome,
   SpecOf,
 } from "./types.ts";
 
@@ -53,8 +56,6 @@ const modelValue = (model: string, effort?: string | null) =>
     ? `${model}#${effort}`
     : model;
 
-const row = (v: unknown) => (isRecord(v) ? v : null);
-
 const NOOP_RELEASE = () => {
   /* no resources held */
 };
@@ -80,6 +81,38 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
   return ["/usr/lib/opencode/opencode-cli-*"];
 };
 
+/** The tokens of one `step_finish` event, whose `input` already excludes cache reads; undefined when a counter is malformed. */
+const stepCounters = (event: JsonObject): Counters | undefined => {
+  const tokens = row(row(event["part"])?.["tokens"]);
+  const input = tokens?.["input"];
+  const output = tokens?.["output"];
+
+  if (!tokens || !isCount(input) || !isCount(output)) {
+    return undefined;
+  }
+
+  const cache = row(tokens["cache"]);
+  const counters: Counters = { input, output };
+
+  for (const [key, value] of [
+    ["reasoning", tokens["reasoning"]],
+    ["cacheRead", cache?.["read"]],
+    ["cacheWrite", cache?.["write"]],
+  ] as const) {
+    if (value === undefined) {
+      continue;
+    }
+
+    if (!isCount(value)) {
+      return undefined;
+    }
+
+    counters[key] = value;
+  }
+
+  return counters;
+};
+
 /** JSON mode: text replies and failure messages come only from their own events; tool and reasoning payloads never classify. */
 // oxlint-disable-next-line eslint/complexity -- JSONL event classifier has one branch per OpenCode event type; refactor deferred.
 const parseEvents = (raw: string) => {
@@ -91,21 +124,27 @@ const parseEvents = (raw: string) => {
   let capacity = false;
   let auth = false;
   let retryAfterMs: number | undefined;
+  let counters: Counters | undefined;
+  // A malformed line or step leaves the total unknown.
+  let measurable = true;
 
-  for (const line of raw.split(/\r?\n/u).filter((value) => value.trim())) {
-    let event: JsonObject | null;
-
-    try {
-      event = row(JSON.parse(line));
-    } catch {
+  for (const event of transcriptRows(raw)) {
+    if (!event) {
+      measurable &&= event !== undefined;
       continue;
     }
 
-    if (typeof event?.["sessionID"] === "string") {
+    if (event["type"] === "step_finish") {
+      const step = stepCounters(event);
+      measurable &&= step !== undefined;
+      counters = step && (counters ? addCounters(counters, step) : step);
+    }
+
+    if (typeof event["sessionID"] === "string") {
       sessionId = event["sessionID"];
     }
 
-    if (event?.["type"] === "text") {
+    if (event["type"] === "text") {
       const part = row(event["part"]);
       const text = part?.["text"];
 
@@ -122,7 +161,7 @@ const parseEvents = (raw: string) => {
       }
     }
 
-    if (event?.["type"] === "error") {
+    if (event["type"] === "error") {
       const error = row(event["error"]);
       const message = error?.["message"] ?? event["message"];
       errors.push(
@@ -153,6 +192,7 @@ const parseEvents = (raw: string) => {
     sessionId,
     capacity,
     auth,
+    counters: measurable ? counters : undefined,
     ...(!(retryAfterMs === undefined) && { retryAfterMs }),
   };
 };
@@ -192,30 +232,13 @@ export const bwrapArgv = (
   inner: readonly string[]
 ) => {
   const { home } = req.osEnv;
-  const xdg = req.osEnv.xdg ?? {};
+  const { xdg } = req.osEnv;
 
-  // OpenCode's writable dirs are XDG data/cache/state, each with an `opencode` leaf.
-  const state = [
-    osJoin(
-      req.osEnv,
-      xdg.data ?? osJoin(req.osEnv, home, ".local", "share"),
-      "opencode"
-    ),
-    osJoin(
-      req.osEnv,
-      xdg.cache ?? osJoin(req.osEnv, home, ".cache"),
-      "opencode"
-    ),
-    osJoin(
-      req.osEnv,
-      xdg.state ?? osJoin(req.osEnv, home, ".local", "state"),
-      "opencode"
-    ),
-  ];
+  const state = (["data", "cache", "state"] as const).map(
+    (kind) => `${xdgDir(kind, home, xdg?.[kind])}/opencode`
+  );
 
-  const briefDir = hasText(req.briefFile)
-    ? [req.briefFile.replace(/[/\\][^/\\]*$/u, "")]
-    : [];
+  const briefDir = hasText(req.briefFile) ? [osDirname(req.briefFile)] : [];
 
   return [
     "bwrap",
@@ -348,15 +371,82 @@ const hasAllBindSources = (
   return true;
 };
 
+const opencodeOutcome = (
+  out: ProcessResult,
+  req: LaunchRequest,
+  events: ReturnType<typeof parseEvents>
+): RunOutcome => {
+  const diagnostics = [out.stderrTail, ...events.errors].join("\n").trim();
+
+  if (out.exit === 0 && !events.errors.length && events.text) {
+    return {
+      status: "ok",
+      text: events.text,
+      sessionId: validSessionId(events.sessionId),
+    };
+  }
+
+  const detail = exitDetail("opencode", out.exit, diagnostics);
+
+  if (unsupportedStandaloneDiagnostic(diagnostics)) {
+    return failOutcome(
+      "config",
+      `${STANDALONE_UPGRADE}. Shared-service fallback is disabled.`
+    );
+  }
+
+  // The model exists; only the configured effort variant does not, so this is a config fault, not model-not-found.
+  if (VARIANT_UNAVAILABLE.test(diagnostics) && hasText(req.effort)) {
+    return {
+      status: "fail",
+      cls: "config",
+      detail: `effort variant "${req.effort}" unavailable for ${req.model ?? "model"}; ${detail}`,
+      retryWithoutEffort: true,
+    };
+  }
+
+  // The provider no longer offers the model: resuming the session cannot help, so the next configured model runs.
+  if (MODEL_UNAVAILABLE.test(diagnostics)) {
+    return failOutcome("model-not-found", detail);
+  }
+
+  const cls = classifyFailure(diagnostics) ?? eventFailure(events);
+
+  if (cls === "capacity" && events.retryAfterMs !== undefined) {
+    return { status: "fail", cls, detail, retryAfterMs: events.retryAfterMs };
+  }
+
+  return failOutcome(cls, detail);
+};
+
 export const opencode: SpecOf<"opencode"> = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
-  ownedTreeLabel: "OpenCode",
-  resolveLaunch: async (binary, req, env, steps) =>
-    await resolveEffectiveOpencodeLaunch(
-      req,
-      nativeOpencodeIntrospection(binary, req, env, req.timeoutMs, steps)
-    ),
+  confirmTeardown: true,
+  async resolveLaunch(binary, req, env, steps) {
+    try {
+      const sources = await readNativeOpencodeConfig(
+        binary,
+        req,
+        env,
+        req.timeoutMs,
+        steps
+      );
+
+      return {
+        kind: "launch",
+        request: effectiveOpencodeLaunch(req, sources),
+      };
+    } catch (error) {
+      return {
+        kind: "fail",
+        outcome: failOutcome(
+          launchErrorClass(error) ?? "config",
+          String(error)
+        ),
+      };
+    }
+  },
   stepEvent(line) {
     try {
       const type = row(JSON.parse(line))?.["type"];
@@ -407,29 +497,25 @@ export const opencode: SpecOf<"opencode"> = {
     inactive:
       /bwrap: [^\n]*(?:No permissions|Operation not permitted|setting up uid map)/iu,
     supported: (env) => env.os === "linux" && env.bubblewrap,
-    unavailable: (env) => env.os === "linux",
-    verify(cwd, osEnv, exists) {
-      // The launch binds `cwd` writable, so a missing `cwd` fails the check.
-      const argv = bwrapArgv({ cwd, osEnv, briefFile: null }, ["true"]);
+    check: {
+      toolMissing: (env) => env.os === "linux" && !env.bubblewrap,
+      argv(cwd, osEnv, exists) {
+        // The launch binds `cwd` writable, so a missing `cwd` fails the check.
+        const argv = bwrapArgv({ cwd, osEnv, briefFile: null }, ["true"]);
 
-      return hasAllBindSources(argv.slice(1), exists) ? argv : null;
+        return hasAllBindSources(argv.slice(1), exists) ? argv : null;
+      },
+      remediation: "Check bubblewrap and OpenCode state directories.",
     },
   },
   probe: {
     commands: ["config", "agents"].map((c) => [...STANDALONE_DEBUG, c]),
     stdoutCapBytes: 1024 * 1024,
     failure: standaloneFailure,
+    upgrade: "Upgrade OpenCode to a release with standalone mode.",
   },
   modeCascadeOn: [],
-  usage: opencodeUsage,
-  sessionUsage: sessionUsageReader(
-    "opencode",
-    (raw) => parseEvents(raw).sessionId
-  ),
-  zeroUsageProvenance: OPENCODE_COMPLETION_USAGE,
-  resumeUsage: "per-launch",
   outputCapBytes: 64 * 1024 * 1024,
-  attemptSession: (stdout) => validSessionId(parseEvents(stdout).sessionId),
   argv(req) {
     // Standalone owns the server lifecycle; `--pure` and `--variant` are v1-only and never emitted.
     const inner = [
@@ -458,49 +544,19 @@ export const opencode: SpecOf<"opencode"> = {
       cwd: req.cwd,
     };
   },
-  parse(out, req) {
-    const events = parseEvents(out.stdout);
-    const diagnostics = [out.stderrTail, ...events.errors].join("\n").trim();
+  report(stdout) {
+    const events = parseEvents(stdout);
 
-    if (out.exit === 0 && !events.errors.length && events.text) {
-      return {
-        status: "ok",
-        text: events.text,
-        sessionId: validSessionId(events.sessionId),
-      };
-    }
-
-    const detail = exitDetail("opencode", out.exit, diagnostics);
-
-    if (unsupportedStandaloneDiagnostic(diagnostics)) {
-      return failOutcome(
-        "config",
-        `${STANDALONE_UPGRADE}. Shared-service fallback is disabled.`
-      );
-    }
-
-    // The model exists; only the configured effort variant does not, so this is a config fault, not model-not-found.
-    if (VARIANT_UNAVAILABLE.test(diagnostics) && hasText(req.effort)) {
-      return {
-        status: "fail",
-        cls: "config",
-        detail: `effort variant "${req.effort}" unavailable for ${req.model ?? "model"}; ${detail}`,
-        retryWithoutEffort: true,
-      };
-    }
-
-    // The provider no longer offers the model: resuming the session cannot help, so the next configured model runs.
-    if (MODEL_UNAVAILABLE.test(diagnostics)) {
-      return failOutcome("model-not-found", detail);
-    }
-
-    const cls = classifyFailure(diagnostics) ?? eventFailure(events);
-
-    if (cls === "capacity" && events.retryAfterMs !== undefined) {
-      return { status: "fail", cls, detail, retryAfterMs: events.retryAfterMs };
-    }
-
-    return failOutcome(cls, detail);
+    return {
+      usage: events.counters && {
+        counters: { ...events.counters, reasoningInOutput: false },
+        covers: "launch",
+        observed: true,
+      },
+      session: () => validSessionId(events.sessionId),
+      outcome: (out, req) => opencodeOutcome(out, req, events),
+    };
   },
-  prepare: prepareOpencode,
+  prepare: async (req, deadline) =>
+    await prepareOpencode(req, nodePreparePorts(deadline)),
 };

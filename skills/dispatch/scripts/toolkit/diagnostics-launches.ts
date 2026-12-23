@@ -12,7 +12,8 @@ import type {
   CapturedInvocation,
 } from "./domain/diagnostics-facts.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import type { SlotOutcome } from "./fanout/state.ts";
+import { nativePromptName, PROMPTS_DIR } from "./fanout/store.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import { slotRecord } from "./review-state.ts";
 
 const nativeRank = (row: InvocationFacts) => {
@@ -30,7 +31,7 @@ const nativeStateOf = (
     return "completed";
   }
 
-  if (outcome.state === "failed" || outcome.cliFallback === true) {
+  if (outcome.state === "failed" || outcome.failure) {
     return "failed";
   }
 
@@ -68,8 +69,7 @@ const recordedNative = (
     return undefined;
   }
 
-  const descriptor =
-    outcome.state === "native" && outcome.platform ? outcome : undefined;
+  const descriptor = outcome.state === "native" ? outcome : undefined;
 
   // The descriptor or the responder names the actor; without one, the latest captured actor stays, then the roster entry.
   const actor = descriptor ??
@@ -87,7 +87,8 @@ const recordedNative = (
   };
 
   const seen =
-    captured?.platform === settings.platform &&
+    captured !== undefined &&
+    captured.platform === settings.platform &&
     captured.model === settings.model &&
     captured.effort === settings.effort
       ? captured
@@ -209,21 +210,17 @@ export const withNativeSpans = (
 
   for (const { roster, current } of spans.length > 0 ? rounds : []) {
     for (const { slot } of roster) {
-      const digests = new Set(
-        ["md", "native.md"].map((suffix) =>
-          launchDigest(
-            toPosixPath(
-              path.relative(
-                session,
-                path.join(current.dir, "prompts", `${slot}.${suffix}`)
-              )
-            )
+      const prompt = launchDigest(
+        toPosixPath(
+          path.relative(
+            session,
+            path.join(current.dir, PROMPTS_DIR, nativePromptName(slot))
           )
         )
       );
 
       const [only, ...others] = spans.filter((span) =>
-        span.files.some((file) => digests.has(file))
+        span.files.includes(prompt)
       );
 
       if (only !== undefined && others.length === 0) {

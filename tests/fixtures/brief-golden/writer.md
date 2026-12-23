@@ -14,13 +14,13 @@ Before writing, read the references that Shared plan context or Task scope requi
 2. Apply Quality below; local coverage is optional feedback. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
 3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, pruning needless guards and complexity and keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts, `Shortcut:` records and exploratory tests.
 4. Then run full modified test files, impacted consumers and every plan check except those that `### Constraints` leaves to the host; a later edit repeats them. End every command or process you started (background shells, watchers, servers) before any reply, a review-fix reply included, because the reply ends your launch.
-5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`.
+5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`; and only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path.
 
 ## Writer report
 
 Report changed files, commands/results and concerns only to `<session>/.state/briefs/T1-1.report.md`, listing each shortcut under concerns as `Shortcut: <what>; limit: <limit>; upgrade when: <trigger>`; a shortcut never crosses the simplicity floor.
 
-For a review fix, leave the original `<session>/.state/briefs/T1-1.report.md` unchanged and reply inline with status, changed paths and check results.
+For a review fix, leave the original `<session>/.state/briefs/T1-1.report.md` unchanged and reply inline with status, changed paths and check results; and only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path.
 
 ## Shared plan context
 

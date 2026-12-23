@@ -87,6 +87,7 @@ export const scriptedProcess = (
               }),
       };
     },
+    settleGroup: async () => await Promise.resolve(true),
     signal: (_pid, signal) => {
       release?.({
         exit: null,

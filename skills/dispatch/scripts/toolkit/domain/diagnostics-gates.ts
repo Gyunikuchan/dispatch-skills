@@ -1,9 +1,9 @@
-import { isNonBlank, isRecord } from "../../lib/json.ts";
+import { isCount, isNonBlank, isRecord } from "../../lib/json.ts";
 import { isIsoDate } from "../../lib/pricing.ts";
 import { validSessionId } from "../../lib/session.ts";
-import { count as safeCount } from "../../lib/usage/read.ts";
 import { HOST_ROLES, MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import { COMPONENTS } from "./components.ts";
+import { opt } from "./defined.ts";
 import {
   DELEGATE_AGENT,
   isActorAgent,
@@ -161,10 +161,10 @@ export const recoveryRef: Gate<string> = (v) =>
     ? v
     : undefined;
 
-export const count: Gate<number> = (v) => (safeCount(v) ? v : undefined);
+export const count: Gate<number> = (v) => (isCount(v) ? v : undefined);
 
 export const positive: Gate<number> = (v) =>
-  safeCount(v) && v > 0 ? v : undefined;
+  isCount(v) && v > 0 ? v : undefined;
 
 /** A finite, non-negative factor. */
 export const factor: Gate<number> = (v) =>
@@ -221,35 +221,44 @@ const categoryOf = (v: unknown) =>
 export const retroObservations = (value: unknown) => {
   const rejectedBy: Partial<Record<RetroRejection, number>> = {};
 
+  /** One entry per refused note, in input order; `position` counts from 1. */
+  const rejections: {
+    position: number;
+    id?: string;
+    reason: RetroRejection;
+  }[] = [];
+
   if (!Array.isArray(value)) {
-    return { state: "invalid", values: [], rejected: 0, rejectedBy };
+    return {
+      state: "invalid",
+      values: [],
+      rejected: 0,
+      rejectedBy,
+      rejections,
+    };
   }
 
   const items: unknown[] = value;
   const values: RetroObservation[] = [];
-  let rejected = 0;
 
-  const reject = (reason: RetroRejection, n = 1) => {
-    rejected += n;
-    rejectedBy[reason] = (rejectedBy[reason] ?? 0) + n;
-  };
-
-  const overCap = items.length - DIAGNOSTIC_LIMITS.observations;
-
-  if (overCap > 0) {
-    reject("over cap", overCap);
-  }
-
-  for (const item of items.slice(0, DIAGNOSTIC_LIMITS.observations)) {
+  for (const [index, item] of items.entries()) {
     const row = isRecord(item) ? item : {};
     const id = itemId(row["id"]);
+
+    const reject = (reason: RetroRejection) => {
+      rejections.push({ position: index + 1, ...opt("id", id), reason });
+      rejectedBy[reason] = (rejectedBy[reason] ?? 0) + 1;
+    };
+
     const component = componentOf(row["component"]);
     const category = categoryOf(row["category"]);
     const evidence = safeText(row["evidence"]);
     const impact = safeText(row["impact"]);
     const proposedFix = safeText(row["proposedFix"]);
 
-    if (id === undefined) {
+    if (index >= DIAGNOSTIC_LIMITS.observations) {
+      reject("over cap");
+    } else if (id === undefined) {
       reject("invalid id");
     } else if (values.some((v) => v.id === id)) {
       reject("duplicate id");
@@ -271,7 +280,8 @@ export const retroObservations = (value: unknown) => {
   return {
     state: items.length ? "collected" : "empty",
     values,
-    rejected,
+    rejected: rejections.length,
     rejectedBy,
+    rejections,
   };
 };

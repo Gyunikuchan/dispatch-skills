@@ -90,4 +90,4 @@ Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected
 
 Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/1/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, with `<k>` counting from 1; a re-graded claim keeps its ID, `req` and `claim`. `evidence`: session-relative files or HTTPS links.
 
-Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`.
+Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`; and only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path.

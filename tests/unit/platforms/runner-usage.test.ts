@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { OpencodeRead } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
-import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import type {
   HostUsageFs,
-  DiagnosticUsage,
+  MeasuredUsage,
 } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
@@ -19,28 +17,31 @@ import {
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
-  ProcessResult,
   PlatformSpec,
-  PlatformUsageContext,
   RunOutcome,
   Invocation,
+  StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
+import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
   flush,
   harness,
   makeNudgeSpec,
   memUsageFs,
+  nudgeOutcome,
   ok,
   posix,
   req,
+  storeOf,
+  withReport,
 } from "./helpers/runner-harness.ts";
 
-const opencodeText = (text: string) =>
-  JSON.stringify({ type: "text", sessionID: "ses", part: { text } });
+type SessionQuery = Parameters<RunnerPorts["readSession"]>[0];
 
 const claudeEntry = (
   atMs: number,
@@ -59,226 +60,58 @@ const claudeEntry = (
     },
   });
 
-test("resumed launch usage follows proven per-launch semantics", async () => {
-  {
-    // a per-launch platform records resumed usage
-    const h = harness(posix);
-
-    const usage = {
-      input: 3,
-      output: 2,
-      inputSemantics: "uncached" as const,
-      scope: "invocation" as const,
-      provenance: "fixture",
-    };
-
-    const spec = {
-      ...claude,
-      resumeUsage: "per-launch" as const,
-      usage: () => usage,
-    };
-
-    const pending = runDelegate(
-      spec,
-      { ...req, collectUsage: true, resume: "session" },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok());
-    // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-    assert.deepEqual((await pending).invocations[0]?.usage, {
-      ...usage,
-      provenance: "stdout",
-    });
-  }
-
-  {
-    // no usage is recorded without proven semantics and the parser is never called
-    const h = harness(posix);
-    let calls = 0;
-
-    const spec = {
-      ...claude,
-      resumeUsage: undefined,
-      usage: () => {
-        calls += 1;
-
-        // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined satisfies exactOptionalPropertyTypes where void is not assignable.
-        return undefined;
-      },
-    };
-
-    const pending = runDelegate(
-      spec,
-      { ...req, collectUsage: true, resume: "session" },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok());
-    // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-    assert.equal((await pending).invocations[0]?.usage, undefined);
-    assert.equal(calls, 0);
-  }
-});
-
 test("OpenCode invocation rows attribute measured or launch model, effort, and window", async () => {
-  const h = harness(posix);
-  let context: PlatformUsageContext | undefined;
+  const queries: SessionQuery[] = [];
 
-  const usage = {
-    input: 12,
-    output: 4,
-    scope: "invocation" as const,
-    provenance: "opencode.db.messages",
-    inputSemantics: "uncached" as const,
-    actualModels: ["measured/model"],
-    actualEffort: "max",
-    models: { "measured/model#max": { input: 12, output: 4 } },
-  };
+  const launch = async (read: ReturnType<RunnerPorts["readSession"]>) => {
+    const h = harness(posix);
+    h.ports.readSession = (seen) => {
+      queries.push(seen);
 
-  const spec = {
-    ...opencode,
-    usage: (_raw: string, seen?: PlatformUsageContext) => {
-      context = seen;
-
-      return usage;
-    },
-  };
-
-  const pending = runDelegate(
-    spec,
-    {
-      ...req,
-      collectUsage: true,
-      model: "launch/model",
-      effort: "high",
-    },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.clock.advance(25);
-  h.finish(ok({ stdout: opencodeText("R") }));
-  const done = await pending;
-  assert.equal(done.invocations[0]?.model, "measured/model");
-  assert.equal(done.invocations[0]?.effort, "max");
-  assert.equal(context?.launchStartMs, 0);
-  assert.equal(context?.launchEndMs, 25);
-  {
-    // launch model and effort are kept when usage reports none
-    const fallback = harness(posix);
-
-    const fallbackUsage = {
-      input: 3,
-      output: 1,
-      scope: "invocation" as const,
-      provenance: "opencode.step.finish",
-      inputSemantics: "uncached" as const,
+      return read;
     };
 
-    const fallbackPending = runDelegate(
-      { ...opencode, usage: () => fallbackUsage },
-      {
-        ...req,
-        collectUsage: true,
-        model: "launch/model",
-        effort: "high",
-      },
+    const pending = runDelegate(
+      opencode,
+      { ...req, collectUsage: true, model: "launch/model", effort: "high" },
       "cli",
-      fallback.ports
+      h.ports
     );
 
     await flush();
-    fallback.finish(ok({ stdout: opencodeText("R") }));
-    const fallbackDone = await fallbackPending;
-    assert.equal(fallbackDone.invocations[0]?.model, "launch/model");
-    assert.equal(fallbackDone.invocations[0]?.effort, "high");
-  }
-});
+    h.clock.advance(25);
+    h.finish(ok({ stdout: opencodeStdout({ input: 3, output: 1 }) }));
+    const done = await pending;
 
-test("OpenCode resumed launch receives its own launch window", async () => {
-  const h = harness(posix);
-  const contexts: PlatformUsageContext[] = [];
-
-  const spec = {
-    ...opencode,
-    attemptSession: () => "sess1",
-    usage: (_raw: string, seen?: PlatformUsageContext) => {
-      contexts.push(defined(seen));
-
-      // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined satisfies exactOptionalPropertyTypes where void is not assignable.
-      return undefined;
-    },
-    parse: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? {
-            status: "ok" as const,
-            text: "FINAL",
-            sessionId: "sess1",
-          }
-        : {
-            status: "fail" as const,
-            cls: "empty-output" as const,
-            detail: "empty",
-          },
+    return [done.invocations[0]?.model, done.invocations[0]?.effort];
   };
 
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true },
-    "cli",
-    h.ports
+  assert.deepEqual(
+    await launch({
+      complete: true,
+      usage: {
+        input: 12,
+        output: 4,
+        actualModels: ["measured/model"],
+        actualEffort: "max",
+        models: { "measured/model#max": { input: 12, output: 4 } },
+      },
+    }),
+    ["measured/model", "max"]
   );
+  assert.equal(queries[0]?.startMs, 0);
+  assert.equal(queries[0]?.endMs, 25);
 
-  await flush();
-  h.clock.advance(40);
-  h.finish(ok({ exit: 1, stdout: "" }));
-  await flush();
-  await flush();
-  h.clock.advance(60);
-  h.finish(ok({ stdout: "FINAL" }));
-  await pending;
-  assert.equal(contexts.length, 2);
-  assert.equal(contexts[0]?.launchStartMs, 0);
-  assert.equal(contexts[0]?.launchEndMs, 40);
-  assert.equal(contexts[1]?.launchStartMs, 41);
-  assert.equal(contexts[1]?.launchEndMs, 100);
+  // The launch model and effort stay when the usage names none.
+  assert.deepEqual(await launch({ complete: false }), ["launch/model", "high"]);
 });
 
-const windows = async (firstMs: number, pauseMs: number) => {
+/** The recorded windows of an OpenCode launch and of the resume that follows its empty answer. */
+const windows = async (firstMs: number, pauseMs: number, resumeMs = 0) => {
   const h = harness(posix);
-  const contexts: PlatformUsageContext[] = [];
-
-  const spec = {
-    ...opencode,
-    attemptSession: () => "sess1",
-    usage: (_raw: string, seen?: PlatformUsageContext) => {
-      contexts.push(defined(seen));
-
-      // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined satisfies exactOptionalPropertyTypes where void is not assignable.
-      return undefined;
-    },
-    parse: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? {
-            status: "ok" as const,
-            text: "FINAL",
-            sessionId: "sess1",
-          }
-        : {
-            status: "fail" as const,
-            cls: "empty-output" as const,
-            detail: "empty",
-          },
-  };
 
   const pending = runDelegate(
-    spec,
+    withReport(opencode, { session: () => "sess1", outcome: nudgeOutcome }),
     {
       ...req,
       collectUsage: true,
@@ -295,34 +128,36 @@ const windows = async (firstMs: number, pauseMs: number) => {
   h.finish(ok({ exit: 1, stdout: "" }));
   await flush();
   await flush();
+  h.clock.advance(resumeMs);
   h.finish(ok({ stdout: "FINAL" }));
-  await pending;
+  const done = await pending;
 
-  return contexts;
+  return done.invocations.map(({ startMs, endMs }) => [startMs, endMs]);
 };
+
+test("OpenCode resumed launch receives its own launch window", async () => {
+  assert.deepEqual(await windows(40, 0, 60), [
+    [0, 40],
+    [41, 100],
+  ]);
+});
 
 test("OpenCode resumed launch keeps a shared boundary millisecond in the earlier launch", async () => {
   const sameMillisecond = await windows(0, 0);
-  assert.equal(sameMillisecond[0]?.launchEndMs, 0);
-  assert.equal(sameMillisecond[1]?.launchStartMs, 1);
+  assert.equal(sameMillisecond[0]?.[1], 0);
+  assert.equal(sameMillisecond[1]?.[0], 1);
   const advanced = await windows(40, 20);
-  assert.equal(advanced[1]?.launchStartMs, 60);
+  assert.equal(advanced[1]?.[0], 60);
 });
 
 test("Claude resume records per-launch fallback usage alongside cumulative model usage", async () => {
   const h = harness(posix);
 
-  const priorUsage = {
-    input: 10,
-    output: 5,
-    scope: "invocation" as const,
-    provenance: "claude.result.modelUsage",
-    inputSemantics: "uncached" as const,
-  };
+  const baseline = { known: true, counted: { input: 10, output: 5 } };
 
   const pending = runDelegate(
     claude,
-    { ...req, collectUsage: true, resume: "session", priorUsage },
+    { ...req, collectUsage: true, resume: "session", baseline },
     "cli",
     h.ports
   );
@@ -343,9 +178,7 @@ test("Claude resume records per-launch fallback usage alongside cumulative model
   assert.deepEqual(usage, {
     input: 2,
     output: 3,
-    scope: "invocation",
     provenance: "stdout",
-    inputSemantics: "uncached",
   });
 });
 
@@ -355,38 +188,36 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   const prior = {
     input: 10,
     output: 5,
-    scope: "invocation" as const,
-    provenance: "fixture",
-    inputSemantics: "uncached" as const,
     models: { m: { input: 10, output: 5 } },
   };
 
-  const spec = {
-    ...claude,
-    id: "agy" as const,
-    resumeUsage: "cumulative" as const,
-    usage: () => ({
-      ...prior,
-      input: 14,
-      output: 8,
-      models: { m: { input: 14, output: 8 } },
-    }),
-  };
-
   const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, resume: "session", priorUsage: prior },
+    claude,
+    {
+      ...req,
+      collectUsage: true,
+      resume: "sess-win-1",
+      baseline: { known: true, counted: prior },
+    },
     "cli",
     h.ports
   );
 
   await flush();
-  h.finish(ok());
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "result",
+        result: "R",
+        session_id: "sess-win-1",
+        modelUsage: { m: { inputTokens: 14, outputTokens: 8 } },
+      }),
+    })
+  );
   // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
   const usage = (await pending).invocations[0]?.usage;
   assert.equal(usage?.input, 4);
   assert.equal(usage?.output, 3);
-  assert.equal(usage?.scope, "invocation");
   assert.deepEqual({ ...usage?.models }, { m: { input: 4, output: 3 } });
 
   const rows = [prior, usage].map((value) => ({
@@ -396,7 +227,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
     surface: "cli" as const,
     launched: true,
     outcome: "ok",
-    usage: defined(normalizeUsage(value, value.inputSemantics)),
+    usage: defined(normalizeUsage(value)),
   }));
 
   const report = renderDiagnostics([
@@ -410,162 +241,6 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   assert.match(
     report,
     /^\| Platform delegates \| ██████████ 100% \| — \| 22 \| .*2 legacy source unknown/mu
-  );
-});
-
-test("session usage sums optional counters once and preserves model keys safely", async () => {
-  const { sumSessionUsage } =
-    await import("../../../skills/dispatch/scripts/platforms/runner.ts");
-
-  const models = Object.fromEntries([
-    ["__proto__", { input: 2, output: 1, cacheRead: 3 }],
-  ]);
-
-  const first = {
-    input: 2,
-    output: 1,
-    cacheRead: 3,
-    cacheWrite: 4,
-    reasoning: 5,
-    scope: "invocation" as const,
-    provenance: "fixture",
-    inputSemantics: "uncached" as const,
-    models,
-  };
-
-  const later = {
-    ...first,
-    input: 7,
-    output: 2,
-    cacheRead: 6,
-    cacheWrite: 8,
-    reasoning: 9,
-    models: Object.fromEntries([
-      ["__proto__", { input: 7, output: 2, cacheRead: 6 }],
-    ]),
-  };
-
-  const sum = defined(sumSessionUsage([first, later]));
-  assert.deepEqual(
-    [sum.input, sum.output, sum.cacheRead, sum.cacheWrite, sum.reasoning],
-    [9, 3, 9, 12, 14]
-  );
-  const protoKey = "__proto__";
-  assert.deepEqual(sum.models?.[protoKey], {
-    input: 9,
-    output: 3,
-    cacheRead: 9,
-  });
-  assert.equal(Object.hasOwn(sum.models, "__proto__"), true);
-  const { models: _models, ...unmodelled } = later;
-  assert.equal(sumSessionUsage([first, unmodelled])?.models, undefined);
-});
-
-test("failed cumulative normalization never records the raw total", async () => {
-  const h = harness(posix);
-
-  const spec = {
-    ...claude,
-    id: "agy" as const,
-    resumeUsage: "cumulative" as const,
-    usage: () => ({
-      input: 9,
-      output: 3,
-      scope: "invocation" as const,
-      provenance: "fixture",
-      inputSemantics: "uncached" as const,
-      models: new Proxy(
-        {},
-        {
-          ownKeys() {
-            throw new Error("bad models");
-          },
-        }
-      ),
-    }),
-  };
-
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, resume: "session" },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  const result = await pending;
-  assert.equal(result.outcome.status, "ok");
-  assert.equal(result.invocations[0]?.usage, undefined);
-});
-
-test("cumulative resumes subtract prior usage and earlier deltas in the same session", async () => {
-  const h = harness(posix);
-
-  const base = {
-    input: 10,
-    output: 5,
-    cacheRead: 20,
-    cacheWrite: 30,
-    reasoning: 4,
-    scope: "invocation" as const,
-    provenance: "fixture",
-    inputSemantics: "uncached" as const,
-  };
-
-  const values = [
-    {
-      ...base,
-      input: 12,
-      output: 7,
-      cacheRead: 23,
-      cacheWrite: 34,
-      reasoning: 5,
-    },
-    {
-      ...base,
-      input: 15,
-      output: 9,
-      cacheRead: 29,
-      cacheWrite: 41,
-      reasoning: 7,
-    },
-  ];
-
-  let index = 0;
-
-  const spec = {
-    ...makeNudgeSpec("session"),
-    resumeUsage: "cumulative" as const,
-    usage: () => values[(index += 1) - 1],
-  };
-
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, resume: "session", priorUsage: base },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok({ exit: 1, stdout: "empty" }));
-  await flush();
-  await flush();
-  h.finish(ok({ stdout: "FINAL answer" }));
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  const rows = (await pending).invocations;
-  assert.deepEqual(
-    rows.map((row) => [
-      row.usage?.input,
-      row.usage?.output,
-      row.usage?.cacheRead,
-      row.usage?.cacheWrite,
-      row.usage?.reasoning,
-    ]),
-    [
-      [2, 2, 3, 4, 1],
-      [3, 2, 6, 7, 2],
-    ]
   );
 });
 
@@ -629,27 +304,23 @@ test("runner reports each attempt and each resume as it happens", async () => {
   assert.equal(defined(rows[0]).outcome, "launch-failed");
 });
 
-test("cumulative session usage reaches the observer without diagnostics", async () => {
+test("the session baseline reaches the observer without diagnostics", async () => {
   const h = harness(posix);
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const rows: any[] = [];
+  const rows: Invocation[] = [];
 
-  const spec = {
-    ...makeNudgeSpec("sess1"),
-    resumeUsage: "cumulative" as const,
-    usage: () => ({
-      input: 9,
-      output: 3,
-      scope: "invocation" as const,
-      provenance: "fixture",
-      inputSemantics: "uncached" as const,
-    }),
-  };
+  const spec = withReport(makeNudgeSpec("sess1"), {
+    usage: () => ({ covers: "session", counters: { input: 9, output: 3 } }),
+  });
 
   const run = runDelegate(
     spec,
-    // eslint-disable-next-line typescript/strict-void-return -- mock callback intentionally returns void through a wrapper.
-    { ...req, collectUsage: false, onInvocation: (row) => rows.push(row) },
+    {
+      ...req,
+      collectUsage: false,
+      onInvocation: (row) => {
+        rows.push(row);
+      },
+    },
     "cli",
     h.ports
   );
@@ -658,66 +329,31 @@ test("cumulative session usage reaches the observer without diagnostics", async 
   h.finish(ok({ stdout: "partial" }));
   await flush();
   await flush();
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-  assert.equal(rows[0].usage.input, 9);
+  assert.equal(rows[0]?.usage?.input, 9);
   h.finish(ok({ stdout: "FINAL" }));
   await run;
-  // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-  assert.equal(rows[1].usage.input, 0);
-});
 
-const usageRow = (model: string, effort: string | null) => ({
-  input: 100,
-  output: 10,
-  scope: "invocation" as const,
-  provenance: "fixture",
-  inputSemantics: "uncached" as const,
-  actualModels: [model],
-  actualEffort: effort,
-  models: { [model]: { input: 100, output: 10 } },
-});
-
-test("agy session usage unions models and effort over a table", async () => {
-  const { sumSessionUsage } =
-    await import("../../../skills/dispatch/scripts/platforms/runner.ts");
-
-  for (const [efforts, expected, models] of [
-    [["medium", "medium"], "medium", ["model-a", "model-b"]],
-    [["medium", "high"], null, ["model-a", "model-b"]],
-    [["medium", null], null, ["model-a", "model-b"]],
-  ] as const) {
-    const united = sumSessionUsage([
-      usageRow("model-a", efforts[0]),
-      usageRow("model-b", efforts[1]),
-    ]);
-
-    assert.deepEqual(united?.actualModels, models);
-    assert.equal(united?.actualEffort, expected);
-    assert.deepEqual(united?.models?.["model-a"], { input: 100, output: 10 });
+  for (const row of rows) {
+    assert.deepEqual(row.baseline?.counted, { input: 9, output: 3 });
+    assert.equal(row.coverage, undefined);
   }
-
-  const noEffort = sumSessionUsage([
-    (({ actualEffort: _a, ...r }) => r)(usageRow("model-a", "medium")),
-    (({ actualEffort: _b, ...r }) => r)(usageRow("model-b", "high")),
-  ]);
-
-  assert.equal(noEffort?.actualEffort, undefined);
 });
 
 async function runAgyResumed(
-  usages: DiagnosticUsage[],
+  usages: StdoutUsage[],
   opts: Partial<DelegateRequest> = {}
 ) {
   const h = harness(posix);
   let call = 0;
 
-  const spec = {
-    ...makeNudgeSpec("sess-agy"),
-    id: agy.id,
-    resumeUsage: agy.resumeUsage,
-    invocationAttribution: defined(agy.invocationAttribution),
-    usage: () => usages[Math.min((call += 1) - 1, usages.length - 1)],
-  };
+  const spec = withReport(
+    {
+      ...makeNudgeSpec("sess-agy"),
+      id: agy.id,
+      invocationAttribution: defined(agy.invocationAttribution),
+    },
+    { usage: () => usages[Math.min((call += 1) - 1, usages.length - 1)] }
+  );
 
   const pending = runDelegate(
     spec,
@@ -741,35 +377,37 @@ async function runAgyResumed(
   return await pending;
 }
 
-test("agy resumed delta attributes only the newly observed model and effort", async () => {
-  const base = {
-    scope: "invocation" as const,
-    provenance: "fixture",
-    inputSemantics: "uncached" as const,
-  };
+const ofSession = (counters: MeasuredUsage): StdoutUsage => ({
+  covers: "session",
+  counters,
+});
 
-  const u1 = {
-    ...base,
-    input: 100,
-    output: 10,
-    actualModels: ["model-a"],
-    actualEffort: "medium",
-    models: { "model-a": { input: 100, output: 10 } },
-  };
+const AGY_FIRST = ofSession({
+  input: 100,
+  output: 10,
+  actualModels: ["model-a"],
+  actualEffort: "medium",
+  models: { "model-a": { input: 100, output: 10 } },
+});
 
-  const u2 = {
-    ...base,
+const agySecond = (effort: { actualEffort?: string | null }) =>
+  ofSession({
     input: 300,
     output: 30,
     actualModels: ["model-a", "model-b"],
-    actualEffort: "high",
+    ...effort,
     models: {
       "model-a": { input: 100, output: 10 },
       "model-b": { input: 200, output: 20 },
     },
-  };
+  });
 
-  const done = await runAgyResumed([u1, u2]);
+test("agy resumed delta attributes only the newly observed model and effort", async () => {
+  const done = await runAgyResumed([
+    AGY_FIRST,
+    agySecond({ actualEffort: "high" }),
+  ]);
+
   assert.equal(done.invocations[0]?.model, "model-a");
   assert.equal(done.invocations[0]?.effort, "medium");
   assert.equal(done.invocations[1]?.model, "model-b");
@@ -778,122 +416,58 @@ test("agy resumed delta attributes only the newly observed model and effort", as
     input: 200,
     output: 20,
   });
-  const unchanged = await runAgyResumed([u1, u1]);
+  const unchanged = await runAgyResumed([AGY_FIRST, AGY_FIRST]);
   assert.equal(unchanged.invocations[1]?.model, "launch-model");
   assert.equal(unchanged.invocations[1]?.usage?.models, undefined);
-  const h = harness(posix);
 
-  const multi = {
-    ...base,
-    input: 100,
-    output: 20,
-    actualModels: ["first-model", "second-model"],
-    actualEffort: "medium",
-    models: {
-      "first-model": { input: 60, output: 10 },
-      "second-model": { input: 40, output: 10 },
-    },
-  };
+  const several = await runAgyResumed([
+    ofSession({
+      input: 100,
+      output: 20,
+      actualModels: ["first-model", "second-model"],
+      actualEffort: "medium",
+      models: {
+        "first-model": { input: 60, output: 10 },
+        "second-model": { input: 40, output: 10 },
+      },
+    }),
+  ]);
 
-  const spec = {
-    ...makeNudgeSpec("sess-multi"),
-    id: agy.id,
-    resumeUsage: agy.resumeUsage,
-    invocationAttribution: defined(agy.invocationAttribution),
-    usage: () => multi,
-  };
-
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, model: "launch-model", effort: "low" },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok({ stdout: "FINAL" }));
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  assert.equal((await pending).invocations[0]?.model, "first-model");
+  assert.equal(several.invocations[0]?.model, "first-model");
 });
 
 test("agy resumed effort distinguishes Tag 1.21 null from Tag 1.19 missing", async () => {
-  const base = {
-    scope: "invocation" as const,
-    provenance: "fixture",
-    inputSemantics: "uncached" as const,
-  };
+  const doneNull = await runAgyResumed([
+    AGY_FIRST,
+    agySecond({ actualEffort: null }),
+  ]);
 
-  const u1 = {
-    ...base,
-    input: 100,
-    output: 10,
-    actualModels: ["model-a"],
-    actualEffort: "medium",
-    models: { "model-a": { input: 100, output: 10 } },
-  };
-
-  const nullEffort = {
-    ...base,
-    input: 300,
-    output: 30,
-    actualModels: ["model-a", "model-b"],
-    actualEffort: null,
-    models: {
-      "model-a": { input: 100, output: 10 },
-      "model-b": { input: 200, output: 20 },
-    },
-  };
-
-  const doneNull = await runAgyResumed([u1, nullEffort]);
   assert.equal(doneNull.invocations[1]?.effort, null);
   assert.equal(doneNull.invocations[1]?.usage?.actualEffort, null);
 
-  const undefEffort = {
-    ...base,
-    input: 300,
-    output: 30,
-    actualModels: ["model-a", "model-b"],
-    models: {
-      "model-a": { input: 100, output: 10 },
-      "model-b": { input: 200, output: 20 },
-    },
-  };
-
-  // A present-but-undefined key, which the declared type cannot spell.
-  Reflect.set(undefEffort, "actualEffort", undefined);
-  const doneUndef = await runAgyResumed([u1, undefEffort]);
+  const doneUndef = await runAgyResumed([AGY_FIRST, agySecond({})]);
   assert.equal(doneUndef.invocations[1]?.effort, "low");
   assert.equal(doneUndef.invocations[1]?.usage?.actualEffort, undefined);
 });
 
 test("agy resumed envelope keeps explicit attribution and drops it without a DB", async () => {
-  const base = {
-    scope: "invocation" as const,
-    inputSemantics: "uncached" as const,
-  };
+  const baseline = { known: true, counted: { input: 20, output: 5 } };
 
-  const envelope = {
-    ...base,
-    input: 50,
-    output: 10,
-    provenance: "agy.usage.envelope",
-    actualModels: ["envelope-model"],
-    actualEffort: "high",
-    models: { "envelope-model": { input: 50, output: 10 } },
-  };
-
-  const prior = {
-    input: 20,
-    output: 5,
-    scope: "invocation" as const,
-    provenance: "agy.usage",
-    inputSemantics: "uncached" as const,
-  };
-
-  const kept = await runAgyResumed([envelope], {
-    resume: "sess-env",
-    priorUsage: prior,
-  });
+  const kept = await runAgyResumed(
+    [
+      {
+        ...ofSession({
+          input: 50,
+          output: 10,
+          actualModels: ["envelope-model"],
+          actualEffort: "high",
+          models: { "envelope-model": { input: 50, output: 10 } },
+        }),
+        attributed: true,
+      },
+    ],
+    { resume: "sess-env", baseline }
+  );
 
   assert.equal(kept.invocations[0]?.model, "envelope-model");
   assert.equal(kept.invocations[0]?.effort, "high");
@@ -901,46 +475,15 @@ test("agy resumed envelope keeps explicit attribution and drops it without a DB"
     "envelope-model",
   ]);
 
-  const nonEnvelope = {
-    ...base,
-    input: 50,
-    output: 10,
-    provenance: "agy.usage",
-  };
-
-  const dropped = await runAgyResumed([nonEnvelope], {
+  const dropped = await runAgyResumed([ofSession({ input: 50, output: 10 })], {
     resume: "sess-non-env",
-    priorUsage: prior,
+    baseline,
     model: "launch-model-trial",
   });
 
   assert.equal(dropped.invocations[0]?.model, "launch-model");
   assert.equal(dropped.invocations[0]?.effort, "low");
   assert.equal(dropped.invocations[0]?.usage?.actualModels, undefined);
-
-  const multiEnvelope = {
-    ...base,
-    input: 150,
-    output: 30,
-    provenance: "agy.usage.envelope",
-    actualModels: ["model-x", "model-y"],
-    actualEffort: "medium",
-    models: {
-      "model-x": { input: 100, output: 20 },
-      "model-y": { input: 50, output: 10 },
-    },
-  };
-
-  const multi = await runAgyResumed([multiEnvelope], {
-    resume: "sess-env-multi",
-    priorUsage: prior,
-  });
-
-  assert.equal(multi.invocations[0]?.usage?.models, undefined);
-  assert.deepEqual(multi.invocations[0]?.usage?.actualModels, [
-    "model-x",
-    "model-y",
-  ]);
 });
 
 const claudeStdout = (input: number, output: number, result = "") =>
@@ -958,7 +501,7 @@ test("session window: complete session read records session provenance, bands, a
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-win-1.jsonl";
   const files: Record<string, string> = {};
-  h.ports.usageFs = memUsageFs(files);
+  h.ports.readSession = storeOf(memUsageFs(files));
   h.ports.clock.elapsed = () => {
     h.clock.advance(1);
 
@@ -998,23 +541,20 @@ test("session window: complete session read records session provenance, bands, a
       ?.input,
     110_000
   );
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
-  assert.equal(done.invocations[0]?.usageWindowEndMs, 10);
+  assert.equal(done.invocations[0]?.baseline?.known, false);
+  assert.equal(done.invocations[0]?.baseline?.endMs, 10);
   assert.equal(done.invocations[0]?.coverage, undefined);
 
   assert.equal(done.invocations[1]?.usage?.provenance, "session");
   assert.equal(done.invocations[1]?.usage?.input, 500);
-  assert.equal(done.invocations[1]?.usageBaseline, "none");
-  assert.equal(done.invocations[1]?.usageWindowEndMs, 21);
+  assert.equal(done.invocations[1]?.baseline?.known, false);
+  assert.equal(done.invocations[1]?.baseline?.endMs, 21);
 });
 
 test("session window: incomplete read falls back to stdout with transcript unavailable", async () => {
   {
     const h = harness(posix);
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs = memUsageFs(
-      {}
-    );
+    h.ports.readSession = storeOf(memUsageFs({}));
 
     const stdout = [
       JSON.stringify({
@@ -1042,26 +582,23 @@ test("session window: incomplete read falls back to stdout with transcript unava
     assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
     assert.equal(done.invocations[0]?.usage?.input, 12);
     assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-    assert.equal(
-      // SAFETY: test fixture pins the concrete shape asserted below.
-      (done.invocations[0] as { usageBaseline?: string }).usageBaseline,
-      "none"
-    );
+    assert.equal(done.invocations[0]?.baseline?.known, false);
   }
 
   {
     const h = harness(posix);
     let fsReadCalled = false;
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs = memUsageFs(
-      {},
-      {
-        stat: () => {
-          fsReadCalled = true;
+    h.ports.readSession = storeOf(
+      memUsageFs(
+        {},
+        {
+          stat: () => {
+            fsReadCalled = true;
 
-          return null;
-        },
-      }
+            return null;
+          },
+        }
+      )
     );
 
     const stdout = JSON.stringify({
@@ -1087,9 +624,10 @@ test("session window: incomplete read falls back to stdout with transcript unava
 });
 
 const recordedStep = {
+  sessionId: "ses_0",
   depth: 0,
   createdMs: 0,
-  model: "m",
+  model: "p/m",
   effort: null,
   input: 100,
   output: 10,
@@ -1113,29 +651,13 @@ const opencodeStdout = (tokens?: { input: number; output: number }) =>
       : []),
   ].join("\n");
 
-const opencodeSessionFs = (read: Partial<OpencodeRead>) =>
-  memUsageFs(
-    {},
-    {
-      opencodeMessages: () => ({
-        messages: [],
-        skipped: 0,
-        truncated: null,
-        ...read,
-      }),
-    }
-  );
+const opencodeSessionFs = (store: OpencodeStore) =>
+  memUsageFs({}, { readDb: opencodeDb("ses_oc_1", () => store) });
 
-const opencodeReporting = (input: number) => ({
-  ...opencode,
-  usage: (): DiagnosticUsage => ({
-    input,
-    output: 0,
-    scope: "invocation",
-    provenance: "unobserved",
-    inputSemantics: "uncached",
-  }),
-});
+const opencodeReporting = (input: number) =>
+  withReport(opencode, {
+    usage: () => ({ covers: "launch", counters: { input, output: 0 } }),
+  });
 
 test("OpenCode launch coverage and usage source name what the session and stdout hold", async () => {
   const measured = { input: 12, output: 4 };
@@ -1184,9 +706,7 @@ test("OpenCode launch coverage and usage source name what the session and stdout
 
   for (const row of table) {
     const h = harness(posix);
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs =
-      opencodeSessionFs(row.read);
+    h.ports.readSession = storeOf(opencodeSessionFs(row.read));
 
     const pending = runDelegate(
       row.spec ?? opencode,
@@ -1228,12 +748,11 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
     // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs on its own harness in order.
     const { delivered } = await continueInterrupted(opencode, {
       usageFs: {
-        opencodeMessages: () => ({
-          messages: [...messages],
-          skipped: 0,
+        readDb: opencodeDb(INTERRUPTED_SESSION, () => ({
+          atMs: RECOVERED_RECORD_MS,
+          messages,
           unrecorded: 1,
-          truncated: null,
-        }),
+        })),
       },
     });
 
@@ -1242,11 +761,25 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
   }
 });
 
+test("interrupted launch: a recovered read with invalid counters names them, as a recorded launch does", async () => {
+  const { done, delivered } = await continueInterrupted(claude, {
+    readSession: () => ({ complete: false, invalidCounters: true }),
+    stdout: claudeResult({}),
+  });
+
+  for (const row of [delivered[0], done.invocations[0]]) {
+    assert.deepEqual(row?.coverage, [
+      "transcript unavailable",
+      "invalid counters",
+    ]);
+  }
+});
+
 test("usage baseline: Claude three-launch chain (session, result.usage, modelUsage) leaves third launch unmeasured", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-chain.jsonl";
   const files: Record<string, string> = {};
-  h.ports.usageFs = memUsageFs(files);
+  h.ports.readSession = storeOf(memUsageFs(files));
 
   const pending = runDelegate(
     claude,
@@ -1303,20 +836,20 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   );
   const done = await pending;
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
   assert.equal(done.invocations[1]?.usage?.provenance, "stdout");
   assert.equal(done.invocations[1]?.usage?.input, 20);
   assert.deepEqual(done.invocations[1]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[1]?.usageBaseline, "none");
+  assert.equal(done.invocations[1]?.baseline?.known, false);
   assert.equal(done.invocations[2]?.usage, undefined);
   assert.deepEqual(done.invocations[2]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[2]?.usageBaseline, "none");
+  assert.equal(done.invocations[2]?.baseline?.known, false);
 });
 
 test("usage baseline: unmeasured middle or first launch leaves later cumulative launch unmeasured", async () => {
   {
     const h = harness(posix);
-    h.ports.usageFs = memUsageFs({});
+    h.ports.readSession = storeOf(memUsageFs({}));
 
     const pending = runDelegate(
       claude,
@@ -1370,16 +903,16 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
     );
     const done = await pending;
     assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-    assert.equal(done.invocations[0]?.usageBaseline, "cumulative");
+    assert.equal(done.invocations[0]?.baseline?.known, true);
     assert.equal(done.invocations[1]?.usage, undefined);
-    assert.equal(done.invocations[1]?.usageBaseline, "none");
+    assert.equal(done.invocations[1]?.baseline?.known, false);
     assert.equal(done.invocations[2]?.usage, undefined);
-    assert.equal(done.invocations[2]?.usageBaseline, "none");
+    assert.equal(done.invocations[2]?.baseline?.known, false);
   }
 
   {
     const h = harness(posix);
-    h.ports.usageFs = memUsageFs({});
+    h.ports.readSession = storeOf(memUsageFs({}));
 
     const pending = runDelegate(
       claude,
@@ -1416,15 +949,15 @@ test("usage baseline: unmeasured middle or first launch leaves later cumulative 
     );
     const done = await pending;
     assert.equal(done.invocations[0]?.usage, undefined);
-    assert.equal(done.invocations[0]?.usageBaseline, "none");
+    assert.equal(done.invocations[0]?.baseline?.known, false);
     assert.equal(done.invocations[1]?.usage, undefined);
-    assert.equal(done.invocations[1]?.usageBaseline, "none");
+    assert.equal(done.invocations[1]?.baseline?.known, false);
   }
 });
 
 test("usage baseline: Claude result.usage fallback chain on resume stays per-launch", async () => {
   const h = harness(posix);
-  h.ports.usageFs = memUsageFs({});
+  h.ports.readSession = storeOf(memUsageFs({}));
 
   const pending = runDelegate(
     claude,
@@ -1470,7 +1003,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-wait.jsonl";
   const files: Record<string, string> = {};
-  h.ports.usageFs = memUsageFs(files);
+  h.ports.readSession = storeOf(memUsageFs(files));
   let clockTime = 1000;
   let waitChecks = 0;
   h.ports.clock.now = () => clockTime;
@@ -1532,14 +1065,16 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
   assert.equal(done.invocations[1]?.usage?.input, 300);
   assert.equal(done.invocations[1]?.usage?.provenance, "session");
 
-  // Saved usageWindowEndMs across a new runner call
+  // Saved window end across a new runner call
   const h2 = harness(posix);
-  h2.ports.usageFs = memUsageFs({
-    "/h/.claude/projects/-repo/sess-wait2.jsonl": [
-      claudeEntry(2000, 100, 10),
-      claudeEntry(2001, 300, 30),
-    ].join("\n"),
-  });
+  h2.ports.readSession = storeOf(
+    memUsageFs({
+      "/h/.claude/projects/-repo/sess-wait2.jsonl": [
+        claudeEntry(2000, 100, 10),
+        claudeEntry(2001, 300, 30),
+      ].join("\n"),
+    })
+  );
   let c2 = 2000;
   h2.ports.clock.now = () => c2;
   let e2 = 0;
@@ -1559,8 +1094,7 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
       ...req,
       collectUsage: true,
       resume: "sess-wait2",
-      usageWindowEndMs: 2000,
-      usageBaseline: "none",
+      baseline: { known: false, endMs: 2000 },
     },
     "cli",
     h2.ports
@@ -1585,9 +1119,11 @@ test("Delegate response counts exclude resumed overlap at the launch boundary", 
 test("session window: clock behind past 5 ms launches before deadline with incomplete read", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-behind.jsonl";
-  h.ports.usageFs = memUsageFs({
-    [sessionPath]: claudeEntry(1001, 50, 5),
-  });
+  h.ports.readSession = storeOf(
+    memUsageFs({
+      [sessionPath]: claudeEntry(1001, 50, 5),
+    })
+  );
   h.ports.clock.now = () => 1000;
   let elapsed = 0;
   h.ports.clock.elapsed = () => (elapsed += 2);
@@ -1598,8 +1134,7 @@ test("session window: clock behind past 5 ms launches before deadline with incom
       ...req,
       collectUsage: true,
       resume: "sess-behind",
-      usageWindowEndMs: 1000,
-      usageBaseline: "cumulative",
+      baseline: { known: true, endMs: 1000 },
     },
     "cli",
     h.ports
@@ -1622,27 +1157,83 @@ test("session window: clock behind past 5 ms launches before deadline with incom
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
 });
 
+test("session window: a Claude launch stopped for wrap-up is measured through its preset session", async () => {
+  const h = harness(posix);
+
+  h.ports.readSession = storeOf(
+    memUsageFs({
+      "/h/.claude/projects/-repo/N0NCE.jsonl": claudeEntry(60_000, 40, 4),
+    })
+  );
+
+  const pending = runDelegate(
+    claude,
+    { ...req, collectUsage: true, timeoutMs: 1_800_000 },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.clock.advance(1_500_000);
+  await flush();
+  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "" }));
+  await flush();
+  await flush();
+  h.finish(ok());
+  const { invocations } = await pending;
+  assert.equal(invocations.length, 2);
+  assert.equal(invocations[0]?.usage?.input, 40);
+  assert.equal(invocations[0]?.coverage, undefined);
+});
+
+test("usage baseline: a fresh relaunch without effort counts its own session report", async () => {
+  const h = harness(posix);
+
+  const spec = withReport(makeNudgeSpec("sess1"), {
+    outcome: (out, launch) =>
+      launch.effort === null
+        ? nudgeOutcome(out)
+        : {
+            status: "fail",
+            cls: "config",
+            detail: "unsupported effort",
+            retryWithoutEffort: true,
+          },
+    usage: (stdout) =>
+      stdout.includes("FINAL") ? ofSession({ input: 9, output: 3 }) : undefined,
+  });
+
+  const pending = runDelegate(
+    spec,
+    { ...req, collectUsage: true, effort: "high" },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok({ exit: 1, stdout: "" }));
+  await flush();
+  await flush();
+  h.finish(ok({ stdout: "FINAL" }));
+  const { invocations } = await pending;
+  assert.equal(invocations.length, 2);
+  assert.equal(invocations[0]?.usage, undefined);
+  assert.equal(invocations[1]?.usage?.input, 9);
+});
+
 test("session window: second-resolution row counts on fresh launch and makes resumed read incomplete", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-sec.jsonl";
   const files: Record<string, string> = {};
-  h.ports.usageFs = memUsageFs(files);
+  h.ports.readSession = storeOf(memUsageFs(files));
 
-  const wholeSecSpec = {
-    ...claude,
-    sessionUsage: (raw: string, ctx: PlatformUsageContext) => {
-      const base = defined(claude.sessionUsage)(raw, ctx);
+  const read = h.ports.readSession;
 
-      if (ctx.resumed === true && base?.complete === true) {
-        return { complete: false };
-      }
-
-      return base;
-    },
-  };
+  h.ports.readSession = (seen) =>
+    seen.resumed ? { complete: false } : read(seen);
 
   const pending = runDelegate(
-    wholeSecSpec,
+    claude,
     { ...req, collectUsage: true },
     "cli",
     h.ports
@@ -1682,112 +1273,12 @@ test("session window: second-resolution row counts on fresh launch and makes res
   assert.deepEqual(done.invocations[1]?.coverage, ["transcript unavailable"]);
 });
 
-test("session window: agy stdout usage shares per-launch ReadBudget with sessionUsage and skips SQLite when spent", async () => {
-  const h = harness(posix);
-  let usageBudget: { remaining: number } | undefined;
-  let sessionBudget: { remaining: number } | undefined;
-  let initialRemaining = 0;
-  let sqliteCalls = 0;
-
-  const spec = {
-    ...agy,
-    usage(raw: string, context?: PlatformUsageContext) {
-      usageBudget = context?.transcripts?.budget;
-      initialRemaining = usageBudget?.remaining ?? 0;
-
-      return agyUsage(raw, {
-        ...(context?.transcripts && { budget: context.transcripts.budget }),
-        readSqliteGenMetadata: () => {
-          sqliteCalls += 1;
-
-          return [new Uint8Array(64)];
-        },
-      });
-    },
-    sessionUsage(raw: string, context: PlatformUsageContext) {
-      sessionBudget = context.transcripts?.budget;
-
-      return defined(agy.sessionUsage)(raw, context);
-    },
-  };
-
-  const stdout = JSON.stringify({
-    conversation_id: "conv-budget-1",
-    response: "FINAL",
-    usage: { input_tokens: 10, output_tokens: 2 },
-  });
-
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok({ stdout }));
-  const done = await pending;
-  assert.equal(done.outcome.status, "ok");
-  assert.ok(usageBudget !== undefined);
-  assert.equal(usageBudget, sessionBudget);
-  assert.equal(sqliteCalls, 1);
-  assert.equal(usageBudget.remaining, initialRemaining - 64);
-
-  // When budget is exhausted before agy.usage runs, SQLite is skipped.
-  let sqliteCallsSpent = 0;
-
-  const spentSpec = {
-    ...agy,
-    usage(raw: string, context?: PlatformUsageContext) {
-      if (context?.transcripts?.budget) {
-        context.transcripts.budget.remaining = 0;
-      }
-
-      return agyUsage(raw, {
-        ...(context?.transcripts && { budget: context.transcripts.budget }),
-        readSqliteGenMetadata: () => {
-          sqliteCallsSpent += 1;
-
-          return [new Uint8Array(64)];
-        },
-      });
-    },
-  };
-
-  const h2 = harness(posix);
-
-  const p2 = runDelegate(
-    spentSpec,
-    { ...req, collectUsage: true },
-    "cli",
-    h2.ports
-  );
-
-  await flush();
-  h2.finish(ok({ stdout }));
-  await p2;
-  assert.equal(sqliteCallsSpent, 0);
-});
-
 test("Valid fallback survives an invalid transcript", async () => {
   const h = harness(posix);
-
-  const spec = {
-    ...claude,
-    sessionUsage: () => ({
-      complete: true,
-      usage: {
-        input: 1.5,
-        output: 3,
-        scope: "invocation",
-        provenance: "session",
-        inputSemantics: "uncached",
-      } as const,
-    }),
-  };
+  h.ports.readSession = () => ({ complete: false, invalidCounters: true });
 
   const pending = runDelegate(
-    spec,
+    claude,
     { ...req, collectUsage: true },
     "cli",
     h.ports
@@ -1799,6 +1290,7 @@ test("Valid fallback survives an invalid transcript", async () => {
       stdout: JSON.stringify({
         type: "result",
         result: "FINAL",
+        session_id: "session",
         usage: { input_tokens: 40, output_tokens: 4 },
       }),
     })
@@ -1840,7 +1332,7 @@ for (const fixture of [
 ]) {
   test(fixture.name, async () => {
     const h = harness(posix);
-    h.ports.usageFs = memUsageFs();
+    h.ports.readSession = storeOf(memUsageFs());
 
     const pending = runDelegate(
       claude,
@@ -1877,9 +1369,11 @@ for (const fixture of [
 
 test("a valid launch-window response measures zero even on failure", async () => {
   const h = harness(posix);
-  h.ports.usageFs = memUsageFs({
-    "/h/.claude/projects/-repo/sess-zero.jsonl": claudeEntry(5, 0, 0),
-  });
+  h.ports.readSession = storeOf(
+    memUsageFs({
+      "/h/.claude/projects/-repo/sess-zero.jsonl": claudeEntry(5, 0, 0),
+    })
+  );
 
   const pending = runDelegate(
     claude,
@@ -1910,24 +1404,16 @@ test("a valid launch-window response measures zero even on failure", async () =>
 
 test("an unchanged cumulative report retains its resume baseline without proving zero usage", async () => {
   const h = harness(posix);
-
-  const usage = {
-    input: 9,
-    output: 3,
-    scope: "invocation",
-    provenance: "fixture",
-    inputSemantics: "uncached",
-  } as const;
-
-  const spec = {
-    ...makeNudgeSpec("sess1"),
-    resumeUsage: "cumulative" as const,
-    usage: () => usage,
-  };
+  const counted = { input: 9, output: 3 };
 
   const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, resume: "sess1", priorUsage: usage },
+    withReport(makeNudgeSpec("sess1"), { usage: () => ofSession(counted) }),
+    {
+      ...req,
+      collectUsage: true,
+      resume: "sess1",
+      baseline: { known: true, counted },
+    },
     "cli",
     h.ports
   );
@@ -1936,7 +1422,11 @@ test("an unchanged cumulative report retains its resume baseline without proving
   h.finish(ok({ stdout: "FINAL" }));
   const done = await pending;
   assert.equal(done.invocations[0]?.usage, undefined);
-  assert.equal(done.invocations[0]?.usageBaseline, "cumulative");
+  assert.deepEqual(done.invocations[0]?.baseline, {
+    known: true,
+    counted,
+    endMs: 0,
+  });
   assert.deepEqual(done.invocations[0]?.coverage, [
     "transcript unavailable",
     "unverified zero",
@@ -1976,26 +1466,7 @@ const CLAUDE_CUMULATIVE_STDOUT = claudeResult({
   modelUsage: { m: { inputTokens: 300, outputTokens: 30 } },
 });
 
-const PRIOR_USAGE: DiagnosticUsage = {
-  input: 50,
-  output: 5,
-  inputSemantics: "uncached",
-  scope: "invocation",
-  provenance: "session",
-};
-
-// Cumulative stdout total: the runner subtracts the prior usage only on a cumulative baseline.
-const cumulativeClaude: PlatformSpec = {
-  ...claude,
-  resumeUsage: "cumulative",
-  usage: () => ({
-    input: 300,
-    output: 30,
-    inputSemantics: "uncached",
-    scope: "invocation",
-    provenance: "stdout",
-  }),
-};
+const PRIOR_USAGE = { input: 50, output: 5 };
 
 const OK_OUTCOME: RunOutcome = {
   status: "ok",
@@ -2006,6 +1477,7 @@ const OK_OUTCOME: RunOutcome = {
 interface ContinueOptions {
   files?: Record<string, string>;
   usageFs?: Partial<HostUsageFs>;
+  readSession?: RunnerPorts["readSession"];
   stdout?: string;
   request?: Partial<DelegateRequest>;
   /** Runs after the recovered row is delivered and before the resume launch reads its window. */
@@ -2024,33 +1496,29 @@ const continueInterrupted = async (
   const files = options.files ?? {};
   let sessionReads = 0;
 
-  h.ports.usageFs = memUsageFs(files, options.usageFs);
+  const read =
+    options.readSession ?? storeOf(memUsageFs(files, options.usageFs));
+
   h.clock.advance(RECOVERED_END_MS);
+  h.ports.readSession = (seen) => {
+    sessionReads += 1;
 
-  const watched: PlatformSpec = {
-    ...spec,
-    parse: () => OK_OUTCOME,
-    sessionUsage: (raw, context) => {
-      sessionReads += 1;
+    if (sessionReads === 1) {
+      options.duringRecoveredRead?.((ms) => {
+        h.clock.advance(ms);
+      });
+    }
 
-      if (sessionReads === 1) {
-        options.duringRecoveredRead?.((ms) => {
-          h.clock.advance(ms);
-        });
-      }
-
-      return spec.sessionUsage?.(raw, context);
-    },
+    return read(seen);
   };
 
   const pending = runDelegate(
-    watched,
+    withReport(spec, { outcome: () => OK_OUTCOME }),
     {
       ...req,
       collectUsage: true,
       resume: INTERRUPTED_SESSION,
       openLaunch: { startMs: SAVED_START_MS },
-      usageBaseline: "cumulative",
       ...options.request,
       onInvocation: (row) => {
         delivered.push(row);
@@ -2095,12 +1563,12 @@ test("interrupted launch: usable recovered and resume windows give each launch i
   assert.equal(delivered[0]?.usage?.input, 100);
   assert.equal(delivered[0]?.usage?.output, 10);
   assert.equal(delivered[0]?.usage?.provenance, "session");
-  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.equal(delivered[0]?.baseline?.known, false);
   assert.equal(delivered[0]?.coverage, undefined);
   assert.equal(done.invocations[0]?.usage?.input, 200);
   assert.equal(done.invocations[0]?.usage?.output, 20);
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
   assert.equal(done.invocations[0]?.coverage, undefined);
 });
 
@@ -2140,7 +1608,7 @@ test("interrupted launch: a usable recovered window with an unusable resume wind
   assert.equal(delivered[0]?.usage?.input, 100);
   assert.equal(done.invocations[0]?.usage, undefined);
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
 test("interrupted launch: an unusable recovered window with a usable resume window gives the resume launch its session records and keeps the baseline for the recovered row", async () => {
@@ -2156,10 +1624,10 @@ test("interrupted launch: an unusable recovered window with a usable resume wind
 
   assert.equal(delivered[0]?.usage, undefined);
   assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(delivered[0]?.usageBaseline, "cumulative");
+  assert.equal(delivered[0]?.baseline?.known, true);
   assert.equal(done.invocations[0]?.usage?.input, 200);
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
 test("interrupted launch: unusable windows on both sides give the resume launch its per-launch stdout report with a marked gap", async () => {
@@ -2176,14 +1644,14 @@ test("interrupted launch: unusable windows on both sides give the resume launch 
 });
 
 test("interrupted launch: unusable windows on both sides with a cumulative stdout total give the resume launch the total minus the prior usage", async () => {
-  const { done, delivered } = await continueInterrupted(cumulativeClaude, {
+  const { done, delivered } = await continueInterrupted(claude, {
     files: {},
     stdout: CLAUDE_CUMULATIVE_STDOUT,
-    request: { priorUsage: PRIOR_USAGE },
+    request: { baseline: { known: true, counted: PRIOR_USAGE } },
   });
 
   assert.equal(delivered[0]?.usage, undefined);
-  assert.equal(delivered[0]?.usageBaseline, "cumulative");
+  assert.equal(delivered[0]?.baseline?.known, true);
   assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
   assert.equal(done.invocations[0]?.usage?.input, 250);
   assert.equal(done.invocations[0]?.usage?.output, 25);
@@ -2195,14 +1663,14 @@ test("interrupted launch: unusable windows on both sides under a none baseline l
   const { done, delivered } = await continueInterrupted(claude, {
     files: {},
     stdout: CLAUDE_CUMULATIVE_STDOUT,
-    request: { usageBaseline: "none" },
+    request: { baseline: { known: false } },
   });
 
   assert.equal(delivered[0]?.usage, undefined);
-  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.equal(delivered[0]?.baseline?.known, false);
   assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
   assert.equal(done.invocations[0]?.usage, undefined);
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
 });
 
@@ -2244,11 +1712,11 @@ test("interrupted launch: partial Copilot recovered and resume windows each keep
   assert.equal(delivered[0]?.usage?.output, 20);
   assert.equal(delivered[0]?.usage?.provenance, "session");
   assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.equal(delivered[0]?.baseline?.known, false);
   assert.equal(done.invocations[0]?.usage?.input, 100);
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
 test("interrupted launch: the recovered row reaches the observer before the resume row and is not in the result rows", async () => {
@@ -2375,15 +1843,12 @@ test("interrupted launch: a throwing launch observer leaves the continued launch
 });
 
 test("interrupted launch: a recovered read that throws records the window without usage and still launches", async () => {
-  const { done, delivered, launches } = await continueInterrupted(
-    {
-      ...claude,
-      sessionUsage: () => {
-        throw new Error("read failed");
-      },
+  const { done, delivered, launches } = await continueInterrupted(claude, {
+    readSession: () => {
+      throw new Error("read failed");
     },
-    { files: {}, stdout: CLAUDE_PER_LAUNCH_STDOUT }
-  );
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+  });
 
   assert.equal(launches.length, 1);
   assert.equal(delivered[0]?.usage, undefined);
@@ -2416,17 +1881,14 @@ test("interrupted launch: without usage collection there is no launch observer c
   const delivered: Invocation[] = [];
   let reads = 0;
 
-  const spec: PlatformSpec = {
-    ...claude,
-    sessionUsage: (raw, context) => {
-      reads += 1;
+  h.ports.readSession = () => {
+    reads += 1;
 
-      return claude.sessionUsage?.(raw, context);
-    },
+    return { complete: false };
   };
 
   const pending = runDelegate(
-    spec,
+    claude,
     {
       ...req,
       resume: INTERRUPTED_SESSION,
@@ -2577,7 +2039,7 @@ test("interrupted launch: an Antigravity recovered window and resume window each
   const { done, delivered } = await continueInterrupted(agy, {
     files,
     usageFs: {
-      sqliteGenMetadata: () => agyGenBlobs(files[AGY_TRANSCRIPT]),
+      readDb: agyDb(() => agyGenBlobs(files[AGY_TRANSCRIPT])),
     },
     stdout: AGY_STDOUT,
     afterRecovered: () => {
@@ -2595,14 +2057,14 @@ test("interrupted launch: an Antigravity recovered window and resume window each
   assert.equal(recovered.usage?.input, 100);
   assert.equal(recovered.usage?.output, 10);
   assert.equal(recovered.usage?.provenance, "session");
-  assert.equal(recovered.usageBaseline, "none");
+  assert.equal(recovered.baseline?.known, false);
   assert.equal(recovered.coverage, undefined);
   assert.equal(deliveredResume.usage?.input, 200);
   assert.equal(deliveredResume.usage?.output, 20);
   assert.equal(resume.usage?.input, 200);
   assert.equal(resume.usage?.output, 20);
   assert.equal(resume.usage?.provenance, "session");
-  assert.equal(resume.usageBaseline, "none");
+  assert.equal(resume.baseline?.known, false);
   assert.equal(resume.coverage, undefined);
 });
 
@@ -2615,6 +2077,7 @@ const OPENCODE_STDOUT = JSON.stringify({
 test("interrupted launch: an OpenCode recovered window and resume window each hold their own messages", async () => {
   const messages = [
     {
+      sessionId: "ses_0",
       depth: 0,
       createdMs: RECOVERED_RECORD_MS,
       model: "opencode-model",
@@ -2625,15 +2088,7 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
   ];
 
   const usageFs: Partial<HostUsageFs> = {
-    opencodeMessages: (_dbPath, _sessionId, options) => ({
-      messages: messages.filter(
-        (message) =>
-          message.createdMs >= options.fromMs &&
-          message.createdMs <= options.toMs
-      ),
-      skipped: 0,
-      truncated: null,
-    }),
+    readDb: opencodeDb(INTERRUPTED_SESSION, () => ({ messages })),
   };
 
   const { done, delivered } = await continueInterrupted(opencode, {
@@ -2641,6 +2096,7 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
     stdout: OPENCODE_STDOUT,
     afterRecovered: () => {
       messages.push({
+        sessionId: "ses_0",
         depth: 0,
         createdMs: RESUME_RECORD_MS,
         model: "opencode-model",
@@ -2657,23 +2113,19 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
 });
 
-// NOTE: gate: `codex exec resume --json` reports thread-cumulative `turn.completed` totals, so `resumeUsage` stays `cumulative` and the runner subtracts the prior baseline.
+// NOTE: gate: `codex exec resume --json` reports thread-cumulative `turn.completed` totals, so the report covers the session and the runner subtracts the baseline.
 test("Codex resumed stdout fallback records the delta of the cumulative thread total", async () => {
   const h = harness(posix);
-  // SAFETY: test fixture pins the concrete shape asserted below.
-  (h.ports as RunnerPorts & { usageFs?: HostUsageFs }).usageFs = memUsageFs({});
-
-  const priorUsage = {
-    input: 100,
-    output: 10,
-    scope: "invocation" as const,
-    provenance: "stdout",
-    inputSemantics: "uncached" as const,
-  };
+  h.ports.readSession = storeOf(memUsageFs({}));
 
   const pending = runDelegate(
-    { ...codex, parse: () => OK_OUTCOME },
-    { ...req, collectUsage: true, resume: "thread-1", priorUsage },
+    withReport(codex, { outcome: () => OK_OUTCOME }),
+    {
+      ...req,
+      collectUsage: true,
+      resume: "thread-1",
+      baseline: { known: true, counted: { input: 100, output: 10 } },
+    },
     "cli",
     h.ports
   );
@@ -2692,7 +2144,6 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
   const done = await pending;
   const usage = done.invocations[0]?.usage;
 
-  assert.equal(codex.resumeUsage, "cumulative");
   assert.deepEqual(
     [usage?.input, usage?.output, usage?.provenance],
     [200, 20, "stdout"]
@@ -2710,25 +2161,20 @@ test("a cut launch takes its usage from the session, never from the cut output",
     fields: Partial<DelegateRequest> = collected
   ) => {
     const h = harness(posix);
-    h.ports.usageFs = memUsageFs(
-      Object.fromEntries(
-        recorded.map((id, i) => [
-          `/h/.claude/projects/-repo/${id}.jsonl`,
-          claudeEntry(10, 10 * (i + 1), 2),
-        ])
+    h.ports.readSession = storeOf(
+      memUsageFs(
+        Object.fromEntries(
+          recorded.map((id, i) => [
+            `/h/.claude/projects/-repo/${id}.jsonl`,
+            claudeEntry(10, 10 * (i + 1), 2),
+          ])
+        )
       )
     );
 
-    const spec = {
-      ...claude,
-      usage: () => ({
-        input: 900,
-        output: 90,
-        scope: "invocation" as const,
-        provenance: "cut output",
-        inputSemantics: "uncached" as const,
-      }),
-    };
+    const spec = withReport(claude, {
+      usage: () => ofSession({ input: 900, output: 90 }),
+    });
 
     const pending = runDelegate(
       spec,

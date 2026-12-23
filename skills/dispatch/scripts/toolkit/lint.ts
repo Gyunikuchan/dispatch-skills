@@ -1,17 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { within } from "../lib/fs-ext.ts";
-import { sha256 } from "../lib/hash.ts";
-import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
-import { parseClaimDocument } from "./claim-table.ts";
-import {
-  repositoryFile,
-  repositoryReader,
-  sessionRegularFile,
-} from "./contained-path.ts";
+import { repositoryFile, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import {
   citedPaths,
@@ -21,319 +13,203 @@ import {
 } from "./domain/context.ts";
 import type { ContextPathStatus } from "./domain/context.ts";
 import {
-  resolveIncrement,
   parseDesign,
-  parseIncrementGraph,
+  resolveIncrement,
   validateApproachRequirements,
   validateIncrementRequirements,
 } from "./domain/design.ts";
-import { isArtifactReviewKind } from "./domain/ids.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
-import { validateDesignTraceability } from "./domain/plan-graph.ts";
-import type { DesignBinding } from "./domain/plan-graph.ts";
-import { syncTaskMapTitles } from "./domain/plan-lint.ts";
+import { partitionFindings } from "./domain/document-lint.ts";
+import { parentPin, parsePlan } from "./domain/plan-parse.ts";
+import { lint as lintDefect } from "./domain/plan-schema.ts";
+import { syncTaskMapTitles } from "./domain/plan-task-map.ts";
 import {
-  lint as lintDefect,
-  outsideIncrementWarnings,
-  parentPin,
-  parsePlan,
+  outsideIncrementFindings,
+  validateDesignTraceability,
   validateSpecTraceability,
-} from "./domain/plan.ts";
+} from "./domain/plan-trace.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedPlan } from "./domain/types.ts";
-import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
-import { reportRel } from "./verification-layout.ts";
-import { evidenceGaps } from "./verification-record.ts";
-
-interface BindRecord {
-  readonly data: JsonObject;
-}
+import type { BoundPaths } from "./records.ts";
 
 interface LintArtifactOptions {
-  repositoryRoot?: string;
-  /** `foldLedger(session)`; supplies the latest `bind` record when `bind` is omitted. */
-  fold?: {
-    readonly records: readonly (BindRecord & { readonly kind: string })[];
-  };
-  /** The latest `bind` record: governing paths it names resolve first and block when unreadable. */
-  bind?: BindRecord;
-  /** A context map's path statuses, or null when `Commit:` is unresolved; absent classifies no path, so every citation fails. */
-  contextPathStatus?: ReadonlyMap<string, ContextPathStatus> | null;
+  repositoryRoot: string;
+  /** The bound governing paths; they resolve before a `Parent:` pin and block when unusable. */
+  binding?: BoundPaths | undefined;
 }
 
-// NOTE: an unreadable pin warns once; a silent skip would look like a pass.
-const pinnedIncrementWarnings = (
-  source: string,
-  changes: Parameters<typeof outsideIncrementWarnings>[0],
-  repositoryRoot: string
-) => {
-  const pin = parentPin(source);
-
-  if (pin === null || !("increment" in pin)) {
-    return [];
-  }
-
-  const design = repositoryReader(repositoryRoot)(pin.path);
-
-  const increment =
-    design === null
-      ? undefined
-      : parseIncrementGraph(structuralLines(design)).increments.find(
-          (row) => row.id === pin.increment
-        );
-
-  if (!increment) {
-    return [
-      lintDefect(
-        "outside-increment",
-        null,
-        `Pinned design increment ${pin.increment} in ${pin.path} cannot be read; plan paths are unchecked.`
-      ),
-    ];
-  }
-
-  return outsideIncrementWarnings(changes, increment.paths, pin.increment);
-};
-
 // SECTION: Governing artifacts
-
-type ParseResult =
-  | ReturnType<typeof parsePlan>
-  | ReturnType<typeof parseDesign>
-  | ReturnType<typeof parseSpec>;
 
 type GoverningKind = "spec" | "design";
 
 interface Governing {
-  path: string | undefined;
+  kind: GoverningKind;
+  path: string;
+  /** Null when the file is missing or unreadable. */
   text: string | null;
-  /** Named by the ledger `bind` record: unusable means a defect. A `Parent:` pin only warns. */
+  /** Named by the binding, which fails closed; a `Parent:` pin only warns. */
   bound: boolean;
 }
 
-interface Findings {
-  errors: LintDefect[];
-  warnings: LintDefect[];
-}
-
-interface GoverningContext {
-  read: (relativePath: string) => string | null;
-  bind: BindRecord | undefined;
+interface GoverningContext extends LintArtifactOptions {
   pin: ReturnType<typeof parentPin>;
-  found: Findings;
 }
 
-/** An unreadable or unparseable governing artifact fails closed when bound; a pin only warns. */
+/** The governing file of a kind: the bound one, else the one that `Parent:` pins; null when neither names one. */
+const governingFile = (
+  kind: GoverningKind,
+  { repositoryRoot, binding, pin }: GoverningContext
+): Governing | null => {
+  const bound = binding?.[kind];
+  const file = bound ?? (pin?.kind === kind ? pin.path : undefined);
+
+  return file === undefined
+    ? null
+    : {
+        kind,
+        path: file,
+        text: repositoryReader(repositoryRoot)(file),
+        bound: bound !== undefined,
+      };
+};
+
+/** A finding about an unusable governing file, which a pin only warns of. */
 const unusable = (
-  found: Findings,
-  governing: Governing,
-  code: "governing-missing" | "design-traceability",
+  { bound }: Governing,
+  code: Parameters<typeof lintDefect>[0],
   message: string
-) => {
+): LintDefect => {
   const finding = lintDefect(code, null, message);
 
-  if (governing.bound) {
-    found.errors.push(finding);
-  } else {
-    found.warnings.push({ ...finding, severity: "warning" });
-  }
+  return bound ? finding : { ...finding, severity: "warning" };
 };
 
-const resolveGoverning = (
-  artifact: GoverningKind,
-  { read, bind, pin, found }: GoverningContext
-): Governing => {
-  const bound = bind?.data[artifact];
-
-  if (typeof bound === "string" && bound !== "") {
-    const governing = { path: bound, text: read(bound), bound: true };
-
-    if (governing.text === null) {
-      unusable(
-        found,
-        governing,
-        "governing-missing",
-        `Bound governing ${artifact} ${bound} is missing or unreadable.`
-      );
-    }
-
-    return governing;
-  }
-
-  const pinned = pin?.kind === artifact ? pin.path : undefined;
-
-  const governing = {
-    path: pinned,
-    text: pinned === undefined ? null : read(pinned),
-    bound: false,
-  };
-
-  // NOTE: an unreadable design pin already warns through pinnedIncrementWarnings.
-  if (pinned !== undefined && governing.text === null && artifact === "spec") {
-    unusable(
-      found,
-      governing,
-      "governing-missing",
-      `Pinned governing spec ${pinned} cannot be read; requirement traceability is unchecked.`
-    );
-  }
-
-  return governing;
-};
-
-const specRequirementIds = (governing: Governing, found: Findings) => {
-  if (governing.text === null) {
-    return null;
-  }
-
-  const parsed = parseSpec(governing.text);
-
-  if (parsed.ok) {
-    return parsed.spec.reqIds;
-  }
-
+const unreadable = (governing: Governing) =>
   unusable(
-    found,
     governing,
     "governing-missing",
-    `Governing spec ${governing.path ?? ""} has blocking defects; requirement traceability is unchecked.`
+    governing.bound
+      ? `Bound governing ${governing.kind} ${governing.path} is missing or unreadable.`
+      : `Pinned governing ${governing.kind} ${governing.path} cannot be read; requirement traceability is unchecked.`
   );
 
-  return null;
+/** The findings of `check` on the governing spec's REQ IDs, or why there are no IDs; none when no spec governs. */
+const requirementFindings = (
+  spec: Governing | null,
+  check: (reqIds: readonly string[]) => LintDefect[]
+): LintDefect[] => {
+  if (spec === null) {
+    return [];
+  }
+
+  if (spec.text === null) {
+    return [unreadable(spec)];
+  }
+
+  const parsed = parseSpec(spec.text);
+
+  return parsed.ok
+    ? check(parsed.spec.reqIds)
+    : [
+        unusable(
+          spec,
+          "governing-missing",
+          `Governing spec ${spec.path} has blocking defects; requirement traceability is unchecked.`
+        ),
+      ];
 };
 
 /** Checks an increment plan against the REQs its governing design scopes to it and the increment's identity and paths. */
 const incrementPlanFindings = (
   plan: ParsedPlan,
-  pin: { path: string; increment: string },
-  governing: Governing & { text: string },
-  found: Findings
-) => {
-  const designPath = governing.path ?? pin.path;
-  const resolved = resolveIncrement(governing.text, pin.increment);
-
-  if ("problem" in resolved) {
-    unusable(
-      found,
-      governing,
-      "design-traceability",
-      `Governing design ${designPath} ${resolved.problem}; traceability is unchecked.`
-    );
-
-    return;
+  id: string,
+  design: Governing
+): LintDefect[] => {
+  if (design.text === null) {
+    // NOTE: an unreadable pin warns; a silent skip would look like a pass.
+    return [
+      design.bound
+        ? unreadable(design)
+        : lintDefect(
+            "outside-increment",
+            null,
+            `Pinned design increment ${id} in ${design.path} cannot be read; plan paths are unchecked.`
+          ),
+    ];
   }
 
-  const { row, reqs: scoped } = resolved;
+  const resolved = resolveIncrement(design.text, id);
+  const { increment } = resolved;
+  const paths = increment ? increment.paths : resolved.paths;
 
-  found.errors.push(
-    ...(scoped.length
-      ? validateSpecTraceability(plan, scoped)
+  const outside = paths
+    ? outsideIncrementFindings(plan.changes, id, paths, design.bound)
+    : [];
+
+  if (increment === undefined) {
+    return [
+      unusable(
+        design,
+        "design-traceability",
+        `Governing design ${design.path} ${resolved.problem}; traceability is unchecked.`
+      ),
+      ...outside,
+    ];
+  }
+
+  return [
+    ...(increment.requirements.length
+      ? validateSpecTraceability(plan, increment.requirements)
       : [
           lintDefect(
             "scoped-requirement-missing",
             null,
-            `Increment ${pin.increment} has no REQ in ${designPath} ## Approach or its Scope line; traceability cannot pass vacuously.`
+            `Increment ${id} has no REQ in ${design.path} ## Approach or its Scope line; traceability cannot pass vacuously.`
           ),
-        ])
-  );
-
-  const binding: DesignBinding = {
-    path: designPath,
-    revision: artifactHash("design", governing.text),
-    increment: pin.increment,
-  };
-
-  // NOTE: a bound design blocks out-of-scope paths; a pin alone keeps the outside-increment warning.
-  if (governing.bound) {
-    binding.paths = row.paths;
-  }
-
-  found.errors.push(...validateDesignTraceability(plan, binding));
+        ]),
+    ...outside,
+    ...validateDesignTraceability(plan, {
+      path: design.path,
+      revision: artifactHash("design", design.text),
+      increment: id,
+    }),
+  ];
 };
 
 const planFindings = (
   plan: ParsedPlan,
-  source: string,
-  repositoryRoot: string,
   context: GoverningContext
-) => {
-  const { found, pin } = context;
-  const spec = resolveGoverning("spec", context);
-  const design = resolveGoverning("design", context);
+): LintDefect[] => {
+  const { pin } = context;
+  const spec = governingFile("spec", context);
+  const design = governingFile("design", context);
 
-  const incrementPin =
-    pin !== null && "increment" in pin && typeof pin.increment === "string"
-      ? { path: pin.path, increment: pin.increment }
-      : null;
+  if (pin?.kind === "design" && design) {
+    return [
+      ...(spec?.text === null ? [unreadable(spec)] : []),
+      ...incrementPlanFindings(plan, pin.increment, design),
+    ];
+  }
 
-  if (incrementPin && design.text !== null) {
-    incrementPlanFindings(
-      plan,
-      incrementPin,
-      { ...design, text: design.text },
-      found
-    );
-  } else if (!incrementPin) {
-    const reqIds = specRequirementIds(spec, found);
-
-    if (reqIds) {
-      found.errors.push(...validateSpecTraceability(plan, reqIds));
-    }
-
+  return [
+    ...(design?.text === null ? [unreadable(design)] : []),
+    ...requirementFindings(spec, (reqIds) =>
+      validateSpecTraceability(plan, reqIds)
+    ),
     // NOTE: a warning, not a defect: spec-only pins stay legal for bound designs.
-    if (design.bound && design.text !== null) {
-      unusable(
-        found,
-        { ...design, bound: false },
-        "design-traceability",
-        "Bound design plans should pin an increment ID in `Parent:` (for example `design.md · I01`); design traceability is unchecked."
-      );
-    }
-  }
-
-  if (!(design.bound && design.text !== null)) {
-    found.warnings.push(
-      ...pinnedIncrementWarnings(source, plan.changes, repositoryRoot)
-    );
-  }
-};
-
-/** Spec/design traceability of a parsed plan or design against its governing artifacts; bound artifacts resolve before `Parent:` pins. */
-const governingFindings = (
-  source: string,
-  result: ParseResult,
-  repositoryRoot: string,
-  bind: BindRecord | undefined
-): Findings => {
-  const found: Findings = { errors: [], warnings: [] };
-
-  if (!result.ok) {
-    return found;
-  }
-
-  const context: GoverningContext = {
-    read: repositoryReader(repositoryRoot),
-    bind,
-    pin: parentPin(source),
-    found,
-  };
-
-  if ("design" in result) {
-    found.errors.push(...validateIncrementRequirements(result.design));
-
-    const reqIds = specRequirementIds(resolveGoverning("spec", context), found);
-
-    if (reqIds) {
-      found.errors.push(...validateApproachRequirements(result.design, reqIds));
-    }
-  } else if ("plan" in result) {
-    planFindings(result.plan, source, repositoryRoot, context);
-  }
-
-  return found;
+    ...(design && design.text !== null
+      ? [
+          unusable(
+            { ...design, bound: false },
+            "design-traceability",
+            "Bound design plans should pin an increment ID in `Parent:` (for example `design.md · I01`); design traceability is unchecked."
+          ),
+        ]
+      : []),
+  ];
 };
 
 /** A caller-named file (absolute, or relative to the working directory); null when missing, unreadable or not a regular file. */
@@ -349,74 +225,75 @@ const refuse = (message: string): never => {
   throw new ToolError(1, "invalid-input", message);
 };
 
-const PARSERS = { plan: parsePlan, design: parseDesign, spec: parseSpec };
+const readArtifact = (file: string) =>
+  readCallerFile(file) ?? refuse(`artifact is missing or unreadable: ${file}`);
 
-export const lintArtifact = (
-  file: string,
-  options: LintArtifactOptions = {}
-) => {
+/** Traceability of a parsed plan or design to its governing artifacts. */
+const governingFindings = (
+  result: ReturnType<typeof parsePlan> | ReturnType<typeof parseDesign>,
+  context: GoverningContext
+): LintDefect[] => {
+  if (!result.ok) {
+    return [];
+  }
+
+  if ("plan" in result) {
+    return planFindings(result.plan, context);
+  }
+
+  const { design } = result;
+
+  return [
+    ...validateIncrementRequirements(design),
+    ...requirementFindings(governingFile("spec", context), (reqIds) =>
+      validateApproachRequirements(design, reqIds)
+    ),
+  ];
+};
+
+const parseFindings = ({
+  defects = [],
+  warnings,
+}: {
+  defects?: readonly LintDefect[];
+  warnings: readonly LintDefect[];
+}) => [...defects, ...warnings];
+
+const artifactFindings = (
+  kind: "spec" | "plan" | "design",
+  source: string,
+  options: LintArtifactOptions
+): LintDefect[] => {
+  if (kind === "spec") {
+    return parseFindings(parseSpec(source));
+  }
+
+  const result = kind === "plan" ? parsePlan(source) : parseDesign(source);
+
+  return [
+    ...parseFindings(result),
+    ...lintCitations(source, repositoryReader(options.repositoryRoot)),
+    ...governingFindings(result, { ...options, pin: parentPin(source) }),
+  ];
+};
+
+/** Lints a spec, plan or design; the citations of a plan and a design must resolve in the repository. */
+export const lintArtifact = (file: string, options: LintArtifactOptions) => {
   const kind = artifactKind(file);
 
-  if (!kind) {
+  if (kind === null || kind === "context") {
     return refuse(
       "artifact must end in .spec.md, .plan.md, .design.md or .context.md"
     );
   }
 
-  const source = readCallerFile(file);
+  const source = readArtifact(file);
 
-  if (source === null) {
-    return refuse(`artifact is missing or unreadable: ${file}`);
-  }
+  const { defects: errors, warnings } = partitionFindings(
+    artifactFindings(kind, source, options)
+  );
 
-  const hash = artifactHash(kind, source);
-
-  if (kind === "context") {
-    if (options.repositoryRoot === undefined || options.repositoryRoot === "") {
-      return refuse("context lint requires the session repository root");
-    }
-
-    const { contextPathStatus = new Map() } = options;
-
-    const result = lintContextMap(source, {
-      readRepoFile: repositoryReader(options.repositoryRoot),
-      pathStatus: contextPathStatus,
-    });
-
-    return {
-      kind,
-      hash,
-      errors: result.defects,
-      warnings: result.warnings,
-    };
-  }
-
-  const result: ParseResult = PARSERS[kind](source);
-  const { repositoryRoot } = options;
-  const hasRoot = repositoryRoot !== undefined && repositoryRoot !== "";
-
-  const citationErrors: LintDefect[] =
-    isArtifactReviewKind(kind) && hasRoot
-      ? lintCitations(source, repositoryReader(repositoryRoot))
-      : [];
-
-  const bind =
-    options.bind ??
-    options.fold?.records.findLast((row) => row.kind === "bind");
-
-  const governing = hasRoot
-    ? governingFindings(source, result, repositoryRoot, bind)
-    : { errors: [], warnings: [] };
-
-  const errors = [
-    ...("defects" in result ? result.defects : []),
-    ...citationErrors,
-    ...governing.errors,
-  ];
-
-  const warnings = [...result.warnings, ...governing.warnings];
-
-  return { kind, hash, errors, warnings };
+  return { kind, hash: artifactHash(kind, source), errors, warnings };
 };
 
 export const lintLine = (defect: LintDefect) =>
@@ -441,11 +318,24 @@ export const lintContextMapFile = async (
   file: string,
   repositoryRoot: string
 ) => {
-  const source = readCallerFile(file) ?? "";
+  const source = readArtifact(file);
   const commit = contextCommit(source);
 
-  const lintWith = (contextPathStatus: Map<string, ContextPathStatus> | null) =>
-    lintArtifact(file, { repositoryRoot, contextPathStatus });
+  const lintWith = (
+    pathStatus: ReadonlyMap<string, ContextPathStatus> | null
+  ) => {
+    const { defects: errors, warnings } = lintContextMap(source, {
+      readRepoFile: repositoryReader(repositoryRoot),
+      pathStatus,
+    });
+
+    return {
+      kind: "context" as const,
+      hash: artifactHash("context", source),
+      errors,
+      warnings,
+    };
+  };
 
   if (!isValidCommit(commit)) {
     return lintWith(new Map());
@@ -466,13 +356,18 @@ export const lintContextMapFile = async (
 
   const sha = resolved.stdout.trim();
 
-  const read = async (...args: string[]) =>
-    new Set(await gitPaths(deps, repositoryRoot, args, readOnlyEnv()));
-
-  const [tree, changed] = await Promise.all([
-    read("ls-tree", "-r", "--name-only", "-z", sha),
-    read("diff", "--name-only", "--no-renames", "-z", sha, "--"),
+  const [entries, differing] = await Promise.all([
+    gitPaths(
+      deps,
+      repositoryRoot,
+      ["ls-tree", "-r", "--name-only", "-z", sha],
+      readOnlyEnv()
+    ),
+    diffPaths(deps, repositoryRoot, { from: sha }),
   ]);
+
+  const tree = new Set(entries);
+  const changed = new Set(differing);
 
   const realRoot = fs.realpathSync(repositoryRoot);
 
@@ -499,104 +394,7 @@ export const lintContextMapFile = async (
   return lintWith(new Map(cited.map((at) => [at, status(at)])));
 };
 
-// SECTION: Claims and corrections files
-
-type DocumentKind = "claims" | "corrections";
-
-/** A `claims*.json` or `corrections*.json` basename selects the document branch with that kind; artifacts keep their own suffixes. */
-export const documentKind = (file: string): DocumentKind | undefined => {
-  const name = path.basename(file);
-
-  return artifactKind(name) === null
-    ? (["claims", "corrections"] as const).find((kind) => name.startsWith(kind))
-    : undefined;
-};
-
-const documentCycle = (
-  kind: DocumentKind,
-  relative: string,
-  flag: string | undefined
-) => {
-  if (flag !== undefined && !/^[1-9]\d{0,8}$/u.test(flag)) {
-    refuse(`--cycle must be a positive integer, not ${flag}`);
-  }
-
-  const fromPath = /(?:^|\/)verification\/(?<cap1>[1-9]\d{0,8})\//u.exec(
-    relative
-  )?.[1];
-
-  const cycle = flag ?? fromPath;
-
-  if (cycle === undefined) {
-    return refuse(
-      `${kind} file needs a cycle: place it under verification/<cycle>/ or pass --cycle <n>`
-    );
-  }
-
-  if (fromPath !== undefined && cycle !== fromPath) {
-    refuse(`--cycle ${cycle} contradicts the cycle ${fromPath} in ${relative}`);
-  }
-
-  return Number(cycle);
-};
-
-/** Read-only check of a claims or corrections file: the parse gaps, the missing or escaping evidence files, all named in one refusal, and for a claims file a warning for a report that is absent. */
-export const lintDocument = (
-  kind: DocumentKind,
-  session: string,
-  target: string,
-  cycleFlag: string | undefined
-) => {
-  if (!target.endsWith(".json")) {
-    refuse(`${kind} file must end in .json: ${target}`);
-  }
-
-  let realSession: string;
-  let real: string;
-  let bytes: Buffer;
-
-  try {
-    realSession = fs.realpathSync(session);
-    real = fs.realpathSync(path.resolve(target));
-    bytes = fs.readFileSync(real);
-  } catch {
-    return refuse(`${kind} file is missing or unreadable: ${target}`);
-  }
-
-  const relative = toPosixPath(path.relative(realSession, real));
-
-  if (!within(realSession, real) || relative === "") {
-    refuse(`${kind} file must be inside the session: ${target}`);
-  }
-
-  const cycle = documentCycle(kind, relative, cycleFlag);
-  const gaps: string[] = [];
-
-  const { rows } = parseClaimDocument(kind, kind, relative, bytes, cycle, gaps);
-
-  gaps.push(
-    ...evidenceGaps(realSession, relative, bytes).map(({ text }) => text)
-  );
-
-  if (gaps.length > 0) {
-    refuse(gaps.join("; "));
-  }
-
-  // NOTE: a warning, not an error: a verifier may return a refused report inline for the orchestrator to write.
-  const report = reportRel(relative);
-
-  const warnings =
-    kind === "claims" && sessionRegularFile(realSession, report) === undefined
-      ? [`report-missing: ${report} is absent; the verifier writes it`]
-      : [];
-
-  return {
-    hash: `sha256:${sha256(bytes)}`,
-    rows: rows.length,
-    cycle,
-    warnings,
-  };
-};
+// SECTION: Plan repair
 
 /** Rewrites a plan in place with the one safe normalization, the Task Map title sync; `locked` names why an approved or reviewed plan must not move. */
 export const fixPlan = (file: string, locked: () => string | undefined) => {
@@ -604,12 +402,7 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
     refuse("--fix applies to a .plan.md artifact");
   }
 
-  const source = readCallerFile(file);
-
-  if (source === null) {
-    return refuse(`artifact is missing or unreadable: ${file}`);
-  }
-
+  const source = readArtifact(file);
   const parts = source.split(/(?<=\n)/u);
   const fixed = syncTaskMapTitles(parts);
   const parsed = parsePlan(parts.join(""));

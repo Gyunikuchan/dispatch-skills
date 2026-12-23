@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  findingUnits,
-  stepBackMark,
-} from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import { findingUnits } from "../../../skills/dispatch/scripts/toolkit/domain/finding-units.ts";
+import { stepBackMark } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import { defined } from "../../helpers/guards.ts";
 
 test("finding units classify and measure sections across rounds", () => {
@@ -216,6 +214,29 @@ test("finding units resolve renamed IDs and new sections across inputs", () => {
   assert.equal(defined(units[0]).hot, false);
   assert.equal(defined(units[1]).delta, defined(units[1]).bytes);
   assert.equal(defined(units[1]).growthStreak, 1);
+});
+
+const unitOf = (locus: string, heading: string) =>
+  defined(
+    findingUnits({
+      kind: "plan",
+      round: 1,
+      rounds: [
+        {
+          findings: [{ id: "a", locus, must: false }],
+          text: `## Work\n### ${heading} — Title\nbody\n`,
+          startSeq: 1,
+        },
+      ],
+      ruling: () => {},
+    })[0]
+  );
+
+test("a unit matches its heading when one of them pads the ID with zeros", () => {
+  const padded = unitOf("§ I1", "I01");
+
+  assert.deepEqual(padded, unitOf("§ I01", "I01"));
+  assert.ok(defined(padded.bytes) > 0);
 });
 
 test("finding units require the whole heading title", () => {

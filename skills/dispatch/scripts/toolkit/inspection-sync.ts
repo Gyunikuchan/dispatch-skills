@@ -1,16 +1,13 @@
 import path from "node:path";
 
 import { safeRelativePath } from "./domain/relative-path.ts";
-import { inspectionRuling } from "./evidence.ts";
+import { inspectionRuling, isCleanTree } from "./evidence.ts";
 import type { CurrentTree } from "./evidence.ts";
-import { gitOk, gitRaw, readOnlyEnv } from "./git.ts";
+import { gitRaw, readOnlyEnv, treeOf } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { syncedRecords } from "./integration-state.ts";
 import type { Check, InspectPaths } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
-
-const treeOfCommit = async (deps: GitDeps, cwd: string, commit: string) =>
-  await gitOk(deps, cwd, ["rev-parse", `${commit}^{tree}`], readOnlyEnv());
 
 /** Whether clean syncs alone lead from the ruled tree to the head tree: walking the syncs newest first, each merge must hold the tree that the later step left, with no hand-resolved path, so no fix, repair or other commit intervened. */
 const syncsOnly = async (
@@ -33,8 +30,8 @@ const syncsOnly = async (
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- each step reads the tree that the newer step left.
     const [merged, before] = await Promise.all([
-      treeOfCommit(deps, cwd, data.merge),
-      treeOfCommit(deps, cwd, data.head),
+      treeOf(deps, cwd, data.merge),
+      treeOf(deps, cwd, data.head),
     ]);
 
     if (merged !== cursor) {
@@ -143,7 +140,7 @@ export const preservedInspections = async (
 ): Promise<ReadonlySet<string>> => {
   const syncs = syncedRecords(fold);
 
-  if (current.testedTree !== current.headTree || syncs.length === 0) {
+  if (!isCleanTree(current) || syncs.length === 0) {
     return new Set();
   }
 

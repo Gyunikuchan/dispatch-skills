@@ -4,17 +4,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { sortedJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -210,7 +210,7 @@ const evidence = async (
 
   const digest = crypto
     .createHash("sha256")
-    .update(stableValue(data))
+    .update(sortedJson(data))
     .digest("hex");
 
   const evidencePath = `.state/evidence/${digest}.json`;
@@ -447,6 +447,8 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const metadata = {
       round: 1,
       generation: 1,
+      mode: "full",
+      cap: 1,
       startSeq: 0,
       target: "captured",
       spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
@@ -1122,7 +1124,7 @@ test("report complete low session accepts bound evidence and a user contract wai
         diffRef: "plan-edit.diff",
       },
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await deliver(f, HEAD_A);
 
     const result = await invoke(f, "report", "complete");

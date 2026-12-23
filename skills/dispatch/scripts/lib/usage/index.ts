@@ -3,11 +3,11 @@ import zlib from "node:zlib";
 
 import { nodeErrorCode } from "../fs-ext.ts";
 import { hasText } from "../json.ts";
-import { readOpencodeMessages } from "../opencode-db.ts";
+import { sessionEnv } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
-import { USAGE_ADAPTERS } from "./adapters.ts";
-import { readAgySqliteGenMetadata } from "./agy.ts";
+import { getSqlite } from "../sqlite.ts";
+import { readSessionTree } from "./adapters.ts";
 import {
   addRebuilds,
   boundModels,
@@ -15,14 +15,12 @@ import {
   foldRows,
   OTHER_KEY,
 } from "./bands.ts";
-import type {
-  DispatchRole,
-  LaunchRecord,
-  LaunchScope,
-} from "./dispatch-role.ts";
-import { MAX_TOTAL_BYTES, phaseAt, readErrorReason } from "./read.ts";
+import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
+import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
+import { MAX_TOTAL_BYTES, phaseAt, readErrorReason, stageAt } from "./read.ts";
 import {
-  mergeCopilot,
+  activitySum,
+  mergeEvidence,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
   splitUsageKey,
@@ -38,21 +36,18 @@ import type {
   HostResponseAggregate,
   HostRole,
   HostStage,
-  HostUsageAdapter,
   HostUsageFacts,
   HostUsageFs,
   HostUsageRow,
   HostUsageResult,
   HostWindow,
   Milestone,
+  ModelCall,
   PhaseMilestone,
+  StoreRead,
   ToolTally,
   UsageRow,
 } from "./rows.ts";
-
-// Host collection never yields delegate rows; they count with the host, as the Copilot notes do.
-const hostRoleOf = (role: UsageRow["role"]) =>
-  role === "subagent" ? "subagent" : "host";
 
 // A verifier-lead turn belongs to verification wherever the clock puts it, since its re-checks also run inside implementation and code review.
 const effectiveStageOf = (row: {
@@ -123,9 +118,8 @@ const foldHostRows = (
       !aliases.has(r.responseActor) &&
       aliases.size < room
     ) {
-      const serialKey = hostRoleOf(r.role);
-      serial[serialKey] += 1;
-      aliases.set(r.responseActor, `${r.role}-${serial[serialKey]}`);
+      serial[r.role] += 1;
+      aliases.set(r.responseActor, `${r.role}-${serial[r.role]}`);
     }
   }
 
@@ -143,7 +137,7 @@ const foldHostRows = (
 
   for (const r of rows) {
     const phase = phaseAt(phases, r.atMs);
-    const role = hostRoleOf(r.role);
+    const { role } = r;
     const agent = aliases.get(r.responseActor ?? "");
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
     const stage = effectiveStageOf(r);
@@ -222,34 +216,30 @@ const foldHostRows = (
         inputs.length > 0 &&
         inputs.every((r) => r.skipResponse === true && r.turns === 0);
 
-      const turns =
-        roleComplete && active.every((r) => r.turns !== undefined)
-          ? active.reduce((total, r) => total + (r.turns ?? 0), 0)
-          : undefined;
+      const turns = roleComplete ? activitySum(active, "turns") : undefined;
+      const countsTools = roleComplete && (active.length > 0 || callsOnly);
 
-      const toolCalls =
-        roleComplete &&
-        (active.length > 0 || callsOnly) &&
-        active.every((r) => r.toolCalls !== undefined)
-          ? active.reduce((total, r) => total + (r.toolCalls ?? 0), 0)
-          : undefined;
+      const toolCalls = countsTools
+        ? activitySum(active, "toolCalls")
+        : undefined;
 
-      const toolTurns =
-        roleComplete &&
-        (active.length > 0 || callsOnly) &&
-        active.every((r) => r.toolTurns !== undefined)
-          ? active.reduce((total, r) => total + (r.toolTurns ?? 0), 0)
-          : undefined;
+      const toolTurns = countsTools
+        ? activitySum(active, "toolTurns")
+        : undefined;
 
-      const labelled =
-        !inputs.some((r) => r.copilot) || group.agent !== undefined;
+      const evidence = mergeEvidence(
+        inputs.map((r) => r.evidence),
+        group.agent !== undefined
+      );
+
+      const labelled = !evidence || group.agent !== undefined;
 
       const precise = inputs.every((r) => r.depth !== undefined) && labelled;
 
       let maxDepth: number | undefined;
 
       if (
-        (roleComplete || inputs.every((r) => r.copilot)) &&
+        (roleComplete || inputs.every((r) => r.evidence)) &&
         precise &&
         group.role === "subagent"
       ) {
@@ -258,13 +248,6 @@ const foldHostRows = (
         for (const input of inputs) {
           maxDepth = Math.max(maxDepth, input.depth ?? 0);
         }
-      }
-
-      const copilot = mergeCopilot(inputs.map((r) => r.copilot));
-
-      if (copilot !== undefined && group.agent === undefined) {
-        copilot.actorCoverage = "partial";
-        copilot.lineageCoverage = "unknown";
       }
 
       const parents = new Set(
@@ -287,7 +270,7 @@ const foldHostRows = (
         ...(group.agent !== undefined && { agent: group.agent }),
         ...(group.advisor && { advisor: true as const }),
         ...(parent !== undefined && group.agent !== undefined && { parent }),
-        ...(copilot !== undefined && { copilot }),
+        ...(evidence && { evidence }),
         ...(!(group.phase === undefined) && { phase: group.phase }),
         role: group.role,
         ...(group.role === "subagent" && {
@@ -368,7 +351,7 @@ const foldHostResponses = (
 
   for (const row of result.rows) {
     // A skipped row of turns 0 is a call of another context: its tokens count, and it is no response.
-    if (row.role === "delegate" || (row.skipResponse && row.turns !== 0)) {
+    if (row.skipResponse && row.turns !== 0) {
       continue;
     }
 
@@ -465,18 +448,6 @@ const foldHostResponses = (
   return { responses: aggregates, agentsDropped, serial };
 };
 
-export const hostSessionId = (
-  platform: PlatformId | null,
-  env: (name: string) => string | undefined
-) => {
-  const adapter = platform ? USAGE_ADAPTERS[platform] : undefined;
-  const sessionId = adapter?.sessionEnv.map(env).find(Boolean);
-
-  return hasText(sessionId) && validSessionId(sessionId) !== null
-    ? sessionId
-    : undefined;
-};
-
 interface HostUsageInput {
   startMs: number;
   endMs: number;
@@ -484,14 +455,16 @@ interface HostUsageInput {
   env: (name: string) => string | undefined;
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
-  launches?: readonly LaunchRecord[];
-  sessionName?: string;
+  /** The launch records of the reported session, which name the role of each subagent. */
+  launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
   /** Spans of host sessions that other runs of the report already count; this read drops the rows inside them. */
   excludeWindows?: readonly HostWindow[] | undefined;
   /** Read this host session instead of the one the environment names; the same id checks apply. */
   sessionId?: string;
+  /** The model that a transcript without one ran on; absent for another session than the rendering host's. */
+  hostModel?: string | undefined;
   /** Labels earlier host sessions of the same report already used; this read numbers its labels after them. */
   aliasStart?: AliasSerials;
   /** Also fold the host rows by these phases, from the same read, into `roundRows`. */
@@ -504,33 +477,106 @@ export type HostSessionRead = HostUsageFacts & {
   roundRows?: HostUsageRow[];
 };
 
-type HostAdapters = Partial<
-  Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>
->;
+/** The user turns of a session that was read in full, by the stage they fall in. */
+const userTurnsOf = (
+  { userMessages, unavailable, notes }: StoreRead,
+  stages: readonly Milestone[]
+) => {
+  if (
+    !userMessages ||
+    unavailable !== undefined ||
+    Object.keys(notes?.host ?? {}).length > 0
+  ) {
+    return {};
+  }
 
-/** Runs the adapter once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
+  const userTurnsByStage: Partial<Record<HostStage, number>> = {};
+
+  for (const atMs of userMessages) {
+    const stage = stageAt(stages, atMs);
+    userTurnsByStage[stage] = (userTurnsByStage[stage] ?? 0) + 1;
+  }
+
+  return { userTurns: userMessages.length, userTurnsByStage };
+};
+
+/** The wall span of each agent whose prompt names a launched file. Only a store that dates the start of a message can give one. */
+const spansOf = (
+  agents: NonNullable<StoreRead["agents"]>,
+  calls: readonly ModelCall[],
+  own: LaunchScope | undefined
+) =>
+  agents.flatMap(({ id, launchPrompt }) => {
+    const files = new Set(
+      launchesIn(launchPrompt ?? "", own).map((launch) => launch.file)
+    );
+
+    const times = calls.flatMap(({ responseActor, firstAtMs, atMs }) =>
+      responseActor === id && firstAtMs !== undefined
+        ? [{ firstAtMs, atMs }]
+        : []
+    );
+
+    return files.size > 0 && times.length > 0
+      ? {
+          files: [...files],
+          startMs: Math.min(...times.map((time) => time.firstAtMs)),
+          endMs: Math.max(...times.map((time) => time.atMs)),
+        }
+      : [];
+  });
+
+/** Places the calls of one host session: the stage of each, and the Dispatch role that its agent was launched in. */
+export const placeCalls = (
+  read: StoreRead,
+  {
+    stages,
+    launches,
+    parentLaunches,
+  }: Pick<HostUsageInput, "stages" | "launches" | "parentLaunches">
+): HostUsageResult => {
+  const { calls, agents = [], response, unavailable, notes } = read;
+
+  const roles = new Map(
+    agents.map(({ id, launchPrompt }) => [
+      id,
+      dispatchRoleOf(launchPrompt, [launches, parentLaunches]),
+    ])
+  );
+
+  const spans = spansOf(agents, calls, launches);
+
+  return {
+    rows: calls.map((call) => ({
+      ...call,
+      stage: stageAt(stages, call.atMs),
+      ...(call.role === "subagent" && {
+        dispatchRole: roles.get(call.responseActor ?? "") ?? "unknown",
+      }),
+    })),
+    ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
+    ...(spans.length > 0 && { subagentSpans: spans }),
+    ...(response && { response }),
+    ...userTurnsOf(read, stages),
+    ...(unavailable !== undefined && { unavailable }),
+    ...(notes && { notes }),
+  };
+};
+
+/** Reads one host session's store once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
-  fsPort: HostUsageFs,
-  adapters: HostAdapters = USAGE_ADAPTERS
+  fsPort: HostUsageFs
 ): HostUsageResult => {
-  const {
-    sessionId: namedSession,
-    aliasStart,
-    roundPhases,
-    excludeWindows = [],
-    ...query
-  } = input;
+  const { sessionId: namedSession, excludeWindows = [], ...query } = input;
 
-  const adapter = platform ? adapters[platform] : undefined;
-
-  if (!adapter) {
+  if (platform === null) {
     return { rows: [], unavailable: "no adapter" };
   }
 
   const sessionId =
-    namedSession ?? adapter.sessionEnv.map(input.env).find(Boolean);
+    namedSession ?? sessionEnv(platform).map(input.env).find(Boolean);
 
   if (!hasText(sessionId)) {
     return { rows: [], unavailable: "no host id" };
@@ -544,31 +590,34 @@ export const readHostRaw = (
     return { rows: [], unavailable: "invalid session start" };
   }
 
+  // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
+  const owned = (row: UsageRow) =>
+    excludeWindows.some(
+      (window) =>
+        window.platform === platform &&
+        (window.hostId === sessionId || window.hostId === row.responseActor) &&
+        row.atMs >= window.startMs &&
+        row.atMs <= window.endMs
+    );
+
   try {
-    const result = adapter.read(
+    const read = readSessionTree(
+      platform,
       {
-        ...query,
         sessionId,
-        collectResponses: true,
+        startMs: query.startMs,
+        endMs: query.endMs,
+        home: query.home,
+        env: query.env,
+        hostModel: query.hostModel,
         budget: { remaining: MAX_TOTAL_BYTES },
       },
       fsPort
     );
 
-    // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
-    const owned = (row: UsageRow) =>
-      excludeWindows.some(
-        (window) =>
-          window.platform === platform &&
-          (window.hostId === sessionId ||
-            window.hostId === row.responseActor) &&
-          row.atMs >= window.startMs &&
-          row.atMs <= window.endMs
-      );
+    const placed = placeCalls(read, input);
 
-    return excludeWindows.length > 0
-      ? { ...result, rows: result.rows.filter((row) => !owned(row)) }
-      : result;
+    return { ...placed, rows: placed.rows.filter((row) => !owned(row)) };
   } catch (error) {
     return { rows: [], unavailable: readErrorReason(error) };
   }
@@ -635,7 +684,7 @@ export const foldHostUsage = (
 
     const roundRows = roundPhases
       ? foldHostRows(
-          res.rows.filter((r) => hostRoleOf(r.role) === "host"),
+          res.rows.filter((r) => r.role === "host"),
           roundPhases,
           hostComplete,
           subagentComplete,
@@ -648,13 +697,8 @@ export const foldHostUsage = (
       rows: folded.rows,
       ...(roundRows !== undefined && { roundRows }),
       aliasNext,
-      ...(hostComplete &&
-        res.userTurns !== undefined && { userTurns: res.userTurns }),
-      ...(hostComplete &&
-        res.userTurns !== undefined &&
-        res.userTurnsByStage !== undefined && {
-          userTurnsByStage: res.userTurnsByStage,
-        }),
+      ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
+      ...(res.userTurnsByStage && { userTurnsByStage: res.userTurnsByStage }),
       ...(!(subagentCount === undefined) && { subagentCount }),
       ...(!(maxSubagentDepth === undefined) && { maxSubagentDepth }),
       ...(!(unavailable === undefined) && { unavailable }),
@@ -673,18 +717,6 @@ export const foldHostUsage = (
   }
 };
 /* oxlint-enable eslint/complexity */
-
-export const readHostUsage = (
-  platform: PlatformId | null,
-  input: HostUsageInput,
-  fsPort: HostUsageFs,
-  adapters: HostAdapters = USAGE_ADAPTERS
-) =>
-  foldHostUsage(
-    platform,
-    input,
-    readHostRaw(platform, input, fsPort, adapters)
-  );
 
 export const nodeHostUsageFs: HostUsageFs = {
   list(dir) {
@@ -743,7 +775,16 @@ export const nodeHostUsageFs: HostUsageFs = {
       ? (data, maxBytes) =>
           zlib.zstdDecompressSync(data, { maxOutputLength: maxBytes })
       : null,
-  sqliteGenMetadata: (file) =>
-    readAgySqliteGenMetadata(file, { throwOnError: true }),
-  opencodeMessages: readOpencodeMessages,
+  readDb(file, use) {
+    // NOTE: SQLite reports a missing file without its native code.
+    fs.statSync(file);
+    const { DatabaseSync } = getSqlite();
+    const db = new DatabaseSync(file, { readOnly: true });
+
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  },
 };

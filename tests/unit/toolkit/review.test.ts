@@ -4,17 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { writeJsonAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { atomic } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   both,
   defined,
@@ -34,11 +33,9 @@ import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
 import {
   CLEAN,
   designSource,
-  dropProposedFix,
   fixture,
   planSource,
   report,
-  taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 
@@ -148,8 +145,8 @@ test("review rename retry: fan-out atomic write persists its value", async () =>
   const locks = failFirstRoundRenames(dir);
 
   try {
-    atomic(file, { cliWaveDone: true });
-    assert.deepEqual(f.read(1, "fanout.json"), { cliWaveDone: true });
+    writeJsonAtomic(file, { wave: "done" });
+    assert.deepEqual(f.read(1, "fanout.json"), { wave: "done" });
     assert.equal(locks.attempts.get(file), 2);
   } finally {
     locks.restore();
@@ -875,7 +872,7 @@ const PLAN_CEILING_OPTIONS =
 const CODE_CEILING_OPTIONS = "re-author|upgrade-review|extend|relax-split";
 
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
-  await appendRecords(f.session, record, f.deps);
+  await appendOne(f.session, record, f.deps);
 
 const openCeiling = async (f: ReviewFixture, review: string, ceiling: number) =>
   await addRecord(f, {
@@ -1059,6 +1056,7 @@ const seedCompletedRound = (
         reserve: false,
       },
     ],
+    mode: "full",
     scope: "Full review",
     startSeq,
     rulingSnapshot,
@@ -1200,7 +1198,7 @@ const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
     withFields({
       scope: text,
       requests: listOf(jsonObject),
-      confirmationOnly: flag,
+      mode: text,
     })
   );
 
@@ -1208,7 +1206,7 @@ const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
     metadata.scope.startsWith(`Re-review round ${round} (confirmation-only)`),
     metadata.scope
   );
-  assert.equal(metadata.confirmationOnly, true, metadata.scope);
+  assert.equal(metadata.mode, "confirmation", metadata.scope);
   assert.equal(metadata.requests.length, 1, metadata.scope);
   assert.equal(
     narrow(
@@ -1312,7 +1310,7 @@ const nativeBesideCli = async () => {
   const f = await fixture();
 
   worktreeRun(f);
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
 
@@ -1566,7 +1564,7 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: "native" };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = {};
 
     // Each checkout edit gives Git a new snapshot of the worktree target.
@@ -3411,6 +3409,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       const round = narrow(
         f.read(2, "round.json"),
         withFields({
+          mode: text,
           scope: text,
           roster: listOf(withFields({ slot: text, reserve: flag })),
         })
@@ -3423,10 +3422,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         assert.match(round.scope, /^Re-review round 2 \(full\)/u);
         assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
         assert.doesNotMatch(round.scope, /confirmation-only/u);
-        assert.equal(
-          narrow(f.read(2, "round.json"), jsonObject)["confirmationOnly"],
-          undefined
-        );
+        assert.equal(round.mode, "rereview");
         assert.match(defined(reads[0]).prompt, /### Review against/u);
         assert.match(
           defined(reads[0]).prompt,
@@ -3458,7 +3454,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("ruling", {
@@ -3531,7 +3527,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           },
         ],
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3759,7 +3755,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3828,7 +3824,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -4097,7 +4093,7 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
       ...first,
       generation: 1,
       scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-      confirmationOnly: true,
+      mode: "confirmation",
     });
     const second = narrow(f.read(2, "findings.json"), jsonObject);
     fs.writeFileSync(
@@ -4351,8 +4347,7 @@ const recordCleanupSkip = async (f: ReviewFixture) => {
   try {
     await appendCleanupCheckpoint(
       f.session,
-      "skip",
-      { head: INTEGRATION_HEAD },
+      INTEGRATION_HEAD,
       readManifest(f.session),
       f.deps
     );
@@ -4619,14 +4614,6 @@ const cleanupSummaryCases: {
     head: INTEGRATION_HEAD,
   },
   {
-    name: "a cleanup record from an earlier opening",
-    arrange: async (f) => {
-      await recordToolCleanup(f, CLEANUP_HEAD);
-      await openReviewIntegration(f);
-    },
-    head: INTEGRATION_HEAD,
-  },
-  {
     name: "no cleanup record",
     arrange: async () => {
       await Promise.resolve();
@@ -4820,15 +4807,6 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
   }
 });
 
-// SECTION: Saved findings from an earlier version
-
-const staleFinding = (id: string, severity: "MUST" | "SHOULD") =>
-  Object.fromEntries(
-    Object.entries(seededFinding(id, severity)).filter(
-      ([name]) => name !== "proposedFix"
-    )
-  );
-
 const runPlan = async (
   f: ReviewFixture,
   level: string,
@@ -4884,87 +4862,6 @@ const noteFile = (
 const hashOfPlan = (f: ReviewFixture) =>
   artifactHash("plan", fs.readFileSync(f.plan, "utf-8"));
 
-test("stale findings: --note is not appended when the saved round lacks proposedFix", async () => {
-  // Control: the same note on current findings appends.
-  {
-    const f = await fixture();
-
-    try {
-      seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
-      const result = await runPlan(f, "medium", ["--note", noteFile(f)]);
-
-      assert.equal(result.exit, 0);
-      assert.ok(
-        foldLedger(f.session).records.some(
-          (row) => row.key === `fix-review-lite:${PLAN_REVIEW}:1:1`
-        )
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  const f = await fixture();
-
-  try {
-    seedCompletedRound(f, 1, [staleFinding("R1-F001", "SHOULD")]);
-    const before = durableState(f);
-    const result = await runPlan(f, "medium", ["--note", noteFile(f)]);
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(f.launches.length, 0);
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: the refusal beats the ceiling and opens no escalation", async () => {
-  const f = await fixture();
-
-  try {
-    await seedAcceptedCeiling(f);
-    dropProposedFix(path.join(f.directory, "round-4", "findings.json"));
-    const before = durableState(f);
-    const result = await runPlan(f, "medium");
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(openCeilingRows(f).length, 0);
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: a resumed round whose pending payload lacks proposedFix is not finalized", async () => {
-  const f = await fixture();
-
-  try {
-    seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
-    seedRound(f, 2);
-
-    fs.writeFileSync(
-      path.join(f.directory, "round-2", "pending.json"),
-      JSON.stringify({
-        findings: [staleFinding("R2-F001", "SHOULD")],
-        failed: [],
-        escalations: [],
-      })
-    );
-    const before = durableState(f);
-    const result = await runPlan(f, "medium");
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(f.launches.length, 0);
-    assert.ok(
-      !fs.existsSync(path.join(f.directory, "round-2", "findings.json"))
-    );
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("review run --note at the ceiling appends the note and still returns the ceiling skeleton", async () => {
   const f = await fixture();
 
@@ -5010,31 +4907,6 @@ test("review run --note at the ceiling appends the note and still returns the ce
       ceilingSkeleton(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
     );
     assert.equal(openCeilingRows(f).length, 1);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a round file stores no turn target and no narrowed flag for a full round of a 20-task plan", async () => {
-  const f = await fixture();
-
-  try {
-    fs.writeFileSync(
-      f.plan,
-      taskPlan(
-        Array.from({ length: 20 }, (_, index) => [
-          `T${index + 1}`,
-          `Task ${index + 1}`,
-          "Keep it small.",
-        ])
-      )
-    );
-
-    const result = await f.call("plan", f.plan);
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    const round = narrow(f.read(1, "round.json"), jsonObject);
-    assert.equal("turnTarget" in round, false);
-    assert.equal("narrowed" in round, false);
   } finally {
     f.cleanup();
   }
@@ -5575,8 +5447,8 @@ test("review run grants a pending-rejection request slot added to a moved-target
         rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
         [
           { slot: "claude[0]", effort: "high" },
-          { slot: "copilot[0]", effort: "high" },
           { slot: "agy[0]", effort: "high" },
+          { slot: "copilot[0]", effort: "high" },
         ]
       );
     } finally {

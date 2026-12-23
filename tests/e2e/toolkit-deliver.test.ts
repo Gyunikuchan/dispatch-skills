@@ -4,10 +4,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import {
   assertMatchesSource,
@@ -305,6 +303,7 @@ const coverageRound = (
     cap: 3,
     level: "low",
     startSeq: 0,
+    mode: "full",
     scope: "Full review",
     spec: {
       path: path.join(r.root, "work.spec.md"),
@@ -327,6 +326,7 @@ const coverageRound = (
       slot,
       state: "done",
       text: '{"status":"CLEAN","findings":[]}',
+      responder: { slot, platform: "codex", model: null, native: false },
     });
   }
 

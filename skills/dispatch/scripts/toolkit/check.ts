@@ -4,25 +4,29 @@ import path from "node:path";
 
 import { errorMessage, strictlyWithin } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isRecord } from "../lib/json.ts";
+import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { hostOsOf } from "../lib/platform.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { stableValue } from "./domain/stable-value.ts";
-import { strictEvidence } from "./evidence.ts";
-import { treeOf, testedTree } from "./git.ts";
+import {
+  currentTree,
+  isCleanTree,
+  strictEvidence,
+  testedTree,
+} from "./evidence.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
-import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import { present } from "./narrow.ts";
-import { refuse, summaryWithItems, ToolError } from "./output.ts";
+import { appendRecords, withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
+import { refuse, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 // cmd.exe must receive the plan command without Node's argument quoting.
 const runShell = async (deps: CliDeps, command: string, cwd: string) =>
-  await (process.platform === "win32"
+  await (hostOsOf(deps) === "win32"
     ? deps.run(["cmd.exe", "/d", "/s", "/c", command], { cwd, verbatim: true })
     : deps.run(["sh", "-c", command], { cwd }));
 
@@ -161,8 +165,9 @@ interface CommandOutcome {
 /** Runs one plan command, or serves its stored pass, and appends one `evidence` record. A command's files are written before the ledger append, so a crash leaves at most an unreferenced file. */
 const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   const { session, deps, cwd, runId } = env;
-  const before = await testedTree(deps, session, cwd);
-  const clean = before === (await treeOf(deps, cwd));
+  const current = await currentTree(deps, session, cwd);
+  const before = current.testedTree;
+  const clean = isCleanTree(current);
 
   const reuse =
     env.reuseFrom && clean
@@ -177,7 +182,7 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     const result = await runShell(deps, command, cwd);
     const after = await testedTree(deps, session, cwd);
     const log = `$ ${command}\n${result.stdout}${result.stderr}`;
-    const stem = sha256(stableValue({ runId, command }));
+    const stem = sha256(sortedJson({ runId, command }));
     const logPath = path.join(checkEvidenceDir(session), `${stem}.log`);
     const file = path.join(checkEvidenceDir(session), `${stem}.json`);
 
@@ -215,34 +220,26 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     ...outcome,
   };
 
-  await appendRecords(
+  const { fold } = await appendRecords(
     session,
     [
       {
         kind: "evidence",
         by: "tool",
-        key: `evidence:${sha256(stableValue({ runId, ...ledgerData }))}`,
+        key: `evidence:${sha256(sortedJson({ runId, ...ledgerData }))}`,
         data: ledgerData,
       },
     ],
-    deps,
-    {
-      onCommit: (fold) => {
-        state.postFold = fold;
-      },
-    }
+    deps
   );
+
+  state.postFold = fold;
 
   state.executed += reuse ? 0 : 1;
   state.reused += reuse ? 1 : 0;
   state.records.push({ ...ledgerData, logPath });
 
-  state.warnings.push(
-    ...refreshEvidenceIndex(
-      session,
-      present(state.postFold, "the post-append fold")
-    )
-  );
+  state.warnings.push(...refreshEvidenceIndex(session, fold));
 };
 
 const openIntegration = async (ctx: HandlerContext) =>
@@ -335,11 +332,7 @@ const checkRunResult = (state: RunState) => {
 
 /** Runs every plan check once on the integration checkout, in plan order, and keeps going after a failure: the host needs every failed command, and a waiver excuses one command only. */
 export const checkRun = async (ctx: HandlerContext) => {
-  const { session, manifest, deps, values, args } = ctx;
-
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "check run takes only options");
-  }
+  const { session, manifest, deps, values } = ctx;
 
   const fold = foldLedger(session);
   const { checks } = loadPlan(fold, manifest);
@@ -358,10 +351,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   const integration = await openIntegration(ctx);
 
   // A dirty start gives every command evidence that `dirty` rejects, so the run refuses before it spends the time.
-  if (
-    (await testedTree(deps, session, integration.path)) !==
-    (await treeOf(deps, integration.path))
-  ) {
+  if (!isCleanTree(await currentTree(deps, session, integration.path))) {
     refuse(
       "integration-dirty",
       "check run refused: the integration checkout holds uncommitted work; commit or discard it, then rerun"

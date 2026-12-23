@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { requestAliases } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
@@ -23,6 +22,7 @@ import {
   collectFindings,
   matchFinding,
   parseReport,
+  requestAliases,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
   IMPACTS,
@@ -47,13 +47,8 @@ const report = (findings: unknown[], status = "FINDINGS") =>
 
 const unknownTags = ["custom-tag", "unrecognized-label", "vendor-tag"] as const;
 
-const failure = (text: string, truncated = false) => {
-  const result = parseReport({
-    kind: "code",
-    source: "codex[0]",
-    text,
-    truncated,
-  });
+const failure = (text: string) => {
+  const result = parseReport({ kind: "code", source: "codex[0]", text });
 
   return result.ok ? null : result.failure.kind;
 };
@@ -849,14 +844,14 @@ test("malformed reports fail with a bounded classified failure", () => {
     assert.ok(Date.now() - started < 2000, "malformed replies exceeded budget");
   }
 
-  // delegates-one-report-parse: failures are empty output, refusal, truncation, uncovered scope
+  // delegates-one-report-parse: failures are empty output, refusal, uncovered scope
   // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
   {
     assert.equal(failure("   "), "empty-output");
     assert.equal(failure("I'm unable to help with reviewing this."), "refusal");
     assert.equal(
-      failure('{"status":"FINDINGS","findings":[{"sev', true),
-      "truncated"
+      failure('{"status":"FINDINGS","findings":[{"sev'),
+      "uncovered-scope"
     );
     assert.equal(failure("Looks fine to me."), "uncovered-scope");
     assert.equal(failure(report([finding()], "CLEAN")), "uncovered-scope");
@@ -959,7 +954,6 @@ test("malformed reports fail with a bounded classified failure", () => {
       "uncovered-scope"
     );
     const cut = report([unknown()]).slice(0, -12);
-    assert.equal(failure(cut, true), "truncated");
     assert.equal(failure(cut), "uncovered-scope");
     assert.equal(
       failure("I'm unable to help with reviewing this robustness tag."),
@@ -1047,8 +1041,8 @@ test("loose locus marks only the loose locus and never matches by location", () 
     );
     assert.equal(failure(report([finding(loose)], "CLEAN")), "uncovered-scope");
     assert.equal(
-      failure(report([finding(loose)]).slice(0, -12), true),
-      "truncated"
+      failure(report([finding(loose)]).slice(0, -12)),
+      "uncovered-scope"
     );
   }
 

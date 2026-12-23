@@ -1,12 +1,28 @@
-// OS facts and the recorded-host orchestrator.
+// OS facts and the recorded host.
 // Pure over injected getters; `currentOs()` binds the real process.
 
 import fs from "node:fs";
 import nodeOs from "node:os";
 import path from "node:path";
 
-import { isPlatformId, modelEnv, sandboxedEnv } from "./platform-registry.ts";
+import { hostSandbox, modelEnv } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
+
+const XDG_DEFAULTS = {
+  data: ".local/share",
+  cache: ".cache",
+  state: ".local/state",
+} as const;
+
+/** One XDG base directory: its override when set, else its default under `home`. */
+export const xdgDir = (
+  kind: keyof typeof XDG_DEFAULTS,
+  home: string,
+  override: string | undefined
+) =>
+  override === undefined || override === ""
+    ? `${home}/${XDG_DEFAULTS[kind]}`
+    : override;
 
 /** XDG base-dir overrides that are set; omitted entirely when none are. */
 const xdgOverrides = (env: EnvGet) => {
@@ -117,60 +133,27 @@ export const currentOs: () => OsEnv = () => {
   });
 };
 
-// SECTION: Orchestrator
-
-export interface Orchestrator {
-  platform: PlatformId;
-  model: string | null;
-}
+// SECTION: Host
 
 /** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. Lives here, not in `cli.ts`: `contracts.ts` imports `brief.ts`, so `brief.ts` cannot value-import the CLI. */
 export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
   deps.hostOs ?? process.platform;
 
-/** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
-export const launchLine = (
-  models: readonly string[],
-  effort: string | null
-) => {
-  const effortText =
-    effort !== null && effort !== "" ? `effort ${effort}` : "no effort set";
+/** The host model that the environment names. */
+export const hostModel = (host: PlatformId, env: EnvGet) =>
+  modelEnv(host).map(env).find(Boolean);
 
-  const [first, ...rest] = models;
+/** The way out of the host sandbox that the environment marks, or null when platform delegates can start. */
+export const hostSandboxHelp = (host: PlatformId, env: EnvGet) => {
+  const sandbox = hostSandbox(host);
 
-  if (first === undefined) {
-    return `launch: no model configured, ${effortText}`;
-  }
-
-  return `launch: model ${first}, ${effortText}${rest.map((m) => `, else ${m}`).join("")}`;
-};
-
-/** First-model summary form of `launchLine`, with a fallback count when more models exist. */
-export const summaryLaunch = (
-  models: readonly string[],
-  effort: string | null
-) =>
-  models.length <= 1
-    ? launchLine(models, effort)
-    : `${launchLine(models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
-
-/** The orchestrator for a recorded host, or null when the value is not a PlatformId; env supplies only the model. */
-export const orchestratorFor = (host: unknown, env: EnvGet) => {
-  if (typeof host !== "string" || !isPlatformId(host)) {
+  if (!sandbox) {
     return null;
   }
 
-  return {
-    platform: host,
-    model:
-      modelEnv(host)
-        .map((name) => env(name))
-        .find(Boolean) ?? null,
-  };
-};
-
-/** True when the host's environment marks a sandbox that blocks platform delegates. */
-export const hostSandboxed = (host: PlatformId, env: EnvGet) =>
-  sandboxedEnv(host).some(([name, value]) =>
+  return sandbox.env.some(([name, value]) =>
     value === null ? Boolean(env(name)) : env(name) === value
-  );
+  )
+    ? sandbox.help
+    : null;
+};

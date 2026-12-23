@@ -176,15 +176,22 @@ const lintIds = (
   return blocks;
 };
 
-// NOTE: mirrors `STATUS_LINE` in `artifacts.ts`; `lint run --confirm` checks the stamped hash, so drift cannot move the governed hash silently.
-const SPEC_STATUS_LINE = /^> \*\*Status:\*\*.*/mu;
+/** The spec around its header `> **Status:**` line, which stands before the first `##` heading; null without one. */
+export const splitSpecStatus = (source: string) => {
+  const [head = ""] = source.split(/^(?=## )/mu);
+  const line = /^> \*\*Status:\*\*.*/mu.exec(head);
+
+  return (
+    line && {
+      before: source.slice(0, line.index),
+      status: line[0],
+      after: source.slice(line.index + line[0].length),
+    }
+  );
+};
 
 /** The status text that records the user's confirmation. */
 export const specApproval = (quote: string) => `approved by user — "${quote}"`;
-
-/** The header `> **Status:**` line (before the first `##` heading), if any. */
-export const specStatusLine = (source: string) =>
-  SPEC_STATUS_LINE.exec(source.split(/^(?=## )/mu)[0] ?? "")?.[0];
 
 /** The source with its header Status line replaced by the approval stamp. */
 export const withSpecApproval = (
@@ -192,10 +199,11 @@ export const withSpecApproval = (
   quote: string,
   date: string
 ) => {
-  const [head = "", ...sections] = source.split(/^(?=## )/mu);
-  const stamp = `> **Status:** ${specApproval(quote)} (${date})`;
+  const parts = splitSpecStatus(source);
 
-  return head.replace(SPEC_STATUS_LINE, () => stamp) + sections.join("");
+  return parts === null
+    ? source
+    : `${parts.before}> **Status:** ${specApproval(quote)} (${date})${parts.after}`;
 };
 
 /** Parses and lints a spec; any defect fails the parse. Prose is not scanned for IDs. */
@@ -224,7 +232,7 @@ export const parseSpec = (source: string) => {
     }
   }
 
-  if (specStatusLine(source) === undefined) {
+  if (splitSpecStatus(source) === null) {
     defects.push(
       lint(
         "missing-status",

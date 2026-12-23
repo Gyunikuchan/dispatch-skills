@@ -60,14 +60,14 @@ export interface WalkthroughView {
   specPath: string;
   specHash: string;
   planPath: string;
-  planHash?: string;
-  repositoryRoot?: string;
+  planHash: string;
+  repositoryRoot: string;
   designPath?: string;
   designHash?: string;
-  risk?: string;
+  risk: string;
   /** The plan `Risk` text after the tier and an em dash. */
   riskReason?: string;
-  verificationContext?: VerificationContext;
+  verificationContext: VerificationContext;
   delivered: {
     integrated: number;
     total: number;
@@ -78,18 +78,17 @@ export interface WalkthroughView {
     branch: string;
     ref: string;
   } | null;
-  glance?: { what: string; how?: string; visuals?: string } | null;
+  glance: { what: string; visuals: string } | null;
   /** Parent-design visuals used only when the bound plan has no At a Glance visuals. */
-  visuals?: string;
-  focus?: {
-    bullets?: readonly { text: string; evidence: string }[];
+  visuals: string;
+  focus: {
+    bullets: readonly { text: string; evidence: string }[];
     visual?: string;
   } | null;
-  tasks?: readonly {
+  tasks: readonly {
     id: string;
     title: string;
     outcome: string;
-    behaviour?: readonly string[];
   }[];
   statuses: readonly Status[];
   changes: readonly {
@@ -117,7 +116,7 @@ export interface WalkthroughView {
   }[];
   reviewRows: readonly ReviewRow[];
   reviewRounds: readonly RoundLink[];
-  reviewFixes?: readonly ReviewFixReport[];
+  reviewFixes: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
   runtimeProof?: ProofView;
   testCleanup?: {
@@ -316,15 +315,23 @@ const claimIssue = (row: ClaimRow) =>
 const fold = (summary: string, body: readonly string[]) =>
   body.length ? ["", ...foldDetails(summary, body)] : [];
 
-/** True when the proof still holds a failed or unproved claim, an open re-check, an unresolved concern or an unaddressed fix. */
-const proofHasOpenItems = (proof: ProofView | undefined) =>
-  proof !== undefined &&
-  (proof.rows.some(
-    (row) => row.grade === "failed" || row.grade === "not proved"
-  ) ||
-    proof.rechecks.length > 0 ||
-    proof.concerns.some((concern) => !concern.disposition) ||
-    proof.fixes.some((fix) => fix.state === "unaddressed"));
+/** What a proof leaves open: each failed or unproved claim, unresolved concern, open re-check and unaddressed fix. */
+const openProofItems = ({ rows, concerns, rechecks, fixes }: ProofView) => [
+  ...rows.flatMap(({ id, grade }) =>
+    grade === "failed" || grade === "not proved"
+      ? [`${grade === "failed" ? "Failed" : "Unproved"} claim ${line(id)}`]
+      : []
+  ),
+  ...concerns.flatMap(({ id, disposition }) =>
+    disposition ? [] : [`Unresolved concern ${line(id)}`]
+  ),
+  ...rechecks.map(({ cycle }) => `Open re-check of cycle ${cycle}`),
+  ...fixes.flatMap(({ commit, state }) =>
+    state === "unaddressed"
+      ? [`Unaddressed fix ${line(commit).slice(0, 12)}`]
+      : []
+  ),
+];
 
 const codeList = (items: readonly string[]) => items.map(proofCode).join(" · ");
 
@@ -486,18 +493,13 @@ const proofSection = (
   ];
 };
 
-/** The standalone file for records of another tree; it claims no automated check unless the caller passes the plan checks. */
-export const renderVerificationSummary = (
-  proof: ProofView,
-  verificationContext?: VerificationContext
-) =>
+/** The standalone file for records of another tree; the plan checks ran on this one, so it claims no automated check. */
+export const renderVerificationSummary = (proof: ProofView) =>
   `${[
     "# Verification summary",
     "",
     "- **Target:** other tree (working tree or named revision)",
-    ...proofSection(proof, {
-      ...(verificationContext && { verificationContext }),
-    }),
+    ...proofSection(proof),
   ].join("\n")}\n`;
 
 const reviewFixFindings = (fix: ReviewFixReport) =>
@@ -588,7 +590,6 @@ const exceptionSection = (
 
 // oxlint-disable-next-line eslint/complexity -- focus branches per escalation bucket, review-row state, and fix presence.
 const reviewFocus = (view: WalkthroughView) => {
-  const tier = view.risk ?? "low";
   const attention: string[] = [];
 
   for (const item of view.openEscalations) {
@@ -638,39 +639,20 @@ const reviewFocus = (view: WalkthroughView) => {
     );
   }
 
-  const proof = view.runtimeProof;
-  const see = ` — see ${VERIFICATION_TITLE}`;
+  if (view.runtimeProof) {
+    const { limits } = view.runtimeProof;
 
-  for (const row of proof?.rows ?? []) {
-    if (row.grade === "failed" || row.grade === "not proved") {
-      const label = row.grade === "failed" ? "Failed" : "Unproved";
-      attention.push(`- ${label} claim ${line(row.id)}${see}`);
-    }
+    attention.push(
+      ...[
+        ...openProofItems(view.runtimeProof),
+        ...(limits.length > 0
+          ? [`Runtime limits recorded (${limits.length})`]
+          : []),
+      ].map((item) => `- ${item} — see ${VERIFICATION_TITLE}`)
+    );
   }
 
-  for (const concern of proof?.concerns ?? []) {
-    if (!concern.disposition) {
-      attention.push(`- Unresolved concern ${line(concern.id)}${see}`);
-    }
-  }
-
-  for (const recheck of proof?.rechecks ?? []) {
-    attention.push(`- Open re-check of cycle ${recheck.cycle}${see}`);
-  }
-
-  for (const fix of proof?.fixes ?? []) {
-    if (fix.state === "unaddressed") {
-      attention.push(
-        `- Unaddressed fix ${line(fix.commit).slice(0, 12)}${see}`
-      );
-    }
-  }
-
-  if (proof !== undefined && proof.limits.length > 0) {
-    attention.push(`- Runtime limits recorded (${proof.limits.length})${see}`);
-  }
-
-  for (const fix of view.reviewFixes ?? []) {
+  for (const fix of view.reviewFixes) {
     if (fix.status !== "re-reviewed") {
       attention.push(
         `- Review fix ${reviewFixFindings(fix)}: ${fix.status} — see Deviations & Follow-ups`
@@ -724,7 +706,7 @@ const reviewFocus = (view: WalkthroughView) => {
   }
 
   const reason = line(view.riskReason) ? ` — ${line(view.riskReason)}` : "";
-  const head = `- **Merge risk:** ${tier}${reason}`;
+  const head = `- **Merge risk:** ${view.risk}${reason}`;
 
   const lines = attention.length
     ? [head, ...attention.map((item) => `  ${item}`)]
@@ -809,14 +791,15 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const exceptionCount =
     statuses.filter(
       (row) => row.state !== "verified" && row.state !== "inspected"
-    ).length + Number(proofHasOpenItems(view.runtimeProof));
+    ).length +
+    Number(
+      view.runtimeProof !== undefined &&
+        openProofItems(view.runtimeProof).length > 0
+    );
 
   const href = (artifact: string) =>
     toPosixPath(
-      path.relative(
-        fromDir,
-        path.resolve(view.repositoryRoot ?? fromDir, artifact)
-      )
+      path.relative(fromDir, path.resolve(view.repositoryRoot, artifact))
     );
 
   const planHref = href(view.planPath);
@@ -828,10 +811,9 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
 
   let plannedVisual = "";
 
-  if (view.glance?.visuals !== undefined && view.glance?.visuals !== "") {
+  if ((view.glance?.visuals ?? "") !== "") {
     plannedVisual = `See [plan visuals](${planHref}#at-a-glance).`;
   } else if (
-    view.visuals !== undefined &&
     view.visuals !== "" &&
     view.designPath !== undefined &&
     view.designPath !== ""
@@ -871,7 +853,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     "",
   ];
 
-  const tasks = view.tasks ?? [];
+  const { tasks } = view;
 
   const actionLabel: Record<
     WalkthroughView["changes"][number]["action"],
@@ -955,9 +937,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     ...(view.runtimeProof
       ? proofSection(view.runtimeProof, {
           foldMetadata: true,
-          ...(view.verificationContext && {
-            verificationContext: view.verificationContext,
-          }),
+          verificationContext: view.verificationContext,
         })
       : [
           ...testedLines(undefined, view.verificationContext),
@@ -975,7 +955,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     ...view.unplannedPaths.map(
       (unplanned) => `- Deviation: unplanned change ${line(unplanned)}`
     ),
-    ...(view.reviewFixes ?? []).map(
+    ...view.reviewFixes.map(
       (fix) =>
         `- Deviation: review fix ${reviewFixFindings(fix)}: ${fix.status}; commit ${line(fix.commit).slice(0, 12)}; paths ${fix.paths.length ? fix.paths.map(line).join(", ") : "none"}`
     )

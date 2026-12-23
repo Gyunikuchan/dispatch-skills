@@ -4,14 +4,12 @@ import path from "node:path";
 
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   loadPlan,
   taskSection,
 } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { appendOne } from "../../../helpers/append-one.ts";
 import {
   defined,
   flag,
@@ -84,7 +82,7 @@ export const RoundFile = withFields({
   target: withFields({ base: text, head: text }),
   coverage: optional(text),
   coverageUse: optional(text),
-  narrowed: optional(flag),
+  mode: text,
 });
 
 export const FindingsFile = withFields({
@@ -250,7 +248,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = {};
     f.deps.delegate = async () => {
       await Promise.resolve();
@@ -259,7 +257,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     };
   } else {
     writeConfig(f, ["claude"], "native-model", { targets: 1, rounds });
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true };
     answerWith(f, CLEAN);
   }
@@ -364,7 +362,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     round: number,
     seq: number
   ) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "note",
@@ -485,7 +483,7 @@ export const coverageReview = async (rounds: number) => {
         .map((slot) => slot.slot)
         .toSorted(),
     accept: async (id: string) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "ruling",

@@ -2,12 +2,13 @@ import os from "node:os";
 
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
-import type { LaunchRecord, LaunchScope } from "../lib/usage/dispatch-role.ts";
+import { hostModel } from "../lib/platform.ts";
+import { hostSessionId } from "../lib/session.ts";
+import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import {
   readHostRaw,
   nodeHostUsageFs,
   foldHostUsage,
-  hostSessionId,
 } from "../lib/usage/index.ts";
 import type { AliasSerials } from "../lib/usage/index.ts";
 import { readErrorReason } from "../lib/usage/read.ts";
@@ -17,6 +18,7 @@ import type {
   HostUsageResult,
   HostUsageFacts,
   HostUsageRow,
+  HostUnavailable,
   Milestone,
   PhaseMilestone,
 } from "../lib/usage/rows.ts";
@@ -29,32 +31,21 @@ import { mergeModelUsage, billedTokens } from "./domain/usage-math.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
-// A transcript of another host session must not take its model from the rendering host's model variables.
-const RENDERING_HOST_MODEL_ENV: ReadonlySet<string> = new Set([
-  "ANTIGRAVITY_MODEL",
-  "GEMINI_MODEL",
-]);
-
 type HostInput = Parameters<typeof readHostRaw>[1];
 
 const hostUsageInput = (
   deps: CliDeps,
-  input: Omit<HostInput, "home" | "env"> & { otherSession?: true }
+  input: Omit<HostInput, "home" | "env">
 ): HostInput => {
-  const { otherSession, ...query } = input;
-
   const home =
     (process.platform === "win32"
       ? (deps.env["USERPROFILE"] ?? deps.env["HOME"])
       : (deps.env["HOME"] ?? deps.env["USERPROFILE"])) ?? os.homedir();
 
   return {
-    ...query,
+    ...input,
     home,
-    env: (name) =>
-      otherSession === true && RENDERING_HOST_MODEL_ENV.has(name)
-        ? undefined
-        : deps.env[name],
+    env: (name) => deps.env[name],
   };
 };
 
@@ -246,8 +237,14 @@ const hostSessionsOf = (
   return { order, owner, envSession: withEnv ? envSession : undefined };
 };
 
-const UNREAD_REASON =
-  /^(?:host id file missing|zstd unavailable|transcript over size cap|read-error:.+)$/u;
+/** The reasons that lose no recorded work: the read did not start, or the transcript holds no usage. */
+const NOTHING_LOST: ReadonlySet<HostUnavailable> = new Set([
+  "no adapter",
+  "no host id",
+  "invalid host id",
+  "invalid session start",
+  "no usage records",
+]);
 
 /** One host session's read: its window end, its raw result, and the facts of a session that cannot be read at all. */
 interface HostSlot {
@@ -283,8 +280,7 @@ interface HostRun {
   startMs: number;
   stages: readonly Milestone[];
   phases: readonly PhaseMilestone[];
-  launches: readonly LaunchRecord[];
-  sessionName: string;
+  launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
   /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows: readonly HostWindow[] | undefined;
@@ -304,15 +300,18 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
       stages: run.stages,
       phases: run.phases,
       launches: run.launches,
-      sessionName: run.sessionName,
       parentLaunches: run.parentLaunches,
       excludeWindows: run.excludeWindows,
       ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
-      ...(session.kind === "known" &&
-        session.id !== undefined && {
-          sessionId: session.id,
-          otherSession: true as const,
-        }),
+      // NOTE: the rendering host's model variables name no model of another host session.
+      ...(session.kind === "known" && session.id !== undefined
+        ? { sessionId: session.id }
+        : {
+            hostModel:
+              session.platform === null
+                ? undefined
+                : hostModel(session.platform, (name) => run.deps.env[name]),
+          }),
     });
 
   const readRaw = (session: HostSession, endMs: number): HostUsageResult => {
@@ -509,7 +508,7 @@ const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
       session.kind === "unread" ||
       (session.idCaptured &&
         facts.unavailable !== undefined &&
-        UNREAD_REASON.test(facts.unavailable) &&
+        !NOTHING_LOST.has(facts.unavailable) &&
         !facts.rows.some((row) => row.role === "host"))
   ).length;
 
@@ -571,7 +570,13 @@ export const readHosts = (
   const { order, owner, envSession } = hostSessionsOf(
     session,
     captures,
-    { platform, id: hostSessionId(platform, (name) => run.deps.env[name]) },
+    {
+      platform,
+      id:
+        platform === null
+          ? undefined
+          : hostSessionId(platform, (name) => run.deps.env[name]),
+    },
     envOnly
   );
 

@@ -14,10 +14,8 @@ import {
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   renderFindingsFile,
   renderFindingsSection,
@@ -26,6 +24,7 @@ import {
   rulingReview,
   rulingsTemplate,
 } from "../../../skills/dispatch/scripts/toolkit/review-findings.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
@@ -56,8 +55,6 @@ const fixture = () => {
     repositoryRoot: root,
     sessionTitle: "Review findings",
     createdAt: "2026-10-28T00:00:00.000Z",
-    lastUsedAt: "2026-10-28T00:00:00.000Z",
-    location: "workspace",
   };
 
   createSessionDb(session, { manifest: { ...manifest } });
@@ -93,7 +90,7 @@ const addRound = (
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(
     path.join(directory, "round.json"),
-    JSON.stringify({ round, generation, cap: 2, roster })
+    JSON.stringify({ round, generation, mode: "full", cap: 2, roster })
   );
   fs.writeFileSync(
     path.join(directory, "findings.json"),
@@ -1098,9 +1095,9 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
       },
     }));
 
-    const appendRecordsResult = await appendRecords(f.session, filled, deps);
+    const { results } = await appendRecords(f.session, filled, deps);
 
-    assert.equal(appendRecordsResult.seq, 2);
+    assert.equal(results.at(-1)?.seq, 2);
     const initial = defined(filled[0]);
 
     const later = {
@@ -1117,7 +1114,7 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
       reason: "key-conflict",
     });
 
-    const appendRecordsResult2 = await appendRecords(
+    const appendRecordsResult2 = await appendOne(
       f.session,
       { ...later, key: `${later.key}:2` },
       deps

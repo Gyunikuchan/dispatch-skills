@@ -20,8 +20,8 @@ import {
   generatedPaths,
   owedSyncReview,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -31,8 +31,12 @@ import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { completionNote } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  binding,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   dictionaryOf,
@@ -78,7 +82,7 @@ test("status report exposes bindings approval gate open escalations without a le
       data: unknown,
       by = "orchestrator"
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, key, data, by, ...(by === "user" && { quote: "approved" }) },
         f.deps
@@ -88,7 +92,7 @@ test("status report exposes bindings approval gate open escalations without a le
       spec: "mission.spec.md",
       plan: "work.plan.md",
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await append("confirm", "confirm", { spec: hashes.spec }, "user");
     await append("approval", "approval", hashes, "user");
     await append("level", "level", { level: "high" });
@@ -132,7 +136,7 @@ test("status report exposes bindings approval gate open escalations without a le
     const report = await run();
     assert.equal(report.level, "high");
     // The stored bind holds hashes, yet `bound` lists the paths only.
-    assert.deepEqual(latest(foldLedger(f.session), "bind")?.data.hashes, {
+    assert.deepEqual(binding(foldLedger(f.session))?.hashes, {
       spec: hashes.spec,
       plan: hashes.plan,
     });
@@ -275,7 +279,7 @@ test("status retains missing automated criteria for manual completions and waive
     };
 
     const waive = async (command: string) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "waiver",
@@ -706,9 +710,11 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
           JSON.stringify({
             round,
             generation: 1,
+            mode: "full",
             cap: 2,
             roster: [],
             startSeq: 0,
+            rulingSnapshot: "[]",
           })
         );
         fs.writeFileSync(
@@ -797,8 +803,10 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         round: 1,
         generation: 1,
         cap: 1,
+        mode: "full",
         scope: "Full review",
         startSeq: 0,
+        rulingSnapshot: "[]",
         spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
         target: { base: "b", head: "h" },
         roster,
@@ -1107,7 +1115,7 @@ test("compact status reports plan-pending before binding, including an empty led
   }
 });
 
-test("cleanup checkpoints bind to their opening and require a clean descendant and intact proof", async () => {
+test("cleanup checkpoints require a clean descendant of the integration base and intact proof", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1135,25 +1143,22 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
 
     const dest = { path: f.root, branch: "main" };
 
-    const open = async (key: string) =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          key,
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: relative,
-            branch: "integration",
-            base,
-            dest,
-          },
+    const opening = await appendOne(
+      f.session,
+      {
+        kind: "integrate",
+        key: "opened",
+        by: "tool",
+        data: {
+          phase: "opened",
+          path: relative,
+          branch: "integration",
+          base,
+          dest,
         },
-        f.deps
-      );
-
-    const opening = await open("opened-first");
+      },
+      f.deps
+    );
 
     let head = first;
     let dirty = false;
@@ -1167,12 +1172,14 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
       if (args[0] === "rev-parse") {
         stdout = args[1] === "HEAD" ? head : tree;
       } else if (args[0] === "diff") {
-        stdout = args.includes("--no-renames")
+        const renamed = args.includes("--no-renames")
           ? "src/former.ts\0docs/renamed.md\0"
           : "docs/renamed.md\0";
+
+        stdout = args.filter((arg) => arg === base).length > 1 ? "" : renamed;
       } else if (args[0] === "merge-base") {
         exit = diverged ? 1 : 0;
-      } else if (args[0] === "--no-optional-locks") {
+      } else if (args[0] === "status") {
         stdout = dirty ? "?? dirty.md\n" : "";
       } else {
         assert.fail(JSON.stringify(args));
@@ -1259,8 +1266,6 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     dirty = true;
     assert.equal(await status(), "unbound");
     dirty = false;
-    await open("opened-next");
-    assert.equal(await status(), "unbound");
     head = base;
     await checkpoint("skip", { head: base });
     assert.deepEqual(
@@ -1295,7 +1300,7 @@ test("compact status points to the active round as history grows and rejects unr
       data: JsonObject,
       by = "tool"
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
         f.deps
@@ -1305,7 +1310,7 @@ test("compact status points to the active round as history grows and rejects unr
       spec: "mission.spec.md",
       plan: "work.plan.md",
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await append("level", "level", { level: "low" });
     await append("confirm", "confirm", { spec: hashes.spec }, "user");
     const relative = ".state/worktrees/integration";
@@ -1388,6 +1393,8 @@ test("compact status points to the active round as history grows and rejects unr
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -1533,7 +1540,9 @@ test("compact status points to the active round as history grows and rejects unr
     const statusResult3 = await status(true);
 
     assert.deepEqual(unreadableView(statusResult3.value), unreadable);
-    write(`${prefix}/gen-1/fanout.json`, { reserveUsedBy: slot });
+    write(`${prefix}/gen-1/fanout.json`, {
+      reserve: { owner: slot, state: "claimed" },
+    });
     const statusResult4 = await status(true);
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -1623,16 +1632,6 @@ test("compact status points to the active round as history grows and rejects unr
     });
     fs.unlinkSync(path.join(f.session, findingsFile));
 
-    write(roundFile, { ...metadata, round: 20, pins: undefined });
-    const statusResult10 = await status(true);
-
-    assert.deepEqual(statusResult10.value, {
-      next: "inspect",
-      reason: "arguments-unavailable",
-      action: "arguments",
-      round: roundFile,
-      cleanup: "unbound",
-    });
     write(roundFile, { ...metadata, round: 20, pins: ["codex"] });
     const statusResult11 = await status(true);
 
@@ -1680,7 +1679,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await appendRecords(
     f.session,
     {
@@ -1787,7 +1786,7 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -1850,7 +1849,16 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    const unmergedQuery = ["git", "diff", "--name-only", "--diff-filter=U"];
+    const unmergedQuery = [
+      "git",
+      "diff",
+      "--name-only",
+      "--diff-filter=U",
+      "--no-renames",
+      "-z",
+      "--",
+    ];
+
     let expectedCalls: string[][] = [];
 
     if (terminal.startsWith("sync-")) {
@@ -2174,10 +2182,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         action: "approval",
       });
 
-      const hashes = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await appendRecords(
         f.session,
@@ -2353,7 +2358,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -2749,7 +2754,7 @@ const checkEscapingWriterPath = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -2919,7 +2924,7 @@ const checkEscapingIntegrationPath = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -3058,7 +3063,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -3141,6 +3146,8 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         level: "low",
         pins: null,
         startSeq: 0,
+        rulingSnapshot: "[]",
+        mode: "full",
         scope: "Full review",
         spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
         artifacts: hashes,
@@ -3183,6 +3190,8 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3253,7 +3262,7 @@ test("compact status reports gate-blocked in open integration before review roun
       },
       f.deps
     );
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -3302,7 +3311,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
       return Promise.resolve({ exit: 0, stdout, stderr: "" });
     };
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -3327,6 +3336,8 @@ test("compact status reports state-unreadable when a saved review round has a mi
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: {
         path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
@@ -3870,7 +3881,7 @@ const syncFixture = async (plan = PLAN) => {
     data: JsonObject,
     by = "tool"
   ) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
       f.deps
@@ -3881,7 +3892,7 @@ const syncFixture = async (plan = PLAN) => {
     plan: "work.plan.md",
   });
 
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
   await append("level", "level", { level: "low" });
   await append("confirm", "confirm", { spec: hashes.spec }, "user");
@@ -3935,6 +3946,8 @@ const syncFixture = async (plan = PLAN) => {
     level: "low",
     pins: null,
     startSeq: 0,
+    rulingSnapshot: "[]",
+    mode: "full",
     scope: "Full review",
     spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
     artifacts: hashes,
@@ -3958,6 +3971,7 @@ const syncFixture = async (plan = PLAN) => {
     put(`${round}/round.json`, {
       ...metadata,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
     });
     put(`${round}/findings.json`, {
       review: "code-integration",
@@ -3980,6 +3994,7 @@ const syncFixture = async (plan = PLAN) => {
       ...metadata,
       round: n,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
       target: { base: SYNC.base, head: script.head },
     });
 
@@ -5351,29 +5366,33 @@ test("increments are compatible only when each side admits the other and neither
   assert.deepEqual(incompatible(everyone, "I01", ["I02"]), []);
 });
 
-const relations = (joins: string, conflicts: string) => ({
-  "Parallel with": joins,
-  "Conflicts with": conflicts,
-});
+const omitField = (source: string, id: string, field: string) =>
+  source.replace(
+    new RegExp(`(### ${id} [\\s\\S]*?)- ${field}: .*\\n`, "u"),
+    "$1"
+  );
 
-test("a Parallel with that is omitted or malformed makes the pair incompatible, and an omitted Conflicts with reads as none", () => {
-  const design = {
-    increments: [],
-    details: {
-      I01: relations("all", "none"),
-      I02: relations("all", "none"),
-      I03: { "Parallel with": "all" },
-      I04: relations("soon", "none"),
-      I05: relations("all", "all"),
-      I06: { "Parallel safety": "Safe" },
-      I07: relations("I01, I02", "none"),
-    },
-  };
+test("an omitted Parallel with admits no increment, an omitted Conflicts with reads as none, and an unknown increment admits none", () => {
+  const source = designSource([
+    ["I01", "none", "I03", "none"],
+    ["I02", "none", "none", "none"],
+    ["I03", "none", "I01", "none"],
+  ]);
 
+  const parsed = parseDesign(
+    omitField(
+      omitField(source, "I02", "Parallel with"),
+      "I03",
+      "Conflicts with"
+    )
+  );
+
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  const { design } = parsed;
   const incompatible = incompatibleIncrements;
-  const others = ["I02", "I03", "I04", "I05", "I06", "I07"];
 
-  assert.deepEqual(incompatible(design, "I01", others), ["I04", "I05", "I06"]);
+  assert.deepEqual(incompatible(design, "I02", ["I01"]), ["I01"]);
+  assert.deepEqual(incompatible(design, "I01", ["I02", "I03"]), ["I02"]);
   assert.deepEqual(incompatible(design, "I03", ["I01"]), []);
   assert.deepEqual(incompatible(design, "I09", ["I01"]), ["I01"]);
 });
@@ -5406,7 +5425,7 @@ const designFixture = async (
     by: string;
     quote?: string;
     data: JsonObject;
-  }) => await appendRecords(f.session, record, f.deps);
+  }) => await appendOne(f.session, record, f.deps);
 
   await append({
     kind: "bind",
@@ -5421,8 +5440,7 @@ const designFixture = async (
     data: { level: "medium" },
   });
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const user = async (kind: "confirm" | "approval") => {
     const current = hashes();
@@ -6168,8 +6186,10 @@ const seedRound = (
     JSON.stringify({
       round: number,
       generation: 1,
+      mode: "full",
       cap: 3,
       startSeq: 0,
+      rulingSnapshot: "[]",
       target,
       roster: [
         {
@@ -6524,6 +6544,7 @@ const seedLiteRound = async (
     JSON.stringify({
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 1,
       roster: [],
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
@@ -6625,7 +6646,7 @@ test("an owed plan round routes fix-review-lite-pending ahead of approval and ba
 
     assert.deepEqual(await resumeCompact(f), owed);
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     for (const [kind, data] of [
       ["confirm", { spec: hashes.spec }],
@@ -7140,7 +7161,7 @@ const reportSession = async () => {
   const f = sessionFixture({ memory: true });
 
   const level = async () =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "level",
@@ -7172,7 +7193,7 @@ const reportSession = async () => {
   };
 
   const note = async (key: string, user = false) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "note",
@@ -7339,7 +7360,7 @@ test("later changed paths merge with the finalized findings report", async () =>
       clusters: [],
       failed: [],
       repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-      budget: { asOfSeq: seqA + 1 },
+      asOfSeq: seqA + 1,
     });
 
     const open = await s.open();
@@ -7360,7 +7381,7 @@ const findingsOf = (review: string, asOfSeq: number) => ({
   findings: [],
   clusters: [],
   failed: [],
-  budget: { asOfSeq },
+  asOfSeq,
 });
 
 test("later unavailable checks merge with earlier changed paths", async () => {
@@ -7432,8 +7453,12 @@ test("two failed generations with different paths both stay open", async () => {
   }
 });
 
-// Two reports in round 1, then a finalized round 2 opened at `scope`.
-const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
+// Two reports in round 1, then a finalized round 2 in `mode`.
+const siblings = async (
+  review: string,
+  rerunFor: "A" | "B",
+  mode: "full" | "rereview"
+) => {
   const s = await reportSession();
   const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
 
@@ -7443,6 +7468,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
+    mode: "full",
     scope: "Full review",
   });
 
@@ -7465,7 +7491,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
-    scope,
+    mode,
   });
   s.put(path.join(s.roundDir(review, 2), "findings.json"), {
     review,
@@ -7485,15 +7511,11 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
 };
 
 test("sibling reports stay open with correct rerun bindings", async () => {
-  // A rerun for the earlier report, then round 2 at differential scope.
+  // A rerun for the earlier report, then round 2 as a re-review.
   {
     const review = "demo-sibling-close";
 
-    const { s, seqA, seqB, roundOne } = await siblings(
-      review,
-      "A",
-      "Re-review round 2 (full) — changed: x; comparison: a..b"
-    );
+    const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
 
     try {
       await s.note(`repository-changes:${review}:1:${seqB}`);
@@ -7521,11 +7543,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
   {
     const review = "demo-sibling-final-window";
 
-    const { s, seqA, roundOne } = await siblings(
-      review,
-      "B",
-      "Full review — changed paths: b-path; comparison: a..b"
-    );
+    const { s, seqA, roundOne } = await siblings(review, "B", "full");
 
     try {
       const [open] = await roundOne();

@@ -18,9 +18,9 @@ import { completeDelegateResponses } from "./domain/diagnostics-facts.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
 import { reviewSubjectPrefix, liteNoteKeyPrefix } from "./domain/ids.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
-import { verificationCycles } from "./integration-state.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isPhase } from "./records.ts";
+import { verificationCycles } from "./verification-state.ts";
 
 const REVIEW_STAGES = STAGE_ORDER.filter(
   (stage) => stage === "delegate" || stage.endsWith(" review")
@@ -157,7 +157,7 @@ export const stageMilestones = (
 // SECTION: round windows
 
 /** The span one review round held, with the calls that started in it. */
-export interface RoundWindow {
+interface RoundWindow {
   round: ReviewedRound;
   start: number;
   close: number;
@@ -165,7 +165,7 @@ export interface RoundWindow {
 }
 
 /** Host milestone name for a round; the review hash keeps it within the phase key gate. */
-export const roundPhase = ({ key, round }: ReviewedRound) =>
+const roundPhase = ({ key, round }: ReviewedRound) =>
   `round-${key.slice(7)}-${round}`;
 
 /** The host milestones of the windows: each round, then the time outside every round. */

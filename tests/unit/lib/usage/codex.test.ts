@@ -2,16 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
-import {
-  codex,
-  codexUsage,
-} from "../../../../skills/dispatch/scripts/lib/usage/codex.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import {
-  nodeHostUsageFs,
-  readHostUsage,
-} from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
+import { nodeHostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 // eslint-disable-next-line typescript/newline-after-import -- intentional test pattern.
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -99,7 +93,8 @@ test("turns: codex counts resumed host and direct child usage row fields once by
     ),
   };
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 100_000 } },
     usageFs(files)
   );
@@ -189,7 +184,8 @@ test("codex ignores a pre-window token total copied into a resumed rollout", () 
   const host = rollout("00-01", "host");
   const resumed = rollout("00-02", "host");
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, startMs: 2000, budget: { remaining: 10_000 } },
     usageFs({
       [host]: lines(context, event(3, 1000)),
@@ -215,7 +211,8 @@ test("codex requires an exact host id before reading rollout candidates", () => 
   const stats: string[] = [];
   let reads = 0;
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -248,7 +245,8 @@ test("codex stops at the shared read budget and keeps host counters", () => {
     [child]: lines(meta("host"), context, event(5)),
   });
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: Buffer.byteLength(hostText) } },
     fs
   );
@@ -266,7 +264,8 @@ test("codex stops at the shared read budget and keeps host counters", () => {
     [resumed]: lines(context, event(6)),
   });
 
-  const hostStop = codex.read(
+  const hostStop = readStore(
+    "codex",
     { ...query, budget: { remaining: Buffer.byteLength(hostText) } },
     hostFs
   );
@@ -285,7 +284,8 @@ test("codex keeps child rows when the host transcript is compressed or oversized
     [child]: lines(meta("host"), context, event(4)),
   });
 
-  const unsupported = codex.read(
+  const unsupported = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     fs
   );
@@ -298,7 +298,8 @@ test("codex keeps child rows when the host transcript is compressed or oversized
     [child]: lines(meta("host"), context, event(4)),
   });
 
-  const oversized = codex.read(
+  const oversized = readStore(
+    "codex",
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...oversizedFs,
@@ -320,7 +321,8 @@ test("codex keeps child rows when the host transcript is compressed or oversized
     [child]: lines(meta("host"), context, event(2)),
   });
 
-  const plainResult = codex.read(
+  const plainResult = readStore(
+    "codex",
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...plainFs,
@@ -349,7 +351,8 @@ test("codex reports unsupported, oversized, and over-budget child transcripts", 
     [oversizedCompressed]: "x",
   });
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...fs,
@@ -375,7 +378,8 @@ test("codex reports unsupported, oversized, and over-budget child transcripts", 
     [child]: zstdCompressSync(Buffer.from(childText)),
   });
 
-  const budgeted = codex.read(
+  const budgeted = readStore(
+    "codex",
     { ...query, budget: { remaining: Buffer.byteLength(hostText) + 10 } },
     {
       ...compressedFs,
@@ -408,7 +412,8 @@ test("codex ignores stale and removed children while deduplicating resumed child
 
   let removedStats = 0;
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, startMs: 2000, budget: { remaining: 100_000 } },
     {
       ...fs,
@@ -481,7 +486,12 @@ test("codex ignores unrelated lines and malformed events do not poison token tot
     ),
   });
 
-  const result = codex.read({ ...query, budget: { remaining: 10_000 } }, fs);
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 10_000 } },
+    fs
+  );
+
   assert.equal(result.unavailable, undefined);
   assert.deepEqual(
     result.rows.map((row) => row.input),
@@ -491,7 +501,8 @@ test("codex ignores unrelated lines and malformed events do not poison token tot
 
   const child = rollout("00-02", "child");
 
-  const partial = codex.read(
+  const partial = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     usageFs({
       [host]: "{bad\n",
@@ -524,7 +535,8 @@ test("codex lists rollout dates but stats only candidates in the bounded window"
   const stats: string[] = [];
   const lists: string[] = [];
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -578,7 +590,8 @@ test("codex caps candidates and keeps the newest ones", () => {
 
   const fs = usageFs(files);
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 1024 * 1024 } },
     fs
   );
@@ -602,7 +615,8 @@ test("codex caps candidates and keeps the newest ones", () => {
 
   const resumedFs = usageFs(resumedFiles, times);
 
-  const resumedResult = codex.read(
+  const resumedResult = readStore(
+    "codex",
     { ...query, startMs: 2000, budget: { remaining: 1_000_000 } },
     resumedFs
   );
@@ -628,7 +642,12 @@ test("codex finds direct children from the earliest host rollout date", () => {
     [earlyChild]: lines(meta("host"), context, event(3)),
   });
 
-  const result = codex.read({ ...query, budget: { remaining: 10_000 } }, fs);
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 10_000 } },
+    fs
+  );
+
   assert.equal(result.rows.filter((row) => row.role === "host").length, 2);
   assert.equal(result.rows.filter((row) => row.role === "subagent").length, 1);
 });
@@ -646,7 +665,8 @@ test("codex reads compressed host and child rollouts within the decoded-byte bud
 
   const budget = { remaining: 10_000 };
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget },
     { ...fs, decompress: nodeHostUsageFs.decompress }
   );
@@ -672,7 +692,8 @@ test("codex hides host and child read errors while retaining other child usage",
     [good]: lines(meta("host"), context, event(2)),
   });
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -702,7 +723,8 @@ test("codex hides host and child read errors while retaining other child usage",
 
   let listCount = 0;
 
-  const listFailure = codex.read(
+  const listFailure = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...degraded,
@@ -719,7 +741,8 @@ test("codex hides host and child read errors while retaining other child usage",
   assert.equal(listFailure.rows[0]?.role, "host");
   assert.equal(listFailure.notes?.subagent?.["unreadable files"], 1);
 
-  const statFailure = codex.read(
+  const statFailure = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...degraded,
@@ -750,7 +773,12 @@ test("codex validates the first nonblank child header before counting rows", () 
     [other]: `\n${lines(meta("other"), context, event(8))}`,
   });
 
-  const result = codex.read({ ...query, budget: { remaining: 10_000 } }, fs);
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 10_000 } },
+    fs
+  );
+
   assert.equal(result.rows.filter((row) => row.role === "subagent").length, 1);
 });
 
@@ -765,7 +793,8 @@ test("codex repeated compressed overflows exhaust the shared decode budget", () 
 
   const fs = usageFs(files);
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     {
       ...query,
       budget: { remaining: Buffer.byteLength(text) + 2 * MAX_FILE_BYTES },
@@ -801,7 +830,8 @@ test("codex does not count resumed child usage after unreadable or oversized his
   );
 
   for (const failure of ["read", "size"]) {
-    const result = codex.read(
+    const result = readStore(
+      "codex",
       { ...query, startMs: 2000, budget: { remaining: 256 * 1024 * 1024 } },
       {
         ...fs,
@@ -840,7 +870,8 @@ test("codex does not count resumed child usage after unreadable or oversized his
 
   let priorStats = 0;
 
-  const vanishedResult = codex.read(
+  const vanishedResult = readStore(
+    "codex",
     { ...query, startMs: 2000, budget: { remaining: 10_000 } },
     {
       ...vanished,
@@ -871,7 +902,8 @@ test("codex keeps earlier child rows but stops that thread after later read fail
     [last]: lines(meta("host"), context, event(8)),
   });
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -905,7 +937,8 @@ test("codex omits a readable child when another date directory cannot be searche
 
   let dateLists = 0;
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -934,7 +967,8 @@ test("codex omits a readable child when another date directory cannot be searche
     [olderHidden]: "x",
   });
 
-  const blocked = codex.read(
+  const blocked = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...blockedFs,
@@ -965,7 +999,8 @@ test("codex reports and blocks listed files that vanish before discovery stat", 
   for (const failure of ["vanish", "throw"] as const) {
     const fs = usageFs(files);
 
-    const vanished = codex.read(
+    const vanished = readStore(
+      "codex",
       { ...query, budget: { remaining: 100_000 } },
       {
         ...fs,
@@ -1002,7 +1037,8 @@ test("codex reports and blocks listed files that vanish before discovery stat", 
 
   let calls = 0;
 
-  const vanishRead = codex.read(
+  const vanishRead = readStore(
+    "codex",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...single,
@@ -1024,7 +1060,8 @@ test("codex nested subagents count depth-3 and out-of-order headers without noti
   const depth1 = rollout("00-03", "d1");
   const unrelated = rollout("00-04", "unrelated");
 
-  const result = codex.read(
+  const result = readStore(
+    "codex",
     { ...query, budget: { remaining: 100_000 } },
     usageFs({
       [host]: lines(meta("", ""), context, event(1)),
@@ -1045,31 +1082,6 @@ test("codex nested subagents count depth-3 and out-of-order headers without noti
     ]
   );
   assert.equal(result.notes?.subagent, undefined);
-});
-
-test("codex stdout usage subtracts cached tokens into uncached input", () => {
-  const raw = [
-    JSON.stringify({ type: "turn.started" }),
-    JSON.stringify({
-      type: "turn.completed",
-      usage: {
-        input_tokens: 100,
-        cached_input_tokens: 40,
-        output_tokens: 10,
-        reasoning_output_tokens: 3,
-      },
-    }),
-  ].join("\n");
-
-  assert.deepEqual(codexUsage(raw), {
-    input: 60,
-    output: 10,
-    cacheRead: 40,
-    reasoning: 3,
-    scope: "invocation",
-    provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
-  });
 });
 
 test("codex real-shape rollout extracts tool calls and tool turns while omitting user turns without user_message", () => {
@@ -1144,7 +1156,12 @@ test("codex real-shape rollout extracts tool calls and tool turns while omitting
     ),
   });
 
-  const result = codex.read({ ...query, budget: { remaining: 100_000 } }, fs);
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
   assert.equal(result.userTurns, undefined);
   assert.equal(result.userTurnsByStage, undefined);
   assert.deepEqual(
@@ -1156,6 +1173,29 @@ test("codex real-shape rollout extracts tool calls and tool turns while omitting
     ]
   );
   assert.ok(!JSON.stringify(result).includes("secret"));
+});
+
+test("codex reports 0 user turns when every recorded user message is outside the window", () => {
+  const fs = usageFs({
+    [rollout("00-01", "host")]: lines(
+      context,
+      {
+        type: "event_msg",
+        timestamp: new Date(query.startMs - 1).toISOString(),
+        payload: { type: "user_message", message: "before the run" },
+      },
+      event(10, 1000)
+    ),
+  });
+
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
+  assert.equal(result.userTurns, 0);
+  assert.deepEqual(result.userTurnsByStage, {});
 });
 
 test("codex counts explicit event_msg user_message turns by stage", () => {
@@ -1195,7 +1235,12 @@ test("codex counts explicit event_msg user_message turns by stage", () => {
     ),
   });
 
-  const result = codex.read({ ...query, budget: { remaining: 100_000 } }, fs);
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
   assert.equal(result.userTurns, 3);
   assert.deepEqual(result.userTurnsByStage, { spec: 1, plan: 2 });
   assert.equal(result.rows[0]?.toolCalls, undefined);
@@ -1209,13 +1254,15 @@ test("dispatch role: a codex subagent is unknown even when its rollout names a l
     {
       ...query,
       env: (name) => (name === "CODEX_THREAD_ID" ? "host" : undefined),
-      sessionName: "design",
-      launches: [
-        {
-          role: "explorer",
-          file: launchDigest(".state/briefs/explorer-1.md"),
-        },
-      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          {
+            role: "explorer",
+            file: launchDigest(".state/briefs/explorer-1.md"),
+          },
+        ],
+      },
     },
     usageFs({
       [rollout("00-01", "host")]: lines(context, event(15, 1500)),

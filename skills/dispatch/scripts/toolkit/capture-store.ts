@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-import { isRecord } from "../lib/json.ts";
+import { isRecord, sortedJson } from "../lib/json.ts";
 import {
   getDoc,
   listDocs,
@@ -29,7 +29,6 @@ import {
 } from "./domain/diagnostics-gates.ts";
 import { listOf, object, oneOf, optional } from "./domain/gate.ts";
 import type { Gate, Infer } from "./domain/gate.ts";
-import { stableValue } from "./domain/stable-value.ts";
 
 /** The last millisecond a `Date` can hold. */
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -172,7 +171,7 @@ export const readCapture = (session: string, ref: string) => {
 };
 
 const contentOf = (capture: StoredCapture) =>
-  stableValue({ ...capture, ref: "" });
+  sortedJson({ ...capture, ref: "" });
 
 /** Every capture of the session by start; a tie goes by content, because refs are random. Throws when the store cannot be read. */
 export const readCaptures = (session: string) => {

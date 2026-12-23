@@ -8,10 +8,8 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parseSpec } from "../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { reportRel } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
@@ -160,6 +158,38 @@ test("lint run unknown edit field names allowed fields", async () => {
     output.summary,
     /Unknown --edit field: after.*class, affects, rationale, diffRef.*before/u
   );
+});
+
+test("lint run names a faulty edit field and the values it takes, not the fields that the ledger supplies", async () => {
+  scoped.lines.length = 0;
+
+  const fields = {
+    class: "typo",
+    affects: ["T1"],
+    rationale: "Because.",
+    diffRef: "HEAD",
+  };
+
+  assert.equal(
+    await main(
+      [
+        "lint",
+        "run",
+        "a.plan.md",
+        "--session",
+        scoped.session,
+        "--json",
+        JSON.stringify(fields),
+      ],
+      scoped.deps
+    ),
+    1
+  );
+
+  const output = scoped.output();
+  assert.equal(output.reason, "invalid-input");
+  assert.match(output.summary, /class.*non-intent, intent, dependency/u);
+  assert.doesNotMatch(output.summary, /artifact|after/u);
 });
 
 describe("lint severity", () => {
@@ -531,7 +561,7 @@ const traceFixture = (
 const codesOf = (items: readonly { code: string }[]) =>
   items.map((item) => item.code);
 
-const BOUND = { data: { spec: "s.spec.md", design: "x.design.md" } };
+const BOUND = { spec: "s.spec.md", design: "x.design.md" };
 const SCOPED = [1, 2, 3, 4, 5, 13].map(reqId);
 
 describe("governing traceability", () => {
@@ -547,7 +577,7 @@ describe("governing traceability", () => {
 
     const result = lintArtifact(file, {
       repositoryRoot: f.root,
-      bind: BOUND,
+      binding: BOUND,
     });
 
     assert.deepEqual(result.errors, []);
@@ -555,14 +585,6 @@ describe("governing traceability", () => {
       result.warnings.filter((item) => item.code === "outside-increment"),
       []
     );
-
-    // The same plan resolves its bind from a ledger fold.
-    const folded = lintArtifact(file, {
-      repositoryRoot: f.root,
-      fold: { records: [{ kind: "bind", data: BOUND.data }] },
-    });
-
-    assert.deepEqual(folded.errors, []);
   });
 
   test("a bound design plan whose Parent pin names no increment warns without blocking", (t) => {
@@ -581,7 +603,7 @@ describe("governing traceability", () => {
 
     const result = lintArtifact(file, {
       repositoryRoot: f.root,
-      bind: BOUND,
+      binding: BOUND,
     });
 
     assert.deepEqual(result.errors, []);
@@ -602,7 +624,7 @@ describe("governing traceability", () => {
     const lintCiting = (name: string, satisfies: string[]) =>
       lintArtifact(f.artifact(name, planOf({ satisfies, design })), {
         repositoryRoot: f.root,
-        bind: BOUND,
+        binding: BOUND,
       });
 
     const omitted = lintCiting("omit.plan.md", [reqId(1)]);
@@ -628,7 +650,7 @@ describe("governing traceability", () => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
-    const bound = { repositoryRoot: f.root, bind: BOUND };
+    const bound = { repositoryRoot: f.root, binding: BOUND };
 
     const paths = lintArtifact(
       f.artifact(
@@ -652,7 +674,7 @@ describe("governing traceability", () => {
       [
         [
           "design-traceability",
-          "Plan path docs/stray.md is outside increment I01 scope.",
+          "Plan path docs/stray.md is outside increment I01 Paths.",
         ],
       ]
     );
@@ -693,7 +715,7 @@ describe("governing traceability", () => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
-    const bound = { repositoryRoot: f.root, bind: BOUND };
+    const bound = { repositoryRoot: f.root, binding: BOUND };
 
     const lintInheriting = (name: string, inherited: string) =>
       lintArtifact(
@@ -746,7 +768,7 @@ describe("governing traceability", () => {
     const lintDiagram = (file: string, source: string) =>
       lintArtifact(f.artifact(file, source), {
         repositoryRoot: f.root,
-        bind: BOUND,
+        binding: BOUND,
       });
 
     const results = [
@@ -785,7 +807,7 @@ describe("governing traceability", () => {
         "i02.plan.md",
         planOf({ increment: "I02", satisfies: [reqId(1)], design })
       ),
-      { repositoryRoot: f.root, bind: BOUND }
+      { repositoryRoot: f.root, binding: BOUND }
     );
 
     assert.deepEqual(
@@ -806,7 +828,7 @@ describe("governing traceability", () => {
         "i02b.plan.md",
         planOf({ increment: "I02", satisfies: [reqId(1)], design: withScope })
       ),
-      { repositoryRoot: f.root, bind: BOUND }
+      { repositoryRoot: f.root, binding: BOUND }
     );
 
     assert.deepEqual(scopedResult.errors, []);
@@ -831,7 +853,7 @@ describe("governing traceability", () => {
           design,
         })
       ),
-      { repositoryRoot: f.root, bind: BOUND }
+      { repositoryRoot: f.root, binding: BOUND }
     );
 
     assert.deepEqual(
@@ -852,7 +874,7 @@ describe("governing traceability", () => {
 
     const noSpec = lintArtifact(plan, {
       repositoryRoot: f.root,
-      bind: { data: { spec: "gone.spec.md", design: "x.design.md" } },
+      binding: { spec: "gone.spec.md", design: "x.design.md" },
     });
 
     assert.deepEqual(
@@ -863,7 +885,7 @@ describe("governing traceability", () => {
 
     const noDesign = lintArtifact(plan, {
       repositoryRoot: f.root,
-      bind: { data: { spec: "s.spec.md", design: "gone.design.md" } },
+      binding: { spec: "s.spec.md", design: "gone.design.md" },
     });
 
     assert.deepEqual(codesOf(noDesign.errors), ["governing-missing"]);
@@ -887,7 +909,7 @@ describe("governing traceability", () => {
 
     const result = lintArtifact(plan, {
       repositoryRoot: f.root,
-      bind: BOUND,
+      binding: BOUND,
     });
 
     assert.deepEqual(
@@ -969,7 +991,10 @@ describe("governing traceability", () => {
       )
     );
 
-    const bound = lintArtifact(plan, { repositoryRoot: f.root, bind: BOUND });
+    const bound = lintArtifact(plan, {
+      repositoryRoot: f.root,
+      binding: BOUND,
+    });
 
     assert.deepEqual(
       bound.errors.map((item) => [item.code, item.severity]),
@@ -978,7 +1003,7 @@ describe("governing traceability", () => {
 
     const boundDesign = lintArtifact(f.artifact("y.design.md", design), {
       repositoryRoot: f.root,
-      bind: BOUND,
+      binding: BOUND,
     });
 
     assert.deepEqual(codesOf(boundDesign.errors), ["governing-missing"]);
@@ -1021,7 +1046,7 @@ describe("governing traceability", () => {
 
     const complete = lintArtifact(
       f.artifact("full.design.md", designOf({ approach: APPROACH })),
-      { repositoryRoot: f.root, bind: BOUND }
+      { repositoryRoot: f.root, binding: BOUND }
     );
 
     assert.deepEqual(complete.errors, []);
@@ -1037,7 +1062,7 @@ describe("governing traceability", () => {
           ],
         })
       ),
-      { repositoryRoot: f.root, bind: BOUND }
+      { repositoryRoot: f.root, binding: BOUND }
     );
 
     assert.deepEqual(

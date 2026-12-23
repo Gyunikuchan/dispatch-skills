@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isEexist, isSharingRefusal, nodeErrorCode } from "./fs-ext.ts";
+import { isSharingRefusal, nodeErrorCode } from "./fs-ext.ts";
 
 /** The file's text, or `null` when it is missing; any other read error is rethrown. */
 export const readTextIfPresent = (file: string) => {
@@ -76,25 +76,7 @@ export const writeAtomic = (file: string, text: string) => {
   }
 };
 
-/**
- * Publishes `text` at `final` only when no file holds that name: temp write, fsync, then hard link, so a
- * reader never sees partial content. Returns false on `EEXIST`; the temp file is always removed.
- */
-export const publishExclusive = (final: string, text: string) => {
-  const temp = tempBeside(final);
-  writeSynced(temp, text);
-
-  try {
-    fs.linkSync(temp, final);
-
-    return true;
-  } catch (error) {
-    if (isEexist(error)) {
-      return false;
-    }
-
-    throw error;
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
+/** Writes `value` as one JSON line, whole or not at all. */
+export const writeJsonAtomic = (file: string, value: unknown) => {
+  writeAtomic(file, `${JSON.stringify(value)}\n`);
 };

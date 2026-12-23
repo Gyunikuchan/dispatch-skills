@@ -9,13 +9,10 @@ import {
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
-  publishDeadCli,
-  publishQuotaFailure,
-  readDeadCliBreaker,
-  readEmptyOutputBreaker,
-  readQuotaState,
-  recordEmptyOutputFailure,
-} from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+  PLATFORMS,
+  sessionEnv,
+} from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
   insertLedgerRows,
@@ -23,12 +20,8 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import {
-  H,
-  emptyOutputBreakerOpen,
-  quotaSnapshot,
-} from "../../../skills/dispatch/scripts/policy/quota.ts";
-import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { emptyOutputBreakerOpen } from "../../../skills/dispatch/scripts/policy/quota.ts";
+import { cliHealth } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import {
   CALL_TABLE_MAX_BYTES,
   SESSION_CONTRACTS,
@@ -37,15 +30,16 @@ import {
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
+  binding,
   KINDS,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -60,6 +54,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import {
   copyDispatchRulesSources,
   listCaptures,
@@ -248,17 +243,12 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = {
-    sessionDir: f.session,
-    repositoryRoot: f.root,
-    bucketWidth: H,
-  };
+  const store = quotaStore(f.session, f.root);
 
   const target = { platform: "codex", slot: "codex[0]" };
 
   try {
-    publishDeadCli(
-      store,
+    store.appendDeadCli(
       target,
       { kind: "round-failure", review: "A", round: 1, cls: "empty-output" },
       1
@@ -286,7 +276,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
       appliesTo: "future-waves",
     });
 
-    const newest = readDeadCliBreaker(store, target).records.at(-1);
+    const [newest] = store.deadClis(target);
 
     assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
   } finally {
@@ -328,30 +318,20 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = {
-    sessionDir: f.session,
-    repositoryRoot: f.root,
-    bucketWidth: H,
-  };
+  const store = quotaStore(f.session, f.root);
 
   const target = { platform: "codex", model: "m" };
   const nullModel = { platform: "codex", model: null };
 
   try {
     for (const breaker of [target, nullModel]) {
-      recordEmptyOutputFailure(store, breaker, 1);
-      recordEmptyOutputFailure(store, breaker, 1);
+      store.appendEmptyOutput(breaker, "empty-output-failure", 1);
+      store.appendEmptyOutput(breaker, "empty-output-failure", 1);
     }
 
     assert.equal(await entryMain(reprobeArgs(f.session, "m"), deps), 0);
-    assert.equal(
-      emptyOutputBreakerOpen(readEmptyOutputBreaker(store, target)),
-      false
-    );
-    assert.equal(
-      emptyOutputBreakerOpen(readEmptyOutputBreaker(store, nullModel)),
-      true
-    );
+    assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(target)), false);
+    assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(nullModel)), true);
   } finally {
     f.cleanup();
   }
@@ -362,34 +342,15 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
-  const store = {
-    sessionDir: f.session,
-    repositoryRoot: f.root,
-    bucketWidth: H,
-  };
+  const store = quotaStore(f.session, f.root);
 
   const key = { platform: "codex", model: null, mode: "cli" } as const;
-  const at = 100 * H + 100;
-
-  const skipped = () => {
-    const state = readQuotaState(store, [key], at + 2);
-
-    return defined(
-      quotaSnapshot([key], state.generations, state.observations, at + 2)
-        .decisions[0]
-    ).skipped;
-  };
+  const at = 360_000_100;
+  const cooling = () => cliHealth(store).quotaCooling(key, at + 2);
 
   try {
-    const { generation } = defined(
-      readQuotaState(store, [key], at).generations[0]
-    );
-
-    assert.equal(
-      publishQuotaFailure(store, key, generation, at).published,
-      true
-    );
-    assert.equal(skipped(), true);
+    cliHealth(store).quotaFailed(key, at);
+    assert.equal(cooling(), true);
 
     assert.equal(await entryMain(reprobeArgs(f.session), deps), 0);
     assert.deepEqual(JSON.parse(defined(f.lines[0])), {
@@ -398,7 +359,7 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
       key,
       appliesTo: "future-waves",
     });
-    assert.equal(skipped(), false);
+    assert.equal(cooling(), false);
   } finally {
     f.cleanup();
   }
@@ -617,7 +578,7 @@ const scratchFolder = (session: string) =>
   path.join(session, ".state", "scratch");
 
 const recoveryInstructions = (session: string) =>
-  `Ground first unless earlier grounding still holds. Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
+  `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${hostBriefFile(session)}.`;
 
 /** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (
@@ -778,6 +739,53 @@ test("session init reports where the session id came from", async () => {
     assert.equal(reactivated.warning, undefined);
   } finally {
     f.cleanup();
+  }
+});
+
+test("session init on each host finds its earlier session through the host's own session variable", async () => {
+  for (const host of PLATFORMS) {
+    const f = sessionFixture();
+
+    try {
+      fs.mkdirSync(path.join(f.root, ".git"));
+      leanSkill(f);
+
+      const init = async (env: Record<string, string>) => {
+        f.lines.length = 0;
+
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- each run reads the output of the one before it
+          await entryMain(
+            ["session", "init", "--objective", "origin", "--host", host],
+            { ...f.deps, env, cwd: () => f.root }
+          ),
+          0
+        );
+
+        return parseJson(defined(f.lines[0]), idOriginCheck);
+      };
+
+      // A terminal of another host leaves its own variable behind.
+      const foreign = PLATFORMS.filter((id) => id !== host).map(
+        (id) => [defined(sessionEnv(id)[0]), "foreign"] as const
+      );
+
+      const env = {
+        ...Object.fromEntries(foreign),
+        [defined(sessionEnv(host)[0])]: `chat-${host}`,
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
+      const first = await init(env);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one host at a time shares no state
+      const second = await init(env);
+
+      assert.equal(first.sessionIdSource, "env", host);
+      assert.equal(readManifest(first.path).sessionId, `chat-${host}`);
+      assert.equal(second.path, first.path, host);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -1018,6 +1026,15 @@ test("session commands embed the host doctor and print host rules and name the h
         models: ["w-claude"],
         effort: null,
         launchAs: "launch: model w-claude, no effort set",
+      },
+    });
+    assert.deepEqual(created.doctor["utility"], {
+      claude: {
+        models: ["u-claude"],
+        effort: null,
+        contextLimit: 200_000,
+        readingBudget: "200 KB",
+        launchAs: "launch: model u-claude, no effort set",
       },
     });
 
@@ -1289,7 +1306,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       });
     };
 
-    f.deps.handler = async ({ deps }) => {
+    const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "opencode",
         {
@@ -1297,12 +1314,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
           model: null,
           effort: null,
           sandbox: true,
-          schemaPath: null,
           resume: null,
           cwd: f.root,
           timeoutMs: 1000,
-          outputCapBytes: 1024,
-          attachments: [],
           logPath: path.join(f.session, "logs", "opencode[0].log"),
           briefPath: path.join(f.session, "logs", "opencode[0].brief.md"),
         },
@@ -1313,9 +1327,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     };
 
     assert.equal(
-      await toolkitMain(
+      await mainWith(
         ["delegate", "run", "--session", f.session, "--host", "opencode"],
-        f.deps
+        { ...f.deps, handler }
       ),
       0
     );
@@ -1736,9 +1750,7 @@ test("session seed-increment names its refusal reason through the entry", async 
       by: "user",
       quote: "confirmed",
       data: {
-        spec: defined(
-          currentHashes(f.root, latest(foldLedger(design), "bind")).spec
-        ),
+        spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
       },
     });
 
@@ -1851,7 +1863,7 @@ test("status show --resume on a design session lists the ready increment, then r
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",
@@ -1943,7 +1955,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
   const deps = {
     ...f.deps,
     cwd: () => f.root,
-    orchestrator: { platform: "codex" as const, model: null },
+    orchestrator: { platform: "codex" as const },
   };
 
   const run = async (args: string[], exit = 0) => {
@@ -1986,7 +1998,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",

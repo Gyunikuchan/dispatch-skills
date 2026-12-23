@@ -3,10 +3,11 @@
 
 import path from "node:path";
 
-import { loadConfig, readReal } from "./config.ts";
+import { readConfig } from "./config.ts";
 import type { ReadFile } from "./config.ts";
 import { isRecord } from "./json.ts";
 import type { JsonValue } from "./json.ts";
+import { readTextIfPresent } from "./node-fs-ext.ts";
 import { BAND_EDGES, OTHER_KEY } from "./usage/bands.ts";
 import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
 import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
@@ -527,7 +528,7 @@ export const resolvePricing = (
 /** Reads `references/pricing.json` and the config `pricing` override; undefined only when the shipped table is unusable. */
 export const loadPricing = (
   skillRoot: string,
-  read: ReadFile = readReal
+  read: ReadFile = readTextIfPresent
 ): Pricer | undefined => {
   try {
     const text = read(path.join(skillRoot, "references", "pricing.json"));
@@ -536,16 +537,13 @@ export const loadPricing = (
       return undefined;
     }
 
-    let override: unknown;
+    // A missing or unreadable config leaves the shipped rates in force.
+    const file = readConfig(skillRoot, read);
 
-    // A missing or broken config leaves the shipped rates in force.
-    try {
-      override = loadConfig(skillRoot, read).config["pricing"];
-    } catch {
-      /* shipped table only */
-    }
-
-    return resolvePricing(JSON.parse(text), override);
+    return resolvePricing(
+      JSON.parse(text),
+      "config" in file ? file.config.pricing : undefined
+    );
   } catch {
     return undefined;
   }

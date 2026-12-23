@@ -48,6 +48,20 @@ export const incrementId = (ordinal: number) =>
 export const findingId = (round: number, ordinal: number) =>
   `R${round}-F${String(ordinal).padStart(3, "0")}`;
 
+/** The round a finding ID names. */
+export const findingRound = (id: string) =>
+  Number(id.slice(1, id.indexOf("-")));
+
+const DOCUMENT_ID = /\b(?<prefix>AD-|[TI])0*(?<number>\d+)\b/giu;
+
+/** The plan task, design increment and architecture decision IDs in `text`, in order; `key` drops the case and zero padding, which never decide identity. */
+export const documentIds = (text: string) =>
+  [...text.matchAll(DOCUMENT_ID)].map((match) => ({
+    index: match.index,
+    text: match[0].toUpperCase(),
+    key: `${match.groups?.["prefix"]?.toUpperCase()}${match.groups?.["number"]}`,
+  }));
+
 const INCREMENT_REF = new RegExp(
   String.raw`\b(?<from>${INCREMENT_ID_SOURCE})(?:\s*[–—-]\s*(?<to>${INCREMENT_ID_SOURCE}))?\b`,
   "gu"
@@ -112,7 +126,14 @@ export const reviewId = (
   return `${kind}-${slug}`;
 };
 
+/** The Git series of a worktree review: its rounds count per HEAD, so a commit starts a new series instead of inheriting the cap of an older change. */
+export const worktreeSeries = (head: string) => `@${head}`;
+
 export const REVIEW_KINDS = ["code", "plan", "design"] as const;
+
+/** The configuration phase that staffs a review. */
+export const reviewPhase = (kind: (typeof REVIEW_KINDS)[number]) =>
+  kind === "code" ? "code-review" : "plan-review";
 
 /** The kind a review ID starts with; undefined for any other text. */
 export const reviewKindOf = (review: string) =>
@@ -156,7 +177,7 @@ export const parseReviewSubject = (subject: unknown) => {
     : {
         review,
         finding,
-        round: Number(finding.slice(1, finding.indexOf("-"))),
+        round: findingRound(finding),
       };
 };
 
@@ -236,6 +257,19 @@ export const ceilingId = (review: string, ceiling: number) =>
 
 export const ceilingIdPrefix = (review: string) =>
   `${CEILING_ID.prefix}${review}:`;
+
+/** The escalation of a disputed or unanswered MUST rejection. */
+export const REJECTION_ID = prefixed(
+  "rejection:",
+  "rejection:<review>:R<n>-F<nnn>",
+  `(?<review>${PART}):(?<finding>${FINDING_ID_SOURCE})`
+);
+
+export const rejectionId = (review: string, finding: string) =>
+  `${REJECTION_ID.prefix}${review}:${finding}`;
+
+/** The review that an escalation ID `<kind>:<review>:<tail>` names. */
+export const escalationReview = (id: string) => id.split(":")[1];
 
 /** The review of a ceiling id: the text between the prefix and the last `:`. */
 export const ceilingReview = (id: string) =>

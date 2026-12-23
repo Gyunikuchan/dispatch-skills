@@ -22,19 +22,18 @@ import type {
   ClaimRow,
   ClaimTable,
 } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
-import {
-  currentRuntimeVerification,
-  lateFixes,
-} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   isKind,
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  currentRuntimeVerification,
+  lateFixes,
+} from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
@@ -136,7 +135,7 @@ const verification = (data: JsonObject = {}) => ({
 });
 
 const append = async (f: Fixture, data: JsonObject = {}) =>
-  await appendRecords(f.session, verification(data), f.deps);
+  await appendOne(f.session, verification(data), f.deps);
 
 const verifications = (f: Fixture) =>
   rowsOf(foldLedger(f.session), "integrate", "verification");
@@ -414,7 +413,7 @@ test("continuation run: a later claims file keeps observed over tested, let a no
       )
     );
 
-    const result = await appendRecords(
+    const result = await appendOne(
       f.session,
       verification({
         cycle: 2,
@@ -836,7 +835,7 @@ test("carried table applies a corrections file and warns on an unmatched retire"
       limits: ["declined re-check"],
     });
 
-    const result = await appendRecords(
+    const result = await appendOne(
       f.session,
       verification({
         cycle: 2,
@@ -1170,12 +1169,12 @@ test("derived outcome still requires a report for proved and partial", async () 
 test("derived outcome warns when a record holds no row of its own cycle", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    const first = await appendRecords(f.session, verification(), f.deps);
+    const first = await appendOne(f.session, verification(), f.deps);
     assert.equal(first.warnings, undefined);
 
     put(f, "verification/2/claims.json", claims());
 
-    const second = await appendRecords(
+    const second = await appendOne(
       f.session,
       verification({ cycle: 2, claims: ["verification/2/claims.json"] }),
       f.deps
@@ -1255,7 +1254,7 @@ const notProved = (
   claim(id, req, { grade: "not proved", source: undefined, reason, ...extra });
 
 const warned = async (f: Fixture, data: JsonObject = {}) => {
-  const result = await appendRecords(f.session, verification(data), f.deps);
+  const result = await appendOne(f.session, verification(data), f.deps);
 
   return result.warnings;
 };
@@ -2147,11 +2146,7 @@ test("concern ruling appends silently for a stored ID and warns for an unmatched
     await append(f);
 
     const rule = async (subject: string, value: string) => {
-      const result = await appendRecords(
-        f.session,
-        ruling(subject, value),
-        f.deps
-      );
+      const result = await appendOne(f.session, ruling(subject, value), f.deps);
 
       assert.equal(result.deduped, false);
 
@@ -2216,7 +2211,7 @@ test("concern ruling with a value outside the rulings refuses at append; a store
 
 test("concern ruling leaves rulings of other subjects without a concern warning", async () => {
   await withFixture(async (f) => {
-    const result = await appendRecords(
+    const result = await appendOne(
       f.session,
       ruling("verification:1:V1", "accepted"),
       f.deps
@@ -2231,7 +2226,7 @@ const FIX_A = "1".repeat(40);
 const FIX_B = "2".repeat(40);
 
 const appendOpened = async (f: Fixture) =>
-  await appendRecords(
+  await appendOne(
     f.session,
     {
       kind: "integrate",
@@ -2248,7 +2243,7 @@ const appendOpened = async (f: Fixture) =>
   );
 
 const appendFix = async (f: Fixture, commit: string) =>
-  await appendRecords(
+  await appendOne(
     f.session,
     {
       kind: "integrate",
@@ -2271,7 +2266,7 @@ const appendCycle = async (
     });
   }
 
-  return await appendRecords(
+  return await appendOne(
     f.session,
     verification({
       cycle,
@@ -2285,7 +2280,7 @@ const appendCycle = async (
 };
 
 const appendRuling = async (f: Fixture, subject: string, value: string) =>
-  await appendRecords(f.session, ruling(subject, value), f.deps);
+  await appendOne(f.session, ruling(subject, value), f.deps);
 
 const rulingWarnings = async (f: Fixture, subject: string, value: string) => {
   const result = await appendRuling(f, subject, value);
@@ -2480,12 +2475,11 @@ test("covers moves an earlier late-fix ruling to unmatched and a later append re
 
 test("late-fix ruling warns for an unknown commit or a value other than unaffected and moves no proof", async () => {
   await withFixture(async (f) => {
-    const opened = await appendOpened(f);
+    await appendOpened(f);
     await appendCycle(f, 1, "proved");
     await appendFix(f, FIX_A);
 
-    const proof = () =>
-      currentRuntimeVerification(foldLedger(f.session), opened.seq)?.seq;
+    const proof = () => currentRuntimeVerification(foldLedger(f.session))?.seq;
 
     const before = proof();
     assert.notEqual(before, undefined);
@@ -2957,7 +2951,7 @@ const phaseRecord = (data: JsonObject) => ({
 
 test("verification-recheck and helper-cleanup append with their own fields and no report or claim warning", async () => {
   await withFixture(async (f) => {
-    const recheck = await appendRecords(
+    const recheck = await appendOne(
       f.session,
       phaseRecord({
         phase: "verification-recheck",
@@ -2970,7 +2964,7 @@ test("verification-recheck and helper-cleanup append with their own fields and n
 
     assert.equal(recheck.warnings, undefined);
 
-    const cleanup = await appendRecords(
+    const cleanup = await appendOne(
       f.session,
       phaseRecord({
         phase: "helper-cleanup",

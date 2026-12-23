@@ -2,51 +2,65 @@
 // (`tests/integration/dependency-direction.test.ts` admits it and `level.ts` as its only `lib` imports), so it holds no
 // I/O, clock or environment reads. `platforms/index.ts` `SPECS` stays the runtime registry of runners.
 // Per id: `aliases` (spellings that map to it), `sandbox` (the runner accepts the `sandbox` setting, so the adapter must
-// declare one), `modelEnv` (variables naming the host model, in precedence order), `sandboxedEnv` (variables whose value,
-// or any nonempty value for `null`, marks a host sandbox that blocks platform delegates), `configEnv` (config-home
-// variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side usage store, or `null`;
-// not inherited, because the adapter fixes the delegate store). Key order is every printed list's order.
+// declare one), `sessionEnv` and `modelEnv` (variables naming the host session and the host model, in precedence order),
+// `inheritsModelEffort` (a child orchestrator runs on its parent's model and effort), `hostSandbox` (a host sandbox that
+// blocks platform delegates: the variables whose value, or any nonempty value for `null`, marks it, and the way out),
+// `configEnv` (config-home variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side
+// usage store, or `null`; not inherited, because the adapter fixes the delegate store). Key order is every printed list's order.
 const REGISTRY = {
   claude: {
     aliases: ["claudecode", "claude-code"],
     sandbox: true,
+    sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
     modelEnv: ["CLAUDE_MODEL", "ANTHROPIC_MODEL"],
-    sandboxedEnv: [
-      ["SANDBOX_RUNTIME", null],
-      ["SANDBOX", "1"],
-    ],
+    inheritsModelEffort: true,
+    hostSandbox: {
+      env: [
+        ["SANDBOX_RUNTIME", null],
+        ["SANDBOX", "1"],
+      ],
+      help: "Claude Code's sandbox blocks platform delegates; read the sandbox recovery in references/hosts/claude.md from the Dispatch skill root.",
+    },
     configEnv: ["CLAUDE_CONFIG_DIR"],
     storeEnv: "CLAUDE_CONFIG_DIR",
   },
   agy: {
     aliases: ["antigravity"],
     sandbox: false,
+    sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
     modelEnv: ["ANTIGRAVITY_MODEL", "GEMINI_MODEL"],
-    sandboxedEnv: [],
+    inheritsModelEffort: false,
+    hostSandbox: null,
     configEnv: ["JETSKI_APP_DATA_DIR"],
     storeEnv: "ANTIGRAVITY_APP_DATA_DIR",
   },
   copilot: {
     aliases: ["github-copilot"],
     sandbox: true,
+    sessionEnv: ["COPILOT_AGENT_SESSION_ID", "COPILOT_CLI_SESSION_ID"],
     modelEnv: ["COPILOT_MODEL", "GITHUB_COPILOT_MODEL"],
-    sandboxedEnv: [],
+    inheritsModelEffort: false,
+    hostSandbox: null,
     configEnv: [],
     storeEnv: null,
   },
   opencode: {
     aliases: [],
     sandbox: true,
+    sessionEnv: ["OPENCODE_SESSION_ID"],
     modelEnv: ["OPENCODE_MODEL"],
-    sandboxedEnv: [],
+    inheritsModelEffort: false,
+    hostSandbox: null,
     configEnv: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"],
     storeEnv: null,
   },
   codex: {
     aliases: ["openai-codex"],
     sandbox: true,
+    sessionEnv: ["CODEX_THREAD_ID"],
     modelEnv: ["CODEX_MODEL"],
-    sandboxedEnv: [],
+    inheritsModelEffort: false,
+    hostSandbox: null,
     configEnv: ["CODEX_HOME"],
     storeEnv: "CODEX_HOME",
   },
@@ -76,14 +90,25 @@ export const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set(
   PLATFORMS.filter((id) => REGISTRY[id].sandbox)
 );
 
+/** Environment variables naming the host session, in precedence order. */
+export const sessionEnv = (id: PlatformId): readonly string[] =>
+  REGISTRY[id].sessionEnv;
+
+/** True when a child orchestrator needs no `--parent-model-effort` on this host. */
+export const inheritsModelEffort = (id: string) =>
+  isPlatformId(id) && REGISTRY[id].inheritsModelEffort;
+
 /** Environment variables naming the host model, in precedence order. */
 export const modelEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].modelEnv;
 
-/** Environment variables and values that mark a host sandbox blocking platform delegates; `null` matches any nonempty value. */
-export const sandboxedEnv = (
-  id: PlatformId
-): readonly (readonly [string, string | null])[] => REGISTRY[id].sandboxedEnv;
+interface HostSandbox {
+  env: readonly (readonly [string, string | null])[];
+  help: string;
+}
+
+export const hostSandbox = (id: PlatformId): HostSandbox | null =>
+  REGISTRY[id].hostSandbox;
 
 /** The canonical id for a key or alias, case-insensitive; an unknown key comes back unchanged. */
 export const normalizePlatform = (key: string): string =>

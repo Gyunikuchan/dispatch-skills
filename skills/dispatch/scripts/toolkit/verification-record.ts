@@ -16,12 +16,13 @@ import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
 import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
-import { openingSeq } from "./integration-state.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { assertVerificationClosure, latest, rowsOf } from "./records.ts";
+import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
+import { assertVerificationClosure, binding } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
+import { verificationRows } from "./verification-state.ts";
 
 type VerificationInput = Extract<
   RecordInput,
@@ -63,7 +64,7 @@ export const verifiedReqScope = (
   }
 
   const unapplied = `increment ${increment} REQ scope not applied: `;
-  const designPath = latest(fold, "bind")?.data.design;
+  const designPath = binding(fold)?.design;
 
   if (designPath === undefined) {
     return { warning: `${unapplied}the session binds no design` };
@@ -79,12 +80,14 @@ export const verifiedReqScope = (
 
   const resolved = resolveIncrement(text, increment);
 
-  if ("problem" in resolved) {
+  if (resolved.increment === undefined) {
     return { warning: `${unapplied}${designPath} ${resolved.problem}` };
   }
 
-  return resolved.reqs.length > 0
-    ? { reqs: resolved.reqs }
+  const reqs = resolved.increment.requirements;
+
+  return reqs.length > 0
+    ? { reqs }
     : {
         warning: `${unapplied}${designPath} has no REQ in its Approach or Scope line`,
       };
@@ -126,7 +129,7 @@ const specIdentity = (
   const read = readSpec(readManifest(session).repositoryRoot, spec);
 
   if (read === null) {
-    const bound = latest(fold, "bind")?.data.spec;
+    const bound = binding(fold)?.spec;
 
     return refuseRecord(
       `data.spec ${spec} cannot be read; ${bound === undefined ? "no spec is bound" : `the bound spec is ${bound}`}`
@@ -136,7 +139,7 @@ const specIdentity = (
   if (read.reqIds === undefined) {
     return {
       specHash: read.hash,
-      notes: [`spec ${spec} has no readable REQ list; REQ gaps not computed`],
+      notes: [noReqListWarning(spec)],
     };
   }
 
@@ -348,22 +351,14 @@ const appendedFields = (
   };
 };
 
-/** The latest earlier verification record of the same target and spec that is not no-op; an integration record also lies after the opening, like the current-proof predicate reads it. */
+/** The latest earlier verification record of the same target and spec that is not no-op. */
 export const verificationCarrySource = (
   fold: Fold,
   { target, spec }: Pick<VerificationInput["data"], "target" | "spec">
-) => {
-  const other = target === "other";
-  const opening = openingSeq(fold);
-
-  return rowsOf(fold, "integrate", "verification").findLast(
-    (row) =>
-      (row.data.target === "other") === other &&
-      (other || row.seq > opening) &&
-      row.data.spec === spec &&
-      row.data.outcome !== "no-op"
+) =>
+  verificationRows(fold, target ?? "integration").findLast(
+    (row) => row.data.spec === spec && row.data.outcome !== "no-op"
   );
-};
 
 /** Carries the prior table, merges the named files, and refuses a reused claim ID. */
 const carryAndMerge = (
@@ -476,11 +471,10 @@ export const prepareVerification = (
 
   assertVerificationClosure({ ...data, open: scopedOpen, outcome: derived });
 
-  if (derived !== "no-op" && !table.rows.some((row) => row.cycle === cycle)) {
-    warnings.push(`cycle ${cycle} holds no claim row of its own`);
-  }
-
-  warnings.push(...identity.notes);
+  warnings.push(
+    ...noOwnRowWarnings({ cycle, outcome: derived }, table.rows),
+    ...identity.notes
+  );
 
   if (derived !== "no-op" && gaps.length > 0) {
     warnings.push(`REQ gaps: ${gaps.join(", ")}`);

@@ -3,16 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
-import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
@@ -75,7 +73,7 @@ const fixture = (native = false) => {
       reasoning: {
         codex: {
           nativeSubagentsOnly: native,
-          targets: [{ medium: { model: "answer" } }],
+          targets: [{ medium: { model: "answer", effort: "high" } }],
         },
       },
     })
@@ -83,7 +81,7 @@ const fixture = (native = false) => {
   f.deps.skillRoot = skill;
 
   if (native) {
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
   }
 
   const question = f.artifact("q.md", "Why does this work?");
@@ -403,7 +401,7 @@ test("delegate run promotes native replies before publishing answers", async () 
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");
     assert.ok(
-      pending.output.summary.includes("launch: model answer, no effort set")
+      pending.output.summary.includes("launch: model answer, effort high")
     );
     const native = pending.value.native?.[0];
     assert.ok(native);
@@ -441,6 +439,7 @@ test("delegate run promotes native replies before publishing answers", async () 
       slot: "codex[0]",
       platform: "codex",
       model: "answer",
+      effort: "high",
       native: true,
     });
     assert.deepEqual(
@@ -467,7 +466,7 @@ test("delegate run consumes a native-first-only roster after one launch call", a
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
     const launched = await f.call();
     assert.equal(launched.output.reason, "native-pending");
@@ -502,7 +501,7 @@ test("delegate run follows native-first launch wave consume order with a cli slo
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -547,7 +546,7 @@ test("delegate run keeps an unusable native reply pending in place after the cli
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -587,7 +586,7 @@ test("delegate run settles a ready native reply in the same call as the cli wave
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -621,7 +620,6 @@ test("delegate run attributes reserve and cross-platform native answers to their
             ...(native
               ? {
                   codex: {
-                    nativeSubagentsOnly: true,
                     targets: [{ medium: { model: "reserve" } }],
                   },
                 }
@@ -636,7 +634,7 @@ test("delegate run attributes reserve and cross-platform native answers to their
       });
 
       if (native) {
-        f.deps.orchestrator = { platform: "codex", model: "host-model" };
+        f.deps.orchestrator = { platform: "codex" };
       } else {
         f.script("copilot", "reserve", "Reserve answer");
       }
@@ -718,12 +716,12 @@ test("delegate run drops the deadline sentence from a native-only slot prompt an
           claude: { targets: [{ medium: { model: "cli" } }] },
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native" } }],
+            targets: [{ medium: { model: "native", effort: "high" } }],
           },
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: "host-model" };
+    f.deps.orchestrator = { platform: "codex" };
     f.script("claude", "cli", "CLI answer");
 
     const pending = await f.call("--pins", "(codex,claude)");
@@ -759,12 +757,12 @@ const nativeExclusionFixture = () => {
         codex: { targets: [{ medium: { model: "answer" } }] },
         copilot: {
           nativeSubagentsOnly: true,
-          targets: [{ medium: { model: "native" } }],
+          targets: [{ medium: { model: "native", effort: "high" } }],
         },
       },
     })
   );
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
 
   return f;
 };
@@ -793,7 +791,7 @@ test("delegate summary reports underfill for native-only platforms excluded for 
         reasoning: {
           copilot: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native" } }],
+            targets: [{ medium: { model: "native", effort: "high" } }],
           },
         },
       })
@@ -826,7 +824,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude", model: null };
+          f.deps.orchestrator = { platform: "claude" };
           f.deps.liveness = { claude: true, agy: true };
           const launched = await f.call();
           assert.equal(launched.output.reason, "native-pending");
@@ -863,7 +861,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "codex", model: null };
+          f.deps.orchestrator = { platform: "codex" };
           f.deps.liveness = { claude: true, codex: true };
           f.script("claude", "target", {
             status: "fail",
@@ -909,7 +907,7 @@ test("host native failures persist reports in failed saves", async () => {
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude", model: null };
+          f.deps.orchestrator = { platform: "claude" };
           f.deps.liveness = { claude: true, agy: true };
           const callResult3 = await f.call();
 
@@ -946,12 +944,12 @@ test("host native failures persist reports in failed saves", async () => {
                 claude: { targets: [{ medium: { model: "target" } }] },
                 codex: {
                   nativeSubagentsOnly: true,
-                  targets: [{ medium: { model: "reserve" } }],
+                  targets: [{ medium: { model: "reserve", effort: "high" } }],
                 },
               },
             })
           );
-          f.deps.orchestrator = { platform: "codex", model: null };
+          f.deps.orchestrator = { platform: "codex" };
           f.deps.liveness = { claude: true, codex: true };
           f.script("claude", "target", {
             status: "fail",
@@ -1039,7 +1037,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
               },
             })
           );
-          f.deps.orchestrator = { platform: "claude", model: null };
+          f.deps.orchestrator = { platform: "claude" };
           f.deps.liveness = { claude: true, agy: true };
           const callResult4 = await f.call();
 
@@ -1049,7 +1047,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
           const replyPath = waved.value.native?.[0]?.replyPath;
           assert.ok((replyPath ?? "").length > 0);
           fs.writeFileSync(defined(replyPath), "Native answer");
-          f.deps.orchestrator = { platform: "agy", model: null };
+          f.deps.orchestrator = { platform: "agy" };
           f.script("claude", "target", "Fallback answer");
           const done = await f.call();
           assert.equal(done.exit, 0);
@@ -1070,106 +1068,95 @@ test("host changes start a new state key and deferred waves reconcile saved stat
       },
     },
     {
-      name: "deferred cli wave reconciles either slot withFields",
+      name: "a deferred cli wave keeps a saved answer whose slot left the roster",
       run: async () => {
-        for (const legacy of [false, true]) {
-          const f = fixture();
+        const f = fixture();
 
-          try {
-            fs.writeFileSync(
-              path.join(f.deps.skillRoot, "config.jsonc"),
-              JSON.stringify({
-                reasoning: {
-                  claude: { targets: [{ medium: { model: "target" } }] },
-                  agy: { targets: [{ medium: { model: "answer" } }] },
-                },
-              })
-            );
-            f.deps.orchestrator = { platform: "claude", model: null };
-            // Claude is not live, so the roster holds only the agy cli target while
-            // the seeded claude answer stays saved: the launch holds no launchable
-            // native, so the deferred wave reconciles both in the same call.
-            f.deps.liveness = { claude: false, agy: true };
-            f.script("agy", "answer", "Deferred cli answer");
+        try {
+          fs.writeFileSync(
+            path.join(f.deps.skillRoot, "config.jsonc"),
+            JSON.stringify({
+              reasoning: {
+                claude: { targets: [{ medium: { model: "target" } }] },
+                agy: { targets: [{ medium: { model: "answer" } }] },
+              },
+            })
+          );
+          f.deps.orchestrator = { platform: "claude" };
+          // Claude is not live, so the roster holds only the agy cli target while
+          // the seeded claude answer stays saved: the launch holds no launchable
+          // native, so the deferred wave reconciles both in the same call.
+          f.deps.liveness = { claude: false, agy: true };
+          f.script("agy", "answer", "Deferred cli answer");
 
-            // A saved done orphan plus an unsaved cli target: the launch holds no
-            // launchable native, so the deferred wave reconciles both at once.
-            const digest = delegateStateKey({
-              host: "claude",
-              question: fs.readFileSync(f.question, "utf-8"),
-              level: "medium",
-              pins: null,
-            });
+          // A saved done orphan plus an unsaved cli target: the launch holds no
+          // launchable native, so the deferred wave reconciles both at once.
+          const digest = delegateStateKey({
+            host: "claude",
+            question: fs.readFileSync(f.question, "utf-8"),
+            level: "medium",
+            pins: null,
+          });
 
-            const dir = path.join(
-              f.session,
-              ".state",
-              "delegates",
-              digest,
-              "attempt-1"
-            );
+          const dir = path.join(
+            f.session,
+            ".state",
+            "delegates",
+            digest,
+            "attempt-1"
+          );
 
-            for (const sub of ["slots", "prompts", "replies"]) {
-              fs.mkdirSync(path.join(dir, sub), { recursive: true });
-            }
-
-            fs.writeFileSync(
-              path.join(dir, "prompts", "claude[0].md"),
-              "Why does this work?"
-            );
-            fs.writeFileSync(
-              path.join(dir, "slots", "claude[0].json"),
-              legacy
-                ? JSON.stringify({
-                    slot: "claude[0]",
-                    state: "done",
-                    text: "kept",
-                    platform: "claude",
-                    model: "target",
-                  })
-                : JSON.stringify({
-                    slot: "claude[0]",
-                    state: "done",
-                    text: "kept",
-                    responder: {
-                      slot: "claude[0]",
-                      platform: "claude",
-                      model: "target",
-                      native: false,
-                    },
-                  })
-            );
-            // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-            const done = await f.call();
-            assert.equal(done.exit, 0, JSON.stringify(done.output));
-            assert.equal(
-              done.value.answers?.length,
-              2,
-              JSON.stringify(done.value.answers)
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "agy[0]")
-                ?.text,
-              "Deferred cli answer"
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "claude[0]")
-                ?.text,
-              "kept"
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "claude[0]")
-                ?.platform,
-              "claude"
-            );
-            assert.equal(
-              f.launches.length,
-              1,
-              "only the unsaved cli voice launches"
-            );
-          } finally {
-            f.cleanup();
+          for (const sub of ["slots", "prompts", "replies"]) {
+            fs.mkdirSync(path.join(dir, sub), { recursive: true });
           }
+
+          fs.writeFileSync(
+            path.join(dir, "prompts", "claude[0].md"),
+            "Why does this work?"
+          );
+          fs.writeFileSync(
+            path.join(dir, "slots", "claude[0].json"),
+            JSON.stringify({
+              slot: "claude[0]",
+              state: "done",
+              text: "kept",
+              responder: {
+                slot: "claude[0]",
+                platform: "claude",
+                model: "target",
+                native: false,
+              },
+            })
+          );
+          const done = await f.call();
+          assert.equal(done.exit, 0, JSON.stringify(done.output));
+          assert.equal(
+            done.value.answers?.length,
+            2,
+            JSON.stringify(done.value.answers)
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "agy[0]")
+              ?.text,
+            "Deferred cli answer"
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "claude[0]")
+              ?.text,
+            "kept"
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "claude[0]")
+              ?.platform,
+            "claude"
+          );
+          assert.equal(
+            f.launches.length,
+            1,
+            "only the unsaved cli voice launches"
+          );
+        } finally {
+          f.cleanup();
         }
       },
     },
@@ -1192,12 +1179,19 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
           claude: { targets: [{ medium: { model: "target" } }] },
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: ["first-alias", "second-alias"] } }],
+            targets: [
+              {
+                medium: {
+                  model: ["first-alias", "second-alias"],
+                  effort: "high",
+                },
+              },
+            ],
           },
         },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = { claude: true, codex: true };
     f.script("claude", "target", {
       status: "fail",
@@ -1309,6 +1303,14 @@ test("delegate run honors pins for all, count, and platform selection and reject
   }
 });
 
+const slotOn = (platform: string, reserve: boolean) => ({
+  slot: `${platform}[0]`,
+  platform,
+  index: 0,
+  reserve,
+  native: false,
+});
+
 test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () => {
   const cases: { name: string; run: () => Promise<void> }[] = [
     {
@@ -1317,7 +1319,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
         const f = fixture();
 
         try {
-          f.deps.orchestrator = { platform: "claude", model: null };
+          f.deps.orchestrator = { platform: "claude" };
           f.deps.env = { ...f.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           f.script("codex", "answer", "ok");
           const refused = await f.call();
@@ -1352,7 +1354,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
         const f1 = fixture();
 
         try {
-          f1.deps.orchestrator = { platform: "opencode", model: null };
+          f1.deps.orchestrator = { platform: "opencode" };
           f1.deps.env = { ...f1.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           f1.script("codex", "answer", "ok");
           const nonClaude = await f1.call();
@@ -1373,7 +1375,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
             })
           );
           f2.deps.liveness = { claude: true };
-          f2.deps.orchestrator = { platform: "claude", model: null };
+          f2.deps.orchestrator = { platform: "claude" };
           f2.deps.env = { ...f2.deps.env, SANDBOX_RUNTIME: "seatbelt" };
           const nativeOnly = await f2.call();
           assert.equal(nativeOnly.exit, 4);
@@ -1386,52 +1388,31 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
 
           assert.equal(withNativeFailed.exit, 4);
           assert.equal(withNativeFailed.output.reason, "host-sandboxed");
+
+          const launch = (...reserves: string[]) => {
+            assertHostNotSandboxed(
+              f2.deps,
+              {
+                rounds: 1,
+                targets: [slotOn("claude", false)],
+                reserves: reserves.map((platform) => slotOn(platform, true)),
+              },
+              false
+            );
+          };
+
+          launch();
+          assert.throws(
+            () => {
+              launch("codex");
+            },
+            { reason: "host-sandboxed" }
+          );
+          // Only the first reserve can run, so a later CLI reserve refuses nothing.
+          launch("claude", "codex");
         } finally {
           f2.cleanup();
         }
-
-        assert.equal(
-          hasCliSlot({
-            rounds: 1,
-            targets: [
-              {
-                slot: "claude[0]",
-                platform: "claude",
-                index: 0,
-                reserve: false,
-                native: true,
-              },
-            ],
-            reserves: [
-              {
-                slot: "codex[0]",
-                platform: "codex",
-                index: 0,
-                reserve: true,
-                native: false,
-              },
-            ],
-            nativeFirstPlatforms: ["claude"],
-          }),
-          true
-        );
-        assert.equal(
-          hasCliSlot({
-            rounds: 1,
-            targets: [
-              {
-                slot: "claude[0]",
-                platform: "claude",
-                index: 0,
-                reserve: false,
-                native: false,
-              },
-            ],
-            reserves: [],
-            nativeFirstPlatforms: ["claude"],
-          }),
-          false
-        );
       },
     },
   ];
@@ -1458,7 +1439,7 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
       JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
     const pending = await f.call("--pins", "(all)");
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");
@@ -1506,7 +1487,7 @@ test("native-pending summaries name replyPath in both waves", async () => {
         },
       })
     );
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
     f.script("agy", "answer", "Cli answer");
     const pins = ["--pins", "(claude,agy)"];
@@ -1528,10 +1509,7 @@ test("native-pending summaries name replyPath in both waves", async () => {
   }
 });
 
-const writeConfig = (
-  f: ReturnType<typeof fixture>,
-  reasoning: Record<string, ReasoningEntry>
-) => {
+const writeConfig = (f: ReturnType<typeof fixture>, reasoning: JsonObject) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({ reasoning })

@@ -3,8 +3,14 @@
 // heading and its first fence; substitution is single-pass over declared names, so undeclared grammar
 // placeholders (`<file>:L<line>`, `<tag>`) pass through and a value's own text is never re-scanned.
 
+import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import { FINDING_ID_SOURCE } from "./ids.ts";
+import {
+  closesFence,
+  openingFence,
+  structuralLines,
+} from "./markdown-structure.ts";
 
 /** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
 export const slotText = (markdown: string, name: string) => {
@@ -24,7 +30,6 @@ export interface Settled {
   defect: string;
   ruling: string;
   reason: string;
-  revision?: string;
   severity?: string;
   /** `<impact>/<trigger> (<severity>)`, set only when a ruling changed the reviewer's rating. */
   rating?: string;
@@ -67,7 +72,6 @@ const CITED_FINDING = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "gu");
 
 export const settledSection = (
   settled: readonly SettledEntry[],
-  revisions = false,
   acceptedNew?: ReadonlySet<string>
 ) => {
   const visible = settled.filter(
@@ -88,15 +92,10 @@ export const settledSection = (
       return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
     }
 
-    const suffix =
-      revisions && entry.revision !== undefined && entry.revision !== ""
-        ? ` (reviewed revision ${entry.revision})`
-        : "";
-
     const reasonLine = head(entry.reason);
 
     if (entry.ruling === "accepted") {
-      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${suffix}${ratingTag(entry.rating)}`;
+      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${ratingTag(entry.rating)}`;
     }
 
     if (entry.ruling === "duplicate") {
@@ -111,43 +110,33 @@ export const settledSection = (
         labeled !== undefined && labeled !== entry.id ? labeled : cited[0];
 
       return target !== undefined && target !== ""
-        ? `- ${entry.id} ${entry.locus} — duplicate of ${target}${suffix}`
-        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}${suffix}`;
+        ? `- ${entry.id} ${entry.locus} — duplicate of ${target}`
+        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}`;
     }
 
-    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${suffix}${ratingTag(entry.rating)}`;
+    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${ratingTag(entry.rating)}`;
   };
 
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
 };
 
+/** An accepted finding with the fix its ruling chose. */
+export interface AcceptedFix {
+  id: string;
+  choice: string;
+  /** The defect that an alternative choice answers; a proposed fix needs none. */
+  defect?: string;
+  alternates: readonly string[];
+}
+
 export interface InterRound {
   diff: string;
   accepted: readonly { id: string; locus: string }[];
-  /** Round-2+ lookup lines from the shared builder; only a full review prompt renders them. */
-  packet?: readonly string[];
+  /** The check of the citations that the governed-text diff adds, as prompt lines. */
+  citations?: readonly string[];
+  /** The accepted fixes that differ from their proposal. */
+  fixes?: readonly AcceptedFix[];
 }
-
-const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
-  accepted.length > 0
-    ? [
-        "Check these accepted-finding loci and their interactions first:",
-        ...accepted.map((entry) => `- ${entry.id} ${entry.locus}`),
-      ]
-    : ["No accepted findings since the previous round."];
-
-/** The section's text serves both prompt builders. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
-export const interRoundSection = (info: InterRound, includeAccepted = true) => {
-  const list = includeAccepted
-    ? acceptedLines(info.accepted)
-    : (info.packet ?? []);
-
-  return [
-    "### Since the previous round",
-    `Inter-round diff: ${info.diff}`,
-    ...list,
-  ].join("\n");
-};
 
 export const delegatePrompt = (
   question: string,
@@ -176,9 +165,6 @@ const DEFAULT_SECTION = "Prompt template";
 const SLOT_PATTERN = /<<slot:(?<cap1>[A-Za-z0-9_-]+)>>/gu;
 const VARIABLE_BULLET = /^-\s+`<(?<cap1>[^>]+)>`/u;
 
-const escapeRegExp = (text: string) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-
 // SECTION: Extraction
 
 /** Declared variables and fenced body of one `#… <section>` block. */
@@ -196,15 +182,14 @@ export const extractTemplate = (
 
   const variables: string[] = [];
   let open = -1;
-  let marker = "";
+  let fence: ReturnType<typeof openingFence> = null;
 
   for (let index = headingIndex + 1; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const fence = /^(?<cap1>`{3,}|~{3,})/u.exec(line)?.[1];
+    fence = openingFence(line);
 
-    if (fence !== undefined) {
+    if (fence !== null) {
       open = index;
-      marker = fence;
       break;
     }
 
@@ -215,18 +200,14 @@ export const extractTemplate = (
     }
   }
 
-  if (open === -1) {
+  if (fence === null) {
     throw new Error(`No fenced block found under section "${section}"`);
   }
 
-  // The closer must repeat the marker character at least as long, so shorter inner fences survive.
-  const closer = new RegExp(
-    `^${escapeRegExp(marker[0] ?? "`")}{${marker.length},}\\s*$`,
-    "u"
-  );
+  const opener = fence;
 
   const close = lines.findIndex(
-    (line, index) => index > open && closer.test(line)
+    (line, index) => index > open && closesFence(line, opener)
   );
 
   if (close === -1) {
@@ -243,29 +224,11 @@ const parseKindBlock = (markdown: string) => {
   const variables: string[] = [];
   const raw = new Map<string, string[]>();
   let current: string[] | null = null;
-  let fence: string | null = null;
 
-  for (const line of markdown.replaceAll("\r\n", "\n").split("\n")) {
-    const fenceMarker = /^(?<cap1>`{3,}|~{3,})\s*\S*\s*$/u.exec(line)?.[1];
+  for (const { text, original } of structuralLines(markdown)) {
+    const heading = /^##\s+(?<cap1>\S.*?)\s*$/u.exec(text)?.[1];
 
-    if (fenceMarker !== undefined) {
-      if (fence === null) {
-        fence = fenceMarker;
-      } else if (
-        fenceMarker.startsWith(fence.charAt(0)) &&
-        fenceMarker.length >= fence.length &&
-        /^(?<cap1>`+|~+)\s*$/u.test(line)
-      ) {
-        fence = null;
-      }
-    }
-
-    const heading =
-      fence !== null || fenceMarker !== undefined
-        ? null
-        : /^##\s+(?<cap1>\S.*?)\s*$/u.exec(line)?.[1];
-
-    if (heading !== undefined && heading !== null) {
+    if (heading !== undefined) {
       if (raw.has(heading)) {
         throw new Error(`Kind block declares section "${heading}" twice`);
       }
@@ -276,13 +239,13 @@ const parseKindBlock = (markdown: string) => {
     }
 
     if (current === null) {
-      const variable = VARIABLE_BULLET.exec(line)?.[1];
+      const variable = VARIABLE_BULLET.exec(text)?.[1];
 
       if (variable !== undefined) {
         variables.push(variable);
       }
     } else {
-      current.push(line);
+      current.push(original);
     }
   }
 

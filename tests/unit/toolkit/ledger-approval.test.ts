@@ -9,16 +9,20 @@ import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
+import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
-  gate,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  binding,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { designSource } from "../../helpers/review-fixture.ts";
@@ -74,7 +78,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind,
@@ -94,8 +98,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
     });
     await add("level", { level: "low" });
 
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     await add(
       "confirm",
@@ -123,8 +126,8 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       },
     };
 
-    const saved = await appendRecords(f.session, edit, f.deps);
-    assert.deepEqual(await appendRecords(f.session, edit, f.deps), {
+    const saved = await appendOne(f.session, edit, f.deps);
+    assert.deepEqual(await appendOne(f.session, edit, f.deps), {
       ...saved,
       deduped: true,
     });
@@ -361,14 +364,14 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
     const verdict = () => {
       const fold = foldLedger(f.session);
 
-      return gate(fold, currentHashes(f.root, latest(fold, "bind")), undefined);
+      return gate(fold, currentHashes(f.root, binding(fold)), undefined);
     };
 
     for (const kind of kinds) {
       f.artifact(names[kind], plain[kind]);
     }
 
-    const appendRecordResult = await appendRecords(
+    const appendRecordResult = await appendOne(
       f.session,
       { kind: "bind", key: "bind", by: "orchestrator", data: names },
       f.deps
@@ -376,10 +379,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
 
     assert.equal(appendRecordResult.seq > 0, true);
 
-    const approved = currentHashes(
-      f.root,
-      latest(foldLedger(f.session), "bind")
-    );
+    const approved = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -410,7 +410,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
     }
 
     assert.deepEqual(
-      currentHashes(f.root, latest(foldLedger(f.session), "bind")),
+      currentHashes(f.root, binding(foldLedger(f.session))),
       approved
     );
     assert.deepEqual(verdict(), { allowed: true });
@@ -438,7 +438,7 @@ const boundPlan = async () => {
   let n = 0;
 
   const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind,
@@ -450,8 +450,7 @@ const boundPlan = async () => {
       f.deps
     );
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const edit = async (
     before: string,
@@ -617,7 +616,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
     let n = 0;
 
     const add = async (kind: string, data: JsonObject) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, data, by: "orchestrator", key: `verification-${(n += 1) - 1}` },
         f.deps
@@ -791,7 +790,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps
@@ -805,8 +804,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
       design: "strategy.design.md",
     });
 
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     const { spec } = hashes();
     await add("confirm", { spec: defined(spec) }, user);
@@ -873,7 +871,7 @@ test("a delegated approval refuses every record that is not the orchestrator car
       data: JsonObject,
       author: { by: string; quote?: string }
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind: "approval", key: "delegated", data, ...author },
         f.deps
@@ -1035,10 +1033,10 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       quote?: string;
       data: JsonObject;
     }
-  ) => await appendRecords(session, record, f.deps);
+  ) => await appendOne(session, record, f.deps);
 
   const hashesOf = (session: string) =>
-    currentHashes(root, latest(foldLedger(session), "bind"));
+    currentHashes(root, binding(foldLedger(session)));
 
   await append(parent, {
     kind: "bind",
@@ -1136,6 +1134,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
     round,
     generation: 1,
     cap: 1,
+    mode: "full",
     startSeq: foldLedger(child).lastSeq,
     target: defined(hashesOf(child).plan),
     spec: {
@@ -1160,7 +1159,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       path.join(dir, "round.json"),
       JSON.stringify({
         ...metadata(round),
-        ...(request && { confirmationOnly: true, requests: [request] }),
+        ...(request && { mode: "confirmation", requests: [request] }),
       })
     );
     fs.writeFileSync(

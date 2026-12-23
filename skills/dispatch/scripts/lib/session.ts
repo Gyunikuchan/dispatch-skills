@@ -7,6 +7,8 @@ import path from "node:path";
 import { isEexist, nodeErrorCode, samePath } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, parseJson } from "./json.ts";
+import { sessionEnv } from "./platform-registry.ts";
+import type { PlatformId } from "./platform-registry.ts";
 import {
   createSessionDb,
   peekSessionDb,
@@ -61,17 +63,6 @@ export const SESSION_ROOT = ".scratch/dispatch-skills";
 export const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
 
-const CHAT_ID_ENV_VARS = [
-  "DISPATCH_CHAT_ID",
-  "CODEX_THREAD_ID",
-  "CODEX_SESSION_ID",
-  "OPENAI_CODEX_THREAD_ID",
-  "ANTIGRAVITY_CONVERSATION_ID",
-  "ANTIGRAVITY_SESSION_ID",
-  "CLAUDE_CODE_SESSION_ID",
-  "COPILOT_CLI_SESSION_ID",
-] as const;
-
 export const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$/u;
 
@@ -80,6 +71,12 @@ const VALID_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 
 export const validSessionId = (id: string | null | undefined) =>
   typeof id === "string" && VALID_SESSION_ID.test(id) ? id : null;
+
+/** The host session that the environment names; undefined when it names none or an unsafe id. */
+export const hostSessionId = (
+  host: PlatformId,
+  env: (name: string) => string | undefined
+) => validSessionId(sessionEnv(host).map(env).find(Boolean)) ?? undefined;
 
 const WIN = process.platform === "win32";
 
@@ -91,11 +88,9 @@ export interface Manifest {
   repositoryRoot: string;
   sessionTitle: string;
   createdAt: string;
-  lastUsedAt: string;
-  location: "workspace";
   // canonical PlatformId; absent before host declaration
   host?: string;
-  // verbatim `session init --objective`; absent in older manifests
+  // verbatim `session init --objective`; absent in a legacy manifest
   objective?: string;
   // the increment ID of a session that `session seed-increment` created
   increment?: string;
@@ -151,20 +146,6 @@ export const safeTitle = (value: string) => {
 /** `<YYYYMMDDTHHMMZ>-<title>`. */
 export const folderName = (now: Date, title: string) =>
   `${now.toISOString().slice(0, 16).replaceAll(/[-:]/gu, "")}Z-${safeTitle(title)}`;
-
-export const platformSessionId = (
-  env: (name: string) => string | undefined
-) => {
-  for (const name of CHAT_ID_ENV_VARS) {
-    const value = env(name)?.trim();
-
-    if (value !== undefined && value !== "") {
-      return value;
-    }
-  }
-
-  return null;
-};
 
 // SECTION: Roots and manifest
 
@@ -474,8 +455,6 @@ export const initSession: (options: InitOptions) => SessionLocation = (
             objective: options.objective,
           }),
           createdAt: instant,
-          lastUsedAt: instant,
-          location: "workspace",
         })
       );
 

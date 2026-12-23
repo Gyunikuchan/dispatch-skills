@@ -45,7 +45,7 @@ export const linter =
   };
 
 /** Defects block the parse; warnings only report. */
-const partitionFindings = (found: readonly LintDefect[]) => ({
+export const partitionFindings = (found: readonly LintDefect[]) => ({
   defects: found.filter((item) => item.severity === "defect"),
   warnings: found.filter((item) => item.severity === "warning"),
 });
@@ -218,6 +218,29 @@ export const boxValues = (source: string) => {
   for (const entry of parseSummaryBox(source)?.entries ?? []) {
     if (entry.label !== null && entry.label !== "") {
       values[entry.label] = entry.value;
+    }
+  }
+
+  return values;
+};
+
+/** The `- <name>: <value>` bullets of a block; a name in `known` takes that spelling. */
+export const labelledValues = (
+  lines: readonly StructuralLine[],
+  known: readonly string[]
+) => {
+  const values: Record<string, string> = {};
+
+  for (const { text } of lines) {
+    const match = /^\s*[-*+]\s+(?<cap1>[^:]+):\s*(?<cap2>.*)$/u.exec(text);
+    const name = match?.[1]?.trim() ?? "";
+
+    if (name !== "") {
+      const spelling = known.find(
+        (field) => field.toLowerCase() === name.toLowerCase()
+      );
+
+      values[spelling ?? name] = (match?.[2] ?? "").trim();
     }
   }
 

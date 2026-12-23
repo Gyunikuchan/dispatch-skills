@@ -5,10 +5,8 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   loadPlan,
   taskSection,
@@ -129,7 +127,7 @@ const nativeTaskReview = async (rounds: number) => {
   const f = await fixture();
 
   writeConfig(f, ["claude"], "native-model", { targets: 1, rounds });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true };
   cleanDelegate(f);
   await submittedTask(f);

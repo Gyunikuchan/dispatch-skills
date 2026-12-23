@@ -12,17 +12,19 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
-  foldLedger,
   stampRecords,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+} from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
+  KINDS,
   latest,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -113,6 +115,225 @@ const INCREMENT_PHASES = {
 };
 
 type IncrementPhase = keyof typeof INCREMENT_PHASES;
+
+type FieldValue =
+  | string
+  | number
+  | boolean
+  | FieldValue[]
+  | { [field: string]: FieldValue };
+
+interface Fields {
+  [field: string]: FieldValue;
+}
+
+test("ledger authority is limited to approval, exceptions and user-selected levels", () => {
+  const hash = `sha256:${"a".repeat(64)}`;
+  const commit = "b".repeat(40);
+
+  const dest = { branch: "main", path: "/repo" };
+
+  const data = new Map<string, Fields[]>(
+    Object.entries({
+      bind: [{ spec: "spec.md", plan: "plan.md", design: "design.md" }],
+      approval: [{ spec: hash, plan: hash, design: hash }],
+      confirm: [{ spec: hash }],
+      level: ["low", "medium", "high", "xhigh", "max"].map((level) => ({
+        level,
+      })),
+      waiver: [{ criterion: "SC1", reason: "User accepted the limit" }],
+      "manual-complete": [
+        { criterion: "SC1", evidence: "User observed the result" },
+      ],
+      escalation: [
+        { id: "decision", state: "open", summary: "Need an intent decision" },
+      ],
+      ruling: [
+        {
+          subject: "review:plan-work.plan:R1-F001",
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Verified defect",
+        },
+      ],
+      note: [{ text: "Resume from status" }],
+      edit: [
+        {
+          artifact: "plan",
+          before: hash,
+          after: hash,
+          class: "non-intent",
+          affects: [],
+          rationale: "Clarify command",
+          diffRef: "diff.md",
+        },
+      ],
+      evidence: [
+        {
+          command: "npm test",
+          tree: commit,
+          clean: true,
+          before: commit,
+          after: commit,
+          exit: 0,
+          path: "result.json",
+        },
+      ],
+      writer: [
+        {
+          phase: "launched",
+          task: "task",
+          path: "/writer",
+          base: { commit, taskSection: hash, seq: 0 },
+        },
+        { phase: "finished", task: "task", launch: 1, candidate: commit },
+        { phase: "abandoned", task: "task", launch: 1, reason: "Retry" },
+      ],
+      integrate: [
+        {
+          phase: "opened",
+          path: "/integration",
+          branch: "session",
+          base: commit,
+          dest,
+        },
+        {
+          phase: "verification",
+          cycle: 1,
+          outcome: "no-op",
+          head: commit,
+          reason: "Nothing runnable",
+          open: [],
+        },
+        {
+          phase: "final-integration",
+          head: commit,
+          checks: ["npm test"],
+          outcome: "passed",
+        },
+        { phase: "started", task: "task", candidate: commit },
+        { phase: "conflict", task: "task", paths: ["source.ts"] },
+        { phase: "done", task: "task", commit },
+        {
+          phase: "abandoned",
+          task: "task",
+          candidate: commit,
+          reason: "Retry",
+        },
+        { phase: "fix", commit, reason: "Review repair" },
+        {
+          phase: "test-cleanup",
+          from: commit,
+          fromTree: commit,
+          to: commit,
+          deleted: 1,
+          merged: 0,
+        },
+        {
+          phase: "deliver-started",
+          dest,
+          from: commit,
+          source: commit,
+        },
+        {
+          phase: "delivered",
+          dest,
+          from: commit,
+          source: commit,
+        },
+        { phase: "closed", reason: "Session complete" },
+      ],
+      focus: [
+        {
+          bullets: [
+            { text: "Review the completion gate", evidence: "src/report.ts" },
+          ],
+        },
+      ],
+      increment: [
+        { phase: "seeded", increment: "I01", sessionDir: "session" },
+        { phase: "launched", increment: "I01", sessionDir: "session" },
+        {
+          phase: "completed",
+          increment: "I01",
+          sessionDir: "session",
+          commit,
+          walkthrough: "walkthrough.md",
+        },
+        {
+          phase: "blocked",
+          increment: "I01",
+          sessionDir: "session",
+          reason: "Needs a decision",
+        },
+      ],
+    })
+  );
+
+  assert.deepEqual([...data.keys()].toSorted(), [...KINDS].toSorted());
+
+  for (const kind of KINDS) {
+    for (const value of defined(data.get(kind))) {
+      // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
+      const tag = String(value["phase"] ?? value["level"] ?? "record");
+
+      const input = {
+        kind,
+        key: kind === "increment" ? `increment:I01:${tag}:1` : `${kind}:${tag}`,
+        data: value,
+      };
+
+      const userOnly =
+        ["approval", "confirm", "waiver", "manual-complete"].includes(kind) ||
+        // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
+        (kind === "level" && ["xhigh", "max"].includes(String(value["level"])));
+
+      const label = input.key;
+      assert.doesNotThrow(
+        () =>
+          validateRecord({
+            ...input,
+            by: "user",
+            quote: "I approve this action.",
+          }),
+        label
+      );
+
+      if (userOnly) {
+        for (const by of ["orchestrator", "tool"]) {
+          assert.throws(
+            () =>
+              validateRecord({
+                ...input,
+                by,
+                quote: "I approve this action.",
+              }),
+            { reason: "user-only" },
+            `${label} rejects ${by}`
+          );
+        }
+
+        for (const quote of [undefined, "", "   "]) {
+          assert.throws(
+            () =>
+              validateRecord({
+                ...input,
+                by: "user",
+                ...(!(quote === undefined) && { quote }),
+              }),
+            { reason: "user-only" },
+            `${label} requires a user quote`
+          );
+        }
+      } else {
+        assert.doesNotThrow(
+          () => validateRecord({ ...input, by: "orchestrator" }),
+          label
+        );
+      }
+    }
+  }
+});
 
 test("each increment phase accepts exactly its fields and refuses a missing one", () => {
   for (const [phase, data] of Object.entries(INCREMENT_PHASES)) {
@@ -246,7 +467,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
       increment: launched.increment,
     };
 
-    const first = await appendRecords(
+    const first = await appendOne(
       f.session,
       incrementRecord(launched, 1),
       f.deps
@@ -254,7 +475,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
 
     await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
 
-    const again = await appendRecords(
+    const again = await appendOne(
       f.session,
       incrementRecord(launched, 2),
       f.deps
@@ -264,7 +485,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
     assert.equal(again.deduped, false);
     assert.equal(again.seq, 3);
 
-    const repeat = await appendRecords(
+    const repeat = await appendOne(
       f.session,
       incrementRecord(launched, 2),
       f.deps
@@ -2299,7 +2520,7 @@ const manualCompleteSession = async () => {
   scripted.calls.length = 0;
 
   const decide = async (criterion: string, key?: string, extra = {}) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "manual-complete",
@@ -2428,7 +2649,7 @@ test("an inspection ruling refuses a checkout that holds uncommitted work and st
     );
 
     const inspect = async () =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "ruling",
@@ -2550,7 +2771,7 @@ const waiverSession = async (bind = true) => {
   }
 
   const append = async (kind: string, data: JsonObject) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, by: "user", quote: "skip it", data },
       f.deps

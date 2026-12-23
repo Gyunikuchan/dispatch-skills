@@ -19,10 +19,14 @@ import {
   collectFindings,
   identityKey,
 } from "./domain/report.ts";
-import { isOmittedRating, SEVERITIES } from "./domain/severity.ts";
+import {
+  isOmittedRating,
+  latestRuling,
+  SEVERITIES,
+} from "./domain/severity.ts";
 import type { Severity } from "./domain/types.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
-import type { SlotOutcome } from "./fanout/state.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf } from "./records.ts";
@@ -248,9 +252,7 @@ export const reviewYieldFacts = (
 
           const subject = reviewSubject(round.review, item.id);
 
-          const ruled = rulings.findLast(
-            (record) => record.data.subject === subject
-          )?.data;
+          const ruled = latestRuling(rulings, round.review, item.id)?.data;
 
           const verdict = ruled?.ruling;
           const rationale = ruled?.rationale;

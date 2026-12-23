@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
-import { loadCandidateConfig } from "../lib/config.ts";
+import { readConfig } from "../lib/config.ts";
 import { sha256 } from "../lib/hash.ts";
 import {
   generateSkillHashes,
@@ -12,13 +12,9 @@ import { isRecord } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { getDoc, putDoc, readDb, writeDb } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
-import {
-  delegateAgentsDropped,
-  delegateResponseActor,
-} from "../lib/usage/delegate.ts";
+import { hostSessionId } from "../lib/session.ts";
 import type { DispatchRole } from "../lib/usage/dispatch-role.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
@@ -69,23 +65,17 @@ export const hostThreadOf = (
 
 // One config load yields the flag and the captured config; no config file means disabled with an empty config.
 const readDiagnosticsConfig = (skillRoot: string) => {
-  const loaded = loadCandidateConfig(skillRoot);
+  const file = readConfig(skillRoot);
 
-  if (!loaded.ok) {
-    if (loaded.path === null) {
-      return { enabled: false, config: {} };
-    }
-
-    throw new ToolError(2, "config-invalid", loaded.message);
+  if (file.state === "absent") {
+    return { enabled: false, source: {} };
   }
 
-  const value = loaded.config["diagnostics"];
-
-  if (value !== undefined && typeof value !== "boolean") {
-    throw new ToolError(2, "config-invalid", "diagnostics must be a boolean");
+  if (file.state === "unreadable") {
+    throw new ToolError(2, "config-invalid", file.message);
   }
 
-  return { enabled: value === true, config: loaded.config };
+  return { enabled: file.config.diagnostics, source: file.source };
 };
 
 export const diagnosticsEnabled = (skillRoot: string) =>
@@ -171,8 +161,7 @@ const named = (value: string | null | undefined) =>
 
 const responsesOf = (row: Invocation, launch: Launch) =>
   row.launched && Array.isArray(row.responses)
-    ? row.responses.map((response) => {
-        const actor = delegateResponseActor(response);
+    ? row.responses.map(({ actor, ...response }) => {
         const { role } = response;
 
         const agent =
@@ -201,9 +190,7 @@ const responsesOf = (row: Invocation, launch: Launch) =>
 
 const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
   const usage =
-    row.usage && row.launched && row.usage.scope !== "session-cumulative"
-      ? normalizeUsage(row.usage, row.usage.inputSemantics)
-      : undefined;
+    row.usage && row.launched ? normalizeUsage(row.usage) : undefined;
 
   const source = row.usage?.provenance;
   const responses = responsesOf(row, launch);
@@ -222,7 +209,7 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
     surface: "cli",
     launched: row.launched,
     outcome: row.outcome,
-    agentsDropped: delegateAgentsDropped(row.responses),
+    agentsDropped: row.agentsDropped === true,
     ...opt("configuredEffort", named(row.configuredEffort)),
     ...opt("responses", responses.length > 0 ? responses : undefined),
     ...opt("dispatchRole", launch.role),
@@ -367,7 +354,6 @@ const recoveryTracker = () => {
       }
     },
     execution() {
-      // A second fan-out wave can replay slots launched earlier in this call.
       const saved = [...reused].filter((slot) => !launched.has(slot)).length;
 
       return (
@@ -413,7 +399,7 @@ export const observeTool = (
   | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
   | undefined =>
   contained(() => {
-    const { enabled, config } = readDiagnosticsConfig(deps.skillRoot);
+    const { enabled, source: config } = readDiagnosticsConfig(deps.skillRoot);
 
     if (!enabled) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.

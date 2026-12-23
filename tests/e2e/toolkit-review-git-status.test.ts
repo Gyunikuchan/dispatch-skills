@@ -17,6 +17,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import { CLEAN } from "./helpers/e2e.ts";
 import {
   setupTestSkill,
@@ -112,7 +113,7 @@ const submitOnly = async (
   task = "T1"
 ) =>
   await f.run(["worktree", "land", task], undefined, true, undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -125,7 +126,7 @@ const nativeRound = async (f: Repo) => {
     },
     phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
   });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true };
   f.deps.delegate = async () => {
     await Promise.resolve();

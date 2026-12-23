@@ -1,5 +1,6 @@
 // Delegate text sanitization before relay or render,
 // plus comment-marker neutralisation so delegate text can never open hidden Markdown/HTML regions.
+import { closesFence, openingFence } from "./markdown-structure.ts";
 
 const TOOL_CALL_LINE =
   /^\s*(?:<\/?(?:invoke|parameter|function_calls|tool_use)\b|(?:invoke|parameter|function_calls|tool_use)\s*\(|[A-Z][A-Za-z]*\(.*\)\s*$|\$\s|>\s*\$)/u;
@@ -50,27 +51,23 @@ export const cell = (value: unknown) =>
  */
 export const sanitizeText = (text: string) => {
   const kept: string[] = [];
-  let fence: string | null = null;
+  let fence: ReturnType<typeof openingFence> = null;
 
   for (const row of stripControls(text)
     .replaceAll(/\r\n?/gu, "\n")
     .split("\n")) {
-    const marker = /^\s*(?<cap1>`{3,}|~{3,})/u.exec(row)?.[1];
+    // A fence of a list item may sit at any indent.
+    const flush = row.trimStart();
 
-    if (marker !== undefined) {
-      // A fence closes only on a bare line of the same character with at least the opener's length (CommonMark).
-      if (fence === null) {
-        fence = marker;
-      } else if (
-        marker.startsWith(fence.charAt(0)) &&
-        marker.length >= fence.length &&
-        /^\s*(?<cap1>`+|~+)\s*$/u.test(row)
-      ) {
+    if (fence !== null) {
+      if (closesFence(flush, fence)) {
         fence = null;
       }
 
       continue;
     }
+
+    fence = openingFence(flush);
 
     if (fence !== null || TOOL_CALL_LINE.test(row)) {
       continue;

@@ -2,7 +2,7 @@
 
 import { linter, RESOLUTION_HEADING, SPEC_PIN_VALUE } from "./document-lint.ts";
 import type { DocumentSchema } from "./document-lint.ts";
-import { INCREMENT_ID_SOURCE } from "./ids.ts";
+import { INCREMENT_ID_SOURCE, TASK_ID_SOURCE } from "./ids.ts";
 
 /** The plan's `##` sections in template order; every section is optional to the order lint. */
 export const PLAN_HEADINGS = {
@@ -19,14 +19,25 @@ export const PLAN_HEADINGS = {
   agentDetails: "## Agent Details",
 } as const;
 
-/** The `###` subsections of `## Agent Details`; `### Manual Verification` belongs to the optional `## Verification Plan`. */
+/** The `###` subsections of `## Agent Details`. */
 export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
 export const CHECKS_HEADING = "### Checks & Seams";
 export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
-export const MANUAL_VERIFICATION_HEADING = "### Manual Verification";
 
-/** A `Changes:` or `Purpose:` note bullet of a change entry. */
-export const CHANGE_NOTE = /^[-*+]\s+(?:Changes|Purpose):[ \t]*(?<cap1>.*)$/u;
+/** The entries that `### Technical-Design Traceability` requires. */
+export const TRACE_FIELDS = [
+  "Approved revision",
+  "Increment ID and inherited contract",
+  "Prerequisite evidence",
+  "Acceptance mapping",
+];
+
+export const TASK_HEADING = new RegExp(
+  String.raw`^###\s+(?<cap1>${TASK_ID_SOURCE})\s+[—–-]\s+(?<cap2>\S.*?)\s*$`,
+  "u"
+);
+
+export const PROSE_PLACEHOLDER = /\b(?:TODO|TBD|implement later|fill in)\b/iu;
 
 /** A design increment pin: the second `Parent:` form. */
 export const DESIGN_PIN_VALUE = new RegExp(
@@ -44,7 +55,7 @@ const PARENT_VALUE = new RegExp(
   "u"
 );
 
-const PLAN_SEVERITIES = {
+export const PLAN_SEVERITIES = {
   "missing-success-criteria": "defect",
   "proposed-changes": "defect",
   "change-heading": "defect",

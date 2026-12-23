@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type {
+  FindingsValue,
+  RoundMode,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 
 type Saved = FindingsValue["findings"][number];
 
@@ -22,7 +25,12 @@ const finding = (id: string, extra: Partial<Saved> = {}): Saved => ({
   ...extra,
 });
 
-const done: SlotOutcome = { slot: "agy[0]", state: "done", text: "{}" };
+const done: SlotOutcome = {
+  slot: "agy[0]",
+  state: "done",
+  text: "{}",
+  responder: { slot: "agy[0]", platform: "agy", model: "good", native: false },
+};
 
 const failed: SlotOutcome = {
   slot: "claude[0]",
@@ -42,8 +50,8 @@ const noCounts = {
 const cause = (
   findings: readonly Saved[],
   replies: readonly SlotOutcome[] = [done],
-  scope: "standard" | "confirmation" | "coverage" = "standard"
-) => roundCause({ scope, findings, replies });
+  mode: RoundMode = "rereview"
+) => roundCause({ mode, findings, replies });
 
 test("roundCause: each primary reports the matching partition counts", () => {
   assert.deepEqual(cause([]), { primary: "clean", counts: noCounts });
@@ -70,15 +78,6 @@ test("roundCause: each primary reports the matching partition counts", () => {
   assert.deepEqual(cause([], [done, failed]), {
     primary: "failed",
     counts: { ...noCounts, failed: 1 },
-  });
-});
-
-test("roundCause: a finding without origin counts as unknown-origin", () => {
-  const { origin: _origin, ...bare } = finding("R2-F001");
-
-  assert.deepEqual(cause([bare]), {
-    primary: "unknown-origin",
-    counts: { ...noCounts, unknownOrigin: 1 },
   });
 });
 

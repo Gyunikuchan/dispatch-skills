@@ -3,27 +3,23 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type {
-  OpencodeMessage,
-  OpencodeRead,
-  OpencodeReadOptions,
-} from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import * as delegateModule from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   DelegateQuery,
-  DiagnosticUsage,
+  MeasuredUsage,
   HostUsageFs,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined, pricedOf } from "../../../helpers/guards.ts";
+import { agyDb, opencodeDb } from "../../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../../helpers/usage-db.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
 
-type DelegateUsage = DiagnosticUsage;
+type DelegateUsage = MeasuredUsage;
 
 const usageOf = (result: DelegateResult): DelegateUsage | undefined =>
   "usage" in result ? result.usage : undefined;
@@ -33,7 +29,6 @@ function baseQuery(
 ): DelegateQuery {
   return {
     platform: "claude",
-    collectResponses: true,
     sessionId: "sess-1",
     startMs: 10_000,
     endMs: 20_000,
@@ -77,7 +72,6 @@ test("Copilot delegate windows deduplicate replayed receipts", () => {
   assert.equal(usageOf(result)?.input, 100);
   assert.equal(usageOf(result)?.output, 20);
   assert.equal(usageOf(result)?.actualEffort, null);
-  assert.equal(usageOf(result)?.inputSemantics, "uncached");
 });
 
 test("Copilot actor projections retain model-cap subtotals without exposing dropped configuration", () => {
@@ -116,7 +110,7 @@ test("Copilot actor projections retain model-cap subtotals without exposing drop
   const other = usageOf(result)?.actors?.find((a) => a.model === "other");
   assert.equal(other?.input, 20);
   assert.equal(other?.effort, null);
-  assert.equal(other?.copilot.billing.totalNanoAiu, 20);
+  assert.equal(other?.evidence.billing.totalNanoAiu, 20);
 });
 
 const cacheMessage = (
@@ -185,13 +179,11 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   assert.equal(listRootCalls, 0);
   assert.ok(baseFs.reads.every((r) => !r.includes("other-proj")));
   assert.equal(res.complete, true);
-  assert.equal(usageOf(res)?.provenance, "session");
-  assert.equal(usageOf(res)?.scope, "invocation");
-  assert.equal(usageOf(res)?.inputSemantics, "uncached");
   assert.equal(usageOf(res)?.input, 121_500);
   assert.deepEqual(res.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,
@@ -202,6 +194,7 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
     },
     {
       role: "subagent",
+      actor: "sub1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -241,6 +234,60 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
       cacheWrite1h: 8,
     },
   });
+});
+
+test("a fresh launch takes a whole-second record of its first second and no earlier call with a fraction", () => {
+  const read = (resumed: boolean, ...messages: readonly object[]) =>
+    readDelegateSession(
+      baseQuery({
+        startMs: 10_500,
+        resumed,
+        fs: usageFs({
+          "/home/.claude/projects/-repo-my-app/sess-1.jsonl": lines(
+            ...messages
+          ),
+        }),
+      })
+    );
+
+  const early = cacheMessage("early", 10_200, 1);
+  const own = cacheMessage("own", 12_000, 30);
+
+  const whole = {
+    ...cacheMessage("whole", 10_000, 200),
+    timestamp: "1970-01-01T00:00:10Z",
+  };
+
+  assert.equal(usageOf(read(false, early, own))?.input, 30);
+
+  const fresh = read(false, whole, own);
+  assert.equal(fresh.complete, true);
+  assert.equal(usageOf(fresh)?.input, 230);
+
+  // After a resume the same record may belong to the launch before.
+  const later = { ...whole, timestamp: "1970-01-01T00:00:11Z" };
+  assert.equal(read(true, later, own).complete, false);
+
+  const copilotWhole = {
+    ...event(10_000, 1),
+    timestamp: "1970-01-01T00:00:10Z",
+  };
+
+  const copilotRead = readDelegateSession(
+    baseQuery({
+      platform: "copilot",
+      startMs: 10_500,
+      resumed: false,
+      fs: usageFs({
+        "/home/.copilot/session-state/sess-1/events.jsonl": lines(
+          copilotWhole,
+          event(12_000, 2)
+        ),
+      }),
+    })
+  );
+
+  assert.equal(usageOf(copilotRead)?.input, 200);
 });
 
 const turnCtx = (model: string, effort: string) => ({
@@ -338,21 +385,16 @@ test("codex delegate reads session in window, ignores unrelated concurrent rollo
   assert.equal(usageOf(freshRes)?.input, 50);
 });
 
-const makeFs = (
-  readImpl: (
-    dbPath: string,
-    sessionId: string,
-    opts: OpencodeReadOptions
-  ) => OpencodeRead
-) => ({
+const makeFs = (storeOf: () => OpencodeStore) => ({
   ...usageFs({}),
-  opencodeMessages: readImpl,
+  readDb: opencodeDb("sess-1", storeOf),
 });
 
 test("opencode delegate reads DB in window, marks truncated or skipped incomplete, and skips query when budget is spent", () => {
   const okFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 10_000,
         model: "opencode-go/m1",
@@ -362,6 +404,7 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
         reasoning: 2,
       },
       {
+        sessionId: "ses_1",
         depth: 1,
         createdMs: 15_000,
         model: "opencode-go/m1",
@@ -370,8 +413,6 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
         output: 5,
       },
     ],
-    skipped: 0,
-    truncated: null,
   }));
 
   const ok = readDelegateSession(baseQuery({ platform: "opencode", fs: okFs }));
@@ -385,16 +426,16 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const truncatedFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 12_000,
-        model: "m",
+        model: "p/m",
         effort: null,
         input: 10,
         output: 1,
       },
     ],
-    skipped: 0,
-    truncated: "rows",
+    over: "sessions",
   }));
 
   assert.equal(
@@ -406,16 +447,16 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   const skippedFs = makeFs(() => ({
     messages: [
       {
+        sessionId: "ses_0",
         depth: 0,
         createdMs: 12_000,
-        model: "m",
+        model: "p/m",
         effort: null,
         input: 10,
         output: 1,
       },
     ],
     skipped: 1,
-    truncated: null,
   }));
 
   assert.equal(
@@ -426,11 +467,10 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
 
   let called = 0;
 
-  const spentFs = makeFs((_db, _id, _opts) => {
+  const spentFs = makeFs(() => {
     called += 1;
 
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    return { messages: [] as OpencodeMessage[], skipped: 0, truncated: null };
+    return {};
   });
 
   const spent = readDelegateSession(
@@ -441,25 +481,24 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
   assert.equal(called, 0);
 });
 
-const unrecordedRead = (over: Partial<OpencodeRead> = {}) =>
+const unrecordedRead = (over: OpencodeStore = {}) =>
   readDelegateSession(
     baseQuery({
       platform: "opencode",
       fs: makeFs(() => ({
         messages: [
           {
+            sessionId: "ses_0",
             depth: 0,
             createdMs: 12_000,
-            model: "m",
+            model: "p/m",
             effort: null,
             input: 10,
             output: 1,
             toolCalls: 2,
           },
         ],
-        skipped: 0,
         unrecorded: 1,
-        truncated: null,
         ...over,
       })),
     })
@@ -478,7 +517,7 @@ test("opencode delegate keeps the usage of a read whose only defect is an unreco
     [["partial", 1, 2]]
   );
 
-  const bare = unrecordedRead({ messages: [] });
+  const bare = unrecordedRead({ messages: [], atMs: 12_000 });
 
   assert.equal(bare.complete, false);
   assert.equal(bare.unrecordedSteps, true);
@@ -487,18 +526,19 @@ test("opencode delegate keeps the usage of a read whose only defect is an unreco
 
 test("opencode delegate drops the usage of an unrecorded step read with any other defect", () => {
   const invalid = {
+    sessionId: "ses_0",
     depth: 0,
     createdMs: 12_000,
-    model: "m",
+    model: "p/m",
     effort: null,
     input: -1,
     output: 1,
   };
 
-  const defects: Partial<OpencodeRead>[] = [
+  const defects: OpencodeStore[] = [
     { skipped: 1 },
-    { truncated: "rows" },
-    { truncated: "sessions" },
+    { over: "rows" },
+    { over: "sessions" },
     { messages: [invalid] },
   ];
 
@@ -540,7 +580,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
       }),
       [dbFile]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [blob],
+    readDb: agyDb(() => [blob]),
   });
 
   const resumedWhole = readDelegateSession(
@@ -684,15 +724,10 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
       return Buffer.alloc(0);
     },
     decompress: null,
-    opencodeMessages() {
+    readDb() {
       accesses += 1;
 
-      return { messages: [], skipped: 0, truncated: null };
-    },
-    sqliteGenMetadata() {
-      accesses += 1;
-
-      return null;
+      throw new Error("unexpected database read");
     },
   };
 
@@ -761,6 +796,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   assert.deepEqual(shared.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,
@@ -770,6 +806,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
+      actor: "1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -805,6 +842,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   assert.deepEqual(split.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -814,6 +852,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
+      actor: "1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -882,7 +921,6 @@ const delegateRead = (count: number) =>
     startMs: 0,
     endMs: 10_000,
     resumed: false,
-    collectResponses: true,
     home: "/home",
     env: () => {},
     cwd: "p",
@@ -891,14 +929,8 @@ const delegateRead = (count: number) =>
   });
 
 test("agents dropped: a delegate read whose root and 32 subagents exceed the label cap reports the drop, 31 subagents do not", () => {
-  assert.equal(
-    delegateModule.delegateAgentsDropped(delegateRead(32).responses),
-    true
-  );
-  assert.equal(
-    delegateModule.delegateAgentsDropped(delegateRead(31).responses),
-    false
-  );
+  assert.equal(delegateRead(32).agentsDropped, true);
+  assert.equal(delegateRead(31).agentsDropped, undefined);
 });
 
 const tokens = (input: number, output: number) => ({
@@ -977,6 +1009,7 @@ test("readDelegateSession counts a Claude advisor call as its own model without 
   assert.deepEqual(result.responses, [
     {
       role: "delegate",
+      actor: "sess-1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 2,
@@ -1002,7 +1035,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
         }),
       [`${appDataDir}/conversations/sess-1.db`]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [
+    readDb: agyDb(() => [
       buildGenMetadataBlob({
         input: 0,
         output: 310,
@@ -1011,7 +1044,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
         displayName: "Gemini Helium (High)",
         lastStepIndex: 0,
       }),
-    ],
+    ]),
   };
 
   const usage = defined(

@@ -1,7 +1,8 @@
-// Quota and breaker records, their guards and size limits. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
+// Quota and breaker records and their shape guards. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
 
+import { isSlotSkipClass } from "./failure-class.ts";
 import type { SlotSkipClass } from "./failure-class.ts";
-import { isRecord } from "./json.ts";
+import { isCount, isRecord } from "./json.ts";
 
 export interface QuotaKey {
   platform: string;
@@ -27,11 +28,9 @@ export interface EmptyOutputKey {
   model: string | null;
 }
 
-export interface EmptyOutputRecord {
+export interface EmptyOutputRecord extends EmptyOutputKey {
   schemaVersion: 2;
   kind: "empty-output-failure" | "empty-output-reset";
-  platform: string;
-  model: string | null;
   seq: number;
   observedAt: number;
 }
@@ -43,13 +42,15 @@ export interface DeadCliKey {
   slot: string;
 }
 
+export interface DeadCliFailure {
+  kind: "round-failure";
+  review: string;
+  round: number;
+  cls: SlotSkipClass;
+}
+
 export type DeadCliEntry =
-  | {
-      kind: "round-failure";
-      review: string;
-      round: number;
-      cls: SlotSkipClass;
-    }
+  | DeadCliFailure
   | {
       kind: "round-reset";
       review?: string;
@@ -61,17 +62,6 @@ export type DeadCliRecord = DeadCliKey &
   DeadCliEntry & { schemaVersion: 2; seq: number; observedAt: number };
 
 // SECTION: Guards
-
-export const GENERATION_LIMIT = 8192;
-export const RECORD_LIMIT = 4096;
-
-const bounded = (value: unknown, limit: number) => {
-  try {
-    return new TextEncoder().encode(JSON.stringify(value)).length <= limit;
-  } catch {
-    return false;
-  }
-};
 
 /** The versioned key tuple every quota store hashes or compares; a key-version bump changes it in one place. */
 export const keyTuple = (...parts: readonly (string | null)[]) =>
@@ -86,8 +76,8 @@ const isKeyShape = (value: unknown): value is QuotaKey =>
   typeof value["mode"] === "string" &&
   (value["model"] === null || typeof value["model"] === "string");
 
-export const isGenerationId = (value: unknown) =>
-  typeof value === "string" && /^[a-f0-9-]{36}$/u.test(value);
+const safeInt = (value: unknown): value is number =>
+  Number.isSafeInteger(value);
 
 /** A schema-2 generation marker for exactly `key`. */
 export const isQuotaGeneration = (
@@ -95,36 +85,54 @@ export const isQuotaGeneration = (
   key: QuotaKey
 ): value is QuotaGeneration =>
   isRecord(value) &&
-  bounded(value, GENERATION_LIMIT) &&
   value["schemaVersion"] === 2 &&
   isKeyShape(value["key"]) &&
   quotaKeyTuple(value["key"]) === quotaKeyTuple(key) &&
-  isGenerationId(value["generation"]);
+  typeof value["generation"] === "string" &&
+  /^[a-f0-9-]{36}$/u.test(value["generation"]);
 
-/** An observation of `generation` whose bucket matches `observedAt` and that is not in the future; expiry is the caller's rule. */
+/** An observation of `generation` in `bucket`; whether it still counts is policy. */
 export const isQuotaObservation = (
   value: unknown,
-  key: QuotaKey,
-  generation: string,
-  bucketWidth: number,
-  now: number
-): value is QuotaObservation => {
-  if (!isRecord(value)) {
-    return false;
-  }
+  { key, generation }: QuotaGeneration,
+  bucket: number
+): value is QuotaObservation =>
+  isQuotaGeneration(value, key) &&
+  value.generation === generation &&
+  "bucket" in value &&
+  value.bucket === bucket &&
+  "observedAt" in value &&
+  isCount(value.observedAt);
 
-  const { observedAt, bucket } = value;
+export const isEmptyOutputRecord = (
+  value: unknown,
+  key: EmptyOutputKey,
+  seq: number
+): value is EmptyOutputRecord =>
+  isRecord(value) &&
+  value["schemaVersion"] === 2 &&
+  (value["kind"] === "empty-output-failure" ||
+    value["kind"] === "empty-output-reset") &&
+  value["platform"] === key.platform &&
+  value["model"] === key.model &&
+  value["seq"] === seq &&
+  isCount(value["observedAt"]);
 
-  return (
-    isQuotaGeneration(value, key) &&
-    bounded(value, RECORD_LIMIT) &&
-    value.generation === generation &&
-    typeof observedAt === "number" &&
-    Number.isSafeInteger(observedAt) &&
-    observedAt >= 0 &&
-    Number.isSafeInteger(observedAt + bucketWidth) &&
-    observedAt <= now &&
-    Number.isSafeInteger(bucket) &&
-    bucket === Math.floor(observedAt / bucketWidth)
-  );
-};
+export const isDeadCliRecord = (
+  value: unknown,
+  seq: number
+): value is DeadCliRecord =>
+  isRecord(value) &&
+  value["schemaVersion"] === 2 &&
+  value["seq"] === seq &&
+  typeof value["platform"] === "string" &&
+  typeof value["slot"] === "string" &&
+  safeInt(value["observedAt"]) &&
+  (value["kind"] === "round-failure"
+    ? typeof value["review"] === "string" &&
+      safeInt(value["round"]) &&
+      isSlotSkipClass(value["cls"])
+    : value["kind"] === "round-reset" &&
+      (value["reason"] === "settled" || value["reason"] === "reprobe") &&
+      (value["review"] === undefined || typeof value["review"] === "string") &&
+      (value["round"] === undefined || safeInt(value["round"])));

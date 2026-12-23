@@ -3,32 +3,28 @@ import path from "node:path";
 import { hasText } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import {
+  MAX_DESCENDANTS,
   counter,
-  counters,
-  jsonLines,
   mapCounters,
   note,
   readErrorReason,
   readFailed,
   readRoleTranscript,
+  recordTime,
   row,
-  stageAt,
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap, Row } from "./read.ts";
 import type {
   Counters,
-  DiagnosticUsage,
   HostNotes,
   HostRole,
-  HostStage,
   HostUsageAdapter,
   HostUsageFs,
-  HostUsageQuery,
-  HostUsageResult,
-  UsageRow,
+  ModelCall,
+  StoreQuery,
+  StoreRead,
 } from "./rows.ts";
-import { addCounters } from "./rows.ts";
 
 const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   const codexHome = env(storeEnv("codex"));
@@ -37,18 +33,15 @@ const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- temporal session replay mirrors the JSONL schema; refactor deferred to avoid behavior drift.
-const collectCodexUsage = (
-  query: HostUsageQuery,
-  fs: HostUsageFs,
-  options?: { rootRole?: "host" | "delegate" }
-) => {
+const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const notes: HostNotes = {};
-  const result: HostUsageResult = { rows: [], notes };
-  const rootRole = options?.rootRole ?? "host";
+  const calls: ModelCall[] = [];
 
-  if (query.collectResponses) {
-    result.response = { basis: "codex-token-count", limited: true };
-  }
+  const result: StoreRead = {
+    calls,
+    response: { basis: "codex-token-count", limited: true },
+    notes,
+  };
 
   const root = path.join(codexStoreRoot(query.home, query.env), "sessions");
 
@@ -131,9 +124,7 @@ const collectCodexUsage = (
   }
 
   const seen = new Set<number>();
-  let hostCount = 0;
-  let hostUserTurns = 0;
-  const hostUserTurnsByStage: Partial<Record<HostStage, number>> = {};
+  const userMessages: number[] = [];
   const acceptedDepths = new Map<string, number>([[query.sessionId, 0]]);
 
   interface Deferred {
@@ -158,7 +149,7 @@ const collectCodexUsage = (
     let effort = initialEffort;
     let hasResponseItems = false;
     let pendingToolCalls = 0;
-    const fileRows: (UsageRow & { stage: HostStage })[] = [];
+    const fileCalls: ModelCall[] = [];
 
     for (const entry of rows) {
       if (entry === undefined) {
@@ -196,20 +187,11 @@ const collectCodexUsage = (
         continue;
       }
 
-      if (
-        payload["type"] === "user_message" &&
-        role === "host" &&
-        rootRole === "host"
-      ) {
-        const at =
-          typeof entry["timestamp"] === "string"
-            ? Date.parse(entry["timestamp"])
-            : Number.NaN;
+      const time = recordTime(entry["timestamp"]);
 
-        if (Number.isFinite(at) && at >= query.startMs && at <= query.endMs) {
-          hostUserTurns += 1;
-          const stage = stageAt(query.stages, at);
-          hostUserTurnsByStage[stage] = (hostUserTurnsByStage[stage] ?? 0) + 1;
+      if (payload["type"] === "user_message") {
+        if (time && role === "host") {
+          userMessages.push(time.atMs);
         }
 
         continue;
@@ -228,16 +210,11 @@ const collectCodexUsage = (
         counter
       );
 
-      const timestamp =
-        typeof entry["timestamp"] === "string" ? entry["timestamp"] : "";
-
-      const at = Date.parse(timestamp);
-
       if (
         !counter(total) ||
         !counts ||
         (counts.cacheRead ?? 0) > counts.input ||
-        !Number.isFinite(at) ||
+        !time ||
         !model
       ) {
         note(notes, role, "unparsed lines");
@@ -252,56 +229,28 @@ const collectCodexUsage = (
       const toolCalls = pendingToolCalls;
       pendingToolCalls = 0;
 
-      if (!(at >= query.startMs && at <= query.endMs)) {
-        continue;
-      }
-
-      const { cacheRead, reasoning, ...base } = uncachedInput(counts);
-
-      const hostRow: UsageRow & { stage: HostStage } = {
-        stage: stageAt(query.stages, at),
-        role: role === "host" ? rootRole : role,
+      fileCalls.push({
+        ...uncachedInput(counts),
+        role,
         model,
         effort,
         depth,
-        atMs: at,
+        ...time,
         reasoningInOutput: true,
         turns: 1,
         toolCalls,
         toolTurns: toolCalls > 0 ? 1 : 0,
-        ...base,
-      };
-
-      if (result.response) {
-        hostRow.responseActor = actor;
-      }
-
-      if (!/\.\d+/u.test(timestamp)) {
-        hostRow.wholeSecond = true;
-      }
-
-      if (cacheRead !== undefined) {
-        hostRow.cacheRead = cacheRead;
-      }
-
-      if (reasoning !== undefined) {
-        hostRow.reasoning = reasoning;
-      }
-
-      fileRows.push(hostRow);
-
-      if (role === "host") {
-        hostCount += 1;
-      }
+        responseActor: actor,
+      });
     }
 
-    for (const r of fileRows) {
+    for (const call of fileCalls) {
       if (!hasResponseItems) {
-        delete r.toolCalls;
-        delete r.toolTurns;
+        delete call.toolCalls;
+        delete call.toolTurns;
       }
 
-      result.rows.push(r);
+      calls.push(call);
     }
   };
 
@@ -396,18 +345,9 @@ const collectCodexUsage = (
     return result;
   }
 
-  if (!hostCount && !result.unavailable) {
-    result.unavailable = "no usage records";
-  }
-
-  if (
-    rootRole === "host" &&
-    hostUserTurns > 0 &&
-    !result.unavailable &&
-    !Object.keys(notes.host ?? {}).length
-  ) {
-    result.userTurns = hostUserTurns;
-    result.userTurnsByStage = hostUserTurnsByStage;
+  // No record at all is read as unknown, not as 0 turns.
+  if (userMessages.length > 0) {
+    result.userMessages = userMessages;
   }
 
   const end = new Date(query.endMs + 86_400_000).toISOString().slice(0, 10);
@@ -444,11 +384,14 @@ const collectCodexUsage = (
   const sorted = candidates.toSorted((a, b) => b.file.localeCompare(a.file));
 
   // Unknown mtimes count as live so incomplete history remains visible.
-  const live = sorted.filter((f) => f.mtime >= query.startMs).slice(0, 256);
+  const live = sorted
+    .filter((f) => f.mtime >= query.startMs)
+    .slice(0, MAX_DESCENDANTS);
+
   const liveIds = new Set(live.map((f) => f.id));
   const eligible = sorted.filter((f) => liveIds.has(f.id));
-  const selected = eligible.slice(0, 256);
-  const omitted = eligible.slice(256);
+  const selected = eligible.slice(0, MAX_DESCENDANTS);
+  const omitted = eligible.slice(MAX_DESCENDANTS);
   const incomplete = new Set(omitted.map((f) => f.id));
 
   const excess =
@@ -525,11 +468,10 @@ const collectCodexUsage = (
     pending = next;
   }
 
-  if (acceptedDepths.size > 1) {
-    result.childSessionIds = [...acceptedDepths.keys()].slice(1);
-  }
-
-  return result;
+  return {
+    ...result,
+    agents: [...acceptedDepths.keys()].slice(1).map((id) => ({ id })),
+  };
 };
 
 const pattern =
@@ -544,18 +486,12 @@ interface File {
 }
 
 export const codex: HostUsageAdapter = {
-  sessionEnv: ["CODEX_THREAD_ID"],
   storeRoot: codexStoreRoot,
-  read: (query, fs, delegate) =>
-    collectCodexUsage(
-      query,
-      fs,
-      delegate ? { rootRole: "delegate" } : undefined
-    ),
+  read: readCodexStore,
 };
 
 /** The Codex token-usage record, shared by rollout `token_count` events and `turn.completed`. */
-const CODEX_FIELDS: FieldMap = {
+export const CODEX_FIELDS: FieldMap = {
   input: "input_tokens",
   output: "output_tokens",
   cacheRead: "cached_input_tokens",
@@ -563,62 +499,10 @@ const CODEX_FIELDS: FieldMap = {
 };
 
 /** Codex counts cached reads inside `input_tokens`; usage rows carry uncached input. */
-const uncachedInput = <T extends Counters>(counts: T) => {
+export const uncachedInput = <T extends Counters>(counts: T) => {
   if (counts.cacheRead !== undefined) {
     counts.input = Math.max(0, counts.input - counts.cacheRead);
   }
 
   return counts;
-};
-
-export const CODEX_COMPLETION_USAGE = "codex.turn.completed";
-
-export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
-  let total: DiagnosticUsage | undefined;
-  let completed = false;
-  let started = false;
-  const events = jsonLines(raw);
-
-  if (!events) {
-    return undefined;
-  }
-
-  for (const event of events) {
-    if (event?.["type"] === "turn.started") {
-      started = true;
-      continue;
-    }
-
-    if (event?.["type"] !== "turn.completed") {
-      continue;
-    }
-
-    const usage = counters(
-      event["usage"],
-      { ...CODEX_FIELDS, cacheWrite: "cache_write_input_tokens" },
-      CODEX_COMPLETION_USAGE,
-      "uncached"
-    );
-
-    if (!usage) {
-      return undefined;
-    }
-
-    uncachedInput(usage);
-
-    // The first completion counts; a later turn counts only when its own `turn.started` arrived after the prior one.
-    if (!completed || started) {
-      if (total) {
-        addCounters(total, usage);
-      } else {
-        total = { ...usage };
-      }
-
-      completed = true;
-    }
-
-    started = false;
-  }
-
-  return total;
 };

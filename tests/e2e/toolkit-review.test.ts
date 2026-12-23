@@ -5,13 +5,13 @@ import { test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -264,7 +264,7 @@ const nativeBesideCli = async () => {
     },
     phases: { "code-review": { targets: { low: 2 }, rounds: { low: 1 } } },
   });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true, agy: true };
   f.deps.delegate = async () => {
     await Promise.resolve();
@@ -367,7 +367,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
         },
       },
     });
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
 
     let cliCalls = 0;
@@ -439,7 +439,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
     if (historicalRounds > 0) {
       const fold = foldLedger(f.session);
 
-      const artifacts = currentHashes(f.root, latest(fold, "bind"));
+      const artifacts = currentHashes(f.root, binding(fold));
 
       const spec = {
         path: fs.realpathSync.native(path.join(f.root, "work.spec.md")),
@@ -478,6 +478,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
           level: "low",
           pins: "(claude,agy)",
           roster,
+          mode: "full",
           scope: "Full review",
           startSeq: fold.lastSeq,
           spec,
@@ -498,11 +499,12 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
           ],
         });
 
-        for (const { slot } of roster) {
+        for (const { slot, platform, native } of roster) {
           saveJson(path.join(slots, `${slot}.json`), {
             slot,
             state: "done",
             text: JSON.stringify(CLEAN),
+            responder: { slot, platform, model: null, native },
           });
         }
       }

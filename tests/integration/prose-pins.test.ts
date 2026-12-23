@@ -7,12 +7,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { SyntaxKind } from "typescript/ast";
+
 import {
   closesFence,
   openingFence,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { slotText } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
-import { OVERLAY_ROOT } from "./scan.ts";
+import { defined } from "../helpers/guards.ts";
+import { lineAt, OVERLAY_ROOT, readOverlay, tokensOf } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
 export const SENTENCE_FLOOR = 3;
@@ -24,7 +27,8 @@ export const FRAGMENT_WORDS = 8;
 const WILDCARD = "\u0000";
 
 export interface Literal {
-  line: number;
+  /** Offset of the literal in its file. */
+  start: number;
   text: string;
 }
 
@@ -167,264 +171,52 @@ const regexText = (body: string) => {
   return out;
 };
 
-const REGEX_KEYWORDS = new Set([
-  "return",
-  "typeof",
-  "case",
-  "in",
-  "of",
-  "delete",
-  "void",
-  "throw",
-  "new",
-  "else",
-  "do",
-  "yield",
-  "await",
-]);
-
 // A test title names behaviour and is not an assertion, so its literal is not a pin.
 const TITLE_CALLEES = new Set(["test", "it", "describe", "suite"]);
 
-/** Single pass over TypeScript source that collects string, template and regex-source literals. */
-class LiteralScanner {
-  readonly literals: Literal[] = [];
-  private readonly source: string;
-  private pos = 0;
-  private line = 1;
-  // True after a token that ends a value, where `/` divides and does not open a regex.
-  private afterValue = false;
-  private lastWord = "";
-  // True between a title callee's opening parenthesis and its first token.
-  private titleNext = false;
-
-  constructor(source: string) {
-    this.source = source;
-  }
-
-  scan(untilBrace: boolean) {
-    let depth = 0;
-
-    while (this.pos < this.source.length) {
-      const char = this.source.charAt(this.pos);
-
-      if (char === "}" && untilBrace && depth === 0) {
-        this.step();
-
-        return;
-      }
-
-      depth += this.token(char);
-    }
-  }
-
-  private step(count = 1) {
-    for (
-      let taken = 0;
-      taken < count && this.pos < this.source.length;
-      taken += 1
-    ) {
-      this.line += this.source.charAt(this.pos) === "\n" ? 1 : 0;
-      this.pos += 1;
-    }
-  }
-
-  private escaped() {
-    const char = this.source.charAt(this.pos + 1);
-    this.step(2);
-
-    return /[ntr]/u.test(char) ? " " : char;
-  }
-
-  private push(startLine: number, text: string, isTitle: boolean) {
-    if (!isTitle) {
-      this.literals.push({ line: startLine, text });
-    }
-  }
-
-  private readQuoted(quote: string, isTitle: boolean) {
-    const startLine = this.line;
-    let text = "";
-    this.step();
-
-    while (
-      this.pos < this.source.length &&
-      this.source.charAt(this.pos) !== quote
-    ) {
-      if (this.source.charAt(this.pos) === "\\") {
-        text += this.escaped();
-      } else {
-        text += this.source.charAt(this.pos);
-        this.step();
-      }
-    }
-
-    this.step();
-    this.push(startLine, text, isTitle);
-  }
-
-  private readTemplate(isTitle: boolean) {
-    const startLine = this.line;
-    let text = "";
-    this.step();
-
-    while (
-      this.pos < this.source.length &&
-      this.source.charAt(this.pos) !== "`"
-    ) {
-      if (this.source.charAt(this.pos) === "\\") {
-        text += this.escaped();
-      } else if (this.source.startsWith("${", this.pos)) {
-        text += WILDCARD;
-        this.step(2);
-        this.scan(true);
-      } else {
-        text += this.source.charAt(this.pos);
-        this.step();
-      }
-    }
-
-    this.step();
-    this.push(startLine, text, isTitle);
-  }
-
-  private readRegex() {
-    const startLine = this.line;
-    let body = "";
-    let inClass = false;
-    this.step();
-
-    while (
-      this.pos < this.source.length &&
-      (inClass || this.source.charAt(this.pos) !== "/")
-    ) {
-      const char = this.source.charAt(this.pos);
-
-      if (char === "\\") {
-        body += this.source.slice(this.pos, this.pos + 2);
-        this.step(2);
-        continue;
-      }
-
-      if (char === "[") {
-        inClass = true;
-      } else if (char === "]") {
-        inClass = false;
-      }
-
-      body += char;
-      this.step();
-    }
-
-    this.step();
-
-    while (/[a-z]/u.test(this.source.charAt(this.pos))) {
-      this.step();
-    }
-
-    this.push(startLine, regexText(body), false);
-  }
-
-  private skipComment(char: string) {
-    const next = this.source.charAt(this.pos + 1);
-
-    if (char === "/" && next === "/") {
-      while (
-        this.pos < this.source.length &&
-        this.source.charAt(this.pos) !== "\n"
-      ) {
-        this.step();
-      }
-
-      return true;
-    }
-
-    if (char === "/" && next === "*") {
-      const end = this.source.indexOf("*/", this.pos + 2);
-      this.step((end === -1 ? this.source.length : end + 2) - this.pos);
-
-      return true;
-    }
-
-    return false;
-  }
-
-  private readWord() {
-    const word =
-      /^[\p{L}\p{N}_$]+/u.exec(this.source.slice(this.pos))?.[0] ?? "";
-
-    this.step(word.length);
-    this.lastWord = word;
-    this.afterValue = !REGEX_KEYWORDS.has(word);
-  }
-
-  /** Consumes one token and returns its brace depth change. */
-  private token(char: string) {
-    const wasTitle = this.titleNext;
-
-    if (char === '"' || char === "'") {
-      this.titleNext = false;
-      this.readQuoted(char, wasTitle);
-      this.afterValue = true;
-    } else if (char === "`") {
-      this.titleNext = false;
-      this.readTemplate(wasTitle);
-      this.afterValue = true;
-    } else if (this.skipComment(char)) {
-      return 0;
-    } else if (/\s/u.test(char)) {
-      this.step();
-    } else {
-      this.titleNext = false;
-
-      return this.codeToken(char);
-    }
-
-    return 0;
-  }
-
-  private codeToken(char: string) {
-    if (char === "/") {
-      const divides = this.afterValue;
-
-      if (divides) {
-        this.step();
-      } else {
-        this.readRegex();
-      }
-
-      this.afterValue = !divides;
-
-      return 0;
-    }
-
-    if (/[\p{L}\p{N}_$]/u.test(char)) {
-      this.readWord();
-
-      return 0;
-    }
-
-    this.step();
-
-    if (char === "{" || char === "}") {
-      this.afterValue = char === "}";
-
-      return char === "{" ? 1 : -1;
-    }
-
-    this.titleNext = char === "(" && TITLE_CALLEES.has(this.lastWord);
-    this.afterValue = char === ")" || char === "]";
-
-    return 0;
-  }
-}
+const unescaped = (text: string) =>
+  text.replaceAll(/\\(?<char>[\s\S])/gu, (_match, char: string) =>
+    /[ntr]/u.test(char) ? " " : char
+  );
 
 /** String, template and regex-source literals of a TypeScript file, comments and test titles skipped; interpolations become wildcards. */
 export const extractLiterals = (source: string) => {
-  const scanner = new LiteralScanner(source);
-  scanner.scan(false);
+  const tokens = tokensOf(source);
+  const literals: Literal[] = [];
+  const templates: Literal[] = [];
 
-  return scanner.literals;
+  for (const [index, { kind, text, start }] of tokens.entries()) {
+    const isTitle =
+      tokens[index - 1]?.text === "(" &&
+      TITLE_CALLEES.has(tokens[index - 2]?.text ?? "");
+
+    const add = (literal: string) => {
+      const entry = { start, text: literal };
+
+      if (!isTitle) {
+        literals.push(entry);
+      }
+
+      return entry;
+    };
+
+    if (
+      kind === SyntaxKind.StringLiteral ||
+      kind === SyntaxKind.NoSubstitutionTemplateLiteral
+    ) {
+      add(unescaped(text.slice(1, -1)));
+    } else if (kind === SyntaxKind.RegularExpressionLiteral) {
+      add(regexText(text.slice(1, text.lastIndexOf("/"))));
+    } else if (kind === SyntaxKind.TemplateHead) {
+      templates.push(add(unescaped(text.slice(1, -2)) + WILDCARD));
+    } else if (kind === SyntaxKind.TemplateMiddle) {
+      defined(templates.at(-1)).text += unescaped(text.slice(1, -2)) + WILDCARD;
+    } else if (kind === SyntaxKind.TemplateTail) {
+      defined(templates.pop()).text += unescaped(text.slice(1, -1));
+    }
+  }
+
+  return literals;
 };
 
 // SECTION: Matching
@@ -519,9 +311,15 @@ export const findProsePins = (
     for (const literal of extractLiterals(file.text)) {
       const hit = pinnedSentence(literal.text, index);
 
-      if (hit !== null && !hasNote(lines, literal.line)) {
+      if (hit === null) {
+        continue;
+      }
+
+      const line = lineAt(file.text, literal.start);
+
+      if (!hasNote(lines, line)) {
         messages.push(
-          `${file.path}:${literal.line} repeats "${hit.words}" from ${hit.owner}`
+          `${file.path}:${line} repeats "${hit.words}" from ${hit.owner}`
         );
       }
     }
@@ -735,10 +533,7 @@ const CANONICAL_DOCUMENTS = [
 ] as const;
 
 const reference = (file: string) =>
-  fs.readFileSync(
-    path.join(OVERLAY_ROOT, "skills/dispatch/references", file),
-    "utf-8"
-  );
+  readOverlay(`skills/dispatch/references/${file}`);
 
 test("the five canonical documents keep one home each for the layout rules", () => {
   const glossaryRow = reference("glossary.md")

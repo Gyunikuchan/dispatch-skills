@@ -14,7 +14,7 @@ export const reviewKey = (subject: string) => `review-${subject}`;
 export const delegateAgentId = (child: boolean, hash: string) =>
   `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
 
-/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
+/** Whether a value is an actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
 export const isActorAgent = (value: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
 

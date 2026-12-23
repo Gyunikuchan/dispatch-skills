@@ -1,14 +1,17 @@
-// Codex (spec §6.1): `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
+// Codex: `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
 // (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
 
-import { isRecord, parseJson } from "../lib/json.ts";
-import type { JsonValue } from "../lib/json.ts";
+import { isRecord } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
-import { CODEX_COMPLETION_USAGE, codexUsage } from "../lib/usage/codex.ts";
+import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
+import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
+import type { FieldMap } from "../lib/usage/read.ts";
+import { addCounters } from "../lib/usage/rows.ts";
+import type { Counters } from "../lib/usage/rows.ts";
 import { osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
-import { sessionUsageReader } from "./session-usage.ts";
-import type { OsEnv, SpecOf } from "./types.ts";
+import type { OsEnv, ProcessResult, RunOutcome, SpecOf } from "./types.ts";
 
 const SANDBOX_INACTIVE =
   /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu;
@@ -61,30 +64,43 @@ const codexDesktopCandidates = (env: OsEnv) => {
   ];
 };
 
-/** The final assistant message and thread id from the JSONL stream; tool events stay in the log. */
+const COMPLETION_FIELDS: FieldMap = {
+  ...CODEX_FIELDS,
+  cacheWrite: "cache_write_input_tokens",
+};
+
+const agentMessage = (item: unknown) =>
+  isRecord(item) &&
+  item["type"] === "agent_message" &&
+  typeof item["text"] === "string"
+    ? item["text"]
+    : null;
+
+const failureOf = (event: JsonObject) => {
+  const nested = isRecord(event["error"]) ? event["error"] : undefined;
+  const messages = [nested?.["message"], event["message"]];
+
+  return (
+    messages.find((message) => typeof message === "string") ??
+    "Codex turn failed"
+  );
+};
+
+/** The final assistant message, thread id and token total of the JSONL stream; tool events stay in the log. */
 const parseCodexEvents = (raw: string) => {
   let answer = "";
   let threadId: string | null = null;
   let error: string | null = null;
+  let counters: Counters | undefined;
+  // A malformed line or completion leaves the total unknown.
+  let measurable = true;
+  let started = false;
 
-  for (const line of raw.split(/\r?\n/u)) {
-    if (!line.trim()) {
+  for (const event of transcriptRows(raw)) {
+    if (!event) {
+      measurable &&= event !== undefined;
       continue;
     }
-
-    let event: JsonValue;
-
-    try {
-      event = parseJson(line);
-    } catch {
-      continue;
-    }
-
-    if (!isRecord(event)) {
-      continue;
-    }
-
-    const item = isRecord(event["item"]) ? event["item"] : undefined;
 
     if (
       event["type"] === "thread.started" &&
@@ -93,40 +109,73 @@ const parseCodexEvents = (raw: string) => {
       threadId = event["thread_id"];
     }
 
-    if (
-      event["type"] === "item.completed" &&
-      item?.["type"] === "agent_message" &&
-      typeof item["text"] === "string"
-    ) {
-      answer = item["text"];
+    if (event["type"] === "item.completed") {
+      answer = agentMessage(event["item"]) ?? answer;
+    }
+
+    if (event["type"] === "turn.started") {
+      started = true;
+    }
+
+    if (event["type"] === "turn.completed") {
+      const turn = mapCounters(event["usage"], COMPLETION_FIELDS);
+      measurable &&= turn !== undefined;
+
+      // The first completion counts; a later turn counts only when its own `turn.started` arrived after the prior one.
+      if (turn && (!counters || started)) {
+        counters = addCounters(
+          counters ?? { input: 0, output: 0 },
+          uncachedInput(turn)
+        );
+      }
+
+      started = false;
     }
 
     if (event["type"] === "turn.failed" || event["type"] === "error") {
-      const nested = isRecord(event["error"]) ? event["error"] : undefined;
-      const nestedMessage = nested?.["message"];
-      const eventMessage = event["message"];
-
-      if (typeof nestedMessage === "string") {
-        error = nestedMessage;
-      } else if (typeof eventMessage === "string") {
-        error = eventMessage;
-      } else {
-        error = "Codex turn failed";
-      }
+      error = failureOf(event);
     }
   }
 
-  return { answer, threadId, error };
+  return {
+    answer,
+    threadId,
+    error,
+    counters: measurable ? counters : undefined,
+  };
+};
+
+const codexOutcome = (
+  out: ProcessResult,
+  events: ReturnType<typeof parseCodexEvents>
+): RunOutcome => {
+  // Classify only CLI diagnostics; the answer may legitimately quote an error.
+  const diagnostics = `${out.stderrTail}\n${events.error ?? ""}`;
+
+  if (REJECTED.some((pattern) => pattern.test(diagnostics))) {
+    return failOutcome(
+      "sandbox-unsupported",
+      `codex rejected its sandbox: ${diagnostics.trim().slice(0, 300)}`
+    );
+  }
+
+  if (out.exit === 0 && events.answer.trim() !== "" && events.error === null) {
+    const id = events.threadId;
+
+    return {
+      status: "ok",
+      text: events.answer.trim(),
+      sessionId: id,
+    };
+  }
+
+  return failOutcome(
+    classifyFailure(diagnostics) ?? "empty-output",
+    exitDetail("codex", out.exit, diagnostics)
+  );
 };
 
 export const codex: SpecOf<"codex"> = {
-  usage: codexUsage,
-  sessionUsage: sessionUsageReader(
-    "codex",
-    (raw) => parseCodexEvents(raw).threadId
-  ),
-  zeroUsageProvenance: CODEX_COMPLETION_USAGE,
-  resumeUsage: "cumulative",
   id: "codex",
   modes: [
     {
@@ -163,7 +212,6 @@ export const codex: SpecOf<"codex"> = {
     supported: () => true,
   },
   modeCascadeOn: [],
-  attemptSession: (stdout) => validSessionId(parseCodexEvents(stdout).threadId),
   argv(req) {
     // `exec resume` takes no --cd or --sandbox, so the sandbox mode and approval ride on -c keys with cwd from launch.
     // NOTE: 0.172.0 restores a resumed thread's saved sandbox; the -c override follows the CLI's config-override docs
@@ -235,36 +283,17 @@ export const codex: SpecOf<"codex"> = {
 
     return { argv, stdin: null, env: {}, cwd: req.cwd };
   },
-  parse(out) {
-    const events = parseCodexEvents(out.stdout);
+  report(stdout) {
+    const events = parseCodexEvents(stdout);
 
-    // Classify only CLI diagnostics; the answer may legitimately quote an error.
-    const diagnostics = `${out.stderrTail}\n${events.error ?? ""}`;
-
-    if (REJECTED.some((pattern) => pattern.test(diagnostics))) {
-      return failOutcome(
-        "sandbox-unsupported",
-        `codex rejected its sandbox: ${diagnostics.trim().slice(0, 300)}`
-      );
-    }
-
-    if (
-      out.exit === 0 &&
-      events.answer.trim() !== "" &&
-      events.error === null
-    ) {
-      const id = events.threadId;
-
-      return {
-        status: "ok",
-        text: events.answer.trim(),
-        sessionId: id,
-      };
-    }
-
-    return failOutcome(
-      classifyFailure(diagnostics) ?? "empty-output",
-      exitDetail("codex", out.exit, diagnostics)
-    );
+    return {
+      usage: events.counters && {
+        counters: events.counters,
+        covers: "session",
+        observed: true,
+      },
+      session: () => validSessionId(events.threadId),
+      outcome: (out) => codexOutcome(out, events),
+    };
   },
 };

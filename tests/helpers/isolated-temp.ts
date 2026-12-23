@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { inTestWorker } from "../../scripts/test-tiers.ts";
+
 export const TEMP_ROOT_MARKER = "DISPATCH_TEST_TEMP";
 
 const applyTempDir = (dir: string) => {
@@ -55,11 +57,7 @@ if (root === undefined || root === null || root === "") {
 
 applyTempDir(root);
 
-if (
-  process.env["NODE_TEST_CONTEXT"] !== undefined &&
-  process.env["NODE_TEST_CONTEXT"] !== null &&
-  process.env["NODE_TEST_CONTEXT"] !== ""
-) {
+if (inTestWorker()) {
   const own = fs.mkdtempSync(path.join(root, `worker-${process.pid}-`));
   applyTempDir(own);
   removeOnExit(own);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { outsideIncrementWarnings } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { outsideIncrementFindings } from "../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import { defined } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -111,9 +111,17 @@ const pinned = (changePaths: string[]) =>
     "",
   ].join("\n");
 
-const outside = (r: {
+interface Linted {
   result: { warnings: { code: string; message: string }[] };
-}) => r.result.warnings.filter((x) => x.code === "outside-increment");
+}
+
+const outside = (r: Linted) =>
+  r.result.warnings.filter((x) => x.code === "outside-increment");
+
+const naming = (r: Linted, text: string) =>
+  r.result.warnings.flatMap(({ code, message }) =>
+    message.includes(text) ? [code] : []
+  );
 
 const writeDesign = (paths: string) => {
   fs.mkdirSync(path.join(scoped.root, "docs"), { recursive: true });
@@ -141,18 +149,21 @@ describe("plan paths outside the pinned increment", () => {
   });
   test("a parent-segment path is outside every increment path", () => {
     assert.equal(
-      outsideIncrementWarnings(
+      outsideIncrementFindings(
         [
           {
             action: "NEW",
             path: "src/a/../b.ts",
+            task: "T1",
             note: "",
             command: null,
+            inputs: [],
             line: 7,
           },
         ],
+        "I01",
         ["src/a/"],
-        "I01"
+        false
       ).length,
       1
     );
@@ -161,6 +172,18 @@ describe("plan paths outside the pinned increment", () => {
     writeDesign("`src/a/`");
     const r = await lint("p2.plan.md", PLAN);
     assert.equal(outside(r).length, 0);
+  });
+  test("a pinned design without the increment gives one warning naming it", async () => {
+    fs.mkdirSync(path.join(scoped.root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(scoped.root, "docs", "x.design.md"),
+      design("`src/a/`").replaceAll("I01", "I02")
+    );
+
+    const r = await lint("p4.plan.md", pinned(["src/a.ts"]));
+    assert.equal(r.exit, 0, r.output.summary);
+
+    assert.deepEqual(naming(r, "docs/x.design.md"), ["design-traceability"]);
   });
   test("an unreadable pinned design gives one outside-increment warning naming it", async () => {
     fs.rmSync(path.join(scoped.root, "docs", "x.design.md"), { force: true });

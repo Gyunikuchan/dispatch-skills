@@ -2,19 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
-import { writerPlanContext } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   isTestPath,
-  lint,
   normalizePlanPath,
-  parsePlan,
-  selectTaskBrief,
-  structuralLines,
-  taskExecutionSummary,
-  taskMapRows,
-  taskParts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-paths.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
+import {
+  outsideIncrementFindings,
   validateDesignTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
+import {
+  writerPlanContext,
+  selectTaskBrief,
+  taskParts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import type { PlanTask } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
 
 const splitMessage = (action: string, text: string) =>
@@ -188,14 +192,18 @@ test("numeric criterion grammar stays shared across headings and task mappings",
 
 // SECTION: Readable plan syntax
 
+const withoutSource = ({ source, ...task }: PlanTask) => task;
+
 test("readable plan syntax: nested and mixed entries preserve executable contracts and source lines", () => {
   const plain = parsed(PLAN);
   const nested = parsed(readable());
 
   assert.deepEqual(nested.changes, plain.changes);
-  assert.deepEqual(nested.tasks, plain.tasks);
+  assert.deepEqual(
+    nested.tasks.map(withoutSource),
+    plain.tasks.map(withoutSource)
+  );
   assert.deepEqual(nested.criteria, plain.criteria);
-  assert.equal(nested.governedText, governedText(readable()));
   assert.deepEqual(
     parsed(
       readable()
@@ -224,9 +232,8 @@ test("readable plan syntax: nested and mixed entries preserve executable contrac
     "add a retry counter to fetchWithRetry."
   );
   assert.equal(generated.changes[1]?.command, "npm run docs");
-  assert.deepEqual(generated.tasks[0]?.generated, [
-    { path: "docs/api.md", inputs: ["src/fetch.ts"] },
-  ]);
+  assert.equal(generated.changes[1]?.path, "docs/api.md");
+  assert.deepEqual(generated.changes[1]?.inputs, ["src/fetch.ts"]);
 });
 
 test("readable plan syntax: owned briefs carry Outcome, Constraints and every labelled invariant once", () => {
@@ -275,10 +282,12 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
     assert.equal(note.split(text).length - 1, 1);
   }
 
-  assert.ok(!JSON.stringify(first).includes("optional context only"));
   assert.ok(
-    !JSON.stringify(first.dependents).includes("Preserve companion withFields")
+    !JSON.stringify({ ...first, task: withoutSource(first.task) }).includes(
+      "optional context only"
+    )
   );
+  assert.ok(!JSON.stringify(first).includes("Preserve companion withFields"));
   assert.ok(!JSON.stringify(second).includes("Preserve retry ordering"));
   assert.ok(
     writerPlanContext(plan, "T1").includes(
@@ -286,7 +295,6 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
     )
   );
   assert.ok(!plan.sharedContext.includes("| T2 |"));
-  assert.match(plan.governedText, /Notes: optional context only/u);
 });
 
 test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake authority stay rejected", () => {
@@ -387,7 +395,6 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
     plan.box["Parent"],
     `\`governing.spec.md\` · sha256:${"a".repeat(64)}`
   );
-  assert.deepEqual(plan.keyDecisions, ["Cap at three attempts (user)"]);
   assert.deepEqual(
     plan.criteria.map((item) => [item.id, item.evidence]),
     [
@@ -442,7 +449,7 @@ test("a design-bound plan with legacy Design, Revision and Increment fields but 
   assert.match(defined(found[0]).message, /Approved revision/u);
 });
 
-test("design traceability returns structured blocking defects with the offending change line", () => {
+test("design traceability returns structured blocking defects", () => {
   const result = parsePlan(PLAN);
   assert.ok(result.ok, JSON.stringify(result));
 
@@ -450,7 +457,6 @@ test("design traceability returns structured blocking defects with the offending
     path: "docs/x.design.md",
     revision: `sha256:${"b".repeat(64)}`,
     increment: "I01",
-    paths: ["src/fetch.ts"],
   });
 
   assert.ok(found.length > 1);
@@ -461,27 +467,38 @@ test("design traceability returns structured blocking defects with the offending
         item.code === "design-traceability" && item.severity === "defect"
     )
   );
+});
 
-  const outside = found.filter((item) =>
-    /outside increment/u.test(item.message)
-  );
+test("a path outside the increment is found on its change line: a defect when the design is bound, a warning when only pinned", () => {
+  const result = parsePlan(PLAN);
+  assert.ok(result.ok, JSON.stringify(result));
+  const { changes } = result.plan;
 
-  const testsLine =
-    PLAN.split("\n").indexOf("#### [NEW] tests/fetch.test.ts") + 1;
+  const lineOf = (heading: string) => PLAN.split("\n").indexOf(heading) + 1;
 
-  assert.deepEqual(
-    outside.map((item) => [item.line, item.message]),
-    [
+  for (const [bound, code, severity] of [
+    [true, "design-traceability", "defect"],
+    [false, "outside-increment", "warning"],
+  ] as const) {
+    assert.deepEqual(
+      outsideIncrementFindings(changes, "I01", ["src/fetch.ts"], bound),
       [
-        testsLine,
-        "Plan path tests/fetch.test.ts is outside increment I01 scope.",
-      ],
-      [
-        PLAN.split("\n").indexOf("#### [GENERATED] docs/api.md") + 1,
-        "Plan path docs/api.md is outside increment I01 scope.",
-      ],
-    ]
-  );
+        {
+          code,
+          severity,
+          line: lineOf("#### [NEW] tests/fetch.test.ts"),
+          message:
+            "Plan path tests/fetch.test.ts is outside increment I01 Paths.",
+        },
+        {
+          code,
+          severity,
+          line: lineOf("#### [GENERATED] docs/api.md"),
+          message: "Plan path docs/api.md is outside increment I01 Paths.",
+        },
+      ]
+    );
+  }
 });
 
 test("traceability lint codes block while plan summary-box codes stay warnings", () => {
@@ -533,8 +550,6 @@ test("implement-plan-lint: governed text excludes the trailing resolution sectio
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(!governed.includes("No reviews conducted yet"));
   assert.ok(governed.includes("## Out of Scope"));
-  const result = parsePlan(PLAN);
-  assert.ok(result.ok && result.plan.governedText === governedText(PLAN));
 });
 
 test("implement-plan-lint: drive-qualified, home, and rooted paths are rejected as absolute", () => {
@@ -765,7 +780,6 @@ test("every Review line of a criterion is kept in order while review keeps the l
   ).criteria;
 
   assert.deepEqual(criterion?.reviews, [first, second]);
-  assert.equal(criterion?.review, second);
   assert.deepEqual(parsed(PLAN).criteria[0]?.reviews, []);
 });
 
@@ -893,12 +907,10 @@ test("task-plan: parses tasks with summary, prerequisites, criteria, owned paths
     "Consumers share one exported withFields so they cannot drift."
   );
   assert.deepEqual(tasks[1]?.constraints, ["Preserve unknown fields."]);
-  assert.deepEqual(tasks[2]?.generated, [
-    {
-      path: "docs/contract.md",
-      inputs: ["src/contract.ts", "src/writer.ts", "README.md"],
-    },
-  ]);
+  assert.deepEqual(
+    result.plan.changes.find(({ path }) => path === "docs/contract.md")?.inputs,
+    ["src/contract.ts", "src/writer.ts", "README.md"]
+  );
   assert.deepEqual(
     result.plan.changes.map((change) => change.path),
     ["src/contract.ts", "src/reader.ts", "src/writer.ts", "docs/contract.md"]
@@ -1244,14 +1256,9 @@ test("task-plan: generated inputs require Inputs and cover producers through pre
   assert.ok(defects(deleted).includes("generated-inputs"));
 });
 
-test("task-plan: derives summary and brief from the graph", () => {
+test("task-plan: a task brief selects its own changes and criteria", () => {
   const result = parsePlan(TASKS);
   assert.ok(result.ok);
-  assert.deepEqual(taskExecutionSummary(result.plan.tasks), [
-    "T1 — Define the shared contract (start)",
-    "T2 — Read through the contract (after T1)",
-    "T3 — Write through the contract (after T1)",
-  ]);
   const brief = selectTaskBrief(result.plan, "T1");
   assert.ok(brief);
   assert.deepEqual(
@@ -1261,14 +1268,6 @@ test("task-plan: derives summary and brief from the graph", () => {
   assert.deepEqual(
     brief.criteria.map((criterion) => criterion.id),
     ["SC1"]
-  );
-  assert.deepEqual(
-    brief.dependents.map((task) => task.id),
-    ["T2", "T3"]
-  );
-  assert.deepEqual(
-    selectTaskBrief(result.plan, "T3")?.prerequisites.map((task) => task.id),
-    ["T1"]
   );
   assert.equal(selectTaskBrief(result.plan, "T9"), null);
 });
@@ -1467,8 +1466,8 @@ test("grouped modify headings own each path exactly like single-path headings", 
     `${READER_ENTRY}#### [MODIFY] src/shared.ts\n- Changes: add the reader lookup table.\n`
   );
 
-  assert.deepEqual(okPlan(overlapping).plan.warnings, [
-    { kind: "overlap", tasks: ["T2", "T3"], path: "src/shared.ts" },
+  assert.deepEqual(overlapHeads(overlapping), [
+    'Tasks T2 and T3 both write "src/shared.ts"',
   ]);
 });
 
@@ -1543,16 +1542,18 @@ const okPlan = (source: string) => {
   return result;
 };
 
-const overlapCodes = (source: string) =>
-  okPlan(source).warnings.filter((item) => item.code === "overlap");
+/** Each overlap warning up to its advice: the two tasks and the shared path. */
+const overlapHeads = (source: string) =>
+  okPlan(source)
+    .warnings.filter((item) => item.code === "overlap")
+    .map(({ message }) => message.split(" with no ")[0]);
 
 test("cross-task overlap warns only for unjustified shared writes", () => {
   // Unjustified overlap warns once and keeps both notes.
   const result = okPlan(overlapPlan());
-  assert.deepEqual(result.plan.warnings, [
-    { kind: "overlap", tasks: ["T2", "T3"], path: "src/shared.ts" },
+  assert.deepEqual(overlapHeads(overlapPlan()), [
+    'Tasks T2 and T3 both write "src/shared.ts"',
   ]);
-  assert.equal(overlapCodes(overlapPlan()).length, 1);
   assert.deepEqual(
     result.plan.changes
       .filter((change) => change.path === "src/shared.ts")
@@ -1567,14 +1568,9 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     selectTaskBrief(result.plan, "T3")?.changes.map((change) => change.note),
     ["encode with the contract.", "add the writer lookup table.", ""]
   );
-  const alias = okPlan(overlapPlan("src/Shared.ts"));
-  assert.deepEqual(alias.plan.warnings, [
-    { kind: "overlap", tasks: ["T2", "T3"], path: "src/shared.ts" },
+  assert.deepEqual(overlapHeads(overlapPlan("src/Shared.ts")), [
+    'Tasks T2 and T3 both write "src/shared.ts" (as "src/Shared.ts" in T3)',
   ]);
-  assert.match(
-    alias.warnings.find((item) => item.code === "overlap")?.message ?? "",
-    /\(as "src\/Shared\.ts" in T3\)/u
-  );
 
   // A declared Overlap line justifies the shared path; missing reasons and unowned paths fail.
   const justified = okPlan(
@@ -1584,9 +1580,9 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     )
   );
 
-  assert.deepEqual(justified.plan.warnings, []);
+  assert.ok(justified.warnings.every((item) => item.code !== "overlap"));
   assert.deepEqual(
-    overlapCodes(
+    overlapHeads(
       overlapPlan(
         "src/shared.ts",
         "\n- Overlap: src/Shared.ts — case variants name one file."
@@ -1595,7 +1591,11 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     []
   );
   assert.deepEqual(justified.plan.tasks[2]?.overlaps, [
-    { path: "src/shared.ts", reason: "both lookup tables live in one module." },
+    {
+      path: "src/shared.ts",
+      reason: "both lookup tables live in one module.",
+      line: 33,
+    },
   ]);
   assert.equal(
     justified.plan.tasks[2]?.summary,
@@ -1666,20 +1666,14 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
 
   assert.ok(source.includes("through src/reader.ts and src/writer.ts"));
 
-  const refResult = okPlan(source);
-  assert.deepEqual(refResult.plan.warnings, []);
-  assert.deepEqual(
-    refResult.warnings.filter((item) => item.code === "overlap"),
-    []
-  );
+  assert.deepEqual(overlapHeads(source), []);
 
   const directSource = TASKS.replace(
     READER_ENTRY,
     `${READER_ENTRY}#### [MODIFY] src/contract.ts\n- Changes: add the reader decode hook.\n`
   );
 
-  assert.deepEqual(okPlan(directSource).plan.warnings, []);
-  assert.deepEqual(overlapCodes(directSource), []);
+  assert.deepEqual(overlapHeads(directSource), []);
 
   const transitiveSource = TASKS.replace(
     "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |",
@@ -1689,8 +1683,7 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     `${WRITER_ENTRY}#### [MODIFY] src/contract.ts\n- Changes: add the writer encode hook.\n`
   );
 
-  assert.deepEqual(okPlan(transitiveSource).plan.warnings, []);
-  assert.deepEqual(overlapCodes(transitiveSource), []);
+  assert.deepEqual(overlapHeads(transitiveSource), []);
 });
 
 // SECTION: Seams
@@ -1924,7 +1917,6 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
       "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
     )
   );
-  assert.ok(result.plan.governedText.includes("## Task Map"));
   assert.notEqual(
     governedText(source),
     governedText(source.replace("SC1, SC2", "SC2, SC1"))
@@ -2115,8 +2107,6 @@ test("writer plan context: authored section and row bytes survive and the govern
     ),
     "review findings leave the slice alone"
   );
-
-  assert.equal(plan.governedText, governedText(source));
 });
 
 test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {
@@ -2191,46 +2181,9 @@ test("Task Map rows join by ID and keep file selection tied to H3 source lines",
     selectTaskBrief(plan, "T2")?.changes.map(({ path }) => path),
     ["src/reader.ts"]
   );
-  assert.equal(
-    taskMapRows(plan).find(({ id }) => id === "T2")?.outcome,
-    "Read through the contract — The reader decodes records with the shared withFields."
-  );
   assert.deepEqual(plan.tasks.find(({ id }) => id === "T2")?.constraints, [
     "Preserve unknown fields.",
   ]);
-  const overlapPlanObj = parsed(overlapPlan());
-  assert.deepEqual(
-    taskMapRows(overlapPlanObj).map(
-      ({ id, prerequisites, criteria, paths }) => ({
-        id,
-        prerequisites,
-        criteria,
-        paths,
-      })
-    ),
-    overlapPlanObj.tasks.map(({ id, prerequisites, criteria, paths }) => ({
-      id,
-      prerequisites,
-      criteria,
-      paths,
-    }))
-  );
-  assert.deepEqual(
-    taskMapRows(overlapPlanObj).map((row) => row.overlap),
-    [
-      [],
-      [{ path: "src/shared.ts", tasks: ["T3"] }],
-      [{ path: "src/shared.ts", tasks: ["T2"] }],
-    ]
-  );
-  assert.equal(
-    taskMapRows(overlapPlanObj)[1]?.outcome,
-    "Read through the contract — The reader decodes records with the shared withFields."
-  );
-  assert.equal(
-    taskMapRows(overlapPlanObj)[0]?.outcome,
-    "Define the shared contract — Consumers share one exported withFields so they cannot drift."
-  );
 });
 
 test("task-map rejects missing, duplicate, orphan, and repeated metadata", () => {
@@ -2398,7 +2351,7 @@ const opened = (source: string) =>
 const stripLines = (value: unknown) =>
   parseJson(
     JSON.stringify(value, (key, item: unknown) =>
-      key === "line" || key.endsWith("Lines") ? undefined : item
+      key === "line" || key === "source" ? undefined : item
     ),
     jsonValue
   );
@@ -2474,7 +2427,6 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   assert.ok(glance.ok, JSON.stringify(glance));
   assert.deepEqual(glance.plan.glance, {
     what: "Fetch stops after three attempts.\nCallers receive the final error.",
-    how: "Count attempts before sending.\nStop after the final retry.",
     visuals: "",
   });
 
@@ -2512,7 +2464,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   );
 
   assert.ok(empty.ok, JSON.stringify(empty));
-  assert.deepEqual(empty.plan.glance, { what: "", how: "", visuals: "" });
+  assert.deepEqual(empty.plan.glance, { what: "", visuals: "" });
   assert.equal(parsed(PLAN).glance, null);
 
   // Open details wrappers and callouts leave parse results unchanged.
@@ -2524,7 +2476,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   const plain = parsed(readable());
   const wrapped = parsed(wrappedSource);
 
-  for (const key of ["tasks", "changes", "criteria", "verification"] as const) {
+  for (const key of ["tasks", "changes", "criteria"] as const) {
     assert.deepEqual(stripLines(wrapped[key]), stripLines(plain[key]));
   }
 
@@ -2660,26 +2612,20 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
   assert.deepEqual(first?.behaviour, ["Fetch stops after three attempts."]);
   assert.deepEqual(first?.constraints, ["Keep the public API."]);
   assert.deepEqual(first?.overlaps, [
-    { path: "src/shared.ts", reason: "T2 also names the cap there." },
+    {
+      path: "src/shared.ts",
+      reason: "T2 also names the cap there.",
+      line: 40,
+    },
   ]);
   assert.deepEqual(first?.paths, ["src/fetch.ts", "src/shared.ts"]);
   assert.deepEqual(second?.constraints, ["Match the shipped cap."]);
-  assert.deepEqual(result.plan.warnings, []);
-
-  assert.deepEqual(result.plan.verification, {
-    manual: ["Observe the retry logs."],
-  });
   assert.deepEqual(result.plan.checks, [
     "node --test tests/fetch.test.ts",
     "node --test tests/docs.test.ts",
     "npm run lint",
   ]);
   assert.deepEqual(result.plan.seams, ["tests/fetch.test.ts"]);
-
-  assert.deepEqual(result.plan.keyDecisions, [
-    "Cap at three attempts (user).",
-    "Assume callers never retry themselves.",
-  ]);
 
   assert.deepEqual(result.plan.traceability, { "Approved revision": "none" });
 
@@ -2866,7 +2812,7 @@ test("the writer slice keeps a selected task's notes, heading and criterion line
   assert.ok(result.ok, JSON.stringify(result));
   const selected = selectTaskBrief(result.plan, "T1");
   assert.ok(selected);
-  const { section, criteria } = taskParts(source, selected);
+  const { section, criteria } = taskParts(selected);
 
   for (const note of [
     "- Constraints: keep the public signature.",
@@ -2942,15 +2888,12 @@ test("top-level Constraints and Technical-Design Traceability sections are not r
 });
 
 test("Verification Plan is optional, while one Checks & Seams under one Agent Details is required", () => {
-  const withoutManual = parsed(
+  parsed(
     PLAN.replace(
       "## Verification Plan\n### Manual Verification\n- Observe logs.\n\n",
       ""
     )
   );
-
-  assert.deepEqual(withoutManual.verification.manual, []);
-  assert.deepEqual(parsed(PLAN).verification.manual, ["Observe logs."]);
 
   const noAgentDetails = parsePlan(
     PLAN.replace(/## Agent Details[\s\S]*?<\/details>\n\n/u, "")

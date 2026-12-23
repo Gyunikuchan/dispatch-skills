@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage, strictlyWithin, within } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import {
@@ -10,21 +10,37 @@ import {
   excludeSpec,
   safePathspec,
 } from "./domain/fix-review-lite.ts";
-import type { Citation } from "./domain/fix-review-lite.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
+import type { AcceptedFix, InterRound } from "./domain/prompt.ts";
 import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
+import type { FileRef } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
-import { currentSeverity, findingRulings } from "./domain/severity.ts";
-import { git, gitPaths, readOnlyEnv } from "./git.ts";
+import { acceptedFindings, currentSeverity } from "./domain/severity.ts";
+import { diffPaths, git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { isAlternativeFix, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import type { Fold } from "./records.ts";
 
 // Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
 export const safeText = (value: string) =>
   value.replaceAll("{{", "{ {").replaceAll("}}", "} }").replaceAll("](", "] (");
+
+/** A path in a Markdown line or section title stays on one line and holds no backtick. */
+export const displayPath = (rel: string) =>
+  rel
+    .replaceAll("\r", String.raw`\r`)
+    .replaceAll("\n", String.raw`\n`)
+    .replaceAll("`", "%60");
+
+/** The flags of a diff whose content a reviewer reads: they keep the user's Git config out of the text. */
+export const CONTENT_DIFF_FLAGS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+] as const;
 
 const realpathOrNull = (file: string) => {
   try {
@@ -34,7 +50,7 @@ const realpathOrNull = (file: string) => {
   }
 };
 
-const span = (citation: Citation) => {
+const span = (citation: FileRef) => {
   if (citation.start === null) {
     return citation.path;
   }
@@ -191,7 +207,7 @@ export const resolveCitations = ({
 
   for (const citation of addedCitations(diff)) {
     // NOTE: normalize to the repository-relative POSIX path so `./a.ts:1` and `a.ts:1` share one entry and one check.
-    const normalized: Citation = {
+    const normalized: FileRef = {
       ...citation,
       path: path.posix.normalize(citation.path),
     };
@@ -245,12 +261,9 @@ export const resolveCitations = ({
     } else if (reason === "no match" || reason === "not a file") {
       unresolved.push(`- \`${normalized.path}\`: ${reason}`);
     } else {
-      const display = normalized.path
-        .replaceAll("\r", String.raw`\r`)
-        .replaceAll("\n", String.raw`\n`)
-        .replaceAll("`", "%60");
-
-      withheld.push(safeText(`- \`${display}\`: ${reason}`));
+      withheld.push(
+        safeText(`- \`${displayPath(normalized.path)}\`: ${reason}`)
+      );
 
       if (reason === "unrenderable name") {
         unrenderable.add(normalized.path);
@@ -295,77 +308,47 @@ export const sensitiveScan = (
   return { excludes, withheld };
 };
 
-/** The findings whose latest ruling accepts them, with that ruling and its history; `since` keeps only rulings recorded after that ledger seq. */
-export const acceptedFindings = <Finding extends object>(
-  rulings: readonly LedgerRecord<"ruling">[],
-  review: string,
-  findings: readonly Finding[],
-  since?: number
-) =>
-  findings.flatMap((finding) => {
-    if (!isRecord(finding) || typeof finding["id"] !== "string") {
-      return [];
-    }
+const acceptedFix = ({
+  finding,
+  id,
+  ruling,
+}: {
+  finding: JsonObject;
+  id: string;
+  ruling: { data: { fix?: unknown } };
+}): AcceptedFix => {
+  const choice = textValue(ruling.data.fix);
 
-    const { id } = finding;
+  return {
+    id,
+    choice,
+    ...(isAlternativeFix(choice) &&
+      typeof finding["defect"] === "string" && { defect: finding["defect"] }),
+    alternates: strings(finding, "alternateFixes"),
+  };
+};
 
-    const history = findingRulings(rulings, review, id);
-    const ruling = history.at(-1);
+const fixRows = ({ choice, defect, alternates }: AcceptedFix) => ({
+  choice: subLine(`  - Fix choice: ${line(choice)}`, 400),
+  defect:
+    defect === undefined ? "" : subLine(`  - Defect: ${line(defect)}`, 1024),
+  alternates: alternates
+    .map((fix) => subLine(`  - Alternate fix: ${line(fix)}`, 400))
+    .join(""),
+});
 
-    return ruling?.data.ruling === "accepted" &&
-      (since === undefined || ruling.seq > since)
-      ? [{ finding, id, history, ruling }]
-      : [];
-  });
-
-/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. `lean` serves a reader whose settled list already shows each accepted finding: it lists only a finding that differs from the proposal, with its alternative choice, that choice's defect and the alternates. */
+/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. */
 export const acceptedFixes = (
   fold: Fold,
   review: string,
-  findings: readonly object[],
-  lean = false
-) => {
-  const questions: string[] = [];
-
-  for (const { finding, id, history, ruling } of acceptedFindings(
-    rowsOf(fold, "ruling"),
-    review,
-    findings
-  )) {
-    // An accepted ruling always records its fix choice; only an alternative choice adds the whole defect.
-    const choice = textValue(ruling.data.fix);
-    const alternative = isAlternativeFix(choice);
-    const choiceLine = subLine(`  - Fix choice: ${line(choice)}`, 400);
-
-    const defectLine =
-      alternative && typeof finding["defect"] === "string"
-        ? subLine(`  - Defect: ${line(finding["defect"])}`, 1024)
-        : "";
-
-    const alternates = strings(finding, "alternateFixes")
-      .map((fix) => subLine(`  - Alternate fix: ${line(fix)}`, 400))
-      .join("");
-
-    if (lean) {
-      // A "proposed" choice refers to text that the prompt does not show, so it prints no line. The id, choice and defect fit the clip, so only trailing alternates can be cut.
-      if (alternative || alternates !== "") {
-        questions.push(
-          clipBytes(
-            safeText(`- ${line(id)}`) +
-              (alternative ? choiceLine : "") +
-              defectLine +
-              alternates,
-            2048
-          )
-        );
-      }
-
-      continue;
-    }
-
+  findings: readonly object[]
+) =>
+  acceptedFindings(rowsOf(fold, "ruling"), review, findings).map((accepted) => {
+    const { finding, id, history, ruling } = accepted;
+    const { choice, defect, alternates } = fixRows(acceptedFix(accepted));
     const severity = currentSeverity(finding, history);
 
-    questions.push(
+    return (
       clipBytes(
         safeText(
           `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
@@ -373,14 +356,11 @@ export const acceptedFixes = (
         ),
         400
       ) +
-        alternates +
-        choiceLine +
-        defectLine
+      alternates +
+      choice +
+      defect
     );
-  }
-
-  return questions;
-};
+  });
 
 const PACKET_LIST = 12;
 
@@ -393,8 +373,33 @@ const capped = (items: readonly string[]) =>
 const cappedItems = (items: readonly string[]) =>
   capped(items.map((item) => clipBytes(safeText(item), 400)));
 
-/** Round-2+ lookup lines: the citations the governed-text diff adds with their check, and the fix choices accepted since the last review. They never narrow a review, so a failed build yields no lines. */
-export const reviewerPacket = async ({
+/** The prompt lines of the accepted fixes that differ from their proposal; `shown` names the findings whose defect the prompt already prints. */
+export const fixLines = (
+  fixes: readonly AcceptedFix[],
+  shown: ReadonlySet<string>
+) =>
+  fixes.length === 0
+    ? []
+    : [
+        "Fixes that differ from the proposal, accepted since the previous review:",
+        ...capped(
+          fixes.map((fix) => {
+            const { choice, defect, alternates } = fixRows(fix);
+
+            // A "proposed" choice refers to text that the prompt does not show, so it prints no line. The id, choice and defect fit the clip, so only trailing alternates can be cut.
+            return clipBytes(
+              safeText(`- ${line(fix.id)}`) +
+                (isAlternativeFix(fix.choice) ? choice : "") +
+                (shown.has(fix.id) ? "" : defect) +
+                alternates,
+              2048
+            );
+          })
+        ),
+      ];
+
+/** Round-2+ lookups: the citations the governed-text diff adds with their check, and the fix choices accepted since the last review. They never narrow a review, so a failed build yields no lines. */
+export const reviewerLookups = async ({
   deps,
   root,
   session,
@@ -415,9 +420,9 @@ export const reviewerPacket = async ({
   findings: readonly object[];
   /** The paths that the reviewed plan creates, which a citation may name before they exist. */
   planned?: ReadonlySet<string>;
-}) => {
+}): Promise<Pick<InterRound, "citations" | "fixes">> => {
   try {
-    const lines: string[] = [];
+    const citations: string[] = [];
 
     if (patch !== undefined) {
       const { kept, unresolved, withheld } = resolveCitations({
@@ -429,7 +434,7 @@ export const reviewerPacket = async ({
       });
 
       if (kept.length + unresolved.length + withheld.length > 0) {
-        lines.push(
+        citations.push(
           ...(kept.length
             ? ["Changed citations (readable and listed):", ...cappedItems(kept)]
             : []),
@@ -440,19 +445,20 @@ export const reviewerPacket = async ({
       }
     }
 
-    const fixes = acceptedFixes(fold, review, findings, true);
-
-    if (fixes.length > 0) {
-      lines.push(
-        "Fixes that differ from the proposal, accepted since the previous review:",
-        ...capped(fixes)
+    const fixes = acceptedFindings(rowsOf(fold, "ruling"), review, findings)
+      .map(acceptedFix)
+      .filter(
+        ({ choice, alternates }) =>
+          isAlternativeFix(choice) || alternates.length > 0
       );
-    }
 
-    return lines;
+    return {
+      ...(citations.length > 0 && { citations }),
+      ...(fixes.length > 0 && { fixes }),
+    };
   } catch {
-    // NOTE: a packet failure must never refuse the round.
-    return [];
+    // NOTE: a failed lookup must never refuse the round.
+    return {};
   }
 };
 
@@ -676,10 +682,7 @@ const codePacket = async (
   const content = async (format: string[]) =>
     await read([
       ...format,
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
+      ...CONTENT_DIFF_FLAGS,
       base,
       head,
       "--",
@@ -706,14 +709,7 @@ const codePacket = async (
   const recent = new Set(
     since === undefined
       ? []
-      : await gitPaths(deps, cwd, [
-          "diff",
-          "--name-only",
-          "-z",
-          "--no-renames",
-          since,
-          head,
-        ])
+      : await diffPaths(deps, cwd, { from: since, to: head })
   );
 
   return renderPacket(

@@ -5,7 +5,10 @@ import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import {
+  opencode,
+  prepareOpencode,
+} from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
@@ -16,6 +19,7 @@ import type {
   Invocation,
   PlatformSpec,
   ProcessResult,
+  StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
@@ -26,10 +30,16 @@ import {
   posix,
   req,
   windows,
+  withReport,
 } from "./helpers/runner-harness.ts";
 
 const GUARDRAIL_REMINDER =
   "The security guardrail from your first prompt still applies.";
+
+const STDOUT_USAGE: StdoutUsage = {
+  covers: "session",
+  counters: { input: 3, output: 2 },
+};
 
 /** Placeholder until the fake process registers its real callback. */
 const noop = () => {};
@@ -37,9 +47,8 @@ const noop = () => {};
 test("Copilot retry clears only the rejected per-attempt configured effort", async () => {
   const h = harness(posix);
 
-  const spec = {
-    ...copilot,
-    parse: (out: ProcessResult, launch: Parameters<typeof copilot.parse>[1]) =>
+  const spec = withReport(copilot, {
+    outcome: (out: ProcessResult, launch) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -48,8 +57,8 @@ test("Copilot retry clears only the rejected per-attempt configured effort", asy
             detail: "effort unsupported",
             retryWithoutEffort: true,
           }
-        : copilot.parse(out, launch),
-  };
+        : copilot.report(out.stdout).outcome(out, launch),
+  });
 
   const pending = runDelegate(spec, { ...req, effort: "high" }, "cli", h.ports);
   await flush();
@@ -71,22 +80,22 @@ test("Copilot retry clears only the rejected per-attempt configured effort", asy
   assert.ok(!defined(h.launches[1]).argv.includes("high"));
 });
 
-const makeCapacitySpec = (retryAfterMs?: number) => ({
-  ...makeNudgeSpec("sess1"),
-  parse: (out: ProcessResult) =>
-    out.stdout.includes("FINAL")
-      ? {
-          status: "ok" as const,
-          text: "FINAL",
-          sessionId: "sess1",
-        }
-      : {
-          status: "fail" as const,
-          cls: "capacity" as const,
-          detail: "at capacity",
-          ...(!(retryAfterMs === undefined) && { retryAfterMs }),
-        },
-});
+const makeCapacitySpec = (retryAfterMs?: number) =>
+  withReport(makeNudgeSpec("sess1"), {
+    outcome: (out: ProcessResult) =>
+      out.stdout.includes("FINAL")
+        ? {
+            status: "ok" as const,
+            text: "FINAL",
+            sessionId: "sess1",
+          }
+        : {
+            status: "fail" as const,
+            cls: "capacity" as const,
+            detail: "at capacity",
+            ...(!(retryAfterMs === undefined) && { retryAfterMs }),
+          },
+  });
 
 test("silent delegate times out idle after the idle window, before the overall deadline", async () => {
   const h = harness(posix);
@@ -233,10 +242,9 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
   const h = harness(posix);
   let call = 0;
 
-  const spec: PlatformSpec = {
-    ...makeNudgeSpec("sess1"),
-    attemptSession: () => ((call += 1) === 1 ? "sess1" : null),
-  };
+  const spec: PlatformSpec = withReport(makeNudgeSpec("sess1"), {
+    session: () => ((call += 1) === 1 ? "sess1" : null),
+  });
 
   const run = runDelegate(spec, req, "cli", h.ports);
   await flush();
@@ -334,10 +342,10 @@ test("resume: stall nudge marks resume launches but not effort retries", async (
   const h = harness(posix);
 
   // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const spec: any = {
-    ...claude,
+  const spec: any = withReport(claude, {
+    session: () => "sess1",
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    parse: (out: ProcessResult, launch: any) =>
+    outcome: (out: ProcessResult, launch: any) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -347,9 +355,8 @@ test("resume: stall nudge marks resume launches but not effort retries", async (
             retryWithoutEffort: true,
           }
         : // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-          claude.parse(out, launch),
-    attemptSession: () => "sess1",
-  };
+          claude.report(out.stdout).outcome(out, launch),
+  });
 
   const run = runDelegate(
     // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
@@ -483,16 +490,18 @@ test("resume: stall skips resume when unresumable", async () => {
       ...claude,
       id: "codex",
       silentUntilExit: undefined,
-      attemptSession: () => {
-        h.clock.advance(10_000);
+      report: withReport(claude, {
+        session: () => {
+          h.clock.advance(10_000);
 
-        return "sess1";
-      },
-      parse: () => ({
-        status: "fail" as const,
-        cls: "empty-output" as const,
-        detail: "empty",
-      }),
+          return "sess1";
+        },
+        outcome: () => ({
+          status: "fail" as const,
+          cls: "empty-output" as const,
+          detail: "empty",
+        }),
+      }).report,
       // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
       argv: (r: any) => ({
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
@@ -547,20 +556,12 @@ test("resume: stall skips resume when unresumable", async () => {
   }
 });
 
-test("resume prompt is one line with the guardrail reminder and continue prompt, without attachments or brief leak", async () => {
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    "/r/a.ts": "attachment data",
-  });
+test("resume prompt is one line with the guardrail reminder and continue prompt, without brief leak", async () => {
+  const h = harness(posix);
 
   const spec = makeNudgeSpec("sess1");
 
-  const run = runDelegate(
-    spec,
-    { ...req, attachments: ["/r/a.ts"] },
-    "cli",
-    h.ports
-  );
+  const run = runDelegate(spec, req, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty" }));
@@ -573,17 +574,16 @@ test("resume prompt is one line with the guardrail reminder and continue prompt,
   assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
   assert.ok(!resumePrompt.includes(GUARDRAIL_HEADER));
   assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
-  assert.ok(!resumePrompt.includes("/r/a.ts"));
+  assert.ok(!resumePrompt.includes("Review it"));
   {
     // spilled first prompt does not leak brief file into resume
     const spilled = harness(posix, {
-      "/r/p.md": "Review it",
-      "/r/a.ts": `data ${"x".repeat(110_000)}`,
+      "/r/p.md": "x".repeat(110_000),
     });
 
     const spilledRun = runDelegate(
       makeNudgeSpec("sess1"),
-      { ...req, attachments: ["/r/a.ts"] },
+      req,
       "cli",
       spilled.ports
     );
@@ -687,18 +687,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   {
     // resume prepare fails
     const h = harness(posix);
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     const spec: any = {
@@ -718,8 +706,10 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
               },
             }
           : { kind: "launch" as const, env: {}, release: () => {} },
-      parse,
-      attemptSession: () => "sess1",
+      report: withReport(claude, {
+        session: () => "sess1",
+        outcome: parse,
+      }).report,
       argv,
     };
 
@@ -739,18 +729,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   {
     // deadline spent in resume prepare
     const h = harness(posix);
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     const spec: any = {
@@ -768,8 +746,10 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
 
         return { kind: "launch" as const, env: {}, release: () => {} };
       },
-      parse,
-      attemptSession: () => "sess1",
+      report: withReport(claude, {
+        session: () => "sess1",
+        outcome: parse,
+      }).report,
       argv,
     };
 
@@ -791,8 +771,10 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
       ...claude,
       id: "codex",
       silentUntilExit: undefined,
-      attemptSession: () => "sess1",
-      parse,
+      report: withReport(claude, {
+        session: () => "sess1",
+        outcome: parse,
+      }).report,
       // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
       argv: (r: any) => {
         // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
@@ -855,15 +837,22 @@ test("resume: stall: win32 cmd continue resume passes one line inline without a 
     ...claude,
     id: "codex",
     silentUntilExit: undefined,
-    attemptSession: () => "sess1",
-    parse: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? { status: "ok" as const, text: "FINAL", sessionId: "s", resume: null }
-        : {
-            status: "fail" as const,
-            cls: "empty-output" as const,
-            detail: "empty",
-          },
+    report: withReport(claude, {
+      session: () => "sess1",
+      outcome: (out: ProcessResult) =>
+        out.stdout.includes("FINAL")
+          ? {
+              status: "ok" as const,
+              text: "FINAL",
+              sessionId: "s",
+              resume: null,
+            }
+          : {
+              status: "fail" as const,
+              cls: "empty-output" as const,
+              detail: "empty",
+            },
+    }).report,
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     argv: (r: any) => ({
       // eslint-disable-next-line typescript/no-unsafe-member-access, typescript/strict-boolean-expressions -- fixture/mock boundary: values are validated by helpers before use.
@@ -1003,35 +992,19 @@ test("active delegate is not idle while output keeps arriving", async () => {
   assert.equal(done.result?.timedOut, false);
 });
 
-test("diagnostics usage parsing stays off unless collection is enabled", async () => {
-  for (const scenario of ["disabled", "resume", "truncated"] as const) {
-    let calls = 0;
+test("a launch reads the session store only while usage is collected, and ignores a cut report", async () => {
+  for (const scenario of ["disabled", "enabled", "truncated"] as const) {
+    let reads = 0;
+    const h = harness(posix);
+    h.ports.readSession = () => {
+      reads += 1;
 
-    const spec = {
-      ...claude,
-      resumeUsage: undefined,
-      usage: () => {
-        calls += 1;
-
-        return {
-          input: 3,
-          output: 2,
-          inputSemantics: "uncached" as const,
-          scope: "invocation" as const,
-          provenance: "fixture",
-        };
-      },
+      return { complete: false };
     };
 
-    const h = harness(posix);
-
     const pending = runDelegate(
-      spec,
-      {
-        ...req,
-        collectUsage: scenario !== "disabled",
-        resume: scenario === "resume" ? "resume-id" : null,
-      },
+      withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
+      { ...req, collectUsage: scenario !== "disabled" },
       "cli",
       h.ports
     );
@@ -1041,7 +1014,12 @@ test("diagnostics usage parsing stays off unless collection is enabled", async (
     h.finish(ok({ truncated: scenario === "truncated" }));
     // eslint-disable-next-line no-await-in-loop
     const result = await pending;
-    assert.equal(calls, 0, scenario);
+    assert.equal(reads, scenario === "disabled" ? 0 : 1, scenario);
+    assert.equal(
+      result.invocations[0]?.usage?.input,
+      scenario === "truncated" ? undefined : 3,
+      scenario
+    );
     assert.equal(
       result.outcome.status,
       scenario === "truncated" ? "fail" : "ok",
@@ -1050,59 +1028,29 @@ test("diagnostics usage parsing stays off unless collection is enabled", async (
   }
 });
 
-test("diagnostics usage parsing records measured usage and never throws", async () => {
-  for (const scenario of ["enabled", "throw"] as const) {
-    let calls = 0;
+test("a session read that throws leaves the outcome and the stdout usage in place", async () => {
+  const h = harness(posix);
+  h.ports.readSession = () => {
+    throw new Error("store");
+  };
 
-    const spec = {
-      ...claude,
-      resumeUsage: undefined,
-      usage: () => {
-        calls += 1;
+  const pending = runDelegate(
+    withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
+    { ...req, collectUsage: true },
+    "cli",
+    h.ports
+  );
 
-        if (scenario === "throw") {
-          throw new Error("parser");
-        }
-
-        return {
-          input: 3,
-          output: 2,
-          inputSemantics: "uncached" as const,
-          scope: "invocation" as const,
-          provenance: "fixture",
-        };
-      },
-    };
-
-    const h = harness(posix);
-
-    const pending = runDelegate(
-      spec,
-      { ...req, collectUsage: true },
-      "cli",
-      h.ports
-    );
-
-    // eslint-disable-next-line no-await-in-loop
-    await flush();
-    h.finish(ok());
-    // eslint-disable-next-line no-await-in-loop
-    const result = await pending;
-    assert.equal(calls, 1, scenario);
-    assert.equal(result.outcome.status, "ok", scenario);
-    assert.equal(
-      result.invocations[0]?.usage?.input,
-      scenario === "enabled" ? 3 : undefined,
-      scenario
-    );
-  }
+  await flush();
+  h.finish(ok());
+  const result = await pending;
+  assert.equal(result.outcome.status, "ok");
+  assert.equal(result.invocations[0]?.usage?.input, 3);
 });
 
 test("diagnostics usage parsing on effort retry and resume stays result-neutral", async () => {
-  const spec = {
-    ...claude,
-    resumeUsage: undefined,
-    parse: (out: ProcessResult, launch: Parameters<typeof claude.parse>[1]) =>
+  const spec = withReport(claude, {
+    outcome: (out: ProcessResult, launch) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -1111,15 +1059,9 @@ test("diagnostics usage parsing on effort retry and resume stays result-neutral"
             detail: "unsupported",
             retryWithoutEffort: true,
           }
-        : claude.parse(out, launch),
-    usage: () => ({
-      input: 3,
-      output: 2,
-      inputSemantics: "uncached" as const,
-      scope: "invocation" as const,
-      provenance: "fixture",
-    }),
-  };
+        : claude.report(out.stdout).outcome(out, launch),
+    usage: () => STDOUT_USAGE,
+  });
 
   const h = harness(posix);
 
@@ -1340,7 +1282,7 @@ test("POSIX owned-group checks distinguish missing groups, permission failure an
     try {
       // A 20 ms budget keeps the real escalation waits short; the oracle is the outcome and signal sequence, not timing.
       // eslint-disable-next-line no-await-in-loop -- scenarios run one after another over the same process mock.
-      const settled = await defined(nodeProcess.settleGroup)(50, 20);
+      const settled = await nodeProcess.settleGroup(50, 20);
       assert.equal(
         settled,
         !["permission", "unconfirmed"].includes(scenario),
@@ -1386,18 +1328,6 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
         return scenario !== "timeout";
       },
     });
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return null;
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     const request = {
       ...req,
@@ -1406,7 +1336,24 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
     };
 
     const pending = runDelegate(
-      scenario === "other-platform" ? claude : opencode,
+      scenario === "other-platform"
+        ? claude
+        : {
+            ...opencode,
+            prepare: async (launch) =>
+              await prepareOpencode(launch, {
+                fetchModels: async () => {
+                  await Promise.resolve();
+
+                  return null;
+                },
+                acquireGpuLock: async () => {
+                  await Promise.resolve();
+
+                  return () => {};
+                },
+              }),
+          },
       request,
       "cli",
       h.ports
@@ -1561,7 +1508,9 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 
     const spec = {
       ...makeNudgeSpec("sess1"),
-      attemptSession: () => ((sessions += 1) === 1 ? "sess1" : null),
+      report: withReport(makeNudgeSpec("sess1"), {
+        session: () => ((sessions += 1) === 1 ? "sess1" : null),
+      }).report,
       stepEvent: (line: string) =>
         line === "end" ? ("step-end" as const) : null,
     };
@@ -1613,14 +1562,14 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
   }
 });
 
-const quotaSpec = (sessionId: string | null) => ({
-  ...makeNudgeSpec(sessionId),
-  parse: () => ({
-    status: "fail" as const,
-    cls: "quota" as const,
-    detail: "quota",
-  }),
-});
+const quotaSpec = (sessionId: string | null) =>
+  withReport(makeNudgeSpec(sessionId), {
+    outcome: () => ({
+      status: "fail" as const,
+      cls: "quota" as const,
+      detail: "quota",
+    }),
+  });
 
 const runQuotaFailure = async (
   sessionId: string | null,

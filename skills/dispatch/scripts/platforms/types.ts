@@ -1,4 +1,4 @@
-// Platform contracts (spec §6.1–§6.3). Specs are declarative data, pure `argv`/`parse` and the `prepare`/`resolveLaunch`
+// Platform contracts. Specs are declarative data, pure `argv`/`report` and the `prepare`/`resolveLaunch`
 // launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
 
 import type { FailureClass } from "../lib/failure-class.ts";
@@ -8,13 +8,11 @@ import type {
   SandboxPlatformId,
 } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import type { SessionRead } from "../lib/usage/delegate.ts";
 import type {
   CoverageReason,
   DelegateResponse,
   DiagnosticUsage,
-  HostUsageFs,
-  ReadBudget,
+  MeasuredUsage,
 } from "../lib/usage/rows.ts";
 
 export type { OsEnv } from "../lib/platform.ts";
@@ -26,15 +24,21 @@ export type ModeId = (typeof MODE_IDS)[number];
 /** Stall resumes one delegate run may spend; saved fan-out state past it is stale. */
 export const MAX_RESUMES = 3;
 
-/** The stdout cap of a platform without its own `outputCapBytes`. */
-export const DEFAULT_OUTPUT_CAP_BYTES = 10 * 1024 * 1024;
-
 interface ModeSpec {
   id: ModeId;
   candidates: (env: OsEnv) => readonly string[];
 }
 
-export type UsageBaseline = "cumulative" | "none";
+/** What the next launch of a session subtracts from a session-wide report, and the time its window starts after. Callers store it and hand it back unread. */
+export interface SessionBaseline {
+  /** False once a launch left the counted total unknown, so a session-wide report no longer gives a launch's own usage. */
+  known: boolean;
+  /** Usage of the session that earlier launches already counted. */
+  counted?: MeasuredUsage;
+  endMs?: number;
+}
+
+export const NEW_SESSION: SessionBaseline = { known: true };
 
 /** The marks a launch and its invocation row carry: `nudge` on every launch with a resume id (idle stop, empty answer, capacity failure or missing report), `wrapUp` on the wrap-up resume launch. */
 export const LAUNCH_MARKS = ["nudge", "wrapUp"] as const;
@@ -64,16 +68,14 @@ export interface DelegateRequest {
   /** Start of a launch an earlier process began without recording; the resume records it first. */
   openLaunch?: LaunchStart;
   collectUsage?: boolean;
-  priorUsage?: DiagnosticUsage;
-  usageWindowEndMs?: number;
-  usageBaseline?: UsageBaseline;
-  /** Set only by the diagnostics observer; a spec with `ownedTreeLabel` or `resolveLaunch` then records bounded lifecycle steps. */
+  /** The baseline that the resumed session's last invocation row carried. */
+  baseline?: SessionBaseline;
+  /** Set only by the diagnostics observer; a spec with `confirmTeardown` or `resolveLaunch` then records bounded lifecycle steps. */
   collectLifecycle?: boolean;
   promptPath: string;
   model: string | null;
   effort: string | null;
   sandbox: boolean;
-  schemaPath: string | null;
   resume: string | null;
   /** The prompt file holds only a nudge for the resumed session, so the runner sends it as one line; it never marks a resume with the original brief. */
   inlineNudge?: true;
@@ -96,8 +98,6 @@ export interface DelegateRequest {
   /** Logical slot this reserve attempt substitutes for; set only on reserve attempts. */
   targetSlot?: string;
   timeoutMs: number;
-  outputCapBytes: number;
-  attachments: readonly string[];
   /** Slot log (stdout stream); the spill brief is written beside it. */
   logPath: string;
   /** Spill target when the prompt cannot ride on argv. */
@@ -106,7 +106,6 @@ export interface DelegateRequest {
   stableBriefPath?: string;
   /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default model provider. */
   endpoint?: string | null;
-  configSelectors?: Readonly<Record<string, string>>;
 }
 
 /** What `argv` receives: the request plus the runner-prepared prompt and resolved binary. */
@@ -115,7 +114,6 @@ export type LaunchRequest = DelegateRequest & {
   /** Prompt text for argv: the guarded prompt, or a pointer to the spilled brief. */
   prompt: string;
   briefFile: string | null;
-  schemaText: string | null;
   osEnv: OsEnv;
   /** Pre-assigned session id for a fresh launch; only emitted when the spec presets sessions. */
   sessionPreset?: string | null;
@@ -143,7 +141,7 @@ export interface ProcessResult {
   idleMs?: number;
   /** Set when the wrap-up timer stopped the launch; the session may still be resumable. */
   wrapUpStop?: true;
-  /** OpenCode-owned teardown failure; callers must retain the path and report the unconfirmed exit. */
+  /** The process tree is not proven gone; callers must retain the path and report the unconfirmed exit. */
   lifecycleError?: string;
 }
 
@@ -208,9 +206,11 @@ export interface Invocation extends LaunchMarks {
   outcome: string;
   usage?: DiagnosticUsage;
   responses?: DelegateResponse[];
+  /** More agents answered than the responses can name. */
+  agentsDropped?: true;
   coverage?: CoverageReason[];
-  usageBaseline?: UsageBaseline;
-  usageWindowEndMs?: number;
+  /** What the next launch of this session starts from. */
+  baseline?: SessionBaseline;
   lifecycleSteps?: LifecycleStep[];
 }
 
@@ -228,25 +228,21 @@ export type Prelaunch =
     }
   | { kind: "fail"; outcome: Extract<RunOutcome, { status: "fail" }> };
 
-export interface PreparePorts {
-  /** GET `<endpoint>/models`: model ids, or null when the server is offline. */
-  fetchModels: (endpoint: string) => Promise<readonly string[] | null>;
-  /** Acquires the local GPU concurrency lock; resolves to its release. */
-  acquireGpuLock: () => Promise<() => void | Promise<void>>;
-}
-
 interface SandboxSpec {
   /** Output signature meaning the sandbox did not take effect. */
   inactive: RegExp;
   supported: (env: OsEnv) => boolean;
-  /** The OS can run the sandbox but a required tool is missing; the probe reports `unavailable`, not `unsupported`. */
-  unavailable?: (env: OsEnv) => boolean;
-  /** Argv of a command that proves the sandbox starts in `cwd`, or null when it cannot (a bind source is missing). */
-  verify?: (
-    cwd: string,
-    env: OsEnv,
-    exists: (path: string) => boolean
-  ) => readonly string[] | null;
+  /** What the probe checks on an OS that can run the sandbox; a failed check reports `unavailable`, not `unsupported`. */
+  check?: {
+    toolMissing: (env: OsEnv) => boolean;
+    /** Argv of a command that proves the sandbox starts in `cwd`, or null when it cannot (a bind source is missing). */
+    argv: (
+      cwd: string,
+      env: OsEnv,
+      exists: (path: string) => boolean
+    ) => readonly string[] | null;
+    remediation: string;
+  };
 }
 
 /** One probe command's captured output. */
@@ -259,56 +255,46 @@ export interface ProbeOutput {
   timedOut?: boolean;
 }
 
-/** What a usage parser receives; DB-backed platforms count only rows created inside the launch window. */
-export interface PlatformUsageContext {
-  mode: ModeId;
-  osEnv: OsEnv;
-  env: Readonly<Record<string, string | undefined>>;
-  /** Epoch ms immediately before the launch and after its teardown. */
-  launchStartMs?: number;
-  launchEndMs?: number;
-  cwd?: string;
-  resumed?: boolean;
-  sessionId?: string | undefined;
-  collectResponses?: true;
-  transcripts?: { fs: HostUsageFs; budget: ReadBudget };
+/** The tokens that one launch's stdout reports. */
+export interface StdoutUsage {
+  counters: MeasuredUsage;
+  /** Whether the counters hold this launch alone or the whole session so far. */
+  covers: "launch" | "session";
+  /** A completed event proves the response, so zero tokens are a measurement. */
+  observed?: true;
+  /** The report itself names its model, so a session total keeps it without a per-model baseline. */
+  attributed?: true;
+}
+
+/** One launch's stdout, parsed once into what the runner needs; the vendor's own fields stay behind the two functions. */
+export interface StdoutReport {
+  usage?: StdoutUsage | undefined;
+  /** The launch's session id when stdout or `ids` show that the session exists; null otherwise. */
+  session: (ids: AttemptIds) => string | null;
+  outcome: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
 }
 
 export interface PlatformSpec {
   id: PlatformId;
   modes: readonly ModeSpec[];
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
-  parse: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
-  /** Process-tree ownership requires bounded settlement and optional lifecycle evidence. */
-  ownedTreeLabel?: string;
+  /** Reads the stdout of one launch, whole or cut; the runner calls it once per launch. */
+  report: (stdout: string) => StdoutReport;
+  /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
+  confirmTeardown?: true;
   stepEvent?: (line: string) => "step-start" | "step-end" | null;
-  usage?: (
-    raw: string,
-    context?: PlatformUsageContext
-  ) => DiagnosticUsage | undefined;
-  sessionUsage?: (
-    raw: string,
-    context: PlatformUsageContext
-  ) => SessionRead | undefined;
-  /** An attempt can identify a session even when stdout has no session ID. */
-  sessionUsageFromAttempt?: true;
-  resumeUsage?: "per-launch" | "cumulative" | undefined;
-  /** A stdout record kind that reports only the current launch inside a cumulative session. */
-  perLaunchUsageProvenance?: string;
-  /** A completed event that proves a zero-token response was observed. */
-  zeroUsageProvenance?: string;
+  /** The session store of a delegate in `mode`, where it differs from the host's. */
+  storeDir?: (osEnv: OsEnv, mode: ModeId) => string;
   invocationAttribution?: {
     normalize?: (
       model: string | null,
       effort: string | null
     ) => { model: string | null; effort: string | null };
     measured: "prefer-measured" | "measured-only";
-    /** A report kind that establishes model attribution even when per-model baselines are missing. */
-    retainWithoutBaselineProvenance?: string;
   };
   /** Marks a launched invocation whose platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
-  /** Platform-specific stdout cap; launches default to `DEFAULT_OUTPUT_CAP_BYTES`. */
+  /** Platform-specific stdout cap; absent takes the runner's default. */
   outputCapBytes?: number;
   sandbox?: SandboxSpec;
   /** Readiness commands the probe runs after `--version`, in order; without them the platform is `unprobeable`. */
@@ -318,24 +304,27 @@ export interface PlatformSpec {
     failure: (
       output: ProbeOutput
     ) => "probe-error" | "unsupported-version" | "config-error" | null;
+    /** The way out of `unsupported-version`. */
+    upgrade: string;
   };
-  schema?: true;
-  /** Classes that advance to the next mode (spec §6.4). */
+  /** Classes that advance to the next mode. */
   modeCascadeOn: readonly FailureClass[];
   /** True when argv sets `--session-id <sessionPreset>` on a fresh launch. */
   presetsSession?: true;
-  /** Session id of a finished or killed attempt when its stdout or ids show the session exists; null otherwise. */
-  attemptSession?: (stdout: string, ids: AttemptIds) => string | null;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
-  prepare?: (req: LaunchRequest, ports: PreparePorts) => Promise<Prelaunch>;
-  /** Resolves the effective request from the CLI's native config before launch; a rejection carries a `launchErrorClass` code. */
+  /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
+  prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
+  /** Resolves the effective request from the CLI's native config before launch, and adds what it ran to `steps`. */
   resolveLaunch?: (
     binary: string,
     req: DelegateRequest,
     env: Readonly<Record<string, string | undefined>>,
     steps?: LifecycleStep[]
-  ) => Promise<DelegateRequest>;
+  ) => Promise<
+    | { kind: "launch"; request: DelegateRequest }
+    | Extract<Prelaunch, { kind: "fail" }>
+  >;
 }
 
 /** One platform's spec: `sandbox` is required when the registry row sets `sandbox: true`, and absent otherwise. */
@@ -344,6 +333,14 @@ export type SpecOf<K extends PlatformId> = PlatformSpec & {
 } & (K extends SandboxPlatformId
     ? { sandbox: SandboxSpec }
     : { sandbox?: never });
+
+export interface Clock {
+  now: () => number;
+  every: (ms: number, fn: () => void) => () => void;
+  /** One-shot timer; the returned stop cancels it before it fires. */
+  after: (ms: number, fn: () => void) => () => void;
+  elapsed?: () => number;
+}
 
 export interface ProcessPort {
   /** Launches detached (own process group on POSIX), streaming stdout to `logPath` up to `capBytes`; `onActivity` fires per stdout or stderr chunk. */
@@ -358,7 +355,7 @@ export interface ProcessPort {
   ) => { pid: number; done: Promise<ProcessResult> };
   signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
   /** Settle only the invocation's POSIX group; false means exit is unconfirmed, not permission to remove its directory. */
-  settleGroup?: (pid: number, budgetMs: number) => Promise<boolean>;
+  settleGroup: (pid: number, budgetMs: number) => Promise<boolean>;
 }
 
 export interface RunnerFs {
@@ -366,10 +363,6 @@ export interface RunnerFs {
   writeText: (file: string, text: string) => void;
   /** Resolved real path, or null when missing. */
   realpath: (file: string) => string | null;
-  /** Directory entry names; throws when the directory cannot be read. */
+  /** Directory entry names, none for a missing directory; throws when it cannot be read. */
   readdir: (directory: string) => readonly string[];
-  /** Regular-file size, or null when absent or not a file. */
-  size: (file: string) => number | null;
-  /** First `maxBytes` bytes decoded as UTF-8. */
-  readPrefix: (file: string, maxBytes: number) => string;
 }

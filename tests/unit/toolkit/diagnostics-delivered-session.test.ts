@@ -11,7 +11,7 @@ import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/se
 import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
   listOf,
@@ -359,7 +359,7 @@ const designWithIncrements = async (windows: [number, number][]) => {
     Object.assign(f.deps, {
       skillRoot: skill,
       clock: () => 9000,
-      orchestrator: { platform: "claude" as const, model: "m" },
+      orchestrator: { platform: "claude" as const },
       env: { HOME, USERPROFILE: HOME, ...env },
       hostUsageFs: usageFs(files),
     });

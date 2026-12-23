@@ -1,4 +1,6 @@
-import { boundRejections, roundApplies } from "./confirmations.ts";
+import { cleanupScope } from "./cleanup-scope.ts";
+import { boundRejections } from "./confirmations.ts";
+import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
@@ -6,36 +8,37 @@ import {
   findingRulings,
   gatingSeverity,
 } from "./domain/severity.ts";
+import type { ParsedPlan } from "./domain/types.ts";
 import {
-  cleanupScope,
   criterionStatuses,
+  currentTree,
   inspectionSubjects,
-  unaddressedRequiredFixes,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
-import { admission } from "./findings.ts";
-import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
-import type { OwedLite } from "./fix-review-lite.ts";
-import { gitOk, treeOf, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
+import { codeReviewOwed } from "./gates.ts";
+import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
-import {
-  currentRuntimeVerification,
-  generatedPaths,
-  isIntegrationTarget,
-  owedSyncReview,
-  verifierOut,
-} from "./integration-state.ts";
-import { codeReviewOwed } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { generatedPaths, owedSyncReview } from "./integration-state.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { owedCodeRound, reviewedSeqOf } from "./lite-debt.ts";
+import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import { focusRefusal, openRechecks } from "./proof-view.ts";
-import { openEscalations, rowsOf } from "./records.ts";
+import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
+import { admission } from "./review-admission.ts";
+import { roundApplies } from "./review-binding.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
+import {
+  currentRuntimeVerification,
+  openRechecks,
+  unaddressedRequiredFixes,
+  verificationRows,
+  verifierOut,
+} from "./verification-state.ts";
 
 /** The status route that a block selects; `review` routes by the round state, the others name the step that clears the gate. */
 type DeliveryRoute =
@@ -48,9 +51,22 @@ type DeliveryRoute =
   | "review-settled"
   | "fix-review-lite-pending";
 
+/** Every refusal reason of the gates that `deliveryReadiness` reads. */
+export const DELIVERY_REASONS = [
+  "review-confirmation-required",
+  "review-required",
+  "coverage-required",
+  "checks-required",
+  "sync-review-required",
+  "fix-review-lite-required",
+  "verification-required",
+] as const;
+
+type DeliveryReason = (typeof DELIVERY_REASONS)[number];
+
 export interface DeliveryBlock {
-  /** The refusal reason of `worktree deliver`; absent for a route that only status takes. */
-  reason?: string;
+  /** The refusal reason of `worktree deliver`. */
+  reason: DeliveryReason;
   route: DeliveryRoute;
   message?: string;
   evidence?: string;
@@ -58,7 +74,10 @@ export interface DeliveryBlock {
   owedLite?: OwedLite;
 }
 
-const reviewBlock = (reason: string, message: string): DeliveryBlock => ({
+const reviewBlock = (
+  reason: DeliveryReason,
+  message: string
+): DeliveryBlock => ({
   reason,
   route: "review",
   message,
@@ -190,7 +209,7 @@ const convergence = async (
     );
   }
 
-  const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+  const head = await headCommit(ctx.deps, cwd);
 
   if (
     head !== reviewed.head &&
@@ -268,7 +287,7 @@ const coverageBlock = (
 
   // The message follows launch admission, which can stop a rerun for a user decision once the coverage round is used.
   const budget = coverage.open.length
-    ? admission(ctx.session, fold, INTEGRATION_REVIEW, 0).budget
+    ? admission(ctx.session, fold, INTEGRATION_REVIEW).budget
     : null;
 
   const user = budget?.state === "requires-coverage-decision";
@@ -300,10 +319,7 @@ const missingCriteria = async (
   planChecks: ReturnType<typeof checks>,
   cwd: string
 ) => {
-  const current = {
-    headTree: await treeOf(ctx.deps, cwd),
-    testedTree: await testedTree(ctx.deps, ctx.session, cwd),
-  };
+  const current = await currentTree(ctx.deps, ctx.session, cwd);
 
   return criterionStatuses(
     fold,
@@ -388,7 +404,33 @@ const owedCodeBlock = (
   message: `Fixes after review round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${owed.commits.join(", ")}`,
 });
 
+// SECTION: focus
+
+/** `med` or `high` from the plan's `Risk` field; any other value reads as `low`. */
+export const riskOf = (plan: ParsedPlan) => {
+  const token = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
+
+  return token === "med" || token === "high" ? token : "low";
+};
+
+/** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
+export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
+  const bullets = latest(fold, "focus")?.data.bullets ?? [];
+
+  return riskOf(plan) !== "low" && bullets.length < 3
+    ? new ToolError(
+        4,
+        "focus-required",
+        "At least three review focus bullets are required for med- or high-risk plans"
+      )
+    : undefined;
+};
+
 // SECTION: predicate
+
+/** The first MUST rejection that still needs its confirmation round. */
+export const unconfirmedRejection = (states: readonly RejectionState[]) =>
+  states.find((state) => state.state !== "confirmed");
 
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
@@ -398,11 +440,10 @@ const owedCodeBlock = (
 export const deliveryReadiness = async (
   ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "phases">,
   fold: Fold,
-  cwd: string,
-  opening: number
+  cwd: string
 ): Promise<DeliveryBlock | null> => {
   const states = boundRejections(ctx, fold);
-  const pending = states.find((state) => state.state !== "confirmed");
+  const pending = unconfirmedRejection(states);
 
   if (pending) {
     return reviewBlock(
@@ -458,17 +499,13 @@ export const deliveryReadiness = async (
     return owedCodeBlock(owedCode);
   }
 
-  if (!currentRuntimeVerification(fold, opening)) {
-    const recorded = rowsOf(fold, "integrate", "verification").some(
-      (row) => row.seq > opening && isIntegrationTarget(row)
-    );
+  if (!currentRuntimeVerification(fold)) {
+    const recorded = verificationRows(fold, "integration").length > 0;
 
     return {
       reason: "verification-required",
       route:
-        !recorded ||
-        verifierOut(fold, opening) ||
-        openRechecks(fold, opening).length > 0
+        !recorded || verifierOut(fold) || openRechecks(fold).length > 0
           ? "verification-pending"
           : "review-settled",
     };
@@ -501,16 +538,12 @@ export const deliveryReadiness = async (
 export const deliveryGates = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,
-  cwd: string,
-  opening: number
+  cwd: string
 ) => {
-  const block = await deliveryReadiness(ctx, tx.fold, cwd, opening);
+  const block = await deliveryReadiness(ctx, tx.fold, cwd);
 
   if (block) {
-    refuse(
-      present(block.reason, "the refusal reason of a delivery block"),
-      block.message
-    );
+    refuse(block.reason, block.message);
   }
 
   // The gates refuse before any caller-branch write, so a missing focus never lands unproven.

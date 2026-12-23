@@ -15,7 +15,6 @@ import {
 import type { Comparison } from "../../scripts/measure-runs.ts";
 import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
-import { orchestratorFor } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import {
   createSessionDb,
@@ -37,6 +36,7 @@ import {
   writeDiagnosticsPair,
 } from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
@@ -150,8 +150,6 @@ const sessionBody = (fx: Fixture, name: string, sessionId: string) => ({
   repositoryRoot: fx.root,
   sessionTitle: "fixture",
   createdAt: CREATED,
-  lastUsedAt: CREATED,
-  location: "workspace",
 });
 
 const sessionFolder = (fx: Fixture, name: string) =>
@@ -809,6 +807,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
       endMs: E0 + 10,
       resumed: false,
       home: fx.root,
+      cwd: fx.root,
       env: () => {},
       fs: nodeHostUsageFs,
       budget: { remaining: 100_000 },
@@ -858,8 +857,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
                   mode: "cli",
                   launched: true,
                   outcome: "ok",
-                  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
-                  usage: defined(parsed.usage),
+                  usage: { ...defined(parsed.usage), provenance: "session" },
                 },
               ],
             };
@@ -1350,7 +1348,7 @@ test("comparison and report reject the same malformed host model attribution", (
     const side = measureOne(fx, { session, host: "claude" });
 
     const deps = cliDeps({
-      orchestrator: orchestratorFor("claude", () => {}),
+      orchestrator: orchestratorFor("claude"),
       clock: () => end,
       env: { ...fx.env, CLAUDE_CODE_SESSION_ID: "host-1" },
       hostUsageFs: nodeHostUsageFs,

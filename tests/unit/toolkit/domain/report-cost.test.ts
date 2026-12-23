@@ -1596,9 +1596,9 @@ test("Cost drivers keep an advisor call in its agent's row, while Tokens by stag
 
 test("Cost drivers print one delegate row per model for the actors of a Copilot invocation", () => {
   const evidence = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -1612,7 +1612,7 @@ test("Cost drivers print one delegate row per model for the actors of a Copilot 
     model,
     effort: null,
     depth: role === "delegate" ? 1 : 2,
-    copilot: evidence,
+    evidence,
     input: M,
     output: 0,
   });
@@ -1628,7 +1628,7 @@ test("Cost drivers print one delegate row per model for the actors of a Copilot 
             usage: {
               input: 2 * M,
               output: 0,
-              copilot: evidence,
+              evidence,
               actors: [
                 actor("delegate", "alpha", "actor-1"),
                 actor("subagent", "beta", "actor-2"),
@@ -1771,9 +1771,9 @@ test("phases: a toolkit-only phase shows no cost, and all phases equals the dele
 
 test("phases: a Copilot launch with delegate and subagent actors shows delegate tokens and cost only", () => {
   const evidence = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -1791,7 +1791,7 @@ test("phases: a Copilot launch with delegate and subagent actors shows delegate 
         usage: {
           input: 2_000_000,
           output: 0,
-          copilot: evidence,
+          evidence,
           actors: [
             {
               role: "delegate",
@@ -1799,7 +1799,7 @@ test("phases: a Copilot launch with delegate and subagent actors shows delegate 
               model: "alpha",
               effort: "high",
               depth: 1,
-              copilot: evidence,
+              evidence,
               input: 1_000_000,
               output: 0,
             },
@@ -1810,7 +1810,7 @@ test("phases: a Copilot launch with delegate and subagent actors shows delegate 
               model: "beta",
               effort: null,
               depth: 2,
-              copilot: evidence,
+              evidence,
               input: 1_000_000,
               output: 0,
             },

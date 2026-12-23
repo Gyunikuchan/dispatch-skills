@@ -158,6 +158,7 @@ const saveRound = (input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: 4,
     level: "high",
     roster: input.roster,
@@ -251,7 +252,7 @@ test("review yield credits every source of an issue and counts each issue once",
       outcomes: [
         done("claude[0]", "claude", "model-a"),
         done("codex[0]", "codex", "model-b"),
-        { slot: "agy[0]", state: "done", text: "ok" },
+        done("agy[0]", "agy", "model-c"),
         {
           slot: "native[0]",
           state: "done",
@@ -990,8 +991,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
 
   try {
     assert.equal(
-      normalizeUsage({ input: 100, output: 10, reasoning: 7 }, "uncached")
-        ?.reasoning,
+      normalizeUsage({ input: 100, output: 10, reasoning: 7 })?.reasoning,
       7
     );
     captureRuns(f.session, [
@@ -1047,9 +1047,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
           cacheRead: 20,
           cacheWrite: 3,
           reasoning: 7,
-          scope: "invocation",
-          provenance: "test",
-          inputSemantics: "uncached",
+          provenance: "stdout",
         },
       },
     ]);
@@ -1128,7 +1126,8 @@ test("Claude per model reasoning survives the observer capture", async () => {
       },
     });
 
-    const usage = defined(defined(claude.usage)(stdout));
+    const { counters } = defined(claude.report(stdout).usage);
+    const usage = { ...counters, provenance: "stdout" as const };
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
@@ -1162,12 +1161,9 @@ test("Claude per model reasoning survives the observer capture", async () => {
         model: null,
         effort: null,
         sandbox: true,
-        schemaPath: null,
         resume: null,
         cwd: f.root,
         timeoutMs: 1000,
-        outputCapBytes: 1024,
-        attachments: [],
         logPath: path.join(dir, "logs", "claude[0].log"),
         briefPath: path.join(dir, "logs", "claude[0].brief.md"),
       },
@@ -1192,11 +1188,11 @@ test("Claude per model reasoning survives the observer capture", async () => {
 
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured · stdout \| — \| — \|$/mu
     );
     assert.match(
       table,
-      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured \| — \| — \|$/mu
+      /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured · stdout \| — \| — \|$/mu
     );
     assert.doesNotMatch(table, /^\| — \| claude \| delegate \| aggregate \|/mu);
   } finally {

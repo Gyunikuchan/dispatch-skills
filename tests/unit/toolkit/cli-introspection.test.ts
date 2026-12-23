@@ -1,42 +1,26 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { readNativeOpencodeConfig } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import type {
   DelegateRequest,
-  Invocation,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
-import { defined, narrow } from "../../helpers/guards.ts";
+import { defined } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
-
-const withSettleGroup = (port: typeof nodeProcess) =>
-  narrow(
-    port,
-    (value): value is Required<typeof nodeProcess> =>
-      typeof value === "object" &&
-      value !== null &&
-      "settleGroup" in value &&
-      typeof value.settleGroup === "function"
-  );
 
 const unusedRequest = () => ({
   promptPath: "/unused",
   model: null,
   effort: null,
   sandbox: true,
-  schemaPath: null,
   resume: null,
   cwd: process.cwd(),
   timeoutMs: 1000,
-  outputCapBytes: 1024,
-  attachments: [],
   logPath: "/unused",
   briefPath: "/unused",
 });
@@ -76,12 +60,9 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     model: null,
     effort: null,
     sandbox: false,
-    schemaPath: null,
     resume: null,
     cwd: process.cwd(),
     timeoutMs: 60_000,
-    outputCapBytes: 1000,
-    attachments: [],
     logPath: "/unused",
     briefPath: "/unused",
   };
@@ -134,7 +115,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     };
   });
   t.mock.method(
-    withSettleGroup(nodeProcess),
+    nodeProcess,
     "settleGroup",
     () => currentScenario !== "group-unconfirmed"
   );
@@ -146,6 +127,13 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
       child.resolve(taskResult("terminated"));
     }
   });
+
+  const stepOutcomes = new Map<string, string>([
+    ["unsupported", "failed"],
+    ["timeout", "timeout"],
+    ["child-unconfirmed", "unconfirmed"],
+    ["group-unconfirmed", "unconfirmed"],
+  ]);
 
   for (const scenario of [
     "child-unconfirmed",
@@ -184,7 +172,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     try {
       const pending = nodeDeps().delegate(
         "opencode",
-        scenario === "unsupported"
+        stepOutcomes.has(scenario)
           ? { ...request, collectLifecycle: true }
           : request,
         "cli"
@@ -254,6 +242,13 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
           run.outcome.detail,
           /effective-config-unverified: opencode-lifecycle-timeout/u
         );
+        assert.equal(
+          /retain the worktree and verify process exit/u.test(
+            run.outcome.detail
+          ),
+          scenario.endsWith("-unconfirmed"),
+          "every unconfirmed exit tells the caller to keep the worktree"
+        );
       }
 
       assert.equal(run.invocations[0]?.launched, false);
@@ -262,7 +257,9 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
           step.step,
           step.outcome,
         ]),
-        scenario === "unsupported" ? [["debug-config", "failed"]] : undefined,
+        stepOutcomes.has(scenario)
+          ? [["debug-config", stepOutcomes.get(scenario)]]
+          : undefined,
         "preflight steps ride on the unlaunched row only when requested"
       );
       assert.equal(launches.filter((argv) => argv[0] !== "taskkill").length, 1);
@@ -308,7 +305,7 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
       }),
     }));
     t.mock.method(
-      withSettleGroup(nodeProcess),
+      nodeProcess,
       "settleGroup",
       async () =>
         // oxlint-disable-next-line promise/avoid-new -- deferred handle settles the confirmation gate from the scenario driver
@@ -317,12 +314,7 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
         })
     );
 
-    const pending = nativeOpencodeIntrospection(
-      "opencode",
-      request,
-      {},
-      100
-    )("config");
+    const pending = readNativeOpencodeConfig("opencode", request, {}, 100);
 
     const checked = (async () => {
       try {
@@ -367,87 +359,6 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
   }
 });
 
-test("interrupted launch: preflight steps of a continued launch attach to its resume row, not to the recovered row", async (t) => {
-  t.mock.timers.enable();
-  t.mock.method(fs, "existsSync", () => true);
-  t.mock.method(fs, "statSync", () => ({ isFile: () => true, mode: 0o755 }));
-  t.mock.method(fs, "readdirSync", () => []);
-  t.mock.method(fs, "unlinkSync", () => {});
-
-  const answer = `${JSON.stringify({ type: "text", sessionID: "ses_abc", part: { text: "FINAL" } })}\n`;
-
-  t.mock.method(nodeProcess, "start", (launch: { argv: string[] }) => {
-    const stdout = launch.argv[2] === "debug" ? "[]" : answer;
-
-    return { pid: 50, done: Promise.resolve(taskResult("", stdout)) };
-  });
-  t.mock.method(withSettleGroup(nodeProcess), "settleGroup", () => true);
-
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const promptPath = path.join(f.session, "prompt.md");
-
-    fs.writeFileSync(promptPath, "question");
-
-    for (const openLaunch of [
-      undefined,
-      // NOTE: a start after the mocked clock (0) skips the recovered transcript read, so the test never reads the host's OpenCode data.
-      { startMs: 60_000 },
-    ]) {
-      const delivered: Invocation[] = [];
-
-      const request: DelegateRequest = {
-        promptPath,
-        model: null,
-        effort: null,
-        sandbox: false,
-        schemaPath: null,
-        resume: "ses_abc",
-        cwd: process.cwd(),
-        timeoutMs: 60_000,
-        outputCapBytes: 1000,
-        attachments: [],
-        logPath: path.join(f.session, "opencode.log"),
-        briefPath: path.join(f.session, "brief.md"),
-        collectUsage: true,
-        collectLifecycle: true,
-        ...(openLaunch !== undefined && { openLaunch }),
-        onInvocation: (row) => {
-          delivered.push(row);
-        },
-      };
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each saved-launch case runs its own delegate call in sequence.
-      const run = await nodeDeps().delegate("opencode", request, "cli");
-
-      assert.equal(
-        run.outcome.status,
-        "ok",
-        run.outcome.status === "fail" ? run.outcome.detail : undefined
-      );
-      assert.equal(
-        run.invocations[0]?.lifecycleSteps?.[0]?.step,
-        "debug-config",
-        openLaunch === undefined
-          ? "fresh call: preflight steps on its only row"
-          : "continued call: preflight steps on its resume row"
-      );
-
-      if (openLaunch === undefined) {
-        assert.equal(delivered[0]?.lifecycleSteps?.[0]?.step, "debug-config");
-      } else {
-        assert.equal(delivered[0]?.launched, true);
-        assert.equal(delivered[0]?.startMs, openLaunch.startMs);
-        assert.equal(delivered[0]?.lifecycleSteps, undefined);
-        assert.equal(delivered[1]?.lifecycleSteps?.[0]?.step, "debug-config");
-      }
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("tool calls take the orchestrator from the recorded host and ignore env platform markers", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -460,7 +371,8 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
 
     const base = {
       ...f.deps,
-      handler: ({ deps }: { deps: { orchestrator: unknown } }) => {
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async ({ deps }: { deps: { orchestrator: unknown } }) => {
         seen.push(deps.orchestrator);
 
         return { ok: true, value: null, summary: "seen", exit: 0 as const };
@@ -470,33 +382,25 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     const call = async (deps: typeof base) => {
       f.lines.length = 0;
       assert.equal(
-        await main(
-          ["lint", "run", "x", "--session", f.session],
-          // SAFETY: base spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-          //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- fixture double reaches CliDeps only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-          deps as unknown as CliDeps
-        ),
+        await mainWith(["lint", "run", "x", "--session", f.session], deps),
         0
       );
     };
 
     setHost("copilot");
-    await call({ ...base, env: { CLAUDECODE: "1", COPILOT_MODEL: "gpt-5" } });
-    assert.deepEqual(seen.pop(), { platform: "copilot", model: "gpt-5" });
+    await call({ ...base, env: { CLAUDECODE: "1" } });
+    assert.deepEqual(seen.pop(), { platform: "copilot" });
 
     // A recorded host replaces an injected orchestrator without mutating the caller's deps.
     const injected = {
       ...base,
-      orchestrator: { platform: "claude" as const, model: null },
+      orchestrator: { platform: "claude" as const },
       env: {},
     };
 
     await call(injected);
-    assert.deepEqual(seen.pop(), { platform: "copilot", model: null });
-    assert.deepEqual(injected.orchestrator, {
-      platform: "claude",
-      model: null,
-    });
+    assert.deepEqual(seen.pop(), { platform: "copilot" });
+    assert.deepEqual(injected.orchestrator, { platform: "claude" });
 
     // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
     for (const host of [undefined, "github-copilot", 3]) {
@@ -507,7 +411,7 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     }
 
     await call({ ...injected, env: { CLAUDECODE: "1" } });
-    assert.deepEqual(seen.pop(), { platform: "claude", model: null });
+    assert.deepEqual(seen.pop(), { platform: "claude" });
 
     // The real process wiring starts without a host.
     assert.equal(nodeDeps().orchestrator, null);
@@ -553,12 +457,9 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
     model: null,
     effort: null,
     sandbox: true,
-    schemaPath: null,
     resume: null,
     cwd: process.cwd(),
     timeoutMs: 60_000,
-    outputCapBytes: 1000,
-    attachments: [],
     logPath: "/unused",
     briefPath: "/unused",
   };
@@ -602,7 +503,7 @@ test("introspection allows 10000 ms per command and fails past it", async (t) =>
   Object.defineProperty(process, "platform", { ...descriptor, value: "linux" });
   t.after(() => Object.defineProperty(process, "platform", descriptor));
   t.mock.method(fs, "unlinkSync", () => {});
-  t.mock.method(withSettleGroup(nodeProcess), "settleGroup", () => true);
+  t.mock.method(nodeProcess, "settleGroup", () => true);
 
   let finish!: (value: ProcessResult) => void;
   t.mock.method(nodeProcess, "start", () => ({
@@ -618,12 +519,7 @@ test("introspection allows 10000 ms per command and fails past it", async (t) =>
   const request = unusedRequest();
 
   const inspect = async () =>
-    await nativeOpencodeIntrospection(
-      "opencode",
-      request,
-      {},
-      60_000
-    )("config")
+    await readNativeOpencodeConfig("opencode", request, {}, 60_000)
       .then((value) => ({ value, error: "" }))
       .catch((error: unknown) => ({ value: null, error: String(error) }));
 

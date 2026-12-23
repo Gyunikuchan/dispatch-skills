@@ -17,6 +17,7 @@ import {
   findRepoRoot,
   folderName,
   FOLDER_NAME,
+  hostSessionId,
   initSession,
   isManifestError,
   readManifest,
@@ -76,8 +77,6 @@ const manifestFor = (name: string, sessionId: string): Manifest => ({
   repositoryRoot: "/repo",
   sessionTitle: "demo",
   createdAt: now.toISOString(),
-  lastUsedAt: now.toISOString(),
-  location: "workspace",
 });
 
 const refusalOf = (action: () => unknown) => {
@@ -127,7 +126,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
   assert.equal(created.reused, false);
   const dir = created.path;
   assert.equal(path.basename(dir), "20260929T1754Z-demo");
-  assert.equal(readManifest(dir).location, "workspace");
+  assert.equal(readManifest(dir).sessionTitle, "demo");
   assert.deepEqual(
     initSession({
       repositoryRoot: root,
@@ -418,6 +417,34 @@ test("scanSession classifies current, legacy and unreadable folders", (t) => {
 });
 
 // SECTION: Host
+
+const envOf = (values: Record<string, string>) => (name: string) =>
+  values[name];
+
+test("the host session id comes from that host's own variables, and an unsafe or absent id gives none", () => {
+  const nested = envOf({
+    CODEX_THREAD_ID: "codex-1",
+    CLAUDE_CODE_SESSION_ID: "claude-1",
+  });
+
+  assert.equal(hostSessionId("claude", nested), "claude-1");
+  assert.equal(hostSessionId("codex", nested), "codex-1");
+  assert.equal(hostSessionId("opencode", nested), undefined);
+  assert.equal(
+    hostSessionId("claude", envOf({ CLAUDE_CODE_SESSION_ID: "../bad" })),
+    undefined
+  );
+  assert.equal(
+    hostSessionId(
+      "copilot",
+      envOf({
+        COPILOT_CLI_SESSION_ID: "cli",
+        COPILOT_AGENT_SESSION_ID: "agent",
+      })
+    ),
+    "agent"
+  );
+});
 
 const sessionDir = (t: TestContext) => {
   const { root } = repo(t);

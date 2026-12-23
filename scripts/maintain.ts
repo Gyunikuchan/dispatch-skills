@@ -10,7 +10,9 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { validatePathLinks } from "./path-bytes.ts";
+import { isMain } from "./cli-args.ts";
+import { pointerErrors } from "./doc-links.ts";
+import { VERBS } from "./reading-size.ts";
 
 const TOOLKIT = "references/toolkit.md";
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
@@ -378,7 +380,10 @@ export const maintain = (skillDir: string, check: boolean) => {
   const errors = [
     ...copyErrors,
     ...result.errors,
-    ...validatePathLinks(read),
+    ...[
+      "SKILL.md",
+      ...VERBS.map((verb) => `references/verbs/${verb}.md`),
+    ].flatMap((guide) => pointerErrors(guide, read)),
     ...(check ? result.drift : []),
   ];
 
@@ -427,9 +432,6 @@ const main = async (args: readonly string[]) => {
   }
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

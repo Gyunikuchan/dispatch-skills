@@ -1,10 +1,16 @@
 import path from "node:path";
 
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isRecord } from "../lib/json.ts";
+import {
+  isCount,
+  isNonBlank,
+  isPositiveInteger,
+  isRecord,
+  sortedJson,
+} from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isUserLevel, LEVELS } from "../lib/level.ts";
-import { ARTIFACT_KINDS } from "./artifacts.ts";
+import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { CONCERN_ID, GRADES } from "./claim-table.ts";
 import {
@@ -41,8 +47,8 @@ import {
   RULINGS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import { textValue } from "./narrow.ts";
 import { ToolError, clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 
 interface Envelope {
@@ -157,13 +163,7 @@ const integer = check("an integer", isInteger);
 const bool = check("a boolean", (value) => typeof value === "boolean");
 const string = check("a string", isString);
 
-const seq = check(
-  "a non-negative integer",
-  (value): value is number => isInteger(value) && value >= 0
-);
-
-const isPositiveInteger = (value: unknown): value is number =>
-  isInteger(value) && value > 0;
+const seq = check("a non-negative integer", isCount);
 
 const launch = check("a positive ledger seq", isPositiveInteger);
 const positive = check("a positive integer", isPositiveInteger);
@@ -298,6 +298,23 @@ export type ReviewFix = Parsed<typeof reviewFix>;
 export const validateReviewFix = (input: unknown) =>
   reviewFix.parse(input, "reviewFix");
 
+// The caller of `lint run --edit` authors these; the append derives the artifact and the hashes, except a first `before`.
+const authoredEdit = {
+  class: choice("non-intent", "intent", "dependency", "discard"),
+  affects: array,
+  rationale: text,
+  diffRef: text,
+};
+
+const editInput = { ...authoredEdit, before: optional(hash) };
+
+export type EditInput = FieldData<typeof editInput>;
+
+export const EDIT_INPUT_FIELDS = Object.keys(editInput);
+
+export const validateEditInput = (input: unknown) =>
+  nested(editInput).parse(input, "data");
+
 const specPath = check(
   "a repository-relative path with forward slashes, no `..` segment and no scheme",
   (value): value is string => isString(value) && isPlainPath(value)
@@ -428,21 +445,26 @@ const assertEnvelope: (
 export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
-// Summary options of a user ceiling resolution: a grant adds rounds; close and defer grant none.
-export const CEILING_GRANTS = [
-  "re-author",
-  "upgrade-review",
-  "extend",
-  "relax-split",
-];
+/** What each summary option of a user ceiling resolution decides: a grant adds rounds; close and defer grant none. */
+const CEILING_DECISIONS: ReadonlyMap<string, "grant" | "close" | "defer"> =
+  new Map([
+    ["re-author", "grant"],
+    ["upgrade-review", "grant"],
+    ["extend", "grant"],
+    ["relax-split", "grant"],
+    ["close", "close"],
+    ["defer", "defer"],
+  ]);
 
-const CEILING_CLOSINGS = ["close", "defer"];
+/** The decision that the summary of a ceiling resolution opens with, or null when it names no option. */
+export const ceilingDecision = (summary: string) =>
+  CEILING_DECISIONS.get(/^[^:]+(?=:)/u.exec(summary)?.[0] ?? "") ?? null;
 
 /** The ceiling resolution options of a review; only a plan or design review may close or defer. */
 export const ceilingOptions = (review: string) =>
-  isArtifactReview(review)
-    ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
-    : CEILING_GRANTS;
+  [...CEILING_DECISIONS].flatMap(([option, decision]) =>
+    decision === "grant" || isArtifactReview(review) ? [option] : []
+  );
 
 /** Rulings without a reviewed finding: the subject grammar and the one outcome that a ruling of that subject carries. */
 const ORCHESTRATOR_RULINGS = [
@@ -533,7 +555,7 @@ const checkVerification = (data: JsonObject, stored: boolean) => {
     invalid("data.open", "issue IDs for the verification cycle");
   }
 
-  // Appends run these two rules after the derived-outcome check in `ledger.ts`.
+  // Appends run these two rules after the derived-outcome check in `verification-record.ts`.
   if (stored) {
     assertVerificationClosure(data);
   }
@@ -613,20 +635,16 @@ const checkEscalation = (data: JsonObject) => {
   const { id } = data;
 
   if (data["state"] === "resolved" && CEILING_ID.has(id)) {
-    const options = [...CEILING_GRANTS, ...CEILING_CLOSINGS];
+    const decision = ceilingDecision(textValue(data["summary"]));
 
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const summary = String(data["summary"]);
-    const option = options.find((name) => summary.startsWith(`${name}:`));
-
-    if (option === undefined) {
+    if (decision === null) {
       invalid(
         "data.summary",
-        `one of ${options.map((name) => `${name}:`).join(", ")}`
+        `one of ${[...CEILING_DECISIONS.keys()].map((name) => `${name}:`).join(", ")}`
       );
     }
 
-    if (!ceilingOptions(ceilingReview(id)).includes(option)) {
+    if (decision !== "grant" && !isArtifactReview(ceilingReview(id))) {
       invalid(
         "data.id",
         "a plan or design review id for a close or defer resolution"
@@ -854,10 +872,7 @@ const LEDGER_KINDS = {
       artifact: choice(...ARTIFACT_KINDS),
       before: hash,
       after: hash,
-      class: choice("non-intent", "intent", "dependency", "discard"),
-      affects: array,
-      rationale: text,
-      diffRef: text,
+      ...authoredEdit,
     },
     key: "required",
   },
@@ -1154,6 +1169,20 @@ export function rowsOf(
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
   fold.records.findLast((record) => isKind(record, kind));
 
+/** The bound paths; the registry proves each one a non-blank string. */
+export type BoundPaths = Readonly<Partial<Record<ArtifactKind, string>>>;
+
+/** The newest `bind`: its bound paths, and the hash of each file when it was bound. */
+export const binding = (fold: Fold) => latest(fold, "bind")?.data;
+
+/** The artifact kinds that the data of a `bind` or an approval names. */
+export const artifactKinds = (bound: BoundPaths) =>
+  Object.keys(bound).filter(isArtifactKind);
+
+/** The bound paths alone, so a comparison ignores the stored `hashes`. */
+export const bindPaths = (bound: BoundPaths): BoundPaths =>
+  Object.fromEntries(artifactKinds(bound).map((kind) => [kind, bound[kind]]));
+
 /** The newest escalation record per id, in first-seen id order. */
 export const latestEscalations = (records: readonly LedgerRecord[]) => {
   const byId = new Map<string, LedgerRecord<"escalation">>();
@@ -1296,6 +1325,12 @@ export function validateRecord(
   return value;
 }
 
+/** A record that carries the user's own words: the test of every user gate. */
+export const isQuotedByUser = <Row extends Pick<Authored, "by" | "quote">>(
+  row: Row
+): row is Row & { quote: string } =>
+  row.by === "user" && (row.quote?.trim() ?? "") !== "";
+
 /** The authorship rules of a kind: its allowed authors, the user-only gate, then the rules that follow the gate. */
 const authorize = (contract: Authorship, value: Authored) => {
   if (contract.authors) {
@@ -1305,10 +1340,7 @@ const authorize = (contract: Authorship, value: Authored) => {
   const userOnly =
     contract.userOnly === true ? "record" : contract.userOnly?.(value);
 
-  if (
-    userOnly !== undefined &&
-    (value.by !== "user" || (value.quote?.trim() ?? "") === "")
-  ) {
+  if (userOnly !== undefined && !isQuotedByUser(value)) {
     throw new ToolError(
       1,
       "user-only",
@@ -1376,4 +1408,4 @@ const phaseData = (
 };
 
 export const defaultKey = (record: RecordInput): string =>
-  `sha256:${sha256(stableValue({ kind: record.kind, data: record.data }))}`;
+  `sha256:${sha256(sortedJson({ kind: record.kind, data: record.data }))}`;

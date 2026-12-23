@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { opencodeDbPath } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
-import type {
-  OpencodeMessage,
-  OpencodeRead,
-  OpencodeReadOptions,
-} from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
-import { opencode } from "../../../../skills/dispatch/scripts/lib/usage/opencode.ts";
+import { opencodeDbPath } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
+import type { OpencodeMessage } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
+import { opencodeDb } from "../../../helpers/usage-db.ts";
+import type { OpencodeStore } from "../../../helpers/usage-db.ts";
 import { usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const session = (name: string) =>
@@ -18,13 +15,10 @@ const session = (name: string) =>
 // A query's own session id would name the session and bypass the env lookup under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
 const input = { ...unnamedQuery, env: session };
-const empty: OpencodeRead = { messages: [], skipped: 0, truncated: null };
 
-const port = (
-  read: (db: string, id: string, options: OpencodeReadOptions) => OpencodeRead
-) => ({
+const port = (storeOf: (file: string) => OpencodeStore) => ({
   ...usageFs({}),
-  opencodeMessages: read,
+  readDb: opencodeDb("ses_host-1", storeOf),
 });
 
 const message = (
@@ -39,9 +33,7 @@ const message = (
 ) => ({ depth, createdMs, model, effort, input, output, ...extra });
 
 test("turns: opencode host usage keeps each message model and effort for host and nested subagent rows", () => {
-  let seen:
-    | { db: string; id: string; options: OpencodeReadOptions }
-    | undefined;
+  let seen: string | undefined;
 
   const result = readHostUsage(
     "opencode",
@@ -54,11 +46,13 @@ test("turns: opencode host usage keeps each message model and effort for host an
         { stage: "plan", atMs: 3000 },
       ],
     },
-    port((db, id, options) => {
-      seen = { db, id, options };
+    port((file) => {
+      seen = file;
 
       return {
         messages: [
+          message(0, 1999, "p/before", null, 100, 100),
+          message(0, 5001, "p/after", null, 100, 100),
           message(0, 2500, "opencode-go/deepseek-v4.1-flash", "max", 10, 5, {
             cacheRead: 2,
             cacheWrite: 1,
@@ -74,17 +68,11 @@ test("turns: opencode host usage keeps each message model and effort for host an
           }),
           message(0, 4500, null, null, 1, 2),
         ],
-        skipped: 0,
-        truncated: null,
       };
     })
   );
 
-  assert.deepEqual(seen, {
-    db: opencodeDbPath("/home", session),
-    id: "ses_host-1",
-    options: { fromMs: 2000, toMs: 5000, includeSessionIdentity: true },
-  });
+  assert.equal(seen, opencodeDbPath("/home", session));
   assert.equal(result.unavailable, undefined);
   assert.deepEqual(result.rows, [
     {
@@ -188,17 +176,16 @@ test("turns: opencode host usage keeps each message model and effort for host an
 });
 
 test("opencode host read lists each child session once and never the root", () => {
-  const raw = opencode.read(
-    { ...query, sessionId: "ses_host-1", collectResponses: true },
+  const raw = readStore(
+    "opencode",
+    { ...query, sessionId: "ses_host-1" },
     port(() => ({
       messages: [
-        message(0, 100, "m", null, 1, 1, { sessionId: "ses_host-1" }),
-        message(1, 200, "m", null, 1, 1, { sessionId: "ses_child-1" }),
-        message(2, 300, "m", null, 1, 1, { sessionId: "ses_child-2" }),
-        message(1, 400, "m", null, 1, 1, { sessionId: "ses_child-1" }),
+        message(0, 100, "p/m", null, 1, 1, { sessionId: "ses_host-1" }),
+        message(1, 200, "p/m", null, 1, 1, { sessionId: "ses_child-1" }),
+        message(2, 300, "p/m", null, 1, 1, { sessionId: "ses_child-2" }),
+        message(1, 400, "p/m", null, 1, 1, { sessionId: "ses_child-1" }),
       ],
-      skipped: 0,
-      truncated: null,
     }))
   );
 
@@ -210,9 +197,9 @@ test("opencode host usage notes skipped messages and row and session caps", () =
     "opencode",
     input,
     port(() => ({
-      messages: [message(0, 1000, "m", null, 1, 1)],
+      messages: [message(0, 1000, "p/m", null, 1, 1)],
       skipped: 2,
-      truncated: "rows",
+      over: "rows",
     }))
   );
 
@@ -222,7 +209,7 @@ test("opencode host usage notes skipped messages and row and session caps", () =
   assert.deepEqual(
     rows.responses?.map((r) => [r.role, r.coverage, r.observed]),
     [
-      ["host", "partial", 1],
+      ["host", "partial", 99_998],
       ["subagent", "unknown", undefined],
     ]
   );
@@ -231,9 +218,8 @@ test("opencode host usage notes skipped messages and row and session caps", () =
     "opencode",
     input,
     port(() => ({
-      messages: [message(0, 1000, "m", null, 1, 1)],
-      skipped: 0,
-      truncated: "sessions",
+      messages: [message(0, 1000, "p/m", null, 1, 1)],
+      over: "sessions",
     }))
   );
 
@@ -281,17 +267,13 @@ test("opencode host usage maps read failures to allowlisted reasons without leak
 
   assert.equal(unknown.unavailable, "read-error:EUNKNOWN");
   assert.ok(!JSON.stringify(unknown).includes("private detail"));
-  assert.equal(
-    readHostUsage("opencode", input, usageFs({})).unavailable,
-    "read-error:EUNKNOWN"
-  );
 });
 
 test("opencode host usage reports no records only when no valid message remains", () => {
   const emptyRead = readHostUsage(
     "opencode",
     input,
-    port(() => empty)
+    port(() => ({}))
   );
 
   assert.equal(emptyRead.unavailable, "no usage records");
@@ -300,7 +282,7 @@ test("opencode host usage reports no records only when no valid message remains"
   const skippedRead = readHostUsage(
     "opencode",
     input,
-    port(() => ({ ...empty, skipped: 2 }))
+    port(() => ({ skipped: 2 }))
   );
 
   assert.equal(skippedRead.unavailable, "no usage records");
@@ -310,9 +292,7 @@ test("opencode host usage reports no records only when no valid message remains"
     "opencode",
     input,
     port(() => ({
-      messages: [message(1, 3000, "m", "high", 4, 2)],
-      skipped: 0,
-      truncated: null,
+      messages: [message(1, 3000, "p/m", "high", 4, 2)],
     }))
   );
 
@@ -320,14 +300,15 @@ test("opencode host usage reports no records only when no valid message remains"
   assert.deepEqual(childOnly.responses, [
     {
       stage: "plan",
+      agent: "subagent-1",
       role: "subagent",
       basis: "opencode-assistant-message",
-      coverage: "partial",
+      coverage: "complete",
       observed: 1,
       uncachedInput: 4,
       dispatchRole: "unknown",
       models: {
-        "m#high": {
+        "p/m#high": {
           input: 4,
           output: 2,
           bands: { le100k: { input: 4, output: 2 } },
@@ -337,9 +318,10 @@ test("opencode host usage reports no records only when no valid message remains"
   ]);
   assert.deepEqual(childOnly.rows, [
     {
+      agent: "subagent-1",
       stage: "plan",
       role: "subagent",
-      model: "m",
+      model: "p/m",
       turns: 1,
       maxDepth: 1,
       effort: "high",
@@ -364,8 +346,6 @@ test("opencode compaction record adds tokens to its model with no turn or tool c
           compaction: true,
         }),
       ],
-      skipped: 0,
-      truncated: null,
     }))
   );
 
@@ -400,15 +380,14 @@ test("opencode compaction record adds tokens to its model with no turn or tool c
 });
 
 test("opencode usage row fields carry time, depth and reasoning semantics", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({
       messages: [
-        message(0, 2500, "m0", null, 10, 5),
-        message(2, 4000, "m2", "high", 3, 1),
+        message(0, 2500, "p/m0", null, 10, 5),
+        message(2, 4000, "p/m2", "high", 3, 1),
       ],
-      skipped: 0,
-      truncated: null,
     }))
   );
 
@@ -427,7 +406,8 @@ test("opencode usage row fields carry time, depth and reasoning semantics", () =
 });
 
 test("opencode extracts unified turns, user turns by stage, and tool calls when present", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     {
       ...input,
       sessionId: "ses_host-1",
@@ -439,12 +419,10 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
     },
     port(() => ({
       messages: [
-        message(0, 1500, "m0", null, 10, 5, { toolCalls: 2 }),
-        message(1, 3500, "m1", null, 20, 8, { toolCalls: 0 }),
+        message(0, 1500, "p/m0", null, 10, 5, { toolCalls: 2 }),
+        message(1, 3500, "p/m1", null, 20, 8, { toolCalls: 0 }),
       ],
       userMessageTimes: [1000, 3200, 3800],
-      skipped: 0,
-      truncated: null,
     }))
   );
 
@@ -460,13 +438,12 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
 });
 
 test("opencode omits userTurns when userTurnsTruncated is true while preserving assistant turns", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({
-      messages: [message(0, 2500, "m0", null, 10, 5)],
-      userTurnsTruncated: true,
-      skipped: 0,
-      truncated: null,
+      messages: [message(0, 2500, "p/m0", null, 10, 5)],
+      over: "user turns",
     }))
   );
 
@@ -488,25 +465,23 @@ const briefLaunches = [
 const launchedInput = {
   ...input,
   sessionId: "ses_host-1",
-  sessionName: "design",
-  launches: briefLaunches,
+  launches: { sessionName: "design", launches: briefLaunches },
   budget: { remaining: 10_000 },
 };
 
 test("dispatch role: a child session takes the role of its own first user message", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     launchedInput,
     port(() => ({
       messages: [
-        message(0, 1000, "m", null, 1, 1),
-        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
+        message(0, 1000, "p/m", null, 1, 1),
+        message(1, 2000, "p/m", null, 2, 1, { sessionId: "ses_child-1" }),
       ],
       userTexts: new Map([
         ["ses_host-1", "Read design/.state/briefs/other-1.md"],
         ["ses_child-1", "Brief: design/.state/briefs/explorer-1.md"],
       ]),
-      skipped: 0,
-      truncated: null,
     }))
   );
 
@@ -520,78 +495,20 @@ test("dispatch role: a child session takes the role of its own first user messag
 });
 
 test("dispatch role: a child without its own user text is unknown even when the root text names the launch", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     launchedInput,
     port(() => ({
       messages: [
-        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
+        message(1, 2000, "p/m", null, 2, 1, { sessionId: "ses_child-1" }),
       ],
       userTexts: new Map([
         ["ses_host-1", "Brief: design/.state/briefs/explorer-1.md"],
       ]),
-      skipped: 0,
-      truncated: null,
     }))
   );
 
   assert.equal(result.rows[0]?.dispatchRole, "unknown");
-});
-
-test("dispatch role: a launch path past the kept text bytes gives unknown", () => {
-  const kept = "x".repeat(16_384);
-
-  const result = opencode.read(
-    launchedInput,
-    port(() => ({
-      messages: [
-        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
-      ],
-      userTexts: new Map([["ses_child-1", kept]]),
-      skipped: 0,
-      truncated: null,
-    }))
-  );
-
-  assert.equal(result.rows[0]?.dispatchRole, "unknown");
-});
-
-test("dispatch role: no user text is read when the query holds no launch record", () => {
-  let seen: OpencodeReadOptions | undefined;
-
-  opencode.read(
-    { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
-    port((_db, _id, options) => {
-      seen = options;
-
-      return {
-        messages: [message(1, 2000, "m", null, 2, 1)],
-        skipped: 0,
-        truncated: null,
-      };
-    })
-  );
-
-  assert.equal(seen?.includeUserTexts, undefined);
-});
-
-test("dispatch role: the launched read asks for user texts and session identities", () => {
-  let seen: OpencodeReadOptions | undefined;
-
-  opencode.read(
-    launchedInput,
-    port((_db, _id, options) => {
-      seen = options;
-
-      return { messages: [], skipped: 0, truncated: null };
-    })
-  );
-
-  assert.deepEqual(seen, {
-    fromMs: 0,
-    toMs: 10_000,
-    includeSessionIdentity: true,
-    includeUserTexts: true,
-  });
 });
 
 test("opencode host usage keeps the rows of a session with an unrecorded step and notes it", () => {
@@ -599,10 +516,8 @@ test("opencode host usage keeps the rows of a session with an unrecorded step an
     "opencode",
     input,
     port(() => ({
-      messages: [message(0, 1000, "m", null, 1, 1)],
-      skipped: 0,
+      messages: [message(0, 1000, "p/m", null, 1, 1)],
       unrecorded: 2,
-      truncated: null,
       userMessageTimes: [1000],
     }))
   );

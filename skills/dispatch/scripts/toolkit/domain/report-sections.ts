@@ -1,7 +1,7 @@
 import { sumCost, costRangeOf } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { HOST_ROLES } from "../../lib/usage/rows.ts";
-import type { CopilotEvidence, CoverageReason } from "../../lib/usage/rows.ts";
+import type { CallEvidence, CoverageReason } from "../../lib/usage/rows.ts";
 import {
   delegateCoverageOf,
   knownSourceNotes,
@@ -85,7 +85,7 @@ export const FOLD_ORDER = [
   "responses",
   "timing",
   "workload",
-  "copilot",
+  "accounting",
   "phase",
   "stage",
   "platform",
@@ -99,7 +99,7 @@ export type FoldTable = (typeof FOLD_ORDER)[number];
 export type Fold = Partial<Record<FoldTable, number>>;
 
 /** Keeps the `keep` best-ranked rows (high cost, low cost, tokens, key; unpriced counts 0) in normal order and merges the rest into one trailing row. */
-export const foldTable = <R extends Foldable>(
+const foldTable = <R extends Foldable>(
   rows: readonly R[],
   keep: number | undefined,
   merge: (rest: R[]) => R,
@@ -194,7 +194,7 @@ const tokenRowOf = (g: ReturnType<typeof unitGroupOf>) => ({
   ),
 });
 
-export type TokenRow = ReturnType<typeof tokenRowOf> & { coverage?: string };
+type TokenRow = ReturnType<typeof tokenRowOf> & { coverage?: string };
 
 export const mergePhases = (rest: PhaseRow[]): PhaseRow => ({
   run: rest[0]?.run ?? 0,
@@ -229,7 +229,7 @@ export const configuredModelOf = (
   return advisor === true ? `${label} (advisor)` : label;
 };
 
-export const coverageRow = (r: TokenRow) =>
+const coverageRow = (r: TokenRow) =>
   [
     r.coverage ??
       (r.role === "delegate"
@@ -238,10 +238,7 @@ export const coverageRow = (r: TokenRow) =>
     ...knownSourceNotes(r.units),
   ].join(" · ");
 
-export const costNotesOf = (r: TokenRow) => [
-  ...r.costNotes,
-  ...rateNotes(r.units),
-];
+const costNotesOf = (r: TokenRow) => [...r.costNotes, ...rateNotes(r.units)];
 
 /** The token classes of a row's usage samples; a class the samples lack is unavailable. */
 const tokenClassesOf = (samples: UsageSample[]) => {
@@ -934,47 +931,42 @@ export const sectionsOf = (
 
 export type Sections = ReturnType<typeof sectionsOf>;
 
-/** Copilot accounting rows: host rows of Copilot runs, then the actors of each measured Copilot invocation. */
-export const copilotRowsOf = (runs: readonly RunFacts[]) => {
-  const values: {
-    stage: string;
-    role: string;
-    agent?: string | undefined;
-    model: string;
-    effort?: string | null | undefined;
-    depth?: number | undefined;
-    copilot?: CopilotEvidence | undefined;
-  }[] = [];
+interface AccountingRow {
+  stage: string;
+  role: string;
+  agent?: string | undefined;
+  model: string;
+  effort?: string | null | undefined;
+  depth?: number | undefined;
+  evidence: CallEvidence;
+}
 
-  for (const run of runs) {
-    for (const record of run.hostUsages ?? []) {
-      if (record.platform === "copilot") {
-        for (const r of record.rows) {
-          values.push({ ...r, depth: r.maxDepth });
-        }
+/** The rows whose store states what it billed: host rows, then the actors of each measured invocation. */
+export const accountingRowsOf = (runs: readonly RunFacts[]) =>
+  runs.flatMap((run): AccountingRow[] => [
+    ...(run.hostUsages ?? []).flatMap(({ rows }) =>
+      rows.flatMap(({ evidence, maxDepth, ...r }) =>
+        evidence ? { ...r, evidence, depth: maxDepth } : []
+      )
+    ),
+    ...run.invocations.filter(measured).flatMap((i): AccountingRow[] => {
+      const stage = phaseName(run, i.phase);
+      const { evidence, actors } = i.usage ?? {};
+
+      if (actors) {
+        return actors.map((a) => ({ ...a, stage }));
       }
-    }
 
-    for (const i of run.invocations) {
-      if (i.platform === "copilot" && measured(i)) {
-        const actors = i.usage?.actors ?? [];
-
-        if (actors.length > 0) {
-          for (const a of actors) {
-            values.push({ ...a, stage: phaseName(run, i.phase) });
-          }
-        } else {
-          values.push({
-            stage: phaseName(run, i.phase),
-            role: "delegate",
-            model: i.model,
-            effort: i.effort,
-            copilot: i.usage?.copilot,
-          });
-        }
-      }
-    }
-  }
-
-  return values;
-};
+      return evidence
+        ? [
+            {
+              stage,
+              role: "delegate",
+              model: i.model,
+              effort: i.effort,
+              evidence,
+            },
+          ]
+        : [];
+    }),
+  ]);

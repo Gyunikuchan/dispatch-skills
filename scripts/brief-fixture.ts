@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { CONFIG_CANDIDATES } from "../skills/dispatch/scripts/lib/config.ts";
+import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
 import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
@@ -176,9 +177,6 @@ export interface PathRoot {
 // Ends a path run inside prose: whitespace, quotes, the backtick and list punctuation.
 const PATH_END = String.raw`\s"'<>|*?()\[\]{},;` + String.fromCodePoint(96);
 
-const escapeRegExp = (text: string) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-
 /** CRLF becomes LF; each root becomes its placeholder and the separators of the path run after it become `/`. Other backslashes stay. */
 export const portableText = (text: string, roots: readonly PathRoot[]) => {
   let normalized = text.replaceAll("\r\n", "\n");
@@ -266,8 +264,6 @@ const writeSession = (
       repositoryRoot: canonicalRepositoryRoot(layout.repo),
       sessionTitle: "brief golden fixture",
       createdAt: FIXTURE.at,
-      lastUsedAt: FIXTURE.at,
-      location: "workspace",
     },
     records: records.map((entry, index) => ({
       seq: index + 1,
@@ -302,6 +298,11 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
   fs.mkdirSync(roundDir, { recursive: true });
 
   writeJson(kit.state.reviewRoundFile(roundDir), {
+    round: 1,
+    generation: 1,
+    cap: 1,
+    roster: [],
+    mode: "full",
     artifactPath: planPath,
     spec: { path: specPath, hash: hashes.spec },
   });
@@ -394,7 +395,7 @@ const briefRunner = (
   const deps: CliDeps = {
     delegate: unused,
     modes: () => [],
-    orchestrator: { platform: FIXTURE.host, model: null },
+    orchestrator: { platform: FIXTURE.host },
     liveness: {},
     run,
     stdout: (line) => {

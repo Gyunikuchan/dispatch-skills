@@ -7,18 +7,23 @@ import type {
   InvocationFacts,
   ReviewChoiceFacts,
 } from "./domain/diagnostics-facts.ts";
-import { reviewKindOf, reviewSubject } from "./domain/ids.ts";
+import {
+  parseReviewSubject,
+  reviewKindOf,
+  STEP_BACK_SUBJECT,
+} from "./domain/ids.ts";
+import { latestRuling } from "./domain/severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout/state.ts";
+import { isSlotOutcome } from "./fanout/store.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isAlternativeFix } from "./records.ts";
-import type { ReviewRound, StoredJson } from "./review-state.ts";
+import type { ReviewRound, Stored } from "./review-state.ts";
 import {
   reviewDirectory,
   reviewSlotsDirectory,
   entriesOrEmpty,
   readStored,
-  isSlotOutcome,
   scanReviews,
   isRoundFile,
   reviewGenerationDirectory,
@@ -55,7 +60,7 @@ export const readReviewedRounds = (
   report: (problem: "corrupt" | "unreadable") => void
 ): ReviewedRound[] => {
   const accepted = <T>(
-    stored: StoredJson,
+    stored: Stored<unknown>,
     accepts: (value: unknown) => value is T
   ) => {
     if (stored.state === "ok" && accepts(stored.value)) {
@@ -269,9 +274,7 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
   const rulings = rowsOf(fold, "ruling");
 
   const rulingOf = (id: string) =>
-    rulings.findLast(
-      (record) => record.data.subject === reviewSubject(round.review, id)
-    )?.data.ruling;
+    latestRuling(rulings, round.review, id)?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
@@ -317,9 +320,6 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
   };
 };
 
-const CHOICE_SUBJECT =
-  /^(?<kind>review|step-back):(?<review>[^:\s]+):(?<tail>[^:\s]+)$/u;
-
 /** Reads rulings only, never `findings.json`, so a step-back for a round without a findings file still counts. */
 export const reviewChoiceFacts = (
   session: string,
@@ -334,10 +334,11 @@ export const reviewChoiceFacts = (
   >();
 
   for (const { data } of rowsOf(fold, "ruling")) {
-    const { kind, review, tail } =
-      CHOICE_SUBJECT.exec(data.subject)?.groups ?? {};
+    const finding = parseReviewSubject(data.subject);
+    const stepBack = STEP_BACK_SUBJECT.parse(data.subject);
+    const review = finding?.review ?? stepBack?.["review"];
 
-    if (kind === undefined || review === undefined || tail === undefined) {
+    if (review === undefined) {
       continue;
     }
 
@@ -348,14 +349,17 @@ export const reviewChoiceFacts = (
 
     reviews.set(review, entry);
 
-    if (kind === "review") {
+    if (finding) {
       // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
-      entry.fixes.set(tail, data.ruling === "accepted" ? data.fix : undefined);
+      entry.fixes.set(
+        finding.finding,
+        data.ruling === "accepted" ? data.fix : undefined
+      );
     } else {
       const outcome = STEP_BACK_OUTCOMES.find((name) => name === data.ruling);
 
       if (outcome !== undefined) {
-        entry.stepBacks.push({ round: Number(tail), outcome });
+        entry.stepBacks.push({ round: Number(stepBack?.["round"]), outcome });
       }
     }
   }

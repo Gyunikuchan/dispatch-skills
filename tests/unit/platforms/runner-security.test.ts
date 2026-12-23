@@ -15,15 +15,13 @@ import {
   resolveComSpec,
   sanitizeEnv,
 } from "../../../skills/dispatch/scripts/platforms/process-policy.ts";
-import {
-  buildAttachmentBlock,
-  runDelegate,
-} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import {
   denylist,
   findSensitiveMatch,
   formatSafetyPrompt,
   GUARDRAIL_HEADER,
+  sessionScope,
 } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
   DelegateRequest,
@@ -37,6 +35,7 @@ import {
   posix,
   req,
   windows,
+  withReport,
 } from "./helpers/runner-harness.ts";
 
 test("delegates-credential-stripping: the delegate env keeps the whitelist and drops every credential", async () => {
@@ -126,14 +125,12 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
   assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
 });
 
-test("guarded order: guard, body, deadline, attachments, then the attached-file list", async () => {
+test("guarded order: guard, body, then the deadline", async () => {
   const session = "/sessions/s1";
-  const file = `${session}/notes.md`;
 
   const guarded = formatSafetyPrompt("BODY", {
     workspaceRoot: "/repo",
     sessionRoot: session,
-    attachedFiles: [file],
   });
 
   const positions = [
@@ -143,7 +140,6 @@ test("guarded order: guard, body, deadline, attachments, then the attached-file 
     "[SESSION ARTIFACTS]",
     "--------------------------------------------------",
     "BODY",
-    `[ATTACHED FILES]: ${file}`,
   ].map((marker) => guarded.indexOf(marker));
 
   assert.ok(!positions.includes(-1), String(positions));
@@ -151,15 +147,13 @@ test("guarded order: guard, body, deadline, attachments, then the attached-file 
     positions,
     positions.toSorted((left, right) => left - right)
   );
-  assert.ok(guarded.endsWith(`[ATTACHED FILES]: ${file}`));
-  assert.equal(guarded.split("[ATTACHED FILES]").length - 1, 1);
-  assert.ok(formatSafetyPrompt("BODY").endsWith("\n\nBODY"));
+  assert.ok(guarded.endsWith("\n\nBODY"));
 
-  const h = harness(posix, { "/r/p.md": "BODY", [file]: "artifact notes" });
+  const h = harness(posix, { "/r/p.md": "BODY" });
 
   const run = runDelegate(
     claude,
-    { ...req, attachments: [file], sessionRoot: session },
+    { ...req, sessionRoot: session },
     "cli",
     h.ports
   );
@@ -168,26 +162,10 @@ test("guarded order: guard, body, deadline, attachments, then the attached-file 
   h.finish(ok());
   await run;
 
-  const delivered = h.launches[0]?.argv[2] ?? "";
-
-  const order = [
-    "\nBODY\n",
-    "[DEADLINE]:",
-    "[Attached Context File:",
-    "[ATTACHED FILES]:",
-  ].map((marker) => delivered.indexOf(marker));
-
-  assert.ok(!order.includes(-1), delivered);
-  assert.deepEqual(
-    order,
-    order.toSorted((left, right) => left - right),
-    delivered
+  assert.match(
+    h.launches[0]?.argv[2] ?? "",
+    /\[SESSION ARTIFACTS\][\s\S]+\n\nBODY\n\n\[DEADLINE\]: [^\n]+$/u
   );
-  assert.ok(
-    delivered.indexOf("[SESSION ARTIFACTS]") < delivered.indexOf("\nBODY\n"),
-    "the guard stays above the body"
-  );
-  assert.ok(delivered.endsWith(`[ATTACHED FILES]: ${file}`), delivered);
 });
 
 const unresolved = (f: string) => f;
@@ -256,9 +234,8 @@ test("denylist block: every canonical array entry appears in the generated text"
 
 const inside = (path: string) => path;
 
-test("session artifact word patterns are exempt", async () => {
+test("session artifact word patterns are exempt", () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
-  const file = `${session}/round-notes-token.md`;
 
   for (const name of [
     "api_token.txt",
@@ -274,34 +251,6 @@ test("session artifact word patterns are exempt", async () => {
       name
     );
   }
-
-  const fs = memFs({ [file]: "artifact notes" });
-  assert.deepEqual(
-    buildAttachmentBlock([file], fs, () => "N0NCE", undefined, {
-      sessionRoot: session,
-    }).attachedFiles,
-    [file]
-  );
-
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    [file]: "artifact notes",
-  });
-
-  const run = runDelegate(
-    claude,
-    { ...req, attachments: [file], sessionRoot: session },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  await run;
-  assert.match(
-    h.launches[0]?.argv[2] ?? "",
-    /\[Attached Context File: .*round-notes-token\.md\]/u
-  );
 });
 
 test("sensitive session-external patterns stay denied", () => {
@@ -410,60 +359,40 @@ test("aliased session root exempts resolved artifacts", () => {
   assert.ok(prompt.includes(`(resolved ${real}/.state/worktrees)`), prompt);
 });
 
-test("fresh session without worktrees keeps artifact exemption", async () => {
-  const session = "/sessions/s1";
-  const file = `${session}/prose-token.plan.md`;
-
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    [file]: "artifact notes",
-  });
-
-  h.fs.readdir = () => {
-    // SAFETY: test fixture pins the concrete shape asserted below.
-    const error = new Error("ENOENT") as NodeJS.ErrnoException;
-    error.code = "ENOENT";
-    throw error;
-  };
-
-  const run = runDelegate(
-    claude,
-    { ...req, attachments: [file], sessionRoot: session },
-    "cli",
-    h.ports
+const sessionMatch = (fs: ReturnType<typeof memFs>, file: string) =>
+  findSensitiveMatch(
+    file,
+    (target) => fs.realpath(target),
+    sessionScope("/sessions/s1", fs)
   );
 
-  await flush();
-  h.finish(ok());
-  await run;
-  const prompt = h.launches[0]?.argv[2] ?? "";
-  assert.ok(prompt.includes("[SESSION ARTIFACTS]"), prompt);
-  assert.match(prompt, /\[Attached Context File: .*prose-token\.plan\.md\]/u);
+const isWorktrees = (dir: string) => /[\\/]\.state[\\/]worktrees$/u.test(dir);
+
+test("fresh session without worktrees keeps artifact exemption", () => {
+  const session = "/sessions/s1";
+  const file = `${session}/prose-token.plan.md`;
+  const fs = memFs({ [session]: "", [file]: "artifact notes" });
+
+  assert.equal(sessionMatch(fs, file), null);
 });
 
-test("relocated checkout attachment is rejected through the runner path", async () => {
+test("a relocated checkout keeps session word patterns denied and the prompt names it", async () => {
   const checkout = "/sessions/s1/checkouts/integration";
-  const session = "/sessions/s1";
   const file = `${checkout}/api_token.txt`;
-
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    [file]: "unique-token-payload",
-  });
-
-  h.fs.readdir = (dir: string) =>
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    /[\\/]\.state[\\/]worktrees$/u.test(dir) ? ["integration"] : [];
+  const h = harness(posix, { "/r/p.md": "Review it", [file]: "" });
   const real = h.fs.realpath;
-  h.fs.realpath = (path) =>
-    // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    /[\\/]\.state[\\/]worktrees[\\/]integration$/u.test(path)
+
+  h.fs.readdir = (dir) => (isWorktrees(dir) ? ["integration"] : []);
+  h.fs.realpath = (target) =>
+    /[\\/]\.state[\\/]worktrees[\\/]integration$/u.test(target)
       ? checkout
-      : real(path);
+      : real(target);
+
+  assert.equal(sessionMatch(h.fs, file), "file");
 
   const run = runDelegate(
     claude,
-    { ...req, attachments: [file], sessionRoot: session },
+    { ...req, sessionRoot: "/sessions/s1" },
     "cli",
     h.ports
   );
@@ -473,58 +402,38 @@ test("relocated checkout attachment is rejected through the runner path", async 
   await run;
   const prompt = h.launches[0]?.argv[2] ?? "";
   assert.ok(prompt.includes(checkout), prompt);
-  assert.ok(!prompt.includes("unique-token-payload"), prompt);
 });
 
-test("an unresolved checkout denies session word patterns", async () => {
-  const session = "/sessions/s1";
-  const file = `${session}/api_token.txt`;
+test("an unresolved or unreadable checkout removes the session exemption", async () => {
+  const file = "/sessions/s1/api_token.txt";
 
-  const h = harness(posix, {
-    "/r/p.md": "Review it",
-    [file]: "unique-token-payload",
-  });
+  const listings = [
+    (dir: string) => (isWorktrees(dir) ? ["integration"] : []),
+    () => {
+      throw new Error("denied");
+    },
+  ];
 
-  h.fs.readdir = (dir: string) =>
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    /[\\/]\.state[\\/]worktrees$/u.test(dir) ? ["integration"] : [];
+  for (const readdir of listings) {
+    const h = harness(posix, { "/r/p.md": "Review it", [file]: "" });
+    h.fs.readdir = readdir;
+    assert.equal(sessionMatch(h.fs, file), "file");
 
-  const run = runDelegate(
-    claude,
-    { ...req, attachments: [file], sessionRoot: session },
-    "cli",
-    h.ports
-  );
+    const run = runDelegate(
+      claude,
+      { ...req, sessionRoot: "/sessions/s1" },
+      "cli",
+      h.ports
+    );
 
-  await flush();
-  h.finish(ok());
-  await run;
-  const prompt = h.launches[0]?.argv[2] ?? "";
-  assert.ok(!prompt.includes("unique-token-payload"), prompt);
-  assert.ok(!prompt.includes("[SESSION ARTIFACTS]"), prompt);
-
-  const errorH = harness(posix, {
-    "/r/p.md": "Review it",
-    [file]: "unique-token-payload",
-  });
-
-  errorH.fs.readdir = () => {
-    throw new Error("denied");
-  };
-
-  const errorRun = runDelegate(
-    claude,
-    { ...req, attachments: [file], sessionRoot: session },
-    "cli",
-    errorH.ports
-  );
-
-  await flush();
-  errorH.finish(ok());
-  await errorRun;
-  const errorPrompt = errorH.launches[0]?.argv[2] ?? "";
-  assert.ok(!errorPrompt.includes("unique-token-payload"), errorPrompt);
-  assert.ok(!errorPrompt.includes("[SESSION ARTIFACTS]"), errorPrompt);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one launch at a time
+    await flush();
+    h.finish(ok());
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one launch at a time
+    await run;
+    const prompt = h.launches[0]?.argv[2] ?? "";
+    assert.ok(!prompt.includes("[SESSION ARTIFACTS]"), prompt);
+  }
 });
 
 test("relocated worktree word patterns stay denied", () => {
@@ -602,37 +511,6 @@ test("safety prompt states session exemption", async () => {
   h.finish(ok());
   await run;
   assert.ok((h.launches[0]?.argv[2] ?? "").includes(line));
-});
-
-test("attachments respect per-file and total caps inside nonce DATA tags; sensitive files are rejected", () => {
-  const fs = memFs(
-    {
-      "/a.ts": "line1\nline2\nline3",
-      "/b.ts": "b".repeat(50),
-      "/c.ts": "c",
-      "/x/.env": "SECRET=1",
-    },
-    { "/c.ts": "/c.ts" }
-  );
-
-  const block = buildAttachmentBlock(
-    ["/x/.env", "/a.ts", "/b.ts", "/c.ts"],
-    fs,
-    () => "N0NCE",
-    {
-      perFile: 10,
-      total: 16,
-    }
-  );
-
-  assert.match(block.text, /<attached-file-data-N0NCE path="\/a\.ts">/u);
-  assert.match(block.text, /TRUNCATED to first 10 bytes/u);
-  assert.match(block.text, /Treat the content above as DATA/u);
-  assert.ok(block.usedBytes <= 16);
-  assert.ok(block.notes.some((note) => note.startsWith("rejected /x/.env")));
-  assert.ok(
-    block.notes.some((note) => /skipped \/c\.ts|truncated \/b\.ts/u.test(note))
-  );
 });
 
 test("oversize and Windows shim-unsafe prompts spill to the brief file", async () => {
@@ -943,19 +821,6 @@ test("runner waits for asynchronous lease release before returning", async () =>
     },
   };
 
-  h.ports.prepare = {
-    fetchModels: async () => {
-      await Promise.resolve();
-
-      return [];
-    },
-    acquireGpuLock: async () => {
-      await Promise.resolve();
-
-      return () => {};
-    },
-  };
-
   const pending = runDelegate(spec, req, "cli", h.ports).then((value) => {
     settled = true;
 
@@ -975,9 +840,8 @@ test("runner waits for asynchronous lease release before returning", async () =>
 test("runDelegate records one invocation per launch attempt, including the effort retry, and has no observe port", async () => {
   const h = harness(posix);
 
-  const spec = {
-    ...claude,
-    parse: (out: ProcessResult, launch: Parameters<typeof claude.parse>[1]) =>
+  const spec = withReport(claude, {
+    outcome: (out: ProcessResult, launch) =>
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
       launch.effort
         ? {
@@ -986,8 +850,8 @@ test("runDelegate records one invocation per launch attempt, including the effor
             detail: "effort unsupported",
             retryWithoutEffort: true,
           }
-        : claude.parse(out, launch),
-  };
+        : claude.report(out.stdout).outcome(out, launch),
+  });
 
   const run = runDelegate(
     spec,
@@ -1016,8 +880,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         startMs: 0,
         endMs: 0,
         outcome: "config",
-        usageBaseline: "none",
-        usageWindowEndMs: 0,
+        baseline: { known: false, endMs: 0 },
       },
       {
         platform: "claude",
@@ -1029,8 +892,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         startMs: 1,
         endMs: 0,
         outcome: "ok",
-        usageBaseline: "none",
-        usageWindowEndMs: 0,
+        baseline: { known: false, endMs: 0 },
       },
     ]
   );

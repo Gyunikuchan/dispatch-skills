@@ -1,118 +1,37 @@
-// Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, platform-declared mode cascade,
-// sandbox-unsupported skip, reserves once per fan-out directory.
+// Delegate failure cascade (ADR 0001): model array inside one voice, then the platform-declared mode cascade.
 
+import { FAILURE_RULES } from "../lib/failure-class.ts";
 import type { FailureClass } from "../lib/failure-class.ts";
 
-export interface Voice {
-  slot: string;
-  platform: string;
-  models: readonly (string | null)[];
-  modes: readonly string[];
-  /** Classes the platform declares mode-cascadable (agy: quota/context-overflow/…; copilot: quota). */
-  modeCascadeOn: readonly FailureClass[];
-}
-
-interface Position {
+/** Indexes into a voice's configured models and its platform's launch modes. */
+export interface Position {
   model: number;
   mode: number;
 }
 
-interface WaveContext {
-  reserveAvailable: boolean;
+interface VoiceShape {
+  models: readonly unknown[];
+  modes: readonly unknown[];
+  /** Classes the platform declares mode-cascadable (agy: quota/context-overflow/…; copilot: quota). */
+  modeCascadeOn: readonly FailureClass[];
 }
 
-type CascadeDecision =
-  | { kind: "next-model"; position: Position }
-  | { kind: "next-mode"; position: Position }
-  | { kind: "reserve" }
-  | { kind: "terminal"; scope: "slot" | "run"; reason: string };
-
-const unreachable = (value: never) => {
-  throw new Error(`unhandled failure class: ${String(value)}`);
-};
-
-/** How a class moves inside the voice before exhaustion. */
-export const failureDisposition = (cls: FailureClass) => {
-  switch (cls) {
-    case "quota":
-    case "context-overflow":
-    case "auth":
-    case "model-not-found":
-    case "cli-outdated":
-    case "model-not-loaded":
-    case "not-found":
-    case "timeout":
-    case "buffer":
-    case "empty-output":
-    case "capacity":
-    case "refusal":
-    case "no-report":
-    case "blocked":
-    case "truncated":
-    case "launch-error": {
-      return "cascade";
-    }
-
-    case "sandbox-unsupported": {
-      return "skip-voice";
-    }
-
-    case "integrity":
-    case "config": {
-      return "terminal-run";
-    }
-
-    default: {
-      return unreachable(cls);
-    }
-  }
-};
-
-/** The next step after `cls` failed at `position`. */
-export const next: (
-  cls: FailureClass,
+/** Where the voice launches after `cls` failed at `position`; `null` ends the voice. */
+export const nextPosition = (
   position: Position,
-  voice: Voice,
-  wave?: WaveContext
-) => CascadeDecision = (cls, position, voice, wave) => {
-  const disposition = failureDisposition(cls);
-
-  if (disposition === "terminal-run") {
-    return {
-      kind: "terminal",
-      scope: "run",
-      reason: `${cls} is terminal for the run`,
-    };
+  cls: FailureClass,
+  { models, modes, modeCascadeOn }: VoiceShape
+): Position | null => {
+  if (FAILURE_RULES[cls].disposition !== "cascade") {
+    return null;
   }
 
-  if (disposition === "cascade") {
-    // Every failure, auth and quota included, tries the next alias of the voice (ADR 0001): models maintain independent quotas.
-    if (position.model + 1 < voice.models.length) {
-      return {
-        kind: "next-model",
-        position: { model: position.model + 1, mode: position.mode },
-      };
-    }
-
-    if (
-      voice.modeCascadeOn.includes(cls) &&
-      position.mode + 1 < voice.modes.length
-    ) {
-      return {
-        kind: "next-mode",
-        position: { model: 0, mode: position.mode + 1 },
-      };
-    }
+  // Every failure, auth and quota included, tries the next alias of the voice (ADR 0001): models maintain independent quotas.
+  if (position.model + 1 < models.length) {
+    return { model: position.model + 1, mode: position.mode };
   }
 
-  // The voice is exhausted, or the sandbox gap makes its other models and modes pointless (D28).
-  if (wave?.reserveAvailable === true) {
-    return { kind: "reserve" };
-  }
-
-  return {
-    kind: "terminal",
-    scope: "slot",
-    reason: `${voice.slot} failed: ${cls}`,
-  };
+  return modeCascadeOn.includes(cls) && position.mode + 1 < modes.length
+    ? { model: 0, mode: position.mode + 1 }
+    : null;
 };

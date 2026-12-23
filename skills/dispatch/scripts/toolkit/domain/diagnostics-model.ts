@@ -44,7 +44,7 @@ import {
 } from "./report-findings.ts";
 import {
   FOLD_ORDER,
-  copilotRowsOf,
+  accountingRowsOf,
   sectionsOf,
   phaseValuesOf,
 } from "./report-sections.ts";
@@ -150,7 +150,7 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
 };
 
 /** The `UTC day` of the rate basis: its days, `<n> rate days or base-rate fallbacks` past 8, or `undefined` with none. */
-export const effectiveDayText = (days: readonly (string | null)[]) => {
+const effectiveDayText = (days: readonly (string | null)[]) => {
   const labels = days.map((day) => day ?? "base-rate fallback");
 
   if (days.length > 8) {
@@ -606,7 +606,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   );
 
   const drivers = costDriversOf(allUnits);
-  const copilotRows = copilotRowsOf(runs);
+  const accountingRows = accountingRowsOf(runs);
   const hostCut = capList(hosts, LIST_CAPS.hosts);
 
   const osCut = capList(
@@ -774,11 +774,11 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     summaryValues,
     drivers,
     sections,
-    copilotRows,
+    accountingRows,
     pricer,
     counts: {
       ...sections.counts,
-      copilot: Math.min(copilotRows.length, MAX_RESPONSE_AGENTS),
+      accounting: Math.min(accountingRows.length, MAX_RESPONSE_AGENTS),
       tiers: tiersShown.length,
     } satisfies Record<FoldTable, number>,
   };

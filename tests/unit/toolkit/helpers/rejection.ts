@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { loadRejections } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../../helpers/guards.ts";
 import type { sessionFixture } from "./session.ts";
 
@@ -21,6 +19,7 @@ const REVIEW_DIRECTORY = (f: Fixture) =>
 const metadata = (f: Fixture) => ({
   round: 1,
   generation: 1,
+  mode: "full",
   cap: 1,
   startSeq: 0,
   target: "captured",
@@ -100,6 +99,7 @@ export const confirmRejection = (f: Fixture) => {
     JSON.stringify({
       ...metadata(f),
       round: 2,
+      mode: "confirmation",
       startSeq: foldLedger(f.session).lastSeq,
       requests: [request],
     })

@@ -3,25 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
+import { parseFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
+import { integrate } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  commit,
-  integrate,
-} from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
-import { openingSeq } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
-import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { TEST_CLEANUP_DATA } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   defined,
   listOf,
@@ -29,6 +27,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
 
@@ -86,8 +86,7 @@ const bound = async () => {
     f.deps
   );
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const append = async (kind: string, quote: string, data: JsonObject) => {
     await appendRecords(
@@ -153,11 +152,11 @@ const bound = async () => {
   const step = async (task: string) => {
     f.lines.length = 0;
 
-    const exit = await main(
+    const exit = await mainWith(
       ["worktree", "land", task, "--session", f.session],
       {
         ...f.deps,
-        handler: integrate,
+        handler: taskStep(integrate),
       }
     );
 
@@ -310,14 +309,16 @@ const withCleanup = async () => {
     if (args[0] === "rev-parse") {
       const target = args.at(-1) ?? "";
 
-      if (target === "HEAD^") {
-        return repo.parent === null
-          ? { exit: 1, stdout: "", stderr: "" }
-          : ok(commitOf(repo.parent));
-      }
-
       return ok(
         target === "HEAD" ? commitOf(repo.head) : treeOf(target.slice(0, 1))
+      );
+    }
+
+    if (args[0] === "rev-list") {
+      return ok(
+        repo.parent === null
+          ? commitOf(repo.head)
+          : `${commitOf(repo.head)} ${commitOf(repo.parent)}`
       );
     }
 
@@ -411,28 +412,6 @@ test("a second test cleanup refuses while the latest cleanup covers HEAD and rec
   }
 });
 
-test("a test cleanup record of an earlier opening does not refuse a cleanup", async () => {
-  const { f, run, cleanups, append, open } = await withCleanup();
-
-  try {
-    await append("integrate", {
-      phase: "test-cleanup",
-      from: commitOf("a"),
-      fromTree: treeOf("a"),
-      to: commitOf("a"),
-      deleted: 1,
-      merged: 0,
-    });
-    await open();
-
-    await run({ "test-cleanup-json": ZERO_COUNTS });
-
-    assert.equal(cleanups().length, 2);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("a cleanup records its two counts and a synthesized reason with no check evidence on the ledger", async () => {
   const { f, repo, run, cleanups } = await withCleanup();
 
@@ -485,7 +464,6 @@ const writeLanes = (
   const ids = ["L1", "L2", "sweep"];
 
   const manifest = {
-    openingSeq: openingSeq(foldLedger(f.session)),
     base: commitOf("a"),
     head: commitOf(head),
     next: 5,
@@ -753,16 +731,9 @@ test("the trailer of an interrupted capped-lane commit holds the counts only and
     );
     assert.equal(cleanups().length, 0);
 
-    const encoded = repo.message
-      .split("\n")
-      .filter((line) => line.startsWith(TEST_CLEANUP_DATA))
-      .map((line) => line.slice(TEST_CLEANUP_DATA.length))
-      .join("");
+    const { cleanup } = defined(parseFixCommit(repo.message));
 
-    assert.deepEqual(
-      JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")),
-      COUNTS(2, 5)
-    );
+    assert.deepEqual(parseJson(defined(cleanup)), COUNTS(2, 5));
 
     delete f.deps.hook;
 

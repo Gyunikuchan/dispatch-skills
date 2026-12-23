@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { nodeErrorCode } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
@@ -9,7 +8,7 @@ import {
   hashSkillFile,
   MANIFEST_NAME,
 } from "../skills/dispatch/scripts/lib/integrity.ts";
-import { toolingRoot } from "./cli-args.ts";
+import { isMain, toolingRoot } from "./cli-args.ts";
 
 const COMPONENTS_FILE = "scripts/toolkit/domain/components.ts";
 
@@ -134,10 +133,7 @@ export const hashes = (root: string, check = false) => {
   return [];
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const errors = hashes(toolingRoot(args), args.includes("--check"));
 

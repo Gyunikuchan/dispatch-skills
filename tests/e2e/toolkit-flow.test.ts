@@ -4,14 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
+  binding,
   isPhase,
-  latest,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
@@ -25,6 +25,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isPath = withFields({ path: text });
@@ -60,7 +61,7 @@ const conflictRecords = (session: string) =>
 // Runs only the submit step of `worktree land`, so the T1 candidate stays unintegrated.
 const submitOnly = async (f: Repo) =>
   await f.run(["worktree", "land", "T1"], undefined, true, undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
 // Submits the T1 writer with `files` (a path-to-text map) and leaves the candidate unintegrated.
@@ -278,10 +279,7 @@ describe("toolkit session flow", () => {
 
       const brief = fs.readFileSync(briefRel, "utf-8");
 
-      const hashes = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
       const kinds = [
         ["spec", "Governing spec"],
@@ -323,10 +321,7 @@ describe("toolkit session flow", () => {
 
       assert.equal(created.exit, 0);
 
-      const before = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const before = currentHashes(f.root, binding(foldLedger(f.session)));
 
       fs.writeFileSync(
         path.join(f.root, "work.plan.md"),
@@ -337,10 +332,7 @@ describe("toolkit session flow", () => {
         )
       );
 
-      const after = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const after = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.edit({
         artifact: "plan",
@@ -416,20 +408,14 @@ describe("toolkit session flow", () => {
 
       assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
-      const bound = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const bound = currentHashes(f.root, binding(foldLedger(f.session)));
 
       fs.appendFileSync(
         path.join(f.root, "work.plan.md"),
         "\nIntent changed.\n"
       );
 
-      const changed = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const changed = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.edit({
         artifact: "plan",

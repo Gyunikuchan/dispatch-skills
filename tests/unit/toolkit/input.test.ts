@@ -6,17 +6,15 @@ import { describe, test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
 import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   readJsonPayload,
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
-import { commit } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -120,7 +118,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
 
   // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
@@ -590,6 +588,22 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
+  test("readJsonPayload splits a list flag at its commas", () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      assert.deepEqual(
+        readJsonPayload(makeContext(f, [], { affects: "T1, T2" }), {
+          direct: [{ flag: "affects", key: "affects", list: true }],
+          label: "fields",
+        }),
+        { affects: ["T1", "T2"] }
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("readJsonPayload leaves an optional direct field absent, reads it when given, and still requires the others", () => {
     const f = sessionFixture({ memory: true });
 
@@ -667,7 +681,7 @@ describe("unified payload input reader and handlers", () => {
 
     try {
       f.artifact("verifier.spec.md", specSource());
-      f.deps.orchestrator = { platform: "codex", model: null };
+      f.deps.orchestrator = { platform: "codex" };
 
       const render = async (cycle: string) =>
         await renderVerifierBrief(
@@ -1253,7 +1267,7 @@ describe("CLI payload forms", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "codex", model: null };
+      f.deps.orchestrator = { platform: "codex" };
 
       const direct = ["--objective", "Map inputs", "--questions", "How?"];
       const host = ["--host", "codex"];

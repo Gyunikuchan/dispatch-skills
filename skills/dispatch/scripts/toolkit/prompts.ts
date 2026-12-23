@@ -1,17 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { requestAliases } from "./confirmations.ts";
-import { detailField, parseDesign } from "./domain/design.ts";
-import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
-import { parentPin } from "./domain/plan.ts";
+import { resolveIncrement } from "./domain/design.ts";
+import { parentPin } from "./domain/plan-parse.ts";
 import {
   assembleTemplate,
   extractTemplate,
   familiesIn,
   fillTemplate,
-  interRoundSection,
   qualityBar,
   settledSection,
   showsDefectWhole,
@@ -21,66 +17,20 @@ import type {
   SettledEntry,
   UserDecision,
 } from "./domain/prompt.ts";
-import { REVIEW_TAGS_BY_KIND } from "./domain/report.ts";
+import {
+  requestAliases,
+  REVIEW_TAGS_BY_KIND,
+  TAGS_WITHOUT_FAMILY,
+} from "./domain/report.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
+import { fixLines } from "./review-packet.ts";
 import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
-
-const managedSections = new Set([RESOLUTION_TITLE]);
 
 interface PromptValues {
   [placeholder: string]: string;
 }
-
-const sections = (source: string, subsections: boolean) => {
-  const byHeading = new Map<string, string>();
-
-  let heading = "";
-  let body: string[] = [];
-  let ignored = false;
-
-  const save = () => {
-    if (heading) {
-      byHeading.set(heading, body.join("\n").trim());
-    }
-  };
-
-  for (const line of structuralLines(source)) {
-    const match = line.fenced
-      ? null
-      : /^(?<cap1>#{2,3})\s+(?<cap2>.+?)\s*$/u.exec(line.text);
-
-    if (subsections && match?.[1] === "##") {
-      ignored = managedSections.has(present(match[2], "the heading text"));
-    }
-
-    if (match && (subsections || match[1] === "##")) {
-      save();
-      heading = ignored ? "" : present(match[2], "the heading text");
-      body = [];
-    } else if (!ignored) {
-      body.push(line.original);
-    }
-  }
-
-  save();
-
-  return byHeading;
-};
-
-export const artifactSections = (source: string) => sections(source, false);
-
-export const changedHeadings = (before: string, after: string) => {
-  const previous = sections(before, true);
-  const current = sections(after, true);
-
-  return [...new Set([...current.keys(), ...previous.keys()])].filter(
-    (heading) =>
-      !managedSections.has(heading) &&
-      previous.get(heading) !== current.get(heading)
-  );
-};
 
 // NOTE: contract fields clip wide because reviewers judge the plan against the design's own contract text.
 const DESIGN_CONTEXT_FIELDS = [
@@ -93,37 +43,32 @@ const DESIGN_CONTEXT_FIELDS = [
 export const designContextSection = (
   planSource: string | null,
   read: (relativePath: string) => string | null,
-  boundDesign: unknown
+  boundDesign: string | undefined
 ) => {
   const pin = planSource === null ? null : parentPin(planSource);
 
-  if (pin === null || !("increment" in pin)) {
+  if (pin?.kind !== "design") {
     return "";
   }
 
-  const designPath =
-    typeof boundDesign === "string" && boundDesign !== ""
-      ? boundDesign
-      : pin.path;
-
+  const designPath = boundDesign ?? pin.path;
   const source = read(designPath);
-  const design = source === null ? null : parseDesign(source);
 
-  const parsed = design?.ok === true ? design.design : null;
-  const details = parsed?.details[pin.increment];
+  const increment =
+    source === null
+      ? undefined
+      : resolveIncrement(source, pin.increment).increment;
 
-  if (parsed === null || details === undefined) {
+  if (increment === undefined) {
     return "";
   }
 
-  const behaviour = (
-    parsed.increments.find((row) => row.id === pin.increment)?.behaviour ?? []
-  ).join(" ");
+  const behaviour = increment.behaviour.join(" ");
 
   const rows = [
     ...(behaviour === "" ? [] : [`- Behaviour: ${clipBytes(behaviour, 600)}`]),
     ...DESIGN_CONTEXT_FIELDS.flatMap(([field, limit]) => {
-      const value = detailField(details, field).trim();
+      const value = increment.contract[field] ?? "";
 
       return value === "" ? [] : [`- ${field}: ${clipBytes(value, limit)}`];
     }),
@@ -144,7 +89,6 @@ const ratingLines = ({ claim, rating }: RejectionRequest) =>
     : [];
 
 const CONTEXT_HEADING = "\n### Context";
-const DEFECT_ROW = "  - Defect: ";
 
 const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
 
@@ -167,12 +111,9 @@ const FRAME_FILE = "templates/review-prompt.md";
 const frameSection = (frame: string, name: string) =>
   extractTemplate(frame, name).template;
 
-/** Packet items minus the `Defect:` sub-line of a finding that Settled already shows whole in an accepted row. */
-const withoutShownDefects = (
-  settled: readonly SettledEntry[],
-  packet: readonly string[]
-) => {
-  const shown = new Set(
+/** The findings whose whole defect an accepted row of Settled shows. */
+const shownDefects = (settled: readonly SettledEntry[]) =>
+  new Set(
     settled.flatMap((entry) =>
       "defect" in entry &&
       entry.ruling === "accepted" &&
@@ -182,20 +123,6 @@ const withoutShownDefects = (
         : []
     )
   );
-
-  return shown.size === 0
-    ? packet
-    : packet.map((item) => {
-        const [first = "", ...rest] = item.split("\n");
-        const id = /^- (?<cap1>\S+)$/u.exec(first)?.[1];
-
-        return id !== undefined && shown.has(id)
-          ? [first, ...rest.filter((row) => !row.startsWith(DEFECT_ROW))].join(
-              "\n"
-            )
-          : item;
-      });
-};
 
 /** The reviewed text sits last: the per-round sections go before the template's closing `### Context` block. An empty `dynamic` leaves the prompt byte-identical. */
 const beforeContext = (prompt: string, dynamic: string) => {
@@ -214,15 +141,29 @@ const beforeContext = (prompt: string, dynamic: string) => {
   );
 };
 
+const interRoundSection = (diff: string, lines: readonly string[]) =>
+  ["### Since the previous round", `Inter-round diff: ${diff}`, ...lines].join(
+    "\n"
+  );
+
+const acceptedLines = (accepted: InterRound["accepted"]) =>
+  accepted.length > 0
+    ? [
+        "Check these accepted-finding loci and their interactions first:",
+        ...accepted.map((entry) => `- ${entry.id} ${entry.locus}`),
+      ]
+    : ["No accepted findings since the previous round."];
+
+/** A full review prompt lists the accepted findings under Settled, so this section carries only what Settled omits. */
 const interRoundBlock = (
   info: InterRound | undefined,
   settled: readonly SettledEntry[]
 ) =>
   info
-    ? `\n\n${interRoundSection(
-        { ...info, packet: withoutShownDefects(settled, info.packet ?? []) },
-        false
-      )}\n`
+    ? `\n\n${interRoundSection(info.diff, [
+        ...(info.citations ?? []),
+        ...fixLines(info.fixes ?? [], shownDefects(settled)),
+      ])}\n`
     : "";
 
 const deadlineBody = (frameMarkdown: string, native = false) =>
@@ -237,6 +178,7 @@ export const reviewPrompt = (
     artifact: string;
     planPath?: string;
     designContext?: string;
+    /** Code reviews only. */
     taskSummary?: string;
     scope: string;
     contextMapPath?: string;
@@ -259,7 +201,6 @@ export const reviewPrompt = (
 
   const settled = settledSection(
     settledEntries,
-    false,
     new Set(context.interRound?.accepted.map((entry) => entry.id))
   );
 
@@ -292,8 +233,7 @@ export const reviewPrompt = (
   // The quality bar checks its own slice; this check also catches a family bullet that another review template adds.
   const renderedTags = new Set([
     ...familiesIn(template.template),
-    "standards",
-    "adjacent",
+    ...TAGS_WITHOUT_FAMILY,
   ]);
 
   if (
@@ -323,7 +263,7 @@ export const reviewPrompt = (
   } else {
     kindSection = {
       "Plan Path": context.planPath ?? "None",
-      "Task Summary": context.taskSummary ?? "Review the selected changes.",
+      "Task Summary": present(context.taskSummary, "task summary"),
     };
   }
 
@@ -331,7 +271,6 @@ export const reviewPrompt = (
     "Spec Path": context.spec.path,
     "Spec Hash": context.spec.hash,
     "Review Scope": context.scope,
-    "User Focus Areas": "General review",
     "Diff Packet":
       context.diffPacket !== undefined && context.diffPacket !== ""
         ? `\n${context.diffPacket}`
@@ -369,6 +308,7 @@ export const confirmationPrompt = (
     target: ReviewTarget;
     cwd?: string;
     planPath?: string;
+    /** Code reviews only. */
     taskSummary?: string;
     scope: string;
     interRound?: InterRound;
@@ -396,7 +336,7 @@ export const confirmationPrompt = (
   } else {
     kindContext = [
       `- Plan: ${context.planPath ?? "None"}`,
-      `- Task: ${context.taskSummary ?? "Review the selected changes."}`,
+      `- Task: ${present(context.taskSummary, "task summary")}`,
     ];
   }
 
@@ -421,7 +361,7 @@ export const confirmationPrompt = (
       : "";
 
   const since = context.interRound
-    ? `\n\n${interRoundSection(context.interRound)}`
+    ? `\n\n${interRoundSection(context.interRound.diff, acceptedLines(context.interRound.accepted))}`
     : "";
 
   // Reviewer text joins after the fill, so a claim that looks like a template variable stays literal.

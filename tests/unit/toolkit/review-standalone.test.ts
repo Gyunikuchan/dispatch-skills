@@ -613,7 +613,7 @@ test("review native-pending summary lists distinct summaryLaunch items within th
       JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
-    f.deps.orchestrator = { platform: "opencode", model: null };
+    f.deps.orchestrator = { platform: "opencode" };
 
     const design = f.artifact(
       "seven.design.md",

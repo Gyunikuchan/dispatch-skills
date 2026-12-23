@@ -1,19 +1,18 @@
 import { nodeErrorCode } from "../fs-ext.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
-import { isRecord, parseJson } from "../json.ts";
+import { isCount, isRecord, parseJson } from "../json.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   Counters,
-  DiagnosticUsage,
   HostNote,
   HostNotes,
   HostRole,
   HostUnavailable,
   HostUsageFs,
-  HostUsageResult,
   Milestone,
   PhaseMilestone,
   ReadBudget,
+  StoreRead,
 } from "./rows.ts";
 
 export const readErrorReason = (error: unknown) => {
@@ -49,7 +48,7 @@ type Valid = (value: unknown) => value is number;
 export const mapCounters = (
   value: unknown,
   names: FieldMap,
-  valid: Valid = count
+  valid: Valid = isCount
 ): Counters | undefined => {
   const r = row(value);
   const input = r?.[names.input];
@@ -79,37 +78,12 @@ export const mapCounters = (
   return out;
 };
 
-/** Stdout usage of one invocation, read through the platform field map. */
-export const counters = (
-  value: unknown,
-  names: FieldMap,
-  provenance: string,
-  inputSemantics: DiagnosticUsage["inputSemantics"]
-): DiagnosticUsage | undefined => {
-  const mapped = mapCounters(value, names);
-
-  if (!mapped) {
-    return undefined;
-  }
-
-  const { input, output, ...optional } = mapped;
-
-  return {
-    input,
-    output,
-    scope: "invocation",
-    provenance,
-    inputSemantics,
-    ...optional,
-  };
-};
-
 /** Sets the 5m/1h cache-write split; an invalid split, or one above `cacheWrite`, leaves the total alone. */
 export const cacheSplit = (
   target: Counters,
   short: unknown,
   long: unknown,
-  valid: Valid = count
+  valid: Valid = isCount
 ) => {
   if (
     (short !== undefined && !valid(short)) ||
@@ -129,7 +103,7 @@ export const cacheSplit = (
 };
 
 /** One JSON document, or undefined when it is malformed. */
-export const tryJson = (raw: string): JsonValue | undefined => {
+const tryJson = (raw: string): JsonValue | undefined => {
   try {
     return parseJson(raw);
   } catch {
@@ -156,20 +130,17 @@ export function* transcriptRows(
   }
 }
 
-/** Strict JSONL: the object (or null) of each non-blank line; undefined when any line is malformed. */
-export const jsonLines = (raw: string): (Row | null)[] | undefined => {
-  const out: (Row | null)[] = [];
+/** The time of a store record; one without a fraction can lie up to a second before the real time. */
+export const recordTime = (value: unknown) => {
+  const atMs = typeof value === "string" ? Date.parse(value) : Number.NaN;
 
-  for (const entry of transcriptRows(raw)) {
-    if (entry === undefined) {
-      return undefined;
-    }
-
-    out.push(entry);
-  }
-
-  return out;
+  return typeof value === "string" && Number.isFinite(atMs)
+    ? { atMs, ...(!/\.\d+/u.test(value) && { wholeSecond: true as const }) }
+    : undefined;
 };
+
+/** How many descendant sessions one read covers. */
+export const MAX_DESCENDANTS = 256;
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
@@ -284,7 +255,7 @@ const subagentNote = (
 
 /** A failed host read makes usage unavailable; a failed subagent read only notes unreadable files. */
 export const readFailed = (
-  result: HostUsageResult,
+  result: StoreRead,
   role: HostRole,
   reason: HostUnavailable
 ) => {
@@ -299,7 +270,7 @@ export const readRoleTranscript = (
   fs: HostUsageFs,
   file: string,
   budget: ReadBudget,
-  result: HostUsageResult,
+  result: StoreRead,
   role: HostRole,
   oversizedSubagent: HostNote = "subagents over size cap"
 ): string | undefined => {
@@ -369,9 +340,6 @@ export const counter = (value: unknown): value is number =>
 export type Row = JsonObject;
 
 export const row = (v: unknown) => (isRecord(v) ? v : null);
-
-export const count = (v: unknown): v is number =>
-  Number.isSafeInteger(v) && Number(v) >= 0;
 
 const COUNTER_FIELDS: FieldMap = {
   input: "input",

@@ -9,15 +9,15 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../helpers/append-one.ts";
 import {
   defined,
   flag,
@@ -283,7 +283,7 @@ describe("CLI payload matrix and shell quoting", () => {
         const psPlanPath = path.join(r.root, "work.plan.md");
 
         const beforeHash = defined(
-          currentHashes(r.root, latest(foldLedger(r.session), "bind")).plan,
+          currentHashes(r.root, binding(foldLedger(r.session))).plan,
           "plan hash"
         );
 
@@ -351,7 +351,7 @@ describe("CLI payload matrix and shell quoting", () => {
         const planPath = path.join(r.root, "work.plan.md");
 
         const beforeHash = defined(
-          currentHashes(r.root, latest(foldLedger(r.session), "bind")).plan,
+          currentHashes(r.root, binding(foldLedger(r.session))).plan,
           "plan hash"
         );
 
@@ -402,7 +402,7 @@ const bindSpec = async (
   r: Awaited<ReturnType<typeof toolkitRepo>>,
   spec: string
 ) =>
-  await appendRecords(
+  await appendOne(
     r.session,
     {
       kind: "bind",
@@ -414,7 +414,7 @@ const bindSpec = async (
   );
 
 const storedSpec = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
-  latest(foldLedger(r.session), "bind")?.data.spec;
+  binding(foldLedger(r.session))?.spec;
 
 const swapDriveCase = (file: string) =>
   (/^[A-Z]/u.test(file)

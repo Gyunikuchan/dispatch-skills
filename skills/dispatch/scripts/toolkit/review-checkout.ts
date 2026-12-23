@@ -4,17 +4,23 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { atomic, readFanoutState } from "./fanout/state.ts";
+import { readFanoutState } from "./fanout/store.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
 import {
-  checkoutReportFile,
+  canonical,
+  readStored,
   reviewGenerationDirectory,
 } from "./review-state.ts";
-import type { RepositoryChange, RepositoryCheckState } from "./review-state.ts";
+import type {
+  RepositoryChange,
+  RepositoryCheckState,
+  RepositoryComparison,
+} from "./review-state.ts";
 import { launches } from "./writers.ts";
 
 type CheckoutEntryMap = Record<string, string>;
@@ -29,18 +35,11 @@ interface CheckoutBaseline {
   checkouts: CheckoutState[];
 }
 
-interface UnavailableBaseline {
-  state: "unavailable";
-  reason: string;
-}
-
-type CheckoutBaselineFile = CheckoutBaseline | UnavailableBaseline;
-
-interface CheckoutReport {
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
-  asOfSeq?: number;
-}
+/** `absent` means that no native voice ran, so the round has nothing to compare. */
+type BaselineRead =
+  | { state: "ok"; baseline: CheckoutBaseline }
+  | RepositoryCheckState
+  | { state: "absent" };
 
 interface Fingerprint {
   exec: string;
@@ -57,17 +56,17 @@ interface ComparedDirs {
   absentWorktree: boolean;
 }
 
-const isUnavailableBaseline = (
-  baseline: CheckoutBaselineFile
-): baseline is UnavailableBaseline =>
-  "state" in baseline && baseline.state === "unavailable";
-
 const isCheckoutState = (value: unknown): value is CheckoutState =>
   isRecord(value) &&
   typeof value["cwd"] === "string" &&
   typeof value["head"] === "string" &&
   isRecord(value["entries"]) &&
   Object.values(value["entries"]).every((entry) => typeof entry === "string");
+
+const isCheckState = (value: unknown): value is RepositoryCheckState =>
+  isRecord(value) &&
+  value["state"] === "unavailable" &&
+  typeof value["reason"] === "string";
 
 const isCheckoutBaseline = (value: unknown): value is CheckoutBaseline =>
   isRecord(value) &&
@@ -168,21 +167,12 @@ const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   return { exec, fingerprint };
 };
 
-// Real paths first: a symlinked checkout or session root would otherwise
-// yield a "../" relation and exclude nothing.
-const realOrResolved = (target: string) => {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return path.resolve(target);
-  }
-};
-
 // The prefix covers the whole session root, so a sibling session's files never
 // count as repository changes.
 const sessionPrefix = (cwd: string, sessionRoot: string) => {
-  const from = realOrResolved(cwd);
-  const to = realOrResolved(sessionRoot);
+  // NOTE: a symlinked checkout or session root would otherwise yield a "../" relation and exclude nothing.
+  const from = canonical(cwd);
+  const to = canonical(sessionRoot);
 
   if (!strictlyWithin(from, to)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the outside-session and prefix branches.
@@ -408,27 +398,11 @@ const splitStored = (stored: string | undefined): StoredEntry => {
 
 const compareCheckouts = async (
   deps: GitDeps,
-  baseline: CheckoutBaselineFile,
+  baseline: CheckoutBaseline,
   dirs: readonly string[],
   sessionDir: string
-): Promise<CheckoutReport> => {
-  if (isUnavailableBaseline(baseline)) {
-    return {
-      repositoryCheck: UNAVAILABLE(
-        baseline.reason ?? "checkout capture failed"
-      ),
-    };
-  }
-
-  let current: CheckoutBaseline;
-
-  try {
-    current = await captureCheckouts(deps, dirs, sessionDir);
-  } catch (error) {
-    return {
-      repositoryCheck: UNAVAILABLE(errorMessage(error)),
-    };
-  }
+): Promise<RepositoryComparison> => {
+  const current = await captureCheckouts(deps, dirs, sessionDir);
 
   const byCwd = new Map(
     baseline.checkouts.map((checkout) => [path.resolve(checkout.cwd), checkout])
@@ -546,27 +520,6 @@ const baselineFileFor = (dir: string, generation: number) =>
     "checkout-baseline.json"
   );
 
-// A retry never overwrites an unacknowledged report, so a restored path or a clean comparison cannot erase an earlier report before a closing note exists.
-const checkoutReportAttemptFor = (dir: string, generation: number) => {
-  const generationDir = reviewGenerationDirectory(dir, generation);
-  let attempt = 1;
-
-  while (fs.existsSync(checkoutReportFile(generationDir, attempt))) {
-    attempt += 1;
-  }
-
-  return checkoutReportFile(generationDir, attempt);
-};
-
-export const writeCheckoutReport = (
-  dir: string,
-  generation: number,
-  checkout: CheckoutReport
-) => {
-  fs.mkdirSync(reviewGenerationDirectory(dir, generation), { recursive: true });
-  atomic(checkoutReportAttemptFor(dir, generation), checkout);
-};
-
 // Durable per-generation evidence that a native voice launched, covering
 // every native descriptor (native-first, native-only, reserve substitutes).
 // fanout.json carries it; it never affects routing.
@@ -583,13 +536,13 @@ const generationLaunchedNative = (dir: string, generation: number) => {
   return (
     read.state === "unreadable" ||
     (read.state === "ok" &&
-      (read.value.nativeFirst === true || read.value.nativeLaunched === true))
+      (read.value.wave !== undefined || read.value.nativeLaunched === true))
   );
 };
 
 const taskWorktreeOf = (session: string, task: string) => {
   const launch = launches(foldLedger(session), task).findLast(
-    (entry) => entry.finished
+    (entry) => "finished" in entry
   );
 
   return launch?.record.data.path;
@@ -615,6 +568,35 @@ export const comparedDirsFor = (
   return { dirs, absentWorktree };
 };
 
+/**
+ * The generation's checkout baseline. A baseline lost after a native launch, and one that is unreadable or malformed, reads as unavailable with its reason, so the round keeps its replies.
+ */
+const readBaseline = (dir: string, generation: number): BaselineRead => {
+  const read = readStored(baselineFileFor(dir, generation));
+
+  if (read.state === "missing") {
+    return generationLaunchedNative(dir, generation)
+      ? UNAVAILABLE("checkout baseline missing after native launch")
+      : { state: "absent" };
+  }
+
+  if (read.state !== "ok") {
+    return UNAVAILABLE(
+      `checkout baseline ${read.state}: ${errorMessage(read.error)}`
+    );
+  }
+
+  const { value } = read;
+
+  if (isCheckoutBaseline(value)) {
+    return { state: "ok", baseline: value };
+  }
+
+  return isCheckState(value)
+    ? value
+    : UNAVAILABLE("checkout baseline malformed: expected a checkouts array");
+};
+
 export const writeBaselineIfMissing = async (
   dir: string,
   generation: number,
@@ -632,12 +614,9 @@ export const writeBaselineIfMissing = async (
 
   try {
     const baseline = await captureCheckouts(deps, dirs, sessionDir);
-    atomic(file, baseline);
+    writeJsonAtomic(file, baseline);
   } catch (error) {
-    atomic(file, {
-      state: "unavailable",
-      reason: errorMessage(error),
-    });
+    writeJsonAtomic(file, UNAVAILABLE(errorMessage(error)));
   }
 };
 
@@ -648,187 +627,59 @@ export const compareForRound = async (
   sessionDir: string,
   absentWorktree: boolean,
   deps: GitDeps
-): Promise<CheckoutReport> => {
-  // A round with no native voice runs no check: no baseline file means no Git
-  // commands without a launch flag. A missing baseline after a native launch
-  // means the capture was lost; an unreadable or malformed one cannot be
-  // trusted. Both report unavailable instead of silently skipping or failing
-  // recovery, so the round keeps its replies.
-  const file = baselineFileFor(dir, generation);
-  let raw: string;
+): Promise<RepositoryComparison> => {
+  const read = readBaseline(dir, generation);
 
-  try {
-    raw = fs.readFileSync(file, "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      return {
-        repositoryCheck: {
-          state: "unavailable",
-          reason: `checkout baseline unreadable: ${errorMessage(error)}`,
-        },
-      };
-    }
-
-    if (!generationLaunchedNative(dir, generation)) {
-      return {};
-    }
-
-    return {
-      repositoryCheck: {
-        state: "unavailable",
-        reason: "checkout baseline missing after native launch",
-      },
-    };
+  if (read.state === "absent") {
+    return {};
   }
 
-  let baseline: unknown;
-
-  try {
-    baseline = JSON.parse(raw);
-  } catch (error) {
-    return {
-      repositoryCheck: {
-        state: "unavailable",
-        reason: `checkout baseline malformed: ${errorMessage(error)}`,
-      },
-    };
-  }
-
-  // A corrupted baseline (JSON null or another non-object, or an object
-  // without checkouts) cannot be compared; report unavailable instead of
-  // throwing past the recovery contract.
-  if (!isRecord(baseline)) {
-    return {
-      repositoryCheck: {
-        state: "unavailable",
-        reason:
-          "checkout baseline malformed: expected a checkout baseline object",
-      },
-    };
-  }
-
-  if (baseline["state"] === "unavailable") {
-    const { reason } = baseline;
-
-    return {
-      repositoryCheck: UNAVAILABLE(
-        typeof reason === "string" ? reason : "checkout capture failed"
-      ),
-    };
-  }
-
-  if (!isCheckoutBaseline(baseline)) {
-    return {
-      repositoryCheck: {
-        state: "unavailable",
-        reason: "checkout baseline malformed: expected a checkouts array",
-      },
-    };
+  if (read.state === "unavailable") {
+    return { repositoryCheck: read };
   }
 
   if (absentWorktree) {
-    return {
-      repositoryCheck: { state: "unavailable", reason: "Absent task worktree" },
-    };
+    return { repositoryCheck: UNAVAILABLE("Absent task worktree") };
   }
 
   try {
-    return await compareCheckouts(deps, baseline, dirs, sessionDir);
+    return await compareCheckouts(deps, read.baseline, dirs, sessionDir);
   } catch (error) {
-    return {
-      repositoryCheck: {
-        state: "unavailable",
-        reason: errorMessage(error),
-      },
-    };
+    return { repositoryCheck: UNAVAILABLE(errorMessage(error)) };
   }
 };
 
+/** Copies the baseline to the next generation before that generation is published, so a crash cannot lose a change made before the target moved. */
 export const carryCheckoutBaseline = (
   dir: string,
   previousGeneration: number
 ) => {
-  // Carry the baseline before publishing the new generation, so a crash
-  // cannot lose a change made before target movement. The copy publishes
-  // atomically (temp + rename, never the final path directly), and an
-  // existing destination is only kept when it parses. A predecessor that
-  // wrote no baseline and launched no native voice leaves the next
-  // generation without one, so a CLI-only superseded round runs no check;
-  // only a source that exists but cannot be read or copied becomes a
-  // durable unavailable marker. A launched predecessor with a missing
-  // baseline lost its required capture and carries unavailable instead.
-  const previousBaseline = baselineFileFor(dir, previousGeneration);
-  const nextBaseline = baselineFileFor(dir, previousGeneration + 1);
+  const next = baselineFileFor(dir, previousGeneration + 1);
+
+  if (readStored(next).state === "ok") {
+    return;
+  }
+
+  const previous = readBaseline(dir, previousGeneration);
+
+  if (previous.state === "absent") {
+    return;
+  }
+
+  const carry = (content: CheckoutBaseline | RepositoryCheckState) => {
+    fs.mkdirSync(path.dirname(next), { recursive: true });
+    writeJsonAtomic(next, content);
+  };
 
   try {
-    fs.mkdirSync(reviewGenerationDirectory(dir, previousGeneration + 1), {
-      recursive: true,
-    });
-
-    const nextValid = (() => {
-      try {
-        JSON.parse(fs.readFileSync(nextBaseline, "utf-8"));
-
-        return true;
-      } catch {
-        return false;
-      }
-    })();
-
-    if (!nextValid) {
-      let previousRaw: string | undefined;
-
-      try {
-        previousRaw = fs.readFileSync(previousBaseline, "utf-8");
-      } catch (error) {
-        if (nodeErrorCode(error) === "ENOENT") {
-          // Absent predecessor baseline with no launched native voice:
-          // no native voice ran there. A launched predecessor lost its
-          // required capture, so the next generation carries an
-          // unavailable marker instead of a fresh capture.
-          if (generationLaunchedNative(dir, previousGeneration)) {
-            atomic(nextBaseline, {
-              state: "unavailable",
-              reason: `checkout baseline missing after native launch in generation ${
-                previousGeneration
-              }`,
-            });
-          }
-        } else {
-          atomic(nextBaseline, {
-            state: "unavailable",
-            reason: `baseline carry-over failed: ${errorMessage(error)}`,
-          });
-        }
-      }
-
-      if (previousRaw !== undefined) {
-        try {
-          const carried: unknown = JSON.parse(previousRaw);
-          atomic(nextBaseline, carried);
-        } catch (error) {
-          atomic(nextBaseline, {
-            state: "unavailable",
-            reason: `baseline carry-over failed: ${errorMessage(error)}`,
-          });
-        }
-      }
-    }
+    carry(previous.state === "ok" ? previous.baseline : previous);
   } catch (error) {
+    // Without a marker the new generation would capture a fresh baseline and lose the earlier change.
     try {
-      fs.mkdirSync(reviewGenerationDirectory(dir, previousGeneration + 1), {
-        recursive: true,
-      });
-
-      if (!fs.existsSync(nextBaseline)) {
-        atomic(nextBaseline, {
-          state: "unavailable",
-          reason: `baseline carry-over failed: ${errorMessage(error)}`,
-        });
-      }
+      carry(UNAVAILABLE(`baseline carry-over failed: ${errorMessage(error)}`));
     } catch {
       void 0;
-      // mkdir failed; start still publishes, compare reports unavailable via missing baseline handling.
+      /* the start still publishes the generation */
     }
   }
 };

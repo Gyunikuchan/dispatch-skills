@@ -44,7 +44,7 @@ import {
   dispatchRole,
   hostUsage,
   modelMap,
-  usage,
+  normalizeUsage,
 } from "./diagnostics-usage.ts";
 import type { DelegateResponseFacts, Usage } from "./diagnostics-usage.ts";
 import { DASH } from "./format.ts";
@@ -188,7 +188,7 @@ const USAGE_SOURCE = oneOf(["session", "stdout"] as const);
 
 /** The measured use of one launch. */
 const USAGE = {
-  usage: optional(usage),
+  usage: optional(normalizeUsage),
   usageSource: optional(USAGE_SOURCE),
   coverage: optional(coverage),
   startMs: optional(millis),
@@ -464,8 +464,6 @@ const yieldAttempt = refine(
   })
 );
 
-export type YieldAttempt = Infer<typeof yieldAttempt>;
-
 export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
 
 const severityCounts: (raw: unknown) => SeverityCounts = orElse(
@@ -572,8 +570,6 @@ export const recoveryExecution = object({
   launched: optional(recoveryCount),
   unresolved: optional(recoveryCount),
 });
-
-export type RecoveryExecution = Infer<typeof recoveryExecution>;
 
 // SECTION: Run
 

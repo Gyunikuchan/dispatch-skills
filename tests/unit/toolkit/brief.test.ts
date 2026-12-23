@@ -22,17 +22,18 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { MAP_HARD_LIMIT } from "../../../skills/dispatch/scripts/toolkit/domain/context.ts";
-import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
-  parsePlan,
+  taskMarkdown,
   selectTaskBrief,
-} from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
+  binding,
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -41,7 +42,9 @@ import {
   anything,
   defined,
   flag,
+  jsonObject,
   listOf,
+  narrow,
   nullable,
   numeric,
   optional,
@@ -155,11 +158,11 @@ const fixture = async (design = false, source = PLAN) => {
   const f = { ...sharedFixture, cleanup: () => {} };
 
   // Reset scenario state while retaining the same physical session and templates.
-  const binding = bindings.get(design);
+  const cachedRows = bindings.get(design);
 
   writeDb(f.session, (tx) => {
     tx.exec("DELETE FROM ledger; DELETE FROM leases");
-    insertLedgerRows(tx, binding ?? []);
+    insertLedgerRows(tx, cachedRows ?? []);
   });
 
   if (design) {
@@ -173,7 +176,7 @@ const fixture = async (design = false, source = PLAN) => {
   delete f.deps.hook;
   f.lines.length = 0;
   const planPath = f.artifact("work.plan.md", source);
-  let key = binding === undefined ? 0 : 2;
+  let key = cachedRows === undefined ? 0 : 2;
   let lastSeq = key;
 
   const add = async (
@@ -202,7 +205,7 @@ const fixture = async (design = false, source = PLAN) => {
     return record;
   };
 
-  if (binding === undefined) {
+  if (cachedRows === undefined) {
     const seeded = [
       await add("bind", {
         spec: "mission.spec.md",
@@ -222,7 +225,7 @@ const fixture = async (design = false, source = PLAN) => {
   let hashes = source === PLAN ? cachedHashes.get(design) : undefined;
 
   if (!hashes) {
-    hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     if (source === PLAN) {
       cachedHashes.set(design, hashes);
@@ -687,10 +690,7 @@ describe("writer brief", () => {
     try {
       fs.writeFileSync(specFile, cites);
 
-      const respecced = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const respecced = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.add(
         "confirm",
@@ -713,7 +713,7 @@ describe("writer brief", () => {
         `${cites}${"x".repeat(WHOLE_SPEC_MAX_BYTES)}\n`
       );
       const bind = latest(foldLedger(f.session), "bind");
-      const padded = currentHashes(f.root, bind);
+      const padded = currentHashes(f.root, bind?.data);
       await f.add(
         "confirm",
         { spec: defined(padded.spec) },
@@ -832,7 +832,7 @@ const scenario = async (plan: string, spec: string, design = false) => {
   const respec = async (source: string) => {
     fs.writeFileSync(specFile, source);
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await f.add(
       "confirm",
@@ -1045,6 +1045,136 @@ test("writer brief keeps the task behaviour and criterion line of collapsed plan
     assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
   } finally {
     g.cleanup();
+  }
+});
+
+test("diagnostics add only the friction request to each subagent reply list", async () => {
+  const f = await fixture();
+  const { skillRoot } = f.deps;
+
+  try {
+    await f.approve();
+    await f.launch();
+
+    const skill = path.join(f.root, "friction-skill");
+    limitSkill(skill, skillRoot);
+    f.deps.skillRoot = skill;
+
+    for (const name of ["writer-brief.md", "verifier-brief.md"]) {
+      fs.copyFileSync(
+        path.join(skillRoot, "references", "templates", name),
+        path.join(skill, "references", "templates", name)
+      );
+    }
+
+    const map = {
+      objective: "Map.",
+      questions: "- Q?",
+      outputPath: ".scratch/session/work.plan.context.md",
+    };
+
+    const research = { objective: "Research.", questions: "- Q?" };
+
+    const explorer =
+      (values: ExplorerValues, flags: string[] = []) =>
+      async () => {
+        const rendered = await renderExplorer(
+          f,
+          "friction-explorer",
+          values,
+          flags
+        );
+
+        return rendered.brief;
+      };
+
+    const verifier = async () => {
+      f.lines.length = 0;
+
+      const valuesPath = path.join(f.session, "friction-verifier.json");
+      fs.writeFileSync(
+        valuesPath,
+        JSON.stringify({
+          checkoutPath: "checkout",
+          base: "base",
+          specPath: "mission.spec.md",
+          cycle: "1",
+        })
+      );
+      assert.equal(
+        await main(
+          [
+            "brief",
+            "verifier",
+            valuesPath,
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+          ],
+          f.deps
+        ),
+        0,
+        JSON.stringify(f.lines)
+      );
+
+      const { briefPath } = readJson(
+        defined(f.output().path),
+        withFields({ briefPath: text })
+      );
+
+      return fs.readFileSync(briefPath, "utf-8");
+    };
+
+    const writer = async () => {
+      const result = await f.call();
+      assert.equal(result.exit, 0, JSON.stringify(f.lines));
+
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion
+      return fs.readFileSync(narrow(result.value.path, text), "utf-8");
+    };
+
+    // Each entry holds the reply-list text that the request follows, once per reply list; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
+    const renders = [
+      ["explorer map", explorer(map), ["`Not covered` entries"]],
+      ["explorer solo", explorer(map, ["--solo"]), ["`Not covered` entries"]],
+      ["explorer research", explorer(research), ["dynamic dispatch"]],
+      ["writer", writer, ["`concerns: <n>`", "and check results"]],
+      ["verifier", verifier, ["`concerns: <n>`"]],
+    ] as const;
+
+    const config = path.join(skill, "config.jsonc");
+    const base = readJson(config, jsonObject);
+
+    const setDiagnostics = (diagnostics: boolean) => {
+      fs.writeFileSync(config, JSON.stringify({ ...base, diagnostics }));
+    };
+
+    for (const [label, render, anchors] of renders) {
+      /* oxlint-disable eslint/no-await-in-loop -- sequential awaits build and observe fixture state */
+      setDiagnostics(false);
+      const off = await render();
+      setDiagnostics(true);
+      const on = await render();
+      /* oxlint-enable eslint/no-await-in-loop */
+
+      const request =
+        /(?:; and |\n- )only when a Dispatch instruction [^\n]*?absolute path/gu;
+
+      const found = [...on.matchAll(request)];
+      assert.equal(found.length, anchors.length, label);
+
+      for (const [index, anchor] of anchors.entries()) {
+        const at = defined(found[index]).index;
+        assert.ok(on.slice(0, at).endsWith(anchor), `${label}: ${anchor}`);
+      }
+
+      assert.equal(on.replaceAll(request, ""), off, label);
+      assert.doesNotMatch(off, /Dispatch friction/u, label);
+    }
+  } finally {
+    f.deps.skillRoot = skillRoot;
+    f.cleanup();
   }
 });
 
@@ -1980,7 +2110,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
       })
     );
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
 
@@ -2805,7 +2935,7 @@ const moveHead = (f: Fixture, head: string) => {
   const { run } = f.deps;
 
   f.deps.run = async (argv, options) =>
-    argv.includes("rev-parse") && !argv.includes("HEAD^")
+    argv.includes("rev-parse") || argv.includes("rev-list")
       ? { exit: 0, stdout: `${head}\n`, stderr: "" }
       : await run(argv, options);
 };
@@ -3303,7 +3433,7 @@ test("brief results name the host model and effort", async () => {
         { level },
         { by: level === "low" ? "orchestrator" : "orchestrator" }
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3342,7 +3472,7 @@ test("brief results name the host model and effort", async () => {
     );
     // Level fallback through resolveLevel: medium resolves to the nearest defined below (low).
     await f.add("level", { level: "medium" });
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.lines.length = 0;
     assert.equal(
       await main(
@@ -3416,7 +3546,7 @@ test("brief results name the host model and effort", async () => {
           outputPath: "out.md",
         })
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3495,7 +3625,7 @@ test("brief results name the host model and effort", async () => {
           integrationPath: "integration",
         })
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3751,7 +3881,7 @@ test("worker renders refuse an existing invalid config before any brief, directo
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
 
     f.deps.launch = (role, file) => {
       launched.push(`${role} ${file}`);
@@ -3805,7 +3935,7 @@ test("worker renders warn about a missing config, render null launch values and 
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.skillRoot = workerSkill(f, "bare-skill", null);
 
     f.deps.launch = (role, file) => {
@@ -3861,7 +3991,7 @@ test("worker renders with a valid config add no warning", async () => {
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.skillRoot = workerSkill(f, "valid-skill", VALID_WORKER_CONFIG);
 
     for (const { label, exit, out } of await renderWorkers(f)) {
@@ -3914,7 +4044,7 @@ const tierFixture = async (source: string, config: string) => {
   await f.approve();
   await f.launch();
   await f.add("level", { level: "high" });
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
   f.deps.skillRoot = workerSkill(f, "tier-skill", config);
 
   return {
@@ -4007,7 +4137,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
   assert.equal(parsed.ok, true);
   const selected = selectTaskBrief(parsed.plan, "T1");
   assert.ok(selected);
-  const markdown = taskMarkdown(fencedHeadingPlan, selected);
+  const markdown = taskMarkdown(selected);
   assert.match(markdown, /## Fenced Heading Two/u);
   assert.match(markdown, /### Fenced Heading Three/u);
   assert.match(markdown, /#### \[NEW\] src\/first\.ts/u);
@@ -4823,8 +4953,7 @@ const seedDesignSession = async (
     data: { level },
   });
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(session)));
 
   await append({
     kind: "confirm",
@@ -5078,7 +5207,7 @@ const requirementDesign = () =>
   );
 
 const designRevision = (f: Fixture) =>
-  defined(currentHashes(f.root, latest(foldLedger(f.session), "bind")).design);
+  defined(currentHashes(f.root, binding(foldLedger(f.session))).design);
 
 test("brief orchestrator names the design revision, the inherited requirements and the design context maps after the paths", async () => {
   const { f } = await designFixture(

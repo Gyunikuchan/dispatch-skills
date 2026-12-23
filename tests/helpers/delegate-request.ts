@@ -8,12 +8,9 @@ export const delegateRequest = (
   model: null,
   effort: null,
   sandbox: false,
-  schemaPath: null,
   resume: null,
   cwd: "",
   timeoutMs: 0,
-  outputCapBytes: 0,
-  attachments: [],
   briefPath: "",
   ...overrides,
 });

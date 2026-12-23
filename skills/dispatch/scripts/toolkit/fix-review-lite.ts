@@ -2,21 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
-import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
   briefSummary,
-  prepareBriefDirectory,
+  nextBriefPath,
+  renderBriefTemplate,
   resolveHost,
   templatesDir,
   warningCount,
   writeBrief,
+  RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
-import { roundApplies } from "./confirmations.ts";
-import { DEFAULT_RESEARCH_REPLY_LIMIT } from "./domain/context.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
@@ -24,42 +22,55 @@ import {
   liteNoteSkeleton,
   nextNoteOrdinal,
   skipBlockers,
-  parseLiteNote,
+  skippedNote,
 } from "./domain/fix-review-lite.ts";
 import type { LiteReviewKind } from "./domain/fix-review-lite.ts";
 import {
+  findingRound,
   INTEGRATION_REVIEW,
   isArtifactReviewKind,
   liteNoteKey,
-  liteNoteKeyPrefix,
   reviewId,
   syncReviewKeyPrefix,
   VERIFICATION_SUBJECT,
+  worktreeSeries,
 } from "./domain/ids.ts";
-import { admission } from "./findings.ts";
-import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
+import { sectionBodies } from "./domain/markdown-structure.ts";
+import { diffPaths, gitRaw, readOnlyEnv, gitOk, parentsOf } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
-  currentVerificationCycle,
   generatedPaths,
   integrationCheckout,
   integrationClosed,
   integrationRecord,
-  isSyncRepair,
   liteCoveredCommits,
   openingSeq,
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
-import { foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
+import {
+  briefSources,
+  codeFixes,
+  fixOf,
+  nextLiteOrdinal,
+  NO_CHANGE,
+  owedLite,
+  owedLiteRound,
+  reviewedSeqOf,
+} from "./lite-debt.ts";
+import type { Fix } from "./lite-debt.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { artifactSections } from "./prompts.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
+import { boundReviews, roundApplies } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
+  CONTENT_DIFF_FLAGS,
+  displayPath,
   inputDiff,
   listFiles,
   packetScope,
@@ -73,319 +84,20 @@ import {
   canonical,
   completedReviewRounds,
   headOf,
-  isFindingsFile,
   latestArtifactRound,
-  listRounds,
   readRound,
-  readStored,
   reviewDirectory,
-  reviewFindingsFile,
   reviewRoundDirectory,
-  reviewRoundFile,
   reviewedRound,
   reviewerInputPath,
+  savedRound,
   specSnapshotFile,
 } from "./review-state.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
-
-type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
+import { currentVerificationCycle } from "./verification-state.ts";
 
 const list = (items: readonly string[]) =>
   items.length ? items.join("\n") : "- None.";
-
-const NO_CHANGE = "No change since the reviewed round input";
-
-/** The next ordinal of the lite notes recorded for one round of a review; 1 means none yet. */
-const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
-  nextNoteOrdinal(fold.records, liteNoteKeyPrefix(review, round));
-
-/** The spec and artifact text a round's brief reads; refuses with the reason a round cannot be briefed. */
-const briefSources = (round: Round, artifact: string) => {
-  const specMeta = round.metadata["spec"];
-  const specPath = isRecord(specMeta) ? specMeta["path"] : undefined;
-  const specHash = isRecord(specMeta) ? specMeta["hash"] : undefined;
-
-  if (typeof specPath !== "string" || typeof specHash !== "string") {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Round records no spec path and hash"
-    );
-  }
-
-  const specText = readTextIfPresent(specPath);
-
-  if (specText === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
-  }
-
-  const source = readTextIfPresent(artifact);
-
-  if (source === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
-  }
-
-  return { specPath, specHash, specText, source };
-};
-
-export interface OwedRound {
-  review: string;
-  round: number;
-}
-
-export interface OwedRoundResult {
-  owed?: OwedRound;
-  /** A round whose accepted fixes the next admitted round reviews, so no lite review is owed. */
-  followup?: OwedRound;
-  warning?: string;
-}
-
-/** An owed lite review of a review round; a code review also names the commits that no note covers, oldest first. */
-export type OwedLite =
-  | (OwedRound & { kind: "code"; commits: string[] })
-  | (OwedRound & { kind: "plan" | "design" });
-
-export interface OwedLiteResult {
-  owed?: OwedLite;
-  warning?: string;
-}
-
-/** The bound plan, else the bound design, as an absolute path with its review kind; undefined when the latest bind names neither. */
-const boundArtifact = (session: string, fold: Fold) => {
-  const { plan, design } = latest(fold, "bind")?.data ?? {};
-  const target = plan ?? design;
-
-  if (target !== undefined) {
-    return {
-      kind: plan === undefined ? "design" : "plan",
-      artifact: path.resolve(readManifest(session).repositoryRoot, target),
-    } as const;
-  }
-
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the bound and unbound branches.
-  return undefined;
-};
-
-/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity; a round 1 with no saved cap admits nothing, so its fixes stay owed. */
-const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
-  const cap = readRound(
-    reviewRoundDirectory(reviewDirectory(session, review), 1)
-  )?.cap;
-
-  if (cap === undefined) {
-    return false;
-  }
-
-  try {
-    return admission(session, fold, review, cap).budget.state === "allowed";
-  } catch {
-    // NOTE: a round file that cannot be read proves no later round, so the lite review stays owed.
-    return false;
-  }
-};
-
-/** Whether the newest lite note of a round clears its debt: it parses, names the `current` governed hash, and is either a reviewed note or a skipped note that the tool minted. Older notes and a legacy note clear nothing. */
-const liteNoteClears = (
-  fold: Fold,
-  review: string,
-  round: number,
-  current: string
-) => {
-  const last = nextLiteOrdinal(fold, review, round) - 1;
-  const key = liteNoteKey(review, round, last);
-
-  const note =
-    last > 0 ? rowsOf(fold, "note").find((row) => row.key === key) : undefined;
-
-  const parsed = note ? parseLiteNote(note.data.text) : null;
-
-  return (
-    parsed?.hash === current &&
-    (parsed.mode === "reviewed" || note?.by === "tool")
-  );
-};
-
-/** The bound plan or design round whose accepted fixes still lack a current lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
-export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
-  const bound = boundArtifact(session, fold);
-
-  if (bound === undefined) {
-    return {};
-  }
-
-  const { artifact } = bound;
-  const review = reviewId(bound.kind, artifact);
-  const reviewDir = reviewDirectory(session, review);
-  const round = latestArtifactRound(reviewDir, artifact);
-
-  if (!round || acceptedFixes(fold, review, round.findings).length === 0) {
-    return {};
-  }
-
-  try {
-    const { source } = briefSources(round, artifact);
-
-    if (
-      liteNoteClears(
-        fold,
-        review,
-        round.number,
-        artifactHash(bound.kind, source)
-      )
-    ) {
-      return {};
-    }
-
-    // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
-    const input = readTextIfPresent(reviewerInputPath(reviewDir, round.number));
-
-    if (input === governedText(source)) {
-      throw new ToolError(4, "nothing-to-review", NO_CHANGE);
-    }
-  } catch (error) {
-    if (error instanceof ToolError) {
-      return {
-        warning: `fix-review-lite round ${round.number} of ${review} is not owed: ${error.message}`,
-      };
-    }
-
-    throw error;
-  }
-
-  const debt = { review, round: round.number };
-
-  return reviewedByNextRound(session, fold, review)
-    ? { followup: debt }
-    : { owed: debt };
-};
-
-// SECTION: code lite debt
-
-/** One recorded fix commit: its reason, and the review findings it names; a plain fix names none. */
-const fixOf = ({
-  data: { commit, reason, reviewFix },
-}: Extract<LedgerRecord<"integrate">, { data: { phase: "fix" } }>) => ({
-  commit,
-  reason,
-  plain: reviewFix === undefined,
-  findings: reviewFix?.findings ?? [],
-});
-
-type Fix = ReturnType<typeof fixOf>;
-
-/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, oldest first. */
-const codeFixes = (fold: Fold, reviewedSeq: number) => {
-  const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
-
-  return rowsOf(fold, "integrate", "fix")
-    .filter(
-      (row) =>
-        row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
-        !(row.seq > firstSync && isSyncRepair(row))
-    )
-    .map((row) => fixOf(row));
-};
-
-const integrationReviewed = (session: string, fold: Fold) =>
-  reviewedRound(
-    completedReviewRounds(session, {
-      applies: roundApplies(session, fold, INTEGRATION_REVIEW),
-    })
-  );
-
-/** The `startSeq` of the integration review's reviewed round; 0 without one, or when a round file cannot be read. */
-export const reviewedSeqOf = (session: string, fold: Fold) => {
-  try {
-    return integrationReviewed(session, fold)?.startSeq ?? 0;
-  } catch {
-    // NOTE: `owedCodeRound` reports the unreadable file; here it proves no reviewed round.
-    return 0;
-  }
-};
-
-/** Whether a round after `round` is a full round that has not finalized. It reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
-const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
-  listRounds(reviewDir).some(({ name, number }) => {
-    if (number <= round) {
-      return false;
-    }
-
-    const dir = path.join(reviewDir, name);
-    const saved = readStored(reviewRoundFile(dir));
-
-    return (
-      saved.state !== "missing" &&
-      !(
-        saved.state === "ok" &&
-        isRecord(saved.value) &&
-        saved.value["confirmationOnly"] === true
-      ) &&
-      readStored(reviewFindingsFile(dir)).state === "missing"
-    );
-  });
-
-/** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
-export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
-  if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
-    return {};
-  }
-
-  try {
-    const reviewed = integrationReviewed(session, fold);
-
-    if (!reviewed) {
-      return {};
-    }
-
-    const covered = liteCoveredCommits(fold);
-
-    const commits = codeFixes(fold, reviewed.startSeq)
-      .map(({ commit }) => commit)
-      .filter((commit) => !covered.has(commit));
-
-    if (
-      commits.length === 0 ||
-      hasUnfinishedFullRound(
-        reviewDirectory(session, INTEGRATION_REVIEW),
-        reviewed.round
-      )
-    ) {
-      return {};
-    }
-
-    return {
-      owed: {
-        kind: "code",
-        review: INTEGRATION_REVIEW,
-        round: reviewed.round,
-        commits,
-      },
-    };
-  } catch (error) {
-    return {
-      warning: `fix-review-lite round of ${INTEGRATION_REVIEW} is not owed: ${errorMessage(error)}`,
-    };
-  }
-};
-
-/** The oldest owed lite review of a round: the integration review's code debt, else the bound plan or design round. Reads files only. */
-export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
-  const code = owedCodeRound(session, fold);
-
-  if (code.owed) {
-    return code;
-  }
-
-  const { owed, warning } = owedLiteRound(session, fold);
-  const bound = owed && boundArtifact(session, fold);
-  const warnings = [code.warning, warning].filter((text) => text !== undefined);
-
-  return {
-    ...(owed && bound && { owed: { ...owed, kind: bound.kind } }),
-    ...(warnings.length > 0 && { warning: warnings.join("; ") }),
-  };
-};
 
 /** What one review kind supplies to the shared brief core. */
 interface LiteCollected<Identity extends object, Counts extends object> {
@@ -562,36 +274,11 @@ const planDesignCollector = async (
 
 // SECTION: shared Git collector reads
 
-// A path in a Markdown line or section title stays on one line and holds no backtick.
-const displayPath = (rel: string) =>
-  rel
-    .replaceAll("\r", String.raw`\r`)
-    .replaceAll("\n", String.raw`\n`)
-    .replaceAll("`", "%60");
-
 /** The integration checkout, where integrated work lives before delivery; the caller root when no checkout is open. */
 const integrationRoot = (ctx: HandlerContext, fold: Fold) =>
   canonical(
     integrationCheckout(ctx.session, fold) ?? ctx.manifest.repositoryRoot
   );
-
-/** The Git reads of one lite brief: each runs from the repository root without an optional lock. */
-const gitReads = (ctx: HandlerContext) => {
-  const root = canonical(ctx.manifest.repositoryRoot);
-  const env = readOnlyEnv();
-
-  return {
-    read: async (args: string[]) => await gitRaw(ctx.deps, root, args, env),
-    // The paths that a range changes, so a deleted or renamed path counts on both sides.
-    changedBetween: async (from: string, to: string) =>
-      await gitPaths(
-        ctx.deps,
-        root,
-        ["diff", "--name-only", "--no-renames", "-z", from, to],
-        env
-      ),
-  };
-};
 
 /** Scans the listing of `root` and the changed paths for sensitive ones; `root` is the checkout the reader searches, so the scan covers every path the reader can reach. A flagged path drops out of every section through its exclude and comes back as withheld, so no range prints its content. The session scope stays repository-relative, so it follows the caller root. */
 const scanChanged = async (
@@ -630,7 +317,7 @@ interface DiffRange {
 
 /** One labelled `git diff` section per range, each with every excluded path as an exclude pathspec. */
 const diffSections = async (
-  read: (args: string[]) => Promise<string>,
+  ctx: HandlerContext,
   ranges: readonly DiffRange[],
   excludes: readonly string[]
 ) => {
@@ -638,18 +325,20 @@ const diffSections = async (
 
   for (const { title, from, to, pathspec } of ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    const diff = await read([
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
-      from,
-      to,
-      "--",
-      pathspec,
-      ...excludes.map(excludeSpec),
-    ]);
+    const diff = await gitRaw(
+      ctx.deps,
+      canonical(ctx.manifest.repositoryRoot),
+      [
+        "diff",
+        ...CONTENT_DIFF_FLAGS,
+        from,
+        to,
+        "--",
+        pathspec,
+        ...excludes.map(excludeSpec),
+      ],
+      readOnlyEnv()
+    );
 
     sections.push(`=== ${title} ===\n${diff || "(no change)\n"}`);
   }
@@ -661,15 +350,9 @@ const diffSections = async (
 
 /** The findings of a saved round; none when its file is missing or malformed. */
 const roundFindings = (session: string, review: string, round: number) => {
-  const saved = readStored(
-    reviewFindingsFile(
-      reviewRoundDirectory(reviewDirectory(session, review), round)
-    )
-  );
+  const { findings } = savedRound(reviewDirectory(session, review), round);
 
-  return saved.state === "ok" && isFindingsFile(saved.value)
-    ? saved.value.findings
-    : [];
+  return findings.state === "ok" ? findings.value.findings : [];
 };
 
 const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
@@ -700,10 +383,7 @@ const acceptedIssues = (fold: Fold, cycle: number) => {
 const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
   const named = new Set(fixes.flatMap((fix) => fix.findings));
 
-  // A finding ID `R<n>-F<nnn>` names the round that holds it.
-  const rounds = new Set(
-    [...named].map((id) => Number(id.slice(1, id.indexOf("-"))))
-  );
+  const rounds = new Set([...named].map(findingRound));
 
   const findings = acceptedFixes(
     fold,
@@ -761,27 +441,33 @@ const readSyncRanges = async (
   fold: Fold,
   owed: SyncDebt
 ) => {
-  const { read, changedBetween } = gitReads(ctx);
+  const repository = canonical(ctx.manifest.repositoryRoot);
   const root = integrationRoot(ctx, fold);
-  const parents = await read(["rev-list", "--parents", "-n", "1", owed.merge]);
-  const [, first, second] = parents.trim().split(" ");
+  const [first, second] = await parentsOf(ctx.deps, repository, owed.merge);
 
   // A sync that the integration already held records its head, which has at most one parent and so no sides to compare.
-  const mergeBase =
-    first !== undefined && second !== undefined
-      ? await read(["merge-base", first, second])
-      : "";
-
   const sides =
     first !== undefined && second !== undefined
-      ? { first, second, base: mergeBase.trim() }
+      ? {
+          first,
+          second,
+          base: await gitOk(
+            ctx.deps,
+            repository,
+            ["merge-base", first, second],
+            readOnlyEnv()
+          ),
+        }
       : undefined;
 
   const repairPaths = new Set<string>();
 
   for (const commit of owed.repairs) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    for (const file of await changedBetween(`${commit}^`, commit)) {
+    for (const file of await diffPaths(ctx.deps, repository, {
+      from: `${commit}^`,
+      to: commit,
+    })) {
       repairPaths.add(file);
     }
   }
@@ -816,7 +502,7 @@ const readSyncRanges = async (
   ];
 
   return {
-    diff: await diffSections(read, ranges, scan.excludes),
+    diff: await diffSections(ctx, ranges, scan.excludes),
     root,
     sides,
     shown,
@@ -929,7 +615,7 @@ const readCodeRanges = async (
     throw new Error("the round file is missing");
   }
 
-  const { read, changedBetween } = gitReads(ctx);
+  const repository = canonical(ctx.manifest.repositoryRoot);
   const integration = review === INTEGRATION_REVIEW;
   const recorded = integration ? codeFixes(fold, selection.reviewedSeq) : [];
   const covered = liteCoveredCommits(fold);
@@ -950,11 +636,7 @@ const readCodeRanges = async (
       throw new Error("the round records no reviewed snapshot");
     }
 
-    const snapshot = await worktreeSnapshot(
-      ctx.deps,
-      canonical(ctx.manifest.repositoryRoot),
-      ctx.session
-    );
+    const snapshot = await worktreeSnapshot(ctx.deps, repository, ctx.session);
 
     ranges = [
       {
@@ -970,7 +652,7 @@ const readCodeRanges = async (
 
   for (const { from, to } of ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    for (const file of await changedBetween(from, to)) {
+    for (const file of await diffPaths(ctx.deps, repository, { from, to })) {
       changed.add(file);
     }
   }
@@ -982,7 +664,7 @@ const readCodeRanges = async (
   const scan = await scanChanged(ctx, root, [...changed]);
 
   return {
-    diff: await diffSections(read, ranges, scan.excludes),
+    diff: await diffSections(ctx, ranges, scan.excludes),
     specPath: saved.spec.path,
     fixes,
     reviewedHead,
@@ -1086,7 +768,7 @@ const codeCollector = (
 
 /** The quality-bar lines and grounding rules every lite brief carries, as template slots; a plan or design brief adds the line that sets its altitude, which a code or sync brief has no use for. */
 const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
-  const grounding = artifactSections(
+  const grounding = sectionBodies(
     fs.readFileSync(
       path.join(templatesDir(ctx.deps.skillRoot), "review-severity.md"),
       "utf-8"
@@ -1117,19 +799,13 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
   // An invalid config refuses before the first write, so no brief directory, governed text, diff or launch exists.
   const { host, utility: entry, launch, warnings } = resolveHost(ctx);
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const briefFile = nextBriefPath(directory, "fix-review-lite");
+  const briefFile = nextBriefPath(ctx.session, "fix-review-lite");
   const base = briefFile.slice(0, -".md".length);
   const diffFile = `${base}.diff`;
   const written: string[] = [];
 
   try {
     const collected = await collector.collect({ base, diffFile, written });
-
-    const template = fs.readFileSync(
-      path.join(templatesDir(ctx.deps.skillRoot), "fix-review-lite-brief.md"),
-      "utf-8"
-    );
 
     const slots = {
       ...barSlots(ctx, collector.kind),
@@ -1144,10 +820,13 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
         ? `\n\n- Withheld paths. Never read them, even as a search hit:\n\n${list(collected.withheld)}`
         : "",
       consumerSearch: consumerSearchText(collected.excludes),
-      replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+      replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
 
-    const text = renderTemplate("fix-review-lite", template, { slots });
+    const text = renderBriefTemplate(ctx.deps.skillRoot, "fix-review-lite", {
+      slots,
+    });
+
     writeBrief(ctx, briefFile, "utility", text);
 
     const noteSkeleton = liteNoteSkeleton(
@@ -1195,19 +874,10 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
 };
 
 /** Renders the brief of one plan or design artifact. */
-export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
-  const [target] = ctx.args;
-
-  if (ctx.args.length !== 1 || target === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "One plan or design artifact path is required"
-    );
-  }
-
-  return await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
-};
+export const renderFixReviewLiteBrief = async (
+  ctx: HandlerContext,
+  target: string
+) => await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
 
 /** The oldest owed lite review: a sync review, else the code, plan or design review that `owedLite` names. Reads files only, so a refusal writes nothing. */
 const owedReview = (ctx: HandlerContext, fold: Fold) => {
@@ -1239,8 +909,7 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
     }
   }
 
-  const { owed, warning } = owedLite(ctx.session, fold);
-  const bound = boundArtifact(ctx.session, fold);
+  const { owed, artifact, warning } = owedLite(ctx.session, fold);
 
   if (!owed) {
     throw new ToolError(
@@ -1250,18 +919,12 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
     );
   }
 
-  if (owed.kind === "code") {
-    return {
-      kind: "code",
-      selection: { review: owed.review, round: owed.round, reviewedSeq },
-    } as const;
-  }
-
-  if (bound === undefined) {
-    throw new ToolError(4, "nothing-to-review", "No lite review is owed");
-  }
-
-  return { kind: bound.kind, artifact: bound.artifact } as const;
+  return artifact === undefined
+    ? ({
+        kind: "code",
+        selection: { review: owed.review, round: owed.round, reviewedSeq },
+      } as const)
+    : ({ kind: "artifact", artifact } as const);
 };
 
 // A review ID holds no path separator, so it names one review directory of the session.
@@ -1313,7 +976,8 @@ const selectCodeReview = (
   // NOTE: a worktree round records HEAD at review as the base of its ID series; matching the whole ID keeps a revision review of a branch named `worktree-*` out.
   if (
     review !== INTEGRATION_REVIEW &&
-    (base === undefined || reviewId("code", "worktree", `@${base}`) !== review)
+    (base === undefined ||
+      reviewId("code", "worktree", worktreeSeries(base)) !== review)
   ) {
     throw new ToolError(
       1,
@@ -1342,7 +1006,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   }
 
   return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {
-    const bound = boundArtifact(ctx.session, fold);
+    const [bound] = boundReviews(binding(fold), ctx.manifest.repositoryRoot);
 
     if (
       target !== undefined &&
@@ -1402,7 +1066,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
       kind: "note",
       by: "tool",
       key: noteKey,
-      data: { text: `mode=skipped; hash=${hash}; reason=${reason.trim()}` },
+      data: { text: skippedNote(hash, reason.trim()) },
     });
 
     return {
@@ -1416,14 +1080,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 };
 
 export const renderLiteReview = async (ctx: HandlerContext) => {
-  if (ctx.args.length > 1) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "At most one plan or design artifact path or code review ID is accepted"
-    );
-  }
-
   const [target] = ctx.args;
 
   if (ctx.values["skip"] === true) {
@@ -1467,5 +1123,5 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
     );
   }
 
-  return await renderFixReviewLiteBrief(ctx);
+  return await renderFixReviewLiteBrief(ctx, target);
 };

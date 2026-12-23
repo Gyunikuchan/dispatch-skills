@@ -5,6 +5,9 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
+import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import type { RetroRejection } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   DASH,
   formatDuration,
@@ -304,18 +307,39 @@ const readEach = <T extends Skipped | object>(
     }
 
     return text === null
-      ? { folder, skipped: "no diagnostics.json" }
+      ? { folder, skipped: `no ${path.posix.basename(file)}` }
       : parse(folder, text);
   });
 
-const sessionTargets = (ports: Ports, dir: string) =>
+const sessionTargets = (ports: Ports, dir: string, name = "diagnostics.json") =>
   ports
     .listDirs(dir)
     .toSorted()
     .map((folder) => ({
       folder,
-      file: `${dir}/${folder}/diagnostics.json`,
+      file: `${dir}/${folder}/${name}`,
     }));
+
+/** The named file of one session folder (`session`) or of every session under `dir`. */
+const targetsOf = (
+  ports: Ports,
+  dir: string,
+  session: string | undefined,
+  name: string
+) => {
+  if (session === undefined) {
+    return sessionTargets(ports, dir, name);
+  }
+
+  const folder = session.replaceAll("\\", "/").replace(/\/+$/u, "");
+
+  return [
+    {
+      folder: folder.split("/").pop() ?? folder,
+      file: `${folder}/${name}`,
+    },
+  ];
+};
 
 /** Reads `<dir>/<session>/diagnostics.json` for every session folder; a folder that cannot yield findings becomes a skipped entry. */
 export const loadSessions = (ports: Ports, dir: string): Session[] =>
@@ -326,24 +350,12 @@ export const loadReports = (
   ports: Ports,
   dir: string,
   session?: string
-): ReportEntry[] => {
-  if (session === undefined) {
-    return readEach(ports, sessionTargets(ports, dir), parseReport);
-  }
-
-  const folder = session.replaceAll("\\", "/").replace(/\/+$/u, "");
-
-  return readEach(
+): ReportEntry[] =>
+  readEach(
     ports,
-    [
-      {
-        folder: folder.split("/").pop() ?? folder,
-        file: `${folder}/diagnostics.json`,
-      },
-    ],
+    targetsOf(ports, dir, session, "diagnostics.json"),
     parseReport
   );
-};
 
 /** The section of one stored report, or `null` when that report lacks it. */
 export const sectionOf = (report: JsonRecord, key: string): JsonValue =>
@@ -809,6 +821,357 @@ const gitChangedSince =
       : { state: "yes", sha: sha.trim() };
   };
 
+// SECTION: Retro view
+
+interface RetroNote {
+  session: string;
+  id: string;
+  category: string;
+  evidence: string;
+  impact: string;
+  proposedFix: string;
+  refused: RetroRejection | null;
+}
+
+/** `null` marks a value that the evidence text does not give. */
+interface GroundingRound {
+  phase: string;
+  session: string;
+  changed: number | null;
+  missed: number | null;
+  host: string | null;
+  explorer: string | null;
+  evidence: string;
+  impact: string;
+  proposedFix: string;
+  refused: RetroRejection | null;
+}
+
+interface RetroGroup {
+  component: string;
+  sessions: number;
+  changedSince: ChangedState;
+  notes: RetroNote[];
+}
+
+export interface Retro {
+  sessions: number;
+  notes: number;
+  refused: number;
+  groups: RetroGroup[];
+  rounds: GroundingRound[];
+  skipped: { folder: string; reason: string }[];
+}
+
+const GROUNDING_PREFIX = "grounding-";
+
+const GROUNDING_RE =
+  /^changed (?<changed>\d+), missed (?<missed>\d+), host (?<host>[^\s;]+), explorer (?<explorer>[^\s;]+);/u;
+
+/** One-line text of a raw field of a refused note. */
+const rawText = (value: unknown) =>
+  (isText(value) && value.replaceAll(SPACES_RE, " ").trim()) || DASH;
+
+/** The stored start plus the stored span of a report of any schema version; `null` unless both are stored. */
+const storedEnd = (ports: Ports, file: string) => {
+  try {
+    const report: unknown = JSON.parse(ports.readText(file) ?? "null");
+
+    if (!isRecord(report)) {
+      return null;
+    }
+
+    const start = parseStartMs(report["provenance"]);
+    const span = parseSpanMs(report["summary"]);
+
+    return start === null || span === null ? null : new Date(start + span);
+  } catch {
+    // NOTE: a report that cannot be read stores no end; the notes of the session stay.
+    return null;
+  }
+};
+
+const parseRetro = (
+  folder: string,
+  text: string
+): { folder: string; items: unknown[] } | Skipped => {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      folder,
+      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  return Array.isArray(parsed)
+    ? { folder, items: parsed }
+    : { folder, skipped: "malformed: not an array" };
+};
+
+/** The notes of one session in file order, each with the component that groups it. */
+const notesOf = (
+  session: string,
+  items: unknown[]
+): (RetroNote & { component: string })[] => {
+  const { values, rejections } = retroObservations(items);
+  const refusals = new Map(rejections.map((entry) => [entry.position, entry]));
+  const accepted = values.values();
+
+  return items.flatMap((item, index): (RetroNote & { component: string })[] => {
+    const refusal = refusals.get(index + 1);
+
+    if (refusal === undefined) {
+      const { value } = accepted.next();
+
+      return value === undefined ? [] : [{ ...value, session, refused: null }];
+    }
+
+    const row = isRecord(item) ? item : {};
+
+    return [
+      {
+        session,
+        id: refusal.id ?? `note ${refusal.position}`,
+        component: rawText(row["component"]).replace(`${COMPONENT_ROOT}/`, ""),
+        category: rawText(row["category"]),
+        evidence: rawText(row["evidence"]),
+        impact: rawText(row["impact"]),
+        proposedFix: rawText(row["proposedFix"]),
+        refused: refusal.reason,
+      },
+    ];
+  });
+};
+
+const roundOf = ({
+  id,
+  session,
+  evidence,
+  impact,
+  proposedFix,
+  refused,
+}: RetroNote): GroundingRound => {
+  const parts = GROUNDING_RE.exec(evidence)?.groups;
+
+  return {
+    phase: id.slice(GROUNDING_PREFIX.length),
+    session,
+    changed: parts === undefined ? null : Number(parts["changed"]),
+    missed: parts === undefined ? null : Number(parts["missed"]),
+    host: parts?.["host"] ?? null,
+    explorer: parts?.["explorer"] ?? null,
+    evidence,
+    impact,
+    proposedFix,
+    refused,
+  };
+};
+
+/** Reads `retro.json` of the sessions: grounding notes become rounds by phase, every other note joins its component group. */
+const loadRetro = (
+  ports: Ports,
+  dir: string,
+  session: string | undefined,
+  changedSince: ChangedSince
+): Retro => {
+  const targets = targetsOf(ports, dir, session, ".state/retro.json");
+  const entries = readEach(ports, targets, parseRetro);
+  const skipped: Retro["skipped"] = [];
+  const rounds: GroundingRound[] = [];
+
+  const buckets = new Map<
+    string,
+    { notes: RetroNote[]; ends: Map<string, Date | null> }
+  >();
+
+  let sessions = 0;
+  let notes = 0;
+  let refused = 0;
+
+  for (const [index, entry] of entries.entries()) {
+    if ("skipped" in entry) {
+      skipped.push({ folder: entry.folder, reason: entry.skipped });
+      continue;
+    }
+
+    sessions += 1;
+
+    const end = storedEnd(
+      ports,
+      `${path.posix.dirname(path.posix.dirname(targets[index]?.file ?? ""))}/diagnostics.json`
+    );
+
+    for (const { component, ...note } of notesOf(entry.folder, entry.items)) {
+      notes += 1;
+      refused += note.refused === null ? 0 : 1;
+
+      if (note.id.startsWith(GROUNDING_PREFIX)) {
+        rounds.push(roundOf(note));
+        continue;
+      }
+
+      const bucket = buckets.get(component) ?? {
+        notes: [],
+        ends: new Map<string, Date | null>(),
+      };
+
+      bucket.notes.push(note);
+      bucket.ends.set(entry.folder, end);
+      buckets.set(component, bucket);
+    }
+  }
+
+  const groups = [...buckets].map(([component, bucket]): RetroGroup => {
+    const newest = newestRunEnd([...bucket.ends.values()]);
+
+    return {
+      component,
+      sessions: bucket.ends.size,
+      changedSince:
+        newest === null || !COMPONENTS.has(component)
+          ? { state: "n/a" }
+          : changedSince(component, newest),
+      notes: bucket.notes,
+    };
+  });
+
+  groups.sort(
+    (left, right) =>
+      right.sessions - left.sessions ||
+      right.notes.length - left.notes.length ||
+      left.component.localeCompare(right.component)
+  );
+
+  // NOTE: the sort is stable, so each phase keeps the session folder order, which is the date order.
+  rounds.sort((left, right) => left.phase.localeCompare(right.phase));
+
+  return { sessions, notes, refused, groups, rounds, skipped };
+};
+
+const ROUND_COLUMNS = [
+  "Session",
+  "Changed",
+  "Missed",
+  "Host model",
+  "Explorer model",
+  "Evidence",
+  "Impact",
+  "Proposed fix",
+  "Refused",
+];
+
+const roundRow = (round: GroundingRound) =>
+  tableRow([
+    cell(round.session),
+    round.changed ?? DASH,
+    round.missed ?? DASH,
+    cell(round.host ?? DASH),
+    cell(round.explorer ?? DASH),
+    cell(round.evidence),
+    cell(round.impact),
+    cell(round.proposedFix),
+    round.refused === null ? "" : `refused: ${round.refused}`,
+  ]);
+
+const noteLines = (note: RetroNote) => [
+  `- ${note.session} · ${note.id} · ${note.category}`,
+  `  - evidence: ${note.evidence}`,
+  `  - impact: ${note.impact}`,
+  `  - proposed fix: ${note.proposedFix}`,
+  ...(note.refused === null ? [] : [`  - refused: ${note.refused}`]),
+];
+
+const renderRetro = (retro: Retro) => {
+  const lines = [
+    `# Retro notes: ${retro.sessions} sessions, ${retro.notes} notes, ${retro.refused} refused, ${retro.skipped.length} skipped`,
+    "| Component | Sessions | Notes | Changed since |",
+    "| --- | --- | --- | --- |",
+    ...retro.groups.map((group) =>
+      tableRow([
+        cell(group.component),
+        group.sessions,
+        group.notes.length,
+        changedLabel(group.changedSince),
+      ])
+    ),
+  ];
+
+  for (const group of retro.groups) {
+    lines.push("", `### ${group.component}`, ...group.notes.flatMap(noteLines));
+  }
+
+  if (retro.rounds.length > 0) {
+    lines.push("", "## Grounding rounds");
+
+    for (const [phase, rounds] of Map.groupBy(
+      retro.rounds,
+      (round) => round.phase
+    )) {
+      lines.push(
+        "",
+        `### ${phase}`,
+        tableRow(ROUND_COLUMNS),
+        tableRow(ROUND_COLUMNS.map(() => "---")),
+        ...rounds.map(roundRow)
+      );
+    }
+  }
+
+  if (retro.skipped.length > 0) {
+    lines.push(
+      "",
+      "## Skipped",
+      ...retro.skipped.map((entry) => `- ${entry.folder}: ${entry.reason}`)
+    );
+  }
+
+  if (retro.refused > 0) {
+    lines.push(
+      "",
+      "Refused notes print their raw text, which can be private; check it before you share this output."
+    );
+  }
+
+  return `${lines.join("\n")}\n`;
+};
+
+const reportUnreadableDir = (ports: Ports, error: unknown) => {
+  ports.stderr(
+    `Cannot read sessions directory: ${error instanceof Error ? error.message : String(error)}\n`
+  );
+
+  return 1;
+};
+
+const printRetro = (
+  ports: Ports,
+  values: { dir?: string; json?: boolean; session?: string }
+) => {
+  let retro: Retro;
+
+  try {
+    retro = loadRetro(
+      ports,
+      values.dir ?? DEFAULT_DIR,
+      values.session,
+      gitChangedSince(ports)
+    );
+  } catch (error) {
+    return reportUnreadableDir(ports, error);
+  }
+
+  ports.stdout(
+    values.json === true
+      ? `${JSON.stringify(retro, null, 2)}\n`
+      : renderRetro(retro)
+  );
+
+  return 0;
+};
+
 const defaultPorts: Ports = {
   listDirs: (dir) =>
     fs
@@ -861,11 +1224,7 @@ const printSlice = (
   try {
     entries = loadReports(ports, values.dir ?? DEFAULT_DIR, values.session);
   } catch (error) {
-    ports.stderr(
-      `Cannot read sessions directory: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 1;
+    return reportUnreadableDir(ports, error);
   }
 
   const key = values.section;
@@ -914,9 +1273,9 @@ const printSlice = (
 };
 
 const USAGE =
-  "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile [--session <dir>] | --view runs [--session <dir>] [--json]";
+  "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile [--session <dir>] | --view runs [--session <dir>] [--json] | --view retro [--session <dir>] [--json]";
 
-/** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`; `--section` and `--view` print slices of the stored reports instead. */
+/** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`; `--section` and `--view` print slices of the stored reports instead, and `--view retro` prints the stored retro notes. */
 export const main = (argv: string[], ports: Ports = defaultPorts) => {
   let values: {
     dir?: string;
@@ -946,9 +1305,12 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
     if (
       values.view !== undefined &&
       values.view !== "reconcile" &&
+      values.view !== "retro" &&
       values.view !== "runs"
     ) {
-      throw new Error(`unknown view "${values.view}"; views: reconcile, runs`);
+      throw new Error(
+        `unknown view "${values.view}"; views: reconcile, retro, runs`
+      );
     }
 
     if (
@@ -966,6 +1328,10 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
     return 2;
   }
 
+  if (values.view === "retro") {
+    return printRetro(ports, values);
+  }
+
   if (values.section !== undefined || values.view !== undefined) {
     return printSlice(ports, values);
   }
@@ -975,11 +1341,7 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
   try {
     sessions = loadSessions(ports, values.dir ?? DEFAULT_DIR);
   } catch (error) {
-    ports.stderr(
-      `Cannot read sessions directory: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-
-    return 1;
+    return reportUnreadableDir(ports, error);
   }
 
   const triage = aggregate(sessions, gitChangedSince(ports));

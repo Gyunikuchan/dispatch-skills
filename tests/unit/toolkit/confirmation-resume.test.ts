@@ -19,13 +19,7 @@ type Outcome = RunResult["outcome"];
 
 const PRIOR = "prior-session";
 
-const USAGE = {
-  scope: "invocation",
-  provenance: "stdout",
-  inputSemantics: "uncached",
-  input: 100,
-  output: 10,
-} as const;
+const COUNTED = { input: 100, output: 10 };
 
 const ok = (text: string, sessionId: string | null = null): Outcome => ({
   status: "ok",
@@ -146,8 +140,8 @@ const rejected = async (answers = "claude", models = ["fake"]) => {
           effort: null,
           launched: true,
           outcome: "ok",
-          usage: USAGE,
-          usageBaseline: "cumulative",
+          usage: { ...COUNTED, provenance: "stdout" },
+          baseline: { known: true, counted: COUNTED },
         },
       ],
     };
@@ -187,8 +181,10 @@ test("a confirmation-only round resumes the source session on its usage baseline
     assert.deepEqual(launched(f), [["claude", PRIOR]]);
 
     const [first] = f.launches;
-    assert.deepEqual(first?.request.priorUsage, USAGE);
-    assert.equal(first?.request.usageBaseline, "cumulative");
+    assert.deepEqual(first?.request.baseline, {
+      known: true,
+      counted: COUNTED,
+    });
     assert.equal(first?.request.softWrapUp, undefined);
     assert.match(
       fs.readFileSync(first?.request.promptPath ?? "", "utf-8"),
@@ -203,14 +199,13 @@ test("a resume without the prior total marks the baseline unknown", async () => 
   const f = await rejected();
 
   try {
-    rewrite(logFile(f, 1), { sessionUsage: null });
+    rewrite(logFile(f, 1), { baseline: null });
     script(f, (_, request) => ok(agreement(request)));
     assert.equal(await exitOf(f), 0);
 
     const [first] = f.launches;
     assert.equal(first?.request.resume, PRIOR);
-    assert.equal(first?.request.priorUsage, undefined);
-    assert.equal(first?.request.usageBaseline, "none");
+    assert.deepEqual(first?.request.baseline, { known: false });
   } finally {
     f.cleanup();
   }
@@ -378,7 +373,7 @@ test("re-entry after a crash before the retry resumes the seeded session on its 
 
     const [first] = f.launches;
     assert.deepEqual(launched(f), [["claude", PRIOR]]);
-    assert.deepEqual(first?.request.priorUsage, USAGE);
+    assert.deepEqual(first?.request.baseline?.counted, COUNTED);
     assert.match(
       fs.readFileSync(first?.request.promptPath ?? "", "utf-8"),
       /Request ID: /u

@@ -5,17 +5,17 @@ import path from "node:path";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { loadPlan } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   abandonedRef,
   candidateRef,
-} from "../../../../skills/dispatch/scripts/toolkit/writers.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/refs.ts";
 import {
   contextMapSource,
   planSource,
@@ -124,7 +124,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
       f.deps
     );
 
-    const bound = currentHashes(root, latest(foldLedger(session), "bind"));
+    const bound = currentHashes(root, binding(foldLedger(session)));
 
     await appendRecords(
       session,
@@ -338,7 +338,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
     fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
 
-    const hashes = currentHashes(root, latest(foldLedger(session), "bind"));
+    const hashes = currentHashes(root, binding(foldLedger(session)));
     const head = await git(integration, "rev-parse", "HEAD");
 
     fs.writeFileSync(
@@ -352,6 +352,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
           { slot: "reviewer" },
           { slot: "unused-reserve", reserve: true },
         ],
+        mode: "full",
         scope: "Full review",
         artifacts: hashes,
         spec: { path: path.join(root, "work.spec.md"), hash: hashes.spec },

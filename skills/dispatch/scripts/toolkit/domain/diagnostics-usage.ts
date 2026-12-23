@@ -20,8 +20,8 @@ import {
 import type {
   Bands,
   CacheRebuilds,
-  CopilotActor,
-  CopilotEvidence,
+  ActorUsage,
+  CallEvidence,
   Counters,
   DiagnosticModelUsage,
   HostResponseAggregate,
@@ -145,7 +145,7 @@ export const modelMap: Gate<Record<string, ModelUsage>> = (raw) => {
     : undefined;
 };
 
-// SECTION: Copilot evidence
+// SECTION: Store evidence
 
 const responseCoverage = orElse(oneOf(RESPONSE_COVERAGES), "unknown");
 
@@ -174,25 +174,25 @@ const billing = refine(
   }
 );
 
-const copilotEvidence: Gate<CopilotEvidence> = object({
-  tokenCoverage: responseCoverage,
-  lineageCoverage: responseCoverage,
-  actorCoverage: responseCoverage,
+const callEvidence: Gate<CallEvidence> = object({
+  tokens: responseCoverage,
+  lineage: responseCoverage,
+  actor: responseCoverage,
   billing,
-} satisfies FieldsOf<CopilotEvidence>);
+} satisfies FieldsOf<CallEvidence>);
 
 const DELEGATE_ROLES = ["delegate", "subagent"] as const;
 
-const copilotActor: Gate<CopilotActor> = refine(
+const actorUsage: Gate<ActorUsage> = refine(
   object({
     role: oneOf(DELEGATE_ROLES),
     model: orElse(modelName, DASH),
     effort: orElse(token, null),
-    copilot: copilotEvidence,
+    evidence: callEvidence,
     agent: optional(actorAgent),
     parent: optional(actorAgent),
     depth: optional(count),
-  } satisfies FieldsOf<Omit<CopilotActor, keyof ModelUsage>>),
+  } satisfies FieldsOf<Omit<ActorUsage, keyof ModelUsage>>),
   ({ parent, depth, ...actor }, raw) => {
     const tokens = counters(raw);
     const known = actor.agent !== undefined;
@@ -204,9 +204,7 @@ const copilotActor: Gate<CopilotActor> = refine(
         ...opt("parent", known ? parent : undefined),
         ...opt(
           "depth",
-          known && actor.copilot.lineageCoverage === "complete"
-            ? depth
-            : undefined
+          known && actor.evidence.lineage === "complete" ? depth : undefined
         ),
       }
     );
@@ -214,7 +212,7 @@ const copilotActor: Gate<CopilotActor> = refine(
 );
 
 /** Actors that miss a part of the row they split would understate it. */
-const addUpTo = (actors: readonly CopilotActor[], base: Counters) => {
+const addUpTo = (actors: readonly ActorUsage[], base: Counters) => {
   const total: Counters = { input: 0, output: 0 };
 
   for (const actor of actors) {
@@ -231,12 +229,12 @@ const addUpTo = (actors: readonly CopilotActor[], base: Counters) => {
 
 // SECTION: Usage
 
-/** `input` is canonical uncached input; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
-export const usage = refine(
+/** Saved usage whose counters validate; `input` excludes cache reads on every platform; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
+export const normalizeUsage = refine(
   object({
     reasoningInOutput: optional(boolean),
-    copilot: optional(copilotEvidence),
-    actors: optional(listOf(copilotActor)),
+    evidence: optional(callEvidence),
+    actors: optional(listOf(actorUsage)),
     models: optional(modelMap),
   }),
   ({ actors, ...details }, raw) => {
@@ -248,7 +246,7 @@ export const usage = refine(
         ...details,
         ...opt(
           "actors",
-          details.copilot && actors && addUpTo(actors, base)
+          details.evidence && actors && addUpTo(actors, base)
             ? actors
             : undefined
         ),
@@ -257,47 +255,7 @@ export const usage = refine(
   }
 );
 
-export type Usage = Infer<typeof usage>;
-
-const withoutCacheReads = <T extends Counters>(row: T): T => ({
-  ...row,
-  input: Math.max(0, row.input - (row.cacheRead ?? 0)),
-});
-
-const canonical = (row: ModelUsage): ModelUsage => ({
-  ...withoutCacheReads(row),
-  ...(row.bands && {
-    bands: Object.fromEntries(
-      Object.entries(row.bands).map(([band, part]) => [
-        band,
-        withoutCacheReads(part),
-      ])
-    ),
-  }),
-});
-
-/** Canonical counters: `input` excludes cache reads, so platforms that count them inside input (Codex) compare equally. */
-export const normalizeUsage = (
-  raw: unknown,
-  inputSemantics: "includes-cache" | "uncached"
-) => {
-  const clean = usage(raw);
-
-  return clean === undefined || inputSemantics === "uncached"
-    ? clean
-    : {
-        ...clean,
-        ...canonical(clean),
-        ...(clean.models && {
-          models: Object.fromEntries(
-            Object.entries(clean.models).map(([key, row]) => [
-              key,
-              canonical(row),
-            ])
-          ),
-        }),
-      };
-};
+export type Usage = Infer<typeof normalizeUsage>;
 
 // SECTION: Responses
 
@@ -429,7 +387,7 @@ const hostRow: Gate<HostUsageRow> = refine(
     role: oneOf(HOST_ROLES),
     model: orElse(modelName, DASH),
     effort: orElse(token, null),
-    copilot: optional(copilotEvidence),
+    evidence: optional(callEvidence),
     agent: optional(responseAgent),
     advisor: optional(flag),
     parent: optional(responseAgent),
