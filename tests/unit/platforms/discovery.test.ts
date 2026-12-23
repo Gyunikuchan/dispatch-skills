@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   createDiscovery,
   expandCandidate,
 } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
+import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 
 const env: OsEnv = {
@@ -70,14 +72,10 @@ test("discovery resolves platform × mode to path | missing | unlaunchable on a 
     status: "unlaunchable",
     path: "/usr/bin/codex",
   });
-  const rows = discovery.doctor();
-  assert.equal(rows.length, 15);
-  assert.ok(
-    rows.some(
-      (row) =>
-        row.platform === "agy" && row.mode === "cli" && row.status === "missing"
-    )
-  );
+  assert.deepEqual(discovery.resolve("agy", "cli"), {
+    status: "missing",
+    path: null,
+  });
 });
 
 test("each candidate is probed once per invocation (in-memory cache)", () => {
@@ -86,11 +84,16 @@ test("each candidate is probed once per invocation (in-memory cache)", () => {
   discovery.resolve("copilot", "cli");
   const first = fs.probes.length;
   discovery.resolve("copilot", "cli");
-  discovery.doctor();
-  discovery.doctor();
-  assert.equal(new Set(fs.probes).size, fs.probes.length);
   assert.ok(first > 0);
-  assert.equal(discovery.probes, fs.probes.length);
+  assert.equal(fs.probes.length, first);
+
+  for (const platform of PLATFORMS) {
+    for (const { id } of SPECS[platform].modes) {
+      discovery.resolve(platform, id);
+    }
+  }
+
+  assert.equal(new Set(fs.probes).size, fs.probes.length);
 });
 
 test("glob candidates sort newest versions first", () => {

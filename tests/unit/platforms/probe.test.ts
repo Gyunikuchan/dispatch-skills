@@ -57,8 +57,6 @@ const deps = (
       status: "path" as const,
       path: platform,
     }),
-    doctor: () => [],
-    probes: 0,
   },
 });
 

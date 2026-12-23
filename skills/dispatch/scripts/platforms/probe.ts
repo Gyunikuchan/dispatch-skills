@@ -22,19 +22,14 @@ const PROBE_MS = 10_000;
 const GLOBAL_MS = 15_000;
 const STREAM_BYTES = 64 * 1024;
 
-export interface ProbeTarget {
+interface ProbeTarget {
   platform: PlatformId;
   sandboxRequired: boolean;
 }
 
-export type ProbeReadiness =
-  | "ok"
-  | "unauthenticated"
-  | "unsupported"
-  | "unprobeable"
-  | "error";
+type ProbeReadiness = "ok" | "unsupported" | "unprobeable" | "error";
 
-export type ProbeSandbox = "ok" | "unverified" | "unsupported" | "unavailable";
+type ProbeSandbox = "ok" | "unverified" | "unsupported" | "unavailable";
 
 const REMEDIATION = {
   "not-found": "Install the platform CLI and make its launcher discoverable.",
@@ -48,10 +43,7 @@ const REMEDIATION = {
 /** Failures whose way out the platform's spec states. */
 type SpecFailure = "unsupported-version" | "sandbox-unavailable";
 
-export type ProbeFailureCategory =
-  | keyof typeof REMEDIATION
-  | SpecFailure
-  | null;
+type ProbeFailureCategory = keyof typeof REMEDIATION | SpecFailure | null;
 
 const remediationOf = (
   { probe, sandbox }: PlatformSpec,
@@ -68,7 +60,7 @@ const remediationOf = (
   return category === null ? null : REMEDIATION[category];
 };
 
-export interface PlatformProbeResult {
+interface PlatformProbeResult {
   platform: PlatformId;
   binaryFound: boolean;
   version: string | null;
@@ -78,7 +70,7 @@ export interface PlatformProbeResult {
   remediation: string | null;
 }
 
-export interface ProbeSummary {
+interface ProbeSummary {
   ok: number;
   failed: number;
   unprobeable: number;
@@ -396,12 +388,9 @@ const failedProbe = (
   row: PlatformProbeResult,
   { sandboxRequired }: ProbeTarget
 ) =>
-  !row.binaryFound ||
   (sandboxRequired &&
     (row.sandbox === "unsupported" || row.sandbox === "unavailable")) ||
-  row.failureCategory === "timeout" ||
   row.readiness === "unsupported" ||
-  row.readiness === "unauthenticated" ||
   row.readiness === "error";
 
 export const probePlatforms = async (
