@@ -583,72 +583,6 @@ export const deriveOutcome = (
     : "partial";
 };
 
-const storedRow = (item: Json): ClaimRow[] => {
-  if (!isRecord(item)) {
-    return [];
-  }
-
-  const { id, req, claim, grade, cycle, evidence, source } = item;
-  const { action, observed, reason, issue } = item;
-
-  return isNonBlank(id) &&
-    isNonBlank(req) &&
-    isNonBlank(claim) &&
-    isGrade(grade) &&
-    typeof cycle === "number" &&
-    isTextList(evidence, isNonBlank) &&
-    isTextList(source, isNonBlank)
-    ? [
-        {
-          id,
-          req,
-          claim,
-          grade,
-          cycle,
-          evidence,
-          source,
-          ...(isNonBlank(action) && { action }),
-          ...(isNonBlank(observed) && { observed }),
-          ...(isNonBlank(reason) && { reason }),
-          ...(isNonBlank(issue) && { issue }),
-        },
-      ]
-    : [];
-};
-
-const storedLimit = (item: Json): LimitEntry[] =>
-  isRecord(item) &&
-  typeof item["cycle"] === "number" &&
-  isNonBlank(item["text"])
-    ? [{ cycle: item["cycle"], text: item["text"] }]
-    : [];
-
-const storedConcern = (item: Json): Concern[] => {
-  if (!isRecord(item)) {
-    return [];
-  }
-
-  const { id, cycle, questions, evidence, alternative, reported } = item;
-
-  return typeof id === "string" &&
-    CONCERN_ID.test(id) &&
-    typeof cycle === "number" &&
-    isNonBlank(questions) &&
-    isNonBlank(evidence) &&
-    isNonBlank(alternative)
-    ? [
-        {
-          id,
-          cycle,
-          questions,
-          evidence,
-          alternative,
-          ...(isNonBlank(reported) && { reported }),
-        },
-      ]
-    : [];
-};
-
 /** The stored form of a table: plain JSON objects; `concerns` and `retired` appear only when the table holds one. */
 export const tableData = ({
   rows,
@@ -664,19 +598,10 @@ export const tableData = ({
   ...(retired.length > 0 && { retired: [...retired] }),
 });
 
-/** The rows, limits, concerns and retired IDs that an earlier verification record stored; absent fields read as empty. */
+/** The table that an earlier verification record stored; absent fields read as empty. */
 export const storedTable = ({
-  rows,
-  limits,
-  concerns,
-  retired,
-}: JsonObject): ClaimTable => ({
-  rows: Array.isArray(rows) ? rows.flatMap((row) => storedRow(row)) : [],
-  limits: Array.isArray(limits)
-    ? limits.flatMap((limit) => storedLimit(limit))
-    : [],
-  concerns: Array.isArray(concerns)
-    ? concerns.flatMap((concern) => storedConcern(concern))
-    : [],
-  retired: isTextList(retired, isNonBlank) ? retired : [],
-});
+  rows = [],
+  limits = [],
+  concerns = [],
+  retired = [],
+}: Partial<ClaimTable>): ClaimTable => ({ rows, limits, concerns, retired });

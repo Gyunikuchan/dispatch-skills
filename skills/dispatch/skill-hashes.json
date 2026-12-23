@@ -125,7 +125,7 @@
   "scripts/toolkit/caller-sync.ts": "ebe25449dc82ac378d932462e1984c7fb50ffd09c189ef3cbdeaf267395a2d6a",
   "scripts/toolkit/caller-tree.ts": "4e583d58f6e40ebe8e8154a119dbd93c269e47e3ce5cad7a614e601c05a0647a",
   "scripts/toolkit/check.ts": "2f72e3340662c4bf1c540643bd15fa3db404c5408437a32fe0969143b4272f6c",
-  "scripts/toolkit/claim-table.ts": "d2261717136ffc3267c1698563829d8e87d8c81aa5e453d6407a4fd46d9cf0de",
+  "scripts/toolkit/claim-table.ts": "15816378d400658dd280fc840940e021fbea7f88d43ad8b7b9c24846bc744e04",
   "scripts/toolkit/claims-lint.ts": "dcec76dfb9e82f443784706fbc7e10baaf822ea2abb50fab223441f00a01aa0e",
   "scripts/toolkit/cleanup-checkpoint.ts": "d3add1f02d4030f50a69deb4586b046470870a54e80ca25ee385b4c12e341d23",
   "scripts/toolkit/cleanup-lanes.ts": "575644b256ceeedd31cb322cfff78bced0a9502fbc7ffbda9f070732f2cf8157",
