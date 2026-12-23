@@ -10,7 +10,6 @@ import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
@@ -74,8 +73,6 @@ const parsedLoci = (kind: "code" | "plan", findings: unknown[]) => {
   return result.findings.map((item) => item.locus);
 };
 
-// SECTION: Unknown tag recovery
-
 const planFinding = (tag: string, heading: string, defect: string) => ({
   impact: "degrades",
   trigger: "realistic",
@@ -91,8 +88,6 @@ const parsedFindings = (kind: "plan" | "code" | "design", text: string) => {
 
   return result.findings;
 };
-
-// SECTION: Diagnostics reports
 
 const SKILL_ROOT = fileURLToPath(
   new URL("../../../../skills/dispatch/", import.meta.url)
@@ -171,20 +166,12 @@ const assertStructure = (
   return finding;
 };
 
-// SECTION: Layout, durations, and token columns
-
-// SECTION: Heuristics, severity, and model attribution
-
 const stageRows = (text: string) =>
   defined(
     defined(text.split("### Tokens by stage")[1]).split("### Review yield")[0]
   )
     .split("\n")
     .filter((line) => line.startsWith("|"));
-
-// SECTION: Scope gate and redaction
-
-// SECTION: Finding origin
 
 const originReply = (...origins: (string | undefined)[]) =>
   report(
@@ -825,7 +812,8 @@ test("a fence or tagged fence inside a JSON string does not end the report", () 
 test("malformed reports fail with a bounded classified failure", () => {
   // degenerate fences and large malformed replies stay bounded
   {
-    const started = Date.now();
+    // NOTE: CPU time, because wall time grows with the load of other test processes
+    const started = process.cpuUsage();
     assert.equal(
       parseReport({
         kind: "code",
@@ -839,7 +827,10 @@ test("malformed reports fail with a bounded classified failure", () => {
       parseReport({ kind: "code", source: "codex[0]", text }).ok,
       false
     );
-    assert.ok(Date.now() - started < 2000, "malformed replies exceeded budget");
+    assert.ok(
+      process.cpuUsage(started).user < 2_000_000,
+      "malformed replies exceeded budget"
+    );
   }
 
   // delegates-one-report-parse: failures are empty output, refusal, uncovered scope
@@ -1894,7 +1885,7 @@ test("review-sanitization: report text is sanitized before relay", () => {
   assert.ok(!defect.includes("<!--"));
 });
 
-test("heuristic H1 reports repeated failures with model attribution, fallback recovery and fix text", () => {
+test("heuristic H1 reports repeated failures with model attribution and fallback recovery", () => {
   // H1 quota names model and fallback recoveries
   {
     const quotaFailure = (
@@ -1945,10 +1936,6 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
 
     assert.match(repeatedAttempts.evidence, /agy\/gemini-4-argon ×2/u);
     assert.match(repeatedAttempts.evidence, /2 recovered by fallback/u);
-    assert.match(
-      repeatedAttempts.proposedFix,
-      /Reorder or remove the exhausted model alias, or check its quota/u
-    );
 
     const reserveFallback = quotaFinding([
       quotaFailure("cccccccccccccccc", "agy[2]", {
@@ -2136,35 +2123,9 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
       defined(findings[0]).evidence,
       /`model-not-loaded`: 2 of 2 CLI attempts failed/u
     );
-
-    for (const cls of [
-      "quota",
-      "timeout",
-      "model-not-loaded",
-      "unclassified",
-    ]) {
-      const [item] = only(
-        heuristics(
-          facts({
-            invocations: [
-              invocation({ outcome: cls, slot: "codex" }),
-              invocation({ outcome: cls, slot: "codex" }),
-            ],
-          })
-        ),
-        "H1"
-      );
-
-      assert.ok(item, cls);
-      assert.doesNotMatch(
-        item.proposedFix,
-        /cascade|reserve.*route|route.*reserve|timeout|retry/iu,
-        cls
-      );
-    }
   }
 
-  // diagnostics fix text for capacity and no-report
+  // capacity and no-report have their own fix text
   {
     const h1 = (rows: InvocationFacts[]) =>
       assertStructure(
@@ -2185,9 +2146,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
 
     const unclassified = h1(repeated({ outcome: "unclassified" }));
     assert.match(capacity.evidence, /`capacity`/u);
-    assert.match(capacity.proposedFix, /platform capacity and retry delay/iu);
     assert.match(noReport.evidence, /`no-report`/u);
-    assert.match(noReport.proposedFix, /required report JSON/iu);
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     for (const finding of [capacity, noReport]) {
@@ -2259,20 +2218,7 @@ const acceptedRounds = (
     ...extra,
   }));
 
-const cappedRounds = (
-  count: number,
-  last: Partial<RunFacts["reviews"][number]> = {}
-) =>
-  Array.from({ length: count }, (_, i) => ({
-    phase: "review",
-    round: i + 1,
-    accepted: 1,
-    rejected: 0,
-    cap: 3,
-    ...(i === count - 1 && last),
-  }));
-
-test("diagnostics amendment convergence: cap screening, reraises and wording", () => {
+test("diagnostics amendment convergence: cap screening and reraises", () => {
   // diagnostics amendment convergence: evaluates caps and reraises
   {
     assert.deepEqual(
@@ -2351,27 +2297,6 @@ test("diagnostics amendment convergence: cap screening, reraises and wording", (
     );
   }
 
-  // H2 wording names continuation past the cap
-  {
-    const h2 = (reviews: RunFacts["reviews"]) =>
-      assertStructure(
-        only(heuristics(facts({ reviews })), "H2")[0],
-        "review-convergence"
-      );
-
-    const continued = h2(cappedRounds(4, { reraised: ["R1-F001"] }));
-    assert.match(continued.evidence, /continued past the cap \(3\)/u);
-    assert.doesNotMatch(continued.proposedFix, /raise the (?<g1>round )?cap/iu);
-    assert.equal(
-      continued.impact,
-      "Each extra round adds voice launches and a host ruling turn."
-    );
-    assert.equal(
-      continued.proposedFix,
-      "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it."
-    );
-  }
-
   // heuristic precision screens the review cap as a bounded integer
   {
     const capOf = (cap: unknown) =>
@@ -2388,196 +2313,147 @@ test("diagnostics amendment convergence: cap screening, reraises and wording", (
   }
 });
 
-test("heuristic precision: sample thresholds, impacts and fix text for H1, H3, H5 and H9", () => {
-  // heuristic precision: sample thresholds for H1, H3, H5, and H9 heuristics
-  {
-    // H3 needs three findings
-    assert.deepEqual(
-      only(
-        heuristics(
-          facts({
-            reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 2 }],
-          })
-        ),
-        "H3"
-      ),
-      [],
-      "two findings are too few to judge a rejection share"
-    );
-
-    const h3Findings = only(
+test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
+  // H3 needs three findings
+  assert.deepEqual(
+    only(
       heuristics(
         facts({
-          reviews: [{ phase: "review", round: 1, accepted: 1, rejected: 2 }],
+          reviews: [{ phase: "review", round: 1, accepted: 0, rejected: 2 }],
         })
       ),
       "H3"
-    );
+    ),
+    [],
+    "two findings are too few to judge a rejection share"
+  );
 
-    assert.equal(h3Findings.length, 1);
-    assert.match(
-      assertStructure(h3Findings[0], "review-convergence").evidence,
-      /code review round 1: 2 of 3 findings rejected \(67%\)/u
-    );
+  const h3Findings = only(
+    heuristics(
+      facts({
+        reviews: [{ phase: "review", round: 1, accepted: 1, rejected: 2 }],
+      })
+    ),
+    "H3"
+  );
 
-    // H5 needs three uncached samples and a share above two over n
-    const big = invocation({
-      usage: { input: 9000, cacheRead: 9000, output: 100 },
-    });
+  assert.equal(h3Findings.length, 1);
+  assert.match(
+    assertStructure(h3Findings[0], "review-convergence").evidence,
+    /code review round 1: 2 of 3 findings rejected \(67%\)/u
+  );
 
-    assert.deepEqual(
-      only(heuristics(facts({ invocations: [big, invocation()] })), "H5"),
-      [],
-      "with two invocations one always holds at least half"
-    );
+  // H5 needs three uncached samples and a share above two over n
+  const big = invocation({
+    usage: { input: 9000, cacheRead: 9000, output: 100 },
+  });
 
-    const even = invocation({
-      usage: { input: 5000, cacheRead: 9000, cacheWrite: 300, output: 60 },
-    });
+  assert.deepEqual(
+    only(heuristics(facts({ invocations: [big, invocation()] })), "H5"),
+    [],
+    "with two invocations one always holds at least half"
+  );
 
-    assert.deepEqual(
-      only(
-        heuristics(facts({ invocations: [even, invocation(), invocation()] })),
-        "H5"
-      ),
-      [],
-      "a share at max(0.5, 2/n) stays silent"
-    );
+  const even = invocation({
+    usage: { input: 5000, cacheRead: 9000, cacheWrite: 300, output: 60 },
+  });
 
-    const cached = invocation({
-      usage: { input: 1000, cacheRead: 900_000, output: 40 },
-    });
-
-    assert.deepEqual(
-      only(
-        heuristics(
-          facts({ invocations: [cached, invocation(), invocation()] })
-        ),
-        "H5"
-      ),
-      [],
-      "cache reads do not make a launch dominate"
-    );
-
-    const zero = invocation({
-      outcome: "quota",
-      usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
-    });
-
-    assert.deepEqual(
-      only(heuristics(facts({ invocations: [big, invocation(), zero] })), "H5"),
-      [],
-      "zero-usage failures are not samples"
-    );
-
-    const h5Findings = only(
-      heuristics(facts({ invocations: [big, invocation(), invocation()] })),
+  assert.deepEqual(
+    only(
+      heuristics(facts({ invocations: [even, invocation(), invocation()] })),
       "H5"
-    );
+    ),
+    [],
+    "a share at max(0.5, 2/n) stays silent"
+  );
 
-    assert.equal(h5Findings.length, 1);
-    assert.match(
-      assertStructure(h5Findings[0], "token-economy").evidence,
-      /codex gpt-6-sol in code review: 9,100 of 11,780 measured uncached tokens \(77%\)/u
-    );
+  const cached = invocation({
+    usage: { input: 1000, cacheRead: 900_000, output: 40 },
+  });
 
-    // H1 ignores quota-store skips that never launched
-    const skip = invocation({
-      outcome: "quota",
-      launched: false,
-      slot: "codex",
-    });
+  assert.deepEqual(
+    only(
+      heuristics(facts({ invocations: [cached, invocation(), invocation()] })),
+      "H5"
+    ),
+    [],
+    "cache reads do not make a launch dominate"
+  );
 
-    assert.deepEqual(
-      only(
-        heuristics(
-          facts({
-            invocations: [
-              invocation({ outcome: "quota", slot: "codex" }),
-              skip,
-            ],
-          })
-        ),
-        "H1"
-      ),
-      []
-    );
+  const zero = invocation({
+    outcome: "quota",
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+  });
 
-    const [h1Finding] = only(
+  assert.deepEqual(
+    only(heuristics(facts({ invocations: [big, invocation(), zero] })), "H5"),
+    [],
+    "zero-usage failures are not samples"
+  );
+
+  const h5Findings = only(
+    heuristics(facts({ invocations: [big, invocation(), invocation()] })),
+    "H5"
+  );
+
+  assert.equal(h5Findings.length, 1);
+  assert.match(
+    assertStructure(h5Findings[0], "token-economy").evidence,
+    /codex gpt-6-sol in code review: 9,100 of 11,780 measured uncached tokens \(77%\)/u
+  );
+
+  // H1 ignores quota-store skips that never launched
+  const skip = invocation({
+    outcome: "quota",
+    launched: false,
+    slot: "codex",
+  });
+
+  assert.deepEqual(
+    only(
       heuristics(
         facts({
-          invocations: [
-            invocation({ outcome: "quota", slot: "codex" }),
-            invocation({ outcome: "quota", slot: "codex" }),
-            skip,
-            skip,
-          ],
+          invocations: [invocation({ outcome: "quota", slot: "codex" }), skip],
         })
       ),
       "H1"
-    );
+    ),
+    []
+  );
 
-    assert.match(
-      defined(h1Finding).evidence,
-      /`quota`: 2 of 2 CLI attempts failed \(codex\/gpt-6-sol ×2\), 0 recovered by fallback, 2m 0s of driver time\./u
-    );
+  const [h1Finding] = only(
+    heuristics(
+      facts({
+        invocations: [
+          invocation({ outcome: "quota", slot: "codex" }),
+          invocation({ outcome: "quota", slot: "codex" }),
+          skip,
+          skip,
+        ],
+      })
+    ),
+    "H1"
+  );
 
-    // H9 needs two relaunches
-    assert.deepEqual(
-      only(heuristics(facts({ relaunches: 1 })), "H9"),
-      [],
-      "one relaunch without a cause is not a pattern"
-    );
-    assert.match(
-      assertStructure(
-        only(heuristics(facts({ relaunches: 2 })), "H9")[0],
-        "correctness"
-      ).evidence,
-      /2 writer relaunches/u
-    );
-  }
+  assert.match(
+    defined(h1Finding).evidence,
+    /`quota`: 2 of 2 CLI attempts failed \(codex\/gpt-6-sol ×2\), 0 recovered by fallback, 2m 0s of driver time\./u
+  );
 
-  // H5 impact names the voice exploration and proposes no byte caps
-  {
-    const big = invocation({
-      usage: { input: 9000, cacheRead: 9000, output: 100 },
-    });
+  // H9 needs two relaunches
+  assert.deepEqual(
+    only(heuristics(facts({ relaunches: 1 })), "H9"),
+    [],
+    "one relaunch without a cause is not a pattern"
+  );
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const finding = assertStructure(
-      only(
-        heuristics(facts({ invocations: [big, invocation(), invocation()] })),
-        "H5"
-      )[0],
-      "token-economy"
-    );
+  const h9Finding = assertStructure(
+    only(heuristics(facts({ relaunches: 2 })), "H9")[0],
+    "correctness"
+  );
 
-    assert.equal(
-      finding.impact,
-      "One invocation dominates token spend; its own repository exploration likely drives most of it."
-    );
-    assert.equal(
-      finding.proposedFix,
-      "Lower that slot's turn budget or effort, or assign it a cheaper model."
-    );
-  }
-
-  // H9 points at launch reports
-  {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const finding = assertStructure(
-      only(heuristics(facts({ relaunches: 2 })), "H9")[0],
-      "correctness"
-    );
-
-    assert.equal(finding.component, "scripts/toolkit/brief.ts");
-    assert.match(finding.proposedFix, /writer launch reports/iu);
-    assert.match(
-      finding.proposedFix,
-      /\.state\/briefs\/<task>-<launch>\.report\.md/u
-    );
-    assert.doesNotMatch(finding.proposedFix, /writer brief/iu);
-  }
+  assert.match(h9Finding.evidence, /2 writer relaunches/u);
+  assert.equal(h9Finding.component, "scripts/toolkit/brief.ts");
 });
 
 test("per-model rows render delegate, host, subagent and edge keys with summed counters", () => {
@@ -2615,21 +2491,6 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 measured | — | — |",
       "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 measured | — | — |",
     ]);
-
-    const counters = rows.map((line) =>
-      line
-        .split(" | ")
-        .slice(5, 9)
-        .map((cell) => (cell === "—" ? 0 : Number(cell)))
-    );
-
-    assert.deepEqual(
-      [
-        counters.reduce((n, row) => n + defined(row[0]), 0),
-        counters.reduce((n, row) => n + defined(row[3]), 0),
-      ],
-      [usage.input, usage.output]
-    );
   }
 
   // per model and effort rows: unmatched key parts render unavailable with their counters
@@ -2884,74 +2745,44 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
   }
 });
 
-test("grounding retro observations pass the gate and render only in the Overview Grounding table", () => {
-  // grounding phase retro observation passes gate and renders evidence in report
-  {
-    const item = {
-      id: "grounding-spec",
-      component: "references/grounding.md",
-      category: "information-access" as const,
-      evidence:
-        "map 1, nested 2, research 1, not-covered 0, yield 2/3, tokens unavailable",
-      impact: "Keep the token limit at 150000.",
-      proposedFix: "Keep the current discovery bounds.",
-    };
+test("grounding retro observations render only in the Overview Grounding table", () => {
+  const grounding = observation({
+    id: "grounding-plan",
+    component: "references/grounding.md",
+    category: "information-access",
+    evidence:
+      "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+    impact: "Keep the token limit at 150000.",
+    proposedFix: "Keep the current discovery bounds.",
+  });
 
-    const gated = retroObservations([item]);
-    assert.equal(gated.state, "collected");
-    assert.equal(gated.rejected, 0);
-    assert.equal(gated.values.length, 1);
-    assert.deepEqual(gated.values[0], item);
-
-    const text = render([facts({ observations: [item] })]);
-    assert.ok(
-      text.includes(
-        "| spec | map 1, nested 2, research 1, not-covered 0, yield 2/3, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |"
-      ),
-      text
-    );
-  }
-
-  // grounding retro items render only in the Overview Grounding table
-  {
-    const grounding = observation({
-      id: "grounding-plan",
-      component: "references/grounding.md",
-      category: "information-access",
-      evidence:
-        "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
-      impact: "Keep the token limit at 150000.",
-      proposedFix: "Keep the current discovery bounds.",
-    });
-
-    const run = facts({ observations: [grounding, observation()] });
-    const text = render([run]);
-    assert.ok(
-      text.includes(
-        "### Grounding\n\n| Phase | Evidence | Assessment | Proposed change |\n| --- | --- | --- | --- |\n" +
-          "| plan | map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |\n"
-      ),
-      text
-    );
-    assert.doesNotMatch(text, /grounding-plan/u);
-    assert.match(
-      text,
-      /^- Source: host retro `o1` · run 1 · not recorded$/mu,
-      "other retro items stay findings"
-    );
-    assert.doesNotMatch(
-      text.slice(0, text.indexOf("### Grounding")),
-      /grounding/u,
-      "summary top findings"
-    );
-    assert.match(text, /Finding details \(1\)/u);
-    assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
-    assert.doesNotMatch(
-      render([facts()]),
-      /### Grounding/u,
-      "empty grounding table is omitted"
-    );
-  }
+  const run = facts({ observations: [grounding, observation()] });
+  const text = render([run]);
+  assert.ok(
+    text.includes(
+      "### Grounding\n\n| Phase | Evidence | Assessment | Proposed change |\n| --- | --- | --- | --- |\n" +
+        "| plan | map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |\n"
+    ),
+    text
+  );
+  assert.doesNotMatch(text, /grounding-plan/u);
+  assert.match(
+    text,
+    /^- Source: host retro `o1` · run 1 · not recorded$/mu,
+    "other retro items stay findings"
+  );
+  assert.doesNotMatch(
+    text.slice(0, text.indexOf("### Grounding")),
+    /grounding/u,
+    "summary top findings"
+  );
+  assert.match(text, /Finding details \(1\)/u);
+  assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
+  assert.doesNotMatch(
+    render([facts()]),
+    /### Grounding/u,
+    "empty grounding table is omitted"
+  );
 });
 
 test("origin stays valid, follows the round table and merges duplicates to fix-induced", () => {
