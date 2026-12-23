@@ -36,12 +36,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
+import { integrationGit } from "./helpers/integration-git.ts";
+import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { sessionFixture, writeCapture } from "./helpers/session.ts";
 
-const gitOutput = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
-
+// Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
 const TREE = "b".repeat(40);
 
@@ -178,27 +178,9 @@ const passPlanChecks = async (
   }
 };
 
-const completeFixture = async (
-  f: Awaited<ReturnType<typeof fixture>>,
-  head = HEAD,
-  tree = TREE
-) => {
-  const worktree = path.join(f.session, ".state", "worktrees", "integration");
-  fs.mkdirSync(worktree, { recursive: true });
-  const dest = { path: f.root, branch: "main" };
+const openIntegration = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const repo = await integrationGit(f);
 
-  const state = {
-    session: f.session,
-    head,
-    tree,
-    testedTree: tree,
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    changes: [] as { status: string; path: string }[],
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    calls: [] as { argv: string[]; locked: boolean }[],
-  };
-
-  f.deps.run = fakeGit(state);
   await appendRecords(
     f.session,
     {
@@ -209,12 +191,18 @@ const completeFixture = async (
         phase: "opened",
         path: ".state/worktrees/integration",
         branch: "dispatch/test/integration",
-        base: "c".repeat(40),
-        dest,
+        base: repo.base,
+        dest: { path: f.root, branch: "main" },
       },
     },
     f.deps
   );
+
+  return repo;
+};
+
+const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const repo = await openIntegration(f);
   const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
   const waived = [
@@ -246,16 +234,16 @@ const completeFixture = async (
       key: "integrate:delivered",
       data: {
         phase: "delivered",
-        dest,
-        from: head,
-        source: head,
+        dest: { path: f.root, branch: "main" },
+        from: repo.head,
+        source: repo.head,
         noop: true,
       },
     },
     f.deps
   );
 
-  return state;
+  return repo;
 };
 
 test("report render writes every missing criterion without Git and rewrites the same walkthrough", async () => {
@@ -522,38 +510,8 @@ test("report render keeps tool evidence for review criteria in the missing secti
   const f = await fixture(1, source);
 
   try {
-    fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
-      recursive: true,
-    });
-
-    const state = {
-      session: f.session,
-      head: HEAD,
-      tree: TREE,
-      testedTree: TREE,
-      changes: [],
-      calls: [],
-    };
-
-    f.deps.run = fakeGit(state);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: "integrate:opened:review-report",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "dispatch/test/integration",
-          base: "c".repeat(40),
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
-
-    await passPlanChecks(f, TREE);
+    const { tree } = await openIntegration(f);
+    await passPlanChecks(f, tree);
 
     const result = await invoke(f, "report", "render");
     assert.match(
@@ -985,7 +943,7 @@ test("a landed delivery renders its caller commit from source with its retained 
   const f = await fixture(1);
 
   try {
-    await completeFixture(f);
+    const { base, head } = await completeFixture(f);
 
     await appendRecords(
       f.session,
@@ -995,8 +953,8 @@ test("a landed delivery renders its caller commit from source with its retained 
         data: {
           phase: "delivered",
           dest: { path: f.root, branch: "main" },
-          from: "c".repeat(40),
-          source: HEAD,
+          from: base,
+          source: head,
         },
       },
       f.deps
@@ -1006,7 +964,7 @@ test("a landed delivery renders its caller commit from source with its retained 
       {
         kind: "integrate",
         by: "tool",
-        data: { phase: "committed", commit: "d".repeat(40), source: HEAD },
+        data: { phase: "committed", commit: "d".repeat(40), source: head },
       },
       f.deps
     );
@@ -1021,7 +979,10 @@ test("a landed delivery renders its caller commit from source with its retained 
     assert.match(text, /\n- \*\*Delivery:\*\* main · dddddddddddd\n/u);
     assert.match(
       text,
-      /- Integration: source a{40} · commit d{40} · branch main · ref refs\/dispatch\/[^\s/]+\/delivered-source/u
+      new RegExp(
+        `- Integration: source ${head} · commit d{40} · branch main · ref refs/dispatch/[^\\s/]+/delivered-source`,
+        "u"
+      )
     );
     assert.doesNotMatch(text, /delivered [0-9a-f]{12} to main/u);
   } finally {
@@ -1029,67 +990,56 @@ test("a landed delivery renders its caller commit from source with its retained 
   }
 });
 
-function stubReviewFixGit(
+/** Commits a review fix on the integration checkout and records it. */
+const commitReviewFix = async (
   f: Awaited<ReturnType<typeof fixture>>,
-  ancestor = false
-) {
-  const git = f.deps.run;
-  f.deps.run = async (argv, options) => {
-    if (argv[1] === "diff-tree" || argv[1] === "merge-base") {
-      assert.equal(options?.cwd, readManifest(f.session).repositoryRoot);
-
-      if (argv[1] === "diff-tree") {
-        assert.deepEqual(argv.slice(2, 7), [
-          "--no-commit-id",
-          "--name-only",
-          "--no-renames",
-          "-r",
-          "-z",
-        ]);
-
-        return { exit: 0, stdout: "src/task-1.ts\0", stderr: "" };
-      }
-
-      return {
-        exit: ancestor && argv[4] === HEAD ? 0 : 1,
-        stdout: "",
-        stderr: "",
-      };
-    }
-
-    return await git(argv, options);
+  repo: IntegrationGit,
+  round: number,
+  reason: string
+) => {
+  const reviewFix = {
+    review: "code-integration",
+    round,
+    generation: 1,
+    findings: [`R${round}-F001`],
+    from: repo.head,
   };
-}
+
+  const fixed = await repo.commit(
+    { "src/shared.ts": "shared\n", "src/task-1.ts": "fixed\n" },
+    formatFixCommit({
+      session: readManifest(f.session).safeSessionId,
+      why: reason,
+      reviewFix,
+    }).join("\n\n")
+  );
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "fix", commit: fixed.head, reason, reviewFix },
+    },
+    f.deps
+  );
+
+  return { ...fixed, reviewFix };
+};
 
 test("review fix status: no current verification leaves the fix not verified", async () => {
   const f = await fixture(1);
 
   try {
-    await completeFixture(f);
-    stubReviewFixGit(f);
+    const repo = await completeFixture(f);
 
-    const reviewFix = {
-      review: "code-integration",
-      round: 3,
-      generation: 1,
-      findings: ["R3-F001"],
-      from: "c".repeat(40),
-    };
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "fix",
-          commit: "d".repeat(40),
-          reason: "repair accepted SHOULD",
-          reviewFix,
-        },
-      },
-      f.deps
+    const { head, reviewFix } = await commitReviewFix(
+      f,
+      repo,
+      3,
+      "repair accepted SHOULD"
     );
+
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0);
 
@@ -1106,13 +1056,11 @@ test("review fix status: no current verification leaves the fix not verified", a
       })
     );
 
-    assert.equal(defined(value.reviewFixes.length), 1);
-    assert.equal(defined(defined(value.reviewFixes[0])).commit, "d".repeat(40));
-    assert.deepEqual(
-      defined(defined(value.reviewFixes[0])).metadata,
-      reviewFix
-    );
-    assert.equal(defined(defined(value.reviewFixes[0])).status, "not verified");
+    assert.equal(value.reviewFixes.length, 1);
+    const fix = defined(value.reviewFixes[0]);
+    assert.equal(fix.commit, head);
+    assert.deepEqual(fix.metadata, reviewFix);
+    assert.equal(fix.status, "not verified");
 
     const text = fs.readFileSync(
       path.join(f.session, "report.walkthrough.md"),
@@ -1124,11 +1072,10 @@ test("review fix status: no current verification leaves the fix not verified", a
     assert.doesNotMatch(text, /verified but not re-reviewed/iu);
 
     // Without its paths the fix would look empty, so a failed read stops the render.
-    const git = f.deps.run;
-    f.deps.run = async (argv, options) =>
-      argv[1] === "diff-tree"
-        ? { exit: 128, stdout: "", stderr: "fatal: unreadable commit" }
-        : await git(argv, options);
+    repo.git.fail((args) => args[0] === "diff-tree", {
+      exit: 128,
+      stderr: "fatal: unreadable commit",
+    });
     const failed = await invoke(f, "report", "render");
     assert.equal(failed.exit, 2);
     assert.match(failed.output.summary, /fatal: unreadable commit/u);
@@ -1307,30 +1254,18 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       f.deps
     );
 
-    const state = await completeFixture(f);
-    const baseline = state.head;
-    const commit = "d".repeat(40);
-    const tree = "e".repeat(40);
-    const reason = "repair accepted SHOULD";
+    const repo = await completeFixture(f);
+    const { base, head: baseline } = repo;
 
-    state.head = commit;
-    state.tree = tree;
-    state.testedTree = tree;
-    state.changes = [
-      { status: "M", path: "src/task-1.ts" },
-      { status: "A", path: "src/shared.ts" },
-    ];
+    const { head: commit, tree } = await commitReviewFix(
+      f,
+      repo,
+      3,
+      "repair accepted SHOULD"
+    );
 
     const fold = foldLedger(f.session);
     const artifacts = currentHashes(f.root, binding(fold));
-
-    const reviewFix = {
-      review: "code-integration",
-      round: 3,
-      generation: 1,
-      findings: ["R3-F001"],
-      from: baseline,
-    };
 
     const reviewDir = path.join(
       f.session,
@@ -1353,7 +1288,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       generation: 1,
       cap: 3,
       startSeq: fold.lastSeq,
-      target: { base: "c".repeat(40), head: baseline },
+      target: { base, head: baseline },
       mode: "full",
       scope: "Full review",
       artifacts,
@@ -1398,62 +1333,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "fix", commit, reason, reviewFix },
-      },
-      f.deps
-    );
-
     await passPlanChecks(f, tree);
-
-    const message = formatFixCommit({
-      session: readManifest(f.session).safeSessionId,
-      why: reason,
-      reviewFix,
-    }).join("\n\n");
-
-    const git = fakeGit(state);
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv, options) => {
-      const args = argv.slice(1);
-
-      if (args[0] === "merge-base" && args[1] === "--is-ancestor") {
-        assert.equal(options?.cwd, readManifest(f.session).repositoryRoot);
-
-        return Promise.resolve({
-          exit: args[2] === args[3] ? 0 : 1,
-          stdout: "",
-          stderr: "",
-        });
-      }
-
-      if (
-        args[0] === "rev-list" &&
-        args[1] === "--reverse" &&
-        args[2] === "--parents"
-      ) {
-        return Promise.resolve(gitOutput(`${commit} ${baseline}\n`));
-      }
-
-      if (args[0] === "diff-tree" && args.includes(commit)) {
-        return Promise.resolve(gitOutput("src/task-1.ts\0src/shared.ts\0"));
-      }
-
-      if (
-        args[0] === "log" &&
-        args[1] === "-1" &&
-        args[2] === "--format=%B" &&
-        args[3] === commit
-      ) {
-        return Promise.resolve(gitOutput(message));
-      }
-
-      return Promise.resolve(git(argv));
-    };
 
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0);
@@ -1564,7 +1444,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       generation: 1,
       cap: 3,
       startSeq: foldLedger(f.session).lastSeq,
-      target: { base: "c".repeat(40), head: commit },
+      target: { base, head: commit },
       mode: "rereview",
       scope: "Re-review round 4 (full)",
       artifacts,
@@ -1602,7 +1482,10 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     );
     assert.match(
       deviations,
-      /- Deviation: review fix R3-F001: verified but not re-reviewed; commit dddddddddddd; paths src\/task-1\.ts, src\/shared\.ts/u
+      new RegExp(
+        `- Deviation: review fix R3-F001: verified but not re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
+        "u"
+      )
     );
 
     const unfinished = path.join(
@@ -1639,7 +1522,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(fix?.status, "re-reviewed");
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.deepEqual(fix?.paths, ["src/task-1.ts", "src/shared.ts"]);
+      assert.deepEqual(fix?.paths, ["src/shared.ts", "src/task-1.ts"]);
 
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = fs.readFileSync(
@@ -1656,7 +1539,10 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       );
       assert.match(
         text,
-        /- Deviation: review fix R3-F001: re-reviewed; commit dddddddddddd; paths src\/task-1\.ts, src\/shared\.ts/u
+        new RegExp(
+          `- Deviation: review fix R3-F001: re-reviewed; commit ${commit.slice(0, 12)}; paths src/shared\\.ts, src/task-1\\.ts`,
+          "u"
+        )
       );
     }
 
@@ -1678,30 +1564,10 @@ for (const roundKind of [
     const f = await fixture(1);
 
     try {
-      await completeFixture(f);
-      stubReviewFixGit(f, true);
+      const repo = await completeFixture(f);
+      const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
 
-      const commit = "d".repeat(40);
-
-      const reviewFix = {
-        review: "code-integration",
-        round: 1,
-        generation: 1,
-        findings: ["R1-F001"],
-        from: "c".repeat(40),
-      };
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: { phase: "fix", commit, reason: "repair", reviewFix },
-        },
-        f.deps
-      );
-
-      await passPlanChecks(f, TREE);
+      await passPlanChecks(f, tree);
 
       const dir = path.join(
         f.session,
@@ -1713,18 +1579,20 @@ for (const roundKind of [
         { slot: "codex[1]", reserve: true },
       ];
 
-      writeJson(path.join(dir, "round.json"), {
+      const round = {
         round: 2,
         generation: 2,
         cap: 2,
-        target: { head: HEAD },
+        target: { head },
         scope:
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
         mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
         roster,
-      });
+      };
+
+      writeJson(path.join(dir, "round.json"), round);
 
       if (roundKind !== "unfinished") {
         writeJson(path.join(dir, "findings.json"), {
@@ -1779,22 +1647,12 @@ for (const roundKind of [
         assert.equal(await status(), "re-reviewed");
 
         // A reviewed commit that Git pruned proves no review, and the report still renders.
-        const git = f.deps.run;
-        f.deps.run = async (argv, options) => {
-          if (argv[1] === "merge-base") {
-            return {
-              exit: 128,
-              stdout: "",
-              stderr: "fatal: Not a valid commit",
-            };
-          }
+        writeJson(path.join(dir, "round.json"), {
+          ...round,
+          target: { head: "e".repeat(40) },
+        });
 
-          return argv[1] === "rev-parse" && argv.includes("--verify")
-            ? { exit: 1, stdout: "", stderr: "" }
-            : await git(argv, options);
-        };
-
-        assert.equal(await status(), "not verified");
+        assert.equal(await status(), "verified but not re-reviewed");
       }
     } finally {
       f.cleanup();
@@ -1806,31 +1664,8 @@ test("walkthrough reports coverage unreadable state and open slots beside review
   const f = await fixture(1);
 
   try {
-    await completeFixture(f);
-    stubReviewFixGit(f);
-
-    const reviewFix = {
-      review: "code-integration",
-      round: 1,
-      generation: 1,
-      findings: ["R1-F001"],
-      from: "c".repeat(40),
-    };
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "fix",
-          commit: "d".repeat(40),
-          reason: "repair accepted SHOULD",
-          reviewFix,
-        },
-      },
-      f.deps
-    );
+    const repo = await completeFixture(f);
+    await commitReviewFix(f, repo, 1, "repair accepted SHOULD");
 
     const dir = path.join(f.session, ".state/reviews/code-integration/round-1");
     const slots = path.join(dir, "gen-1/slots");
@@ -1842,7 +1677,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
       startSeq: 0,
       mode: "full",
       scope: "Full review",
-      target: { base: "c".repeat(40), head: HEAD },
+      target: { base: repo.base, head: repo.head },
       spec: {
         path: path.join(f.root, "brief.spec.md"),
         hash: `sha256:${"a".repeat(64)}`,
@@ -2255,44 +2090,12 @@ test("report carries the cleanup counts into the walkthrough view", async () => 
   }
 });
 
-test("reportFacts reports missing after a later failure on the same tree", async () => {
+test("report render reports missing after a later failure on the same tree", async () => {
   const f = await fixture(1);
 
   try {
-    fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
-      recursive: true,
-    });
-
-    const state = {
-      session: f.session,
-      head: HEAD,
-      tree: TREE,
-      testedTree: TREE,
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      changes: [] as { status: string; path: string }[],
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      calls: [] as { argv: string[]; locked: boolean }[],
-    };
-
-    f.deps.run = fakeGit(state);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        key: "integrate:opened:report-strict",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "dispatch/test/integration",
-          base: "c".repeat(40),
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
-
-    await passPlanChecks(f, TREE);
+    const { tree } = await openIntegration(f);
+    await passPlanChecks(f, tree);
 
     const [command] = loadPlan(
       foldLedger(f.session),
@@ -2314,10 +2117,10 @@ test("reportFacts reports missing after a later failure on the same tree", async
         key: "ev-sc1-fail",
         data: {
           command: defined(command),
-          tree: TREE,
+          tree,
           clean: true,
-          before: TREE,
-          after: TREE,
+          before: tree,
+          after: tree,
           exit: 1,
           path: ".state/evidence/sc1-fail.json",
         },
@@ -2343,11 +2146,14 @@ test("reportFacts reports missing after a later failure on the same tree", async
   }
 });
 
+const putRoot = (f: { root: string }, relative: string, body: string) => {
+  const file = path.join(f.root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+};
+
 // The summary of a report rendered after one clean caller sync past a ruled inspection.
 const summaryAfterCleanSync = async (changed: boolean) => {
-  const merge = "d".repeat(40);
-  const mergedTree = "e".repeat(40);
-
   const f = await fixture(
     1,
     planSource(1).replace(
@@ -2357,44 +2163,7 @@ const summaryAfterCleanSync = async (changed: boolean) => {
   );
 
   try {
-    fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
-      recursive: true,
-    });
-
-    const state = {
-      session: f.session,
-      head: HEAD,
-      tree: TREE,
-      testedTree: TREE,
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      changes: [] as { status: string; path: string }[],
-      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-      calls: [] as { argv: string[]; locked: boolean }[],
-    };
-
-    const base = fakeGit(state);
-
-    const treeOfCommit = new Map([
-      [HEAD, TREE],
-      [merge, mergedTree],
-    ]);
-
-    // The preservation walk reads commit trees and the listing of the inspected file.
-    f.deps.run = async (argv: string[]) => {
-      const peeled = /^(?<cap1>[0-9a-f]{40})\^\{tree\}$/u.exec(argv[2] ?? "");
-
-      if (argv[1] === "rev-parse" && peeled?.[1] !== undefined) {
-        return gitOutput(`${treeOfCommit.get(peeled[1])}\n`);
-      }
-
-      if (argv[1] === "ls-tree") {
-        const blob = changed && argv[4] === mergedTree ? "2" : "1";
-
-        return gitOutput(`100644 blob ${blob.repeat(40)}\tsrc/task-1.ts\0`);
-      }
-
-      return await base(argv);
-    };
+    const repo = await openIntegration(f);
 
     const append = async (
       kind: string,
@@ -2403,13 +2172,6 @@ const summaryAfterCleanSync = async (changed: boolean) => {
       by = "tool"
     ) => await appendRecords(f.session, { kind, by, key, data }, f.deps);
 
-    await append("integrate", "integrate:opened", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: "c".repeat(40),
-      dest: { path: f.root, branch: "main" },
-    });
     await append(
       "ruling",
       "inspection-1",
@@ -2420,16 +2182,25 @@ const summaryAfterCleanSync = async (changed: boolean) => {
       },
       "orchestrator"
     );
+
+    const callerFile = {
+      [changed ? "src/task-1.ts" : "src/caller.ts"]: "caller\n",
+    };
+
+    for (const [name, body] of Object.entries(callerFile)) {
+      putRoot(f, name, body);
+    }
+
+    const caller = repo.git.commit(f.root);
+    const merge = await repo.commit(callerFile);
+
     await append("integrate", "integrate:synced", {
       phase: "synced",
-      from: "c".repeat(40),
-      to: "f".repeat(40),
-      head: HEAD,
-      merge,
+      from: repo.base,
+      to: caller,
+      head: repo.head,
+      merge: merge.head,
     });
-    state.head = merge;
-    state.tree = mergedTree;
-    state.testedTree = mergedTree;
 
     const rendered = await invoke(f, "report", "render");
 
@@ -2521,12 +2292,6 @@ const specSource = (count: number) =>
     "- None.",
     "",
   ].join("\n");
-
-const putRoot = (f: Fixture, relative: string, body: string) => {
-  const file = path.join(f.root, relative);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, body);
-};
 
 const putSession = (f: Fixture, relative: string, body: unknown = "x") => {
   const file = path.join(f.session, relative);

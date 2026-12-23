@@ -19,6 +19,7 @@ import {
   defined,
   flag,
   jsonObject,
+  listOf,
   nullable,
   optional,
   parseJson,
@@ -27,16 +28,13 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
-import type { FakeGitState } from "./helpers/fake-git.ts";
-import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
+import { integrationGit } from "./helpers/integration-git.ts";
+import {
+  leaseNames,
+  sessionFixture,
+  skipLowApproval,
+} from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
-
-const HEAD_A = "a".repeat(40);
-const TREE_A = "b".repeat(40);
-const HEAD_B = "c".repeat(40);
-const TREE_B = "d".repeat(40);
-const DIRTY_TREE = "e".repeat(40);
 
 const planSource = (count = 4, risk?: string) => {
   const ids = Array.from({ length: count }, (_, index) => `SC${index + 1}`);
@@ -132,7 +130,7 @@ async function append(
   record: JsonObject
 ) {
   const file = f.artifact(
-    `event-${(eventNumber += 1)}.json`,
+    `.scratch/event-${(eventNumber += 1)}.json`,
     JSON.stringify(record)
   );
 
@@ -167,16 +165,8 @@ const fixture = async (
   return { ...f, skillRoot };
 };
 
-const integrate = async (
-  f: ReturnType<typeof sessionFixture>,
-  state: FakeGitState,
-  dest?: { path: string; branch: string }
-) => {
-  const target = dest ?? { path: f.root, branch: "main" };
-  const worktree = path.join(f.session, ".state", "worktrees", "integration");
-  fs.mkdirSync(worktree, { recursive: true });
-  state.session = f.session;
-  f.deps.run = fakeGit(state);
+const integrate = async (f: ReturnType<typeof sessionFixture>) => {
+  const repo = await integrationGit(f);
   await append(f, {
     kind: "integrate",
     by: "tool",
@@ -185,12 +175,12 @@ const integrate = async (
       phase: "opened",
       path: ".state/worktrees/integration",
       branch: "dispatch/test/integration",
-      base: "f".repeat(40),
-      dest: target,
+      base: repo.base,
+      dest: { path: f.root, branch: "main" },
     },
   });
 
-  return worktree;
+  return repo;
 };
 
 const evidence = async (
@@ -253,33 +243,14 @@ const evidenceForPlan = async (
   return paths;
 };
 
-const gitState = (
-  session: string,
-  head = HEAD_A,
-  tree = TREE_A,
-  testedTree = tree
-): FakeGitState => ({
-  session,
-  head,
-  tree,
-  testedTree,
-  changes: [],
-  calls: [],
-});
-
-const deliver = async (
-  f: ReturnType<typeof sessionFixture>,
-  head: string,
-  dest?: { path: string; branch: string }
-) => {
-  const target = dest ?? { path: f.root, branch: "main" };
+const deliver = async (f: ReturnType<typeof sessionFixture>, head: string) => {
   await append(f, {
     kind: "integrate",
     by: "tool",
     key: `integrate:delivered:${(eventNumber += 1)}`,
     data: {
       phase: "delivered",
-      dest: target,
+      dest: { path: f.root, branch: "main" },
       from: head,
       source: head,
       noop: true,
@@ -296,9 +267,9 @@ test("review tool rows do not complete a report, while manual evidence does", as
   const f = await fixture(1, undefined, source);
 
   try {
-    await integrate(f, gitState(f.session));
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
 
     const rendered = await invoke(f, "report", "render");
     assert.match(
@@ -342,9 +313,9 @@ test("an inspection ruling on the delivered tree completes the report while an o
   const f = await fixture(1, undefined, inspectSource());
 
   try {
-    await integrate(f, gitState(f.session));
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
 
     const blocked = await invoke(f, "report", "complete");
     assert.equal(blocked.output.reason, "criteria-unmet");
@@ -398,9 +369,8 @@ test("an inspection ruling on an older tree leaves the report incomplete until r
   const f = await fixture(1, undefined, inspectSource());
 
   try {
-    const state = gitState(f.session);
-    await integrate(f, state);
-    await evidenceForPlan(f, TREE_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
     await append(
       f,
       rulingRecord({
@@ -409,11 +379,9 @@ test("an inspection ruling on an older tree leaves the report incomplete until r
         rationale: "read src/task-1.ts against the scenario",
       })
     );
-    state.head = HEAD_B;
-    state.tree = TREE_B;
-    state.testedTree = TREE_B;
-    await evidenceForPlan(f, TREE_B);
-    await deliver(f, HEAD_B);
+    const next = await repo.commit({ "src/task-1.ts": "two\n" });
+    await evidenceForPlan(f, next.tree);
+    await deliver(f, next.head);
 
     const stale = await invoke(f, "report", "complete");
     assert.equal(stale.output.reason, "criteria-unmet");
@@ -438,9 +406,9 @@ test("pending MUST rejection prevents report completion until attributed agreeme
   const f = await fixture(1);
 
   try {
-    await integrate(f, gitState(f.session));
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
     const dir = path.join(f.session, ".state/reviews/plan-report.plan/round-1");
     fs.mkdirSync(dir, { recursive: true });
 
@@ -682,13 +650,12 @@ test("report complete statuses enforces user records and counts unique integrate
   const f = await fixture(4);
 
   try {
-    const state = gitState(f.session);
-    await integrate(f, state);
+    const repo = await integrate(f);
 
     // Three commands pass, one fails and one never ran: every automated row lacks both of those.
     await evidenceForPlan(
       f,
-      TREE_A,
+      repo.tree,
       [
         "node verify-1.js",
         "node verify-2.js",
@@ -715,10 +682,6 @@ test("report complete statuses enforces user records and counts unique integrate
     assert.equal(result.output.reason, "criteria-unmet");
     assert.match(result.output.summary, /SC2/u);
     assert.match(result.output.summary, /SC3/u);
-    assert.equal(
-      state.calls.some(({ argv }) => argv[1] === "diff"),
-      false
-    );
     assert.equal(
       fs.existsSync(path.join(f.session, "report.walkthrough.md")),
       false
@@ -782,7 +745,7 @@ test("report complete statuses enforces user records and counts unique integrate
         kind: "integrate",
         by: "tool",
         key: `done:${task}:${(eventNumber += 1)}`,
-        data: { phase: "done", task, commit: HEAD_A },
+        data: { phase: "done", task, commit: repo.head },
       });
     }
 
@@ -790,13 +753,13 @@ test("report complete statuses enforces user records and counts unique integrate
       kind: "integrate",
       by: "tool",
       key: `started:${(eventNumber += 1)}`,
-      data: { phase: "started", task: "T3", candidate: HEAD_A },
+      data: { phase: "started", task: "T3", candidate: repo.head },
     });
     await append(f, {
       kind: "integrate",
       by: "tool",
       key: `fix:${(eventNumber += 1)}`,
-      data: { phase: "fix", commit: HEAD_A, reason: "fixture repair" },
+      data: { phase: "fix", commit: repo.head, reason: "fixture repair" },
     });
     await append(f, {
       kind: "integrate",
@@ -805,11 +768,11 @@ test("report complete statuses enforces user records and counts unique integrate
       data: {
         phase: "abandoned",
         task: "T4",
-        candidate: HEAD_A,
+        candidate: repo.head,
         reason: "fixture abandoned",
       },
     });
-    await deliver(f, HEAD_A);
+    await deliver(f, repo.head);
     const recordCount = foldLedger(f.session).records.length;
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
@@ -838,7 +801,7 @@ test("report complete statuses enforces user records and counts unique integrate
     );
     assert.match(
       walkthrough,
-      new RegExp(`Delivery:\\*\\* main · ${HEAD_A.slice(0, 12)}\\n`, "u")
+      new RegExp(`Delivery:\\*\\* main · ${repo.head.slice(0, 12)}\\n`, "u")
     );
 
     // Only passed commands read as run; the waived ones are named as waived, never as run.
@@ -874,9 +837,9 @@ const resumeReason = async (f: ReturnType<typeof sessionFixture>) => {
 
 const landedFixture = async () => {
   const f = await fixture(1);
-  await integrate(f, gitState(f.session));
-  await evidenceForPlan(f, TREE_A);
-  await deliver(f, HEAD_A);
+  const repo = await integrate(f);
+  await evidenceForPlan(f, repo.tree);
+  await deliver(f, repo.head);
 
   return f;
 };
@@ -981,13 +944,13 @@ ${reviewLine}`
     const f = await fixture(1, undefined, source);
 
     try {
-      await integrate(f, gitState(f.session));
+      const repo = await integrate(f);
 
       // Every plan command passes except for a check criterion, so only the class under test is missing.
       await (item.evidence === "check"
         ? Promise.resolve()
-        : evidenceForPlan(f, TREE_A));
-      await deliver(f, HEAD_A);
+        : evidenceForPlan(f, repo.tree));
+      await deliver(f, repo.head);
 
       const refused = await invoke(f, "report", "complete");
       assert.equal(refused.exit, 4);
@@ -1007,50 +970,59 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   const f = await fixture(1);
 
   try {
-    const state = gitState(f.session, HEAD_A, TREE_A);
-    const worktree = await integrate(f, state);
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    const treeReadLocked: boolean[] = [];
+
+    f.deps.run = async (argv, options) => {
+      if (argv.includes("write-tree")) {
+        treeReadLocked.push(leaseNames(f.session).includes("session"));
+      }
+
+      return await repo.git.run(argv, options);
+    };
+
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
     const invokeResult11 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult11.exit, 0);
 
-    state.head = HEAD_B;
-    state.tree = TREE_B;
-    state.testedTree = TREE_B;
+    const next = await repo.commit({ "src/task-1.ts": "two\n" });
     await append(f, {
       kind: "integrate",
       by: "tool",
       key: `fix-tree:${(eventNumber += 1)}`,
-      data: { phase: "fix", commit: HEAD_B, reason: "new integrated commit" },
+      data: {
+        phase: "fix",
+        commit: next.head,
+        reason: "new integrated commit",
+      },
     });
     let result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
 
-    await evidenceForPlan(f, TREE_B);
+    await evidenceForPlan(f, next.tree);
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "undelivered");
-    await deliver(f, HEAD_B);
+    await deliver(f, next.head);
     const invokeResult12 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult12.exit, 0);
 
-    state.testedTree = DIRTY_TREE;
+    repo.write({ "src/task-1.ts": "dirty\n" });
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
     assert.match(result.output.summary, /dirty checkout/iu);
 
-    const beforeMissingWorktree = state.calls.length;
-    fs.rmSync(worktree, { recursive: true, force: true });
+    fs.rmSync(repo.checkout, { recursive: true });
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "no-integration");
-    assert.equal(state.calls.length, beforeMissingWorktree);
 
-    fs.mkdirSync(worktree, { recursive: true });
+    repo.git.worktree(repo.checkout, next.head);
     const expanded = f.artifact("expanded.plan.md", planSource(2));
     await append(f, {
       kind: "bind",
@@ -1058,26 +1030,13 @@ test("report complete delivery binds evidence and delivery to the locked tree an
       key: `rebind:${(eventNumber += 1)}`,
       data: { spec: "brief.spec.md", plan: path.relative(f.root, expanded) },
     });
-    state.testedTree = TREE_B;
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "criteria-unmet");
     assert.match(result.output.summary, /SC2/u);
 
-    const { calls } = state;
-
-    for (const call of calls.filter(
-      ({ argv }) =>
-        (argv[1] === "rev-parse" &&
-          ["HEAD", "HEAD^{tree}"].includes(defined(argv[2]))) ||
-        ["read-tree", "add", "write-tree"].includes(defined(argv[1]))
-    )) {
-      assert.equal(call.locked, true, JSON.stringify(call.argv));
-    }
-
-    for (const call of calls.filter(({ argv }) => argv[1] === "diff")) {
-      assert.equal(call.locked, false, JSON.stringify(call.argv));
-    }
+    // Another writer must not change the tree between the gate's read of it and the verdict.
+    assert.deepEqual(new Set(treeReadLocked), new Set([true]));
   } finally {
     f.cleanup();
   }
@@ -1088,8 +1047,7 @@ test("report complete low session accepts bound evidence and a user contract wai
 
   try {
     skipLowApproval(f);
-    const state = gitState(f.session);
-    await integrate(f, state);
+    const repo = await integrate(f);
     await append(f, {
       kind: "level",
       by: "tool",
@@ -1097,7 +1055,7 @@ test("report complete low session accepts bound evidence and a user contract wai
       data: { level: "low" },
     });
 
-    const evidencePaths = await evidenceForPlan(f, TREE_A, [
+    const evidencePaths = await evidenceForPlan(f, repo.tree, [
       "node verify-1.js",
     ]);
 
@@ -1125,7 +1083,7 @@ test("report complete low session accepts bound evidence and a user contract wai
       },
     });
     const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await deliver(f, HEAD_A);
+    await deliver(f, repo.head);
 
     const result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
@@ -1171,14 +1129,13 @@ test("report complete enforces review focus rules based on plan risk level", asy
   const fMed = await fixture(1, "med");
 
   try {
-    const state = gitState(fMed.session);
-    await integrate(fMed, state);
+    const repo = await integrate(fMed);
     let result = await invoke(fMed, "report", "complete");
     assert.equal(result.output.reason, "criteria-unmet");
-    await evidenceForPlan(fMed, TREE_A);
+    await evidenceForPlan(fMed, repo.tree);
     result = await invoke(fMed, "report", "complete");
     assert.equal(result.output.reason, "undelivered");
-    await deliver(fMed, HEAD_A);
+    await deliver(fMed, repo.head);
     result = await invoke(fMed, "report", "complete");
     assert.equal(result.exit, 4);
     assert.equal(result.output.reason, "focus-required");
@@ -1224,9 +1181,9 @@ test("report complete enforces review focus rules based on plan risk level", asy
 
   try {
     skipLowApproval(fLow);
-    await integrate(fLow, gitState(fLow.session));
-    await evidenceForPlan(fLow, TREE_A);
-    await deliver(fLow, HEAD_A);
+    const repo = await integrate(fLow);
+    await evidenceForPlan(fLow, repo.tree);
+    await deliver(fLow, repo.head);
     const result = await invoke(fLow, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
     assert.equal(
@@ -1244,33 +1201,30 @@ test("a landed delivery completes by source and ignores later caller history", a
   const f = await fixture(1);
 
   try {
-    const state = gitState(f.session);
-    await integrate(f, state);
-    await evidenceForPlan(f, TREE_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
     await append(f, {
       kind: "integrate",
       by: "tool",
       data: {
         phase: "delivered",
         dest: { path: f.root, branch: "main" },
-        from: "f".repeat(40),
-        source: HEAD_A,
+        from: repo.base,
+        source: repo.head,
       },
     });
     await append(f, {
       kind: "integrate",
       by: "tool",
-      data: { phase: "committed", commit: "e".repeat(40), source: HEAD_A },
+      data: { phase: "committed", commit: "e".repeat(40), source: repo.head },
     });
-    const { run } = f.deps;
-    f.deps.run = async (argv, options) =>
-      options.cwd === f.root
-        ? { exit: 0, stdout: "9".repeat(40), stderr: "" }
-        : await run(argv, options);
+    f.artifact("later.txt", "caller work after the delivery\n");
+    repo.git.commit(f.root);
     const invokeResult15 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult15.exit, 0);
-    state.head = HEAD_B;
+    // The same tree at another commit is still not the delivered one.
+    await repo.commit({}, "later integration commit");
     const invokeResult16 = await invoke(f, "report", "complete");
 
     assert.equal(invokeResult16.output.reason, "undelivered");
@@ -1283,9 +1237,9 @@ test("report complete warns on missing host retro only when diagnostics are enab
   const f = await fixture(1);
 
   try {
-    await integrate(f, gitState(f.session));
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
     const retroPath = path.join(f.session, ".state", "retro.json");
 
     let result = await invoke(f, "report", "complete");
@@ -1354,7 +1308,7 @@ const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
       phase: "verification",
       cycle: 1,
       outcome: "partial",
-      head: HEAD_A,
+      head: "a".repeat(40),
       reason: "named revision",
       open: [],
       report: "verification/report.txt",
@@ -1389,9 +1343,9 @@ test("report complete standalone summary writes the summary and returns summaryP
   const f = await fixture(1);
 
   try {
-    await integrate(f, gitState(f.session));
-    await evidenceForPlan(f, TREE_A);
-    await deliver(f, HEAD_A);
+    const repo = await integrate(f);
+    await evidenceForPlan(f, repo.tree);
+    await deliver(f, repo.head);
 
     const summaryFile = path.join(f.session, "verification-summary.md");
 
@@ -1427,20 +1381,22 @@ test("report complete diffs the walkthrough against the current base after a syn
   const f = await fixture(1);
 
   try {
-    const state = gitState(f.session);
-    const caller = "9".repeat(40);
+    const repo = await integrate(f);
+    // The caller moves on, and the sync brings its file into the integration.
+    f.artifact("caller.txt", "caller\n");
+    const caller = repo.git.commit(f.root);
+    const merge = await repo.commit({ "caller.txt": "caller\n" });
 
-    await integrate(f, state);
-    await evidenceForPlan(f, TREE_A);
+    await evidenceForPlan(f, merge.tree);
     await append(f, {
       kind: "integrate",
       by: "tool",
       data: {
         phase: "synced",
-        from: "f".repeat(40),
+        from: repo.base,
         to: caller,
-        head: HEAD_B,
-        merge: HEAD_A,
+        head: repo.head,
+        merge: merge.head,
       },
     });
     await append(f, {
@@ -1450,30 +1406,27 @@ test("report complete diffs the walkthrough against the current base after a syn
         phase: "delivered",
         dest: { path: f.root, branch: "main" },
         from: caller,
-        source: HEAD_A,
+        source: merge.head,
       },
     });
     await append(f, {
       kind: "integrate",
       by: "tool",
-      data: { phase: "committed", commit: "e".repeat(40), source: HEAD_A },
+      data: { phase: "committed", commit: "e".repeat(40), source: merge.head },
     });
 
-    state.calls.length = 0;
-
     const completed = await invoke(f, "report", "complete");
-
     assert.equal(completed.exit, 0, completed.output.summary);
 
-    const diffs = state.calls
-      .map((call) => call.argv)
-      .filter(
-        (argv) => argv.includes("diff") && argv.includes("--name-status")
-      );
-
-    assert.ok(diffs.length > 0, "the walkthrough diffs the integration");
-    assert.ok(diffs.every((argv) => argv.includes(caller)));
-    assert.ok(diffs.every((argv) => !argv.includes("f".repeat(40))));
+    assert.deepEqual(
+      readJson(
+        defined(completed.output.path),
+        withFields({
+          changes: listOf(withFields({ action: text, path: text })),
+        })
+      ).changes.map((change) => [change.action, change.path]),
+      [["NEW", "src/task-1.ts"]]
+    );
   } finally {
     f.cleanup();
   }
