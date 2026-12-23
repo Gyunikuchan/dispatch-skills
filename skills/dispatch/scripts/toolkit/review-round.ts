@@ -312,13 +312,13 @@ interface RoundState {
 // SECTION: Shared readers
 
 const captureTarget = async (env: ReviewRoundEnv) =>
-  await captureReviewTarget(
-    env.ctx,
-    env.kind,
-    env.artifact,
-    env.requested,
-    env.target
-  );
+  await captureReviewTarget(env.ctx, {
+    kind: env.kind,
+    artifact: env.artifact,
+    requested: env.requested,
+    target: env.target,
+    spec: env.ctx.values["spec"],
+  });
 
 const rejectionStates = ({ cache }: ReviewRoundEnv) => cache.rejections();
 

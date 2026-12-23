@@ -46,12 +46,11 @@ export interface HandlerContext {
   phases: Phases;
 }
 
-/** Session state and ports without argv, for readers that parse no flag; `values` stays optional for the flags they may still honour. */
+/** Session state and ports without argv, for readers that parse no flag. */
 export type SessionScope = Pick<
   HandlerContext,
   "session" | "manifest" | "deps" | "phases"
-> &
-  Partial<Pick<HandlerContext, "values">>;
+>;
 
 export type Handler = (context: HandlerContext) => Promise<HandlerResult>;
 

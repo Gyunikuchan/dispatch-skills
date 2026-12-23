@@ -700,14 +700,7 @@ describe("contracts and help call table", () => {
         "review=review run",
       ]
     );
-    assert.deepEqual(FLAG_GRAMMAR.get("spec")?.actions, [
-      "review run",
-      "status show",
-    ]);
-    assert.doesNotMatch(
-      String(actionContract("status show")?.arguments),
-      /--spec/u
-    );
+    assert.deepEqual(FLAG_GRAMMAR.get("spec")?.actions, ["review run"]);
     assert.equal(
       HOST_SCOPE,
       "--host is only for delegate run, review run, brief render, brief explorer, brief fix-review-lite, brief orchestrator, brief test-cleanup, worktree create --brief, brief verifier and doctor run"

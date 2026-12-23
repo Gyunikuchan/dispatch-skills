@@ -347,7 +347,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     // Refuse before the zero-round skip so plan/design review never bypasses confirmation.
     const confirmation = confirmGate(
       fold,
-      resolveSpec(ctx.values, fold, manifest.repositoryRoot).hash
+      resolveSpec(ctx.values["spec"], fold, manifest.repositoryRoot).hash
     );
 
     if (!confirmation.allowed) {

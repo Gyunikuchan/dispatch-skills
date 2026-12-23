@@ -44,6 +44,8 @@ import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
 import {
   checkoutReportAttempt,
   entriesOrEmpty,
+  isWholeTargetRound,
+  listRounds,
   readRound,
   readStoredJson,
   reviewDirectory,
@@ -846,7 +848,7 @@ const roundNotes = (notes: ReturnType<typeof repositoryNotes>, round: number) =>
     .map(({ row, reportSeq }) => ({ seq: row.seq, reportSeq }));
 
 /** Closing decisions for a round: per-report suffixed keys. */
-export const closingNotesFor = (fold: Fold, review: string, round: number) =>
+const closingNotesFor = (fold: Fold, review: string, round: number) =>
   roundNotes(repositoryNotes(fold, "changes", review), round);
 
 /** Quoted user rerun decisions for a round, per-report suffixed. */
@@ -855,10 +857,8 @@ export const rerunNotesFor = (fold: Fold, review: string, round: number) =>
 
 // A suffixed note covers only its named report and needs a strictly later
 // note sequence, so an equal-seq report under a reused number stays open.
-export const coversReport = (
-  note: { seq: number; reportSeq: number },
-  seq: number
-) => note.reportSeq === seq && note.seq > seq;
+const coversReport = (note: { seq: number; reportSeq: number }, seq: number) =>
+  note.reportSeq === seq && note.seq > seq;
 
 /** A round is closed only when every content report has a covering decision. */
 export const isReportsClosed = (
@@ -906,6 +906,118 @@ export const rerunGranted = (
   return rerunNotesFor(fold, review, round).some(
     (note) => note.reportSeq === current
   );
+};
+
+/** The started round, or null when it never started or its file is corrupt: neither proves a rerun. */
+const readableRound = (dir: string) => {
+  try {
+    return readRound(dir);
+  } catch (error) {
+    if (error instanceof ToolError && error.reason === "review-corrupt") {
+      return null;
+    }
+
+    throw error;
+  }
+};
+
+/** Whether the round after `round` finalized as the whole-target rerun that the decisions up to `since` asked for. */
+const rerunRan = (reviewDir: string, round: number, since: number) => {
+  const dir = reviewRoundDirectory(reviewDir, round + 1);
+
+  if (!fs.existsSync(reviewFindingsFile(dir))) {
+    return false;
+  }
+
+  const rerun = readableRound(dir);
+  const asked = readableRound(reviewRoundDirectory(reviewDir, round));
+
+  return (
+    rerun !== null &&
+    asked !== null &&
+    isWholeTargetRound(rerun) &&
+    rerun.startSeq >= since &&
+    asked.roster.every(
+      ({ reserve, slot }) =>
+        reserve ||
+        rerun.roster.some((entry) => !entry.reserve && entry.slot === slot)
+    )
+  );
+};
+
+export interface OpenRepositoryChanges {
+  review: string;
+  round: number;
+  reportSeq: number;
+  repositoryChanges?: RepositoryChange[];
+  repositoryCheck?: RepositoryCheckState;
+  rerunPending?: true;
+}
+
+/** The checkout changes that each round of a review reported and no decision settled, merged per round over its attempts and generations. */
+export const openRepositoryChanges = (
+  session: string,
+  fold: Fold,
+  review: string
+): OpenRepositoryChanges[] => {
+  const reviewDir = reviewDirectory(session, review);
+
+  return listRounds(reviewDir).flatMap(({ number: round }) => {
+    const closing = closingNotesFor(fold, review, round);
+    const reruns = rerunNotesFor(fold, review, round);
+
+    const open = contentReports(session, review, round).filter(({ seq }) => {
+      const asked = reruns
+        .filter(({ reportSeq }) => reportSeq === seq)
+        .map((note) => note.seq);
+
+      return (
+        !closing.some((note) => coversReport(note, seq)) &&
+        !(asked.length > 0 && rerunRan(reviewDir, round, Math.max(...asked)))
+      );
+    });
+
+    if (open.length === 0) {
+      return [];
+    }
+
+    const pathsByCwd = new Map<string, Set<string>>();
+
+    for (const { cwd, paths } of open.flatMap(
+      (report) => report.repositoryChanges ?? []
+    )) {
+      pathsByCwd.set(cwd, new Set([...(pathsByCwd.get(cwd) ?? []), ...paths]));
+    }
+
+    const check = open.findLast(
+      (report) => report.repositoryCheck
+    )?.repositoryCheck;
+
+    const reportSeq = Math.max(...open.map((report) => report.seq));
+
+    // Once the next round is final, a rerun that did not satisfy the report leaves only a repository-changes note to close it.
+    const rerunPending =
+      reruns.some((note) => note.reportSeq === reportSeq) &&
+      !fs.existsSync(
+        reviewFindingsFile(reviewRoundDirectory(reviewDir, round + 1))
+      );
+
+    return [
+      {
+        review,
+        round,
+        reportSeq,
+        ...(pathsByCwd.size > 0 && {
+          repositoryChanges: Array.from(pathsByCwd, ([cwd, paths]) => ({
+            cwd,
+            paths: [...paths].toSorted(),
+          })),
+        }),
+        ...(check && { repositoryCheck: check }),
+        ...(rerunPending && { rerunPending }),
+      },
+    ];
+  });
 };
 
 // Rerun admission counts per-report suffixed decisions: the shared

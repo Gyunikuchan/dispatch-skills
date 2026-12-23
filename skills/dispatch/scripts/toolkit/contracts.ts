@@ -88,8 +88,6 @@ export interface ActionContract {
   readonly step?: string;
   /** The boolean flag under which the observation's resume reference joins the result. */
   readonly resumeRef?: string;
-  /** Flags another action's grammar defines that this handler also reads; help omits them, the scope check accepts them. */
-  readonly alsoReads?: readonly string[];
   /** The kind that names this action's diagnostics phase and stage. */
   readonly observedKind?: (
     values: HandlerContext["values"],
@@ -315,7 +313,6 @@ export const ACTION_CONTRACTS = {
     positionals: { min: 0, max: 0, refusal: "status takes no arguments" },
     resumeRef: "resume",
     structured: "resume",
-    alsoReads: ["spec"],
   },
   "lint run": {
     arguments: LINT_RUN_ARGUMENTS,
@@ -384,12 +381,7 @@ const grammarFlags = (grammar: string) =>
   );
 
 const flagGrammar = (
-  contracts: Readonly<
-    Record<
-      string,
-      { readonly arguments: string; readonly alsoReads?: readonly string[] }
-    >
-  >
+  contracts: Readonly<Record<string, { readonly arguments: string }>>
 ): ReadonlyMap<string, FlagGrammar> => {
   const result = new Map<
     string,
@@ -407,20 +399,6 @@ const flagGrammar = (
       } else if (!known.actions.includes(action)) {
         known.actions.push(action);
       }
-    }
-  }
-
-  for (const [action, { alsoReads = [] }] of Object.entries(contracts)) {
-    for (const flag of alsoReads) {
-      const known = result.get(flag);
-
-      if (known === undefined) {
-        throw new Error(
-          `--${flag} is read by ${action} but no grammar defines it`
-        );
-      }
-
-      known.actions.push(action);
     }
   }
 
