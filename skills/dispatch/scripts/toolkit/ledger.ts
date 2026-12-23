@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isRecord, parseJson } from "../lib/json.ts";
+import { isRecord, parseJson, sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
@@ -48,7 +48,6 @@ import {
   IMPACTS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
 import { treeOf, testedTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -167,7 +166,7 @@ const content = (record: RecordInput | LedgerRecord, keep?: unknown) => {
   // A stored bind adds `hashes`, so a retry compares the bound paths.
   const data = record.kind === "bind" ? bindPaths(record.data) : record.data;
 
-  return stableValue({
+  return sortedJson({
     kind: record.kind,
     by: record.by,
     ...(record.quote !== undefined && { quote: record.quote }),
@@ -928,7 +927,7 @@ const prepareRecord = (
       .toSorted();
 
     if (
-      stableValue(artifacts) !== stableValue(approvedArtifacts) ||
+      sortedJson(artifacts) !== sortedJson(approvedArtifacts) ||
       artifacts.some(
         (artifact) =>
           !approvalChain(

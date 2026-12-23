@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
+import { isCount } from "./json.ts";
 import { getSqlite } from "./sqlite.ts";
 
 export interface OpencodeMessage {
@@ -53,15 +54,12 @@ interface OpencodeRow {
   [field: string]: SqlCell;
 }
 
-const token = (value: SqlCell): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
 const optionalToken = (value: SqlCell): number | undefined | false => {
   if (value === null || value === undefined) {
     return undefined;
   }
 
-  return token(value) ? value : false;
+  return isCount(value) ? value : false;
 };
 
 const cap = (value: number | undefined, fallback: number) =>
@@ -197,7 +195,7 @@ const readToolCounts = (
         const cnt = tr["tool_calls"];
 
         // Greatest, not sum: a message copied into both tables has equal counts in each.
-        if (typeof msgId === "string" && token(cnt)) {
+        if (typeof msgId === "string" && isCount(cnt)) {
           counts.set(msgId, Math.max(counts.get(msgId) ?? 0, cnt));
         }
       }
@@ -277,7 +275,7 @@ const buildMessage = (
   const { output } = row;
   const messageDepth = depths.get(sessionId);
 
-  if (messageDepth === undefined || !token(createdMs)) {
+  if (messageDepth === undefined || !isCount(createdMs)) {
     return null;
   }
 
@@ -286,7 +284,7 @@ const buildMessage = (
     return "unrecorded";
   }
 
-  if (!token(input) || !token(output)) {
+  if (!isCount(input) || !isCount(output)) {
     return null;
   }
 
@@ -418,7 +416,7 @@ export const readOpencodeMessages: (
         : {
             userMessageTimes: userRows
               .map((r) => r["time_created"])
-              .filter(token),
+              .filter(isCount),
           }),
       ...(userTexts !== undefined && { userTexts }),
     };

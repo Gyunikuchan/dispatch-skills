@@ -6,6 +6,7 @@ import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
+import { sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -44,7 +45,6 @@ import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
@@ -107,8 +107,8 @@ const verifySeededSession = (
 
     if (
       found === undefined ||
-      stableValue([found.by, found.quote, stored]) !==
-        stableValue([seed.by, seed.quote, seed.data])
+      sortedJson([found.by, found.quote, stored]) !==
+        sortedJson([seed.by, seed.quote, seed.data])
     ) {
       throw mismatch(`${dir} holds a different ${seed.kind} record`);
     }

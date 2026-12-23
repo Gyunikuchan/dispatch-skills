@@ -15,13 +15,13 @@ import type {
   WrapUpEntry,
 } from "./config-types.ts";
 import { errorMessage } from "./fs-ext.ts";
-import { sortedJson } from "./integrity.ts";
 import {
   isCount,
   isNonBlank,
-  isPositiveInt,
+  isPositiveInteger,
   isRecord,
   parseJson,
+  sortedJson,
 } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import { isLevel, LEVELS } from "./level.ts";
@@ -229,7 +229,7 @@ const parseUtility = (
 
   const contextLimit = value["context-limit"];
 
-  if (!isPositiveInt(contextLimit)) {
+  if (!isPositiveInteger(contextLimit)) {
     problems.push(
       `${where}.context-limit must be a positive integer (${HINT}).`
     );
@@ -461,8 +461,8 @@ const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
 
   return (
     Object.keys(entry).every((key) => WRAP_UP_KEYS.has(key)) &&
-    isPositiveInt(floorMs) &&
-    isPositiveInt(softCapMs) &&
+    isPositiveInteger(floorMs) &&
+    isPositiveInteger(softCapMs) &&
     softCapMs >= floorMs &&
     (peerGraceFactor === undefined ||
       (typeof peerGraceFactor === "number" &&
@@ -686,7 +686,7 @@ export const parseConfig = (source: JsonObject) => {
     problems.push(`diagnostics must be a boolean (${HINT}).`);
   }
 
-  if (writeConcurrency !== undefined && !isPositiveInt(writeConcurrency)) {
+  if (writeConcurrency !== undefined && !isPositiveInteger(writeConcurrency)) {
     problems.push(`write-concurrency must be a positive integer (${HINT}).`);
   }
 
@@ -715,7 +715,7 @@ export const parseConfig = (source: JsonObject) => {
 
   const config: DispatchConfig = {
     diagnostics: diagnostics === true,
-    writeConcurrency: isPositiveInt(writeConcurrency)
+    writeConcurrency: isPositiveInteger(writeConcurrency)
       ? writeConcurrency
       : DEFAULT_WRITE_CONCURRENCY,
     reasoning: voices.entries,

@@ -1,5 +1,5 @@
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isNonBlank } from "../lib/json.ts";
+import { isNonBlank, sortedJson } from "../lib/json.ts";
 import {
   integrationLaneState,
   refuseNonCleanupPaths,
@@ -11,7 +11,6 @@ import {
   deleteLaneState,
   resolveCleanup,
 } from "./cleanup-lanes.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { cleanupScope, isCleanupOwned, latestCleanup } from "./evidence.ts";
 import {
   git,
@@ -574,7 +573,7 @@ export const commit = async (ctx: HandlerContext) => {
         );
 
         const intended = stated ? why : cleanupReason(counts);
-        const canonical = stableValue(counts);
+        const canonical = sortedJson(counts);
 
         const commitFree =
           !dirty &&
@@ -684,7 +683,7 @@ export const commit = async (ctx: HandlerContext) => {
         if (
           recorded &&
           reviewFix &&
-          stableValue(recorded) !== stableValue(reviewFix)
+          sortedJson(recorded) !== sortedJson(reviewFix)
         ) {
           refuse("no-changes");
         }

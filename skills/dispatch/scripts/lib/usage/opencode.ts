@@ -1,14 +1,8 @@
+import { isCount } from "../json.ts";
 import { opencodeDataDir, opencodeDbPath } from "../opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "../opencode-db.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
-import {
-  count,
-  jsonLines,
-  note,
-  readErrorReason,
-  row,
-  stageAt,
-} from "./read.ts";
+import { jsonLines, note, readErrorReason, row, stageAt } from "./read.ts";
 import type {
   DiagnosticUsage,
   HostNotes,
@@ -260,7 +254,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
     const rawInput = tokens?.["input"];
     const rawOutput = tokens?.["output"];
 
-    if (!tokens || !count(rawInput) || !count(rawOutput)) {
+    if (!tokens || !isCount(rawInput) || !isCount(rawOutput)) {
       return undefined;
     }
 
@@ -284,7 +278,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
         continue;
       }
 
-      if (!count(value)) {
+      if (!isCount(value)) {
         return undefined;
       }
 

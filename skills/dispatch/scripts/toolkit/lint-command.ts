@@ -1,14 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/json.ts";
+import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
 import { reviewId } from "./domain/ids.ts";
 import { specStatusLine, withSpecApproval } from "./domain/spec.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -162,7 +161,7 @@ const appendLintEdit = async (
         ...details,
       };
 
-      if (stableValue(previous.data) === stableValue(candidate)) {
+      if (sortedJson(previous.data) === sortedJson(candidate)) {
         return {
           value,
           edit: {

@@ -1,12 +1,11 @@
 import path from "node:path";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import { boundModels } from "./bands.ts";
 import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
 import {
   cacheSplit,
-  count,
   counter,
   counters,
   mapCounters,
@@ -516,7 +515,7 @@ const claudeCacheSplit = (
 /** Keeps a cache-write split that adds up to the entry's own total; a split of another total is not its own. */
 const ownCacheSplit = (part: Counters, usage: unknown) => {
   const probe = { ...part };
-  claudeCacheSplit(probe, usage, count);
+  claudeCacheSplit(probe, usage, isCount);
 
   if (
     (probe.cacheWrite5m ?? 0) + (probe.cacheWrite1h ?? 0) ===
@@ -675,7 +674,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
           );
         }
 
-        claudeCacheSplit(part, value, count);
+        claudeCacheSplit(part, value, isCount);
       }
 
       return part ? [{ name, part }] : [];
@@ -735,7 +734,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
 
     out.models = boundModels(rawModels);
 
-    return Object.values(out).some((v) => typeof v === "number" && !count(v))
+    return Object.values(out).some((v) => typeof v === "number" && !isCount(v))
       ? undefined
       : out;
   }
@@ -748,7 +747,7 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
   );
 
   if (out) {
-    claudeCacheSplit(out, event["usage"], count);
+    claudeCacheSplit(out, event["usage"], isCount);
   }
 
   return out;

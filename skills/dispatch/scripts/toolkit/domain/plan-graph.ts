@@ -1,3 +1,4 @@
+import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import { hasBehaviour, isFillerNote } from "./document-lint.ts";
 import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
@@ -514,7 +515,7 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
     } else if (ch === "?") {
       expression += "[^/]";
     } else {
-      expression += ch.replaceAll(/[\\^$.*+?()[\]{}|]/gu, String.raw`\$&`);
+      expression += escapeRegExp(ch);
     }
   }
 

@@ -1,7 +1,13 @@
 import path from "node:path";
 
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isRecord } from "../lib/json.ts";
+import {
+  isCount,
+  isNonBlank,
+  isPositiveInteger,
+  isRecord,
+  sortedJson,
+} from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isUserLevel, LEVELS } from "../lib/level.ts";
 import { ARTIFACT_KINDS } from "./artifacts.ts";
@@ -41,7 +47,6 @@ import {
   RULINGS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { ToolError, clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 
@@ -157,13 +162,7 @@ const integer = check("an integer", isInteger);
 const bool = check("a boolean", (value) => typeof value === "boolean");
 const string = check("a string", isString);
 
-const seq = check(
-  "a non-negative integer",
-  (value): value is number => isInteger(value) && value >= 0
-);
-
-const isPositiveInteger = (value: unknown): value is number =>
-  isInteger(value) && value > 0;
+const seq = check("a non-negative integer", isCount);
 
 const launch = check("a positive ledger seq", isPositiveInteger);
 const positive = check("a positive integer", isPositiveInteger);
@@ -1376,4 +1375,4 @@ const phaseData = (
 };
 
 export const defaultKey = (record: RecordInput): string =>
-  `sha256:${sha256(stableValue({ kind: record.kind, data: record.data }))}`;
+  `sha256:${sha256(sortedJson({ kind: record.kind, data: record.data }))}`;

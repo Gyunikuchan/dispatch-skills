@@ -1,16 +1,9 @@
 import path from "node:path";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount } from "../json.ts";
 import { validSessionId } from "../session.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
-import {
-  count,
-  note,
-  readErrorReason,
-  readTranscript,
-  row,
-  stageAt,
-} from "./read.ts";
+import { note, readErrorReason, readTranscript, row, stageAt } from "./read.ts";
 import type { Row } from "./read.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
@@ -203,7 +196,7 @@ export const collectCopilotUsage: (
     if (
       !hasText(source) ||
       !hasText(id) ||
-      !count(sequence) ||
+      !isCount(sequence) ||
       !Number.isFinite(atMs)
     ) {
       note(notes, "host", "unparsed lines");
@@ -379,11 +372,11 @@ export const collectCopilotUsage: (
     const reasoning = u["reasoningTokens"] ?? 0;
 
     if (
-      !count(input) ||
-      !count(output) ||
-      !count(read) ||
-      !count(write) ||
-      !count(reasoning) ||
+      !isCount(input) ||
+      !isCount(output) ||
+      !isCount(read) ||
+      !isCount(write) ||
+      !isCount(reasoning) ||
       !Number.isSafeInteger(read + write) ||
       read + write > input ||
       reasoning > output
@@ -447,7 +440,7 @@ export const collectCopilotUsage: (
       Number.isFinite(multiplier) &&
       multiplier >= 0;
 
-    const measured = count(nano);
+    const measured = isCount(nano);
 
     const billingCoverage = () => {
       if (measured && status === "complete" && validMultiplier) {

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
+import { isPositiveInteger, isRecord, sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
@@ -82,7 +82,6 @@ import {
   parseReport,
 } from "./domain/report.ts";
 import { isOmittedRating } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
@@ -1756,9 +1755,6 @@ const readRetro = (file: string): RetroRead => {
   }
 };
 
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-
 const aggregateOutcome = (values: (string | undefined)[]) => {
   const known = [
     ...new Set(values.filter((v): v is string => v !== undefined)),
@@ -2169,7 +2165,7 @@ export const sessionFacts = (
   measured.sort(
     (a, b) =>
       (a.capture?.start ?? 0) - (b.capture?.start ?? 0) ||
-      stableValue(a).localeCompare(stableValue(b))
+      sortedJson(a).localeCompare(sortedJson(b))
   );
   const phases = new Map<string, RunFacts["phases"][number]>();
   const phaseBySubject = new Map<string, string>();
@@ -2440,7 +2436,7 @@ export const sessionFacts = (
       ...(row.config !== undefined && { config: row.config }),
     };
 
-    provenance.set(stableValue(snapshot), snapshot);
+    provenance.set(sortedJson(snapshot), snapshot);
   }
 
   const tasks = [

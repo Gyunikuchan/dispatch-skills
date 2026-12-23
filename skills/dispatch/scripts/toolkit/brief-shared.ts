@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { LaunchEntry } from "../lib/config-types.ts";
-import { isNonBlank, isPositiveInt, isRecord } from "../lib/json.ts";
+import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import { hostOsOf, summaryLaunch } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
@@ -220,7 +220,7 @@ export const valueForm = (key: string) => {
 
 /** A JSON number cycle names the same directory as its digit string; any other number stays a number and fails the string check. */
 const cycleText = (value: unknown) =>
-  isPositiveInt(value) ? String(value) : value;
+  isPositiveInteger(value) ? String(value) : value;
 
 const malformed = (key: string) =>
   new ToolError(

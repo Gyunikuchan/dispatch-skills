@@ -3,6 +3,7 @@
 // heading and its first fence; substitution is single-pass over declared names, so undeclared grammar
 // placeholders (`<file>:L<line>`, `<tag>`) pass through and a value's own text is never re-scanned.
 
+import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
 import { FINDING_ID_SOURCE } from "./ids.ts";
 
@@ -175,9 +176,6 @@ export const delegatePrompt = (
 const DEFAULT_SECTION = "Prompt template";
 const SLOT_PATTERN = /<<slot:(?<cap1>[A-Za-z0-9_-]+)>>/gu;
 const VARIABLE_BULLET = /^-\s+`<(?<cap1>[^>]+)>`/u;
-
-const escapeRegExp = (text: string) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 // SECTION: Extraction
 

@@ -1,12 +1,12 @@
 import { sha256 } from "../lib/hash.ts";
-import { stableValue } from "./domain/stable-value.ts";
+import { sortedJson } from "../lib/json.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { validateReviewFix } from "./records.ts";
 import type { ReviewFix } from "./records.ts";
 
 const reviewFixIdentity = (value: ReviewFix) => {
-  const canonical = stableValue(value);
+  const canonical = sortedJson(value);
 
   return {
     digest: `sha256:${sha256(canonical)}`,

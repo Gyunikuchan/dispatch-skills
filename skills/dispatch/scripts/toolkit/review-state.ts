@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isRecord } from "../lib/json.ts";
+import { isPositiveInteger, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
@@ -405,9 +405,6 @@ interface FindingsFileEntry {
 type FindingsFile = Partial<Pick<FindingsValue, "review" | "cause">> & {
   findings: FindingsFileEntry[];
 };
-
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 export const isRoundFile = (value: unknown): value is RoundFile =>
   isRecord(value) &&

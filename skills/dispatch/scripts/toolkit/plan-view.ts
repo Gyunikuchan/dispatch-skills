@@ -3,10 +3,10 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
+import { sortedJson } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
@@ -147,7 +147,7 @@ const stripPositions = (value: unknown): PlanValue => {
 export const taskSection = (plan: ParsedPlan, id: string) => {
   const { task, changes, criteria } = selection(plan, id);
 
-  return `sha256:${sha256(stableValue(stripPositions({ task, changes, criteria })))}`;
+  return `sha256:${sha256(sortedJson(stripPositions({ task, changes, criteria })))}`;
 };
 
 // `*`, a `?` before the end of its token, a brace or square bracket with path text before its opening or after its closing, or a parenthesis next to a slash inside a path; a pair that only wraps a path is punctuation.

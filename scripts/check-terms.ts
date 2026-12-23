@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   closesFence,
   openingFence,
@@ -29,9 +30,6 @@ const ALLOWLISTED_PHRASES =
 
 const DISALLOWED_WORD_FAMILY =
   /(?<!\w)(?:providers?|delegates?|delegated|delegating|delegations?)(?!\w)/giu;
-
-const escapeRegExp = (value: string) =>
-  value.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 const parseGlossaryTable = (source: string): ParsedGlossary => {
   const banned: BannedTerm[] = [];
