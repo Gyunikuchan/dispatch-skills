@@ -8,7 +8,6 @@ import {
   writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { readLaneFailures } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
@@ -29,7 +28,7 @@ import {
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { cleanPlan, cleanSpec, planOf } from "../../helpers/artifacts.ts";
+import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -64,106 +63,6 @@ const inlineNote = (key: string) => ({
 });
 
 describe("toolkit CLI contract", () => {
-  test("test cleanup trailer: clips a multiline reason and recovers the interrupted commit", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const from = "a".repeat(40);
-      const to = "b".repeat(40);
-      const tree = "c".repeat(40);
-
-      const why = `remove\n\t${"x".repeat(77)}😀${"y".repeat(120)}`;
-      const criterion = "SC1";
-      const cleanup = { deleted: 2, merged: 1 };
-      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
-        recursive: true,
-      });
-      f.artifact("mission.spec.md", "# Mission\n");
-      f.artifact(
-        "work.plan.md",
-        planOf(
-          [
-            {
-              id: "T1",
-              title: "Tests",
-              criteria: [criterion],
-              files: ["[MODIFY] tests/step.ts"],
-            },
-          ],
-          { checks: ["node --version"] }
-        )
-      );
-      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-      await recordOpened(f, from);
-
-      const file = path.join(f.root, "test-cleanup.json");
-      fs.writeFileSync(file, JSON.stringify(cleanup));
-
-      let head = from;
-      let message = "";
-
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      f.deps.run = async (argv) => {
-        const args = argv.slice(1);
-        let stdout = "";
-
-        if (args[0] === "rev-parse") {
-          stdout = args[1] === "HEAD" ? head : tree;
-        } else if (args[0] === "rev-list") {
-          stdout = `${head} ${from}`;
-        } else if (args[0] === "diff") {
-          if (head === from || args.includes(from)) {
-            stdout = "tests/step.ts\0";
-          }
-        } else if (args[0] === "commit") {
-          message = args
-            .filter((_, index) => args[index - 1] === "-m")
-            .join("\n\n");
-          head = to;
-        } else if (args[0] === "log") {
-          stdout = message;
-        } else if (args[0] !== "ls-files" && args[0] !== "add") {
-          throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
-        }
-
-        return { exit: 0, stdout, stderr: "" };
-      };
-
-      const args = [
-        "worktree",
-        "commit",
-        "--reason",
-        why,
-        "--test-cleanup",
-        file,
-        "--session",
-        f.session,
-      ];
-
-      assert.equal(
-        await main(args, {
-          ...f.deps,
-          hook: () => {
-            throw new Error("interrupted");
-          },
-        }),
-        2
-      );
-      assert.equal(
-        message.split("\n\n")[0],
-        `fix(dispatch): remove ${"x".repeat(77)}`
-      );
-      f.lines.length = 0;
-      assert.equal(await main(args, f.deps), 0);
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).reason,
-        why
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
   test("commit retries distinguish corrupt correction metadata from completed retries", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -270,11 +169,7 @@ describe("toolkit CLI contract", () => {
       for (const [action, option, value, scope] of [
         [show, "--review-fix", "{}", commit],
         [show, "--review-fix-json", "{}", commit],
-        [show, "--test-cleanup", "{}", commit],
-        [show, "--test-cleanup-json", "{}", commit],
-        [show, "--helper-cleanup", undefined, commit],
         [show, "--native-failed", "a#1=lost", "delegate run"],
-        [show, "--lane-failed", "L1@1=lost", "brief test-cleanup"],
         [show, "--pins", "(all)", "delegate run"],
         [show, "--model", "m", "delegate run"],
         [show, "--effort", "high", "delegate run"],
@@ -283,7 +178,6 @@ describe("toolkit CLI contract", () => {
         [show, "--fix-review-lite", undefined, "lint run"],
         [show, "--no-reuse", undefined, "check run"],
         [show, "--probe", undefined, "doctor run"],
-        [show, "--cleanup", "skip", "ledger append"],
         [show, "--json", "{}", "ledger append"],
         [show, "--message", "deliver", "worktree deliver"],
         [["ledger", "append", "-"], "--resume", undefined, "status show"],
@@ -320,51 +214,6 @@ describe("toolkit CLI contract", () => {
       }
 
       assert.deepEqual(foldLedger(f.session).records, []);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("--helper-cleanup refuses beside --test-cleanup or --review-fix before any write", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const before = foldLedger(f.session).lastSeq;
-      const removal = { deleted: 2, merged: 1 };
-      const payload = f.artifact("cleanup.json", JSON.stringify(removal));
-
-      for (const flags of [
-        ["--test-cleanup", payload],
-        ["--test-cleanup-json", JSON.stringify(removal)],
-        ["--review-fix", payload],
-        ["--review-fix-json", "{}"],
-      ]) {
-        f.lines.length = 0;
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        const exit = await main(
-          [
-            "worktree",
-            "commit",
-            "--reason",
-            "drop helpers",
-            "--helper-cleanup",
-            ...flags,
-            "--session",
-            f.session,
-          ],
-          f.deps
-        );
-
-        assert.equal(exit, 1, flags.join(" "));
-        assert.equal(f.output().reason, "invalid-input", flags.join(" "));
-        assert.match(
-          f.output().summary,
-          /--helper-cleanup is mutually exclusive/u
-        );
-      }
-
-      assert.equal(foldLedger(f.session).lastSeq, before);
     } finally {
       f.cleanup();
     }
@@ -562,6 +411,22 @@ describe("toolkit CLI contract", () => {
         ],
         [["ledger", "append", "-"], "Missing --session"],
         [
+          ["ledger", "append", "-", "--cleanup", "--session", f.session],
+          "Unknown option '--cleanup'",
+        ],
+        [
+          ["worktree", "commit", "--helper-cleanup", "--session", f.session],
+          "Unknown option '--helper-cleanup'",
+        ],
+        [
+          ["worktree", "commit", "--test-cleanup", "--session", f.session],
+          "Unknown option '--test-cleanup'",
+        ],
+        [
+          ["worktree", "commit", "--test-cleanup-json", "--session", f.session],
+          "Unknown option '--test-cleanup-json'",
+        ],
+        [
           ["ledger", "query", "--session", f.session, "--since"],
           "Option '--since",
         ],
@@ -593,6 +458,7 @@ describe("toolkit CLI contract", () => {
       for (const args of [
         ["unknown", "run"],
         ["lint", "unknown"],
+        ["brief", "test-cleanup"],
       ]) {
         f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -741,85 +607,6 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
-  test("lane-failed takes repeatable lane keys, splits at the first equals sign and refuses a malformed, repeated or reasonless key", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const run = async (...pairs: string[]) => {
-        f.lines.length = 0;
-
-        let seen: unknown;
-
-        const exit = await mainWith(
-          [
-            "brief",
-            "test-cleanup",
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-            ...pairs.flatMap((pair) => ["--lane-failed", pair]),
-          ],
-          {
-            ...f.deps,
-            // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-            handler: async (ctx) => {
-              seen = readLaneFailures(ctx).map(({ attempt, reason }) => [
-                attempt,
-                reason,
-              ]);
-
-              return { ok: true, summary: "ok", value: {}, exit: 0 };
-            },
-          }
-        );
-
-        return { exit, seen };
-      };
-
-      assert.deepEqual(await run("L1@1=handle lost", "sweep@3=a=b"), {
-        exit: 0,
-        seen: [
-          ["L1@1", "handle lost"],
-          ["sweep@3", "a=b"],
-        ],
-      });
-      assert.deepEqual(await run(), { exit: 0, seen: [] });
-
-      for (const bad of [
-        ["L1@1"],
-        ["L1@1="],
-        ["=reason"],
-        ["L1=reason"],
-        ["L0@1=reason"],
-        ["L1@0=reason"],
-        ["L1@x=reason"],
-        ["sweep=reason"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const refused = await run(...bad);
-
-        assert.deepEqual(refused, { exit: 1, seen: undefined }, bad.join(" "));
-        assert.equal(f.output().reason, "invalid-input");
-        assert.match(
-          f.output().summary,
-          /--lane-failed must be <lane-id>@<attempt>=<reason>/u
-        );
-      }
-
-      assert.deepEqual(await run("L1@1=first", "L1@1=second"), {
-        exit: 1,
-        seen: undefined,
-      });
-      assert.match(
-        f.output().summary,
-        /--lane-failed names a lane attempt twice/u
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("ledger append takes an inline --json record like a file or stdin", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -890,16 +677,6 @@ describe("toolkit CLI contract", () => {
           /accepts only one input form/u,
         ],
         ["no source", [], /ledger append record requires input/u],
-        [
-          "--cleanup with --json",
-          ["--json", json, "--cleanup", "skip"],
-          /^--cleanup requires stdin$/u,
-        ],
-        [
-          "--cleanup with a file",
-          [file, "--cleanup", "skip"],
-          /^--cleanup requires stdin$/u,
-        ],
         [
           "malformed --json",
           ["--json", "{bad"],
@@ -1062,11 +839,6 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
       })
     );
 
-    const cleanupValues = f.artifact(
-      "cleanup.json",
-      JSON.stringify({ base: "a".repeat(40), integrationPath: "integration" })
-    );
-
     const orchestratorValues = f.artifact(
       "orchestrator.json",
       JSON.stringify({
@@ -1087,7 +859,6 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
       ["delegate", "run", q],
       ["brief", "render", "T1"],
       ["brief", "explorer", values],
-      ["brief", "test-cleanup", cleanupValues],
       ["brief", "verifier", values],
       ["brief", "orchestrator", orchestratorValues],
     ];
@@ -1747,46 +1518,6 @@ test("doctor run --probe reports probe-failed without the subprocess text", asyn
   }
 });
 
-test("only the cleanup command may write a cleanup checkpoint", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const checkpoint = async (mode: string) => {
-      f.lines.length = 0;
-
-      return await main(
-        ["ledger", "append", "-", "--cleanup", mode, "--session", f.session],
-        {
-          ...f.deps,
-          readStdin: () => JSON.stringify({ head: "a".repeat(40) }),
-        }
-      );
-    };
-
-    assert.equal(await checkpoint("skip"), 4);
-    assert.equal(await checkpoint("zero"), 1);
-    assert.match(f.output().summary, /^Cleanup requires --cleanup skip/u);
-
-    const note = {
-      kind: "note",
-      by: "tool",
-      key: `test-cleanup:skip:1:${"a".repeat(40)}`,
-      data: { text: "handwritten" },
-    };
-
-    const append = async (key: string) =>
-      await main(["ledger", "append", "-", "--session", f.session], {
-        ...f.deps,
-        readStdin: () => JSON.stringify({ ...note, key }),
-      });
-
-    assert.equal(await append(note.key), 1);
-    assert.equal(await append("test-cleanup:skip"), 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("worktree deliver refuses a missing, blank or unreadable commit message before any record", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2313,87 +2044,6 @@ const kinds = (f: ReturnType<typeof sessionFixture>) =>
   foldLedger(f.session).records.map((row) => row.kind);
 
 describe("refusals before any Git write", () => {
-  const TWO_TASK_PLAN = planOf([
-    {
-      id: "T1",
-      title: "First",
-      criteria: ["SC1"],
-      files: ["[MODIFY] src/file.ts"],
-    },
-    {
-      id: "T2",
-      title: "Second",
-      criteria: ["SC2"],
-      files: ["[NEW] src/other.ts"],
-    },
-  ]);
-
-  // A bound plan and no integration record: a check run that passes its refusals opens the integration worktree.
-  const bound = async () => {
-    const f = sessionFixture({ memory: true });
-
-    f.artifact("work.spec.md", "# Spec\n");
-    f.artifact("work.plan.md", TWO_TASK_PLAN);
-    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
-
-    return f;
-  };
-
-  test("worktree commit --helper-cleanup refuses an unreadable bound plan before it commits", async () => {
-    const f = await bound();
-
-    try {
-      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
-        recursive: true,
-      });
-      await recordOpened(f, "a".repeat(40));
-      fs.rmSync(path.join(f.root, "work.plan.md"));
-
-      const calls: string[][] = [];
-
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      f.deps.run = async (argv) => {
-        calls.push(argv);
-
-        if (argv.slice(1).join(" ") === "rev-parse HEAD") {
-          return { exit: 0, stdout: "a".repeat(40), stderr: "" };
-        }
-
-        if (argv[1] === "diff") {
-          return { exit: 0, stdout: "tests/old.test.ts\0", stderr: "" };
-        }
-
-        if (argv[1] === "ls-files") {
-          return { exit: 0, stdout: "", stderr: "" };
-        }
-
-        throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
-      };
-
-      const refused = await call(f, [
-        "worktree",
-        "commit",
-        "--helper-cleanup",
-        "--reason",
-        "drop",
-      ]);
-
-      assert.equal(refused.exit, 1);
-      assert.equal(refused.output.reason, "invalid-input");
-      assert.match(
-        refused.output.summary,
-        /^--helper-cleanup needs a readable bound plan: /u
-      );
-      assert.ok(
-        calls.every((argv) => argv[1] !== "add" && argv[1] !== "commit"),
-        JSON.stringify(calls)
-      );
-      assert.deepEqual(kinds(f), ["bind", "integrate"]);
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("worktree create needs --host with --brief and refuses it without", async () => {
     const f = sessionFixture({ memory: true });
 

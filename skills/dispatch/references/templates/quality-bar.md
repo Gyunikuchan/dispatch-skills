@@ -12,7 +12,7 @@
 
 - Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
 
-<!-- for: writer,cleanup,verifier -->
+<!-- for: writer,verifier -->
 
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
 
@@ -76,7 +76,7 @@
 
 - **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
 
-<!-- for: writer,cleanup -->
+<!-- for: writer -->
 
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 
@@ -108,9 +108,9 @@
 
 <!-- for: writer -->
 
-- **testing** — A durable test costs upkeep on every change, so keep one only for behaviour a REQ, DEC, doc or past defect requires, with an oracle from the requirement (exact, else a property or tolerance) that fails on broken behaviour and survives refactors, a positive case for each never-happens assertion and the error type callers branch on, not wording. Write exploratory tests freely; leave pruning, merging and downgrades to post-integration test cleanup.
+- **testing** — A durable test costs upkeep on every change, so keep one only for behaviour a REQ, DEC, doc or past defect requires, with an oracle from the requirement (exact, else a property or tolerance) that fails on broken behaviour and survives refactors, a positive case for each never-happens assertion and the error type callers branch on, not wording. Before you reply, delete each test you wrote in this task that does not meet this bullet.
 
-<!-- for: code,cleanup -->
+<!-- for: code -->
 
 - **testing** — A durable test costs run time, tokens and upkeep on every change, so it stays only through four gates:
   1. Contract: it observes behaviour (returns, errors, persisted state, effects) some consumer, internal included, relies on, traced to a REQ, DEC, doc or past defect.
@@ -118,17 +118,13 @@
   3. Oracle: requirement-derived (exact, else a property or tolerance); fails on broken behaviour, survives refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
   4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or transitions.
 
-<!-- for: code,writer,cleanup -->
+<!-- for: code,writer -->
 
 - Shape: each layer up costs more on every run, so test one case per equivalence class and boundary at the cheapest layer that observes it (logic > unit > integration > end-to-end); merge only within one consumer scenario. Prefer typed boundary fakes proved by shared contract checks, and state over call counts; amortize setup at the highest level. Add no browser/E2E harness to a repository lacking one; if setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
 
-<!-- for: code,cleanup -->
+<!-- for: code -->
 
 - Prune: the burden is on the test: without one line of gate evidence, delete, merge or downgrade it. Failure classes: tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect, same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, auth, persistence or protocol boundaries. A test a plan check selects meets the same bar. Strengthen weak oracles; flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
-
-<!-- for: cleanup -->
-
-- Naming: behaviour outlives code, so name tests, describe blocks, files, comments, headers and fixtures for it.
 
 ## plan
 

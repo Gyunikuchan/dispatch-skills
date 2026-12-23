@@ -64,11 +64,6 @@ const recheck = (cycle: number, head: string, reason = "re-check"): Row => [
   { phase: "verification-recheck", cycle, head, reason },
 ];
 
-const helperCleanup = (commit: string): Row => [
-  "integrate",
-  { phase: "helper-cleanup", commit, reason: "removed a test helper" },
-];
-
 const proofAt = (cycle: number, head: string, extra: JsonObject = {}): Row =>
   verification("proved", cycle, { head, ...extra });
 
@@ -323,26 +318,6 @@ test("late fix fold reads a covers list of another tree without an opening and o
         verification("partial", 2, { target: "other" })
       )
     ).warnings.other,
-    []
-  );
-});
-
-// SECTION: zero-count cleanup
-test("late fix fold never reads a zero-count test-cleanup record as a fix", () => {
-  assert.deepEqual(
-    lateFixes(
-      ledger(opened(), verification("proved", 1), [
-        "integrate",
-        {
-          phase: "test-cleanup",
-          from: A,
-          fromTree: A,
-          to: B,
-          deleted: 0,
-          merged: 0,
-        },
-      ])
-    ).fixes,
     []
   );
 });
@@ -832,24 +807,6 @@ test("re-check closes only at the latest head that a later record advanced, else
       ],
       D,
     ],
-    [
-      [
-        [
-          "integrate",
-          {
-            phase: "test-cleanup",
-            from: B,
-            fromTree: B,
-            to: E,
-            deleted: 0,
-            merged: 0,
-          },
-        ],
-      ],
-      E,
-    ],
-    [[helperCleanup(D)], D],
-    [[fix(C), helperCleanup(D)], D],
     [[ruling(`late-fix:${C}`, "unaffected")], B],
   ];
 
@@ -1005,11 +962,9 @@ test("current proof reads a ruling on another tree through the verification subj
   );
 });
 
-test("late fix fold reads neither a re-check nor a helper cleanup as a fix or a proof window", () => {
+test("late fix fold reads no re-check as a fix or a proof window", () => {
   assert.deepEqual(
-    states(
-      ledger(opened(), proofAt(1, A), helperCleanup(B), recheck(2, B), fix(C))
-    ),
+    states(ledger(opened(), proofAt(1, A), recheck(2, B), fix(C))),
     [[C, "unaddressed"]]
   );
 

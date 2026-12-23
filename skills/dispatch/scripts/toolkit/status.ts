@@ -2,7 +2,6 @@ import fs from "node:fs";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
-import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
@@ -53,7 +52,7 @@ import {
   rowsOf,
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { completionNote, testCleanupView } from "./report.ts";
+import { completionNote } from "./report.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";
@@ -385,7 +384,6 @@ export const statusReport = async (
     reviews,
     recordCount: fold.records.length,
     ...(openRepositoryChanges.length > 0 && { openRepositoryChanges }),
-    testCleanup: testCleanupView(fold),
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
     verificationWarnings: {
       integration: proofWarnings(fold, "integration"),
@@ -425,7 +423,6 @@ export const RESUME_ROUTES = {
   },
   "focus-required": { next: "continue", action: "ledger append" },
   "verification-pending": { next: "continue", action: "brief verifier" },
-  "cleanup-pending": { next: "continue", action: "test-cleanup" },
   "review-pending": { next: "review", action: "review run" },
   // integration ended
   "sync-conflict": { next: "inspect", action: "worktree deliver" },
@@ -464,11 +461,6 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   owedLite?: OwedRound;
-  openLanes?: Extract<
-    Awaited<ReturnType<typeof resumeLanes>>,
-    { openLanes: unknown }
-  >["openLanes"];
-  cleanup?: "checkpoint" | "unbound";
   /** A `writer-open` row whose worktree is clean at its base with no report file. */
   untouched?: true;
   increments?: readonly IncrementEntry[];
@@ -776,19 +768,13 @@ const syncHasConflict = async (
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
 export const resumeStatus = async (ctx: SessionScope) => {
   const { session, manifest, deps } = ctx;
-  let cleanup: ResumeView["cleanup"];
   let postFold: Fold | undefined;
 
   const result = (
     reason: ResumeReason,
     options: Pick<
       ResumeView,
-      | "round"
-      | "evidence"
-      | "increments"
-      | "owedLite"
-      | "openLanes"
-      | "untouched"
+      "round" | "evidence" | "increments" | "owedLite" | "untouched"
     > & {
       task?: string;
       action?: string;
@@ -812,7 +798,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
         reason,
         ...(action !== undefined && { action }),
         ...fields,
-        ...(cleanup && { cleanup }),
         ...(postFold && compactLateFixes(postFold)),
       },
       ...(recoverySelection !== undefined && { recoverySelection }),
@@ -895,8 +880,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return step ? reviewResult(step) : result("approval-pending");
     }
 
-    cleanup = "unbound";
-
     if (integrationClosed(fold)) {
       return result("closed");
     }
@@ -960,10 +943,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("state-unreadable");
     }
 
-    if (await hasCleanupCheckpoint(fold, deps, cwd, head)) {
-      cleanup = "checkpoint";
-    }
-
     if (!derived.plan) {
       return result("state-unreadable");
     }
@@ -1023,13 +1002,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
         )
       ) {
         return result("checks-pending");
-      }
-
-      if (cleanup !== "checkpoint") {
-        return result(
-          "cleanup-pending",
-          await resumeLanes(session, fold, deps, cwd, head)
-        );
       }
 
       // A verifier that is out runs beside the review, so only a missing one comes first.

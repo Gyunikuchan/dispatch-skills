@@ -880,7 +880,7 @@ test("report render states the plan risk tier alone when its Risk field has no e
   }
 });
 
-test("review fix status: completed re-review retains earlier fixes and their paths after cleanup", async () => {
+test("review fix status: completed re-review retains earlier fixes and their paths", async () => {
   const f = await fixture(1);
 
   try {
@@ -1464,48 +1464,6 @@ test("report render lists every other report of the verification records once an
     assert.equal(text.split("[verification/2/report.txt]").length, 2);
     assert.equal(text.split("[verification/1/report.txt]").length, 2);
     assert.ok(!text.includes("notes.txt"));
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("report carries the cleanup counts into the walkthrough view", async () => {
-  const f = await fixture();
-
-  try {
-    await completeFixture(f);
-
-    const cleanupFrom = "d".repeat(40);
-    const cleanupCommit = "f".repeat(40);
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "test-cleanup",
-          from: cleanupFrom,
-          fromTree: TREE,
-          to: cleanupCommit,
-          deleted: 1,
-          merged: 0,
-        },
-      },
-      f.deps
-    );
-
-    const invokeResult3 = await invoke(f, "report", "render");
-
-    assert.equal(invokeResult3.exit, 0);
-
-    const text = fs.readFileSync(
-      path.join(f.session, "report.walkthrough.md"),
-      "utf-8"
-    );
-
-    assert.ok(text.includes("- **Test cleanup:** deleted 1 · merged 0 tests"));
-    assert.ok(!text.includes(cleanupFrom.slice(0, 12)));
   } finally {
     f.cleanup();
   }

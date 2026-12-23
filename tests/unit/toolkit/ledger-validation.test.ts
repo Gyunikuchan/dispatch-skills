@@ -223,14 +223,6 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
         },
         { phase: "fix", commit, reason: "Review repair" },
         {
-          phase: "test-cleanup",
-          from: commit,
-          fromTree: commit,
-          to: commit,
-          deleted: 1,
-          merged: 0,
-        },
-        {
           phase: "deliver-started",
           dest,
           from: commit,
@@ -1785,6 +1777,11 @@ test("a malformed data error names the allowed fields of the kind within the sum
       [[], /^data is invalid; expected an object/u],
       [{}, /^data\.phase is invalid; expected one of /u],
       [{ phase: "unknown" }, /^data\.phase is invalid; expected one of /u],
+      [{ phase: "test-cleanup" }, /^data\.phase is invalid; expected one of /u],
+      [
+        { phase: "helper-cleanup" },
+        /^data\.phase is invalid; expected one of /u,
+      ],
     ] as const) {
       assert.throws(
         () => validateRecord({ kind, by: "tool", data }),
@@ -1837,53 +1834,6 @@ test("a malformed data error names the allowed fields of the kind within the sum
           Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
           String(Buffer.byteLength(failure.message, "utf-8"))
         );
-
-        return true;
-      }
-    );
-  }
-});
-
-test("test-cleanup records hold their two counts and refuse any other field", () => {
-  const git = "a".repeat(40);
-
-  const base = {
-    phase: "test-cleanup",
-    from: git,
-    fromTree: git,
-    to: git,
-    deleted: 1,
-    merged: 0,
-  };
-
-  for (const extra of [{}, { reason: "test cleanup: deleted 1, merged 0" }]) {
-    assert.doesNotThrow(() =>
-      validateRecord({
-        kind: "integrate",
-        by: "tool",
-        data: { ...base, ...extra },
-      })
-    );
-  }
-
-  for (const [patch, field] of [
-    [{ extra: ["SC1"] }, /extra/u],
-    [{ deleted: undefined }, /deleted/u],
-    [{ merged: -1 }, /merged/u],
-    [{ merged: "0" }, /merged/u],
-  ] as const) {
-    assert.throws(
-      () =>
-        validateRecord({
-          kind: "integrate",
-          by: "tool",
-          data: { ...base, ...patch },
-        }),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, field);
 
         return true;
       }

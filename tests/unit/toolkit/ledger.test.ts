@@ -6,14 +6,12 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecords,
   assertHandWritten,
   withLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import { ledgerAppend } from "../../../skills/dispatch/scripts/toolkit/ledger-command.ts";
 import {
   currentHashes,
   foldLedger,
@@ -618,32 +616,6 @@ test("severity correction and missing-bind approval rejections include current s
         }
       );
     }
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("cleanup checkpoint refusal names the brief that appends the skip", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await assert.rejects(
-      ledgerAppend({
-        session: f.session,
-        manifest: readManifest(f.session),
-        args: ["-"],
-        values: { cleanup: "skip" },
-        deps: { ...f.deps, readStdin: () => "{}" },
-        phases: {},
-      }),
-      (error) => {
-        const failure = narrow(error, refusal);
-        assert.equal(failure.reason, "invalid-input");
-        assert.match(failure.message ?? "", /brief test-cleanup/u);
-
-        return true;
-      }
-    );
   } finally {
     f.cleanup();
   }

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- `implement` no longer runs a test cleanup stage: once the plan checks pass, verification and code review start at once, with no cleanup worker or extra check run. Writers now delete their own tests that miss the testing bar, and code review enforces it.
 - Verification now runs the verifications that your repository's rule files ask for in ordinary prose, such as a clean implementation or rules that do not contradict each other, and reports each one. A check proved by reading that names no requirement no longer makes the outcome `partial`.
 - The doctor report shows the utility tier's reading budget in KB, so your agent no longer converts the token limit itself.
 - With diagnostics on, `diagnostics render` and `report complete` now name each refused retro note with its reason and the accepted form, so your agent can repair it.
@@ -13,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With diagnostics on, the report now flags a review that kept patching after three step-back warnings in a row, and tells your agent to rewrite the cause instead.
 - Dispatch now finds the Codex CLI inside the VS Code Insiders, VS Code Server and Cursor extension, as it does for Claude. It no longer looks in the Antigravity, OpenCode and Copilot extensions, which hold no CLI.
 - With diagnostics on, writers, explorers and verifier leads may report up to two lines of Dispatch friction in their replies.
-- **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt.
+- **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt. It also removes `brief test-cleanup`, `worktree commit --test-cleanup`, `--test-cleanup-json`, `--helper-cleanup` and `ledger append --cleanup`, and can no longer read a session that recorded a cleanup.
 - Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, a slot that an interrupted call left open no longer hides the fallback notes of the other slots, and your agent can correct the severity of a finding from a commit-range review.
 - Fixes in delivery: a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, `report render` works after Git has pruned a reviewed commit, and a verification row with a misspelled requirement ID counts toward the outcome of a design increment.
 - Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, a changed code fence in a change note marks the writer launch as out of date, and an edit to a `Review:` line updates the task.

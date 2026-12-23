@@ -27,21 +27,16 @@ test("clips a plain-fix header to 100 characters and recovers it from the clippe
   assert.equal(isFix(`${header}\n\n${trailer}`, "s1", why), true);
 });
 
-test("reads the data of its own messages back, a damaged cleanup trailer as no counts, and no other message", () => {
-  const cleanup = { deleted: 2, merged: 1 };
-
+test("reads the data of its own messages back and no other message", () => {
   const message = formatFixCommit({
     session: "s1",
     why: "drop stale tests",
-    cleanup,
   }).join("\n\n");
 
   assert.deepEqual(parseFixCommit(message), {
     session: "s1",
     reason: "drop stale tests",
-    cleanup: '{"deleted":2,"merged":1}',
   });
-  assert.equal(parseFixCommit(`${message}!`)?.cleanup, "");
   assert.equal(parseFixCommit("fix(dispatch): by hand"), undefined);
   assert.equal(parseFixCommit("chore: other\n\nDispatch-Fix: s1"), undefined);
 });

@@ -28,18 +28,15 @@ export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   return value;
 };
 
-/** The `<key>=<reason>` values of a repeatable flag, split at the first `=`; the reason keeps the evidence of a native failure. A key must match `valid`. */
-export const readFailures = (
-  ctx: Pick<PayloadInput, "values">,
-  flag: string,
-  shape: string,
-  valid = /./u
+/** The `--native-failed '<attempt>=<reason>'` values, split at the first `=`; the reason keeps the evidence of a native failure. */
+export const readNativeFailures = (
+  ctx: Pick<PayloadInput, "values">
 ): NativeFailure[] =>
-  [ctx.values[flag] ?? []].flat().map((entry) => {
+  [ctx.values["native-failed"] ?? []].flat().map((entry) => {
     const usage = new ToolError(
       1,
       "invalid-input",
-      `--${flag} must be ${shape}`
+      "--native-failed must be <attempt>=<reason>"
     );
 
     if (typeof entry !== "string") {
@@ -50,7 +47,7 @@ export const readFailures = (
     const attempt = entry.slice(0, separator).trim();
     const rawReason = entry.slice(separator + 1).trim();
 
-    if (separator <= 0 || !valid.test(attempt) || !rawReason) {
+    if (separator <= 0 || !attempt || !rawReason) {
       throw usage;
     }
 
@@ -63,9 +60,6 @@ export const readFailures = (
       reasonHash,
     };
   });
-
-export const readNativeFailures = (ctx: Pick<PayloadInput, "values">) =>
-  readFailures(ctx, "native-failed", "<attempt>=<reason>");
 
 export interface DirectFieldSpec {
   readonly flag: string;

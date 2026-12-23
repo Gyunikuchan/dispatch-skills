@@ -46,5 +46,5 @@ const TEST_PATH =
 
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 
-// Paths under these segments are test support files, which test cleanup may edit like test files.
+// Paths under these segments are test support files, which the late-fix rules treat like test files.
 export const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;

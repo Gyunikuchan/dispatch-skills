@@ -295,7 +295,7 @@ test("each verb guide links the quality-bar sections of the work it covers", () 
   for (const [guide, kinds] of Object.entries({
     plan: ["plan"],
     design: ["design"],
-    implement: ["cleanup", "code"],
+    implement: ["code"],
     review: ["plan", "design", "code"],
   } satisfies Record<string, (keyof typeof qualitySections)[]>)) {
     const linked = links(referenceDoc(`verbs/${guide}`));

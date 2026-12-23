@@ -50,11 +50,11 @@ const SHARED_LINES = [
   "## shared",
   "<!-- for: all -->",
   "- Precedence: precedence.",
-  "<!-- for: writer,cleanup,verifier -->",
+  "<!-- for: writer,verifier -->",
   "- Writer clause: writer-side text.",
   "<!-- for: code,plan,design -->",
   "- Reviewer clause: reviewer-side text.",
-  "<!-- for: writer,cleanup -->",
+  "<!-- for: writer -->",
   "- Git rule: no writes.",
   "<!-- for: code,plan,design,writer -->",
   "- Altitude shared. Check <!-- slot:document-layers -->the layers link<!-- /slot:document-layers --> tail.",
@@ -64,12 +64,12 @@ const SHARED_LINES = [
 
 const TESTING_LINES = [
   "## testing",
-  "<!-- for: code,writer,cleanup -->",
+  "<!-- for: code,writer -->",
   "- **testing** — Testing gates.",
   "  1. Gate one.",
   "<!-- for: writer -->",
   "- Scoped marker.",
-  "<!-- for: code,design,cleanup -->",
+  "<!-- for: code,design -->",
   "- Prune: prune.",
 ];
 
@@ -865,7 +865,7 @@ test("the shipped bar gives each gate rule to exactly the consumers that act on 
 
     assert.equal(
       lineWithAll(criteria, GIT_WRITE),
-      ["writer", "cleanup"].includes(consumer),
+      consumer === "writer",
       `${consumer}: Git write ban`
     );
     assert.equal(
@@ -879,7 +879,7 @@ test("the shipped bar gives each gate rule to exactly the consumers that act on 
         .filter((line) =>
           /^\s+[1-4]\. (?:Contract|Defect|Oracle|Unique kill):/u.test(line)
         ).length,
-      ["code", "cleanup"].includes(consumer) ? 4 : 0,
+      consumer === "code" ? 4 : 0,
       `${consumer}: test retention gates`
     );
   }
@@ -889,15 +889,15 @@ test("a quality slice holds exactly the tagged bullets of the sections its consu
   const readers = {
     "- Precedence: precedence.": qualityConsumers,
     "- Reviewer clause:": ["code", "plan", "design"],
-    "- Writer clause:": ["writer", "cleanup", "verifier"],
-    "- Git rule:": ["writer", "cleanup"],
+    "- Writer clause:": ["writer", "verifier"],
+    "- Git rule:": ["writer"],
     "- Author-only:": [],
     "- **spec** — Spec rule.": ["plan", "design"],
     "- **spec** — Code rule.": ["code", "writer"],
-    "- **testing** — Testing gates.": ["code", "writer", "cleanup"],
+    "- **testing** — Testing gates.": ["code", "writer"],
     "- Scoped marker.": ["writer"],
     // The design consumer is tagged, but it reads no testing section.
-    "- Prune: prune.": ["code", "cleanup"],
+    "- Prune: prune.": ["code"],
     "- **architecture** — Plan rule.": ["plan"],
     "- **architecture** — Design rule.": ["design"],
   } as const satisfies Record<string, readonly QualityConsumer[]>;
@@ -984,11 +984,7 @@ test("an untagged bullet in shared, spec or testing throws", () => {
   for (const [tagged, section, consumer] of [
     ["<!-- for: all -->\n- Precedence: precedence.", "shared", "explorer"],
     ["<!-- for: plan,design -->\n- **spec** — Spec rule.", "spec", "plan"],
-    [
-      "<!-- for: code,design,cleanup -->\n- Prune: prune.",
-      "testing",
-      "cleanup",
-    ],
+    ["<!-- for: code,design -->\n- Prune: prune.", "testing", "code"],
   ] as const) {
     const untagged = COMPLIANT_BAR.replace(tagged, tagged.split("\n")[1] ?? "");
 

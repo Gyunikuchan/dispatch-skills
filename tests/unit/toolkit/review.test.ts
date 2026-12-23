@@ -6,7 +6,6 @@ import { mock, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -4176,10 +4175,8 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
 const WRONG_REVIEW_TARGET =
   "implement code review targets integration, not worktree";
 
-const NO_TEST_CLEANUP = "no test cleanup recorded before integration review";
 const INTEGRATION_BASE = "c".repeat(40);
 const INTEGRATION_HEAD = "d".repeat(40);
-const CLEANUP_HEAD = "e".repeat(40);
 const integrationPath = ".state/worktrees/integration";
 
 const openReviewIntegration = async (f: ReviewFixture) => {
@@ -4189,93 +4186,6 @@ const openReviewIntegration = async (f: ReviewFixture) => {
     phase: "done",
     task: "T1",
     commit: INTEGRATION_HEAD,
-  });
-};
-
-const recordReviewVerification = async (
-  f: ReviewFixture,
-  open: string[] = [],
-  variant: { cycle?: number; target?: "other" } = {}
-) => {
-  fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-  fs.writeFileSync(path.join(f.session, "verification.md"), "# Report\n");
-  fs.writeFileSync(
-    path.join(f.session, "verification/claims.json"),
-    JSON.stringify({
-      rows: [
-        {
-          id: "C1",
-          req: "REQ-1",
-          claim: "runtime checks pass",
-          grade: "observed",
-          action: "ran the checks",
-          observed: "they passed",
-          evidence: ["verification.md"],
-        },
-      ],
-    })
-  );
-  await f.add("integrate", {
-    phase: "verification",
-    cycle: variant.cycle ?? 1,
-    outcome: open.length ? "partial" : "proved",
-    head: INTEGRATION_HEAD,
-    reason: "Runtime checks",
-    open,
-    report: "verification.md",
-    claims: ["verification/claims.json"],
-    ...(variant.target && { target: variant.target }),
-  });
-};
-
-// A clean integration checkout at `head()`: a commit's tree id is the commit id, and the diff holds one path.
-const integrationGit =
-  (head: () => string): ReviewFixture["deps"]["run"] =>
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  (argv) => {
-    const [, command] = argv;
-    const last = argv.at(-1) ?? "";
-    let stdout = "";
-
-    if (command === "rev-parse") {
-      stdout = last.endsWith("^{tree}")
-        ? last.slice(0, -"^{tree}".length)
-        : head();
-    } else if (command === "diff") {
-      stdout = "src/file.ts\0";
-    }
-
-    return Promise.resolve({ exit: 0, stderr: "", stdout });
-  };
-
-const recordCleanupSkip = async (f: ReviewFixture) => {
-  const { run } = f.deps;
-  f.deps.run = integrationGit(() => INTEGRATION_HEAD);
-
-  try {
-    await appendCleanupCheckpoint(
-      f.session,
-      INTEGRATION_HEAD,
-      readManifest(f.session),
-      f.deps
-    );
-  } finally {
-    f.deps.run = run;
-  }
-};
-
-const recordToolCleanup = async (f: ReviewFixture, to: string) => {
-  await addRecord(f, {
-    kind: "integrate",
-    by: "tool",
-    data: {
-      phase: "test-cleanup",
-      from: INTEGRATION_HEAD,
-      fromTree: INTEGRATION_HEAD,
-      to,
-      deleted: to === INTEGRATION_HEAD ? 0 : 1,
-      merged: 0,
-    },
   });
 };
 
@@ -4310,70 +4220,6 @@ const assertReviewWarning = (
     name
   );
 };
-
-const integrationWarningCases: {
-  name: string;
-  arrange?: (f: ReviewFixture) => Promise<void>;
-  warning?: string;
-  cleanupCommit?: boolean;
-}[] = [
-  {
-    name: "missing cleanup",
-    warning: NO_TEST_CLEANUP,
-  },
-  {
-    name: "cleanup brief with no report",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      fs.mkdirSync(path.join(f.session, ".state/briefs"), { recursive: true });
-      fs.writeFileSync(
-        path.join(f.session, ".state/briefs/test-cleanup-1.md"),
-        "Cleanup requested"
-      );
-    },
-    warning: NO_TEST_CLEANUP,
-  },
-  {
-    name: "unbound cleanup skip note",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await addRecord(f, {
-        kind: "note",
-        by: "orchestrator",
-        key: "test-cleanup:skip",
-        data: { text: "Reviewed src/file.ts" },
-      });
-    },
-    warning: NO_TEST_CLEANUP,
-  },
-  {
-    name: "zero-count cleanup record",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await recordToolCleanup(f, INTEGRATION_HEAD);
-    },
-  },
-  {
-    name: "verification followed by recorded cleanup commit",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      await recordToolCleanup(f, CLEANUP_HEAD);
-    },
-    cleanupCommit: true,
-  },
-  {
-    name: "verification and cleanup skip",
-    arrange: async (f) => {
-      await f.add("ruling", {
-        subject: "verification:1:V1",
-        ruling: "accepted",
-        rationale: "Needs repair",
-      });
-      await recordReviewVerification(f);
-      await recordCleanupSkip(f);
-    },
-  },
-];
 
 const worktreeWarningCases: {
   name: string;
@@ -4410,42 +4256,23 @@ test("review warning on a worktree target names the wrong target only after task
   }
 });
 
-test("review warning on an integration target names the first unmet proof", async () => {
-  for (const item of integrationWarningCases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    const f = await fixture();
-
-    try {
-      fs.writeFileSync(f.plan, VALID_TASK_PLAN);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await openReviewIntegration(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await item.arrange?.(f);
-      f.deps.run = integrationGit(() =>
-        item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD
-      );
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await f.call("code", "integration", "low");
-      assertReviewWarning(f, result, item.warning, item.name);
-    } finally {
-      f.cleanup();
-    }
-  }
-});
-
-test("re-review reports missing cleanup ahead of long repository-change paths", async () => {
+test("re-review reports the wrong target ahead of long repository-change paths", async () => {
   const f = await fixture();
 
   try {
     fs.writeFileSync(f.plan, VALID_TASK_PLAN);
     await openReviewIntegration(f);
-    let head = INTEGRATION_HEAD;
-    f.deps.run = integrationGit(() => head);
+    worktreeRun(f);
 
-    const first = await f.call("code", "integration", "low");
+    const first = await f.call("code", "worktree", "low");
     assert.equal(first.exit, 0, JSON.stringify(first));
-    const firstPath = narrow(first.value, withFields({ path: text })).path;
+
+    const { path: firstPath, findingsFile } = narrow(
+      first.value,
+      withFields({ path: text, findingsFile: text })
+    );
+
+    const review = defined(findingsFile.split("/")[2]);
 
     const { findings } = readJson(
       firstPath,
@@ -4455,18 +4282,16 @@ test("re-review reports missing cleanup ahead of long repository-change paths", 
     for (const finding of findings) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("ruling", {
-        subject: `review:code-integration:${finding.id}`,
+        subject: `review:${review}:${finding.id}`,
         ruling: "accepted",
         fix: "proposed",
         rationale: "Fixed",
       });
     }
 
-    head = CLEANUP_HEAD;
-
     const fanout = path.join(
       f.session,
-      ".state/reviews/code-integration/round-2/gen-1"
+      `.state/reviews/${review}/round-2/gen-1`
     );
 
     fs.mkdirSync(fanout, { recursive: true });
@@ -4483,94 +4308,20 @@ test("re-review reports missing cleanup ahead of long repository-change paths", 
       JSON.stringify({
         checkouts: [
           {
-            cwd: path.join(f.session, integrationPath),
-            head,
+            cwd: readManifest(f.session).repositoryRoot,
+            head: "head-id",
             entries: removedPaths,
           },
         ],
       })
     );
     planDelegate(f, CLEAN);
-    const second = await f.call("code", "integration", "low");
-    assertReviewWarning(f, second, NO_TEST_CLEANUP, "re-review");
+    const second = await f.call("code", "worktree", "low");
+    assertReviewWarning(f, second, WRONG_REVIEW_TARGET, "re-review");
     assert.equal(narrow(second.value, withFields({ round: numeric })).round, 2);
     assert.match(second.output.summary, /repository changes: .*…$/u);
   } finally {
     f.cleanup();
-  }
-});
-
-const cleanupSummaryCases: {
-  name: string;
-  arrange: (f: ReviewFixture) => Promise<void>;
-  head: string;
-  cleanupCommit?: boolean;
-}[] = [
-  {
-    name: "a current cleanup commit",
-    arrange: async (f) => {
-      await recordToolCleanup(f, CLEANUP_HEAD);
-    },
-    head: CLEANUP_HEAD,
-    cleanupCommit: true,
-  },
-  {
-    name: "a zero-count cleanup record",
-    arrange: async (f) => {
-      await recordToolCleanup(f, INTEGRATION_HEAD);
-    },
-    head: INTEGRATION_HEAD,
-  },
-  {
-    name: "no cleanup record",
-    arrange: async () => {
-      await Promise.resolve();
-    },
-    head: INTEGRATION_HEAD,
-  },
-];
-
-test("integration review task summary names the test cleanup commit only when one is recorded", async () => {
-  for (const item of cleanupSummaryCases) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    const f = await fixture();
-
-    try {
-      fs.writeFileSync(f.plan, VALID_TASK_PLAN);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await openReviewIntegration(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await recordReviewVerification(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await item.arrange(f);
-      f.deps.run = integrationGit(() => item.head);
-
-      const reads = answerConfirmation(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const result = await f.call("code", "integration", "low");
-      assert.equal(result.exit, 0, `${item.name}: ${JSON.stringify(result)}`);
-
-      const { prompt } = defined(reads[0]);
-
-      assert.ok(
-        prompt.includes("Integrated tasks: T1"),
-        `${item.name}: ${prompt}`
-      );
-      assert.equal(
-        prompt.includes("Test cleanup commit"),
-        item.cleanupCommit === true,
-        item.name
-      );
-
-      if (item.cleanupCommit === true) {
-        assert.ok(
-          prompt.includes(`Test cleanup commit ${CLEANUP_HEAD.slice(0, 12)}:`),
-          `${item.name}: ${prompt}`
-        );
-      }
-    } finally {
-      f.cleanup();
-    }
   }
 });
 

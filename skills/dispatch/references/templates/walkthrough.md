@@ -48,7 +48,6 @@ See [plan visuals](<relative href>#at-a-glance).
 ## Verification & Runtime Proof
 
 - **Status:** <complete | exceptions recorded>
-- **Test cleanup:** deleted <n> · merged <n> tests
 - **Inspected (<n>):**
   - <SC> · Orchestrator ruling: <rationale>
 - **Manual (<n>):**

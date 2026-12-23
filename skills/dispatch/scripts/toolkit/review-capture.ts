@@ -11,7 +11,6 @@ import { isArtifactReviewKind } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
 import { selectTaskBrief, taskMarkdown } from "./domain/plan-views.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import { latestCleanup } from "./evidence.ts";
 import { diffPaths, git, gitOk, withTempIndex, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
@@ -289,14 +288,6 @@ export const captureReviewTarget = async (
     base = currentBase(current);
     head = await headCommit(deps, cwd);
     summary = `Integrated tasks: ${tasks.join(", ")}`;
-
-    // NOTE: reviewers judge each test the current cleanup removed, so the summary names its commit; a zero-count cleanup made none.
-    const cleanup = latestCleanup(current);
-
-    if (cleanup && cleanup.data.to !== cleanup.data.from) {
-      const short = cleanup.data.to.slice(0, 12);
-      summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
-    }
   } else if (target === "task") {
     requireBoundPlan(current, "Review of a task needs a bound plan");
 

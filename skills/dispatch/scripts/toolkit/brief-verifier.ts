@@ -17,7 +17,6 @@ import {
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
-import { cleanupScope, testTouchedPaths } from "./cleanup-scope.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import {
   currentTree,
@@ -34,6 +33,7 @@ import {
   integrationCheckout,
   integrationRecord,
 } from "./integration-state.ts";
+import { lateFixScope, testTouchedPaths } from "./late-fix-paths.ts";
 import { appendRecords } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
@@ -182,7 +182,7 @@ const recheckTestFiles = async (
 
     const files = testTouchedPaths(
       [...new Set(changed.flat())],
-      cleanupScope(read.plan)
+      lateFixScope(read.plan)
     ).toSorted();
 
     return { files, limited: false };

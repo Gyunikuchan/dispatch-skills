@@ -13,7 +13,6 @@ import {
 import { lastSeq } from "../lib/session-db.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
-import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
@@ -157,29 +156,11 @@ const UNCHANGED_TARGET =
 const UNCHANGED_TEXT =
   "none; the governed text is unchanged since the previous round.";
 
-const reviewWarning = async (
-  ctx: HandlerContext,
-  fold: Fold,
-  target: string,
-  cwd: string,
-  head: string
-) => {
-  if (
-    target === "worktree" &&
-    binding(fold)?.plan !== undefined &&
-    integratedTasks(fold).length > 0
-  ) {
-    return "implement code review targets integration, not worktree";
-  }
-
-  if (target !== "integration") {
-    return "";
-  }
-
-  return (await hasCleanupCheckpoint(fold, ctx.deps, cwd, head))
-    ? ""
-    : "no test cleanup recorded before integration review";
-};
+/** A warning for a `worktree` review of an implement session, whose code review targets the integration. */
+const worktreeWarning = (fold: Fold) =>
+  binding(fold)?.plan !== undefined && integratedTasks(fold).length > 0
+    ? "implement code review targets integration, not worktree"
+    : "";
 
 type Rejections = ReturnType<typeof loadRejections>;
 
@@ -1836,7 +1817,7 @@ const roundResult = (
 
 // The phases keep their durable order: admit, capture, choose, fan out, settle, publish.
 export const runReviewRound = async (env: ReviewRoundEnv) => {
-  const { ctx, review, series, requested, target } = env;
+  const { ctx, review, series, target } = env;
   const admitted = await admit(env);
 
   if ("skipped" in admitted) {
@@ -1863,15 +1844,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   }
 
   const targetWarning =
-    target === "integration" || target === "worktree"
-      ? await reviewWarning(
-          ctx,
-          env.cache.fold(),
-          requested,
-          current.cwd,
-          label(current.target)
-        )
-      : "";
+    target === "worktree" ? worktreeWarning(env.cache.fold()) : "";
 
   const view = readRoundView(env, admitted.admitted);
   const round = await chooseRound(view, roundState, current);

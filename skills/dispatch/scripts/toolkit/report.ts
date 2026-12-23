@@ -26,7 +26,6 @@ import {
   criterionStatuses,
   currentTree,
   inspectionSubjects,
-  latestCleanup,
   verifiedStage,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
@@ -88,7 +87,6 @@ interface Snapshot {
   confirmationError: string | undefined;
   coverage: WalkthroughView["coverage"];
   reviewFixes: ReviewFixReport[];
-  testCleanup: ReturnType<typeof testCleanupView>;
 }
 
 type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
@@ -115,19 +113,6 @@ const completedReviewHeads = (session: string) => [
       .map((round) => round.head)
   ),
 ];
-
-/** What the latest test cleanup of the current opening removed. */
-export const testCleanupView = (fold: Fold) => {
-  const cleanup = latestCleanup(fold);
-
-  if (!cleanup) {
-    return null;
-  }
-
-  const { from, deleted, merged } = cleanup.data;
-
-  return { from, deleted, merged };
-};
 
 const walkthroughPaths = (session: string, { planStem }: Snapshot) => {
   const file = path.join(session, `${planStem}.walkthrough.md`);
@@ -315,7 +300,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     confirmationError,
     coverage,
     reviewFixes,
-    testCleanup: testCleanupView(fold),
   };
 };
 
@@ -619,7 +603,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     reviewRounds: review.rounds,
     reviewFixes: snapshot.reviewFixes,
     ...(snapshot.coverage !== undefined && { coverage: snapshot.coverage }),
-    ...(snapshot.testCleanup && { testCleanup: snapshot.testCleanup }),
   };
 
   const otherProof = proofView(snapshot.fold, "other");

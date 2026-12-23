@@ -31,10 +31,7 @@ import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import {
-  binding,
-  latest,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
@@ -829,146 +826,6 @@ test("compact status reports plan-pending before binding, including an empty led
   }
 });
 
-test("cleanup checkpoints require a clean descendant of the integration base and intact proof", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    // The skip checkpoint reads the bound plan's declared tests.
-    f.artifact("mission.spec.md", "mission");
-    f.artifact("work.plan.md", PLAN);
-    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-
-    const relative = ".state/worktrees/integration";
-    fs.mkdirSync(path.join(f.session, relative), { recursive: true });
-
-    const base = "a".repeat(40);
-    const first = "b".repeat(40);
-    const second = "c".repeat(40);
-    const tree = "d".repeat(40);
-
-    const opening = await recordOpened(f, base);
-
-    let head = first;
-    let dirty = false;
-    let diverged = false;
-
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = ([, ...args]) => {
-      let stdout = "";
-      let exit = 0;
-
-      if (args[0] === "rev-parse") {
-        stdout = args[1] === "HEAD" ? head : tree;
-      } else if (args[0] === "diff") {
-        const renamed = args.includes("--no-renames")
-          ? "src/former.ts\0docs/renamed.md\0"
-          : "docs/renamed.md\0";
-
-        stdout = args.filter((arg) => arg === base).length > 1 ? "" : renamed;
-      } else if (args[0] === "merge-base") {
-        exit = diverged ? 1 : 0;
-      } else if (args[0] === "status") {
-        stdout = dirty ? "?? dirty.md\n" : "";
-      } else {
-        assert.fail(JSON.stringify(args));
-      }
-
-      return Promise.resolve({ exit, stdout, stderr: "" });
-    };
-
-    const status = async () => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["status", "show", "--resume", "--session", f.session],
-          f.deps
-        ),
-        0
-      );
-
-      return readJson(
-        defined(f.output().path),
-        withFields({ cleanup: optional(text) })
-      ).cleanup;
-    };
-
-    const checkpoint = async (mode: string, value: JsonObject, exit = 0) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["ledger", "append", "-", "--cleanup", mode, "--session", f.session],
-          {
-            ...f.deps,
-            readStdin: () => JSON.stringify(value),
-          }
-        ),
-        exit
-      );
-    };
-
-    assert.equal(await status(), "unbound");
-    await checkpoint("skip", { head: first });
-    const skip = defined(latest(foldLedger(f.session), "note"));
-    assert.equal(skip.key, `test-cleanup:skip:${opening.seq}:${first}`);
-    assert.deepEqual(parseJson(narrow(skip.data.text, text), jsonObject), {
-      openingSeq: opening.seq,
-      head: first,
-      tree,
-      paths: ["docs/renamed.md", "src/former.ts"],
-    });
-    assert.equal(await status(), "checkpoint");
-
-    head = second;
-    assert.equal(await status(), "checkpoint");
-    await checkpoint("skip", { head: first }, 4);
-    dirty = true;
-    assert.equal(await status(), "unbound");
-    await checkpoint("skip", { head: second }, 4);
-    dirty = false;
-    diverged = true;
-    assert.equal(await status(), "unbound");
-    diverged = false;
-
-    await checkpoint("skip", { head: second });
-    assert.equal(
-      defined(latest(foldLedger(f.session), "note")).key,
-      `test-cleanup:skip:${opening.seq}:${second}`
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "test-cleanup",
-          from: head,
-          fromTree: tree,
-          to: head,
-          deleted: 0,
-          merged: 0,
-        },
-      },
-      f.deps
-    );
-    assert.equal(await status(), "checkpoint");
-    dirty = true;
-    assert.equal(await status(), "unbound");
-    dirty = false;
-    head = base;
-    await checkpoint("skip", { head: base });
-    assert.deepEqual(
-      parseJson(
-        narrow(defined(latest(foldLedger(f.session), "note")).data.text, text),
-        withFields({ paths: listOf(text) })
-      ).paths,
-      []
-    );
-    assert.equal(await status(), "checkpoint");
-  } finally {
-    f.cleanup();
-  }
-});
-
 /** An open integration at a low level whose code review holds `rounds` rounds, the last one active; each round in `shown` must resume as pending within 2048 B. */
 const activeRound = async (
   f: ReturnType<typeof sessionFixture>,
@@ -1128,7 +985,6 @@ const activeRound = async (
       reason: "round-pending",
       action: "review run",
       round: roundFile,
-      cleanup: "unbound",
     });
     assert.ok(compact.bytes <= 2048);
   }
@@ -1156,7 +1012,6 @@ const activeRound = async (
     next: "inspect",
     reason: "state-unreadable",
     action: "status show",
-    cleanup: "unbound",
   };
 
   return {
@@ -1199,7 +1054,6 @@ test("compact status points to the active round as history grows and rejects unr
       action: "review run",
       round: roundFile,
       evidence: nativePath,
-      cleanup: "unbound",
     });
 
     putState(nativePath, {
@@ -1250,7 +1104,6 @@ test("compact status points to the active round as history grows and rejects unr
       reason: "findings-pending",
       action: "adjudicate",
       evidence: olderFindings,
-      cleanup: "unbound",
     });
     putState(olderFindings, {
       review: "code-integration",
@@ -1267,7 +1120,6 @@ test("compact status points to the active round as history grows and rejects unr
       reason: "gate-blocked",
       action: "status show",
       evidence: "level",
-      cleanup: "unbound",
     });
     putState(roundFile, { ...metadata, round: 20 });
 
@@ -1299,7 +1151,6 @@ test("compact status points to the active round as history grows and rejects unr
       reason: "review-required",
       action: "review run",
       round: roundFile,
-      cleanup: "unbound",
     });
     fs.unlinkSync(path.join(f.session, findingsFile));
 
@@ -1474,13 +1325,11 @@ const checkTerminalResumeState = async (
               next: "continue",
               reason: "delivery-pending",
               action: "worktree deliver",
-              cleanup: "unbound",
             }
           : {
               next: "inspect",
               reason: "sync-conflict",
               action: "worktree deliver",
-              cleanup: "unbound",
             }
       );
     } else if (terminal === "deliver-started") {
@@ -1503,7 +1352,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivery-pending",
         action: "worktree deliver",
-        cleanup: "unbound",
       });
     } else if (terminal === "written") {
       for (const phase of ["deliver-started", "delivered"]) {
@@ -1524,7 +1372,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivery-pending",
         action: "worktree deliver",
-        cleanup: "unbound",
       });
     } else if (terminal === "noop") {
       await appendRecords(
@@ -1547,7 +1394,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivered",
         action: "report complete",
-        cleanup: "unbound",
       });
 
       fs.rmSync(integrationDir, { recursive: true, force: true });
@@ -1567,7 +1413,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivered",
         action: "report complete",
-        cleanup: "unbound",
       });
     } else if (terminal === "committed") {
       await appendRecords(
@@ -1594,7 +1439,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivered",
         action: "report complete",
-        cleanup: "unbound",
       });
     } else if (terminal === "completed") {
       await appendRecords(
@@ -1626,7 +1470,6 @@ const checkTerminalResumeState = async (
         next: "continue",
         reason: "delivered",
         action: "report complete",
-        cleanup: "unbound",
       };
 
       assert.deepEqual(await resumeCompact(f), delivered);
@@ -1635,7 +1478,6 @@ const checkTerminalResumeState = async (
       const complete = {
         next: "done",
         reason: "complete",
-        cleanup: "unbound",
       };
 
       assert.deepEqual(await resumeCompact(f), complete);
@@ -1693,7 +1535,6 @@ const checkTerminalResumeState = async (
         next: "inspect",
         reason: "closed",
         action: "worktree cleanup",
-        cleanup: "unbound",
       });
     }
   } finally {
@@ -1761,14 +1602,12 @@ test("compact status rejects missing integration worktree and missing or unparsa
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
-        cleanup: "unbound",
       });
       fs.rmSync(planFile);
       assert.deepEqual(await resumeCompact(f), {
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
-        cleanup: "unbound",
       });
     } finally {
       f.cleanup();
@@ -1785,7 +1624,6 @@ test("compact status rejects missing integration worktree and missing or unparsa
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
-        cleanup: "unbound",
       });
     } finally {
       f.cleanup();
@@ -1995,11 +1833,6 @@ const resumeWithVerification = async (
       );
     }
 
-    await main(
-      ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
-      { ...f.deps, readStdin: () => JSON.stringify({ head }) }
-    );
-
     f.lines.length = 0;
     assert.equal(
       await main(
@@ -2023,7 +1856,6 @@ const REVIEW_PENDING = {
   next: "review",
   reason: "review-pending",
   action: "review run",
-  cleanup: "checkpoint",
 };
 
 test("resume filters review-class criteria so automated verification reaches review-pending", async () => {
@@ -2246,7 +2078,6 @@ const checkEscapingWriterPath = async (
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
-        cleanup: "unbound",
       }
     );
 
@@ -2336,7 +2167,6 @@ const checkEscapingIntegrationPath = async (
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
-        cleanup: "unbound",
       }
     );
 
@@ -2502,7 +2332,6 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         action: text,
         round: text,
         evidence: text,
-        cleanup: text,
         resumeRef: text,
       })
     );
@@ -2531,7 +2360,6 @@ test("compact status reports gate-blocked in open integration before review roun
       reason: "gate-blocked",
       action: "status show",
       evidence: "approval",
-      cleanup: "unbound",
     });
   } finally {
     f.cleanup();
@@ -2603,7 +2431,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
       reason: "review-required",
       action: "review run",
       round: ".state/reviews/code-integration/round-1/round.json",
-      cleanup: "unbound",
     });
 
     // Unparsable bound plan returns state-unreadable even when a review round exists.
@@ -2612,7 +2439,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
       next: "inspect",
       reason: "state-unreadable",
       action: "status show",
-      cleanup: "unbound",
     });
 
     // Missing bound plan also returns state-unreadable.
@@ -2621,7 +2447,6 @@ test("compact status reports state-unreadable when a saved review round has a mi
       next: "inspect",
       reason: "state-unreadable",
       action: "status show",
-      cleanup: "unbound",
     });
   } finally {
     f.cleanup();
@@ -3936,8 +3761,8 @@ test("resume keeps checks-pending while one command's pass stays on the tree bef
     }
 
     assert.deepEqual(await s.resume(), {
-      reason: "cleanup-pending",
-      action: "test-cleanup",
+      reason: "verification-pending",
+      action: "brief verifier",
     });
   } finally {
     s.f.cleanup();
@@ -4159,7 +3984,7 @@ test("status show lists an inspect criterion as pending until a ruling inspects 
   }
 });
 
-test("resume asks for the inspection ruling only after checks, cleanup, verification and review settle", async () => {
+test("resume asks for the inspection ruling only after checks, verification and review settle", async () => {
   const s = await syncFixture(INSPECT_PLAN);
 
   try {
@@ -4170,8 +3995,8 @@ test("resume asks for the inspection ruling only after checks, cleanup, verifica
 
     await s.evidence();
     assert.deepEqual(await s.resume(), {
-      reason: "cleanup-pending",
-      action: "test-cleanup",
+      reason: "verification-pending",
+      action: "brief verifier",
     });
 
     s.completeRound();

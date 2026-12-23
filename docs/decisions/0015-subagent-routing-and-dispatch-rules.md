@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-22
+- **Updated**: 2026-12-23
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -20,7 +20,7 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 
 - **Explorer (`utility`):** research, triage, evidence finding, sweeps, grounding maps ([ADR 0014](0014-ground-first-intent-and-evidence-based-level.md)) and advisory `brief fix-review-lite` passes; writes only its assigned map (a partial map when an explorer lead launched it) or replies inline.
 - **Verifier lead (`utility`) and verifier (`utility`):** `brief verifier` renders one lead brief. The fresh lead plans, runs, shares out and judges runtime proof, launches verifiers only when they pay, and writes only under the session verification directory; a verifier launches nothing and writes only its evidence directory there. Limits follow the role, not the tier ([ADR 0018](0018-verification-stage-order-and-naming.md)).
-- **Utility worker (`utility`):** assigned write-mode tasks such as post-integration test pruning (`brief test-cleanup`), large map corrections and small, mechanical or prose integration fixes within assigned paths; no Git writes and no toolkit except `lint run` on an assigned map and an assigned `inspect` scenario's commands on a disposable session copy.
+- **Utility worker (`utility`):** assigned write-mode tasks such as large map corrections and small, mechanical or prose integration fixes within assigned paths; no Git writes and no toolkit except `lint run` on an assigned map and an assigned `inspect` scenario's commands on a disposable session copy.
 - **Writer (`coding`, or `utility` by task):** plan tasks and remaining integration review fixes ([ADR 0008](0008-task-based-plans-and-bounded-parallel-writers.md)); a plan task runs on `coding` unless it declares `- Tier: utility`, which the planner gives to a well-specified, self-contained task so that its cost stays off the higher tier; its brief carries no dispatch rules, so it launches under host defaults.
 - **Reviewer or voice (`reasoning`):** serves `review run` and user-requested `delegate run`; its prompt says to work read-only, output only its reply, launch no subagents and run no test or build command, so cheap-model misses cannot filter into every review voice. CLI platform delegates run headless with read and write access inside the optional `sandbox`; the read-only line follows the work, not the launch mode.
 - **Orchestrator:** keeps the deputy role that `SKILL.md` states (decide what evidence settles within approved scope; consult the user only at user gates) plus spec and plan authoring, submitted-change inspection, `focus` bullets, small map and integration fixes, standalone review fixes, small inline reads and edits, and inline retro note merges.

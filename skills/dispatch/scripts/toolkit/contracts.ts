@@ -5,10 +5,7 @@ import {
 } from "../lib/platform-registry.ts";
 import { SPECS } from "../platforms/index.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
-import {
-  renderExplorerBrief,
-  renderTestCleanupBrief,
-} from "./brief-utility.ts";
+import { renderExplorerBrief } from "./brief-utility.ts";
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
 import { checkRun } from "./check.ts";
@@ -199,11 +196,6 @@ export const ACTION_CONTRACTS = {
       "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session> --host <platform>",
     handler: renderOrchestratorBrief,
   },
-  "brief test-cleanup": {
-    arguments:
-      "brief test-cleanup [<values.json|->] [--json <json|->] [--base <ref> --integration-path <path>] [--lane-failed '<lane-id>@<attempt>=<reason>' ...] --session <session> --host <platform>",
-    handler: renderTestCleanupBrief,
-  },
   "worktree continue": {
     arguments: "worktree continue <task> --session <session>",
     handler: continueIntegration,
@@ -211,7 +203,7 @@ export const ACTION_CONTRACTS = {
   },
   "worktree commit": {
     arguments:
-      "worktree commit --session <session> [--reason <reason>] [--review-fix <json-file|-> | --review-fix-json <json|-> | --test-cleanup <json-file|-> | --test-cleanup-json <json|-> | --helper-cleanup]",
+      "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json|->]",
     handler: commit,
   },
   "worktree abort": {
@@ -268,7 +260,7 @@ export const ACTION_CONTRACTS = {
   },
   "ledger append": {
     arguments:
-      "ledger append [<record.json|->] [--json <json|->] --session <session> | ledger append - --cleanup skip --session <session>",
+      "ledger append [<record.json|->] [--json <json|->] --session <session>",
     handler: ledgerAppend,
     hint: ledgerAppendHint,
     step: "note",

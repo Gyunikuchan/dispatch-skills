@@ -666,11 +666,6 @@ test("walkthrough appendix keeps evidence, user records and provenance", () => {
           path: ".state/reviews/review-alpha/round-1/findings.json",
         },
       ],
-      testCleanup: {
-        from: "123456abcdef7890",
-        deleted: 3,
-        merged: 1,
-      },
     })
   );
 
@@ -691,13 +686,6 @@ test("walkthrough appendix keeps evidence, user records and provenance", () => {
     assert.ok(appendix.includes(detail), detail);
   }
 
-  assert.ok(
-    section(
-      rendered,
-      "## Verification & Runtime Proof",
-      "## Deviations & Follow-ups"
-    ).includes("- **Test cleanup:** deleted 3 · merged 1 tests")
-  );
   assert.match(
     section(rendered, "## At a Glance"),
     /; 1 deferred ruling; 1 deferred escalation;/u
@@ -1803,11 +1791,6 @@ test("walkthrough states how it was tested from status-backed checks and keeps u
         waivedChecks: ["node check-3.js"],
         inspectedChecks: ["SC2"],
         declaredUnrunChecks: ["node check-4.js"],
-      },
-      testCleanup: {
-        from: "1111111111111111",
-        deleted: 1,
-        merged: 0,
       },
       runtimeProof: proof({ rows: [claimRow()] }),
     })

@@ -2,51 +2,21 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isNonBlank } from "../lib/json.ts";
-import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   cliPathFor,
   dispatchRulesFor,
   frictionRequest,
-  nextBriefPath,
   publishBrief,
   readingBudget,
   renderBriefTemplate,
   resolveHost,
   templatesDir,
-  writeBrief,
   RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
-import { readBriefValues, readGivenBriefValues, TEXT } from "./brief-values.ts";
-import {
-  appendCleanupCheckpoint,
-  cleanupLanes,
-  integrationDelta,
-  refuseNonCleanupPaths,
-} from "./cleanup-checkpoint.ts";
-import {
-  currentReports,
-  launchWave,
-  noLaneManifest,
-  readLaneFailures,
-  writeLaneManifest,
-} from "./cleanup-lanes.ts";
-import type { LaneLaunch } from "./cleanup-lanes.ts";
-import {
-  cleanupRequiredPaths,
-  cleanupScope,
-  isDocPath,
-  testTouchedPaths,
-} from "./cleanup-scope.ts";
+import { readBriefValues, TEXT } from "./brief-values.ts";
 import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
-import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { writeConcurrency } from "./host-config.ts";
-import { foldLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
-import { capSummary, summaryWithItems } from "./output.ts";
-import { loadPlan } from "./plan-view.ts";
-import { binding } from "./records.ts";
 
 /** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
 const explorerRender = (values: { outputPath?: string }) =>
@@ -83,11 +53,6 @@ const EXPLORER_FIELDS = [
   { flag: "objective", key: "objective" },
   { flag: "questions", key: "questions", form: QUESTIONS },
   { flag: "output-path", key: "outputPath", optional: true },
-] as const;
-
-const TEST_CLEANUP_FIELDS = [
-  { flag: "base", key: "base" },
-  { flag: "integration-path", key: "integrationPath" },
 ] as const;
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
@@ -144,240 +109,4 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     launch: resolved.launch,
     details: { kind, contextLimit },
   });
-};
-
-/** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
-const cleanupValueWarnings = async (
-  ctx: HandlerContext,
-  given: { base?: string; integrationPath?: string },
-  recorded: { base: string; cwd: string }
-) => {
-  const warnings: string[] = [];
-
-  if (given.base !== undefined && given.base !== recorded.base) {
-    const resolved = await git(ctx.deps, recorded.cwd, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      `${given.base}^{commit}`,
-    ]);
-
-    if (resolved.exit !== 0 || resolved.stdout.trim() !== recorded.base) {
-      warnings.push(
-        `base ${given.base} differs from the recorded integration base; used ${recorded.base}`
-      );
-    }
-  }
-
-  if (given.integrationPath !== undefined) {
-    let resolved: string | null = null;
-
-    try {
-      resolved = fs.realpathSync(path.resolve(given.integrationPath));
-    } catch {
-      // An unresolvable path names no checkout, so it differs from the recorded one.
-    }
-
-    if (resolved !== recorded.cwd) {
-      warnings.push(
-        `integrationPath ${given.integrationPath} differs from the recorded integration checkout; used ${recorded.cwd}`
-      );
-    }
-  }
-
-  return warnings;
-};
-
-/** Why a diff with no test path skips cleanup: an empty or all-docs diff is `doc-only`, any other has only code or contract paths. */
-const skipReason = (paths: readonly string[]) =>
-  paths.every((file) => isDocPath(file)) ? "doc-only" : "no-test-paths";
-
-export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
-  const laneFailures = readLaneFailures(ctx);
-
-  const given = readGivenBriefValues(
-    ctx,
-    "test-cleanup values",
-    TEST_CLEANUP_FIELDS
-  );
-
-  // loadPlan refuses an unbound or unparsable plan before any write.
-  const fold = foldLedger(ctx.session);
-  const plan = loadPlan(fold, ctx.manifest);
-  const bound = present(binding(fold), "bind record");
-
-  // The ledger's integration base and path decide the set, so the skip record proves the paths judged here.
-  const delta = await integrationDelta(ctx.session, fold, ctx.deps);
-  const { head, paths } = delta;
-  const scope = cleanupScope(plan);
-  const required = cleanupRequiredPaths(paths, scope);
-  const warnings = await cleanupValueWarnings(ctx, given ?? {}, delta);
-
-  // A diff with no test, support or declared `Test paths:` path has no test to clean, so it skips like a doc-only diff.
-  if (testTouchedPaths(paths, scope).length === 0) {
-    if (laneFailures.length > 0) {
-      throw noLaneManifest();
-    }
-
-    const { result, fold: postFold } = await appendCleanupCheckpoint(
-      ctx.session,
-      head,
-      ctx.manifest,
-      ctx.deps
-    );
-
-    const reason = skipReason(paths);
-
-    return {
-      ok: true,
-      exit: 0,
-      value: {
-        skipped: true,
-        head,
-        paths,
-        required,
-        reason,
-        seq: result.seq,
-        ...(warnings.length > 0 && { warnings }),
-      },
-      summary: capSummary(
-        summaryWithItems(
-          `test cleanup skipped (${reason}): ${paths.length} path(s) at ${head}`,
-          warnings
-        )
-      ),
-      postFold,
-    };
-  }
-
-  // A worker's edits to a path outside the cleanup scope would reach the cleanup commit, so none may start from or carry such a change.
-  refuseNonCleanupPaths(await changedPaths(ctx.deps, delta.cwd, "HEAD"), scope);
-
-  // The skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
-  const resolved = resolveHost(ctx);
-
-  const lanes = await cleanupLanes(
-    ctx.session,
-    fold,
-    ctx.deps,
-    delta,
-    scope,
-    laneFailures
-  );
-
-  // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.
-  const render = (lane?: LaneLaunch, laneReports = "") =>
-    renderBriefTemplate(ctx.deps.skillRoot, "test-cleanup", {
-      blocks: [
-        [String.raw`mode:\s*single`, lane === undefined],
-        [String.raw`mode:\s*diff`, lane?.kind === "diff"],
-        [String.raw`mode:\s*sweep`, lane?.kind === "sweep"],
-        [String.raw`mode:\s*lane`, lane !== undefined],
-      ],
-      slots: {
-        base: delta.base,
-        integrationPath: delta.cwd,
-        planPath: path.resolve(
-          ctx.manifest.repositoryRoot,
-          textValue(bound.plan)
-        ),
-        quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
-        scratchDir: statePath(ctx.session, "scratch"),
-        ...(lane && {
-          lanePaths: lane.paths.map((file) => `\`${file}\``).join(", "),
-          reportPath: lane.reportPath,
-          laneReports,
-        }),
-      },
-    });
-
-  if (!lanes) {
-    const published = publishBrief(ctx, {
-      kind: "test-cleanup",
-      role: "utility",
-      text: render(),
-      resolved,
-      launch: resolved.launch,
-      warnings,
-      tail: `; ${required.length} path(s) need cleanup`,
-    });
-
-    return {
-      ...published,
-      value: {
-        ...published.value,
-        mode: "single",
-        skipped: false,
-        head,
-        paths,
-        required,
-        warnings: published.value.warnings ?? [],
-      },
-      postFold: fold,
-    };
-  }
-
-  // Every brief of the wave lands before the manifest that records its attempts, so an interruption leaves no attempt that nobody launched.
-  const wave = launchWave(
-    ctx.session,
-    lanes.manifest,
-    writeConcurrency(ctx.deps.skillRoot),
-    new Date(ctx.deps.clock()).toISOString()
-  );
-
-  const laneReports = wave.manifest.lanes
-    .filter(({ kind }) => kind === "diff")
-    .flatMap(({ attempts }) => attempts.at(-1)?.report ?? [])
-    .map((report) => `\`${path.resolve(ctx.session, report)}\``)
-    .join(", ");
-
-  const briefs = wave.lanes.map((lane) => {
-    const briefPath = nextBriefPath(ctx.session, "test-cleanup");
-
-    writeBrief(ctx, briefPath, "utility", render(lane, laneReports));
-
-    return { ...lane, briefPath };
-  });
-
-  writeLaneManifest(ctx.session, wave.manifest);
-
-  const done = briefs.length === 0 && lanes.open.length === 0;
-  const reports = done ? currentReports(wave.manifest) : [];
-  const noted = [...warnings, ...resolved.warnings, ...lanes.warnings];
-
-  const advance = () => {
-    if (done) {
-      return `finished; pass the reports to worktree commit --test-cleanup-json: ${JSON.stringify(reports)}`;
-    }
-
-    return briefs.length > 0
-      ? `launch ${briefs.map(({ id, attempt, briefPath }) => `${id}@${attempt} ${briefPath}`).join("; ")}, then rerun when every lane replies`
-      : `wait for the report of ${lanes.open.map(({ id, attempt }) => `${id}@${attempt}`).join(", ")}, then rerun`;
-  };
-
-  return {
-    ok: true,
-    exit: 0,
-    value: {
-      mode: "lane",
-      skipped: false,
-      head,
-      paths,
-      required,
-      lanes: briefs,
-      open: lanes.open.map(({ id, attempt, reportPath, diagnostic }) => ({
-        id,
-        attempt,
-        reportPath,
-        ...(diagnostic !== undefined && { diagnostic }),
-      })),
-      reports,
-      ...resolved.launch,
-      warnings: noted,
-    },
-    summary: capSummary(
-      summaryWithItems(`test cleanup lanes: ${advance()}`, noted)
-    ),
-    postFold: fold,
-  };
 };

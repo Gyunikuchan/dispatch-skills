@@ -10,7 +10,6 @@ import {
   strayStaged,
 } from "./caller-tree.ts";
 import type { CallerTree, TreeEntry } from "./caller-tree.ts";
-import { deleteLaneState } from "./cleanup-lanes.ts";
 import { boundRejections } from "./confirmations.ts";
 import { deliveryGates, rejectionBlock } from "./delivery-gates.ts";
 import {
@@ -669,8 +668,6 @@ export const close = async (ctx: HandlerContext) => {
       by: "tool",
       data: { phase: "closed", reason: why },
     });
-
-    deleteLaneState(ctx.session);
 
     return result({ closed: true, reason: why });
   });

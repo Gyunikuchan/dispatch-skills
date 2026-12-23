@@ -3,11 +3,6 @@ import { describe, test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
-  cleanupRequiredPaths,
-  cleanupScope,
-  testTouchedPaths,
-} from "../../../skills/dispatch/scripts/toolkit/cleanup-scope.ts";
-import {
   criterionStatusCounts,
   criterionStatuses,
   verifiedStage,
@@ -18,6 +13,11 @@ import {
   gitRaw,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
+import {
+  lateFixScope,
+  requiredLateFixPaths,
+  testTouchedPaths,
+} from "../../../skills/dispatch/scripts/toolkit/late-fix-paths.ts";
 import type { Check } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   isKind,
@@ -571,13 +571,7 @@ describe("manual-complete tree binding", () => {
   });
 
   test("without a checkout a manual-complete loses its credit after a tree-moving step", () => {
-    for (const phase of [
-      "started",
-      "conflict",
-      "committed",
-      "synced",
-      "test-cleanup",
-    ]) {
+    for (const phase of ["started", "conflict", "committed", "synced"]) {
       assert.equal(
         reviewStatus([manualRow(1), integrateRow(2, phase)], null).state,
         "missing",
@@ -630,7 +624,7 @@ test("gitPaths preserves leading whitespace on NUL-delimited filenames", async (
   );
 });
 
-/** One plan with a `check` task, an `inspect` task, a `review` task and declared `Test paths:`. */
+/** One plan with a `check` task, an `inspect` task, a `review` task that declares docs and declared `Test paths:`. */
 const scopePlan = {
   criteria: [
     { id: "SC1", evidence: "check" as const },
@@ -643,55 +637,40 @@ const scopePlan = {
       paths: ["src/one.ts", "docs/pinned.md", "docs/spec/"],
     },
     { criteria: ["SC2"], paths: ["docs/inspected.md"] },
-    { criteria: ["SC3"], paths: ["docs/manual.md"] },
+    {
+      criteria: ["SC3"],
+      paths: ["docs/manual.md", "docs/guide.md", "tests/notes.md"],
+    },
   ],
-  testPaths: ["tests/one.test.ts", "docs/proof.md", "checks/declared"],
+  testPaths: ["tests/one.test.ts", "docs/proof.md", "./checks/declared"],
 };
 
-const scope = cleanupScope(scopePlan);
+const scope = lateFixScope(scopePlan);
 
-describe("cleanup path classification", () => {
-  test("an empty diff needs no cleanup", () => {
-    assert.deepEqual(cleanupRequiredPaths([], scope), []);
-  });
-
-  test("docs that no test path or check task pins are skipped", () => {
-    assert.deepEqual(
-      cleanupRequiredPaths(
-        [
-          "README.md",
-          "docs/guide.MD",
-          "notes.txt",
-          "docs/inspected.md",
-          "docs/manual.md",
-          "a.rst",
-        ],
-        scope
-      ),
-      []
-    );
-  });
-
-  test("code, contract and extensionless paths need cleanup", () => {
-    assert.deepEqual(
-      cleanupRequiredPaths(
-        ["src/other.ts", "schema.json", "LICENSE", "docs/guide.md"],
-        scope
-      ),
-      ["src/other.ts", "schema.json", "LICENSE"]
-    );
-  });
-
+describe("late fix path classification", () => {
   test("a doc of a task that owns a check criterion is contract", () => {
     assert.deepEqual(
-      cleanupRequiredPaths(["docs/pinned.md", "docs/spec/deep/page.md"], scope),
+      requiredLateFixPaths(
+        ["docs/pinned.md", "docs/spec/deep/page.md", "docs/manual.md"],
+        scope
+      ),
       ["docs/pinned.md", "docs/spec/deep/page.md"]
+    );
+  });
+
+  test("a doc that is a test or declared Test path is required", () => {
+    assert.deepEqual(
+      requiredLateFixPaths(
+        ["tests/notes.md", "docs/proof.md", "docs/guide.md"],
+        scope
+      ),
+      ["tests/notes.md", "docs/proof.md"]
     );
   });
 
   test("Windows separators classify like forward slashes", () => {
     assert.deepEqual(
-      cleanupRequiredPaths(
+      requiredLateFixPaths(
         [
           String.raw`docs\spec\page.md`,
           String.raw`tests\notes.md`,
@@ -731,17 +710,14 @@ describe("test-touched paths", () => {
     );
   });
 
-  test("a code-only or empty diff touches no test path while cleanupRequiredPaths keeps the code path", () => {
+  test("a code-only or empty diff touches no test path", () => {
     assert.deepEqual(testTouchedPaths(["src/other.ts"], scope), []);
     assert.deepEqual(testTouchedPaths([], scope), []);
-    assert.deepEqual(cleanupRequiredPaths(["src/other.ts"], scope), [
-      "src/other.ts",
-    ]);
   });
 });
 
 describe("late fix required paths", () => {
-  const lateScope = cleanupScope({
+  const lateScope = lateFixScope({
     criteria: [
       { id: "SC1", evidence: "check" as const },
       { id: "SC2", evidence: "inspect" as const },

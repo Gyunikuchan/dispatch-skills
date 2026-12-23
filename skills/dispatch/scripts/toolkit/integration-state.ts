@@ -50,10 +50,6 @@ export const openingRows = <P extends PhaseOf<"integrate">>(
 export const integrationClosed = (fold: Fold) =>
   openingRows(fold, "closed").length > 0;
 
-/** A `closed` or `delivered` record follows the opening: the checkout takes no more cleanup checkpoints. */
-export const integrationClosedOrDelivered = (fold: Fold) =>
-  openingRows(fold, "closed", "delivered").length > 0;
-
 interface LandedDelivery {
   record: IntegrateRow<"delivered">;
   committed?: IntegrateRow<"committed">;

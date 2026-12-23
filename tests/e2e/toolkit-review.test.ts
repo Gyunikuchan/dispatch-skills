@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
   narrow,
@@ -163,19 +162,6 @@ const stoppedIntegrationReview = async () => {
 
     const head = () => f.git(["rev-parse", "HEAD"], f.integration);
 
-    const checkpoint = async () => {
-      const receipt = await f.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "no test cleanup needed",
-        "--test-cleanup-json",
-        JSON.stringify({ deleted: 0, merged: 0 }),
-      ]);
-
-      assert.equal(receipt.exit, 0, JSON.stringify(receipt.output));
-    };
-
     const resume = async () => {
       const status = await f.run(["status", "show", "--resume"]);
 
@@ -187,7 +173,6 @@ const stoppedIntegrationReview = async () => {
           next: text,
           reason: text,
           action: text,
-          cleanup: text,
           round: optional(text),
           evidence: optional(text),
         })
@@ -207,8 +192,6 @@ const stoppedIntegrationReview = async () => {
     ];
 
     const run = async () => await f.run(args);
-
-    await checkpoint();
 
     const launched = await run();
 
@@ -247,7 +230,6 @@ test("implementation review recovery reuses saved work", async () => {
     assert.equal(view.next, "inspect");
     assert.equal(view.reason, "native-pending");
     assert.equal(view.action, "review run");
-    assert.equal(view.cleanup, "checkpoint");
 
     const roundFile = defined(view.round, "view.round");
 
@@ -305,7 +287,6 @@ test("implementation review recovery reuses saved work", async () => {
       reason: "target-moved",
       action: "review run",
       round: view.round,
-      cleanup: "checkpoint",
     });
 
     const recaptured = await run();
@@ -352,42 +333,6 @@ test("implementation review recovery reuses saved work", async () => {
       next: "continue",
       reason: "checks-pending",
       action: "check run",
-      cleanup: "checkpoint",
-    });
-    const stray = "f".repeat(40);
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "test-cleanup",
-          from: stray,
-          fromTree: stray,
-          to: stray,
-          deleted: 0,
-          merged: 0,
-        },
-      },
-      f.deps
-    );
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "note",
-        key: "test-cleanup:skip",
-        by: "orchestrator",
-        data: { text: "Legacy skip receipt" },
-      },
-      f.deps
-    );
-    assert.deepEqual(await resume(), {
-      next: "continue",
-      reason: "checks-pending",
-      action: "check run",
-      cleanup: "unbound",
     });
   } finally {
     f.cleanup();

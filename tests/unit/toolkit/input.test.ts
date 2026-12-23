@@ -17,7 +17,6 @@ import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
-  anything,
   defined,
   jsonObject,
   listOf,
@@ -84,7 +83,6 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   f.deps.orchestrator = { platform: "codex" };
 
-  // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
   });
@@ -94,7 +92,6 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.deps.run = async (argv) => {
     await Promise.resolve();
 
-    // The cleanup brief's dirty-path guard reads the working tree against HEAD: clean.
     const clean =
       argv.includes("ls-files") ||
       (argv.includes("diff") && argv.includes("HEAD"));
@@ -141,19 +138,9 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
     const args = argv.slice(1);
 
     if (args[0] === "rev-parse") {
-      let stdout: string;
-
-      if (args[1] === "HEAD") {
-        stdout = head;
-      } else if (args[1] === "HEAD^") {
-        stdout = from;
-      } else {
-        stdout = tree;
-      }
-
       return Promise.resolve({
         exit: 0,
-        stdout,
+        stdout: args[1] === "HEAD" ? head : tree,
         stderr: "",
       });
     }
@@ -294,7 +281,7 @@ describe("unified payload input reader and handlers", () => {
     try {
       f.deps.readStdin = () => '\uFEFF{"k":1}';
 
-      for (const flag of ["json", "review-fix-json", "test-cleanup-json"]) {
+      for (const flag of ["json", "review-fix-json"]) {
         assert.deepEqual(
           readJsonPayload(makeContext(f, [], { [flag]: "-" }), {
             inlineFlag: flag,
@@ -395,7 +382,7 @@ describe("unified payload input reader and handlers", () => {
           { flag: "base", key: "base" },
           { flag: "integration-path", key: "integrationPath" },
         ] as const,
-        label: "test-cleanup values",
+        label: "diff values",
       };
 
       assert.deepEqual(
@@ -589,7 +576,7 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("worktree commit refuses two payloads before it reads stdin, a second test cleanup and an incomplete review fix", async () => {
+  test("worktree commit refuses two payloads before it reads stdin and an incomplete review fix", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -608,39 +595,12 @@ describe("unified payload input reader and handlers", () => {
             makeContext(f, [], {
               reason: "x",
               "review-fix": "-",
-              "test-cleanup-json": '{"deleted":1,"merged":0}',
+              "review-fix-json": "{}",
             })
           )
       );
-      assert.equal(
-        stdinReads,
-        0,
-        "cross-group conflict fails before reading stdin"
-      );
+      assert.equal(stdinReads, 0, "two forms fail before reading stdin");
 
-      f.deps.readStdin = () =>
-        `\uFEFF${JSON.stringify({ deleted: 1, merged: 0 })}`;
-
-      const cleaned = await commit(
-        makeContext(f, [], { reason: "cleanup", "test-cleanup": "-" })
-      );
-
-      assert.equal(cleaned.ok, true);
-
-      // Zero counts parse and reach the recorded-cleanup gate (exit 4); invalid-record comes from validateReviewFix.
-      await assert.rejects(
-        async () =>
-          await commit(
-            makeContext(f, [], {
-              reason: "x",
-              "test-cleanup-json": '{"deleted":0,"merged":0}',
-            })
-          ),
-        (error: unknown) =>
-          error instanceof ToolError &&
-          error.exit === 4 &&
-          error.reason === "test-cleanup-recorded"
-      );
       await assert.rejects(
         async () =>
           await commit(
@@ -659,56 +619,7 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("worktree commit takes a test-cleanup payload without a reason and refuses every other commit without one", async () => {
-    const payload = '{"deleted":1,"merged":0}';
-
-    const accepted: [
-      string,
-      Parameters<typeof makeContext>[2],
-      string,
-      string?,
-    ][] = [
-      [
-        "omitted reason, inline",
-        { "test-cleanup-json": payload },
-        "test cleanup: deleted 1, merged 0",
-      ],
-      [
-        "blank reason, stdin",
-        { reason: "  ", "test-cleanup": "-" },
-        "test cleanup: deleted 1, merged 0",
-        payload,
-      ],
-      [
-        "explicit reason",
-        { reason: "drop step tests", "test-cleanup-json": payload },
-        "drop step tests",
-      ],
-    ];
-
-    for (const [label, values, expected, stdin] of accepted) {
-      const f = sessionFixture({ memory: true });
-
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
-        await openCommitSession(f);
-        f.deps.readStdin = () => stdin ?? "";
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
-        const done = await commit(makeContext(f, [], values));
-
-        assert.equal(done.ok, true, label);
-        assert.equal(
-          rowsOf(foldLedger(f.session), "integrate", "test-cleanup").at(-1)
-            ?.data.reason,
-          expected,
-          label
-        );
-      } finally {
-        f.cleanup();
-      }
-    }
-
+  test("worktree commit refuses a commit without a non-blank reason", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -726,7 +637,6 @@ describe("unified payload input reader and handlers", () => {
         {},
         { reason: " " },
         { "review-fix-json": reviewFix },
-        { "helper-cleanup": true },
       ]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same fixture
         await assertInvalidInputAsync(
@@ -751,7 +661,7 @@ describe("unified payload input reader and handlers", () => {
           { flag: "base", key: "base" },
           { flag: "integration-path", key: "integrationPath" },
         ] as const,
-        label: "test-cleanup values",
+        label: "diff values",
       };
 
       const refusalOf = (
@@ -775,7 +685,7 @@ describe("unified payload input reader and handlers", () => {
 
       assert.match(
         positionalAndInline,
-        /^test-cleanup values accepts only one input form/u
+        /^diff values accepts only one input form/u
       );
       assert.match(positionalAndInline, /given: <values>, --json;/u);
       assert.match(
@@ -842,7 +752,7 @@ const payloadForms = (flag: string, json: string, file: string) =>
   ] as const;
 
 describe("CLI payload forms", () => {
-  test("brief explorer, brief test-cleanup and brief verifier take a file, stdin - and inline json, and refuse mixed forms", async () => {
+  test("brief explorer and brief verifier take a file, stdin - and inline json, and refuse mixed forms", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -850,14 +760,6 @@ describe("CLI payload forms", () => {
       f.artifact("verifier.spec.md", cleanSpec());
 
       const host = ["--host", "codex"];
-      const base = "a".repeat(40);
-      // A base other than the recorded one proves each form's values reach the brief.
-      const given = "c".repeat(40);
-      const baseWarning = `base ${given} differs from the recorded integration base; used ${base}`;
-
-      // The recorded checkout, so only the base differs.
-      const checkout = path.join(f.session, ".state/worktrees/integration");
-      const integration = ["--integration-path", checkout];
 
       const cases = [
         {
@@ -868,12 +770,6 @@ describe("CLI payload forms", () => {
           },
           marker: "How do inputs parse?",
           warnings: undefined,
-        },
-        {
-          action: ["brief", "test-cleanup"],
-          payload: { base: given, integrationPath: checkout },
-          marker: base,
-          warnings: [baseWarning],
         },
         {
           action: ["brief", "verifier"],
@@ -958,54 +854,6 @@ describe("CLI payload forms", () => {
         assert.equal(refused.exit, 1, args.join(" "));
         assert.equal(refused.output.reason, "invalid-input", args.join(" "));
       }
-
-      const direct = await cli(f, [
-        "brief",
-        "test-cleanup",
-        "--base",
-        given,
-        ...integration,
-        ...host,
-      ]);
-
-      assert.equal(direct.exit, 0, direct.output.summary);
-      assert.ok(briefOf(direct.value).includes(base));
-      assert.deepEqual(warningsOf(direct.value), [baseWarning]);
-
-      const cleanupFile = f.artifact(
-        "cleanup.json",
-        JSON.stringify({
-          base,
-          integrationPath: ".state/worktrees/integration",
-        })
-      );
-
-      for (const bad of [
-        ["--base", base],
-        integration,
-        [cleanupFile, "--base", base, ...integration],
-        ["--json", "{}", "--base", base, ...integration],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
-        const refused = await cli(f, [
-          "brief",
-          "test-cleanup",
-          ...bad,
-          ...host,
-        ]);
-
-        assert.equal(refused.exit, 1, bad.join(" "));
-        assert.equal(refused.output.reason, "invalid-input", bad.join(" "));
-      }
-
-      const stdinBeside = await cli(
-        f,
-        ["brief", "test-cleanup", "-", "--base", base, ...integration, ...host],
-        JSON.stringify({ base, integrationPath: checkout })
-      );
-
-      assert.equal(stdinBeside.exit, 1);
-      assert.equal(stdinBeside.output.reason, "invalid-input");
     } finally {
       f.cleanup();
     }
@@ -1070,7 +918,7 @@ describe("CLI payload forms", () => {
     }
   });
 
-  test("worktree commit takes --review-fix and --test-cleanup as a file, stdin - or inline json, and refuses both forms of one payload", async () => {
+  test("worktree commit takes --review-fix as a file, stdin - or inline json, and refuses both forms", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -1126,68 +974,6 @@ describe("CLI payload forms", () => {
       assert.equal(fixConflict.output.reason, "invalid-input");
     } finally {
       f.cleanup();
-    }
-
-    const cleanup = JSON.stringify({ deleted: 1, merged: 0 });
-
-    // One test cleanup is recorded per integration, so each form gets its own session.
-    for (const form of ["file", "stdin", "inline"] as const) {
-      const g = sessionFixture({ memory: true });
-
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
-        await openCommitSession(g);
-
-        const file = g.artifact("cleanup.json", cleanup);
-
-        const [, args, stdin] = defined(
-          payloadForms("test-cleanup", cleanup, file).find(
-            ([name]) => name === form
-          )
-        );
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
-        const committed = await cli(
-          g,
-          ["worktree", "commit", "--reason", `cleanup ${form}`, ...args],
-          stdin
-        );
-
-        assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
-
-        const counts = narrow(
-          committed.value,
-          withFields({ deleted: anything, merged: anything })
-        );
-
-        assert.deepEqual([counts.deleted, counts.merged], [1, 0], form);
-      } finally {
-        g.cleanup();
-      }
-    }
-
-    const h = sessionFixture({ memory: true });
-
-    try {
-      await openCommitSession(h);
-
-      const file = h.artifact("cleanup.json", cleanup);
-
-      const both = await cli(h, [
-        "worktree",
-        "commit",
-        "--reason",
-        "cleanup both",
-        "--test-cleanup",
-        file,
-        "--test-cleanup-json",
-        cleanup,
-      ]);
-
-      assert.equal(both.exit, 1);
-      assert.equal(both.output.reason, "invalid-input");
-    } finally {
-      h.cleanup();
     }
   });
 });

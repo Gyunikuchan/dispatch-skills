@@ -335,15 +335,6 @@ export const SYNC_REVIEW_KEY = prefixed(
 export const syncReviewKeyPrefix = (merge: string) =>
   `${SYNC_REVIEW_KEY.prefix}${merge}:`;
 
-export const CLEANUP_KEY = prefixed(
-  "test-cleanup:skip:",
-  "test-cleanup:skip:<openingSeq>:<head>",
-  `(?<openingSeq>[0-9]+):(?<head>${GIT_OBJECT_ID})`
-);
-
-export const cleanupKey = (openingSeq: number, head: string) =>
-  `${CLEANUP_KEY.prefix}${openingSeq}:${head}`;
-
 /** A fix-review-lite note key `fix-review-lite:<review>:<round>:<n>`. */
 const LITE_NOTE_KEY = prefixed(
   "fix-review-lite:",

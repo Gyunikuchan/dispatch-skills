@@ -67,20 +67,6 @@ const integrateStep = async (
     { handler: taskStep(integrate) }
   );
 
-const helperPlan = FILE_PLAN.replace(
-  "### Checks & Seams\n",
-  "### Checks & Seams\n- Test paths: tests/old.test.ts, scripts/old-helper.mjs\n"
-);
-
-const helperFiles = {
-  "tests/old.test.ts": "old\n",
-  "tests/deep/other.spec.ts": "other\n",
-  "scripts/old-helper.mjs": "helper\n",
-  "src/keep.ts": "keep\n",
-};
-
-const originals = new Map(Object.entries(helperFiles));
-
 const crash = (point: string) => (at: string) => {
   if (at === point) {
     throw new Error("simulated crash");
@@ -461,108 +447,6 @@ describe("integrate steps on the Git model", () => {
 
       assert.equal(other.output.reason, "no-changes");
       assert.equal(rows(r, "fix").length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("commits a helper cleanup only for deleted test paths", async () => {
-    const r = await checkRepo(helperPlan, helperFiles);
-
-    try {
-      await r.run(["worktree", "create", "T1"]);
-
-      const run = async () =>
-        await r.run([
-          "worktree",
-          "commit",
-          "--helper-cleanup",
-          "--reason",
-          "drop stale helpers",
-        ]);
-
-      const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-
-      const empty = await run();
-
-      assert.equal(empty.output.reason, "no-changes");
-
-      // Each attempt writes and removes paths in the integration checkout, then expects the scope refusal.
-      const attempts: [string, Record<string, string>, string[]][] = [
-        ["a modified test path", { "tests/old.test.ts": "edited\n" }, []],
-        ["an added test path", { "tests/new.test.ts": "new\n" }, []],
-        ["a deleted non-test path", {}, ["src/keep.ts"]],
-        [
-          "a deleted test path beside a deleted non-test path",
-          {},
-          ["tests/old.test.ts", "src/keep.ts"],
-        ],
-      ];
-
-      for (const [label, writes, removes] of attempts) {
-        for (const [file, body] of Object.entries(writes)) {
-          fs.writeFileSync(path.join(r.integration, file), body);
-        }
-
-        for (const file of removes) {
-          fs.rmSync(path.join(r.integration, file));
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each attempt runs against the one integration checkout
-        const refused = await run();
-
-        assert.equal(
-          refused.output.reason,
-          "helper-cleanup-out-of-scope",
-          label
-        );
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each attempt runs against the one integration checkout
-        const now = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-
-        assert.equal(now, head, label);
-        assert.equal(rows(r, "helper-cleanup").length, 0, label);
-
-        for (const file of [...Object.keys(writes), ...removes]) {
-          const kept = originals.get(file);
-
-          if (kept === undefined) {
-            fs.rmSync(path.join(r.integration, file));
-          } else {
-            fs.writeFileSync(path.join(r.integration, file), kept);
-          }
-        }
-      }
-
-      fs.rmSync(path.join(r.integration, "tests/old.test.ts"));
-      fs.rmSync(path.join(r.integration, "tests/deep/other.spec.ts"));
-      fs.rmSync(path.join(r.integration, "scripts/old-helper.mjs"));
-
-      const done = await run();
-
-      assert.equal(done.exit, 0, JSON.stringify(done.output));
-
-      const commit = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-
-      assert.notEqual(commit, head);
-      assert.equal(
-        await r.gitOut(["log", "-1", "--format=%s"], r.integration),
-        "fix(dispatch): drop stale helpers"
-      );
-      assert.deepEqual(
-        rows(r, "helper-cleanup").map((row) => row.data),
-        [{ phase: "helper-cleanup", commit, reason: "drop stale helpers" }]
-      );
-
-      // The recorded commit is no fix to recover, although its message is the one of a fix with this reason.
-      const repeated = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "drop stale helpers",
-      ]);
-
-      assert.equal(repeated.output.reason, "no-changes");
-      assert.equal(rows(r, "fix").length, 0);
     } finally {
       r.cleanup();
     }

@@ -164,25 +164,12 @@ const PACKET_FORMS = {
   patch: ["--submodule=short", ...PACKET_OPTIONS],
 };
 
-// The changed-line counts that lane planning reads: the packet's counts with fewer options and no pathspec.
-const LANE_COUNTS = ["--numstat", "--no-renames", "-z"];
-
 // The format, the two revisions and the excluding pathspecs of a packet call; undefined for any other argv.
 const packetCall = (
   args: readonly string[]
 ):
   | { format: string; from: string; to: string; specs: string[] }
   | undefined => {
-  if (LANE_COUNTS.every((arg, at) => args[at] === arg)) {
-    const [from = "-", to = "-", ...end] = args.slice(LANE_COUNTS.length);
-
-    return end.join(" ") === "--" &&
-      !from.startsWith("-") &&
-      !to.startsWith("-")
-      ? { format: "counts", from, to, specs: [] }
-      : undefined;
-  }
-
   const found = Object.entries(PACKET_FORMS).find(([, form]) =>
     form.every((arg, at) => args[at] === arg)
   );

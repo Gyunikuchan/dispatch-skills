@@ -107,7 +107,7 @@ const loadToolkit = async () => {
 
 type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
 
-/** Git answers for the test-cleanup, fix-review-lite and verifier renders: a HEAD past the opening base, a clean working tree, one changed test path and the fixed plan diff. */
+/** Git answers for the fix-review-lite and verifier renders: a HEAD past the opening base, a clean working tree and the fixed plan diff. */
 const fixtureGit: GitDeps["run"] = async (argv) => {
   await Promise.resolve();
 
@@ -126,15 +126,6 @@ const fixtureGit: GitDeps["run"] = async (argv) => {
 
   if (argv[1] === "write-tree") {
     return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
-  }
-
-  // The cleanup brief's dirty-path guard reads the working tree against HEAD: clean.
-  if (argv[1] === "diff" && argv.includes("HEAD")) {
-    return { exit: 0, stdout: "", stderr: "" };
-  }
-
-  if (argv[1] === "diff" && argv.includes("--name-only")) {
-    return { exit: 0, stdout: "src/fx.test.ts\0", stderr: "" };
   }
 
   if (argv[1] === "diff") {
@@ -523,10 +514,6 @@ export const briefRenders = ({
           ],
           layout.designSession
         )
-    ),
-    onIntegration(
-      "test-cleanup",
-      async () => await brief(["brief", "test-cleanup"])
     ),
     onIntegration(
       "verifier",

@@ -206,7 +206,6 @@ export const publishBrief = (
     launch,
     details,
     warnings: more = [],
-    tail = "",
   }: {
     kind: string;
     role: LaunchRole;
@@ -215,7 +214,6 @@ export const publishBrief = (
     launch?: LaunchValues;
     details?: Record<string, string | number | null>;
     warnings?: readonly string[];
-    tail?: string;
   }
 ) => {
   const warnings = [...resolved.warnings, ...more];
@@ -238,7 +236,7 @@ export const publishBrief = (
       ...(warnings.length > 0 && { warnings }),
     },
     summary: capSummary(
-      summaryWithItems(`${published}${tail}${warningCount(warnings)}`, warnings)
+      summaryWithItems(`${published}${warningCount(warnings)}`, warnings)
     ),
   };
 };

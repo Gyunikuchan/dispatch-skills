@@ -229,7 +229,6 @@ test("report renders every actor pack through its renderer", async () => {
     ],
     ["explorer brief (research)", ["# Explorer brief"]],
     ["explorer brief (solo research)", ["# Explorer brief"]],
-    ["test-cleanup brief", ["# Test cleanup brief"]],
     [
       "verifier brief",
       ["# Verifier lead brief", FIXTURE.verifier.constraints, "Run level:"],
@@ -363,7 +362,10 @@ test("report fails naming the pack and removes its fixture when a render fails",
     });
 
     assert.equal(failed.exit, 1);
-    assert.match(failed.stderr, /^test-cleanup brief: .*fatal: no repository/u);
+    assert.match(
+      failed.stderr,
+      /^fix-review-lite brief: .*fatal: no repository/u
+    );
     assert.equal(failed.stdout, "");
     assert.deepEqual(fs.readdirSync(parent), []);
   });

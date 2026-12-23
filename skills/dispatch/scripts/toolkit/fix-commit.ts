@@ -1,6 +1,5 @@
 import { sha256 } from "../lib/hash.ts";
 import { sortedJson } from "../lib/json.ts";
-import type { CleanupCounts } from "./cleanup-lanes.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { validateReviewFix } from "./records.ts";
@@ -10,7 +9,6 @@ const HEADER = "fix(dispatch): ";
 const SESSION = "Dispatch-Fix: ";
 const REVIEW_FIX = "Dispatch-Review-Fix: ";
 const FIX_DATA = "Dispatch-Review-Fix-Data: ";
-const TEST_CLEANUP_DATA = "Dispatch-Test-Cleanup-Data: ";
 
 const encode = (text: string) => Buffer.from(text).toString("base64url");
 
@@ -37,19 +35,14 @@ const dataTrailers = (prefix: string, text: string) =>
 export const formatFixCommit = ({
   session,
   why,
-  cleanup,
   reviewFix,
 }: {
   session: string;
   why: string;
-  cleanup?: CleanupCounts;
   reviewFix?: ReviewFix | undefined;
 }) => [
   `${HEADER}${headerReason(why)}`,
   `${SESSION}${session}`,
-  ...(cleanup
-    ? [dataTrailers(TEST_CLEANUP_DATA, sortedJson(cleanup)).join("\n")]
-    : []),
   ...(reviewFix
     ? [
         [
@@ -93,8 +86,6 @@ interface FixCommit {
   session: string;
   /** The header text: the reason, clipped. */
   reason: string;
-  /** The canonical JSON of a test cleanup's counts; empty when its trailer is malformed. */
-  cleanup?: string;
   reviewFix?: ReviewFix;
 }
 
@@ -114,17 +105,12 @@ export const parseFixCommit = (message: string): FixCommit | undefined => {
     return undefined;
   }
 
-  const cleanup = values(TEST_CLEANUP_DATA);
   const digests = values(REVIEW_FIX);
   const chunks = values(FIX_DATA);
-  const counts = decode(cleanup.join(""));
 
   return {
     session,
     reason: header.slice(HEADER.length),
-    ...(cleanup.length > 0 && {
-      cleanup: encode(counts) === cleanup.join("") ? counts : "",
-    }),
     ...((digests.length > 0 || chunks.length > 0) && {
       reviewFix: parseReviewFix(digests, chunks),
     }),

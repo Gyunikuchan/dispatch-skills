@@ -11,7 +11,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | Setting | Needed for | What it controls |
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
-| `write-concurrency` | Optional | Maximum number of active task writers, cleanup lanes in one wave, and verifiers that a verifier lead runs at once; defaults to `5` |
+| `write-concurrency` | Optional | Maximum number of active task writers and verifiers that a verifier lead runs at once; defaults to `5` |
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
 | `coding` | Required for your host platform | Coding tier: native writer models per level; the default for plan tasks |
 | `utility` | Required for your host platform | Utility tier: one native model for explorers, utility workers and plan tasks that declare `- Tier: utility`, with `context-limit` (tokens); ignores the level. A launch on the utility tier is refused without this entry |
@@ -44,7 +44,7 @@ Replace the platform and model names with choices available in your environment.
 
 - **`reasoning`:** Prioritize strong reasoning/review models (and diverse families across platforms) at `medium`+; use faster, cheaper models at `low`.
 - **`coding`:** Pick reliable coding models; scale from fast/mid-tier (`low`–`medium`) to your strongest coding model (`high`–`max`).
-- **`utility`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks (such as test cleanup) stay thorough.
+- **`utility`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks stay thorough.
 
 ## Understand levels and pins
 
@@ -169,7 +169,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry for your host platform, plus any other platform you run Dispatch from (level-independent; `context-limit` is a required positive integer of total context tokens, e.g. `200000` for `claude`, `300000` for others). Doctor and briefs show it as a reading budget, one byte of file and command output per token (`200000` reads as 200 KB): an explorer looks for a split only above it, so a higher value means fewer splits. Without a valid entry for the host platform, Doctor reports a missing-entry blocker. Independent topics can run in parallel, and retained agents can be continued for immediate follow-ups ([routing](../../SKILL.md#routing)).
 
-- `"write-concurrency"` bounds active task writers, test cleanup lanes in one wave, and verifiers that a verifier lead runs at once. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
+- `"write-concurrency"` bounds active task writers and verifiers that a verifier lead runs at once. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes; a refused note is named in a `warning` for repair. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start, adds notes when friction happens and completes them at its final handoff (a design report also covers each completed increment session); with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates

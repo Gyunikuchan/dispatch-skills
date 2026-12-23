@@ -35,7 +35,7 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; `help call table` gives exit and result semantics and lists all actions and record kinds.
 
-Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|test-cleanup|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when uncertain, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
+Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when uncertain, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
 On `native-pending`, follow `help native-slot replies` and [native slots](references/platforms.md#native-slots); [platforms](references/platforms.md) own platform controls.
 
@@ -45,7 +45,7 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
-| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Checkable, self-contained work without design choices (e.g., grounding, triage, verification, cleanup, mechanical or prose fixes) |
+| Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Checkable, self-contained work without design choices (e.g., grounding, triage, verification, mechanical or prose fixes) |
 | Coding | $$ | Writer | Other edits (e.g., coupled logic, design choices, failed `utility` work) |
 | Reasoning | $$$ | Reviewer, voice | Judgment that no check settles: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 

@@ -11,7 +11,6 @@ import {
   isExternalSkippedNote,
   isLiteNoteKey,
 } from "./domain/fix-review-lite.ts";
-import { CLEANUP_KEY } from "./domain/ids.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
@@ -51,14 +50,6 @@ export const stampRecords = (
 export const assertHandWritten = (record: LedgerRecord) => {
   if (record.kind !== "note") {
     return;
-  }
-
-  if (CLEANUP_KEY.parse(record.key) !== null) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Use ledger append - --cleanup for a bound cleanup checkpoint"
-    );
   }
 
   if (isExternalSkippedNote(record.key, record.data.text)) {

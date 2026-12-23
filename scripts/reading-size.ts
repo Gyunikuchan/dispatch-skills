@@ -67,7 +67,6 @@ export const VERB_READS: Record<Verb, VerbReads> = {
     skill: [USER_GATE, APPROVAL, RUN_LEVEL, `${BAR}#shared`],
     conditions: {
       "references/grounding.md#phases": "authors",
-      "references/templates/test-cleanup-brief.md": "otherwise it renders",
       "references/templates/dispatch-rules.md#two-writers": "relaunch",
       "references/decision-frame.md#review-escalation": "coverage-decision",
       [USER_GATE]: "Discarding work",
@@ -84,7 +83,7 @@ export const READING_LIMITS: Record<Verb, number> = {
   review: 33_700,
   verify: 19_600,
   plan: 62_200,
-  implement: 64_200,
+  implement: 61_500,
 };
 
 // SECTION: Measure

@@ -119,11 +119,6 @@ export interface WalkthroughView {
   reviewFixes: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
   runtimeProof?: ProofView;
-  testCleanup?: {
-    from: string;
-    deleted: number;
-    merged: number;
-  };
 }
 
 const code = (value: string) => {
@@ -916,18 +911,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   out.push(
     `## ${VERIFICATION_TITLE}`,
     "",
-    `- **Status:** ${exceptionCount ? "exceptions recorded" : "complete"}`
-  );
-
-  if (view.testCleanup) {
-    const cleanup = view.testCleanup;
-
-    out.push(
-      `- **Test cleanup:** deleted ${cleanup.deleted} · merged ${cleanup.merged} tests`
-    );
-  }
-
-  out.push(
+    `- **Status:** ${exceptionCount ? "exceptions recorded" : "complete"}`,
     ...exceptionSection(statuses, "inspected"),
     ...exceptionSection(statuses, "manual"),
     ...exceptionSection(statuses, "waived"),

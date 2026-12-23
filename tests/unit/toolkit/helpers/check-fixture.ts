@@ -255,7 +255,7 @@ export const checkRepo = async (
       return result.stdout.trim();
     },
     integration,
-    /** Writes `file` in the integration worktree and commits it there, as a verifier or cleanup commit lands between check runs. */
+    /** Writes `file` in the integration worktree and commits it there, as a verifier or fix commit lands between check runs. */
     commitInIntegration: (file: string, body = "changed\n") => {
       const target = path.join(integration, file);
 

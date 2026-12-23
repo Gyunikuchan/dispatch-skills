@@ -2731,14 +2731,14 @@ test("source refusal shows an example for a string or object source", async () =
   }
 });
 
-// SECTION: re-check and helper-cleanup phases, proved derivation, precedence and carry
+// SECTION: re-check phase, proved derivation, precedence and carry
 const phaseRecord = (data: JsonObject) => ({
   kind: "integrate",
   by: "orchestrator",
   data,
 });
 
-test("verification-recheck and helper-cleanup append with their own fields and no report or claim warning", async () => {
+test("verification-recheck appends with its own fields and no report or claim warning", async () => {
   await withFixture(async (f) => {
     const recheck = await appendOne(
       f.session,
@@ -2753,28 +2753,16 @@ test("verification-recheck and helper-cleanup append with their own fields and n
 
     assert.equal(recheck.warnings, undefined);
 
-    const cleanup = await appendOne(
-      f.session,
-      phaseRecord({
-        phase: "helper-cleanup",
-        commit: "b".repeat(40),
-        reason: "removed a test helper",
-      }),
-      f.deps
-    );
-
-    assert.equal(cleanup.warnings, undefined);
-
     assert.deepEqual(
       foldLedger(f.session).records.map((row) =>
         isKind(row, "integrate") ? row.data.phase : row.kind
       ),
-      ["verification-recheck", "helper-cleanup"]
+      ["verification-recheck"]
     );
   });
 });
 
-test("verification-recheck and helper-cleanup refuse a report, a missing field and a bad value", async () => {
+test("verification-recheck refuses a report, a missing field and a bad value", async () => {
   await withFixture(async (f) => {
     const recheck = {
       phase: "verification-recheck",
@@ -2783,21 +2771,12 @@ test("verification-recheck and helper-cleanup refuse a report, a missing field a
       reason: "re-check",
     };
 
-    const cleanup = {
-      phase: "helper-cleanup",
-      commit: HEAD,
-      reason: "helper removed",
-    };
-
     for (const data of [
       { ...recheck, report: "verification/2/report.txt" },
       { ...recheck, cycle: 0 },
       { ...recheck, head: "abc" },
       omit(recheck, "reason"),
       omit(recheck, "head"),
-      { ...cleanup, commit: "abc" },
-      omit(cleanup, "reason"),
-      { ...cleanup, cycle: 2 },
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(

@@ -1573,7 +1573,7 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
-    name: "diff answers the name, count and patch calls of the review packet and the counts of lane planning",
+    name: "diff answers the name, count and patch calls of the review packet",
     steps: [
       write("a.txt", "one\n"),
       write("code.ts", "function f() {\n  1;\n  2;\n  3;\n  4;\n  old;\n}\n"),
@@ -1606,10 +1606,6 @@ export const scenarios: readonly Scenario[] = [
         ["diff", "--name-status", "-z", "-M", "-l0", "<c1>", "nope"],
         fails(128, "")
       ),
-      git(["diff", "--numstat", "--no-renames", "-z", "<c1>", "<c2>", "--"], {
-        stdout:
-          "2\t1\ta.txt\u00001\t1\tcode.ts\u00001\t1\td/x.txt\u00000\t1\tgone.txt\u00000\t1\tmoved.txt\u00001\t1\tskip/s.txt\u00001\t1\tsp ace.txt\u00001\t0\tto.txt\0",
-      }),
       git(
         [
           "diff",

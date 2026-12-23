@@ -512,15 +512,19 @@ describe("contracts and help call table", () => {
         { type: "boolean", multiple: false, actions: ["worktree create"] },
       ],
       [
-        "lane-failed",
-        { type: "string", multiple: true, actions: ["brief test-cleanup"] },
+        "native-failed",
+        {
+          type: "string",
+          multiple: true,
+          actions: ["delegate run", "review run"],
+        },
       ],
       [
         "base",
         {
           type: "string",
           multiple: false,
-          actions: ["brief test-cleanup", "brief verifier"],
+          actions: ["brief verifier"],
         },
       ],
     ] as const) {

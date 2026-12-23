@@ -98,17 +98,3 @@ export const readBriefValues = <const Field extends BriefField>(
   // Strict `undefined` only: a JSON `null` stays a malformed payload.
   return checkValues(payload === undefined ? {} : payload, fields);
 };
-
-/** As `readBriefValues`, but undefined for a call that gives no values. */
-export const readGivenBriefValues = <const Field extends BriefField>(
-  ctx: HandlerContext,
-  label: string,
-  fields: readonly Field[]
-) => {
-  const payload = readJsonPayload(ctx, {
-    ...payloadSpec(label, fields),
-    optional: true,
-  });
-
-  return payload === undefined ? undefined : checkValues(payload, fields);
-};

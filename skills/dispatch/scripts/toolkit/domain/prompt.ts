@@ -265,7 +265,6 @@ export type QualityConsumer =
   | "plan"
   | "design"
   | "writer"
-  | "cleanup"
   | "verifier"
   | "explorer";
 
@@ -274,7 +273,6 @@ export const qualitySections = {
   writer: ["shared", "code", "testing"],
   plan: ["shared", "spec", "plan"],
   design: ["shared", "spec", "design"],
-  cleanup: ["shared", "testing"],
   verifier: ["shared"],
   explorer: ["shared"],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
@@ -321,7 +319,6 @@ export const REQUIRED_RULES_BY_CONSUMER = {
     "testing",
     "decomposition",
   ],
-  cleanup: ["testing"],
   verifier: [
     "correctness",
     "reliability",
@@ -413,12 +410,11 @@ export const qualityCriteria = (
         throw new Error(`Empty quality section: ${section}`);
       }
 
-      // NOTE: the cleanup, verifier and explorer slices carry no document layers bullet.
+      // NOTE: the verifier and explorer slices carry no document layers bullet.
       if (
         section === "shared" &&
         consumer !== "explorer" &&
-        consumer !== "verifier" &&
-        consumer !== "cleanup"
+        consumer !== "verifier"
       ) {
         out = out.replace(
           slotText(out, "document-layers"),

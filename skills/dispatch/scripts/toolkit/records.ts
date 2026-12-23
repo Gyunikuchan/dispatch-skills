@@ -950,24 +950,6 @@ const LEDGER_KINDS = {
         },
         author: "agent",
       },
-      "helper-cleanup": {
-        movesTree: true,
-        head: "commit",
-        fields: { commit: git, reason: text },
-        author: "tool-only",
-      },
-      "test-cleanup": {
-        movesTree: true,
-        head: "to",
-        fields: {
-          from: git,
-          fromTree: git,
-          to: git,
-          deleted: seq,
-          merged: seq,
-          reason: optional(text),
-        },
-      },
       started: {
         movesTree: true,
         fields: { task: text, candidate: git },

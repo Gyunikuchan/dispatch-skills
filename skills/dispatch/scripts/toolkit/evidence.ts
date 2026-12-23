@@ -5,7 +5,6 @@ import { inspectionSubject } from "./domain/ids.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import { gitOk, treeOf, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { openingRows } from "./integration-state.ts";
 import type { Check } from "./plan-view.ts";
 import { movesTree, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
@@ -163,10 +162,6 @@ export const commandStates = (
 
   return { passed, waived, missing };
 };
-
-/** The latest cleanup record of the current opening; a record of an earlier opening binds nothing. */
-export const latestCleanup = (fold: Fold) =>
-  openingRows(fold, "test-cleanup").at(-1);
 
 /** True when every command of every automated row has a pass on `current`; a waived command is excused, never verified. */
 export const verifiedStage = (

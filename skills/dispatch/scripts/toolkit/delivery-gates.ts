@@ -1,4 +1,3 @@
-import { cleanupScope } from "./cleanup-scope.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
@@ -20,6 +19,7 @@ import { gitOk, isAncestor, readOnlyEnv, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import { generatedPaths, owedSyncReview } from "./integration-state.ts";
+import { lateFixScope } from "./late-fix-paths.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { owedCodeRound, reviewedSeqOf } from "./lite-debt.ts";
 import type { OwedLite } from "./lite-debt.ts";
@@ -520,7 +520,7 @@ export const deliveryReadiness = async (
     ctx.deps,
     cwd,
     fold,
-    cleanupScope(plan)
+    lateFixScope(plan)
   );
 
   if (unproven.length) {

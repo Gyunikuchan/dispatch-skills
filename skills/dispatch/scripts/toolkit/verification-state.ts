@@ -1,5 +1,3 @@
-import { requiredLateFixPaths } from "./cleanup-scope.ts";
-import type { CleanupScope } from "./cleanup-scope.ts";
 import {
   LATE_FIX_SUBJECT,
   lateFixSubject,
@@ -13,6 +11,8 @@ import {
   openingSeq,
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
+import { requiredLateFixPaths } from "./late-fix-paths.ts";
+import type { LateFixScope } from "./late-fix-paths.ts";
 import { recordedHead, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 
@@ -281,7 +281,7 @@ export const unaddressedRequiredFixes = async (
   deps: GitDeps,
   cwd: string,
   fold: Fold,
-  scope: CleanupScope
+  scope: LateFixScope
 ) => {
   const required = await Promise.all(
     unaddressedFixes(fold).map(async ({ commit }) => ({

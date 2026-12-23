@@ -6,7 +6,6 @@ export const STATE_DIR = ".state";
 /** Session folders and files under `.state/`. */
 type StateEntry =
   | "briefs"
-  | "cleanup"
   | "delegates"
   | "deliver-check-index"
   | "deliver-index"

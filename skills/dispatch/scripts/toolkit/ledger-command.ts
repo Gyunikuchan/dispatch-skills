@@ -1,8 +1,5 @@
 import fs from "node:fs";
 
-import { isRecord } from "../lib/json.ts";
-import { appendCleanupCheckpoint } from "./cleanup-checkpoint.ts";
-import { isGitObjectId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { assertHandWritten, withPostFold } from "./ledger-append.ts";
@@ -38,24 +35,6 @@ const refreshedReviews = (
   return review === null ? [] : [review];
 };
 
-/** The head of a `--cleanup skip` payload, which holds nothing else. */
-const skippedHead = (mode: unknown, value: unknown) => {
-  if (
-    mode !== "skip" ||
-    !isRecord(value) ||
-    Object.keys(value).join(",") !== "head" ||
-    !isGitObjectId(value["head"])
-  ) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a diff that touches no test path, and `worktree commit --test-cleanup-json` records zero counts"
-    );
-  }
-
-  return value["head"];
-};
-
 export const ledgerAppend = async ({
   session,
   manifest,
@@ -63,11 +42,6 @@ export const ledgerAppend = async ({
   values,
   deps,
 }: HandlerContext) => {
-  // The checkpoint reads stdin only, so a file or inline source never reaches it.
-  if (values["cleanup"] !== undefined && args[0] !== "-") {
-    throw new ToolError(1, "invalid-input", "--cleanup requires stdin");
-  }
-
   const input = readJsonPayload(
     { args, values, deps },
     {
@@ -76,23 +50,6 @@ export const ledgerAppend = async ({
       label: "ledger append record",
     }
   );
-
-  if (values["cleanup"] !== undefined) {
-    const { result: value, fold: postFold } = await appendCleanupCheckpoint(
-      session,
-      skippedHead(values["cleanup"], input),
-      manifest,
-      deps
-    );
-
-    return {
-      ok: true,
-      value,
-      summary: `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`,
-      exit: 0,
-      postFold,
-    };
-  }
 
   const items: readonly unknown[] = Array.isArray(input) ? input : [input];
 
