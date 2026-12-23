@@ -19,11 +19,10 @@ export const PLAN_HEADINGS = {
   agentDetails: "## Agent Details",
 } as const;
 
-/** The `###` subsections of `## Agent Details`; `### Manual Verification` belongs to the optional `## Verification Plan`. */
+/** The `###` subsections of `## Agent Details`. */
 export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
 export const CHECKS_HEADING = "### Checks & Seams";
 export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
-export const MANUAL_VERIFICATION_HEADING = "### Manual Verification";
 
 /** A `Changes:` or `Purpose:` note bullet of a change entry. */
 export const CHANGE_NOTE = /^[-*+]\s+(?:Changes|Purpose):[ \t]*(?<cap1>.*)$/u;

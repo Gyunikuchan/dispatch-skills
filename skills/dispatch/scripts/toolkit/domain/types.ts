@@ -140,16 +140,8 @@ export interface PlanTask {
   overlaps: readonly { path: string; reason: string }[];
 }
 
-/** A write path shared by tasks with no transitive `Requires` path between them and no `Overlap:` justification. */
-export interface PlanWarning {
-  kind: "overlap";
-  tasks: readonly string[];
-  path: string;
-}
-
 export interface Glance {
   what: string;
-  how: string;
   visuals: string;
 }
 
@@ -157,21 +149,16 @@ export interface ParsedPlan {
   title: string | null;
   box: Readonly<Record<string, string>>;
   glance: Glance | null;
-  keyDecisions: readonly string[];
   criteria: readonly PlanCriterion[];
   /** Plan-ordered task graph; `changes` is its flattened aggregate. */
   tasks: readonly PlanTask[];
   changes: readonly PlanChange[];
-  verification: {
-    manual: readonly string[];
-  };
   /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */
   checks: readonly string[];
   /** Plan-level test entry points that criteria verify through. */
   seams: readonly string[];
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
-  warnings: readonly PlanWarning[];
   traceability: Readonly<Record<string, string>> | null;
   /** Source with only `## Review Findings & Resolutions` excluded; the caller hashes it. */
   governedText: string;

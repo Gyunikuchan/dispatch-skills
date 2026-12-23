@@ -49,7 +49,7 @@ export const parsePlan = (source: string): PlanResult => {
   const { changes, tasks: sections } = parseChanges(lines, out);
   const taskRows = parseTaskMap(lines, out);
   const tasks = joinTaskMap(sections, taskRows, out);
-  const { checks, none, manual } = parseVerification(lines, out);
+  const { checks, none } = parseVerification(lines, out);
   const criteria = parseCriteria(lines, out);
   const seamDeclarations = parseSeamDeclarations(lines);
   const seams = seamsFromDeclarations(seamDeclarations);
@@ -87,7 +87,7 @@ export const parsePlan = (source: string): PlanResult => {
   }
 
   lintTaskSections(sections, out);
-  const overlapWarnings = lintTasks(tasks, changes, criteria, out);
+  lintTasks(tasks, changes, criteria, out);
 
   if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
     out.push(
@@ -122,15 +122,12 @@ export const parsePlan = (source: string): PlanResult => {
     title: documentTitle(source),
     box: boxValues(source),
     glance: parseGlance(lines),
-    keyDecisions: bullets(lines, PLAN_HEADINGS.decisions),
     criteria: criteria.map(({ draft, ...criterion }) => criterion),
     tasks: tasks.map(({ draft, ...task }) => task),
     changes,
-    verification: { manual },
     checks,
     seams,
     ...(testPaths.length > 0 && { testPaths }),
-    warnings: overlapWarnings,
     traceability: keyValues(
       lines,
       agentSubsections(lines, TRACEABILITY_HEADING)
@@ -195,20 +192,6 @@ const sharedPlanContext = (text: string) => {
     .join("\n\n");
 };
 
-const bullets = (lines: readonly StructuralLine[], heading: string) => {
-  const [range] = sectionRanges(lines, heading);
-
-  if (!range) {
-    return [];
-  }
-
-  return lines.slice(range.start + 1, range.end).flatMap(({ text }) => {
-    const match = /^[-*+]\s+(?<cap1>.+)$/u.exec(text);
-
-    return match?.[1] === undefined ? [] : [match[1].trim()];
-  });
-};
-
 export const parseGlance = (lines: readonly StructuralLine[]) => {
   const [range] = sectionRanges(lines, PLAN_HEADINGS.glance);
 
@@ -217,8 +200,8 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
   }
 
   const entries = lines.slice(range.start + 1, range.end);
-  const values = { what: "", how: "" };
-  let active: keyof typeof values | null = null;
+  let what = "";
+  let active: "what" | "how" | null = null;
   let lastSummaryIndex = -1;
   let visualStart: number | null = null;
 
@@ -241,13 +224,20 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
 
     if (bullet) {
       active = bullet[1]?.toLowerCase() === "what" ? "what" : "how";
-      values[active] = bullet[2]?.trim() ?? "";
+
+      if (active === "what") {
+        what = bullet[2]?.trim() ?? "";
+      }
+
       lastSummaryIndex = index;
       continue;
     }
 
     if (active && /^ {2,}\S/u.test(entry.text)) {
-      values[active] += `${values[active] ? "\n" : ""}${entry.text.trim()}`;
+      if (active === "what") {
+        what += `${what ? "\n" : ""}${entry.text.trim()}`;
+      }
+
       lastSummaryIndex = index;
       continue;
     }
@@ -270,7 +260,7 @@ export const parseGlance = (lines: readonly StructuralLine[]) => {
           .join("\n")
           .replaceAll(/^(?:\r?\n)+|(?:\r?\n)+$/gu, "");
 
-  return { ...values, visuals };
+  return { what, visuals };
 };
 
 const keyValues = (

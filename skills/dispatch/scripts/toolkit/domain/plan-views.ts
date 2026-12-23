@@ -1,46 +1,9 @@
-// Derived views of a parsed plan for its consumers: task rows, a task writer slice and task Markdown.
+// Derived views of a parsed plan for its consumers: a task writer slice and task Markdown.
 import { structuralLines } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import {
-  planPathKey,
-  splitTaskMapRow,
-  taskIdCell,
-  taskMapEntries,
-} from "./plan-lint.ts";
+import { splitTaskMapRow, taskIdCell, taskMapEntries } from "./plan-lint.ts";
 import { PLAN_HEADINGS } from "./plan-schema.ts";
-import type { ParsedPlan, PlanChange, PlanTask } from "./types.ts";
-
-/** One row per task in Task Map order; Overlap names each written path that other tasks also write. */
-export const taskMapRows = (plan: Pick<ParsedPlan, "tasks">) =>
-  plan.tasks.map((task) => ({
-    id: task.id,
-    outcome: task.summary ? `${task.title} — ${task.summary}` : task.title,
-    prerequisites: task.prerequisites,
-    criteria: task.criteria,
-    paths: task.paths,
-    overlap: task.paths.flatMap((path) => {
-      const tasks = plan.tasks
-        .filter(
-          (other) =>
-            other !== task &&
-            other.paths.some(
-              (owned) => planPathKey(owned) === planPathKey(path)
-            )
-        )
-        .map((other) => other.id);
-
-      return tasks.length ? [{ path, tasks }] : [];
-    }),
-  }));
-
-/** One human line per task in plan order: `T2 — title (after T1)` or `(start)`. */
-export const taskExecutionSummary = (tasks: readonly PlanTask[]) =>
-  tasks.map(
-    (task) =>
-      `${task.id} — ${task.title} (${task.prerequisites.length ? `after ${task.prerequisites.join(", ")}` : "start"})`
-  );
-
-const graphTask = (item: PlanTask) => ({ ...item, constraints: [] });
+import type { ParsedPlan, PlanChange } from "./types.ts";
 
 /** The focused selection a task writer receives; the full plan stays read-only context. */
 export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
@@ -71,13 +34,6 @@ export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
     criteria: plan.criteria.filter((criterion) =>
       task.criteria.includes(criterion.id)
     ),
-    prerequisites: plan.tasks
-      .filter((item) => task.prerequisites.includes(item.id))
-      .map(graphTask),
-    dependents: plan.tasks
-      .filter((item) => item.prerequisites.includes(task.id))
-      .map(graphTask),
-    summary: taskExecutionSummary(plan.tasks),
   };
 };
 

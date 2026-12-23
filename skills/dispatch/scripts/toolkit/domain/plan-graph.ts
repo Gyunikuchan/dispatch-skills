@@ -7,12 +7,7 @@ import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
 import { lint } from "./plan-schema.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import { toPosixPath } from "./relative-path.ts";
-import type {
-  LintDefect,
-  ParsedPlan,
-  PlanChange,
-  PlanWarning,
-} from "./types.ts";
+import type { LintDefect, ParsedPlan, PlanChange } from "./types.ts";
 
 // SECTION: Task graph
 
@@ -189,7 +184,7 @@ export const lintTasks = (
   lintTaskCriteria(tasks, criteria, out);
   lintGeneratedInputs(tasks, changes, ancestors, out);
 
-  return lintOverlaps(tasks, ancestors, out);
+  lintOverlaps(tasks, ancestors, out);
 };
 
 const lintGeneratedInputs = (
@@ -269,8 +264,6 @@ const lintSharedPaths = (
   justified: readonly ReadonlySet<string>[],
   out: LintDefect[]
 ) => {
-  const warnings: PlanWarning[] = [];
-
   for (const [i, first] of tasks.entries()) {
     for (const [j, second] of tasks.entries()) {
       if (
@@ -292,7 +285,6 @@ const lintSharedPaths = (
           continue;
         }
 
-        warnings.push({ kind: "overlap", tasks: [first.id, second.id], path });
         const alias = other === path ? "" : ` (as "${other}" in ${second.id})`;
 
         out.push(
@@ -305,8 +297,6 @@ const lintSharedPaths = (
       }
     }
   }
-
-  return warnings;
 };
 
 const lintOverlaps = (
@@ -325,7 +315,7 @@ const lintOverlaps = (
 
   lintUnjustifiedOverlaps(tasks, owned, out);
 
-  return lintSharedPaths(tasks, ancestors, owned, justified, out);
+  lintSharedPaths(tasks, ancestors, owned, justified, out);
 };
 
 const lintTaskCriteria = (

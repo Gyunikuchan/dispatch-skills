@@ -398,7 +398,6 @@ test("traceability codes keep their emitter severity before lint blocks them", (
     title: null,
     box: {},
     glance: null,
-    keyDecisions: [],
     criteria: [
       {
         id: "SC1",
@@ -413,10 +412,8 @@ test("traceability codes keep their emitter severity before lint blocks them", (
     ],
     tasks: [],
     changes: [],
-    verification: { manual: [] },
     checks: [],
     seams: [],
-    warnings: [],
     traceability: null,
     governedText: "",
     sharedContext: "",

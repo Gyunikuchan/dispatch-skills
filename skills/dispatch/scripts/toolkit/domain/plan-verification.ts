@@ -1,17 +1,11 @@
 import {
   isDetailOpen,
-  isDetailWrapper,
   sectionRanges,
   subsectionRanges,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { normalizePlanPath } from "./plan-lint.ts";
-import {
-  CHECKS_HEADING,
-  lint,
-  MANUAL_VERIFICATION_HEADING,
-  PLAN_HEADINGS,
-} from "./plan-schema.ts";
+import { CHECKS_HEADING, lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import type { LintDefect } from "./types.ts";
 
 export const agentSubsections = (
@@ -31,11 +25,13 @@ const NONE_ENTRY = /^-\s+None:\s*\S.*$/u;
 const SEAMS_FIELD = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu;
 const TEST_PATHS_FIELD = /^[-*+]\s+Test paths:\s*(?<cap1>.*?)\s*$/iu;
 
-/** Visible `- <step>` bullets of `### Manual Verification` inside an optional `## Verification Plan`; a `<details>` wrapper ends them. */
-const manualSteps = (lines: readonly StructuralLine[], out: LintDefect[]) => {
-  const ranges = sectionRanges(lines, PLAN_HEADINGS.verification);
+export const parseVerification = (
+  lines: readonly StructuralLine[],
+  out: LintDefect[]
+) => {
+  const empty = { checks: [], none: null };
 
-  if (ranges.length > 1) {
+  if (sectionRanges(lines, PLAN_HEADINGS.verification).length > 1) {
     out.push(
       lint(
         "agent-details",
@@ -44,48 +40,6 @@ const manualSteps = (lines: readonly StructuralLine[], out: LintDefect[]) => {
       )
     );
   }
-
-  const [range] = ranges;
-
-  const start = range
-    ? lines.findIndex(
-        (entry, index) =>
-          index > range.start &&
-          index < range.end &&
-          entry.text.trimEnd() === MANUAL_VERIFICATION_HEADING
-      )
-    : -1;
-
-  const steps: string[] = [];
-
-  if (range === undefined || start === -1) {
-    return steps;
-  }
-
-  for (const { text } of lines.slice(start + 1, range.end)) {
-    if (/^#{2,3}\s+/u.test(text) || isDetailWrapper(text)) {
-      break;
-    }
-
-    const step = /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim();
-
-    if (step !== undefined) {
-      steps.push(step);
-    }
-  }
-
-  return steps;
-};
-
-export const parseVerification = (
-  lines: readonly StructuralLine[],
-  out: LintDefect[]
-) => {
-  const empty = {
-    checks: [],
-    none: null,
-    manual: manualSteps(lines, out),
-  };
 
   const agent = sectionRanges(lines, PLAN_HEADINGS.agentDetails);
   const [range] = agent;
@@ -144,7 +98,7 @@ export const parseVerification = (
     return empty;
   }
 
-  return { ...empty, ...parseChecks(lines, subsection, out) };
+  return parseChecks(lines, subsection, out);
 };
 
 /** The commands and the `- None: <reason>` entry of one `### Checks & Seams` subsection; the entry's line is kept for the plan-level check that no `check` criterion rests on it. */
