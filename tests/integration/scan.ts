@@ -4,6 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { LanguageVariant, SyntaxKind } from "typescript/ast";
+import { createScanner } from "typescript/ast/scanner";
+
 /** Absolute path of the shipped repository root. */
 export const OVERLAY_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -123,3 +126,69 @@ export const resolveRelative = (importer: string, specifier: string) => {
 
 export const isTestSource = (file: string) =>
   file.startsWith("tests/") && file.endsWith(".ts");
+
+export interface Token {
+  kind: SyntaxKind;
+  text: string;
+  /** Offset of the token in the source. */
+  start: number;
+}
+
+// Tokens after which `/` opens a regex; after any other token it divides.
+const REGEX_PREFIXES = new Set(
+  "( [ { } , ; : ? = ! ~ + - * % & | ^ < > && || ?? => return throw case delete void typeof new yield await else do instanceof in of".split(
+    " "
+  )
+);
+
+/** The tokens of TypeScript source, comments and whitespace skipped; a template literal is its head, middle and tail tokens around the tokens of each interpolation. */
+export const tokensOf = (source: string) => {
+  const scanner = createScanner(true, LanguageVariant.Standard, source);
+  const tokens: Token[] = [];
+  // Open braces inside each enclosing template interpolation, innermost last.
+  const depths: number[] = [];
+
+  for (
+    let kind = scanner.scan();
+    kind !== SyntaxKind.EndOfFile;
+    kind = scanner.scan()
+  ) {
+    const depth = depths.at(-1);
+
+    if (
+      kind === SyntaxKind.SlashToken ||
+      kind === SyntaxKind.SlashEqualsToken
+    ) {
+      const previous = tokens.at(-1);
+
+      if (previous === undefined || REGEX_PREFIXES.has(previous.text)) {
+        kind = scanner.reScanSlashToken();
+      }
+    } else if (kind === SyntaxKind.TemplateHead) {
+      depths.push(0);
+    } else if (depth !== undefined && kind === SyntaxKind.OpenBraceToken) {
+      depths[depths.length - 1] = depth + 1;
+    } else if (depth !== undefined && kind === SyntaxKind.CloseBraceToken) {
+      if (depth > 0) {
+        depths[depths.length - 1] = depth - 1;
+      } else {
+        kind = scanner.reScanTemplateToken(false);
+
+        if (kind === SyntaxKind.TemplateTail) {
+          depths.pop();
+        }
+      }
+    }
+
+    tokens.push({
+      kind,
+      text: scanner.getTokenText(),
+      start: scanner.getTokenStart(),
+    });
+  }
+
+  return tokens;
+};
+
+export const lineAt = (source: string, offset: number) =>
+  source.slice(0, offset).split("\n").length;
