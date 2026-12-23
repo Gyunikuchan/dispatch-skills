@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { escapeRegExp } from "../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   renderCallTable,
   SESSION_CONTRACTS,
@@ -1772,9 +1773,6 @@ const raisedCodes = (source: string) => {
 
 const namesCode = (text: string, code: string) =>
   new RegExp(String.raw`(?<![\w-])${code}(?![\w-])`, "u").test(text);
-
-const escapeRegExp = (text: string) =>
-  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
 // SECTION: Tests
 test("the keys equal the toolkit headings and cover every action, kind and session command", () => {

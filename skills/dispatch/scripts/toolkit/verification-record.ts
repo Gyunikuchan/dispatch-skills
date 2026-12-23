@@ -373,9 +373,7 @@ const carryAndMerge = (
 
   const source = carries ? verificationCarrySource(fold, data) : undefined;
 
-  const carried = source
-    ? storedTable(source.data)
-    : { rows: [], limits: [], concerns: [], retired: [] };
+  const carried = storedTable(source?.data ?? {});
 
   const assembled = assembleTable(
     carried,

@@ -336,6 +336,11 @@ export const headCommit = async (deps: GitDeps, cwd: string) =>
 export const refCommit = async (deps: GitDeps, cwd: string, ref: string) =>
   await gitAnswer(deps, cwd, ["rev-parse", "--verify", "--quiet", ref]);
 
+/** Whether Git ignores the repository path `file`. */
+export const isIgnored = async (deps: GitDeps, root: string, file: string) =>
+  (await gitAnswer(deps, root, ["check-ignore", "-q", "--", file])) !==
+  undefined;
+
 /** Whether `ancestor` is reachable from `descendant`; no history joins a commit that Git no longer holds, such as a pruned one. */
 export const isAncestor = async (
   deps: GitDeps,
