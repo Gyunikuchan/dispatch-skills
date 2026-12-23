@@ -92,7 +92,7 @@ const labelledEntry = (
       };
 };
 
-// NOTE: Rule 12: a record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
+// A record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
 const recordsHidingAgentsOf = (run: RunFacts) => {
   const host = (run.hostUsages ?? []).filter(
     (h) => h.agentsDropped !== false
@@ -295,7 +295,6 @@ const entriesCostOf = (
     )
   );
 
-/** The model with the largest billed-token share over the entries, whatever its effort. */
 const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
   const tokens = new Map<string, number>();
 
@@ -322,7 +321,6 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
 const turnsOf = (count: CountValue) =>
   count.state === "exact" || count.state === "lowerBound" ? count.value : 0;
 
-/** The cost and usage values of a host or subagent agent row, from its own entries. */
 const entriesUsageOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
@@ -468,7 +466,6 @@ export const agentRowsOf = (
 
 const UNNAMED_AGENT = "Unnamed or folded";
 
-/** The values of one agent-table row, from the same group that `responseCells` formats. */
 export const agentResponseValuesOf = (
   g: ReturnType<typeof responseTableGroups>[number]
 ): AgentResponseRowValues => ({

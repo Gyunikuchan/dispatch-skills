@@ -290,7 +290,6 @@ const sessionTargets = (ports: Ports, dir: string, name = "diagnostics.json") =>
       file: `${dir}/${folder}/${name}`,
     }));
 
-/** The named file of one session folder (`session`) or of every session under `dir`. */
 const targetsOf = (
   ports: Ports,
   dir: string,
@@ -815,7 +814,6 @@ const GROUNDING_PREFIX = "grounding-";
 const GROUNDING_RE =
   /^changed (?<changed>\d+), missed (?<missed>\d+), host (?<host>[^\s;]+), explorer (?<explorer>[^\s;]+);/u;
 
-/** One-line text of a raw field of a refused note. */
 const rawText = (value: unknown) =>
   (isText(value) && value.replaceAll(SPACES_RE, " ").trim()) || DASH;
 

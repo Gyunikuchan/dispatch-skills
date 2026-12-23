@@ -152,7 +152,6 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
     : { state: "exact", value: duration };
 };
 
-/** The `UTC day` of the rate basis: its days, `<n> rate days or base-rate fallbacks` past 8, or `undefined` with none. */
 const effectiveDayText = (days: readonly (string | null)[]) => {
   const labels = days.map((day) => day ?? "base-rate fallback");
 
@@ -183,7 +182,6 @@ const checkOf = (
   values: [values[0], values[1]],
 });
 
-/** The reconciliation identities: a usage row counted in one run, drivers that sum to the total, a yield Total that matches the findings files, no unresolved duplicate, and a critical slot or reason in every round. */
 export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
   checkOf("usage-counted-once", [input.usageCountedOnce, 0]),
   checkOf("drivers-sum", input.driverCents),
@@ -362,7 +360,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   const maxSubagentDepthVals = hostRecords.map((h) => h?.maxSubagentDepth);
 
-  // Role table (reconciles Summary & Stage via allTurnRows)
   const roleGroups = ROLE_KEYS.map((role) => {
     const tRows = allTurnRows.filter((r) => r.role === role);
     const rUnits = allUnits.filter((u) => u.role === role);
@@ -424,7 +421,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     };
   };
 
-  // Stage table (reconciles Summary & Role via allTurnRows)
   const stageKeys = [
     ...new Set([
       ...STAGE_ORDER.filter(
@@ -539,7 +535,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
       ));
 
-  // The Summary numbers: each bullet prints from these values, and the JSON `summary` holds the same ones.
   const summaryValues: SummaryValues = {
     runs: runs.length,
     captureSpanMs: captureSpanOf(runs),
@@ -650,7 +645,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ).length,
   });
 
-  // The warning lines print as bullets; the Markdown and the JSON share them.
   const warnings = [
     ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
     ...(rateBasis.originCounts.override > 0
@@ -826,7 +820,6 @@ export const reportModel = (
       .slice(0, fold.workload)
       .map((round) => round.value),
     agents: {
-      // The identities of the agent-table rows the fold kept; a row the fold removed is not an agent row of the report.
       rows: data.agentRows
         .filter((a) => keptAgents.has(`${a.run}\0${a.id}`))
         .map(agentValuesOf),

@@ -22,7 +22,6 @@ const byText = (a: string | null, b: string | null) => {
   return left < right ? -1 : 1;
 };
 
-/** The rate basis of each priced unit. */
 export const basesOf = (units: readonly Unit[]) =>
   costsOf(units).flatMap((cost) =>
     cost.priced && cost.rateBasis ? [cost.rateBasis] : []
@@ -257,7 +256,6 @@ export const knownSourceNotes = (units: readonly Unit[]) =>
     ...new Set(units.flatMap((u) => (u.usageSource ? [sourceOfUsage(u)] : []))),
   ].toSorted();
 
-/** A delegate coverage cell: the measured launches of all launched, then any reasons for the rest. */
 export const measuredText = (
   count: number,
   launched: number,
@@ -268,7 +266,6 @@ export const measuredText = (
   return `${count}/${launched} measured${why ? ` (${why})` : ""}`;
 };
 
-/** The coverage cell of launched CLI invocations; `—` with none. */
 export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
   const launched = items.filter(isLaunchedCli);
 

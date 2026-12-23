@@ -92,7 +92,6 @@ export const reviewRoundsOf = (run: RunFacts) => {
   });
 };
 
-/** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
 export const reviewLabel = (run: RunFacts, key: string) =>
   reviewSubjectKey(key) ?? phaseName(run, key);
 

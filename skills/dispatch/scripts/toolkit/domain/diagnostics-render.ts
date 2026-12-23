@@ -86,7 +86,6 @@ const tableHeader = (columns: readonly string[]) => [
   row(columns.map((column) => (column.startsWith(":") ? "---:" : "---"))),
 ];
 
-/** A table whose empty state is one row of `empty` cells. */
 const tableOrEmpty = (
   columns: readonly string[],
   rows: readonly string[],
@@ -103,11 +102,9 @@ const tokenCells = (t: Totals | undefined, prefix = "") =>
     n === undefined ? DASH : `${prefix}${num(n)}`
   );
 
-/** The marker line of a bullet list at its cap; no line when the list is whole. */
 const capMarkerLines = (prefix: string, omitted: number) =>
   omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
 
-/** A blank line and the omitted-row note when a folded table kept fewer rows than it holds. */
 const foldNote = (kept: number | undefined, total: number, label: string) =>
   kept !== undefined && kept < total
     ? ["", `${total - kept} ${label} omitted.`]
@@ -158,11 +155,9 @@ const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
   return parts.length === 0 ? "none" : parts.join(" · ");
 };
 
-/** One side of a tool cell: a lower bound keeps its `≥`, every other state prints as `countText` does. */
 const countSide = (count: CountValue) =>
   count.state === "lowerBound" ? `≥${num(count.value)}` : countText(count);
 
-/** The unmeasured counts of a tool cell: one shared count, or `<calls> / <turns>` when the two lower bounds differ. */
 const unmeasuredText = (calls: CountValue, turns: CountValue) => {
   const callsUnmeasured =
     calls.state === "lowerBound" ? calls.unmeasured : undefined;
@@ -183,7 +178,6 @@ const unmeasuredText = (calls: CountValue, turns: CountValue) => {
   return shared === undefined ? "" : `${num(shared)} unmeasured`;
 };
 
-/** `<calls> (<tool turns>)` with one suffix that states the unmeasured counts, then `limited`. */
 export const toolCellOf = (
   calls: CountValue,
   turns: CountValue,
@@ -200,7 +194,6 @@ export const toolCellOf = (
   return `${countSide(calls)} (${countSide(turns)})${flags.length ? ` (${flags.join(", ")})` : ""}`;
 };
 
-/** The printed form of a ratio cell: the rounded percentage, with `(partial)` when an unmeasured unit lies inside it. */
 export const ratioText = (ratio: RatioValue) => {
   if (ratio.state === "unavailable") {
     return DASH;
@@ -350,7 +343,6 @@ const rebuildCellOf = (
     : `${costText(rebuilds.cost)} · ${num(rebuilds.count)} · ${formatDuration(rebuilds.longestWaitMs)}`;
 };
 
-/** Ranked `## Cost drivers` section: every driver of up to 10, else the rows to 80% cumulative share (5 to 12) and one remainder row with its cost per tier. */
 const costDriverLines = (
   drivers: ReturnType<typeof costDriversOf>,
   units: readonly Unit[]
@@ -439,7 +431,6 @@ const responseCells = (
   toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
 
-/** The `<n> failed · <duration>` pair; empty when no attempt failed. */
 const failedText = (recovery: RecoveryValues) => {
   const { failedAttempts, failedDriverMs } = recovery;
 
@@ -450,7 +441,6 @@ const failedText = (recovery: RecoveryValues) => {
     : "";
 };
 
-/** The review-churn text shared by the Summary and the recovery block; empty with no churn round. */
 const churnText = (churn: ReviewChurnValues) =>
   churn.rounds === 0
     ? ""
@@ -525,7 +515,6 @@ const roundTimingLines = (
   return lines;
 };
 
-/** A yield cost cell: the priced range with its `partial` suffix, `—` when unavailable, `n/a` when not applicable. */
 export const yieldCostText = (
   value: ReviewYieldRowValues["cost"],
   partial: boolean
@@ -537,7 +526,6 @@ export const yieldCostText = (
   return value.state === "unavailable" ? DASH : NA;
 };
 
-/** The `Cost / accepted` cell: `0 accepted` for a row with no accepted finding, else the cost cell's form of the value. */
 export const costPerAcceptedText = (
   yieldValue: Pick<
     ReviewYieldRowValues,
@@ -550,7 +538,6 @@ export const costPerAcceptedText = (
     ? "0 accepted"
     : yieldCostText(yieldValue.costPerAccepted, yieldValue.costPartial);
 
-/** A round's wall-span cell; `(lower bound)` marks a span that excludes an unmeasured slot. */
 const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
   wallMs.state === "exact"
     ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
@@ -567,7 +554,6 @@ const tokenColumns = [
   ":Cost",
 ];
 
-/** The cells of `tokenColumns`. */
 const tokenRowCells = (r: TokenPlatformRowValues | TokenStageRowValues) => [
   ...[r.input, r.cacheRead, r.cacheWrite, r.output, r.reasoning].map((n) =>
     countText(n)
@@ -587,7 +573,6 @@ const responseColumns = [
   ":Tool calls (tool turns)",
 ];
 
-/** A yield runtime cell: the summed span, `≥` when a launch has no span, `—` when none has, `n/a` on a tool row. */
 const runtimeText = (value: CountValue) =>
   value.state === "notApplicable" ? NA : spanText(value);
 
@@ -658,7 +643,6 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
       : "none",
   ]);
 
-/** The sections below the Summary, formatted from `sectionsOf` per fold. */
 // oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
   {
@@ -1209,7 +1193,6 @@ const CAUSE_TEXTS = [
   ["Proposed fix (unverified)", (f: Finding) => f.proposedFix],
 ] as const;
 
-/** The block of one printed finding: its stake, the texts all causes share, then each cause's source and own texts. */
 const findingDetailLines = (
   { category, stake, causes }: PrintedFinding,
   number: number,
@@ -1629,7 +1612,6 @@ export const renderDiagnostics = (
   return { text, model };
 };
 
-/** The accounting appendix; `keep` rows print, past the detail cap or a fold the rest are counted. */
 const accountingLines = (
   values: ReturnType<typeof accountingRowsOf>,
   count: number,

@@ -163,7 +163,6 @@ export const modelName = (
   return first !== undefined && first.trim() !== "" ? first : "unavailable";
 };
 
-/** The round and generation that own a launch's subject. */
 export const placesOf = (rounds: readonly ReviewedRound[]) =>
   new Map(
     rounds.flatMap((round) =>

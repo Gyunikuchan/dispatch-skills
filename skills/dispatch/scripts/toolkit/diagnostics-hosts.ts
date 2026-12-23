@@ -181,7 +181,7 @@ const hostSessionsOf = (
     return found;
   };
 
-  // NOTE: Captures written before host tracking hold no host fields and belong to the rendering host, as before.
+  // A capture holds no host fields when its host was not detected; without a hashed id elsewhere, it belongs to the rendering host.
   const anyThread = captures.some((c) => c.hostThread !== undefined);
 
   const ownerOf = (capture: StoredCapture) => {
@@ -280,7 +280,6 @@ const readLogOf = (
           ]
   );
 
-/** What one run asks of its host sessions. */
 interface HostRun {
   deps: HostPorts;
   startMs: number;
@@ -547,7 +546,6 @@ const hostModelsOf = (rows: readonly HostUsageRow[]) => {
   };
 };
 
-/** The host sessions of one render. */
 export interface HostReads {
   usages: HostUsageFacts[];
   /** Host sessions that recorded work but yielded no host usage. */

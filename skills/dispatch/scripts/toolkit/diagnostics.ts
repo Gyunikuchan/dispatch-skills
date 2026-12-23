@@ -186,7 +186,6 @@ const designScopeOf = (
   }
 };
 
-/** A run's facts, and what its host read consumed for a report that holds several runs. */
 interface RunRead {
   facts: RunFacts;
   hostLog: HostReadLog;
@@ -569,7 +568,6 @@ export const optionalDiagnostics = (
   }
 };
 
-/** Joins the warnings that are present, in the order given; `undefined` when none is present. */
 export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
   const kept = parts.filter((part) => part !== undefined && part !== "");
 
@@ -578,7 +576,6 @@ export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
 
 const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
 
-/** The accepted form that the warning states for each refusal reason. */
 const RETRO_FORMS: Record<RetroRejection, string> = {
   "over cap": `at most ${DIAGNOSTIC_LIMITS.observations} notes`,
   "invalid id": "1-48 letters, digits, _ or -, no UUID or long hex string",

@@ -57,7 +57,6 @@ export const appendixOutcomeCellOf = (i: InvocationFacts) => {
     : `${i.outcome}${suffix}`;
 };
 
-/** The Phase cell of an appendix row: the phase name, its identity and its slot. */
 export const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
   const review = reviewSubjectKey(i.phase) !== undefined;
 
@@ -71,7 +70,6 @@ export const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
   );
 };
 
-/** The Model cell of an appendix row; a reported model that differs from the configured one is named. */
 export const appendixModelOf = (i: InvocationFacts) => {
   const reported = i.reportedModels ?? [];
 
@@ -83,7 +81,6 @@ export const appendixModelOf = (i: InvocationFacts) => {
     : i.model;
 };
 
-/** One row per invocation of each run, in the order the appendix prints them; the cells come from the same helpers. */
 export const invocationRowsOf = (
   runs: readonly RunFacts[]
 ): InvocationRowValues[] =>

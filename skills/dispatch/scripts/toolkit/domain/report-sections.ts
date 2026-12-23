@@ -153,7 +153,6 @@ const overviewPhase = (p: PhaseFacts) => {
     : `${p.name} · ${p.key}`;
 };
 
-/** A row's runtime: the summed span of its launches, a lower bound when some launch has none, unavailable when none has. */
 const yieldRuntimeOf = (
   launches: number,
   untimed: number,
@@ -168,7 +167,6 @@ const yieldRuntimeOf = (
     : { state: "exact", value: ms };
 };
 
-/** The value of the `Cost / accepted` cell: no meaning on a tool row or with no accepted finding. */
 const costPerAcceptedValueOf = (
   accepted: number,
   isToolRow: boolean,
@@ -241,7 +239,6 @@ const coverageRow = (r: TokenRow) =>
 
 const costNotesOf = (r: TokenRow) => [...r.costNotes, ...rateNotes(r.units)];
 
-/** The token classes of a row's usage samples; a class the samples lack is unavailable. */
 const tokenClassesOf = (samples: UsageSample[]) => {
   const t = totals(samples);
 
@@ -279,7 +276,6 @@ export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
   };
 };
 
-/** The slots of one timed review round, as the timing table prints them. */
 const timingValuesOf = (
   round: RoundTiming,
   run: number
@@ -814,7 +810,6 @@ export const sectionsOf = (
     ...stepBackCut.kept,
   ]);
 
-  // The header counts of the Review health section, shared by its text and its JSON.
   const reviewHeader = {
     reviews: reviewKeys.size,
     rounds: roundRows.length,

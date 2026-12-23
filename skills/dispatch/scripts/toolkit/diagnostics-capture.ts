@@ -233,7 +233,6 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
 
 // SECTION: Events
 
-/** Folds one slot event into the rows of its call. */
 const applyEvent = (rows: CapturedInvocation[], event: DiagnosticEvent) => {
   const subject = diagnosticSubject(event.subject);
   const targetSlot = named(event.targetSlot);

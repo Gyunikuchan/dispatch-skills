@@ -38,7 +38,6 @@ import {
 import { billedTokens, measured, isLaunchedCli } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 
-/** The launches with an unrecorded step among the rows, each counted once however many rows it has. */
 export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
   new Set(rows.flatMap((r) => r.unrecorded ?? [])).size;
 
@@ -85,7 +84,6 @@ const cacheMissing = (
     (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
   );
 
-// Usage rows that report a cache-read counter; the others make cache shares partial or unavailable.
 const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
   units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
 
@@ -164,7 +162,6 @@ interface TurnRow {
   unrecorded?: object;
 }
 
-/** `undefined` without a rate table. */
 export const priceUnit = (
   pricer: Pricer | undefined,
   model: string,
@@ -324,7 +321,6 @@ export const invocationUnits = (
   return out;
 };
 
-/** The label prefix that keeps the same agent label of different runs apart; empty for a single run. */
 export const runPrefixOf = (index: number, runCount: number) =>
   runCount > 1 ? `run ${index + 1} ` : "";
 
@@ -599,7 +595,6 @@ export const tokensOf = (units: readonly SpendRow[]) =>
     0
   );
 
-/** LLM turns of the units, one extra unmeasured unit per launch with an unrecorded step. */
 export const unitTurnsOf = (units: readonly Unit[]) =>
   countOf(
     units.map((u) => u.usage?.turns),
@@ -609,7 +604,6 @@ export const unitTurnsOf = (units: readonly Unit[]) =>
 export const hasPartialCost = (unit: Unit) =>
   (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false;
 
-/** Row units grouped by stage, platform, role, model, effort, configured flag and advisor flag, in first-seen order; `byAgent` also splits them by agent and Dispatch role. */
 export const unitGroupsOf = (units: readonly Unit[], byAgent = false) =>
   [
     ...Map.groupBy(units, (u) =>

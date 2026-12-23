@@ -148,11 +148,9 @@ const UNRESOLVED_LOCUS_BYTES = 120;
 export const isUnresolvedLocus = (locus: string) =>
   locus.startsWith(UNRESOLVED_LOCUS);
 
-/** The locus text the reviewer reported, without the mark of an unresolved one. */
 export const stripUnresolved = (locus: string) =>
   isUnresolvedLocus(locus) ? locus.slice(UNRESOLVED_LOCUS.length) : locus;
 
-/** The file and line of a code locus `<file>:L<n>`; null for a section locus or an unresolved one. */
 export const parseCodeLocus = (locus: string) => {
   const { file, line } =
     /^(?<file>.+):L(?<line>\d+)$/u.exec(locus.trim())?.groups ?? {};
@@ -203,7 +201,6 @@ const endOfPrior = (text: string, i: number) => {
   return index;
 };
 
-/** Where the line of `at` starts, or null when text other than an indent stands before `at` on it. */
 const indentedLineStart = (text: string, at: number) => {
   let start = at;
 

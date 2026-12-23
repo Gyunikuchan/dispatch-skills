@@ -9,7 +9,6 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
 
-/** The first `cap` items of a list and the number of items past it. */
 export const capList = <T>(items: readonly T[], cap: number) => ({
   kept: items.slice(0, cap),
   omitted: Math.max(0, items.length - cap),
@@ -73,7 +72,6 @@ export const NOT_APPLICABLE_TEXT: TextValue = { state: "notApplicable" };
 
 export const NOT_APPLICABLE_RATIO: RatioValue = { state: "notApplicable" };
 
-/** The share cell as a count: its printed integer percentage, or the state that prints `—` or `n/a`. */
 export const shareValueOf = (share: number | typeof NA | null): CountValue => {
   if (share === NA) {
     return NOT_APPLICABLE_COUNT;
@@ -84,7 +82,6 @@ export const shareValueOf = (share: number | typeof NA | null): CountValue => {
 
 export const midOf = (cost: CostRange) => (cost.low + cost.high) / 2;
 
-/** A cost cell's value: the priced range, or `unavailable` where the cell prints `—`. */
 export const costValueOf = (cost: Cost | undefined): CostValue =>
   cost?.priced === true
     ? { low: cost.low, high: cost.high }
@@ -152,6 +149,5 @@ export const countCell = (n: number | undefined): CountValue =>
 export const textOf = (value: string | undefined): TextValue =>
   hasText(value) ? { state: "value", value } : UNAVAILABLE_TEXT;
 
-/** The first non-empty value in run order. */
 export const firstText = (values: readonly (string | undefined)[]) =>
   textOf(values.find(hasText));

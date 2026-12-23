@@ -66,7 +66,6 @@ import { SEVERITIES } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
-/** No counter of a report grows past this. */
 export const COUNTER_MAX = 1_000_000;
 
 const PHASE_NAMES = [
@@ -186,7 +185,6 @@ const coverage: Gate<CoverageReason[]> = (raw) => {
 
 const USAGE_SOURCE = oneOf(["session", "stdout"] as const);
 
-/** The measured use of one launch. */
 const USAGE = {
   usage: optional(normalizeUsage),
   usageSource: optional(USAGE_SOURCE),
@@ -375,10 +373,7 @@ const reviewFacts = object({
   fixInduced: optional(positive),
 });
 
-/**
- * Per-review fix-choice counts and step-back outcomes, built from ledger rulings alone.
- * `phase` is the review key `ReviewFacts` uses; `stepBacks` keeps ledger order, repeats included.
- */
+/** Built from ledger rulings alone; `stepBacks` keeps ledger order, repeats included. */
 const reviewChoiceFacts = refine(
   object({
     phase: phaseKey,
@@ -529,7 +524,6 @@ const reviewYield: Gate<YieldFacts> = refine(
   }
 );
 
-/** The run-independent identity of a reviewer row. */
 export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
 ) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");

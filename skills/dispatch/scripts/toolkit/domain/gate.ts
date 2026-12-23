@@ -22,7 +22,6 @@ type ObjectOf<F> = {
 
 type Flat<T> = { [K in keyof T]: T[K] };
 
-/** The clean value of a gate. */
 export type Infer<G> = G extends (raw: unknown) => infer T
   ? Exclude<T, undefined>
   : never;
@@ -54,7 +53,6 @@ const cleanField = (field: Fields[string], raw: unknown) => {
   return raw === undefined ? undefined : field.optional(raw);
 };
 
-/** Keeps the named fields only. */
 export const object =
   <F extends Fields>(fields: F): Gate<Flat<ObjectOf<F>>> =>
   (raw) => {

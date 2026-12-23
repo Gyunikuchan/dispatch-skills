@@ -100,7 +100,6 @@ export const rebuildValuesOf = (
     total?.count === 0 ? NOT_APPLICABLE_COUNT : countOf([total?.longestWaitMs]),
 });
 
-/** A host or subagent row's name: its label, else its role after the run prefix. */
 const agentNameOf = (u: Unit) =>
   u.agent ?? `${u.runPrefix ?? ""}${u.role} (no label)`;
 
@@ -204,7 +203,6 @@ const rankByCost = <
   });
 };
 
-/** The groups of all drivers, ranked together; each names the driver that holds it. */
 const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) =>
   rankByCost(
     drivers.flatMap((driver) =>
@@ -250,7 +248,7 @@ const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
   };
 };
 
-/** Every cost driver, ranked by cost with unpriced drivers last by tokens, plus the rows the table prints: all of up to `driversAll` drivers, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
+/** Every cost driver ranked, plus the rows the table prints; `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
   const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
     driverOf(key, own)

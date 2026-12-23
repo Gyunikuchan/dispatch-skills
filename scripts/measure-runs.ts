@@ -1773,7 +1773,6 @@ const readFile = (file: string, label: string) => {
   }
 };
 
-/** Runs the maintainer command; returns the process exit code. */
 export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
   try {
     const { values, positionals } = parseArgs({
