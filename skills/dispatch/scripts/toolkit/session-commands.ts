@@ -50,7 +50,7 @@ import { appendRecords, stampRecords } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
 import { bindPaths, isPhase, latest } from "./records.ts";
-import type { Hashes, RecordInput } from "./records.ts";
+import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
 interface SeedOptions {
@@ -103,16 +103,12 @@ const verifySeededSession = (
   }
 };
 
-interface SeedSource {
-  design: string;
-  repositoryRoot: string;
-  sessionId: string;
-  designPath: string;
-  seeds: RecordInput[];
-  edits: RecordInput[];
-  hashes: Hashes;
-  admit: (increment: string) => void;
-}
+/** The fields that a copied row keeps besides its kind and data. */
+const provenance = ({ key, by, quote }: LedgerRecord) => ({
+  key,
+  by,
+  ...(quote !== undefined && { quote }),
+});
 
 /** Refuses a design session that lacks a user-confirmed spec, a current design approval, or a valid level; returns what a child session copies. */
 const readSeedSource = (
@@ -207,41 +203,30 @@ const readSeedSource = (
     },
     {
       kind: "level",
-      key: level.key,
-      by: level.by,
-      ...(level.quote !== undefined && { quote: level.quote }),
+      ...provenance(level),
       data: { level: level.data.level },
     },
     {
       kind: "confirm",
-      key: confirm.key,
-      by: confirm.by,
-      ...(confirm.quote !== undefined && { quote: confirm.quote }),
+      ...provenance(confirm),
       data: { spec: confirm.data.spec },
     },
   ];
 
   // The child gate follows the same chain.
   const edits: RecordInput[] = editsFrom(fold, "spec", confirm.data.spec).map(
-    (row) => ({
-      kind: "edit",
-      key: row.key,
-      by: row.by,
-      ...(row.quote !== undefined && { quote: row.quote }),
-      data: row.data,
-    })
+    (row) => ({ kind: "edit", ...provenance(row), data: row.data })
   );
 
   return {
     design,
-    repositoryRoot: designManifest.repositoryRoot,
     sessionId: designManifest.sessionId,
     designPath,
     seeds,
     edits,
     hashes,
     admit,
-  } satisfies SeedSource;
+  };
 };
 
 /** Seeds or reuses the session of one increment of a design session, then records `increment:seeded` once. */
@@ -575,24 +560,24 @@ export type SessionReply =
       appliesTo: "future-waves";
     }
   | {
-      ok: boolean;
+      ok: true;
       summary: string;
-      path: string | null;
-      reused?: boolean;
-      increment?: string;
-      commit?: string;
-      inventory?: string;
-      hostRules?: string;
-      instructions?: string;
+      path: string;
+      commit: string;
+      inventory: string;
+      doctor: object;
+    }
+  | {
+      ok: true;
+      summary: string;
+      path: string;
+      reused: boolean;
+      hostRules: string;
+      instructions: string;
+      doctor: object;
+      hint: string;
       sessionIdSource?: "env" | "generated";
-      hint?: string;
       warning?: string;
-      doctor?: object;
-      reason?: string;
-      help?: string;
-      candidates?: string[];
-      candidateCount?: number;
-      omitted?: number;
     };
 
 export interface SessionInput {
@@ -783,39 +768,12 @@ export const captureCommand = async ({
   };
 };
 
-/** `session init` and `session reactivate`: both bind a host to the session and return its rules. */
-export const hostSession = ({
-  command,
-  repo,
-  deps,
-}: SessionInput): SessionReply => {
-  const host = sessionPlatform(command, "host");
-  const init = command.action === "init";
-
-  const chatId = deps.env["DISPATCH_CHAT_ID"]?.trim();
-
-  const envId = hasText(chatId)
-    ? chatId
-    : hostSessionId(host, (name) => deps.env[name]);
-
-  const suppliedId = init ? (command.flags["session-id"] ?? envId) : undefined;
-
-  const session = init
-    ? initSession({
-        repositoryRoot: repo,
-        sessionId: suppliedId ?? crypto.randomUUID(),
-        sessionTitle: sessionFlag(command, "objective"),
-        objective: sessionFlag(command, "objective"),
-        now: new Date(deps.clock()),
-      })
-    : {
-        path: reactivateSession(
-          path.resolve(sessionFlag(command, "session-dir")),
-          repo
-        ),
-        reused: true,
-      };
-
+/** Binds `host` to the session and returns its rules. */
+const bindHost = (
+  { command, deps }: SessionInput,
+  host: PlatformId,
+  session: { path: string; reused: boolean }
+) => {
   // NOTE: the rules render before `recordHost`, so a render fault records no host and a retried init reuses the session.
   const hostRules = renderHostRules(host, deps);
   recordHost(session.path, host);
@@ -826,7 +784,7 @@ export const hostSession = ({
   const complete = `Session ${command.action} complete`;
 
   return {
-    ok: true,
+    ok: true as const,
     summary: doctor.ok ? complete : `${complete}; doctor ${doctor.reason}`,
     path: session.path,
     reused: session.reused,
@@ -834,9 +792,43 @@ export const hostSession = ({
     instructions: `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${copyPath}.`,
     doctor,
     hint: sessionInitHint(session.reused),
-    ...(init && {
-      sessionIdSource: suppliedId === undefined ? "generated" : "env",
-      ...(suppliedId === undefined && { warning: GENERATED_ID_WARNING }),
-    }),
   };
+};
+
+export const initCommand = (input: SessionInput): SessionReply => {
+  const { command, repo, deps } = input;
+  const host = sessionPlatform(command, "host");
+  const objective = sessionFlag(command, "objective");
+  const chatId = deps.env["DISPATCH_CHAT_ID"]?.trim();
+
+  const suppliedId =
+    command.flags["session-id"] ??
+    (hasText(chatId) ? chatId : hostSessionId(host, (name) => deps.env[name]));
+
+  const session = initSession({
+    repositoryRoot: repo,
+    sessionId: suppliedId ?? crypto.randomUUID(),
+    sessionTitle: objective,
+    objective,
+    now: new Date(deps.clock()),
+  });
+
+  return {
+    ...bindHost(input, host, session),
+    ...(suppliedId === undefined
+      ? { sessionIdSource: "generated", warning: GENERATED_ID_WARNING }
+      : { sessionIdSource: "env" }),
+  };
+};
+
+export const reactivateCommand = (input: SessionInput): SessionReply => {
+  const { command, repo } = input;
+  const host = sessionPlatform(command, "host");
+
+  const dir = reactivateSession(
+    path.resolve(sessionFlag(command, "session-dir")),
+    repo
+  );
+
+  return bindHost(input, host, { path: dir, reused: true });
 };

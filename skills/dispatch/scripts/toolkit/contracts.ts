@@ -47,9 +47,10 @@ import { CODE_TARGETS } from "./review-capture.ts";
 import { requestedReviewKind, reviewRun } from "./review.ts";
 import {
   captureCommand,
-  hostSession,
+  initCommand,
   listCommand,
   quotaReprobe,
+  reactivateCommand,
   seedCommand,
 } from "./session-commands.ts";
 import type {
@@ -304,6 +305,7 @@ export const ACTION_CONTRACTS = {
     arguments:
       "doctor run --session <session> --host <platform> [--level <level>] [--probe]",
     handler: doctorRun,
+    positionals: { min: 0, max: 0, refusal: "doctor takes only options" },
     hint: false,
     config: false,
     structured: true,
@@ -484,12 +486,12 @@ export const SESSION_CONTRACTS = {
     arguments:
       'session init --objective "<objective>" --host <platform> [--session-id <id>]',
     positional: true,
-    run: hostSession,
+    run: initCommand,
   },
   reactivate: {
     arguments: "session reactivate --session-dir <session> --host <platform>",
     positional: true,
-    run: hostSession,
+    run: reactivateCommand,
   },
   "quota-reprobe": {
     arguments:
