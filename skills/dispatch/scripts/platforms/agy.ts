@@ -163,19 +163,18 @@ const parseEnvelope = (stdout: string) => {
     return null;
   }
 
-  let value: unknown;
+  let record: unknown;
 
   try {
-    value = JSON.parse(stdout.slice(start));
+    record = JSON.parse(stdout.slice(start));
   } catch {
     return null;
   }
 
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(record)) {
     return null;
   }
 
-  const record: JsonObject = isRecord(value) ? value : {};
   const nested = record["conversation"];
 
   const id =
@@ -204,12 +203,10 @@ const agyOutcome = (
   const text = envelope ? (envelope.text ?? "").trim() : out.stdout.trim();
 
   if (out.exit === 0 && text) {
-    const id = envelope?.conversationId ?? null;
-
     return {
       status: "ok",
       text,
-      sessionId: id,
+      sessionId: envelope?.conversationId ?? null,
     };
   }
 
@@ -249,7 +246,7 @@ export const agy: SpecOf<"agy"> = {
     },
     {
       id: "desktop",
-      candidates: (env) => desktopCandidates(env),
+      candidates: desktopCandidates,
     },
     {
       id: "vscode",
@@ -286,23 +283,19 @@ export const agy: SpecOf<"agy"> = {
       `--print-timeout=${seconds}s`,
     ];
 
-    if (
-      req.briefFile !== undefined &&
-      req.briefFile !== null &&
-      req.briefFile !== ""
-    ) {
+    if (hasText(req.briefFile)) {
       argv.push("--add-dir", osDirname(req.briefFile));
     }
 
-    if (req.model !== undefined && req.model !== null && req.model !== "") {
+    if (hasText(req.model)) {
       argv.push("--model", req.model);
     }
 
-    if (req.effort !== undefined && req.effort !== null && req.effort !== "") {
+    if (hasText(req.effort)) {
       argv.push("--effort", req.effort);
     }
 
-    if (req.resume !== undefined && req.resume !== null && req.resume !== "") {
+    if (hasText(req.resume)) {
       argv.push("--conversation", req.resume);
     }
 

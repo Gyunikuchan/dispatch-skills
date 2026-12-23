@@ -437,7 +437,7 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
   );
 });
 
-test("opencode omits userTurns when userTurnsTruncated is true while preserving assistant turns", () => {
+test("opencode omits userTurns when the user messages are over the read limit while preserving assistant turns", () => {
   const result = readStore(
     "opencode",
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },

@@ -71,17 +71,8 @@ const isNumber = (value: unknown): value is number => typeof value === "number";
 
 const record = (value: unknown) => (isData(value) ? value : {});
 
-const asLineColumn = (value: unknown) => {
-  let text: string | undefined;
-
-  if (isString(value)) {
-    text = value;
-  } else if (isNumber(value)) {
-    text = String(value);
-  }
-
-  return text;
-};
+const asText = (value: unknown) =>
+  isString(value) || isNumber(value) ? String(value) : undefined;
 
 // NOTE: file-level and cancelled failures carry no message or stack; type, cause and code are all that attribute them.
 const describeBareFailure = (error: Data, data: Data) => {
@@ -103,18 +94,13 @@ const describeBareFailure = (error: Data, data: Data) => {
 const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   const name = isString(data.name) ? data.name : "unnamed test";
 
-  let location = isString(data.file) ? rel(data.file, projectRoot) : "";
+  const file = isString(data.file) ? rel(data.file, projectRoot) : "";
+  const line = asText(data.line);
+  const column = line === undefined ? undefined : asText(data.column);
 
-  if (data.line !== undefined) {
-    const lineText = asLineColumn(data.line);
-
-    const columnText =
-      data.column === undefined ? undefined : asLineColumn(data.column);
-
-    if (lineText !== undefined) {
-      location += `:${lineText}${columnText === undefined ? "" : `:${columnText}`}`;
-    }
-  }
+  const location = [file, line, column]
+    .filter((part) => part !== undefined)
+    .join(":");
 
   const lines = [`✖ ${name}`];
 
@@ -126,7 +112,7 @@ const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   const cause = record(error.cause);
 
   if (isString(cause.message)) {
-    lines.push(`  ${asLineColumn(cause.stack) ?? cause.message}`);
+    lines.push(`  ${asText(cause.stack) ?? cause.message}`);
   } else if (isString(error.stack)) {
     lines.push(`  ${error.stack}`);
   } else if (isString(error.message)) {

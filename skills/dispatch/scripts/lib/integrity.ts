@@ -109,7 +109,6 @@ export const skillFingerprint = (skillDir: string) =>
     ].join("\n")
   );
 
-/** Compares the manifest with a fresh hash of the skill; run before any dispatch. */
 export const checkIntegrity = (skillDir: string) => {
   const manifestPath = path.join(skillDir, MANIFEST_NAME);
 
@@ -128,11 +127,7 @@ export const checkIntegrity = (skillDir: string) => {
     return { status: "drift", violations: [MANIFEST_NAME] };
   }
 
-  if (
-    typeof manifest !== "object" ||
-    manifest === null ||
-    Array.isArray(manifest)
-  ) {
+  if (!isRecord(manifest)) {
     return { status: "drift", violations: [MANIFEST_NAME] };
   }
 

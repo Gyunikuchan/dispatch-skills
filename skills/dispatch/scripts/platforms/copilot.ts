@@ -106,14 +106,12 @@ const copilotOutcome = (out: ProcessResult, req: LaunchRequest): RunOutcome => {
   const text = out.stdout.trim();
 
   if (out.exit === 0 && !cls && text) {
-    const id =
-      extractSessionId(out.stdout, "copilot") ??
-      extractSessionId(out.stderrTail, "copilot");
-
     return {
       status: "ok",
       text,
-      sessionId: id,
+      sessionId:
+        extractSessionId(out.stdout, "copilot") ??
+        extractSessionId(out.stderrTail, "copilot"),
     };
   }
 
@@ -154,7 +152,7 @@ export const copilot: SpecOf<"copilot"> = {
     },
     {
       id: "desktop",
-      candidates: (env) => copilotDesktopCandidates(env),
+      candidates: copilotDesktopCandidates,
     },
     {
       id: "vscode",

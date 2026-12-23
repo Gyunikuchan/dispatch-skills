@@ -529,7 +529,7 @@ test("readOpencodeMessages resolves its database under XDG_DATA_HOME or the home
   );
 });
 
-test("readOpencodeMessages queries root userMessageTimes and userTurnsTruncated independently of assistant row truncation", (t) => {
+test("readOpencodeMessages queries root userMessageTimes independently of assistant row truncation", (t) => {
   const db = openDatabase(t);
   seedOpencodeDb(
     db,
@@ -575,7 +575,6 @@ test("readOpencodeMessages queries root userMessageTimes and userTurnsTruncated 
   });
 
   assert.equal(cappedUsers.truncated, null);
-  assert.equal(cappedUsers.userTurnsTruncated, true);
   assert.equal(cappedUsers.userMessageTimes, undefined);
   assert.equal(cappedUsers.messages.length, 1);
 
@@ -586,7 +585,6 @@ test("readOpencodeMessages queries root userMessageTimes and userTurnsTruncated 
   });
 
   assert.equal(uncapped.truncated, null);
-  assert.equal(uncapped.userTurnsTruncated, undefined);
   assert.deepEqual(uncapped.userMessageTimes, [1000, 2000, 3000]);
 });
 

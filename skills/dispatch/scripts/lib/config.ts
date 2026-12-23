@@ -472,51 +472,19 @@ const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
   );
 };
 
-const parseWrapUp = (where: string, value: unknown, problems: string[]) => {
-  if (value === false) {
-    return false;
-  }
-
-  const levels: LevelMap<WrapUpEntry | false> = {};
-
-  if (!isRecord(value) || !Object.keys(value).length) {
-    problems.push(
-      `${where} must be false or a non-empty object keyed by level (${HINT}).`
-    );
-
-    return levels;
-  }
-
-  for (const [level, entry] of Object.entries(value)) {
-    if (!isLevel(level)) {
-      problems.push(
-        `${where} has unrecognized level "${level}". Valid levels: ${LEVELS.join(", ")} (${HINT}).`
-      );
-    } else if (entry === false || isWrapUpEntry(entry)) {
-      levels[level] = entry;
-    } else {
-      problems.push(
-        `${where}.${level} must be false or an object with positive integers floorMs and softCapMs (softCapMs >= floorMs), optional positive peerGraceFactor, optional non-negative integer peerGraceMinMs, and no other key (${HINT}).`
-      );
-    }
-  }
-
-  return levels;
-};
-
+/** One knob keyed by level, each entry checked with `is`; `shape` names the whole value and `expected` one entry. */
 const parseKnob = <T>(
   where: string,
   value: unknown,
   problems: string[],
   is: (entry: unknown) => entry is T,
-  expected: string
+  expected: string,
+  shape = "a non-empty object"
 ) => {
   const levels: LevelMap<T> = {};
 
   if (!isRecord(value) || !Object.keys(value).length) {
-    problems.push(
-      `${where} must be a non-empty object keyed by level (${HINT}).`
-    );
+    problems.push(`${where} must be ${shape} keyed by level (${HINT}).`);
 
     return levels;
   }
@@ -535,6 +503,18 @@ const parseKnob = <T>(
 
   return levels;
 };
+
+const parseWrapUp = (where: string, value: unknown, problems: string[]) =>
+  value === false
+    ? false
+    : parseKnob(
+        where,
+        value,
+        problems,
+        (entry) => entry === false || isWrapUpEntry(entry),
+        "false or an object with positive integers floorMs and softCapMs (softCapMs >= floorMs), optional positive peerGraceFactor, optional non-negative integer peerGraceMinMs, and no other key",
+        "false or a non-empty object"
+      );
 
 const isBreadth = (value: unknown): value is number | "all" =>
   value === "all" || isCount(value);

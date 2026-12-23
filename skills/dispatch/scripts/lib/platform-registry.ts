@@ -6,7 +6,8 @@
 // `inheritsModelEffort` (a child orchestrator runs on its parent's model and effort), `hostSandbox` (a host sandbox that
 // blocks platform delegates: the variables whose value, or any nonempty value for `null`, marks it, and the way out),
 // `configEnv` (config-home variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side
-// usage store, or `null`; not inherited, because the adapter fixes the delegate store). Key order is every printed list's order.
+// usage store, or `null`; not inherited, because the adapter fixes the delegate store), `responseBasis` (the record that its
+// usage store counts as one model response). Key order is every printed list's order.
 const REGISTRY = {
   claude: {
     aliases: ["claudecode", "claude-code"],
@@ -23,6 +24,7 @@ const REGISTRY = {
     },
     configEnv: ["CLAUDE_CONFIG_DIR"],
     storeEnv: "CLAUDE_CONFIG_DIR",
+    responseBasis: "claude-assistant-message",
   },
   agy: {
     aliases: ["antigravity"],
@@ -33,6 +35,7 @@ const REGISTRY = {
     hostSandbox: null,
     configEnv: ["JETSKI_APP_DATA_DIR"],
     storeEnv: "ANTIGRAVITY_APP_DATA_DIR",
+    responseBasis: "agy-planner-response",
   },
   copilot: {
     aliases: ["github-copilot"],
@@ -43,6 +46,7 @@ const REGISTRY = {
     hostSandbox: null,
     configEnv: [],
     storeEnv: null,
+    responseBasis: "copilot-usage-record",
   },
   opencode: {
     aliases: [],
@@ -53,6 +57,7 @@ const REGISTRY = {
     hostSandbox: null,
     configEnv: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"],
     storeEnv: null,
+    responseBasis: "opencode-assistant-message",
   },
   codex: {
     aliases: ["openai-codex"],
@@ -63,12 +68,12 @@ const REGISTRY = {
     hostSandbox: null,
     configEnv: ["CODEX_HOME"],
     storeEnv: "CODEX_HOME",
+    responseBasis: "codex-token-count",
   },
 } as const;
 
 export type PlatformId = keyof typeof REGISTRY;
 
-/** Ids whose row declares `sandbox: true`. */
 export type SandboxPlatformId = {
   [K in PlatformId]: (typeof REGISTRY)[K]["sandbox"] extends true ? K : never;
 }[PlatformId];
@@ -85,20 +90,16 @@ const PLATFORM_ALIASES: ReadonlyMap<string, PlatformId> = new Map(
   )
 );
 
-/** Platforms whose runner accepts the optional `sandbox` setting. */
 export const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set(
   PLATFORMS.filter((id) => REGISTRY[id].sandbox)
 );
 
-/** Environment variables naming the host session, in precedence order. */
 export const sessionEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].sessionEnv;
 
-/** True when a child orchestrator needs no `--parent-model-effort` on this host. */
 export const inheritsModelEffort = (id: string) =>
   isPlatformId(id) && REGISTRY[id].inheritsModelEffort;
 
-/** Environment variables naming the host model, in precedence order. */
 export const modelEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].modelEnv;
 
@@ -114,12 +115,14 @@ export const hostSandbox = (id: PlatformId): HostSandbox | null =>
 export const normalizePlatform = (key: string): string =>
   PLATFORM_ALIASES.get(key.toLowerCase()) ?? key;
 
-/** Config-home variables a delegate inherits from the host; `process-policy.ts` adds them to its whitelist. */
 export const configEnv = <K extends PlatformId>(
   id: K
 ): (typeof REGISTRY)[K]["configEnv"] => REGISTRY[id].configEnv;
 
-/** The variable that moves the host-side usage store root, or `null`. */
 export const storeEnv = <K extends PlatformId>(
   id: K
 ): (typeof REGISTRY)[K]["storeEnv"] => REGISTRY[id].storeEnv;
+
+export const responseBasis = <K extends PlatformId>(
+  id: K
+): (typeof REGISTRY)[K]["responseBasis"] => REGISTRY[id].responseBasis;

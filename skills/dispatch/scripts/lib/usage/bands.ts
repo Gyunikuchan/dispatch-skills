@@ -23,9 +23,12 @@ export const BAND_EDGES = [100_000, 200_000, 272_000] as const;
 export const MAX_MODEL_KEYS = 32;
 export const OTHER_KEY = "other";
 
+export const promptOf = (row: Counters) =>
+  row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
+
 /** Prompt-size band for one request; boundary values take the lower band. */
 export const bandOf = (row: Counters) => {
-  const prompt = row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
+  const prompt = promptOf(row);
 
   if (prompt <= BAND_EDGES[0]) {
     return "le100k";
@@ -42,7 +45,6 @@ export const bandOf = (row: Counters) => {
   return "gt272k";
 };
 
-/** Adds one tally into `total`. */
 export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
   total.count += part.count;
   total.longestWaitMs = Math.max(total.longestWaitMs, part.longestWaitMs);
@@ -60,9 +62,6 @@ export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
 
   return total;
 };
-
-const promptOf = (row: Counters) =>
-  row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 
 /** The rewritten tokens of one call, in the write class of the call; a call that wrote both classes splits them by share. */
 const rewritten = (row: Counters, tokens: number): Counters => {
@@ -166,7 +165,7 @@ export const foldRows = (rows: readonly UsageRow[]) => {
   return {
     total,
     models,
-    ...(!(reasoningInOutput === undefined) && { reasoningInOutput }),
+    ...(reasoningInOutput !== undefined && { reasoningInOutput }),
   };
 };
 

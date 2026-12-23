@@ -8,6 +8,16 @@ import type { OsEnv } from "../lib/platform.ts";
 // cmd.exe's own command-line ceiling (8191 chars) sits far below CreateProcess's 32767.
 const BATCH_LAUNCHER_ARG_BYTE_LIMIT = 8000;
 
+/** The proxy variables that a delegate inherits, and that a launch against a local server points at a dead port. */
+export const PROXY_KEYS = [
+  "HTTP_PROXY",
+  "http_proxy",
+  "HTTPS_PROXY",
+  "https_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+] as const;
+
 // SECTION: Credential stripping
 
 /** Non-secret variables delegates may inherit; every credential is stripped by omission. */
@@ -49,12 +59,7 @@ const SAFE_ENV_WHITELIST: ReadonlySet<string> = new Set([
   "GIT_EXEC_PATH",
 
   // Reachability and identity: endpoints and paths, never tokens.
-  "HTTP_PROXY",
-  "http_proxy",
-  "HTTPS_PROXY",
-  "https_proxy",
-  "ALL_PROXY",
-  "all_proxy",
+  ...PROXY_KEYS,
   "NO_PROXY",
   "no_proxy",
   "NODE_EXTRA_CA_CERTS",
@@ -77,7 +82,7 @@ const SAFE_ENV_WHITELIST: ReadonlySet<string> = new Set([
 const SENSITIVE_ENV_KEY =
   /(?<rg1>KEY|SECRET|TOKEN|PASSWORD|AUTH|CREDENTIAL|PRIVATE)/iu;
 
-export interface EnvVars {
+interface EnvVars {
   [name: string]: string;
 }
 
@@ -118,7 +123,7 @@ export const resolveComSpec = (
 
 // SECTION: Argv spill
 
-export const isBatchLauncher = (os: string, binary: string) =>
+const isBatchLauncher = (os: string, binary: string) =>
   os === "win32" && /\.(?:bat|cmd)$/iu.test(binary);
 
 /** Whether the prompt must spill: over the argv ceiling, unsafe for a Windows command shim, or too large for a batch launcher. */
