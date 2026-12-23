@@ -1,13 +1,20 @@
 import { FINDING_ID_SOURCE } from "./ids.ts";
-import { withoutSections } from "./markdown-structure.ts";
+import { structuralLines, withoutSection } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
 export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
 
-/** Plan and design hashing input: the source without review history. */
+/** The lines of a plan or design outside its review history: what its hash and its citation lint cover. */
+export const governedLines = (source: string) =>
+  withoutSection(structuralLines(source), RESOLUTION_HEADING);
+
+/** Plan and design hashing input. */
 export const governedText = (source: string) =>
-  withoutSections(source, [RESOLUTION_HEADING]);
+  governedLines(source)
+    .map(({ original }) => original)
+    .join("\n")
+    .replace(/\s+$/u, "\n");
 
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;

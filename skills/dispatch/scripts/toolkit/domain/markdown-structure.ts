@@ -2,8 +2,12 @@ import { fenceOpener } from "../../lib/canonical-markdown.ts";
 
 export interface StructuralLine {
   line: number;
+  /** The line as structure: `prose`, but empty in a block quote. */
   text: string;
+  /** The line without HTML comments; empty in a fence. */
+  prose: string;
   original: string;
+  /** In a fence that no block quote holds. */
   fenced: boolean;
 }
 
@@ -63,7 +67,7 @@ const commentOpenOutsideCode = (original: string, from: number) => {
 };
 
 /** `line` with HTML comments removed, and whether a comment is still open at its end. */
-export const stripComments = (line: string, inComment: boolean) => {
+const stripComments = (line: string, inComment: boolean) => {
   let text = "";
   let cursor = 0;
   let open = inComment;
@@ -96,36 +100,118 @@ export const stripComments = (line: string, inComment: boolean) => {
   return { text, inComment: open };
 };
 
-/** Lines with blockquotes, HTML comments, and fenced content blanked; loci are 1-based source lines. */
-export const structuralLines = (source: string) => {
+/** A block quote or list item that is open around a line; `indent` is the column of the item's content. */
+type Container = { kind: "quote" } | { kind: "list"; indent: number };
+
+const QUOTE_MARKER = /^ {0,3}> ?/u;
+const LIST_MARKER = /^ {0,3}(?:[-*+]|\d+[.)]) +/u;
+
+/** The width of the prefix that keeps `text` in `container`; null when the line leaves it. */
+const prefixWidth = (text: string, container: Container, inFence: boolean) => {
+  if (container.kind === "quote") {
+    return QUOTE_MARKER.exec(text)?.[0].length ?? null;
+  }
+
+  const width = /^ */u.exec(text)?.[0].length ?? 0;
+
+  // NOTE: CommonMark ends the item, and so its fence, at an under-indented line; authors write such code, so the fence runs to its closer.
+  return width >= container.indent || text.trim() === "" || inFence
+    ? Math.min(width, container.indent)
+    : null;
+};
+
+/** The text of `line` inside the `open` containers, and how many of them still hold it. */
+const insideContainers = (
+  line: string,
+  open: readonly Container[],
+  inFence: boolean
+) => {
+  let rest = line;
+
+  for (const [held, container] of open.entries()) {
+    const width = prefixWidth(rest, container, inFence);
+
+    if (width === null) {
+      return { rest, held };
+    }
+
+    rest = rest.slice(width);
+  }
+
+  return { rest, held: open.length };
+};
+
+/** The containers that the markers at the start of `text` open, and the text after them. */
+const openedContainers = (text: string) => {
+  const opened: Container[] = [];
+  let rest = text;
+
+  for (;;) {
+    const quote = QUOTE_MARKER.exec(rest)?.[0].length;
+    const width = quote ?? LIST_MARKER.exec(rest)?.[0].length;
+
+    if (width === undefined) {
+      return { opened, rest };
+    }
+
+    opened.push(
+      quote === undefined ? { kind: "list", indent: width } : { kind: "quote" }
+    );
+    rest = rest.slice(width);
+  }
+};
+
+/** The lines of a document with the fences of its lists and block quotes recognised; loci are 1-based source lines. */
+export const structuralLines = (source: string): StructuralLine[] => {
+  const open: Container[] = [];
   let fence: ReturnType<typeof openingFence> = null;
   let inComment = false;
 
   return source.split(/\r?\n/u).map((original, index) => {
     const line = index + 1;
 
-    if (fence !== null) {
-      if (closesFence(original, fence)) {
-        fence = null;
+    const code = () => ({
+      line,
+      text: "",
+      prose: "",
+      original,
+      fenced: open.every(({ kind }) => kind === "list"),
+    });
+
+    const { rest, held } = insideContainers(original, open, fence !== null);
+
+    if (fence !== null && held === open.length) {
+      fence = closesFence(rest, fence) ? null : fence;
+
+      return code();
+    }
+
+    fence = null;
+    open.length = held;
+
+    let prose = original;
+
+    // Containers and fences freeze inside an open HTML comment, so a commented-out example cannot swallow later sections.
+    if (!inComment) {
+      const entered = openedContainers(rest);
+
+      open.push(...entered.opened);
+      fence = openingFence(entered.rest);
+
+      if (fence !== null && entered.opened.length === 0) {
+        return code();
       }
-
-      return { line, text: "", original, fenced: true };
     }
 
-    // Fence state freezes inside an open HTML comment, so a commented-out example cannot swallow later sections.
-    fence = inComment ? null : openingFence(original);
-
-    if (fence !== null) {
-      return { line, text: "", original, fenced: true };
+    // The bullet that a fence opens on stays structure, so a lint of bullets still sees it.
+    if (fence === null) {
+      ({ text: prose, inComment } = stripComments(original, inComment));
     }
-
-    let text: string;
-
-    ({ text, inComment } = stripComments(original, inComment));
 
     return {
       line,
-      text: /^\s*>/u.test(text) ? "" : text,
+      text: /^\s*>/u.test(prose) ? "" : prose,
+      prose,
       original,
       fenced: false,
     };
@@ -232,27 +318,17 @@ export const subsectionRanges = (
     })
   );
 
-/** Source with each exact `## <heading>` section (heading through the next `##`) removed. */
-export const withoutSections = (
-  source: string,
-  headings: readonly string[]
+/** The lines outside each exact `heading` section. */
+export const withoutSection = (
+  lines: readonly StructuralLine[],
+  heading: string
 ) => {
-  const lines = structuralLines(source);
-  const raw = source.split(/\r?\n/u);
-  const drop = new Set<number>();
+  const ranges = sectionRanges(lines, heading);
 
-  for (const heading of headings) {
-    for (const { start, end } of sectionRanges(lines, heading)) {
-      for (let index = start; index < end; index += 1) {
-        drop.add(index);
-      }
-    }
-  }
-
-  return raw
-    .filter((_line, index) => !drop.has(index))
-    .join("\n")
-    .replace(/\s+$/u, "\n");
+  return lines.filter(
+    (_line, index) =>
+      !ranges.some(({ start, end }) => index >= start && index < end)
+  );
 };
 
 /** GitHub-style heading anchor: lowercase, punctuation dropped, each whitespace char a hyphen. */

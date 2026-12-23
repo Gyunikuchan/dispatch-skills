@@ -176,12 +176,13 @@ const generatedInputs = (
 
 /** The generator and inputs of a [GENERATED] entry. */
 const generator = (
-  block: readonly string[],
+  block: readonly StructuralLine[],
   line: number,
   out: LintDefect[]
 ) => {
   const bullet = (name: string) =>
-    block.find((text) => /^[-*+]\s+(?<cap1>\w+):/u.exec(text)?.[1] === name);
+    block.find(({ text }) => /^[-*+]\s+(?<cap1>\w+):/u.exec(text)?.[1] === name)
+      ?.text;
 
   const command = /^[-*+]\s+Command:\s*`(?<cap1>[^`]+)`\s*$/u
     .exec(bullet("Command") ?? "")?.[1]
@@ -203,20 +204,22 @@ const generator = (
   };
 };
 
-/** Keep primary change detail and explicitly labelled file invariants in the owned brief. */
-const changeNote = (block: readonly string[]) => {
-  const labelled = block.findIndex((text) => CHANGE_NOTE.test(text));
+/** The primary detail of a change and its labelled invariants, with their code fences: a changed one makes the task's launch stale. */
+const changeNote = (block: readonly StructuralLine[]) => {
+  const labelled = block.findIndex(({ text }) => CHANGE_NOTE.test(text));
 
   const continuations = (index: number) => {
     const result: string[] = [];
 
-    for (const text of block.slice(index + 1)) {
-      if (/^[-*+]\s/u.test(text) || /^\S/u.test(text)) {
+    for (const { fenced, original, text } of block.slice(index + 1)) {
+      if (/^\S/u.test(text)) {
         break;
       }
 
-      if (text.trim()) {
-        result.push(text);
+      const kept = fenced ? original : text;
+
+      if (kept.trim()) {
+        result.push(kept);
       }
     }
 
@@ -226,23 +229,23 @@ const changeNote = (block: readonly string[]) => {
   const detail =
     labelled === -1
       ? ""
-      : (CHANGE_NOTE.exec(block[labelled] ?? "")?.[1] ?? "")
+      : (CHANGE_NOTE.exec(block[labelled]?.text ?? "")?.[1] ?? "")
           .trim()
           .replace(/;$/u, "");
 
   const fallback = block.find(
-    (text) => /^[-*+]\s+\S/u.test(text) && !/^[-*+]\s+\w+:/u.test(text)
+    ({ text }) => /^[-*+]\s+\S/u.test(text) && !/^[-*+]\s+\w+:/u.test(text)
   );
 
   const primary =
     labelled === -1
-      ? (fallback ?? "")
+      ? (fallback?.text ?? "")
           .replace(/^[-*+]\s+/u, "")
           .trim()
           .replace(/;$/u, "")
       : [detail, ...continuations(labelled)].filter(Boolean).join("\n");
 
-  const invariants = block.flatMap((text, index) =>
+  const invariants = block.flatMap(({ text }, index) =>
     /^[-*+]\s+Invariants:/u.test(text)
       ? [text.replace(/^[-*+]\s+/u, ""), ...continuations(index)]
       : []
@@ -290,9 +293,7 @@ const parseEntries = (
       (later, at) => at > index && /^####\s/u.test(later.text)
     );
 
-    const block = entries
-      .slice(index + 1, end === -1 ? undefined : end)
-      .map((later) => later.text);
+    const block = entries.slice(index + 1, end === -1 ? undefined : end);
 
     const generated =
       action === "GENERATED"
