@@ -205,7 +205,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
       f.deps.skillRoot = skill;
 
       if (native) {
-        f.deps.orchestrator = { platform: "codex", model: null };
+        f.deps.orchestrator = { platform: "codex" };
       }
 
       const answer = "日本語😀".repeat(2000);

@@ -18,17 +18,13 @@ import {
   writeDb,
 } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
-import {
-  delegateAgentsDropped,
-  delegateResponseActor,
-} from "../lib/usage/delegate.ts";
+import { hostSessionId } from "../lib/session.ts";
 import type {
   DispatchRole,
   LaunchRecord,
   LaunchRole,
 } from "../lib/usage/dispatch-role.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
@@ -328,9 +324,7 @@ export const observeTool = (
           attempts.set(key, attempt);
 
           const usage =
-            i.usage && i.launched && i.usage.scope !== "session-cumulative"
-              ? normalizeUsage(i.usage, i.usage.inputSemantics)
-              : undefined;
+            i.usage && i.launched ? normalizeUsage(i.usage) : undefined;
 
           const source = i.usage?.provenance;
 
@@ -341,8 +335,7 @@ export const observeTool = (
 
           const responses =
             i.launched && Array.isArray(i.responses)
-              ? i.responses.map((response) => {
-                  const actor = delegateResponseActor(response);
+              ? i.responses.map(({ actor, ...response }) => {
                   const { role } = response;
 
                   const agent =
@@ -395,7 +388,7 @@ export const observeTool = (
             ...(invocationRole !== undefined && {
               dispatchRole: invocationRole,
             }),
-            agentsDropped: delegateAgentsDropped(i.responses),
+            agentsDropped: i.agentsDropped === true,
             ...(slot !== undefined && slot !== "" && { slot }),
             ...(request.targetSlot !== undefined &&
               request.targetSlot !== "" && { targetSlot: request.targetSlot }),

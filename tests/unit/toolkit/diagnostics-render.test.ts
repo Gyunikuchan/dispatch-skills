@@ -16,7 +16,6 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
@@ -57,7 +56,8 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
+import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
@@ -113,9 +113,9 @@ const copilotCalls = (model: string) => {
   const read = readDelegateSession({
     ...query,
     platform: "copilot",
+    cwd: "/work",
     fs,
     resumed: false,
-    collectResponses: true,
   });
 
   assert.ok(read.usage);
@@ -130,7 +130,7 @@ const copilotCalls = (model: string) => {
     launched: true,
     outcome: "ok",
     usageSource: "session" as const,
-    usage: defined(normalizeUsage(read.usage, "uncached")),
+    usage: defined(normalizeUsage(read.usage)),
     reportedModels: read.usage.actualModels,
     responses: read.responses.map((r, i) => ({
       ...r,
@@ -318,10 +318,10 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
           usage: {
             input: 70,
             output: 40,
-            copilot: {
-              tokenCoverage: "complete",
-              lineageCoverage: "unknown",
-              actorCoverage: "complete",
+            evidence: {
+              tokens: "complete",
+              lineage: "unknown",
+              actor: "complete",
               billing: {
                 coverage: "partial",
                 totalNanoAiu: 200,
@@ -353,9 +353,9 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
 
 test("renders copilot actor stages", () => {
   const evidence = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -375,7 +375,7 @@ test("renders copilot actor stages", () => {
           usage: {
             input: 11,
             output: 6,
-            copilot: evidence,
+            evidence,
             actors: [
               {
                 role: "delegate",
@@ -383,7 +383,7 @@ test("renders copilot actor stages", () => {
                 model: "m",
                 effort: "high",
                 depth: 1,
-                copilot: evidence,
+                evidence,
                 input: 10,
                 output: 5,
               },
@@ -394,7 +394,7 @@ test("renders copilot actor stages", () => {
                 model: "m2",
                 effort: null,
                 depth: 2,
-                copilot: evidence,
+                evidence,
                 input: 1,
                 output: 1,
               },
@@ -405,7 +405,7 @@ test("renders copilot actor stages", () => {
     },
   ]);
 
-  const details = report.slice(report.indexOf("Copilot accounting evidence"));
+  const details = report.slice(report.indexOf("Accounting evidence"));
 
   assert.deepEqual(
     details
@@ -965,7 +965,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const config = path.join(skill, "config.local.jsonc");
       f.deps.skillRoot = skill;
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 2000;
 
@@ -1012,6 +1012,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       fs.writeFileSync(config, '{"diagnostics":false}');
       assert.equal(
@@ -1074,7 +1075,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     try {
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.clock = () => 2000;
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
 
       const line = Buffer.from(
@@ -1099,6 +1100,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
       await hostTest_integrate(f, hostTest_gitState(f.session));
       await hostTest_evidenceForPlan(f, hostTest_TREE);
@@ -2100,7 +2102,7 @@ test("round workload render reads each host session once and flags over-budget t
         .digest("hex")
         .slice(0, 16);
 
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 4000;
 
@@ -2126,6 +2128,7 @@ test("round workload render reads each host session once and flags over-budget t
           return line;
         },
         decompress: null,
+        readDb: missingDb,
       };
 
       const writeRun = () => {

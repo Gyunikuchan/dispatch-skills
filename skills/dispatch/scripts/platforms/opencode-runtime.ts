@@ -9,15 +9,10 @@ import { types } from "node:util";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { nodeProcess } from "./node-process.ts";
-import {
-  KILL_ESCALATION_MS,
-  killLogPath,
-  sanitizeEnv,
-  startTreeKill,
-  waitWithin,
-} from "./process-policy.ts";
-import type { DelegateRequest, LifecycleStep, ProcessResult } from "./types.ts";
+import { nodeClock, nodeProcess } from "./node-process.ts";
+import { killLogPath, startOwned } from "./owned-process.ts";
+import { sanitizeEnv } from "./process-policy.ts";
+import type { DelegateRequest, LifecycleStep } from "./types.ts";
 
 export const STANDALONE_UPGRADE =
   "OpenCode binary does not support --standalone; upgrade to a supported v2 binary";
@@ -56,8 +51,6 @@ const merge = (a: JsonObject, b: JsonObject) => {
   return out;
 };
 
-type Introspect = (command: "config") => Promise<JsonValue>;
-
 const LAUNCH_CLASSES = ["config", "timeout"] as const;
 
 type LaunchClass = (typeof LAUNCH_CLASSES)[number];
@@ -81,12 +74,10 @@ export const launchErrorClass = (error: unknown) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- effective-config resolution enumerates every agent/provider source; refactor deferred.
-export const resolveEffectiveOpencodeLaunch = async (
+export const effectiveOpencodeLaunch = (
   req: DelegateRequest,
-  inspect: Introspect
+  sources: JsonValue
 ) => {
-  const sources = await inspect("config");
-
   if (!Array.isArray(sources)) {
     // oxlint-disable-next-line unicorn/prefer-type-error -- missing native config is an operational failure, not a type misuse; TypeError would misclassify it.
     throw launchError("config", "native config sources unavailable");
@@ -174,7 +165,9 @@ export const resolveEffectiveOpencodeLaunch = async (
   };
 };
 
-export const nativeOpencodeIntrospection = (
+/** The CLI's own resolved config sources, read by a debug command that this call owns to its exit. */
+// oxlint-disable-next-line eslint/complexity -- bounded introspection has one branch per failure class; refactor deferred.
+export const readNativeOpencodeConfig = async (
   binary: string,
   req: DelegateRequest,
   env: Readonly<Record<string, string | undefined>>,
@@ -190,183 +183,84 @@ export const nativeOpencodeIntrospection = (
     );
   }
 
-  const deadline = Date.now() + budgetMs;
+  const remaining = Math.min(10_000, budgetMs);
 
-  // oxlint-disable-next-line eslint/complexity -- bounded introspection retries have one branch per failure class; refactor deferred.
-  return async (command: Parameters<Introspect>[0]) => {
-    const remaining = Math.min(10_000, deadline - Date.now());
+  if (remaining <= 0) {
+    throw launchError("timeout", "preparation deadline expired");
+  }
 
-    if (remaining <= 0) {
-      throw launchError("timeout", "preparation deadline expired");
-    }
+  const started = Date.now();
+  let outcome: LifecycleStep["outcome"] = "failed";
+  const logPath = `${req.logPath}.introspect-config`;
 
-    const started = Date.now();
-    let outcome: LifecycleStep["outcome"] = "ok";
-    const commandDeadline = started + remaining;
-    const settlementDeadline = commandDeadline + KILL_ESCALATION_MS;
-    const logPath = `${req.logPath}.introspect-${command}`;
-
-    const launch = {
-      argv: [binary, ...STANDALONE_DEBUG, command],
+  const { settled } = startOwned(
+    {
+      argv: [binary, ...STANDALONE_DEBUG, "config"],
       env: sanitizeEnv(env),
       stdin: null,
       cwd: req.cwd,
-    };
+    },
+    { process: nodeProcess, clock: nodeClock, os: process.platform },
+    {
+      io: { logPath, capBytes: 1024 * 1024 },
+      timeoutMs: remaining,
+      graceMs: 0,
+      confirmTeardown: true,
+    }
+  );
 
-    const child = nodeProcess.start(launch, {
-      logPath,
-      capBytes: 1024 * 1024,
-    });
+  try {
+    const { result, teardown } = await settled;
 
-    let killerDone: Promise<ProcessResult> | undefined;
-    let teardownStartFailed = false;
-    let timedOut = false;
+    if (teardown?.unconfirmed !== undefined) {
+      outcome = "unconfirmed";
+      throw launchError("timeout", teardown.unconfirmed);
+    }
 
-    const timer = setTimeout(() => {
-      if (child.pid <= 1) {
-        return;
-      }
+    if (result.timedOut) {
+      outcome = "timeout";
+      throw launchError(
+        "timeout",
+        "native introspection exceeded its command deadline"
+      );
+    }
 
-      timedOut = true;
+    if (
+      unsupportedStandaloneDiagnostic(`${result.stderrTail}\n${result.stdout}`)
+    ) {
+      throw launchError("config", STANDALONE_UPGRADE);
+    }
 
-      try {
-        killerDone =
-          startTreeKill(
-            nodeProcess,
-            process.platform,
-            child.pid,
-            launch,
-            logPath,
-            "SIGKILL"
-          ) ?? undefined;
-      } catch {
-        teardownStartFailed = true;
-      }
-    }, remaining);
+    if (result.exit !== 0 || result.truncated) {
+      throw launchError("config", "native introspection failed");
+    }
 
     try {
-      const result = await waitWithin(
-        child.done,
-        Math.max(0, settlementDeadline - Date.now())
-      );
+      const sources = parseJson(result.stdout);
 
-      clearTimeout(timer);
+      outcome = "ok";
 
-      const commandTimedOut =
-        timedOut ||
-        (child.pid > 1 && Date.now() > commandDeadline) ||
-        result?.timedOut === true;
+      return sources;
+    } catch {
+      throw launchError("config", "native introspection returned invalid JSON");
+    }
+  } finally {
+    // Covers the command and its own process-tree settlement; the response teardown is measured by the runner.
+    steps?.push({
+      step: "debug-config",
+      elapsedMs: Date.now() - started,
+      budgetMs: remaining,
+      outcome,
+    });
 
-      if (!result) {
-        throw launchError(
-          "timeout",
-          "native introspection process exit unconfirmed after bounded teardown"
-        );
-      }
-
-      const killerResult = killerDone
-        ? await waitWithin(
-            killerDone,
-            Math.max(0, settlementDeadline - Date.now())
-          )
-        : null;
-
-      if (killerDone && !killerResult) {
-        throw launchError(
-          "timeout",
-          "OpenCode teardown process exit unconfirmed after bounded teardown"
-        );
-      }
-
-      if (
-        teardownStartFailed ||
-        (killerResult !== null && killerResult.exit !== 0)
-      ) {
-        throw launchError(
-          "timeout",
-          "OpenCode process-tree teardown did not confirm exit within the bounded deadline"
-        );
-      }
-
-      if (
-        child.pid > 1 &&
-        process.platform !== "win32" &&
-        nodeProcess.settleGroup
-      ) {
-        const grace = Math.max(
-          0,
-          Math.min(KILL_ESCALATION_MS, settlementDeadline - Date.now())
-        );
-
-        const confirmed = await nodeProcess.settleGroup(child.pid, grace);
-
-        if (!confirmed) {
-          throw launchError(
-            "timeout",
-            "process group exit unconfirmed; retain the worktree and verify process exit before cleanup"
-          );
-        }
-      }
-
-      if (commandTimedOut) {
-        throw launchError(
-          "timeout",
-          "native introspection exceeded its command deadline"
-        );
-      }
-
-      if (
-        unsupportedStandaloneDiagnostic(
-          `${result.stderrTail}\n${result.stdout}`
-        )
-      ) {
-        throw launchError("config", STANDALONE_UPGRADE);
-      }
-
-      if (result.exit !== 0 || result.truncated) {
-        throw launchError("config", "native introspection failed");
-      }
-
+    for (const file of [logPath, killLogPath(logPath)]) {
       try {
-        return parseJson(result.stdout);
+        fs.unlinkSync(file);
       } catch {
-        throw launchError(
-          "config",
-          "native introspection returned invalid JSON"
-        );
-      }
-    } catch (error) {
-      const reason = String(error);
-
-      if (/exit unconfirmed|did not confirm exit/u.test(reason)) {
-        outcome = "unconfirmed";
-      } else if (launchErrorClass(error) === "timeout") {
-        outcome = "timeout";
-      } else {
-        outcome = "failed";
-      }
-
-      throw error;
-    } finally {
-      clearTimeout(timer);
-
-      // Covers the command and its own process-tree settlement; the response teardown is measured by the runner.
-      steps?.push({
-        step: `debug-${command}`,
-        elapsedMs: Date.now() - started,
-        budgetMs: remaining,
-        outcome,
-      });
-
-      for (const file of [logPath, killLogPath(logPath)]) {
-        try {
-          fs.unlinkSync(file);
-        } catch {
-          /* no credential-bearing introspection capture retained */
-        }
+        /* no credential-bearing introspection capture retained */
       }
     }
-  };
+  }
 };
 
 export const fetchModels = async (endpoint: string, timeoutMs = 5000) => {
@@ -611,8 +505,16 @@ export const acquireGpuLock = async (
   }
 };
 
-/** Prepare ports bounded by the delegate deadline; the runner hands them to a spec's `prepare`. */
-export const nodePreparePorts = (deadline: number) => ({
+/** What preparation of a launch against a local server needs from the machine. */
+export interface PreparePorts {
+  /** GET `<endpoint>/models`: model ids, or null when the server is offline. */
+  fetchModels: (endpoint: string) => Promise<readonly string[] | null>;
+  /** Acquires the local GPU concurrency lock; resolves to its release. */
+  acquireGpuLock: () => Promise<() => void | Promise<void>>;
+}
+
+/** Prepare ports bounded by the launch deadline. */
+export const nodePreparePorts = (deadline: number): PreparePorts => ({
   fetchModels: async (endpoint: string) =>
     await fetchModels(endpoint, deadline - Date.now()),
   acquireGpuLock: async () => await acquireGpuLock(deadline - Date.now()),

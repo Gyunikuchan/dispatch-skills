@@ -118,7 +118,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
 
   // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
@@ -681,7 +681,7 @@ describe("unified payload input reader and handlers", () => {
 
     try {
       f.artifact("verifier.spec.md", specSource());
-      f.deps.orchestrator = { platform: "codex", model: null };
+      f.deps.orchestrator = { platform: "codex" };
 
       const render = async (cycle: string) =>
         await renderVerifierBrief(
@@ -1267,7 +1267,7 @@ describe("CLI payload forms", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.orchestrator = { platform: "codex", model: null };
+      f.deps.orchestrator = { platform: "codex" };
 
       const direct = ["--objective", "Map inputs", "--questions", "How?"];
       const host = ["--host", "codex"];

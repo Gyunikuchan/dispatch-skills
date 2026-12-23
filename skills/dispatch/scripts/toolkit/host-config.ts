@@ -9,11 +9,15 @@ import {
   readConfig,
 } from "../lib/config.ts";
 import { isLevel } from "../lib/level.ts";
+import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { launchLine } from "../lib/platform.ts";
 import { resolveLevel } from "../policy/roster.ts";
 import type { CliDeps } from "./handler.ts";
 import { ToolError } from "./output.ts";
+
+/** The orchestrator for a recorded host, or null when the value is not a PlatformId. */
+export const orchestratorFor = (host: unknown) =>
+  typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
 
 interface HostConfig {
   config: DispatchConfig | null;
@@ -68,6 +72,32 @@ export const withLaunch = <T extends LaunchEntry>(entry: T) => ({
   ...entry,
   launchAs: launchLine(entry.models, entry.effort),
 });
+
+/** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
+export const launchLine = (
+  models: readonly string[],
+  effort: string | null
+) => {
+  const effortText =
+    effort !== null && effort !== "" ? `effort ${effort}` : "no effort set";
+
+  const [first, ...rest] = models;
+
+  if (first === undefined) {
+    return `launch: no model configured, ${effortText}`;
+  }
+
+  return `launch: model ${first}, ${effortText}${rest.map((m) => `, else ${m}`).join("")}`;
+};
+
+/** First-model summary form of `launchLine`, with a fallback count when more models exist. */
+export const summaryLaunch = (
+  models: readonly string[],
+  effort: string | null
+) =>
+  models.length <= 1
+    ? launchLine(models, effort)
+    : `${launchLine(models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
 
 /** The host's `coding` launch line at `level`; undefined when the config, host or level entry does not resolve. */
 export const codingLaunchAt = (

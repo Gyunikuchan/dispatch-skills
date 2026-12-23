@@ -10,9 +10,8 @@ import { errorMessage } from "../../lib/fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
 import { SPECS } from "../../platforms/index.ts";
-import { CONTINUE_PROMPT, sumSessionUsage } from "../../platforms/runner.ts";
+import { CONTINUE_PROMPT } from "../../platforms/runner.ts";
 import type { RunOutcome, ModeId, Invocation } from "../../platforms/types.ts";
-import { DEFAULT_OUTPUT_CAP_BYTES } from "../../platforms/types.ts";
 import { nextPosition } from "../../policy/cascade.ts";
 import { deadCliBreakerOpen } from "../../policy/quota.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
@@ -321,8 +320,7 @@ export const cliVoice = (
       timeoutMs: number,
       wrapUp: ReturnType<WrapUpSlot["attempt"]> | undefined
     ) => {
-      const { sessionId, sessionUsage, usageBaseline, usageWindowEndMs } =
-        session;
+      const { sessionId, baseline } = session;
 
       const recover = launchToRecover;
       const observed = new Set<Invocation>();
@@ -332,20 +330,7 @@ export const cliVoice = (
 
       const recordUsage = (row: Invocation) => {
         observed.add(row);
-        session.usageBaseline = row.usageBaseline ?? session.usageBaseline;
-        session.usageWindowEndMs =
-          row.usageWindowEndMs ?? session.usageWindowEndMs;
-
-        if (SPECS[platform].resumeUsage === "cumulative" && row.usage) {
-          try {
-            session.sessionUsage = sumSessionUsage([
-              session.sessionUsage,
-              row.usage,
-            ]);
-          } catch {
-            session.sessionUsage = undefined;
-          }
-        }
+        session.baseline = row.baseline ?? session.baseline;
 
         // A row with the saved start is that launch's record, so the launch is no longer open.
         if (openLaunch !== undefined && row.startMs === openLaunch.startMs) {
@@ -362,22 +347,16 @@ export const cliVoice = (
           model,
           effort: physical.effort ?? null,
           sandbox: physical.sandbox ?? true,
-          schemaPath: null,
           resume: sessionId,
           ...(activePromptPath !== promptPath && {
             inlineNudge: true as const,
           }),
           cwd,
           resumesUsed: session.resumesUsed,
-          ...(sessionUsage !== undefined && { priorUsage: sessionUsage }),
           ...(recover !== undefined && { openLaunch: recover }),
-          usageBaseline,
-          ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
+          baseline,
           timeoutMs,
           ...(wrapUp && { softWrapUp: wrapUp.softWrapUp }),
-          outputCapBytes:
-            SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
-          attachments: [],
           logPath,
           briefPath: `${logPath}.spill.md`,
           // Fresh launches only: a resume keeps its per-attempt spill file.

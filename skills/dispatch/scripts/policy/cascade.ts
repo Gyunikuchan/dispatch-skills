@@ -1,4 +1,4 @@
-// Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, then the platform-declared mode cascade.
+// Delegate failure cascade (ADR 0001): model array inside one voice, then the platform-declared mode cascade.
 
 import { FAILURE_RULES } from "../lib/failure-class.ts";
 import type { FailureClass } from "../lib/failure-class.ts";

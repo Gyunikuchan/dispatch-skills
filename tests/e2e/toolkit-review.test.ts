@@ -264,7 +264,7 @@ const nativeBesideCli = async () => {
     },
     phases: { "code-review": { targets: { low: 2 }, rounds: { low: 1 } } },
   });
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.liveness = { claude: true, agy: true };
   f.deps.delegate = async () => {
     await Promise.resolve();
@@ -367,7 +367,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
         },
       },
     });
-    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true, agy: true };
 
     let cliCalls = 0;

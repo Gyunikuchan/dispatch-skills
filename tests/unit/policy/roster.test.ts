@@ -138,12 +138,8 @@ const slotIds = (r: ReturnType<typeof resolveRoster>) =>
 // SECTION: Ordering and identity
 
 test("config-order: unpinned rosters follow config order with host last regardless of model or effort", () => {
-  // Wider host object, as the toolkit passes at runtime: the model must not affect ordering.
-  const host = { platform: "claude", model: "claude-opus-20260101" } as const;
-
   const roster = resolveRoster({
     ...base,
-    orchestrator: host,
     policy: { rounds: { low: 1 }, targets: { low: "all" } },
   });
 

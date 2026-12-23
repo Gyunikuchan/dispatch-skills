@@ -1310,7 +1310,7 @@ const nativeBesideCli = async () => {
   const f = await fixture();
 
   worktreeRun(f);
-  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.orchestrator = { platform: "claude" };
   f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
 
@@ -1564,7 +1564,7 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
       })
     );
-    f.deps.orchestrator = { platform: "codex", model: "native" };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = {};
 
     // Each checkout edit gives Git a new snapshot of the worktree target.

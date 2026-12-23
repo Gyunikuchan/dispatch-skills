@@ -6,14 +6,15 @@ import { isCount, isRecord, parseJson } from "../../lib/json.ts";
 import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
-import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
+import { savedBaseline } from "../../platforms/measure.ts";
 import {
   LAUNCH_MARKS,
   launchMarksOf,
   MAX_RESUMES,
+  NEW_SESSION,
 } from "../../platforms/types.ts";
-import type { LaunchStart, UsageBaseline } from "../../platforms/types.ts";
+import type { LaunchStart, SessionBaseline } from "../../platforms/types.ts";
 import type { Position } from "../../policy/cascade.ts";
 import { savedOutcome } from "./store.ts";
 
@@ -29,10 +30,8 @@ export interface VoiceSession {
   pending: "stall" | "report";
   resumesUsed: number;
   reportResumes: number;
-  /** The session total so far, on a platform whose resumes report totals. */
-  sessionUsage: DiagnosticUsage | undefined;
-  usageBaseline: UsageBaseline;
-  usageWindowEndMs: number | undefined;
+  /** The usage that the next launch starts from. */
+  baseline: SessionBaseline;
 }
 
 export interface VoiceStart {
@@ -48,9 +47,7 @@ export const freshSession = (): VoiceSession => ({
   pending: "stall",
   resumesUsed: 0,
   reportResumes: 0,
-  sessionUsage: undefined,
-  usageBaseline: "cumulative",
-  usageWindowEndMs: undefined,
+  baseline: NEW_SESSION,
 });
 
 // SECTION: State file
@@ -63,8 +60,8 @@ interface SavedPlace {
   position: Position;
 }
 
-type SavedSession = Omit<VoiceSession, "sessionUsage"> & {
-  sessionUsage?: unknown;
+type SavedSession = Omit<VoiceSession, "baseline"> & {
+  baseline?: unknown;
   openLaunch?: unknown;
 };
 
@@ -86,54 +83,7 @@ const isSavedSession = (value: unknown): value is SavedSession =>
     value["origin"] === "confirmation") &&
   (value["pending"] === "stall" || value["pending"] === "report") &&
   isCount(value["resumesUsed"]) &&
-  isCount(value["reportResumes"]) &&
-  (value["usageBaseline"] === "cumulative" ||
-    value["usageBaseline"] === "none") &&
-  (value["usageWindowEndMs"] === undefined ||
-    Number.isFinite(value["usageWindowEndMs"]));
-
-const hasUsageCounters = (part: unknown) =>
-  isRecord(part) &&
-  [
-    "input",
-    "output",
-    "cacheRead",
-    "cacheWrite",
-    "cacheWrite5m",
-    "cacheWrite1h",
-    "reasoning",
-  ].every((key) => {
-    const field = part[key];
-
-    return field === undefined
-      ? key !== "input" && key !== "output"
-      : typeof field === "number" && Number.isFinite(field) && field >= 0;
-  });
-
-const isSavedUsage = (value: unknown): value is DiagnosticUsage => {
-  if (
-    !isRecord(value) ||
-    !hasUsageCounters(value) ||
-    value["scope"] !== "invocation" ||
-    (value["provenance"] !== "session" && value["provenance"] !== "stdout") ||
-    value["inputSemantics"] !== "uncached"
-  ) {
-    return false;
-  }
-
-  const { actualModels, models } = value;
-
-  return (
-    (actualModels === undefined ||
-      (Array.isArray(actualModels) &&
-        actualModels.every((item) => typeof item === "string"))) &&
-    (models === undefined ||
-      (isRecord(models) && Object.values(models).every(hasUsageCounters)))
-  );
-};
-
-const savedUsage = (value: unknown) =>
-  isSavedUsage(value) ? value : undefined;
+  isCount(value["reportResumes"]);
 
 // An invalid saved launch is dropped whole; it never marks the state stale.
 const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
@@ -190,7 +140,6 @@ export const openVoiceSession = (
   const { physicalSlot, platform, models, modes, reportPromptPath } = voice;
   const statePath = stateFile(dir, logicalSlot);
   const logPath = path.join(dir, "logs", `${logicalSlot}.log`);
-  const cumulative = SPECS[platform].resumeUsage === "cumulative";
 
   // The log of the last launch; empty once it is kept in the stalled log and a new launch owns the file.
   let leftover = "";
@@ -223,14 +172,12 @@ export const openVoiceSession = (
   const startOf = (
     saved: SavedPlace & SavedSession
   ): VoiceStart | undefined => {
-    const { position, sessionUsage, openLaunch } = saved;
-    const usage = savedUsage(sessionUsage);
+    const { position, openLaunch } = saved;
+    const baseline = savedBaseline(saved.baseline);
 
     const sessionId =
       validSessionId(saved.sessionId) ??
-      (leftover
-        ? validSessionId(SPECS[platform].attemptSession?.(leftover, {}))
-        : null);
+      (leftover ? SPECS[platform].report(leftover).session({}) : null);
 
     if (
       sessionId === null ||
@@ -241,7 +188,7 @@ export const openVoiceSession = (
       saved.model !== models[position.model] ||
       saved.resumesUsed >= MAX_RESUMES ||
       saved.reportResumes > MAX_REPORT_RESUMES ||
-      (cumulative && sessionUsage !== undefined && !usage) ||
+      baseline === undefined ||
       (saved.pending === "report" && !fs.existsSync(reportPromptPath))
     ) {
       return undefined;
@@ -254,9 +201,7 @@ export const openVoiceSession = (
         pending: saved.pending,
         resumesUsed: saved.resumesUsed,
         reportResumes: saved.reportResumes,
-        sessionUsage: usage,
-        usageBaseline: saved.usageBaseline,
-        usageWindowEndMs: saved.usageWindowEndMs,
+        baseline,
       },
       position,
       openLaunch: validOpenLaunch(openLaunch),
@@ -295,17 +240,13 @@ export const openVoiceSession = (
         return undefined;
       }
 
-      const usage = savedUsage(saved.sessionUsage);
-
       return {
         session: {
           ...freshSession(),
           sessionId,
           origin: "confirmation",
-          sessionUsage: usage,
-          // Without the prior total a cumulative report has no known baseline.
-          usageBaseline: cumulative && !usage ? "none" : saved.usageBaseline,
-          usageWindowEndMs: saved.usageWindowEndMs,
+          // Without the prior total a session-wide report has no known baseline.
+          baseline: savedBaseline(saved.baseline) ?? { known: false },
         },
         position,
         openLaunch: undefined,

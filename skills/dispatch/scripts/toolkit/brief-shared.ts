@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { LaunchEntry } from "../lib/config-types.ts";
 import type { Level } from "../lib/level.ts";
-import { hostOsOf, summaryLaunch } from "../lib/platform.ts";
+import { hostOsOf } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import { resolveLevel } from "../policy/roster.ts";
@@ -14,7 +14,7 @@ import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readHostConfig, withLaunch } from "./host-config.ts";
+import { readHostConfig, summaryLaunch, withLaunch } from "./host-config.ts";
 import {
   capSummary,
   clipBytes,

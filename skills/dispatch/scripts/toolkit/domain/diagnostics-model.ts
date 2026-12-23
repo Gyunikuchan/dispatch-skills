@@ -13,7 +13,7 @@ import {
 } from "../../lib/usage/rows.ts";
 import type {
   CacheRebuilds,
-  CopilotEvidence,
+  CallEvidence,
   Counters,
   CoverageReason,
   DiagnosticModelUsage,
@@ -2295,7 +2295,7 @@ export const FOLD_ORDER = [
   "responses",
   "timing",
   "workload",
-  "copilot",
+  "accounting",
   "phase",
   "stage",
   "platform",
@@ -3852,50 +3852,45 @@ export const sectionsOf = (
 
 export type Sections = ReturnType<typeof sectionsOf>;
 
-/** Copilot accounting rows: host rows of Copilot runs, then the actors of each measured Copilot invocation. */
-export const copilotRowsOf = (runs: readonly RunFacts[]) => {
-  const values: {
-    stage: string;
-    role: string;
-    agent?: string | undefined;
-    model: string;
-    effort?: string | null | undefined;
-    depth?: number | undefined;
-    copilot?: CopilotEvidence | undefined;
-  }[] = [];
+interface AccountingRow {
+  stage: string;
+  role: string;
+  agent?: string | undefined;
+  model: string;
+  effort?: string | null | undefined;
+  depth?: number | undefined;
+  evidence: CallEvidence;
+}
 
-  for (const run of runs) {
-    for (const record of run.hostUsages ?? []) {
-      if (record.platform === "copilot") {
-        for (const r of record.rows) {
-          values.push({ ...r, depth: r.maxDepth });
-        }
+/** The rows whose store states what it billed: host rows, then the actors of each measured invocation. */
+export const accountingRowsOf = (runs: readonly RunFacts[]) =>
+  runs.flatMap((run): AccountingRow[] => [
+    ...(run.hostUsages ?? []).flatMap(({ rows }) =>
+      rows.flatMap(({ evidence, maxDepth, ...r }) =>
+        evidence ? { ...r, evidence, depth: maxDepth } : []
+      )
+    ),
+    ...run.invocations.filter(measured).flatMap((i): AccountingRow[] => {
+      const stage = phaseName(run, i.phase);
+      const { evidence, actors } = i.usage ?? {};
+
+      if (actors) {
+        return actors.map((a) => ({ ...a, stage }));
       }
-    }
 
-    for (const i of run.invocations) {
-      if (i.platform === "copilot" && measured(i)) {
-        const actors = i.usage?.actors ?? [];
-
-        if (actors.length > 0) {
-          for (const a of actors) {
-            values.push({ ...a, stage: phaseName(run, i.phase) });
-          }
-        } else {
-          values.push({
-            stage: phaseName(run, i.phase),
-            role: "delegate",
-            model: i.model,
-            effort: i.effort,
-            copilot: i.usage?.copilot,
-          });
-        }
-      }
-    }
-  }
-
-  return values;
-};
+      return evidence
+        ? [
+            {
+              stage,
+              role: "delegate",
+              model: i.model,
+              effort: i.effort,
+              evidence,
+            },
+          ]
+        : [];
+    }),
+  ]);
 
 // SECTION: Report values
 
@@ -4454,7 +4449,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   const sections = sectionsOf(runs, efficiency, grounding, runUnits, pricer);
   const drivers = costDriversOf(allUnits);
-  const copilotRows = copilotRowsOf(runs);
+  const accountingRows = accountingRowsOf(runs);
   const hostCut = capList(hosts, LIST_CAPS.hosts);
 
   const osCut = capList(
@@ -4625,11 +4620,11 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     summaryValues,
     drivers,
     sections,
-    copilotRows,
+    accountingRows,
     pricer,
     counts: {
       ...sections.counts,
-      copilot: Math.min(copilotRows.length, MAX_RESPONSE_AGENTS),
+      accounting: Math.min(accountingRows.length, MAX_RESPONSE_AGENTS),
       tiers: tiersShown.length,
     } satisfies Record<FoldTable, number>,
   };

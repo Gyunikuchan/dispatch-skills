@@ -1,40 +1,31 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
 import { hasText, isCount } from "../json.ts";
+import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
-import { getSqlite } from "../sqlite.ts";
-import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
+  MAX_DESCENDANTS,
   MAX_FILE_BYTES,
   counter,
-  counters,
   note,
   readErrorReason,
   readRoleTranscript,
+  recordTime,
   row,
-  stageAt,
   transcriptRows,
-  tryJson,
 } from "./read.ts";
-import type { FieldMap } from "./read.ts";
 import type {
-  DiagnosticModelUsage,
-  DiagnosticUsage,
-  Counters,
+  Generation,
   HostNotes,
   HostRole,
-  HostStage,
   HostUsageAdapter,
   HostUsageFs,
-  HostUsageQuery,
-  HostUsageResult,
-  ReadBudget,
-  UsageRow,
+  ModelCall,
+  StoreQuery,
+  StoreRead,
 } from "./rows.ts";
-import { addCounters, emptyModelMap, soleModelUsage } from "./rows.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
@@ -54,34 +45,81 @@ const transcriptPath = (root: string, id: string) =>
 const conversationDb = (root: string, id: string) =>
   path.join(root, "conversations", `${id}.db`);
 
+// A cell that is no blob decodes like an empty one, to a generation without a model.
+const generationBlobs = (db: DatabaseSync) =>
+  db
+    .prepare("SELECT data FROM gen_metadata ORDER BY idx")
+    .all()
+    .map(({ data }) => (types.isUint8Array(data) ? data : new Uint8Array(0)));
+
+/** One agy profile's store under the user's home. */
+export const agyProfileRoot = (home: string, profile: string) =>
+  path.join(home, ".gemini", profile);
+
 const agyStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   const envData = env(storeEnv("agy"));
 
-  return hasText(envData) ? envData : path.join(home, ".gemini", "antigravity");
+  return hasText(envData) ? envData : agyProfileRoot(home, "antigravity");
 };
 
 /* oxlint-disable eslint/complexity -- Agy JSONL folding mirrors the on-disk transcript schema; refactor deferred to avoid behavior drift. */
-const collectAgyUsage: (
-  query: HostUsageQuery,
-  fsPort: HostUsageFs,
-  options?: { appDataDir?: string; rootRole?: "host" | "delegate" }
-) => HostUsageResult = (query, fsPort, options) => {
+const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   const notes: HostNotes = {};
-  const result: HostUsageResult = { rows: [], notes };
-  const rootRole = options?.rootRole ?? "host";
+  const calls: ModelCall[] = [];
+  const agents: NonNullable<StoreRead["agents"]> = [];
 
-  if (query.collectResponses) {
-    result.response = { basis: "agy-planner-response" };
-  }
+  const result: StoreRead = {
+    calls,
+    agents,
+    response: { basis: "agy-planner-response" },
+    notes,
+  };
 
   if (!ID_REGEX.test(query.sessionId)) {
     return { ...result, unavailable: "invalid host id" };
   }
 
-  const appData = options?.appDataDir;
-  const root = hasText(appData) ? appData : agyStoreRoot(query.home, query.env);
+  const root = hasText(query.appDataDir)
+    ? query.appDataDir
+    : agyStoreRoot(query.home, query.env);
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);
+
+  const readGenerations = (id: string, role: HostRole): GenMetadata[] => {
+    const dbFile = conversationDb(root, id);
+
+    try {
+      const statDb = fsPort.stat(dbFile);
+
+      if (!statDb) {
+        return [];
+      }
+
+      const dbSize = statDb.size + (fsPort.stat(`${dbFile}-wal`)?.size ?? 0);
+      const limit = Math.min(MAX_FILE_BYTES, query.budget.remaining);
+
+      if (dbSize > MAX_FILE_BYTES) {
+        note(notes, role, "unreadable files");
+      } else if (dbSize > limit) {
+        query.budget.remaining = 0;
+        note(notes, role, "read budget reached");
+      } else if (limit > 0) {
+        const blobs = fsPort.readDb(dbFile, generationBlobs);
+
+        query.budget.remaining = Math.max(
+          0,
+          query.budget.remaining -
+            blobs.reduce((sum, blob) => sum + blob.byteLength, 0)
+        );
+
+        return blobs.map(decodeAgyGenMetadata);
+      }
+    } catch {
+      note(notes, role, "unreadable files");
+    }
+
+    return [];
+  };
 
   let hostStat: { size: number; mtimeMs: number } | null = null;
 
@@ -95,15 +133,15 @@ const collectAgyUsage: (
     return {
       ...result,
       unavailable: result.unavailable ?? "host id file missing",
+      generations: () =>
+        readGenerations(query.sessionId, "host").map(generationOf),
     };
   }
 
   const subagentFallbackModels = new Map<string, string>();
   const visited = new Set<string>();
-  const childSessionIds = new Set<string>();
   visited.add(query.sessionId);
-  let userTurns = 0;
-  const userTurnsByStage: Partial<Record<HostStage, number>> = {};
+  const userMessages: number[] = [];
 
   const getDescriptorChildren = (parentId: string) => {
     const subDir = path.join(conversationDir(root, parentId), "subagents");
@@ -195,12 +233,16 @@ const collectAgyUsage: (
     );
 
     if (text === undefined) {
-      return { steps: [], discoveredChildren };
+      if (role === "host") {
+        result.generations = () => readGenerations(id, role).map(generationOf);
+      }
+
+      return { discoveredChildren, launchPrompt: undefined };
     }
 
+    let launchPrompt: string | undefined;
     const steps: ParsedStep[] = [];
     const pendingInvokeModels: string[] = [];
-    let launchPrompt: string | undefined;
 
     for (const entry of transcriptRows(text)) {
       if (entry === undefined) {
@@ -212,7 +254,7 @@ const collectAgyUsage: (
         continue;
       }
 
-      const createdAt = entry["created_at"];
+      const time = recordTime(entry["created_at"]);
 
       // The launch prompt is the system message of step 0 only; a brief named at a later step is not matched.
       const systemContent = entry["content"];
@@ -228,38 +270,29 @@ const collectAgyUsage: (
       if (
         entry["type"] === "USER_INPUT" &&
         role === "host" &&
-        rootRole === "host" &&
         entry["source"] === "USER_EXPLICIT"
       ) {
-        const at =
-          typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-
-        if (Number.isFinite(at) && at >= query.startMs && at <= query.endMs) {
-          userTurns += 1;
-          const stage = stageAt(query.stages, at);
-          userTurnsByStage[stage] = (userTurnsByStage[stage] ?? 0) + 1;
+        if (time) {
+          userMessages.push(time.atMs);
         }
 
         continue;
       }
 
       if (entry["type"] === "PLANNER_RESPONSE") {
-        const at =
-          typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-
         const stepIndex = entry["step_index"];
         const input = entry["input_tokens"];
         const output = entry["output_tokens"];
         const cacheRead = entry["cache_read_tokens"];
         const rawCalls = entry["tool_calls"];
 
-        const calls: readonly unknown[] = Array.isArray(rawCalls)
+        const toolCalls: readonly unknown[] = Array.isArray(rawCalls)
           ? rawCalls
           : [];
 
         if (
           !counter(stepIndex) ||
-          !Number.isFinite(at) ||
+          !time ||
           !counter(input) ||
           !counter(output) ||
           (cacheRead !== undefined && !counter(cacheRead))
@@ -270,12 +303,10 @@ const collectAgyUsage: (
 
         const parsed: ParsedStep = {
           step_index: stepIndex,
-          atMs: at,
-          ...(typeof createdAt === "string" &&
-            !/\.\d+/u.test(createdAt) && { wholeSecond: true as const }),
+          time,
           input_tokens: input,
           output_tokens: output,
-          toolCalls: calls.length,
+          toolCalls: toolCalls.length,
         };
 
         if (cacheRead !== undefined) {
@@ -284,7 +315,7 @@ const collectAgyUsage: (
 
         steps.push(parsed);
 
-        for (const rawCall of calls) {
+        for (const rawCall of toolCalls) {
           const call = row(rawCall);
 
           if (call?.["name"] === "invoke_subagent") {
@@ -331,57 +362,15 @@ const collectAgyUsage: (
       }
     }
 
-    const dbFile = conversationDb(root, id);
-    let blobs: readonly Uint8Array[] | null = null;
+    const rows = readGenerations(id, role);
 
-    try {
-      if (fsPort.sqliteGenMetadata) {
-        const statDb = fsPort.stat(dbFile);
-
-        if (statDb) {
-          let dbSize = statDb.size;
-          const statWal = fsPort.stat(`${dbFile}-wal`);
-
-          if (statWal) {
-            dbSize += statWal.size;
-          }
-
-          const limit = Math.min(MAX_FILE_BYTES, query.budget.remaining);
-
-          if (dbSize > limit) {
-            if (dbSize > MAX_FILE_BYTES) {
-              note(notes, role, "unreadable files");
-            } else {
-              query.budget.remaining = 0;
-              note(notes, role, "read budget reached");
-            }
-          } else if (limit > 0) {
-            const rawBlobs = fsPort.sqliteGenMetadata(dbFile);
-
-            if (rawBlobs && rawBlobs.length > 0) {
-              const blobBytes = rawBlobs.reduce(
-                (sum, b) => sum + b.byteLength,
-                0
-              );
-
-              query.budget.remaining = Math.max(
-                0,
-                query.budget.remaining - blobBytes
-              );
-              blobs = rawBlobs;
-            }
-          }
-        }
-      }
-    } catch {
-      note(notes, role, "unreadable files");
+    if (role === "host") {
+      result.generations = () => rows.map(generationOf);
     }
 
-    let rows: GenMetadata[] = [];
     const matched = new Map<number, GenMetadata>();
 
-    if (blobs && blobs.length > 0) {
-      rows = blobs.map(decodeAgyGenMetadata);
+    if (rows.length > 0) {
       let stepIdx = 0;
       let rowIdx = 0;
       let lastMatchedStepIndex: number | undefined;
@@ -430,110 +419,52 @@ const collectAgyUsage: (
       if (matched.size < steps.length || rows.length !== steps.length) {
         note(notes, role, "unparsed lines");
       }
-    } else if (
-      rootRole === "delegate" &&
-      steps.length > 0 &&
-      notes[role]?.["read budget reached"] === undefined &&
-      notes[role]?.["unreadable files"] === undefined
-    ) {
-      note(notes, role, "unreadable files");
     }
 
-    let inWindowCount = 0;
     const seenSteps = new Set<number>();
 
-    for (const [i, s] of steps.entries()) {
-      const repeated = seenSteps.has(s.step_index);
-      seenSteps.add(s.step_index);
+    for (const [i, step] of steps.entries()) {
+      const repeated = seenSteps.has(step.step_index);
+      seenSteps.add(step.step_index);
+      const generation = matched.get(i);
 
-      if (!(s.atMs >= query.startMs && s.atMs <= query.endMs)) {
-        continue;
-      }
-
-      inWindowCount += 1;
-      let model: string;
-      let effort: string | null;
-      let reasoning: number | undefined;
-
-      const r = matched.get(i);
-
-      if (r && r.model !== null) {
-        const {
-          model: foundModel,
-          effort: foundEffort,
-          reasoning: foundReasoning,
-        } = r;
-
-        model = foundModel;
-        effort = foundEffort;
-        reasoning = foundReasoning;
-      } else {
-        model = fallbackModel;
-        effort = null;
-        reasoning = undefined;
-      }
-
-      const hostRow: UsageRow & { stage: HostStage } = {
-        stage: stageAt(query.stages, s.atMs),
-        role: role === "host" ? rootRole : role,
-        model,
-        effort,
+      calls.push({
+        role,
+        ...(hasText(generation?.model)
+          ? {
+              model: generation.model,
+              effort: generation.effort,
+              ...(generation.reasoning !== undefined && {
+                reasoning: generation.reasoning,
+              }),
+            }
+          : { model: fallbackModel, effort: null, modelAssumed: true }),
         depth,
-        atMs: s.atMs,
-        ...(s.wholeSecond && { wholeSecond: true as const }),
+        ...step.time,
         reasoningInOutput: REASONING_IN_OUTPUT,
         ...(repeated
-          ? { skipResponse: true as const }
+          ? { skipResponse: true }
           : {
               turns: 1,
-              toolCalls: s.toolCalls,
-              toolTurns: s.toolCalls > 0 ? 1 : 0,
+              toolCalls: step.toolCalls,
+              toolTurns: step.toolCalls > 0 ? 1 : 0,
             }),
-        input: s.input_tokens,
-        output: s.output_tokens,
-      };
-
-      if (role === "subagent") {
-        hostRow.dispatchRole = dispatchRoleOf(
-          launchPrompt,
-          query.sessionName,
-          query.launches,
-          query.parentLaunches
-        );
-      }
-
-      if (s.cache_read_tokens !== undefined) {
-        hostRow.cacheRead = s.cache_read_tokens;
-      }
-
-      if (reasoning !== undefined && counter(reasoning)) {
-        hostRow.reasoning = reasoning;
-      }
-
-      if (result.response) {
-        hostRow.responseActor = id;
-
-        if (repeated) {
-          result.response.limited = true;
-        }
-      }
-
-      result.rows.push(hostRow);
+        input: step.input_tokens,
+        output: step.output_tokens,
+        ...(step.cache_read_tokens !== undefined && {
+          cacheRead: step.cache_read_tokens,
+        }),
+        responseActor: id,
+      });
     }
 
-    if (role === "host" && !inWindowCount && !result.unavailable) {
-      result.unavailable = "no usage records";
-    }
-
-    return { steps, discoveredChildren };
+    return { discoveredChildren, launchPrompt };
   };
 
-  const agyModel = query.env("ANTIGRAVITY_MODEL");
+  const { hostModel } = query;
 
-  const hostEnvModel = hasText(agyModel) ? agyModel : query.env("GEMINI_MODEL");
-
-  const normalizedHostModel = hasText(hostEnvModel)
-    ? (normalizeAgyModelEffort(hostEnvModel).model ?? hostEnvModel)
+  const normalizedHostModel = hasText(hostModel)
+    ? (normalizeAgyModelEffort(hostModel).model ?? hostModel)
     : "";
 
   const hostFallbackModel = hasText(normalizedHostModel)
@@ -551,14 +482,7 @@ const collectAgyUsage: (
     return result;
   }
 
-  if (
-    rootRole === "host" &&
-    !result.unavailable &&
-    !Object.keys(notes.host ?? {}).length
-  ) {
-    result.userTurns = userTurns;
-    result.userTurnsByStage = userTurnsByStage;
-  }
+  result.userMessages = userMessages;
 
   // Each level takes the unvisited children, sorted, and marks them visited.
   const unvisitedSorted = (candidates: readonly string[]) => {
@@ -610,7 +534,7 @@ const collectAgyUsage: (
         continue;
       }
 
-      if (liveCount < 256) {
+      if (liveCount < MAX_DESCENDANTS) {
         liveCount += 1;
         eligibleThisLevel.push(childId);
       } else {
@@ -638,7 +562,7 @@ const collectAgyUsage: (
         break;
       }
 
-      childSessionIds.add(childId);
+      agents.push({ id: childId, launchPrompt: childRes.launchPrompt });
 
       candidates.push(
         ...getDescriptorChildren(childId),
@@ -652,10 +576,6 @@ const collectAgyUsage: (
 
   if (excess > 0) {
     note(notes, "subagent", "too many candidates", excess);
-  }
-
-  if (childSessionIds.size > 0) {
-    result.childSessionIds = [...childSessionIds];
   }
 
   return result;
@@ -715,7 +635,7 @@ export const normalizeAgyModelEffort = (
 
   const finalEffort =
     effortCandidate ??
-    (hasText(rawEffort) && VALID_EFFORTS.has(rawEffort.trim().toLowerCase())
+    (hasText(rawEffort) && isLevel(rawEffort.trim().toLowerCase())
       ? rawEffort.trim().toLowerCase()
       : null) ??
     rawModelEffortSuffix;
@@ -886,10 +806,31 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
 
 type GenMetadata = ReturnType<typeof decodeAgyGenMetadata>;
 
+const generationOf = ({
+  model,
+  effort,
+  hasDisplayName,
+  input,
+  output,
+  cacheRead,
+  reasoning,
+}: GenMetadata): Generation => ({
+  model,
+  ...((effort !== null || hasDisplayName === true) && { effort }),
+  ...(input !== undefined &&
+    output !== undefined && {
+      counters: {
+        input,
+        output,
+        ...(cacheRead !== undefined && { cacheRead }),
+        ...(reasoning !== undefined && { reasoning }),
+      },
+    }),
+});
+
 interface ParsedStep {
   step_index: number;
-  atMs: number;
-  wholeSecond?: true;
+  time: { atMs: number; wholeSecond?: true };
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens?: number;
@@ -897,22 +838,8 @@ interface ParsedStep {
 }
 
 export const agy: HostUsageAdapter = {
-  sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
   storeRoot: agyStoreRoot,
-  read(query, fsPort, delegate) {
-    return collectAgyUsage(
-      query,
-      fsPort,
-      delegate
-        ? {
-            rootRole: "delegate",
-            ...(hasText(delegate.appDataDir) && {
-              appDataDir: delegate.appDataDir,
-            }),
-          }
-        : undefined
-    );
-  },
+  read: readAgyStore,
 };
 
 interface AgyTurnMetadata {
@@ -926,12 +853,13 @@ interface AgyTurnMetadata {
   reasoning?: number;
 }
 
-const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const BACKEND_SUFFIXES = /-(?<rg1>trial|tiered|control|n)$/iu;
-const EFFORT_SUFFIX = /-(?<rg1>low|medium|high|xhigh|max)$/iu;
+const EFFORT_SUFFIX = new RegExp(`-(?<rg1>${LEVELS.join("|")})$`, "iu");
 
-const DISPLAY_EFFORT =
-  /^(?<rg1>.*?)\s*\((?<rg2>low|medium|high|xhigh|max)\)\s*$/iu;
+const DISPLAY_EFFORT = new RegExp(
+  String.raw`^(?<rg1>.*?)\s*\((?<rg2>${LEVELS.join("|")})\)\s*$`,
+  "iu"
+);
 
 const deriveBaseSlug = (text: string) => {
   const trimmed = text.trim();
@@ -1036,327 +964,4 @@ const skipField = (wire: number, buf: Uint8Array, cur: [number]) => {
   } else {
     cur[0] = buf.length;
   }
-};
-
-export const readAgySqliteGenMetadata = (
-  dbPath: string,
-  options?: { maxBytes?: number; throwOnError?: boolean }
-) => {
-  try {
-    const maxBytes = options?.maxBytes;
-
-    if (maxBytes !== undefined) {
-      let totalSize = 0;
-
-      try {
-        const s = fs.statSync(dbPath);
-        totalSize += s.size;
-      } catch (error) {
-        if (options?.throwOnError === true) {
-          throw error;
-        }
-
-        return null;
-      }
-
-      try {
-        const wal = fs.statSync(`${dbPath}-wal`);
-        totalSize += wal.size;
-      } catch {
-        // An absent write-ahead log adds no bytes.
-      }
-
-      if (totalSize > maxBytes) {
-        if (options?.throwOnError === true) {
-          throw new Error(
-            `file size ${totalSize} exceeds maxBytes ${maxBytes}`
-          );
-        }
-
-        return null;
-      }
-    }
-
-    const { DatabaseSync } = getSqlite();
-    let db: DatabaseSync | null = null;
-
-    try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
-      const stmt = db.prepare("SELECT data FROM gen_metadata ORDER BY idx");
-
-      // A non-blob cell keeps the typed-array constructor's length coercion.
-      return stmt
-        .all()
-        .map(({ data }) =>
-          types.isUint8Array(data) ? data : new Uint8Array(Number(data))
-        );
-    } finally {
-      try {
-        db?.close();
-      } catch {
-        // A failed close must not hide the read result or its error.
-      }
-    }
-  } catch (error) {
-    if (options?.throwOnError === true) {
-      throw error;
-    }
-
-    return null;
-  }
-};
-
-interface UsageContext {
-  appDataDir?: string;
-  readSqliteGenMetadata?: (dbPath: string) => readonly Uint8Array[] | null;
-  budget?: ReadBudget;
-}
-
-const hasTurnCounters = (
-  turn: AgyTurnMetadata
-): turn is AgyTurnMetadata & Counters =>
-  turn.input !== undefined && turn.output !== undefined;
-
-/** agy reports cache reads beside input_tokens, so input is uncached; agy has no cache-write counter. */
-const AGY_FIELDS: FieldMap = {
-  input: "input_tokens",
-  output: "output_tokens",
-  cacheRead: "cache_read_tokens",
-  reasoning: "thinking_tokens",
-};
-
-export const AGY_ENVELOPE_USAGE = "agy.usage.envelope";
-
-// oxlint-disable-next-line eslint/complexity -- Agy envelope usage combines transcript, env, and sqlite evidence; refactor deferred.
-export const agyUsage = (
-  raw: string,
-  context?: UsageContext
-): DiagnosticUsage | undefined => {
-  const envelope = row(tryJson(raw));
-
-  const out = counters(
-    envelope?.["usage"],
-    AGY_FIELDS,
-    "agy.usage",
-    "uncached"
-  );
-
-  if (out === undefined) {
-    return undefined;
-  }
-
-  out.reasoningInOutput = REASONING_IN_OUTPUT;
-  const usageRow = row(envelope?.["usage"]);
-
-  let rawModel: string | null = null;
-
-  if (typeof envelope?.["model"] === "string") {
-    rawModel = envelope["model"];
-  } else if (typeof usageRow?.["model"] === "string") {
-    rawModel = usageRow["model"];
-  }
-
-  let rawEffort: string | null = null;
-
-  if (typeof envelope?.["effort"] === "string") {
-    rawEffort = envelope["effort"];
-  } else if (typeof usageRow?.["effort"] === "string") {
-    rawEffort = usageRow["effort"];
-  }
-
-  const convIdRaw =
-    envelope?.["conversation_id"] ?? envelope?.["conversationId"];
-
-  const convId =
-    typeof convIdRaw === "string" && ID_REGEX.test(convIdRaw)
-      ? convIdRaw
-      : null;
-
-  let sqliteBlobs: readonly Uint8Array[] | null = null;
-  const budget = context?.budget;
-
-  const maxBytes =
-    budget === undefined
-      ? MAX_FILE_BYTES
-      : Math.min(MAX_FILE_BYTES, budget.remaining);
-
-  if (
-    hasText(convId) &&
-    maxBytes > 0 &&
-    (hasText(context?.appDataDir) ||
-      context?.readSqliteGenMetadata !== undefined)
-  ) {
-    const dbPath = hasText(context.appDataDir)
-      ? conversationDb(context.appDataDir, convId)
-      : "";
-
-    try {
-      if (context.readSqliteGenMetadata !== undefined) {
-        sqliteBlobs = context.readSqliteGenMetadata(
-          hasText(dbPath) ? dbPath : convId
-        );
-      } else if (hasText(dbPath)) {
-        sqliteBlobs = readAgySqliteGenMetadata(dbPath, { maxBytes });
-      }
-    } catch {
-      // Unreadable generation metadata leaves the envelope as the only evidence.
-    }
-
-    if (budget !== undefined && sqliteBlobs !== null) {
-      let blobBytes = 0;
-
-      for (const blob of sqliteBlobs) {
-        blobBytes += blob.byteLength;
-      }
-
-      budget.remaining = Math.max(0, budget.remaining - blobBytes);
-    }
-  }
-
-  if (sqliteBlobs !== null && sqliteBlobs.length > 0) {
-    const rows = sqliteBlobs.map(decodeAgyGenMetadata);
-    const modelsList: string[] = [];
-
-    for (const r of rows) {
-      if (hasText(r.model) && !modelsList.includes(r.model)) {
-        modelsList.push(r.model);
-      }
-    }
-
-    if (modelsList.length > 0) {
-      out.actualModels = modelsList.slice(0, 8);
-
-      if (rows.every((r) => r.model !== null)) {
-        const [onlyModel] = modelsList;
-
-        if (modelsList.length === 1 && onlyModel !== undefined) {
-          out.models = { [onlyModel]: soleModelUsage(out) };
-        } else {
-          const perModel = emptyModelMap<DiagnosticModelUsage>();
-          const sum: Counters = { input: 0, output: 0 };
-          let canSum = true;
-
-          for (const r of rows) {
-            if (!hasText(r.model) || !hasTurnCounters(r)) {
-              canSum = false;
-              break;
-            }
-
-            const target = perModel[r.model] ?? { input: 0, output: 0 };
-            perModel[r.model] = target;
-            addCounters(target, r);
-            addCounters(sum, r);
-          }
-
-          const matchesEnvelope =
-            canSum &&
-            sum.input === out.input &&
-            sum.output === out.output &&
-            (sum.cacheRead ?? 0) === (out.cacheRead ?? 0) &&
-            (sum.reasoning ?? 0) === (out.reasoning ?? 0);
-
-          if (matchesEnvelope) {
-            out.models = perModel;
-          }
-        }
-      }
-    }
-
-    const lastRow = rows.at(-1);
-
-    const lastEffort =
-      lastRow?.effort ?? (lastRow?.hasDisplayName === true ? null : undefined);
-
-    if (lastEffort !== undefined) {
-      out.actualEffort = lastEffort;
-    }
-
-    return out;
-  }
-
-  const envelopeModelsRaw = row(
-    envelope?.["models"] ??
-      envelope?.["model_usage"] ??
-      envelope?.["modelUsage"] ??
-      usageRow?.["models"]
-  );
-
-  if (envelopeModelsRaw && Object.keys(envelopeModelsRaw).length > 0) {
-    const perModel = emptyModelMap<DiagnosticModelUsage>();
-    const activeModels: string[] = [];
-    const keyEfforts: string[] = [];
-
-    for (const [mName, mVal] of Object.entries(envelopeModelsRaw)) {
-      const mRow = row(mVal);
-
-      if (!mRow) {
-        continue;
-      }
-
-      const modelEffort = normalizeAgyModelEffort(mName);
-      const normalizedName = modelEffort.model ?? mName.toLowerCase();
-
-      const mCounters = counters(mRow, AGY_FIELDS, "agy.usage", "uncached");
-
-      if (mCounters) {
-        if (
-          modelEffort.effort !== null &&
-          !keyEfforts.includes(modelEffort.effort)
-        ) {
-          keyEfforts.push(modelEffort.effort);
-        }
-
-        const entry = perModel[normalizedName] ?? { input: 0, output: 0 };
-        perModel[normalizedName] = entry;
-        addCounters(entry, mCounters);
-
-        if (!activeModels.includes(normalizedName)) {
-          activeModels.push(normalizedName);
-        }
-      }
-    }
-
-    if (activeModels.length > 0) {
-      out.actualModels = activeModels;
-      out.models = perModel;
-      const norm = normalizeAgyModelEffort(rawModel, rawEffort);
-      const [onlyEffort] = keyEfforts;
-
-      let consensusKeyEffort: string | null | undefined;
-
-      if (keyEfforts.length === 1) {
-        consensusKeyEffort = onlyEffort;
-      } else if (keyEfforts.length > 1) {
-        consensusKeyEffort = null;
-      }
-
-      if (norm.effort !== null) {
-        out.actualEffort = norm.effort;
-      } else if (rawEffort !== null && rawEffort !== undefined) {
-        out.actualEffort = null;
-      } else if (consensusKeyEffort !== undefined) {
-        out.actualEffort = consensusKeyEffort;
-      } else if (hasText(rawModel)) {
-        out.actualEffort = null;
-      }
-
-      out.provenance = AGY_ENVELOPE_USAGE;
-
-      return out;
-    }
-  }
-
-  if (hasText(rawModel) || hasText(rawEffort)) {
-    const norm = normalizeAgyModelEffort(rawModel, rawEffort);
-
-    if (hasText(norm.model)) {
-      out.actualModels = [norm.model];
-      out.models = { [norm.model]: soleModelUsage(out) };
-    }
-
-    out.actualEffort = norm.effort;
-    out.provenance = AGY_ENVELOPE_USAGE;
-  }
-
-  return out;
 };

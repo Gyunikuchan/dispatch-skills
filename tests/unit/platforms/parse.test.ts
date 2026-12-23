@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { validSessionId } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import {
-  attemptIds,
-  runDelegate,
-} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Launch,
@@ -14,25 +12,20 @@ import type {
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { defined } from "../../helpers/guards.ts";
 
 const req: LaunchRequest = {
   promptPath: "/p",
   model: "openai/gpt-5",
   effort: null,
   sandbox: false,
-  schemaPath: null,
   resume: null,
   cwd: "/repo",
   timeoutMs: 1000,
-  outputCapBytes: 1000,
-  attachments: [],
   logPath: "/log",
   briefPath: "/brief",
   binary: "bin",
   prompt: "P",
   briefFile: null,
-  schemaText: null,
   osEnv: {
     os: "linux",
     arch: "x64",
@@ -74,7 +67,7 @@ const parse = (
   id: PlatformId,
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
-) => SPECS[id].parse(result, { ...req, ...over });
+) => SPECS[id].report(result.stdout).outcome(result, { ...req, ...over });
 
 const cls = (outcome: RunOutcome) =>
   outcome.status === "fail" ? outcome.cls : "ok";
@@ -100,6 +93,7 @@ function runnerPorts(
         return { pid: 7, done: Promise.resolve(pending.shift() ?? out("", 1)) };
       },
       signal: () => {},
+      settleGroup: async () => await Promise.resolve(true),
     },
     clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {
@@ -107,13 +101,12 @@ function runnerPorts(
       writeText: () => {},
       realpath: () => null,
       readdir: () => [],
-      size: () => null,
-      readPrefix: () => "",
     },
     env: {},
     osEnv: req.osEnv,
     binary: "copilot",
     nonce: () => "n",
+    readSession: () => ({ complete: false }),
   };
 
   return Object.assign(ports, { launches });
@@ -259,8 +252,7 @@ test("coverage list: copilot usage unavailable coverage", async () => {
   assert.equal(run.outcome.status, "ok");
   assert.equal(run.invocations.length, 1);
   assert.equal(run.invocations[0]?.usage, undefined);
-  // HEAD contract: session-usage.ts returns { complete: false } for a null
-  // session id, so runner.ts pushes "transcript unavailable" alongside "no usage".
+  // Without a session id there is no transcript to read, beside the output that states no usage.
   assert.deepEqual(run.invocations[0]?.coverage, [
     "transcript unavailable",
     "no usage",
@@ -383,9 +375,8 @@ const attempt = (
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ): string | null =>
-  defined(SPECS[id].attemptSession)(
-    result.stdout,
-    attemptIds(result, { ...req, ...over })
+  validSessionId(
+    SPECS[id].report(result.stdout).session({ ...req, ...over, ...result })
   );
 
 const codexStream = (threadId: string | null): string =>

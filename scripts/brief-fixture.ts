@@ -395,7 +395,7 @@ const briefRunner = (
   const deps: CliDeps = {
     delegate: unused,
     modes: () => [],
-    orchestrator: { platform: FIXTURE.host, model: null },
+    orchestrator: { platform: FIXTURE.host },
     liveness: {},
     run,
     stdout: (line) => {

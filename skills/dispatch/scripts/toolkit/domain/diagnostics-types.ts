@@ -7,8 +7,8 @@ import type {
 } from "../../lib/usage/dispatch-role.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import type {
-  CopilotActor,
-  CopilotEvidence,
+  ActorUsage,
+  CallEvidence,
   CoverageReason,
   DelegateResponse,
   DiagnosticModelUsage,
@@ -68,8 +68,8 @@ export type ModelUsage = DiagnosticModelUsage;
 
 /** `input` is canonical uncached input; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
 export type Usage = ModelUsage & {
-  copilot?: CopilotEvidence;
-  actors?: CopilotActor[];
+  evidence?: CallEvidence;
+  actors?: ActorUsage[];
   models?: Record<string, ModelUsage>;
   reasoningInOutput?: boolean;
 };
@@ -98,7 +98,7 @@ export const reviewKey = (subject: string) => `review-${subject}`;
 export const delegateAgentId = (child: boolean, hash: string) =>
   `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
 
-/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
+/** Whether a value is an actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
 export const isActorAgent = (value: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
 
@@ -566,10 +566,10 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
   ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
-  ...files("scripts/lib", ["canonical-markdown","config-types","config","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
-  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
+  ...files("scripts/lib", ["canonical-markdown","config-types","config","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","node-fs-ext","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
+  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode-db","opencode","read","rows"], ".ts"),
   "scripts/package.json",
-  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","os-path","probe","process-policy","response","runner","sensitive-paths","session-usage","types"], ".ts"),
+  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","launch","measure","node-process","opencode-runtime","opencode","os-path","owned-process","probe","process-policy","response","runner","sensitive-paths","types"], ".ts"),
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
   ...files("scripts/toolkit", ["append-rules","artifacts","bind-path","brief-orchestrator","brief-shared","brief-utility","brief-values","brief-verifier","brief","caller-sync","caller-tree","check","claim-table","claims-lint","cleanup-checkpoint","cleanup-lanes","cleanup-scope","cli-health","cli","commit","confirmations","contained-path","contracts","controller-capture","coverage","delegate","delegated-approval","deliver","delivery-gates","diagnostics-capture","diagnostics","dispatch-rules","doctor","evidence","fanout","findings","fix-commit","fix-review-lite","gates","git","handler","hints","host-config","increments","input","inspection-sync","integrate","integration-state","integration","land","ledger-append","ledger-command","ledger","lint-command","lint","lite-debt","lock","narrow","node-deps","output","plan-view","prompts","proof-view","records","refs","report","repository-reports","review-admission","review-binding","review-capture","review-checkout","review-findings","review-notices","review-packet","review-resume","review-round","review-state","review","session-commands","status","template-blocks","verification-layout","verification-record","verification-state","walkthrough","worktree-cleanup","worktree-control","writers"], ".ts"),
   ...files("scripts/toolkit/domain", ["blocker","citations","code-symbol","context","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-model","diagnostics-render","diagnostics-types","document-lint","finding-units","fix-review-lite","ids","markdown-structure","plan-changes","plan-criteria","plan-graph","plan-parse","plan-paths","plan-schema","plan-task-map","plan-trace","plan-verification","plan-views","prerequisite-graph","prompt","relative-path","report","sanitize","severity","spec","types"], ".ts"),

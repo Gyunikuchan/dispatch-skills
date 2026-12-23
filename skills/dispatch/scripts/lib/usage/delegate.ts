@@ -1,31 +1,37 @@
 import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
-import { USAGE_ADAPTERS } from "./adapters.ts";
+import { readSessionTree } from "./adapters.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
 import { baseCounters } from "./read.ts";
 import type {
+  HostRole,
   DelegateResponse,
   DiagnosticModelUsage,
-  DiagnosticUsage,
   DelegateQuery,
-  HostUsageQuery,
-  HostUsageResult,
-  UsageRow,
+  Generation,
+  MeasuredUsage,
+  ModelCall,
+  StoreRead,
   ToolTally,
   ActivityKey,
 } from "./rows.ts";
 import {
   ACTIVITY_KEYS,
-  mergeCopilot,
+  mergeEvidence,
   MAX_RESPONSE_AGENTS,
   tallyRow,
   toolTally,
   toolTotals,
   usageKey,
+  activitySum,
 } from "./rows.ts";
 
-const copilotActors = (
-  rows: HostUsageResult["rows"],
+// The root session of a delegate read is the delegate itself.
+const delegateRole = (role: HostRole): DelegateResponse["role"] =>
+  role === "host" ? "delegate" : role;
+
+const actorUsages = (
+  rows: readonly ModelCall[],
   models: Record<string, DiagnosticModelUsage>
 ) => {
   const aliases = new Map<string, string>();
@@ -40,7 +46,7 @@ const copilotActors = (
     }
   }
 
-  const groups = new Map<string, typeof rows>();
+  const groups = new Map<string, ModelCall[]>();
 
   for (const original of rows) {
     const r = Object.hasOwn(models, usageKey(original.model, original.effort))
@@ -56,19 +62,18 @@ const copilotActors = (
 
   return [...groups.values()].flatMap((group) => {
     const [r] = group;
-    const copilot = mergeCopilot(group.map((row) => row.copilot));
+    const agent = aliases.get(r?.responseActor ?? "");
 
-    if (!r || !copilot) {
+    const evidence = mergeEvidence(
+      group.map((row) => row.evidence),
+      agent !== undefined
+    );
+
+    if (!r || !evidence) {
       return [];
     }
 
-    const agent = aliases.get(r.responseActor ?? "");
     const parent = aliases.get(r.parentActor ?? "");
-
-    if (agent === undefined) {
-      copilot.actorCoverage = "partial";
-      copilot.lineageCoverage = "unknown";
-    }
 
     const folded = foldRows(group);
     const { total } = folded;
@@ -78,51 +83,41 @@ const copilotActors = (
       ...total,
       ...(bands && { bands }),
       turns: group.length,
-      role: r.role,
+      role: delegateRole(r.role),
       model: r.model,
       effort: r.effort,
       ...(agent !== undefined && { agent }),
       ...(agent !== undefined && parent !== undefined && { parent }),
       ...(agent !== undefined && r.depth !== undefined && { depth: r.depth }),
-      copilot,
+      evidence,
     };
   });
 };
 
 export interface SessionRead {
   /** With `complete: false`, set only when the platform's reader accepts partial coverage or with `unrecordedSteps`. */
-  usage?: DiagnosticUsage;
+  usage?: MeasuredUsage;
   complete: boolean;
   /** The read's only defect is steps with no token record, so its usage is a lower bound. */
   unrecordedSteps?: true;
   invalidCounters?: true;
   responses?: DelegateResponse[];
+  /** More agents answered than the responses can name. */
+  agentsDropped?: true;
+  generations?: Generation[];
 }
-
-const actors = new WeakMap<DelegateResponse, string>();
-
-// Responses are returned by identity so that capture can copy the flag without a serialized field on the read.
-const droppedAgents = new WeakSet<object>();
-
-// Keep lineage out of serializable invocation rows.
-export const delegateResponseActor = (response: DelegateResponse) =>
-  actors.get(response);
-
-export const delegateAgentsDropped = (
-  responses: readonly DelegateResponse[] | undefined
-) => responses !== undefined && droppedAgents.has(responses);
 
 // oxlint-disable-next-line eslint/complexity -- response attribution mirrors every row role and coverage state; refactor deferred.
 const responseCounts = (
   query: DelegateQuery,
-  result: HostUsageResult,
+  result: StoreRead,
   incomplete: boolean
-) => {
+): Pick<SessionRead, "responses" | "agentsDropped"> => {
   if (
     !result.response ||
-    (query.resumed && result.rows.some((row) => row.wholeSecond))
+    (query.resumed && result.calls.some((call) => call.wholeSecond))
   ) {
-    return [];
+    return {};
   }
 
   const { basis, limited } = result.response;
@@ -139,16 +134,12 @@ const responseCounts = (
   const named = new Set<string>();
   let capped = false;
 
-  for (const row of result.rows) {
-    if (
-      row.role === "host" ||
-      !baseCounters(row) ||
-      (!row.wholeSecond && row.atMs < query.startMs)
-    ) {
+  for (const row of result.calls) {
+    if (!baseCounters(row)) {
       continue;
     }
 
-    const { role } = row;
+    const role = delegateRole(row.role);
     const identity = role === "delegate" ? query.sessionId : row.responseActor;
 
     const actor =
@@ -174,11 +165,8 @@ const responseCounts = (
           incomplete || limited || actor === undefined ? "partial" : "complete",
         observed: 0,
         uncachedInput: 0,
+        ...(actor !== undefined && { actor }),
       };
-
-      if (actor !== undefined) {
-        actors.set(response, actor);
-      }
 
       entry = { response, activeCount: 0, tools: toolTally() };
       groups.set(key, entry);
@@ -209,24 +197,25 @@ const responseCounts = (
     }
   }
 
-  if (capped) {
-    droppedAgents.add(out);
-  }
-
-  return out;
+  return {
+    ...(out.length > 0 && { responses: out }),
+    ...(capped && { agentsDropped: true }),
+  };
 };
 
+/** `whole` is the sum of all rows: a model without a row has a zero share of each key it knows. */
 const activityTotals = (
-  rows: readonly UsageRow[],
-  fallback?: Partial<Pick<UsageRow, ActivityKey>>
+  rows: readonly ModelCall[],
+  whole: Partial<Pick<ModelCall, ActivityKey>> = {}
 ) => {
-  const totals: Partial<Pick<UsageRow, ActivityKey>> = {};
+  const totals: Partial<Pick<ModelCall, ActivityKey>> = {};
 
   for (const key of ACTIVITY_KEYS) {
-    if (rows.length && rows.every((row) => row[key] !== undefined)) {
-      totals[key] = rows.reduce((sum, row) => sum + (row[key] ?? 0), 0);
-    } else if (!rows.length && fallback?.[key] !== undefined) {
-      totals[key] = 0;
+    const known = rows.length > 0 || whole[key] !== undefined;
+    const sum = known ? activitySum(rows, key) : undefined;
+
+    if (sum !== undefined) {
+      totals[key] = sum;
     }
   }
 
@@ -244,28 +233,26 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false };
   }
 
-  const adapter = USAGE_ADAPTERS[query.platform];
-
-  const startMs =
-    adapter.exactStart === true || query.resumed
-      ? query.startMs
-      : Math.floor(query.startMs / 1000) * 1000;
-
-  const hostQuery: HostUsageQuery = {
-    ...(query.collectResponses && { collectResponses: true }),
-    sessionId: query.sessionId,
-    startMs,
-    endMs: query.endMs,
-    home: query.home,
-    env: query.env,
-    stages: [{ stage: "implementation", atMs: 0 }],
-    budget: query.budget,
-  };
-
-  let result: HostUsageResult;
+  let result: StoreRead;
 
   try {
-    result = adapter.read(hostQuery, query.fs, query);
+    const read = readSessionTree(
+      query.platform,
+      query,
+      query.fs,
+      !query.resumed
+    );
+
+    result = {
+      ...read,
+      // A streaming update can cross the boundary of the launch that owns the message.
+      calls: read.calls.map((call) =>
+        call.firstAtMs !== undefined &&
+        (call.firstAtMs < query.startMs || call.firstAtMs > query.endMs)
+          ? { ...call, skipResponse: true }
+          : call
+      ),
+    };
   } catch {
     return { complete: false };
   }
@@ -276,7 +263,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   const unrecorded = noteKeys.includes("unrecorded steps");
 
-  const { rows } = result;
+  const { calls: rows } = result;
 
   // Descendant-only rows can still supply usage when the root has no accepted records.
   const incomplete =
@@ -284,37 +271,45 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     (hasText(result.unavailable) &&
       result.unavailable !== "no usage records") ||
     (rows.length === 0 && !unrecorded) ||
-    (query.resumed && rows.some((r) => r.wholeSecond));
+    rows.some(
+      (r) =>
+        r.modelAssumed === true || (query.resumed && r.wholeSecond === true)
+    );
 
   const invalidCounters = !incomplete && rows.some((r) => !baseCounters(r));
 
-  const counts = responseCounts(
-    query,
-    result,
-    incomplete || hasText(result.unavailable) || invalidCounters
-  );
+  const attributed: Pick<
+    SessionRead,
+    "responses" | "agentsDropped" | "generations"
+  > = {
+    ...responseCounts(
+      query,
+      result,
+      incomplete || hasText(result.unavailable) || invalidCounters
+    ),
+    ...(result.generations && { generations: result.generations() }),
+  };
 
-  const evidence = counts.length ? { responses: counts } : {};
-
-  if (incomplete && (adapter.acceptPartial !== true || !rows.length)) {
-    return { complete: false, ...evidence };
+  // Rows with evidence state their own coverage, so a partial read still counts.
+  if (incomplete && !rows.some((r) => r.evidence)) {
+    return { complete: false, ...attributed };
   }
 
   if (invalidCounters) {
-    return { complete: false, invalidCounters: true, ...evidence };
+    return { complete: false, invalidCounters: true, ...attributed };
   }
 
   const gap: Pick<SessionRead, "unrecordedSteps"> =
     unrecorded && !incomplete ? { unrecordedSteps: true } : {};
 
   if (gap.unrecordedSteps === true && rows.length === 0) {
-    return { complete: false, ...gap, ...evidence };
+    return { complete: false, ...gap, ...attributed };
   }
 
   const folded = foldRows(rows);
 
   if (!baseCounters(folded.total)) {
-    return { complete: false, invalidCounters: true, ...evidence };
+    return { complete: false, invalidCounters: true, ...attributed };
   }
 
   const actualModels: string[] = [];
@@ -338,7 +333,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   );
 
   const activeDelegateRows = rows.filter(
-    (r) => r.role === "delegate" && !r.skipResponse
+    (r) => r.role === "host" && !r.skipResponse
   );
 
   const activity = activityTotals(activeDelegateRows);
@@ -362,24 +357,24 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     }
   }
 
-  const copilot = mergeCopilot(rows.map((r) => r.copilot));
+  const evidence = mergeEvidence(
+    rows.map((r) => r.evidence),
+    true
+  );
 
   return {
     complete: !incomplete && !unrecorded,
     ...gap,
-    ...evidence,
+    ...attributed,
     usage: {
       ...folded.total,
       ...activity,
-      scope: "invocation",
-      provenance: "session",
-      inputSemantics: "uncached",
       models,
       ...(actualModels.length > 0 && {
         actualModels: actualModels.slice(0, 8),
       }),
       actualEffort,
-      ...(copilot && { copilot, actors: copilotActors(rows, models) }),
+      ...(evidence && { evidence, actors: actorUsages(rows, models) }),
       ...(!(folded.reasoningInOutput === undefined) && {
         reasoningInOutput: folded.reasoningInOutput,
       }),

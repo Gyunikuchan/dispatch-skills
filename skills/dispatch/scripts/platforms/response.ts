@@ -98,26 +98,6 @@ export const extractSessionId = (text: string, resumePrefix: string) => {
   return match?.[1] ?? null;
 };
 
-const TRACE =
-  /^(?:> build|→ (?:Skill|Read|Write|Edit|Run)|\$ |✱ |\[dispatch\])/u;
-
-/** Drops a leading tool trace so only the answer remains. */
-export const extractCleanResponse = (raw: string) => {
-  const lines = raw.trim().split(/\r?\n/u);
-  let start = 0;
-
-  while (
-    start < lines.length &&
-    (TRACE.test(lines[start] ?? "") || !(lines[start] ?? "").trim())
-  ) {
-    start += 1;
-  }
-
-  return start > 0 && start < lines.length
-    ? lines.slice(start).join("\n").trim()
-    : raw.trim();
-};
-
 export const failOutcome = (cls: FailureClass, detail: string) =>
   ({
     status: "fail",

@@ -8,16 +8,16 @@ import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
+import { hostModel } from "../lib/platform.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
-import { readManifest } from "../lib/session.ts";
+import { hostSessionId, readManifest } from "../lib/session.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import type { LaunchRecord, LaunchScope } from "../lib/usage/dispatch-role.ts";
+import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import {
   foldHostUsage,
   readHostRaw,
-  hostSessionId,
   nodeHostUsageFs,
 } from "../lib/usage/index.ts";
 import type { AliasSerials } from "../lib/usage/index.ts";
@@ -1110,32 +1110,21 @@ const roundTimeline = (
   };
 };
 
-// A transcript of another host session must not take its model from the rendering host's model variables.
-const RENDERING_HOST_MODEL_ENV: ReadonlySet<string> = new Set([
-  "ANTIGRAVITY_MODEL",
-  "GEMINI_MODEL",
-]);
-
 type HostInput = Parameters<typeof readHostRaw>[1];
 
 const hostUsageInput = (
   deps: CliDeps,
-  input: Omit<HostInput, "home" | "env"> & { otherSession?: true }
+  input: Omit<HostInput, "home" | "env">
 ): HostInput => {
-  const { otherSession, ...query } = input;
-
   const home =
     (process.platform === "win32"
       ? (deps.env["USERPROFILE"] ?? deps.env["HOME"])
       : (deps.env["HOME"] ?? deps.env["USERPROFILE"])) ?? os.homedir();
 
   return {
-    ...query,
+    ...input,
     home,
-    env: (name) =>
-      otherSession === true && RENDERING_HOST_MODEL_ENV.has(name)
-        ? undefined
-        : deps.env[name],
+    env: (name) => deps.env[name],
   };
 };
 
@@ -1385,8 +1374,7 @@ const readHostSessions = (
     startMs: number;
     stages: readonly Milestone[];
     phases: readonly PhaseMilestone[];
-    launches: readonly LaunchRecord[];
-    sessionName: string;
+    launches: LaunchScope;
     parentLaunches?: LaunchScope | undefined;
     excludeWindows?: readonly HostWindow[] | undefined;
     log?: HostReadLog | undefined;
@@ -1400,15 +1388,17 @@ const readHostSessions = (
       stages: run.stages,
       phases: run.phases,
       launches: run.launches,
-      sessionName: run.sessionName,
       parentLaunches: run.parentLaunches,
       excludeWindows: run.excludeWindows,
       ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
-      ...(session.kind === "known" &&
-        session.id !== undefined && {
-          sessionId: session.id,
-          otherSession: true as const,
-        }),
+      ...(session.kind === "known" && session.id !== undefined
+        ? { sessionId: session.id }
+        : {
+            hostModel:
+              session.platform === null
+                ? undefined
+                : hostModel(session.platform, (name) => run.deps.env[name]),
+          }),
     });
 
   const readRaw = (session: HostSession, endMs: number): HostUsageResult => {
@@ -2537,7 +2527,13 @@ export const sessionFacts = (
     const sessions = hostSessionsOf(
       session,
       measured,
-      { platform, id: hostSessionId(platform, (name) => deps.env[name]) },
+      {
+        platform,
+        id:
+          platform === null
+            ? undefined
+            : hostSessionId(platform, (name) => deps.env[name]),
+      },
       envOnly
     );
 
@@ -2548,8 +2544,10 @@ export const sessionFacts = (
         ? stageMilestones(fold, measured, startMs)
         : [],
       phases: phaseMilestones,
-      launches: measured.flatMap((capture) => capture.launches ?? []),
-      sessionName: path.basename(session),
+      launches: {
+        sessionName: path.basename(session),
+        launches: measured.flatMap((capture) => capture.launches ?? []),
+      },
       parentLaunches: designScopeOf(fold, hostContext),
       excludeWindows: hostContext.excludeWindows,
       log: hostContext.readLog,

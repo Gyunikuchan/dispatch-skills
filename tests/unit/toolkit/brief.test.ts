@@ -2110,7 +2110,7 @@ test("agy briefs carry the host-neutral launch line", async () => {
       })
     );
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
 
@@ -3433,7 +3433,7 @@ test("brief results name the host model and effort", async () => {
         { level },
         { by: level === "low" ? "orchestrator" : "orchestrator" }
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3472,7 +3472,7 @@ test("brief results name the host model and effort", async () => {
     );
     // Level fallback through resolveLevel: medium resolves to the nearest defined below (low).
     await f.add("level", { level: "medium" });
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.lines.length = 0;
     assert.equal(
       await main(
@@ -3546,7 +3546,7 @@ test("brief results name the host model and effort", async () => {
           outputPath: "out.md",
         })
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3625,7 +3625,7 @@ test("brief results name the host model and effort", async () => {
           integrationPath: "integration",
         })
       );
-      f.deps.orchestrator = { platform: host, model: null };
+      f.deps.orchestrator = { platform: host };
       f.lines.length = 0;
 
       const exit = await main(
@@ -3881,7 +3881,7 @@ test("worker renders refuse an existing invalid config before any brief, directo
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
 
     f.deps.launch = (role, file) => {
       launched.push(`${role} ${file}`);
@@ -3935,7 +3935,7 @@ test("worker renders warn about a missing config, render null launch values and 
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.skillRoot = workerSkill(f, "bare-skill", null);
 
     f.deps.launch = (role, file) => {
@@ -3991,7 +3991,7 @@ test("worker renders with a valid config add no warning", async () => {
   try {
     await f.approve();
     await f.launch();
-    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.orchestrator = { platform: "codex" };
     f.deps.skillRoot = workerSkill(f, "valid-skill", VALID_WORKER_CONFIG);
 
     for (const { label, exit, out } of await renderWorkers(f)) {
@@ -4044,7 +4044,7 @@ const tierFixture = async (source: string, config: string) => {
   await f.approve();
   await f.launch();
   await f.add("level", { level: "high" });
-  f.deps.orchestrator = { platform: "codex", model: null };
+  f.deps.orchestrator = { platform: "codex" };
   f.deps.skillRoot = workerSkill(f, "tier-skill", config);
 
   return {

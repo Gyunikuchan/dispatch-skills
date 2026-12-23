@@ -16,14 +16,13 @@ import { DEFAULT_LEVEL, isLevel, LEVELS } from "../lib/level.ts";
 import type { LevelMap } from "../lib/level.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { orchestratorFor } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import { resolveLevel, resolveRoster } from "../policy/roster.ts";
 import { readingBudget } from "./brief-shared.ts";
 import type { HandlerContext } from "./handler.ts";
-import { withLaunch } from "./host-config.ts";
+import { orchestratorFor, withLaunch } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { latest } from "./records.ts";
@@ -291,9 +290,7 @@ export const doctorRun = async ({
     session,
     skillRoot: deps.skillRoot,
     level: values["level"],
-    host:
-      orchestratorFor(manifest.host, (name) => deps.env[name])?.platform ??
-      null,
+    host: orchestratorFor(manifest.host)?.platform ?? null,
     liveness: deps.liveness,
     ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
   });

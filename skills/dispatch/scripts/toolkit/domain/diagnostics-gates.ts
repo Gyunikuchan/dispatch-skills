@@ -29,7 +29,8 @@ import {
 import type {
   CacheRebuilds,
   Bands,
-  CopilotActor,
+  ActorUsage,
+  CallEvidence,
   Counters,
   HostResponseAggregate,
   HostUsageFacts,
@@ -239,7 +240,7 @@ const billingCoverageOf = (
   return totalNanoAiu === undefined ? "unknown" : "partial";
 };
 
-const copilotDetails = (value: JsonObject, raw: JsonObject) => {
+const evidenceDetails = (value: JsonObject, raw: JsonObject) => {
   const statuses = list(raw["statuses"])
     .flatMap((v) => {
       const status = token(v);
@@ -258,9 +259,9 @@ const copilotDetails = (value: JsonObject, raw: JsonObject) => {
   const billingCoverage = responseCoverage(raw["coverage"]);
 
   return {
-    tokenCoverage: responseCoverage(value["tokenCoverage"]),
-    lineageCoverage: responseCoverage(value["lineageCoverage"]),
-    actorCoverage: responseCoverage(value["actorCoverage"]),
+    tokens: responseCoverage(value["tokens"]),
+    lineage: responseCoverage(value["lineage"]),
+    actor: responseCoverage(value["actor"]),
     billing: {
       coverage: billingCoverageOf(
         billingCoverage,
@@ -275,9 +276,9 @@ const copilotDetails = (value: JsonObject, raw: JsonObject) => {
   };
 };
 
-const copilotOf = (value: unknown) =>
+const evidenceOf = (value: unknown) =>
   record(value) && record(value["billing"])
-    ? copilotDetails(value, value["billing"])
+    ? evidenceDetails(value, value["billing"])
     : undefined;
 
 const count = (v: unknown) => (isCount(v) ? v : undefined);
@@ -440,16 +441,16 @@ export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
   return merged;
 };
 
-const collectCopilotActors = (
+const collectActors = (
   raw: unknown,
-  copilot: ReturnType<typeof copilotOf>,
+  evidence: CallEvidence | undefined,
   base: Counters
-): CopilotActor[] | undefined => {
-  if (copilot === undefined || !Array.isArray(raw)) {
+): ActorUsage[] | undefined => {
+  if (evidence === undefined || !Array.isArray(raw)) {
     return undefined;
   }
 
-  const actors: CopilotActor[] = [];
+  const actors: ActorUsage[] = [];
 
   for (const actor of raw) {
     if (!record(actor)) {
@@ -457,7 +458,7 @@ const collectCopilotActors = (
     }
 
     const actorCounters = counters(actor);
-    const evidence = copilotOf(actor["copilot"]);
+    const actorEvidence = evidenceOf(actor["evidence"]);
 
     const role = (["delegate", "subagent"] as const).find(
       (candidate) =>
@@ -465,7 +466,7 @@ const collectCopilotActors = (
         (typeof actor["role"] === "string" ? actor["role"] : undefined)
     );
 
-    if (!actorCounters || !evidence || !role) {
+    if (!actorCounters || !actorEvidence || !role) {
       continue;
     }
 
@@ -476,7 +477,7 @@ const collectCopilotActors = (
       role,
       model: modelName(actor["model"]) ?? DASH,
       effort: token(actor["effort"]) ?? null,
-      copilot: evidence,
+      evidence: actorEvidence,
       ...opt("agent", agent),
       ...opt(
         "parent",
@@ -484,7 +485,7 @@ const collectCopilotActors = (
       ),
       ...opt(
         "depth",
-        agent !== undefined && evidence.lineageCoverage === "complete"
+        agent !== undefined && actorEvidence.lineage === "complete"
           ? count(actor["depth"])
           : undefined
       ),
@@ -506,10 +507,7 @@ const collectCopilotActors = (
 };
 
 /** Per-`model#effort` counters of a saved map; all or none, so one bad entry never skews the sums. */
-const keyedModels = (
-  raw: unknown,
-  canonical: (u: ModelUsage) => ModelUsage
-) => {
+const keyedModels = (raw: unknown) => {
   const entries = record(raw) ? Object.entries(raw) : [];
 
   // A `<model>#<effort>` key keeps its own effort; an empty or gate-failing part renders `—` but keeps its counters.
@@ -538,7 +536,7 @@ const keyedModels = (
 
   for (const { key, part } of valid ? parts : []) {
     const name = defined(key);
-    const usage = canonical(defined(part));
+    const usage = defined(part);
     const current = grouped.get(name);
     grouped.set(name, current ? mergeModelUsage(current, usage) : usage);
   }
@@ -546,49 +544,27 @@ const keyedModels = (
   return valid ? boundModels(Object.fromEntries(grouped)) : undefined;
 };
 
-const usageDetails = (
-  v: JsonObject,
-  base: Counters,
-  subtractCache: boolean
-) => {
-  const canonicalCounters = (u: Counters) =>
-    subtractCache
-      ? { ...u, input: Math.max(0, u.input - (u.cacheRead ?? 0)) }
-      : u;
-
-  const canonical = (u: ModelUsage) => {
-    const c = canonicalCounters(u);
-
-    return u.bands
-      ? {
-          ...c,
-          bands: Object.fromEntries(
-            Object.entries(u.bands).map(([b, bv]) => [b, canonicalCounters(bv)])
-          ),
-        }
-      : c;
-  };
-
+const usageDetails = (v: JsonObject, base: ModelUsage) => {
   const out: Usage = {
-    ...canonical(base),
+    ...base,
     ...(typeof v["reasoningInOutput"] === "boolean" && {
       reasoningInOutput: v["reasoningInOutput"],
     }),
   };
 
-  const copilot = copilotOf(v["copilot"]);
+  const evidence = evidenceOf(v["evidence"]);
 
-  if (copilot) {
-    out.copilot = copilot;
+  if (evidence) {
+    out.evidence = evidence;
   }
 
-  const actors = collectCopilotActors(v["actors"], copilot, base);
+  const actors = collectActors(v["actors"], evidence, base);
 
   if (actors !== undefined) {
     out.actors = actors;
   }
 
-  const models = keyedModels(v["models"], canonical);
+  const models = keyedModels(v["models"]);
 
   if (models !== undefined) {
     out.models = models;
@@ -597,19 +573,12 @@ const usageDetails = (
   return out;
 };
 
-const usageOf = (v: unknown, subtractCache: boolean) => {
+/** Saved usage whose counters validate; `input` excludes cache reads on every platform. */
+export const normalizeUsage = (v: unknown) => {
   const base = counters(v);
 
-  return base === undefined || !record(v)
-    ? undefined
-    : usageDetails(v, base, subtractCache);
+  return base === undefined || !record(v) ? undefined : usageDetails(v, base);
 };
-
-/** Canonical counters: `input` excludes cache reads, so platforms that count them inside input (Codex) compare equally. */
-export const normalizeUsage = (
-  raw: unknown,
-  inputSemantics: "includes-cache" | "uncached"
-) => usageOf(raw, inputSemantics === "includes-cache");
 
 /** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
 export const uncached = (
@@ -996,10 +965,7 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
         coverage,
         ...opt("agent", agent),
         ...opt("dispatchRole", dispatchRoleValue(item["dispatchRole"])),
-        ...opt(
-          "models",
-          delegate ? undefined : keyedModels(item["models"], (usage) => usage)
-        ),
+        ...opt("models", delegate ? undefined : keyedModels(item["models"])),
         ...opt("observed", observed),
         ...opt(
           "uncachedInput",
@@ -1081,7 +1047,7 @@ const invocationUsageOf = (
     surface === "cli" ? usageSourceOf(v["usageSource"]) : undefined;
 
   const coverage = new Set(coverageOf(v["coverage"]));
-  let usage = usageOf(v["usage"], false);
+  let usage = normalizeUsage(v["usage"]);
 
   if (surface === "cli" && launched) {
     if (usage === undefined && v["usage"] !== undefined) {
@@ -1209,7 +1175,7 @@ const hostUsageDetails = (value: JsonObject) => {
         role,
         model: modelName(v["model"]) ?? DASH,
         effort: token(v["effort"]) ?? null,
-        ...opt("copilot", copilotOf(v["copilot"])),
+        ...opt("evidence", evidenceOf(v["evidence"])),
         ...opt("agent", responseAgent(v["agent"])),
         ...(v["advisor"] === true && { advisor: true as const }),
         ...opt("parent", responseAgent(v["parent"])),
@@ -1418,7 +1384,7 @@ const yieldIssueKey = match(
 const yieldAttemptsOf = (value: unknown) =>
   Array.isArray(value)
     ? value.filter(record).map((a) => {
-        const usage = usageOf(a["usage"], false);
+        const usage = normalizeUsage(a["usage"]);
 
         return {
           ...opt("usage", usage),
@@ -1944,10 +1910,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                     total === undefined ? undefined : { total, phases }
                   ),
                   ...opt("hostTokens", count(v["hostTokens"])),
-                  ...opt(
-                    "hostModels",
-                    keyedModels(v["hostModels"], (u) => u)
-                  ),
+                  ...opt("hostModels", keyedModels(v["hostModels"])),
                   ...opt(
                     "hostReasoningInOutput",
                     typeof v["hostReasoningInOutput"] === "boolean"

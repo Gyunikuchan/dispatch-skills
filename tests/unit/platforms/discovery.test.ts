@@ -6,7 +6,6 @@ import {
   expandCandidate,
 } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
-import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 
 const env: OsEnv = {
@@ -54,7 +53,7 @@ test("discovery resolves platform × mode to path | missing | unlaunchable on a 
     "/usr/bin/codex": "file",
   });
 
-  const discovery = createDiscovery(SPECS, env, fs);
+  const discovery = createDiscovery(env, fs);
   assert.deepEqual(discovery.resolve("claude", "cli"), {
     status: "path",
     path: "/opt/bin/claude",
@@ -83,7 +82,7 @@ test("discovery resolves platform × mode to path | missing | unlaunchable on a 
 
 test("each candidate is probed once per invocation (in-memory cache)", () => {
   const fs = table({ "/usr/bin/copilot": "exec" });
-  const discovery = createDiscovery(SPECS, env, fs);
+  const discovery = createDiscovery(env, fs);
   discovery.resolve("copilot", "cli");
   const first = fs.probes.length;
   discovery.resolve("copilot", "cli");
@@ -120,7 +119,7 @@ test("Windows bare binary candidates use PATHEXT", () => {
     [candidate]: "exec",
   });
 
-  const discovery = createDiscovery(SPECS, win, probes);
+  const discovery = createDiscovery(win, probes);
   assert.deepEqual(discovery.resolve("codex", "cli"), {
     status: "path",
     path: String.raw`C:\bin\codex.cmd`,
@@ -137,7 +136,7 @@ test("Windows bare binary candidates use PATHEXT", () => {
     pathExt: [".CMD", ".EXE"],
   };
 
-  const upperDiscovery = createDiscovery(SPECS, upperWin, {
+  const upperDiscovery = createDiscovery(upperWin, {
     list: () => [],
     exists: (file) => file.replaceAll("\\", "/") === "/bin/claude.cmd",
     executable: () => true,

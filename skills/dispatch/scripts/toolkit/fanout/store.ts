@@ -5,13 +5,13 @@ import type { FailureClass } from "../../lib/failure-class.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
 import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
-import { launchLine, summaryLaunch } from "../../lib/platform.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
+import { launchLine, summaryLaunch } from "../host-config.ts";
 import { ToolError } from "../output.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;

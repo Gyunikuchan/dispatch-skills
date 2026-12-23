@@ -5,7 +5,6 @@ import type { ParseArgsConfig } from "node:util";
 import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
-import { orchestratorFor } from "../lib/platform.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
@@ -22,7 +21,12 @@ import type { ActionContract } from "./contracts.ts";
 import { observeTool } from "./diagnostics-capture.ts";
 import type { CliDeps, HandlerResult } from "./handler.ts";
 import { stepHint } from "./hints.ts";
-import { codingLaunchAt, configRootOf, loadPhases } from "./host-config.ts";
+import {
+  codingLaunchAt,
+  configRootOf,
+  loadPhases,
+  orchestratorFor,
+} from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
   printReply,
@@ -207,9 +211,7 @@ export const runAction = async (
   // A recorded host builds the orchestrator; a copy keeps the caller's deps unmodified.
   const resolvedDeps = {
     ...deps,
-    orchestrator:
-      orchestratorFor(manifest.host, (name) => deps.env[name]) ??
-      deps.orchestrator,
+    orchestrator: orchestratorFor(manifest.host) ?? deps.orchestrator,
   };
 
   const observation =

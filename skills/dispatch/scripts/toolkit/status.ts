@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
-import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
+import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
@@ -542,7 +542,7 @@ const defectEvidence = (defects: readonly LintDefect[]) => {
 /** The seed action; a host that does not inherit the parent's model and effort needs the flag for the brief, so the action names it. */
 const SEED_COMMAND = (id: string, host: string | undefined) =>
   `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief${
-    host === undefined || INHERITS_MODEL_EFFORT.has(host)
+    host === undefined || inheritsModelEffort(host)
       ? ""
       : " --parent-model-effort <text>"
   }`;

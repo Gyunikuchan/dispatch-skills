@@ -1,6 +1,5 @@
 // Real `ProcessPort` over node:child_process: detached (own group on POSIX), stdout streamed to the slot log up to
-// the cap, stderr tail kept in memory. Deadline/idleness tree kills stay in the runner; OpenCode run and inspection
-// request bounded POSIX group settlement after normal completion and timeout/failure.
+// the cap, stderr tail kept in memory. `owned-process.ts` owns the deadline and the tree kill.
 
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -13,7 +12,31 @@ import {
   signalGroup,
   spawnTree,
 } from "./process-policy.ts";
-import type { Launch, ProcessPort, ProcessResult, RunnerFs } from "./types.ts";
+import type {
+  Clock,
+  Launch,
+  ProcessPort,
+  ProcessResult,
+  RunnerFs,
+} from "./types.ts";
+
+export const nodeClock: Clock = {
+  now: () => Date.now(),
+  every: (ms, fn) => {
+    const timer = setInterval(fn, ms);
+
+    return () => {
+      clearInterval(timer);
+    };
+  },
+  after: (ms, fn) => {
+    const timer = setTimeout(fn, ms);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  },
+};
 
 export const nodeRunnerFs: RunnerFs = {
   readText: (file) => fs.readFileSync(file, "utf-8"),
@@ -36,26 +59,6 @@ export const nodeRunnerFs: RunnerFs = {
       }
 
       throw error;
-    }
-  },
-  size: (file) => {
-    try {
-      const info = fs.statSync(file);
-
-      return info.isFile() ? info.size : null;
-    } catch {
-      return null;
-    }
-  },
-  readPrefix(file, max) {
-    const fd = fs.openSync(file, "r");
-
-    try {
-      const bytes = Buffer.alloc(max);
-
-      return bytes.subarray(0, fs.readSync(fd, bytes)).toString("utf-8");
-    } finally {
-      fs.closeSync(fd);
     }
   },
 };

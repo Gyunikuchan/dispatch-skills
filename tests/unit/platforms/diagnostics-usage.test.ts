@@ -1,38 +1,42 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { currentOs } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
-  agy as agyHost,
-  agyUsage,
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
-  readAgySqliteGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import {
   dispatchRoleOf,
   launchDigest,
 } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
-import type { HostUsageAdapter } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { MAX_TOTAL_BYTES } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
+import type { ModelCall } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
-import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { PlatformSpec } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
+import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
+import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
+import { sessionReadOf } from "./helpers/runner-harness.ts";
+
+/** The counters that a launch's stdout reports. */
+const usageOf = (spec: PlatformSpec, stdout: string) =>
+  spec.report(stdout).usage?.counters;
 
 test("Copilot platform collection uses proven session identity", () => {
   // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
@@ -58,38 +62,23 @@ test("Copilot platform collection uses proven session identity", () => {
     }),
   });
 
-  const context = {
-    mode: "cli" as const,
-    osEnv: {
-      os: "linux" as const,
-      arch: "x64",
-      wsl: false,
-      bubblewrap: true,
-      argvLimit: 10_000,
-      home: "/home",
-      path: [],
-      pathExt: [],
-    },
-    env: { COPILOT_AGENT_SESSION_ID: "inherited" },
-    launchStartMs: 0,
-    launchEndMs: 2000,
-    transcripts: { fs, budget: { remaining: 10_000 } },
-  };
+  const read = (stdout: string, sessionId?: string) =>
+    sessionReadOf(copilot, stdout, {
+      fs,
+      startMs: 0,
+      endMs: 2000,
+      env: { COPILOT_AGENT_SESSION_ID: "inherited" },
+      ...(sessionId !== undefined && { sessionId }),
+    });
 
-  assert.equal(
-    defined(copilot.sessionUsage)("Session ID: proven", context)?.usage,
-    undefined
-  );
+  assert.equal(read("Session ID: proven"), undefined);
   assert.deepEqual(fs.reads, []);
 
-  const result = defined(copilot.sessionUsage)("", {
-    ...context,
-    sessionId: "proven",
-  });
+  const usage = read("", "proven")?.usage;
 
-  assert.equal(result?.usage?.input, 70);
-  assert.equal(result?.usage?.actualEffort, "max");
-  assert.deepEqual(result?.usage?.actualModels, ["custom/model"]);
+  assert.equal(usage?.input, 70);
+  assert.equal(usage?.actualEffort, "max");
+  assert.deepEqual(usage?.actualModels, ["custom/model"]);
 });
 
 interface RawFixture {
@@ -126,14 +115,11 @@ const fixture = (platform: string) => {
 
 test("Codex completed turn maps token usage to uncached input", () => {
   const f = fixture("codex");
-  const result = defined(codex.usage)(f.stdout);
+  const result = usageOf(codex, f.stdout);
 
   assert.deepEqual(result, {
     input: 54_559,
     output: 1468,
-    scope: "invocation",
-    provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
     cacheRead: 221_056,
     cacheWrite: 0,
     reasoning: 70,
@@ -143,8 +129,8 @@ test("Codex completed turn maps token usage to uncached input", () => {
 test("repeated completed summaries never add counters", () => {
   const f = fixture("codex");
   assert.deepEqual(
-    defined(codex.usage)(`${f.stdout}\n${f.stdout}`),
-    defined(codex.usage)(f.stdout)
+    usageOf(codex, `${f.stdout}\n${f.stdout}`),
+    usageOf(codex, f.stdout)
   );
 });
 
@@ -155,7 +141,7 @@ test("malformed or truncated structured output is unavailable", () => {
       "{",
       '{"type":"result","usage":{"input_tokens":-1,"output_tokens":1}}',
     ]) {
-      assert.equal(defined(p.usage)(raw), undefined);
+      assert.equal(usageOf(p, raw), undefined);
     }
   }
 });
@@ -173,22 +159,21 @@ test("Claude whole-tree thinking counters remain separate and reject unsafe sums
     outputTokens: 2,
     thinkingTokens: 7,
   };
-  const parsed = defined(claude.usage)(JSON.stringify(event));
+  const parsed = usageOf(claude, JSON.stringify(event));
   assert.equal(parsed?.reasoning, 11);
   assert.equal(parsed?.models?.[model]?.reasoning, 4);
   assert.equal(parsed?.models?.["second"]?.reasoning, 7);
   // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
   event.modelUsage.second.thinkingTokens = Number.MAX_SAFE_INTEGER;
-  assert.equal(defined(claude.usage)(JSON.stringify(event)), undefined);
+  assert.equal(usageOf(claude, JSON.stringify(event)), undefined);
 });
 
 test("Claude modelUsage keeps per-model counters beside the aggregate; Codex reports none", () => {
   const f = fixture("claude");
-  const base = defined(claude.usage)(f.stdout);
+  const base = usageOf(claude, f.stdout);
 
   assert.equal(base?.input, 2759);
   assert.equal(base?.actualModels?.[0], "claude-haiku-4-5-20251001");
-  assert.equal(base?.inputSemantics, "uncached");
 
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
   const event = JSON.parse(f.stdout);
@@ -199,7 +184,7 @@ test("Claude modelUsage keeps per-model counters beside the aggregate; Codex rep
     cacheReadInputTokens: 30,
     cacheCreationInputTokens: 40,
   };
-  const result = defined(claude.usage)(JSON.stringify(event));
+  const result = usageOf(claude, JSON.stringify(event));
   assert.deepEqual(result?.models, {
     "claude-haiku-4-5-20251001": {
       input: 2759,
@@ -211,10 +196,128 @@ test("Claude modelUsage keeps per-model counters beside the aggregate; Codex rep
     "claude-opus-4-1": { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
   });
   assert.equal(result?.input, 2769);
-  assert.equal(
-    defined(codex.usage)(fixture("codex").stdout)?.models,
-    undefined
+  assert.equal(usageOf(codex, fixture("codex").stdout)?.models, undefined);
+});
+
+test("claude usage keeps per-model counters and aggregate totals", () => {
+  const usage = usageOf(
+    claude,
+    JSON.stringify({
+      type: "result",
+      modelUsage: {
+        "claude-sonnet-4-5": {
+          inputTokens: 100,
+          outputTokens: 20,
+          cacheReadInputTokens: 300,
+          cacheCreationInputTokens: 40,
+        },
+        "claude-haiku-4-5": { inputTokens: 5, outputTokens: 1 },
+      },
+    })
   );
+
+  assert.deepEqual(usage?.models, {
+    "claude-sonnet-4-5": {
+      input: 100,
+      output: 20,
+      cacheRead: 300,
+      cacheWrite: 40,
+    },
+    "claude-haiku-4-5": { input: 5, output: 1 },
+  });
+  assert.deepEqual(
+    [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite],
+    [105, 21, 300, 40]
+  );
+  assert.deepEqual(usage?.actualModels, [
+    "claude-sonnet-4-5",
+    "claude-haiku-4-5",
+  ]);
+});
+
+test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus other", () => {
+  const nineModels = Object.fromEntries(
+    Array.from({ length: 9 }, (_, i) => [
+      `m${i}`,
+      { inputTokens: (i + 1) * 10, outputTokens: 1 },
+    ])
+  );
+
+  const nine = usageOf(
+    claude,
+    JSON.stringify({ type: "result", modelUsage: nineModels })
+  );
+
+  assert.equal(Object.keys(nine?.models ?? {}).length, 9);
+
+  const fortyModels = Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [
+      `m${String(i).padStart(2, "0")}`,
+      { inputTokens: (i + 1) * 100, outputTokens: 1 },
+    ])
+  );
+
+  const forty = usageOf(
+    claude,
+    JSON.stringify({ type: "result", modelUsage: fortyModels })
+  );
+
+  const keys = Object.keys(forty?.models ?? {});
+  assert.equal(keys.length, 33);
+  assert.ok(keys.includes("other"));
+  assert.equal("m00" in (forty?.models ?? {}), false);
+  assert.equal("m07" in (forty?.models ?? {}), false);
+  assert.equal("m08" in (forty?.models ?? {}), true);
+});
+
+test("Claude's aggregate usage keeps its per-TTL cache-write split", () => {
+  const stdoutUsage = usageOf(
+    claude,
+    JSON.stringify({
+      type: "result",
+      usage: {
+        input_tokens: 12,
+        output_tokens: 3,
+        cache_read_input_tokens: 4,
+        cache_creation_input_tokens: 25,
+        cache_creation: {
+          ephemeral_5m_input_tokens: 5,
+          ephemeral_1h_input_tokens: 20,
+        },
+      },
+    })
+  );
+
+  assert.deepEqual(stdoutUsage, {
+    input: 12,
+    output: 3,
+    cacheRead: 4,
+    cacheWrite: 25,
+    cacheWrite5m: 5,
+    cacheWrite1h: 20,
+  });
+});
+
+test("codex stdout usage subtracts cached tokens into uncached input", () => {
+  const raw = [
+    JSON.stringify({ type: "turn.started" }),
+    JSON.stringify({
+      type: "turn.completed",
+      usage: {
+        input_tokens: 100,
+        cached_input_tokens: 40,
+        output_tokens: 10,
+        reasoning_output_tokens: 3,
+      },
+    }),
+  ].join("\n");
+
+  assert.deepEqual(usageOf(codex, raw), {
+    input: 60,
+    output: 10,
+    cacheRead: 40,
+    reasoning: 3,
+  });
 });
 
 test("agy usage maps the print JSON usage block to uncached counters", () => {
@@ -234,23 +337,23 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
     },
   });
 
-  assert.deepEqual(agy.usage?.(stdout), {
-    input: 364,
-    output: 45,
-    cacheRead: 7824,
-    reasoning: 39,
-    scope: "invocation",
-    provenance: "agy.usage",
-    inputSemantics: "uncached",
-    reasoningInOutput: true,
-  });
+  // The answer is read past a notice that the CLI prints first, so its usage counts too.
+  for (const raw of [stdout, `notice: update available\n${stdout}`]) {
+    assert.deepEqual(usageOf(agy, raw), {
+      input: 364,
+      output: 45,
+      cacheRead: 7824,
+      reasoning: 39,
+      reasoningInOutput: true,
+    });
+  }
 
   for (const raw of [
     "text only",
     "{",
     '{"usage":{"input_tokens":-1,"output_tokens":1}}',
   ]) {
-    assert.equal(agy.usage?.(raw), undefined);
+    assert.equal(usageOf(agy, raw), undefined);
   }
 });
 
@@ -262,15 +365,12 @@ const opencodeProbe = fs.readFileSync(
 test("opencode json usage parses probe fixture", () => {
   // Copy of the sanitized live probe: `tokens.input` excludes cache reads (installed v2.2.5 maps
   // nonCachedInputTokens to input and cache.read to cacheReadInputTokens).
-  assert.deepEqual(opencode.usage?.(opencodeProbe), {
+  assert.deepEqual(usageOf(opencode, opencodeProbe), {
     input: 1491,
     output: 8,
     reasoning: 40,
     cacheRead: 70,
     cacheWrite: 0,
-    scope: "invocation",
-    provenance: "opencode.step.finish",
-    inputSemantics: "uncached",
     reasoningInOutput: false,
   });
 });
@@ -290,7 +390,8 @@ const codexCompleted = (input: number, output: number) =>
   });
 
 test("codex sums distinct turns with uncached input", () => {
-  const usage = defined(codex.usage)(
+  const usage = usageOf(
+    codex,
     [
       codexStarted(),
       codexCompleted(100, 10),
@@ -305,12 +406,10 @@ test("codex sums distinct turns with uncached input", () => {
     cacheRead: 0,
     cacheWrite: 0,
     reasoning: 0,
-    scope: "invocation",
-    provenance: "codex.turn.completed",
-    inputSemantics: "uncached",
   });
 
-  const equalTurns = defined(codex.usage)(
+  const equalTurns = usageOf(
+    codex,
     [
       codexStarted(),
       codexCompleted(100, 10),
@@ -321,17 +420,6 @@ test("codex sums distinct turns with uncached input", () => {
 
   assert.equal(equalTurns?.input, 200);
   assert.equal(equalTurns?.output, 20);
-});
-
-const makeOsEnv = (home: string) => ({
-  os: currentOs().os,
-  arch: "x64",
-  wsl: false,
-  bubblewrap: false,
-  argvLimit: 100_000,
-  home,
-  path: [],
-  pathExt: [],
 });
 
 // eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
@@ -452,99 +540,84 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       effort: null,
     }
   );
+});
 
-  // 3. readAgySqliteGenMetadata
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-test-"));
+/** One agy launch whose transcript is gone: the generations of its conversation store name the models of its report. */
+const agyAttributed = (
+  id: string,
+  reported: Record<string, number>,
+  blobs: Uint8Array[],
+  budget = MAX_TOTAL_BYTES
+) => {
+  const stdout = JSON.stringify({ conversation_id: id, usage: reported });
+  let opened = 0;
 
-  try {
-    const dbPath = path.join(tmpDir, "test.db");
-    const db = new DatabaseSync(dbPath);
-    db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
+  const read = readDelegateSession({
+    platform: "agy",
+    sessionId: id,
+    startMs: 0,
+    endMs: 1,
+    home: "/home",
+    cwd: "/work",
+    env: () => "/other/host/dir",
+    resumed: false,
+    appDataDir: "/home/.gemini/antigravity-cli",
+    fs: {
+      ...usageFs({
+        [`/home/.gemini/antigravity-cli/conversations/${id}.db`]: "sqlite",
+      }),
+      readDb: agyDb(() => {
+        opened += 1;
 
-    const insertStmt = db.prepare(
-      "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)"
-    );
+        return blobs;
+      }),
+    },
+    budget: { remaining: budget },
+  });
 
-    insertStmt.run(0, blob);
-    db.close();
+  const { usage } = measureLaunch({
+    read,
+    stdout: agy.report(stdout).usage,
+    ok: true,
+    baseline: NEW_SESSION,
+  });
 
-    const readBlobs = readAgySqliteGenMetadata(dbPath);
-    assert.equal(readBlobs?.length, 1);
-    assert.deepEqual(readBlobs[0], blob);
+  return { usage, opened };
+};
 
-    // 64 MiB MAX_FILE_BYTES cap
-    assert.equal(readAgySqliteGenMetadata(dbPath, { maxBytes: 10 }), null);
-    assert.throws(
-      () =>
-        readAgySqliteGenMetadata(dbPath, { maxBytes: 10, throwOnError: true }),
-      /maxBytes/u
-    );
-
-    // 4. agy.usage with context and profile resolution
-    const tempHome = path.join(tmpDir, "home");
-
-    const cliConvDir = path.join(
-      tempHome,
-      ".gemini",
-      "antigravity-cli",
-      "conversations"
-    );
-
-    fs.mkdirSync(cliConvDir, { recursive: true });
-
-    // multi-turn DB: turn 0 has effort, turn 1 has no effort
-    const conv1Id = "c1-multi";
-    const conv1Path = path.join(cliConvDir, `${conv1Id}.db`);
-    const db1 = new DatabaseSync(conv1Path);
-    db1.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-
-    const insert1 = db1.prepare(
-      "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)"
-    );
-
-    const turn0 = buildGenMetadataBlob({
-      input: 100,
-      output: 10,
-      displayName: "Gemini 4 Argon (High)",
-      modelSlug: "gemini-4-argon",
-    });
-
-    const turn1 = buildGenMetadataBlob({
-      input: 264,
-      output: 35,
-      displayName: "Gemini 4 Argon",
-      modelSlug: "gemini-4-argon",
-    });
-
-    insert1.run(0, turn0);
-    insert1.run(1, turn1);
-    db1.close();
-
-    const stdout1 = JSON.stringify({
-      conversation_id: conv1Id,
-      usage: {
+test("agy's stored generations name the models and effort of its session report", () => {
+  // The last generation has a display name without an effort.
+  assert.deepEqual(
+    agyAttributed(
+      "c1-multi",
+      {
         input_tokens: 364,
         output_tokens: 45,
         thinking_tokens: 39,
         cache_read_tokens: 7824,
       },
-    });
-
-    const parsed1 = agy.usage?.(stdout1, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: { ANTIGRAVITY_APP_DATA_DIR: "/other/host/dir" },
-    });
-
-    assert.deepEqual(parsed1, {
+      [
+        buildGenMetadataBlob({
+          input: 100,
+          output: 10,
+          displayName: "Gemini 4 Argon (High)",
+          modelSlug: "gemini-4-argon",
+        }),
+        buildGenMetadataBlob({
+          input: 264,
+          output: 35,
+          displayName: "Gemini 4 Argon",
+          modelSlug: "gemini-4-argon",
+        }),
+      ]
+    ).usage,
+    {
       input: 364,
       output: 45,
       cacheRead: 7824,
       reasoning: 39,
       reasoningInOutput: true,
-      scope: "invocation",
-      provenance: "agy.usage",
-      inputSemantics: "uncached",
+      provenance: "stdout",
       actualModels: ["gemini-4-argon"],
       models: {
         "gemini-4-argon": {
@@ -554,169 +627,111 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
           reasoning: 39,
         },
       },
-      // turn 1 had Tag 1.21 without effort!
       actualEffort: null,
-    });
+    }
+  );
 
-    // DB where Tag 1.21 is absent
-    const conv2Id = "c2-no-display";
-    const conv2Path = path.join(cliConvDir, `${conv2Id}.db`);
-    const db2 = new DatabaseSync(conv2Path);
-    db2.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
-
-    const insert2 = db2.prepare(
-      "INSERT INTO gen_metadata (idx, data) VALUES (?, ?)"
-    );
-
-    insert2.run(
-      0,
+  const unlabelled = agyAttributed(
+    "c2-no-display",
+    { input_tokens: 50, output_tokens: 5 },
+    [
       buildGenMetadataBlob({
         input: 50,
         output: 5,
         modelSlug: "gemini-3.8-flash",
+      }),
+    ]
+  ).usage;
+
+  assert.equal(unlabelled?.actualEffort, undefined);
+  assert.deepEqual(unlabelled?.actualModels, ["gemini-3.8-flash"]);
+});
+
+test("agy's envelope names its models and effort", () => {
+  assert.deepEqual(
+    usageOf(
+      agy,
+      JSON.stringify({
+        model: "gemini-3.8-flash-tiered",
+        effort: "high",
+        usage: { input_tokens: 20, output_tokens: 5 },
       })
-    );
-    db2.close();
-
-    const stdout2 = JSON.stringify({
-      conversation_id: conv2Id,
-      usage: { input_tokens: 50, output_tokens: 5 },
-    });
-
-    const parsed2 = agy.usage?.(stdout2, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
-
-    assert.equal(parsed2?.actualEffort, undefined);
-    assert.deepEqual(parsed2?.actualModels, ["gemini-3.8-flash"]);
-
-    // Envelope model/effort fallback when DB is absent
-    const stdoutEnv = JSON.stringify({
-      conversation_id: "c-no-db",
-      model: "gemini-3.8-flash-tiered",
-      effort: "high",
-      usage: { input_tokens: 20, output_tokens: 5 },
-    });
-
-    const parsedEnv = agy.usage?.(stdoutEnv, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
-
-    assert.deepEqual(parsedEnv, {
+    ),
+    {
       input: 20,
       output: 5,
-      scope: "invocation",
-      provenance: "agy.usage.envelope",
-      inputSemantics: "uncached",
       reasoningInOutput: true,
       actualModels: ["gemini-3.8-flash"],
       actualEffort: "high",
       models: {
         "gemini-3.8-flash": { input: 20, output: 5 },
       },
-    });
+    }
+  );
 
-    // Envelope with display name and per-model usage when DB is absent
-    const stdoutEnvModels = JSON.stringify({
-      conversation_id: "c-models-env",
+  const listed = usageOf(
+    agy,
+    JSON.stringify({
       model: "Gemini 4 Argon (Medium)",
       usage: { input_tokens: 300, output_tokens: 40 },
       models: {
         "Gemini 4 Argon (Medium)": { input_tokens: 200, output_tokens: 30 },
         "gemini-3.8-flash": { input_tokens: 100, output_tokens: 10 },
       },
-    });
+    })
+  );
 
-    const parsedEnvModels = agy.usage?.(stdoutEnvModels, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
+  assert.deepEqual(listed?.actualModels, [
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+  ]);
+  assert.equal(listed?.actualEffort, "medium");
+  assert.equal(listed?.models?.["gemini-4-argon"]?.input, 200);
 
-    assert.deepEqual(parsedEnvModels?.actualModels, [
-      "gemini-4-argon",
-      "gemini-3.8-flash",
-    ]);
-    assert.equal(parsedEnvModels?.actualEffort, "medium");
-    assert.equal(parsedEnvModels?.models?.["gemini-4-argon"]?.input, 200);
-
-    // Envelope models map keys accumulate counters across identical slugs and infer key effort
-    const stdoutCollision = JSON.stringify({
-      conversation_id: "c-collision",
+  // Keys of one model add up; their efforts disagree.
+  const collision = usageOf(
+    agy,
+    JSON.stringify({
       usage: { input_tokens: 300, output_tokens: 40 },
       models: {
         "Gemini 4 Argon (Low)": { input_tokens: 150, output_tokens: 20 },
         "Gemini 4 Argon (High)": { input_tokens: 150, output_tokens: 20 },
       },
-    });
+    })
+  );
 
-    const parsedCollision = agy.usage?.(stdoutCollision, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
+  assert.deepEqual(collision?.actualModels, ["gemini-4-argon"]);
+  assert.equal(collision?.actualEffort, null);
+  assert.equal(collision?.models?.["gemini-4-argon"]?.input, 300);
 
-    assert.deepEqual(parsedCollision?.actualModels, ["gemini-4-argon"]);
-    assert.equal(parsedCollision?.actualEffort, null);
-    assert.equal(parsedCollision?.models?.["gemini-4-argon"]?.input, 300);
-
-    // Consensus key effort when all model keys agree
-    const stdoutAgree = JSON.stringify({
-      conversation_id: "c-agree",
+  const agreed = usageOf(
+    agy,
+    JSON.stringify({
       usage: { input_tokens: 300, output_tokens: 40 },
       models: {
         "Gemini 4 Argon (Medium)": { input_tokens: 150, output_tokens: 20 },
         "Gemini 3.8 Flash (Medium)": { input_tokens: 150, output_tokens: 20 },
       },
-    });
+    })
+  );
 
-    const parsedAgree = agy.usage?.(stdoutAgree, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
-
-    assert.deepEqual(parsedAgree?.actualModels, [
-      "gemini-4-argon",
-      "gemini-3.8-flash",
-    ]);
-    assert.equal(parsedAgree?.actualEffort, "medium");
-
-    // Traversal conversation_id rejection
-    const stdoutTraversal = JSON.stringify({
-      conversation_id: "../../x",
-      usage: { input_tokens: 10, output_tokens: 2 },
-    });
-
-    const parsedTraversal = agy.usage?.(stdoutTraversal, {
-      mode: "cli",
-      osEnv: makeOsEnv(tempHome),
-      env: {},
-    });
-
-    assert.equal(parsedTraversal?.actualModels, undefined);
-    assert.equal(parsedTraversal?.actualEffort, undefined);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  assert.deepEqual(agreed?.actualModels, [
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+  ]);
+  assert.equal(agreed?.actualEffort, "medium");
 });
 
-test("delegate session id extraction across platforms and agy budget skip", () => {
-  const osEnv: OsEnv = {
-    os: currentOs().os,
-    arch: "x64",
-    wsl: false,
-    bubblewrap: false,
-    argvLimit: 100_000,
-    home: "/home",
-    path: [],
-    pathExt: [],
-  };
+test("agy's envelope cannot name a session outside the store", () => {
+  assert.equal(
+    agy
+      .report(JSON.stringify({ conversation_id: "../../x", response: "ok" }))
+      .session({ stderrTail: "", resume: null }),
+    null
+  );
+});
 
+test("each platform's stdout names the session whose store holds the launch", () => {
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
   const endMs = Date.parse("2026-11-14T08:00:20.000Z");
 
@@ -735,17 +750,10 @@ test("delegate session id extraction across platforms and agy budget skip", () =
     }),
   });
 
-  const claudeRes = claude.sessionUsage?.(
+  const claudeRes = sessionReadOf(
+    claude,
     JSON.stringify({ type: "result", session_id: "c-sess-1", result: "ok" }),
-    {
-      mode: "cli",
-      osEnv,
-      env: {},
-      cwd: "/repo",
-      launchStartMs: startMs,
-      launchEndMs: endMs,
-      transcripts: { fs: claudeFs, budget: { remaining: 100_000 } },
-    }
+    { fs: claudeFs, startMs, endMs }
   );
 
   assert.equal(claudeRes?.complete, true);
@@ -778,16 +786,10 @@ test("delegate session id extraction across platforms and agy budget skip", () =
     { [codexFile]: startMs }
   );
 
-  const codexRes = codex.sessionUsage?.(
+  const codexRes = sessionReadOf(
+    codex,
     lines({ type: "thread.started", thread_id: "x-sess-1" }),
-    {
-      mode: "cli",
-      osEnv,
-      env: {},
-      launchStartMs: startMs,
-      launchEndMs: endMs,
-      transcripts: { fs: codexFs, budget: { remaining: 100_000 } },
-    }
+    { fs: codexFs, startMs, endMs }
   );
 
   assert.equal(codexRes?.complete, true);
@@ -796,7 +798,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   // OpenCode sessionID
   const opencodeFs = {
     ...usageFs({}),
-    opencodeMessages: () => ({
+    readDb: opencodeDb("o-sess-1", () => ({
       messages: [
         {
           sessionId: "ses_0",
@@ -808,25 +810,17 @@ test("delegate session id extraction across platforms and agy budget skip", () =
           output: 6,
         },
       ],
-      skipped: 0,
-      truncated: null,
-    }),
+    })),
   };
 
-  const opencodeRes = opencode.sessionUsage?.(
+  const opencodeRes = sessionReadOf(
+    opencode,
     lines({
       type: "step_finish",
       sessionID: "o-sess-1",
       part: { tokens: { input: 30, output: 6 } },
     }),
-    {
-      mode: "cli",
-      osEnv,
-      env: {},
-      launchStartMs: startMs,
-      launchEndMs: endMs,
-      transcripts: { fs: opencodeFs, budget: { remaining: 100_000 } },
-    }
+    { fs: opencodeFs, startMs, endMs }
   );
 
   assert.equal(opencodeRes?.complete, true);
@@ -836,7 +830,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   const agyTranscript =
     "/home/.gemini/antigravity-cli/brain/a-sess-1/.system_generated/logs/transcript.jsonl";
 
-  const agyDb = "/home/.gemini/antigravity-cli/conversations/a-sess-1.db";
+  const agyFile = "/home/.gemini/antigravity-cli/conversations/a-sess-1.db";
 
   const agyBlob = buildGenMetadataBlob({
     input: 40,
@@ -855,9 +849,9 @@ test("delegate session id extraction across platforms and agy budget skip", () =
         input_tokens: 40,
         output_tokens: 8,
       }),
-      [agyDb]: Buffer.from("sqlite"),
+      [agyFile]: Buffer.from("sqlite"),
     }),
-    sqliteGenMetadata: () => [agyBlob],
+    readDb: agyDb(() => [agyBlob]),
   };
 
   for (const payload of [
@@ -865,39 +859,26 @@ test("delegate session id extraction across platforms and agy budget skip", () =
     { conversation_id: "a-sess-1", response: "ok" },
     { conversation: { id: "a-sess-1" }, response: "ok" },
   ]) {
-    const agyRes = agy.sessionUsage?.(JSON.stringify(payload), {
-      mode: "cli",
-      osEnv,
-      env: {},
-      launchStartMs: startMs,
-      launchEndMs: endMs,
-      transcripts: { fs: agyFs, budget: { remaining: 100_000 } },
+    const agyRes = sessionReadOf(agy, JSON.stringify(payload), {
+      fs: agyFs,
+      startMs,
+      endMs,
     });
 
     assert.equal(agyRes?.complete, true);
     assert.equal(agyRes?.usage?.input, 40);
   }
 
-  // agy usage skips SQLite read when budget is spent
-  let sqliteCalls = 0;
-
-  const spentAgy = agyUsage(
-    JSON.stringify({
-      conversation_id: "a-sess-1",
-      usage: { input_tokens: 10, output_tokens: 2 },
-    }),
-    {
-      readSqliteGenMetadata: () => {
-        sqliteCalls += 1;
-
-        return [];
-      },
-      budget: { remaining: 0 },
-    }
+  // A spent read budget leaves the conversation store closed.
+  const spent = agyAttributed(
+    "a-sess-1",
+    { input_tokens: 10, output_tokens: 2 },
+    [],
+    0
   );
 
-  assert.equal(sqliteCalls, 0);
-  assert.equal(spentAgy?.input, 10);
+  assert.equal(spent.opened, 0);
+  assert.equal(spent.usage?.input, 10);
 });
 
 test("agy fallback models omits models map on mismatched sums or undecodable model row", () => {
@@ -918,13 +899,11 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
   const blobNoModel = buildGenMetadataBlob({ input: 50, output: 5 });
 
   // Multi-model sums differ from envelope totals (150 != 200)
-  const mismatched = agyUsage(
-    JSON.stringify({
-      conversation_id: "c-mismatch",
-      usage: { input_tokens: 200, output_tokens: 15 },
-    }),
-    { readSqliteGenMetadata: () => [blobA, blobB] }
-  );
+  const mismatched = agyAttributed(
+    "c-mismatch",
+    { input_tokens: 200, output_tokens: 15 },
+    [blobA, blobB]
+  ).usage;
 
   assert.deepEqual(mismatched?.actualModels, [
     "gemini-4-argon",
@@ -933,13 +912,11 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
   assert.equal(mismatched?.models, undefined);
 
   // One known model + one undecodable model row
-  const undecodable = agyUsage(
-    JSON.stringify({
-      conversation_id: "c-undecodable",
-      usage: { input_tokens: 150, output_tokens: 15 },
-    }),
-    { readSqliteGenMetadata: () => [blobA, blobNoModel] }
-  );
+  const undecodable = agyAttributed(
+    "c-undecodable",
+    { input_tokens: 150, output_tokens: 15 },
+    [blobA, blobNoModel]
+  ).usage;
 
   assert.deepEqual(undecodable?.actualModels, ["gemini-4-argon"]);
   assert.equal(undecodable?.models, undefined);
@@ -948,68 +925,50 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
 test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeTool -> sanitizeFacts without leaking session data", async () => {
   const claudeFile = "/home/.claude/projects/-repo/c-wrapup-1.jsonl";
 
-  const osEnv: OsEnv = {
-    os: currentOs().os,
-    arch: "x64",
-    wsl: false,
-    bubblewrap: false,
-    argvLimit: 100_000,
-    home: "/home",
-    path: [],
-    pathExt: [],
-  };
-
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
   const endMs = Date.parse("2026-11-14T08:00:20.000Z");
 
-  const sessionRead = claude.sessionUsage?.(
+  const sessionRead = sessionReadOf(
+    claude,
     JSON.stringify({
       type: "result",
       session_id: "c-wrapup-1",
       result: "secret text",
     }),
     {
-      mode: "cli",
-      osEnv,
-      env: {},
-      cwd: "/repo",
-      launchStartMs: startMs,
-      launchEndMs: endMs,
-      collectResponses: true,
-      transcripts: {
-        fs: usageFs({
-          [claudeFile]: lines(
-            {
-              type: "assistant",
-              timestamp: "2026-11-14T08:00:12.100Z",
-              message: {
-                id: "m1",
-                model: "claude-haiku-5-5",
-                content: [
-                  {
-                    type: "tool_use",
-                    id: "tu1",
-                    name: "Read",
-                    input: { file_path: "/secret/private.ts" },
-                  },
-                ],
-                usage: { input_tokens: 15, output_tokens: 3 },
-              },
+      startMs,
+      endMs,
+      fs: usageFs({
+        [claudeFile]: lines(
+          {
+            type: "assistant",
+            timestamp: "2026-11-14T08:00:12.100Z",
+            message: {
+              id: "m1",
+              model: "claude-haiku-5-5",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tu1",
+                  name: "Read",
+                  input: { file_path: "/secret/private.ts" },
+                },
+              ],
+              usage: { input_tokens: 15, output_tokens: 3 },
             },
-            {
-              type: "assistant",
-              timestamp: "2026-11-14T08:00:13.100Z",
-              message: {
-                id: "m2",
-                model: "claude-haiku-5-5",
-                content: [{ type: "text", text: "secret transcript answer" }],
-                usage: { input_tokens: 20, output_tokens: 5 },
-              },
-            }
-          ),
-        }),
-        budget: { remaining: 100_000 },
-      },
+          },
+          {
+            type: "assistant",
+            timestamp: "2026-11-14T08:00:13.100Z",
+            message: {
+              id: "m2",
+              model: "claude-haiku-5-5",
+              content: [{ type: "text", text: "secret transcript answer" }],
+              usage: { input_tokens: 20, output_tokens: 5 },
+            },
+          }
+        ),
+      }),
     }
   );
 
@@ -1042,7 +1001,9 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
             launched: true,
             outcome: "ok",
             wrapUp: true,
-            ...(sessionRead?.usage && { usage: sessionRead.usage }),
+            ...(sessionRead?.usage && {
+              usage: { ...sessionRead.usage, provenance: "session" as const },
+            }),
             ...(sessionRead?.responses && { responses: sessionRead.responses }),
           },
         ],
@@ -1118,7 +1079,8 @@ const ttlSplits = (
   modelUsage: Record<string, ReturnType<typeof claudeModel>>,
   split: CacheCreation
 ) => {
-  const usage = defined(claude.usage)(
+  const usage = usageOf(
+    claude,
     JSON.stringify({
       type: "result",
       usage: { cache_creation: split },
@@ -1215,7 +1177,8 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
     genBlob(8, 50, 5, "gemini-4-argon", "Low", 5),
   ];
 
-  const result = agyHost.read(
+  const result = readStore(
+    "agy",
     { ...query, sessionId: id, startMs: 0, endMs: 10_000 },
     {
       ...usageFs({
@@ -1228,7 +1191,7 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
         ),
         [`/home/.gemini/antigravity/conversations/${id}.db`]: Buffer.alloc(10),
       }),
-      sqliteGenMetadata: () => blobs,
+      readDb: agyDb(() => blobs),
     }
   );
 
@@ -1245,18 +1208,10 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
   assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
 });
 
-type AdapterRow = ReturnType<HostUsageAdapter["read"]>["rows"][number];
-
 // A query's own session id would name the session and bypass the env lookup under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
 
-const stagedAgent = (
-  actor: string,
-  stage: AdapterRow["stage"],
-  atMs: number,
-  dispatchRole?: "verifier-lead" | "writer"
-): AdapterRow => ({
-  stage,
+const stagedAgent = (actor: string, atMs: number): ModelCall => ({
   role: "subagent",
   model: "m",
   effort: null,
@@ -1267,7 +1222,6 @@ const stagedAgent = (
   turns: 1,
   atMs,
   responseActor: actor,
-  ...(dispatchRole !== undefined && { dispatchRole }),
 });
 
 const stagesOf = (
@@ -1283,20 +1237,34 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
     {
       ...unnamedQuery,
       env: () => "host",
-      stages: [{ stage: "spec", atMs: 1000 }],
+      stages: [
+        { stage: "spec", atMs: 1000 },
+        { stage: "implementation", atMs: 2000 },
+        { stage: "code review", atMs: 3000 },
+      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "verifier-lead", file: launchDigest("verifier.md") },
+          { role: "writer", file: launchDigest("writer.md") },
+        ],
+      },
     },
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
         read: () => ({
-          rows: [
-            stagedAgent("v", "implementation", 2000, "verifier-lead"),
-            stagedAgent("v", "code review", 3000, "verifier-lead"),
-            stagedAgent("v", "spec", 500, "verifier-lead"),
-            stagedAgent("w", "implementation", 2000, "writer"),
-            stagedAgent("u", "code review", 3000),
-            { ...stagedAgent("h", "code review", 3000), role: "host" },
+          calls: [
+            stagedAgent("v", 2000),
+            stagedAgent("v", 3000),
+            stagedAgent("v", 500),
+            stagedAgent("w", 2000),
+            stagedAgent("u", 3000),
+            { ...stagedAgent("h", 3000), role: "host" },
+          ],
+          agents: [
+            { id: "v", launchPrompt: "Read design/verifier.md" },
+            { id: "w", launchPrompt: "Read design/writer.md" },
           ],
           response: { basis: "claude-assistant-message" },
         }),
@@ -1325,17 +1293,17 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
 
 // SECTION: exclusion windows, parent launch scope and advisor rows
 
-const stubAdapter = (rows: AdapterRow[]) => ({
-  sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
+const stubAdapter = (rows: ModelCall[]) => ({
   read: () => ({
-    rows,
+    calls: rows,
+    agents: [{ id: "w", launchPrompt: "Read design/writer.md" }],
     response: { basis: "claude-assistant-message" as const },
   }),
 });
 
 const readStub = (
   platform: "claude" | "codex",
-  rows: AdapterRow[],
+  rows: ModelCall[],
   excludeWindows: {
     platform: "claude" | "codex" | null;
     hostId: string;
@@ -1349,6 +1317,10 @@ const readStub = (
       ...unnamedQuery,
       env: () => "host",
       stages: [{ stage: "spec", atMs: 0 }],
+      launches: {
+        sessionName: "design",
+        launches: [{ role: "writer", file: launchDigest("writer.md") }],
+      },
       excludeWindows,
     },
     usageFs({}),
@@ -1359,9 +1331,7 @@ const inputOf = (result: ReturnType<typeof readStub>) =>
   result.rows.reduce((sum, row) => sum + row.input, 0);
 
 test("an exclusion window drops rows of its host session at both edges and keeps the rest", () => {
-  const rows = [999, 1000, 1500, 2000, 2001].map((at) =>
-    stagedAgent("a", "spec", at)
-  );
+  const rows = [999, 1000, 1500, 2000, 2001].map((at) => stagedAgent("a", at));
 
   const window = {
     platform: "claude" as const,
@@ -1385,9 +1355,9 @@ test("an exclusion window drops rows of its host session at both edges and keeps
 
 test("an exclusion window also names a descendant session by its actor id", () => {
   const rows = [
-    { ...stagedAgent("child", "spec", 1500), role: "host" as const },
-    stagedAgent("grandchild", "spec", 1500),
-    stagedAgent("child", "spec", 3000),
+    { ...stagedAgent("child", 1500), role: "host" as const },
+    stagedAgent("grandchild", 1500),
+    stagedAgent("child", 3000),
   ];
 
   const result = readStub("codex", rows, [
@@ -1405,12 +1375,15 @@ test("an exclusion window also names a descendant session by its actor id", () =
 });
 
 test("a role matches a launch in the parent or own scope and nothing else", () => {
-  const own = [
-    {
-      role: "writer" as const,
-      file: launchDigest(".state/briefs/writer-1.md"),
-    },
-  ];
+  const own = {
+    sessionName: "inc-folder",
+    launches: [
+      {
+        role: "writer" as const,
+        file: launchDigest(".state/briefs/writer-1.md"),
+      },
+    ],
+  };
 
   const parent = {
     sessionName: "design-folder",
@@ -1422,8 +1395,7 @@ test("a role matches a launch in the parent or own scope and nothing else", () =
     ],
   };
 
-  const roleOf = (prompt: string) =>
-    dispatchRoleOf(prompt, "inc-folder", own, parent);
+  const roleOf = (prompt: string) => dispatchRoleOf(prompt, [own, parent]);
 
   assert.equal(
     roleOf("Read design-folder/.state/briefs/orch.md"),
@@ -1443,18 +1415,14 @@ test("a role matches a launch in the parent or own scope and nothing else", () =
     "child-orchestrator"
   );
   assert.equal(
-    dispatchRoleOf(
-      "Read design-folder/.state/briefs/orch.md",
-      "inc-folder",
-      own
-    ),
+    dispatchRoleOf("Read design-folder/.state/briefs/orch.md", [own]),
     "unknown"
   );
 });
 
 test("codex rows label host and subagent roles and keep an advisor row apart under its parent agent", () => {
-  const advisor: AdapterRow = {
-    ...stagedAgent("w", "spec", 1500, "writer"),
+  const advisor: ModelCall = {
+    ...stagedAgent("w", 1500),
     model: "advisor-model",
     turns: 0,
     advisor: true,
@@ -1464,8 +1432,8 @@ test("codex rows label host and subagent roles and keep an advisor row apart und
   const result = readStub(
     "codex",
     [
-      { ...stagedAgent("h", "spec", 1000), role: "host" },
-      stagedAgent("w", "spec", 1400, "writer"),
+      { ...stagedAgent("h", 1000), role: "host" },
+      stagedAgent("w", 1400),
       advisor,
     ],
     []

@@ -25,7 +25,7 @@ The orchestrator needs only the rules it acts on: idle timeouts, CLI version flo
 
 - **Private server per command:** Dispatch launches runs with `--standalone run` and inspects effective settings with a separate `--standalone debug config` command; the doctor probe also runs `--standalone debug agents`. Each command starts a private server and uses the filtered environment passed to that invocation. Settings present only in an already-running managed service are not inherited. The same run argument builder serves the CLI, Desktop and VS Code adapter modes.
 - **No shared-service fallback:** A binary that rejects `--standalone` fails with a configuration error; Dispatch never falls back to the shared service. Inline `OPENCODE_CONFIG_CONTENT` is refused because Dispatch cannot verify the effective config. Dispatch does not edit global OpenCode settings or stop the shared service.
-- **Bounded teardown:** OpenCode runs and inspection use Windows process-tree termination or POSIX process-group termination and check exit evidence. If required exit evidence or the Windows `taskkill` result is not confirmed, Dispatch reports a lifecycle failure.
+- **Bounded teardown:** OpenCode runs and inspection use Windows process-tree termination or POSIX process-group termination and check exit evidence. If required exit evidence or the Windows `taskkill` result is not confirmed, Dispatch reports a lifecycle failure. Only OpenCode needs this proof, because each command starts a private server that can outlive the CLI. On the other platforms, Dispatch stops the process tree and then waits for the CLI alone.
 
 ## Consequences
 

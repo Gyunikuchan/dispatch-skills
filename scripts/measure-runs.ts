@@ -12,8 +12,10 @@ import {
   within,
 } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
-import { isPlatformId } from "../skills/dispatch/scripts/lib/platform-registry.ts";
-import { orchestratorFor } from "../skills/dispatch/scripts/lib/platform.ts";
+import {
+  isPlatformId,
+  sessionEnv,
+} from "../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   formatCost,
   resolvePricing,
@@ -59,6 +61,7 @@ import {
 } from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
 import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
+import { orchestratorFor } from "../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
 import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";
 import {
@@ -218,8 +221,7 @@ const sideOf = (value: unknown, where: string) => {
     throw new Error(`${where} needs label, session and host strings`);
   }
 
-  // oxlint-disable-next-line eslint/no-empty-function -- probe call; the empty callback is never invoked for known hosts.
-  if (orchestratorFor(host, () => {}) === null) {
+  if (!isPlatformId(host)) {
     throw new Error(`${where} host is not a known host: ${host}`);
   }
 
@@ -882,9 +884,7 @@ const hostEnvOf = (options: MeasureOptions, host: string, hostId: string) => {
     USERPROFILE: options.home,
   };
 
-  for (const name of isPlatformId(host)
-    ? USAGE_ADAPTERS[host].sessionEnv
-    : []) {
+  for (const name of isPlatformId(host) ? sessionEnv(host) : []) {
     env[name] = hostId;
   }
 
@@ -1070,7 +1070,7 @@ const measureSide = (
 
   const deps: CliDeps = {
     ...UNUSED_CLI_DEPS,
-    orchestrator: orchestratorFor(side.host, (name) => options.env[name]),
+    orchestrator: orchestratorFor(side.host),
     env,
     clock: () => endMs,
     hostUsageFs: nodeHostUsageFs,

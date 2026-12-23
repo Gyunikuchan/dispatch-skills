@@ -28,18 +28,14 @@ const request = (sandbox: boolean, osEnv = env("linux", true)) => ({
   model: "m",
   effort: "high",
   sandbox,
-  schemaPath: null,
   resume: null,
   cwd: "/repo",
   timeoutMs: 60_000,
-  outputCapBytes: 1000,
-  attachments: [],
   logPath: "/r/log",
   briefPath: "/r/brief.md",
   binary: "bin",
   prompt: "PROMPT",
   briefFile: null,
-  schemaText: null,
   osEnv,
 });
 
@@ -306,6 +302,7 @@ function ports(
   const files = new Map([["/r/p.md", "body"]]);
 
   return Object.assign(state, {
+    readSession: () => ({ complete: false }),
     process: {
       start: () => {
         state.launches += 1;
@@ -313,6 +310,7 @@ function ports(
         return { pid: 7, done: Promise.resolve(result) };
       },
       signal: () => {},
+      settleGroup: async () => await Promise.resolve(true),
     },
     clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {
@@ -323,7 +321,6 @@ function ports(
       realpath: (f: string) => f,
       readdir: () => [],
       size: () => null,
-      readPrefix: () => "",
     },
     env: {},
     osEnv,
@@ -337,12 +334,9 @@ const delegate = {
   model: null,
   effort: null,
   sandbox: true,
-  schemaPath: null,
   resume: null,
   cwd: "/repo",
   timeoutMs: 1000,
-  outputCapBytes: 1000,
-  attachments: [],
   logPath: "/r/log",
   briefPath: "/r/brief.md",
 };

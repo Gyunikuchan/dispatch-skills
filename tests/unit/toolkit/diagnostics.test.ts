@@ -18,7 +18,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -72,8 +71,9 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { query, usageFs } from "../../helpers/usage-fs.ts";
+import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
   coolQuota,
@@ -97,14 +97,11 @@ const requestForLog = (logPath: string) => {
     cwd,
     promptPath: path.join(cwd, "prompt.md"),
     briefPath: path.join(cwd, "brief.md"),
-    attachments: [],
     model: null,
     effort: null,
     sandbox: true,
-    schemaPath: null,
     resume: null,
     timeoutMs: 1000,
-    outputCapBytes: 1024,
   };
 };
 
@@ -178,13 +175,11 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
               usage: {
                 input: 10,
                 output: 2,
-                scope: "invocation",
                 provenance: "session",
-                inputSemantics: "uncached",
-                copilot: {
-                  tokenCoverage: "complete",
-                  lineageCoverage: "unknown",
-                  actorCoverage: "complete",
+                evidence: {
+                  tokens: "complete",
+                  lineage: "unknown",
+                  actor: "complete",
                   billing: {
                     coverage: "partial",
                     totalNanoAiu: 50,
@@ -210,12 +205,9 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
             model: null,
             effort: "high",
             sandbox: false,
-            schemaPath: null,
             resume: null,
             cwd: f.session,
             timeoutMs: 1000,
-            outputCapBytes: 100,
-            attachments: [],
             logPath: path.join(f.session, "logs", "copilot[0].log"),
             briefPath: "/spill",
           },
@@ -231,7 +223,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 
         assert.equal(facts.invocations[0]?.configuredEffort, "high");
         assert.equal(
-          facts.invocations[0]?.usage?.copilot?.billing.totalNanoAiu,
+          facts.invocations[0]?.usage?.evidence?.billing.totalNanoAiu,
           50
         );
       } else {
@@ -306,7 +298,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "copilot", model: null };
+    f.deps.orchestrator = { platform: "copilot" };
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -573,7 +565,7 @@ test("native failed slots retain captured physical settings after roster changes
       fs.mkdirSync(skill);
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "copilot", model: null };
+      f.deps.orchestrator = { platform: "copilot" };
 
       const primary = {
         ...rosterSlot("copilot[0]", "copilot", {
@@ -721,7 +713,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     invalidFixture.deps.skillRoot = skill;
-    invalidFixture.deps.orchestrator = { platform: "copilot", model: null };
+    invalidFixture.deps.orchestrator = { platform: "copilot" };
 
     const primary = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -876,7 +868,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     fallbackFixture.deps.skillRoot = skill;
-    fallbackFixture.deps.orchestrator = { platform: "copilot", model: null };
+    fallbackFixture.deps.orchestrator = { platform: "copilot" };
 
     const original = {
       ...rosterSlot("copilot[0]", "copilot", {
@@ -1298,7 +1290,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     assert.equal(skipped?.routingOutcome, "stop");
     assert.equal(skipped?.slotState, "failed");
     f.deps.modes = () => ["cli"];
-    f.deps.orchestrator = { platform: "agy", model: null };
+    f.deps.orchestrator = { platform: "agy" };
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
       outcome: { status: "fail", cls: "auth", detail: "private" },
@@ -2514,12 +2506,10 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
             durationMs: 1200,
             outcome: outcome.status === "ok" ? "ok" : "auth",
             usage: {
-              input: 100,
+              input: 60,
               cacheRead: 40,
               output: 10,
-              scope: "invocation",
-              provenance: "private provenance",
-              inputSemantics: "includes-cache",
+              provenance: "stdout",
               actualModels: ["actual-model"],
             },
           },
@@ -2688,9 +2678,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             usage: {
               input: 90,
               output: 10,
-              scope: "invocation",
-              provenance: "test",
-              inputSemantics: "uncached",
+              provenance: "stdout",
             },
           },
           {
@@ -2701,13 +2689,6 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             launched: true,
             outcome: "ok",
             durationMs: 1500,
-            usage: {
-              input: 90,
-              output: 10,
-              scope: "session-cumulative",
-              provenance: "test",
-              inputSemantics: "uncached",
-            },
           },
         ],
       };
@@ -2721,12 +2702,9 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
           model: "second",
           effort: "high",
           sandbox: true,
-          schemaPath: null,
           resume: null,
           cwd: f.root,
           timeoutMs: 10_000,
-          outputCapBytes: 1024,
-          attachments: [],
           logPath: "codex[0].log",
           briefPath: "unused",
         },
@@ -3051,7 +3029,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       const customDeps = {
         ...f.deps,
         clock: () => 4000,
-        orchestrator: { platform: "claude" as const, model: "m" },
+        orchestrator: { platform: "claude" as const },
         env: { CLAUDE_CODE_SESSION_ID: "host-1" },
         hostUsageFs: {
           list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
@@ -3061,6 +3039,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
               : null,
           read: () => content,
           decompress: null,
+          readDb: missingDb,
         },
       };
 
@@ -3377,7 +3356,7 @@ const claudeHostDeps = (
   return {
     ...f.deps,
     clock: () => input.clock,
-    orchestrator: { platform: "claude" as const, model: "m" },
+    orchestrator: { platform: "claude" as const },
     env: { CLAUDE_CODE_SESSION_ID: "host-1" },
     hostUsageFs: {
       list: (dir: string) => {
@@ -3399,6 +3378,7 @@ const claudeHostDeps = (
       read: (file: string) =>
         file.endsWith("agent-1.jsonl") ? subagent : main,
       decompress: null,
+      readDb: missingDb,
     },
   };
 };
@@ -3418,7 +3398,7 @@ test("capture records the raw host id beside an unchanged host thread", () => {
     fs.mkdirSync(skill, { recursive: true });
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.orchestrator = { platform: "claude", model: "m" };
+    f.deps.orchestrator = { platform: "claude" };
 
     const captureWith = (env: Record<string, string>) => {
       clearCaptures(f.session);
@@ -3810,7 +3790,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       fs.mkdirSync(skill, { recursive: true });
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
       f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "claude", model: "m" };
+      f.deps.orchestrator = { platform: "claude" };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
       f.deps.delegate = async () => ({
@@ -3834,9 +3814,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
               turns: 3,
               toolCalls: 5,
               toolTurns: 2,
-              scope: "invocation",
               provenance: "session",
-              inputSemantics: "uncached",
               models: {
                 "m#high": {
                   input: 100,
@@ -3898,32 +3876,29 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.ok(resp);
       assert.deepEqual([resp.toolCalls, resp.toolTurns], [5, 2]);
 
-      const normalized = normalizeUsage(
-        {
-          input: 30,
-          output: 6,
-          turns: 2,
-          toolCalls: 4,
-          toolTurns: 2,
-          models: {
-            "m#bad effort": {
-              input: 10,
-              output: 2,
-              turns: 1,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
-            "m#": {
-              input: 20,
-              output: 4,
-              turns: 1,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
+      const normalized = normalizeUsage({
+        input: 30,
+        output: 6,
+        turns: 2,
+        toolCalls: 4,
+        toolTurns: 2,
+        models: {
+          "m#bad effort": {
+            input: 10,
+            output: 2,
+            turns: 1,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          "m#": {
+            input: 20,
+            output: 4,
+            turns: 1,
+            toolCalls: 2,
+            toolTurns: 1,
           },
         },
-        "uncached"
-      );
+      });
 
       assert.ok(normalized);
       assert.deepEqual(
@@ -3937,17 +3912,14 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         [2, 4, 2]
       );
 
-      const partialMerged = normalizeUsage(
-        {
-          input: 30,
-          output: 6,
-          models: {
-            "m#bad effort": { input: 10, output: 2, turns: 1 },
-            "m#": { input: 20, output: 4 },
-          },
+      const partialMerged = normalizeUsage({
+        input: 30,
+        output: 6,
+        models: {
+          "m#bad effort": { input: 10, output: 2, turns: 1 },
+          "m#": { input: 20, output: 4 },
         },
-        "uncached"
-      );
+      });
 
       const partialModel = partialMerged?.models?.["m#"];
       assert.ok(partialModel);
@@ -4903,10 +4875,10 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     "split with one unpriced model"
   );
 
-  const copilot = {
-    tokenCoverage: "complete",
-    lineageCoverage: "complete",
-    actorCoverage: "complete",
+  const evidence = {
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
     billing: { coverage: "complete", totalNanoAiu: 5 },
   } as const;
 
@@ -4915,12 +4887,12 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     role: "delegate" as const,
     model,
     effort: "high",
-    copilot,
+    evidence,
   });
 
   const actorsUsage = (second: string): Usage => ({
     ...lowCache,
-    copilot,
+    evidence,
     actors: [actor("free"), actor(second)],
   });
 
@@ -6142,7 +6114,7 @@ test("a native slot takes its span from the one host subagent that names its pro
           deps: {
             ...f.deps,
             clock: () => 2000,
-            orchestrator: { platform: "claude" as const, model: "m" },
+            orchestrator: { platform: "claude" as const },
             env: {
               CLAUDE_CODE_SESSION_ID: "host-1",
               HOME: "/home",
@@ -6597,34 +6569,42 @@ test("dispatch role: the allowlist keeps the role of a subagent usage row and dr
 // A query's own session id would name the session and bypass the env lookup under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
 
-const verifierLeadRow = (stage: "implementation" | "code review") => ({
-  stage,
+const verifierLeadCall = (atMs: number) => ({
   role: "subagent" as const,
   model: "m",
   effort: null,
   input: 100,
   output: 10,
-  atMs: 2000,
+  atMs,
   depth: 1,
   reasoningInOutput: false,
   turns: 1,
   responseActor: "v",
-  dispatchRole: "verifier-lead" as const,
 });
 
 test("verifier-lead usage across implementation and code review rolls up to verification stage and utility tier", () => {
   const hostUsage = readHostUsage(
     "claude",
-    { ...unnamedQuery, env: () => "host" },
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [
+        { stage: "implementation", atMs: 1000 },
+        { stage: "code review", atMs: 2000 },
+      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "verifier-lead", file: launchDigest("verifier.md") },
+        ],
+      },
+    },
     usageFs({}),
     {
       claude: {
-        sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
         read: () => ({
-          rows: [
-            verifierLeadRow("implementation"),
-            verifierLeadRow("code review"),
-          ],
+          calls: [verifierLeadCall(1500), verifierLeadCall(2500)],
+          agents: [{ id: "v", launchPrompt: "Read design/verifier.md" }],
           response: { basis: "claude-assistant-message" },
         }),
       },
@@ -6831,6 +6811,7 @@ const claudeFamilyFs = (family: TranscriptFamily) => {
       return buffer(defined(linesOf(file)));
     },
     decompress: null,
+    readDb: missingDb,
   };
 };
 
@@ -6865,7 +6846,7 @@ const familyFacts = (
     deps: {
       ...f.deps,
       clock: () => 9000,
-      orchestrator: { platform: "claude" as const, model: "m" },
+      orchestrator: { platform: "claude" as const },
       env,
       hostUsageFs: hostFs,
     },

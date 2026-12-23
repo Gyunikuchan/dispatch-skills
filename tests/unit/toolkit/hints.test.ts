@@ -3472,7 +3472,7 @@ describe("level-change coding hint", () => {
       assert.equal(codingLaunchAt(f.root, "claude", "huge"), undefined);
 
       f.deps.configRoot = f.root;
-      f.deps.orchestrator = { platform: "claude", model: null };
+      f.deps.orchestrator = { platform: "claude" };
 
       const append = async (level: string) => {
         const file = f.artifact(

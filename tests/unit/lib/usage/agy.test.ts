@@ -4,13 +4,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import { agy } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
+import { agyDb } from "../../../helpers/usage-db.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const createAgyFs = (
@@ -25,16 +25,11 @@ const createAgyFs = (
 
   return {
     ...base,
-    sqliteGenMetadata: (file: string) => {
-      const normalized = path.normalize(file);
-      const entry = sqliteDbs[normalized] ?? sqliteDbs[file];
+    readDb: agyDb((file) => {
+      const entry = sqliteDbs[path.normalize(file)] ?? sqliteDbs[file];
 
-      if (typeof entry === "function") {
-        return entry();
-      }
-
-      return entry ?? null;
-    },
+      return typeof entry === "function" ? entry() : (entry ?? []);
+    }),
   };
 };
 
@@ -241,7 +236,8 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
 
   const fs = createAgyFs(files, {}, sqliteDbs);
 
-  const result = agy.read(
+  const result = readStore(
+    "agy",
     {
       ...query,
       sessionId: hostId,
@@ -300,6 +296,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "medium",
       depth: 0,
       atMs: 1500,
+      responseActor: hostId,
       reasoningInOutput: true,
       input: 100,
       output: 10,
@@ -316,6 +313,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "high",
       depth: 0,
       atMs: 3500,
+      responseActor: hostId,
       reasoningInOutput: true,
       input: 200,
       output: 25,
@@ -332,6 +330,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "low",
       depth: 1,
       atMs: 2500,
+      responseActor: child1Id,
       reasoningInOutput: true,
       input: 50,
       output: 5,
@@ -349,6 +348,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: null,
       depth: 1,
       atMs: 2800,
+      responseActor: child2Id,
       reasoningInOutput: true,
       input: 60,
       output: 6,
@@ -365,6 +365,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       effort: "max",
       depth: 2,
       atMs: 3200,
+      responseActor: grandchildId,
       reasoningInOutput: true,
       input: 30,
       output: 3,
@@ -440,12 +441,12 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [child1Transcript]: lines(childStep),
   });
 
-  const resMissingDb = agy.read(
+  const resMissingDb = readStore(
+    "agy",
     {
       ...query,
       sessionId: hostId,
-      env: (name) =>
-        name === "ANTIGRAVITY_MODEL" ? "gemini-2.5-flash" : undefined,
+      hostModel: "gemini-2.5-flash",
     },
     fsMissingDb
   );
@@ -462,6 +463,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       effort: null,
       depth: 0,
       atMs: 1500,
+      modelAssumed: true,
+      responseActor: hostId,
       reasoningInOutput: true,
       input: 150,
       output: 20,
@@ -476,6 +479,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       effort: null,
       depth: 1,
       atMs: 2500,
+      modelAssumed: true,
+      responseActor: child1Id,
       reasoningInOutput: true,
       input: 80,
       output: 10,
@@ -498,7 +503,12 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     }
   );
 
-  const resDbError = agy.read({ ...query, sessionId: hostId }, fsDbError);
+  const resDbError = readStore(
+    "agy",
+    { ...query, sessionId: hostId },
+    fsDbError
+  );
+
   assert.equal(resDbError.notes?.host?.["unreadable files"], 1);
   assert.equal(resDbError.rows.length, 1);
   assert.equal(resDbError.rows[0]?.model, "unknown");
@@ -534,7 +544,12 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     { [hostDb]: [blob0, blobExtra] }
   );
 
-  const resExtraDb = agy.read({ ...query, sessionId: hostId }, fsExtraDb);
+  const resExtraDb = readStore(
+    "agy",
+    { ...query, sessionId: hostId },
+    fsExtraDb
+  );
+
   assert.equal(resExtraDb.rows.length, 1);
   assert.equal(resExtraDb.rows[0]?.model, "gemini-4-argon");
   assert.equal(resExtraDb.notes?.host?.["unparsed lines"], 1);
@@ -577,11 +592,12 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     { [hostDb]: [blobA, blobBMismatched] }
   );
 
-  const resMismatch = agy.read(
+  const resMismatch = readStore(
+    "agy",
     {
       ...query,
       sessionId: hostId,
-      env: (n) => (n === "ANTIGRAVITY_MODEL" ? "fallback-model" : undefined),
+      hostModel: "fallback-model",
     },
     fsMismatch
   );
@@ -634,7 +650,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
 
   const fsCap = createAgyFs(capFiles, capTimes);
 
-  const resCap = agy.read(
+  const resCap = readStore(
+    "agy",
     { ...query, sessionId: hostId, startMs: 1000 },
     fsCap
   );
@@ -648,7 +665,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [hostTranscript]: lines(hostStep),
   });
 
-  const resOversizedHost = agy.read(
+  const resOversizedHost = readStore(
+    "agy",
     { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...oversizedFs,
@@ -668,7 +686,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [child1Transcript]: "x",
   });
 
-  const resOversizedSub = agy.read(
+  const resOversizedSub = readStore(
+    "agy",
     { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...fsOversizedSub,
@@ -694,7 +713,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     }
   );
 
-  const resOversizedDb = agy.read(
+  const resOversizedDb = readStore(
+    "agy",
     { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...fsOversizedDb,
@@ -718,7 +738,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [child1Descriptor]: descContent,
   });
 
-  const resDescBudget = agy.read(
+  const resDescBudget = readStore(
+    "agy",
     {
       ...query,
       sessionId: hostId,
@@ -745,7 +766,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [child1Descriptor]: largeDescContent,
   });
 
-  const resLargeDesc = agy.read(
+  const resLargeDesc = readStore(
+    "agy",
     { ...query, sessionId: hostId, budget: { remaining: 1024 * 1024 } },
     fsLargeDesc
   );
@@ -771,7 +793,8 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [customTranscript]: lines(singleStep),
   });
 
-  const resCustom = agy.read(
+  const resCustom = readStore(
+    "agy",
     {
       ...query,
       sessionId: hostId,
@@ -791,9 +814,39 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
     [invalidDesc]: JSON.stringify({ conversationId: "../escaped" }),
   });
 
-  const resInvalid = agy.read({ ...query, sessionId: hostId }, fsInvalid);
+  const resInvalid = readStore(
+    "agy",
+    { ...query, sessionId: hostId },
+    fsInvalid
+  );
+
   // only host row
   assert.equal(resInvalid.rows.length, 1);
+});
+
+test("agy leaves the conversation store of a host without a transcript closed", () => {
+  let opened = 0;
+
+  const fs = createAgyFs({
+    "/home/.gemini/antigravity/conversations/host-session.db": "sqlite",
+  });
+
+  const result = readStore(
+    "agy",
+    { ...query, sessionId: "host-session" },
+    {
+      ...fs,
+      readDb: (...args) => {
+        opened += 1;
+
+        return fs.readDb(...args);
+      },
+    }
+  );
+
+  assert.equal(result.unavailable, "host id file missing");
+  assert.equal(result.notes?.host, undefined);
+  assert.equal(opened, 0);
 });
 
 test("agy bounds planner response counts when repeated step indexes or malformed metadata occur", () => {
@@ -855,7 +908,8 @@ test("agy extracts unified turns, USER_EXPLICIT user turns by stage, and PLANNER
   const desc =
     "/home/.gemini/antigravity/brain/host/.system_generated/subagents/child.json";
 
-  const res = agy.read(
+  const res = readStore(
+    "agy",
     {
       ...query,
       stages: [
@@ -946,7 +1000,8 @@ test("agy omits turns and tool calls on repeated step_index rows", () => {
     tool_calls: [{ name: "read_file" }, { name: "edit_file" }],
   };
 
-  const res = agy.read(
+  const res = readStore(
+    "agy",
     { ...query },
     usageFs({ [host]: lines(step, { ...step }) })
   );
@@ -967,13 +1022,15 @@ const launchRoot = path.join("/home", ".gemini", "antigravity");
 const launchQuery = {
   ...query,
   sessionId: "host",
-  sessionName: "design",
-  launches: [
-    {
-      role: "explorer" as const,
-      file: launchDigest(".state/briefs/explorer-1.md"),
-    },
-  ],
+  launches: {
+    sessionName: "design",
+    launches: [
+      {
+        role: "explorer" as const,
+        file: launchDigest(".state/briefs/explorer-1.md"),
+      },
+    ],
+  },
 };
 
 const launchStep = (
@@ -1024,7 +1081,8 @@ const childPlannerStep = launchStep(1, "PLANNER_RESPONSE", {
 });
 
 test("dispatch role: a subagent takes the launch role named in its step 0 system message", () => {
-  const res = agy.read(
+  const res = readStore(
+    "agy",
     launchQuery,
     launchChildFs([
       launchStep(0, "SYSTEM_MESSAGE", {
@@ -1041,7 +1099,8 @@ test("dispatch role: a subagent takes the launch role named in its step 0 system
 });
 
 test("dispatch role: a launch named only at a later step gives unknown", () => {
-  const res = agy.read(
+  const res = readStore(
+    "agy",
     launchQuery,
     launchChildFs([
       childPlannerStep,
@@ -1089,7 +1148,8 @@ test("thinking tokens are part of output for host and subagent rows", () => {
 
   const db = (id: string) => path.join(root, "conversations", `${id}.db`);
 
-  const result = agy.read(
+  const result = readStore(
+    "agy",
     { ...query, sessionId: "host", startMs: 1000, endMs: 10_000 },
     createAgyFs(
       {

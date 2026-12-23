@@ -11,7 +11,7 @@ import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
-import { nativeOpencodeIntrospection } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { readNativeOpencodeConfig } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
 import { nodeProbeSpawn } from "../../skills/dispatch/scripts/platforms/probe.ts";
 import { runDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
@@ -248,15 +248,12 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     model: null,
     effort: null,
     sandbox: false,
-    schemaPath: null,
     resume: null,
     cwd: worktree,
     timeoutMs:
       scenario === "timeout" || scenario === "exit-with-descendant"
         ? FIXTURE_TIMEOUT_MS
         : SETTLE_CEILING_MS,
-    outputCapBytes: scenario === "cap" ? 64 : 1024,
-    attachments: [],
     logPath: path.join(worktree, "delegate.log"),
     briefPath: path.join(worktree, "brief.md"),
   };
@@ -317,20 +314,6 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
       }
     },
     readdir: (dir) => fs.readdirSync(dir),
-    size: (file) => {
-      try {
-        return fs.statSync(file).size;
-      } catch {
-        return null;
-      }
-    },
-    readPrefix: (file, max) => {
-      try {
-        return fs.readFileSync(file).subarray(0, max).toString("utf-8");
-      } catch {
-        return "";
-      }
-    },
   };
 
   return {
@@ -380,6 +363,7 @@ const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
     osEnv: currentOs(),
     binary,
     nonce: () => "lifecycle-test",
+    readSession: () => ({ complete: false }),
   } satisfies RunnerPorts;
 };
 
@@ -416,7 +400,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
     try {
       const configDir = path.join(fixture.root, "private-config");
 
-      const inspect = nativeOpencodeIntrospection(
+      const config = await readNativeOpencodeConfig(
         fixture.binary,
         fixture.request,
         {
@@ -427,13 +411,11 @@ test("OpenCode inspection uses a private server and releases its directory", asy
         SETTLE_CEILING_MS
       );
 
-      const inspected = (command: string) => ({
-        args: ["--standalone", "debug", command],
+      assert.deepEqual(config, {
+        args: ["--standalone", "debug", "config"],
         configDir,
         hasApiKey: false,
       });
-
-      assert.deepEqual(await inspect("config"), inspected("config"));
       assert.equal(
         fs.existsSync(`${fixture.request.logPath}.introspect-config`),
         false
@@ -469,7 +451,7 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
           const startedAt = Date.now();
 
           const result = await runDelegate(
-            opencode,
+            { ...opencode, outputCapBytes: scenario === "cap" ? 64 : 1024 },
             fixture.request,
             "cli",
             ports
@@ -632,12 +614,12 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
             }
           } else {
             try {
-              await nativeOpencodeIntrospection(
+              await readNativeOpencodeConfig(
                 fixture.binary,
                 fixture.request,
                 process.env,
                 SETTLE_CEILING_MS
-              )(family);
+              );
             } catch (error) {
               settled = String(error);
               lifecycleFailure = /opencode-lifecycle-timeout/u.test(settled);
@@ -692,13 +674,13 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
         const startedAt = Date.now();
 
         await assert.rejects(
-          nativeOpencodeIntrospection(
+          readNativeOpencodeConfig(
             hanging.binary,
             hanging.request,
             process.env,
             budgetMs,
             steps
-          )("config"),
+          ),
           /effective-config-unverified: opencode-lifecycle-timeout/u
         );
         assert.ok(

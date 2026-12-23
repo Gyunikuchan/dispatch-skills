@@ -162,7 +162,7 @@ test("a native voice is no peer: the CLI voices of a mixed wave time each other"
       slot("codex"),
     ]);
 
-    h.f.deps.orchestrator = { platform: "claude", model: null };
+    h.f.deps.orchestrator = { platform: "claude" };
     await fanOut(input, h.f.deps);
     const run = fanOut(input, h.f.deps);
     await settle();
@@ -323,7 +323,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
     const h = harness();
 
     try {
-      h.f.deps.orchestrator = { platform: "codex", model: null };
+      h.f.deps.orchestrator = { platform: "codex" };
       const input = h.input([slot("codex")]);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
@@ -331,7 +331,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
       assert.ok(pending?.state === "native");
       assert.ok(fs.existsSync(pending.promptPath));
 
-      h.f.deps.orchestrator = { platform: "opencode", model: null };
+      h.f.deps.orchestrator = { platform: "opencode" };
 
       const run = fanOut(
         {
