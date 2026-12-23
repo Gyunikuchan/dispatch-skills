@@ -226,6 +226,7 @@ export const rejectionState = (
           const { responder } = reply;
 
           if (
+            !responder ||
             !replyRound.metadata.roster.some(
               (slot) => slot.slot === reply.sourceSlot && !slot.reserve
             )

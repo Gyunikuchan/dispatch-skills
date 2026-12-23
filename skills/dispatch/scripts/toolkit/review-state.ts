@@ -164,7 +164,7 @@ export interface RejectionRequest {
 
 export type RejectionReply = RejectionRequest & {
   sourceSlot: string;
-  responder: Extract<SlotOutcome, { state: "done" }>["responder"];
+  responder?: Extract<SlotOutcome, { state: "done" }>["responder"];
   decision: ConfirmationDecision;
   replyRationale: string;
 };

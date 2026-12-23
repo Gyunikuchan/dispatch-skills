@@ -617,13 +617,13 @@ test("native failed slots retain captured physical settings after roster changes
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutCompleteResult = await fanOut(input, observer.deps);
-      let native = fanOutCompleteResult.find((row) => row.state === "native");
+      const fanOutResult = await fanOut(input, observer.deps);
+      let native = fanOutResult.find((row) => row.state === "native");
       assert.ok(native?.state === "native");
 
       if (failReserve) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const fanOutCompleteResult2 = await fanOut(
+        const fanOutResult2 = await fanOut(
           {
             ...input,
             nativeFailures: [
@@ -637,13 +637,13 @@ test("native failed slots retain captured physical settings after roster changes
           observer.deps
         );
 
-        native = fanOutCompleteResult2.find((row) => row.state === "native");
+        native = fanOutResult2.find((row) => row.state === "native");
         assert.ok(native?.state === "native");
         assert.equal(native.model, "reserve-model");
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutCompleteResult3 = await fanOut(
+      const fanOutResult3 = await fanOut(
         {
           ...input,
           nativeFailures: [
@@ -657,9 +657,7 @@ test("native failed slots retain captured physical settings after roster changes
         observer.deps
       );
 
-      const failed = fanOutCompleteResult3.find(
-        (row) => row.slot === primary.slot
-      );
+      const failed = fanOutResult3.find((row) => row.slot === primary.slot);
 
       assert.equal(failed?.state, "failed");
       observer.finish({
@@ -758,16 +756,14 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutCompleteResult4 = await fanOut(input, observer.deps);
+    const fanOutResult4 = await fanOut(input, observer.deps);
 
-    const launched = fanOutCompleteResult4.find(
-      (row) => row.state === "native"
-    );
+    const launched = fanOutResult4.find((row) => row.state === "native");
 
     assert.ok(launched?.state === "native");
     fs.writeFileSync(launched.replyPath, "invalid reply");
 
-    const fanOutCompleteResult5 = await fanOut(
+    const fanOutResult5 = await fanOut(
       {
         ...input,
         validate: () => ({
@@ -779,9 +775,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       observer.deps
     );
 
-    const invalid = fanOutCompleteResult5.find(
-      (row) => row.slot === primary.slot
-    );
+    const invalid = fanOutResult5.find((row) => row.slot === primary.slot);
 
     assert.ok(invalid?.state === "native");
     assert.equal(invalid.error, "invalid reply");
@@ -925,11 +919,9 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutCompleteResult6 = await fanOut(input, observer.deps);
+    const fanOutResult6 = await fanOut(input, observer.deps);
 
-    const launched = fanOutCompleteResult6.find(
-      (row) => row.state === "native"
-    );
+    const launched = fanOutResult6.find((row) => row.state === "native");
 
     assert.ok(launched?.state === "native");
 
@@ -6743,6 +6735,39 @@ test("model counters: the allowlist keeps per-model counters on host response re
 
   assert.deepEqual(facts.hostUsages?.[0]?.responses?.[0]?.models, {
     "model-a": { input: 2, output: 3, turns: 1 },
+  });
+});
+
+const responseModels = (models: unknown) =>
+  sanitizeFacts({
+    phases: [],
+    invocations: [],
+    reviews: [],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [],
+        responses: [
+          {
+            stage: "implementation",
+            role: "subagent",
+            agent: "subagent-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 5,
+            models,
+          },
+        ],
+      },
+    ],
+  }).hostUsages?.[0]?.responses?.[0]?.models;
+
+test("model counters: a host response model key passes the model-name gate", () => {
+  const counters = { input: 2, output: 3 };
+
+  assert.equal(responseModels({ "C:/Users/me/model": counters }), undefined);
+  assert.deepEqual(responseModels({ "C:/Users/me/model#high": counters }), {
+    "#high": counters,
   });
 });
 
