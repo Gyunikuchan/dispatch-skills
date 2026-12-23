@@ -109,7 +109,7 @@
   "scripts/platforms/types.ts": "8a43a0ef8aaacf2d1d428c74d3d5a484343fe3a91da21ccf790b9460d801d5d2",
   "scripts/policy/cascade.ts": "40c0a43ce3cd7bd7be3b830564f2190285b33e19a69dab8fec1ae8809702c6bc",
   "scripts/policy/quota.ts": "0ec2f524667958077484f1162302ca60732479b015a02b1a5407e0e5386255d6",
-  "scripts/policy/roster.ts": "7435f36891c734d050a96a8f9f1f9cbf01784207896d8f1e9cb18fb213f3dd6a",
+  "scripts/policy/roster.ts": "5ec6240cfff40f9be1892caf437b6367130937ab19a5605234c236a36281566f",
   "scripts/toolkit/artifacts.ts": "9388c9af3958314e33100f73e4cadfd91e56b98e982a252c5f1a8d28358a04d2",
   "scripts/toolkit/bind-path.ts": "e93579ae682c0c2fa7c1e18ed646bf70f0a0db2edd80d61c5c9d23adede8716f",
   "scripts/toolkit/brief-orchestrator.ts": "e1adf40b358ed11cebdbfb7958111e17b757a5797b450472e4894c7c47d2d6ad",

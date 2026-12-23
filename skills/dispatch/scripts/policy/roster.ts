@@ -135,13 +135,12 @@ export const resolveWrapUp = (
 };
 
 /**
- * The phase value at `level`: an exact `0` disables the phase there, otherwise the nearest non-zero entry or `defaultValue`.
+ * The phase value at `level`: an exact `0` disables the phase there, otherwise the nearest non-zero entry or 1.
  * Zero entries never cascade to other levels, so a sparse `{ low: 0 }` leaves every higher level at the default.
  */
-export const resolvePhaseValue = <T extends number | "all">(
+const phaseValue = <T extends number | "all">(
   map: LevelMap<T> | undefined,
-  level: Level,
-  defaultValue: number
+  level: Level
 ): T | number => {
   if (map?.[level] === 0) {
     return 0;
@@ -157,22 +156,27 @@ export const resolvePhaseValue = <T extends number | "all">(
     }
   }
 
-  return resolveLevel(nonZero, level) ?? defaultValue;
+  return resolveLevel(nonZero, level) ?? 1;
+};
+
+const phasePlan = (policy: PhasePolicy | undefined, level: Level) => {
+  const rounds = phaseValue(policy?.rounds, level);
+  const targets = phaseValue(policy?.targets, level);
+
+  return { rounds, targets, runs: rounds !== 0 && targets !== 0 };
 };
 
 /** Plan and design approval is skipped only when the exact level's `plan-review` targets entry is `0`. */
 export const planApprovalRequired = (
   policy: PhasePolicy | undefined,
   level: Level
-) => resolvePhaseValue(policy?.targets, level, 1) !== 0;
+) => phasePlan(policy, level).targets !== 0;
 
-/** Code review is required exactly when `resolveRoster` staffs a round: the unpinned `rounds` and `targets` values at `level` are both nonzero. */
+/** Code review is required exactly when `resolveRoster` staffs an unpinned round. */
 export const codeReviewRequired = (
   policy: PhasePolicy | undefined,
   level: Level
-) =>
-  resolvePhaseValue(policy?.rounds, level, 1) !== 0 &&
-  resolvePhaseValue(policy?.targets, level, 1) !== 0;
+) => phasePlan(policy, level).runs;
 
 interface Overrides {
   model?: string;
@@ -305,16 +309,12 @@ export const nativeFirstOf = (
     : [];
 };
 
-const resolveWanted = (input: RosterInput, pins: Pins | null) => {
+const pinnedBreadth = (pins: Pins | null) => {
   if (pins?.kind === "all") {
     return "all";
   }
 
-  if (pins?.kind === "count") {
-    return pins.count;
-  }
-
-  return resolvePhaseValue(input.policy?.targets, input.level, 1);
+  return pins?.kind === "count" ? pins.count : undefined;
 };
 
 const isLive = (
@@ -360,15 +360,20 @@ const underfillFor = (
     : undefined;
 
 export const resolveRoster = (input: RosterInput): Roster => {
-  const rounds = resolvePhaseValue(input.policy?.rounds, input.level, 1);
-  const pins = input.pins ?? null;
-  const wanted = resolveWanted(input, pins);
+  const {
+    rounds,
+    targets: breadth,
+    runs,
+  } = phasePlan(input.policy, input.level);
 
-  // `targets: 0` disables the phase like `rounds: 0`, unless a pin overrides breadth.
-  if (rounds <= 0 || (!pins && wanted === 0)) {
+  const pins = input.pins ?? null;
+
+  // A pin overrides breadth, so only `rounds: 0` turns a pinned phase off.
+  if (pins ? rounds === 0 : !runs) {
     return { rounds: 0, targets: [], reserves: [] };
   }
 
+  const wanted = pinnedBreadth(pins) ?? breadth;
   const { orchestrator } = input;
 
   // A native-subagents-only platform serves only as the orchestrator's own native subagents.

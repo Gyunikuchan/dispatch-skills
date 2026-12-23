@@ -3,6 +3,10 @@ import { test } from "node:test";
 
 import { parseConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import type {
+  Level,
+  LevelMap,
+} from "../../../skills/dispatch/scripts/lib/level.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   codeReviewRequired,
@@ -10,7 +14,6 @@ import {
   parsePins,
   planApprovalRequired,
   resolveLevel,
-  resolvePhaseValue,
   resolveRoster,
   resolveWrapUp,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
@@ -50,16 +53,18 @@ test("grammar-sparse-level-maps: nearest lower level, else the lowest higher one
   assert.equal(resolveLevel(undefined, "high"), undefined);
 });
 
+const roundsAt = (rounds: LevelMap<number> | undefined, level: Level) =>
+  resolveRoster({ ...base, level, policy: rounds && { rounds } }).rounds;
+
 test("phase-value: an exact zero stands alone and never cascades to another level", () => {
-  assert.equal(resolvePhaseValue({ low: 0 }, "low", 1), 0);
-  assert.equal(resolvePhaseValue({ low: 0 }, "medium", 1), 1);
-  assert.equal(resolvePhaseValue({ low: 0, medium: 2 }, "high", 1), 2);
-  assert.equal(resolvePhaseValue({ low: 0, medium: 2 }, "low", 1), 0);
-  assert.equal(resolvePhaseValue({ medium: 0, high: 3 }, "medium", 1), 0);
-  assert.equal(resolvePhaseValue({ medium: 0, high: 3 }, "low", 1), 3);
-  assert.equal(resolvePhaseValue({ low: 2, medium: 0 }, "high", 1), 2);
-  assert.equal(resolvePhaseValue({ low: "all" }, "high", 1), "all");
-  assert.equal(resolvePhaseValue(undefined, "max", 1), 1);
+  assert.equal(roundsAt({ low: 0 }, "low"), 0);
+  assert.equal(roundsAt({ low: 0 }, "medium"), 1);
+  assert.equal(roundsAt({ low: 0, medium: 2 }, "high"), 2);
+  assert.equal(roundsAt({ low: 0, medium: 2 }, "low"), 0);
+  assert.equal(roundsAt({ medium: 0, high: 3 }, "medium"), 0);
+  assert.equal(roundsAt({ medium: 0, high: 3 }, "low"), 3);
+  assert.equal(roundsAt({ low: 2, medium: 0 }, "high"), 2);
+  assert.equal(roundsAt(undefined, "max"), 1);
 });
 
 test("phase-gates: plan approval is skipped only on an exact zero targets entry, and a code round needs both maps nonzero", () => {
