@@ -475,6 +475,16 @@ describe("integrate steps on the Git model", () => {
         rows(r, "helper-cleanup").map((row) => row.data),
         [{ phase: "helper-cleanup", commit, reason: "drop stale helpers" }]
       );
+
+      // The recorded commit is no fix to recover, although its message is the one of a fix with this reason.
+      const repeated = await r.run([
+        "worktree",
+        "commit",
+        "--reason",
+        "drop stale helpers",
+      ]);
+
+      assert.equal(repeated.output.reason, "no-changes");
       assert.equal(rows(r, "fix").length, 0);
     } finally {
       r.cleanup();

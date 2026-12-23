@@ -132,7 +132,7 @@
   "scripts/toolkit/cleanup-scope.ts": "50c4e337536a52d98a381118640047d4b1eb8d4daed78642905b901b520d412f",
   "scripts/toolkit/cli-health.ts": "26b8cf442c23af51ae1c5715ba2ca19f7ed7ae77019810d10d584565362957c2",
   "scripts/toolkit/cli.ts": "57c2932415abd6bc47875574bca3e9037b877654dba8c684cc5605f2c6ddc4db",
-  "scripts/toolkit/commit.ts": "d30b3225310cc65dbd65ae7dfe8ccca64d71d6e8ddcefc97ce1693d33f75006e",
+  "scripts/toolkit/commit.ts": "ee491ccd7e4dfcb59e2c36d80db689b9528c04133a4ea3aacb6ddb1938d983e3",
   "scripts/toolkit/confirmations.ts": "926008db175f062295ed89fcd8c0f69b95369493fe56e7bccc32a911115f0832",
   "scripts/toolkit/contained-path.ts": "091773e5ac0357f39a319e36fd7c9451643145ca10286f0f9e61cd152dd66cfc",
   "scripts/toolkit/contracts.ts": "a20c7259d10dc9e3d73a85c885f33e5e8e9b0deda9a259c957544a24a0bbb84e",

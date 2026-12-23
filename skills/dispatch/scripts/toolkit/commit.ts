@@ -34,7 +34,7 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { present } from "./narrow.ts";
 import { refuse, result, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { rowsOf, validateReviewFix } from "./records.ts";
+import { recordedHead, rowsOf, validateReviewFix } from "./records.ts";
 import type { Fold, ReviewFix } from "./records.ts";
 
 const readReviewFix = (ctx: HandlerContext) =>
@@ -91,7 +91,6 @@ const openCommit = async (tx: LedgerTransaction, ctx: HandlerContext) => {
   };
 };
 
-/** Stage every change and commit with one `-m` paragraph per message; the hook point follows the commit, and the new HEAD returns. */
 const commitAll = async (
   ctx: HandlerContext,
   cwd: string,
@@ -128,13 +127,9 @@ const commitFix = async (
     } else {
       const made = parseFixCommit(await headMessage(ctx.deps, cwd));
 
-      const known =
-        rowsOf(tx.fold, "integrate", "fix").some(
-          (row) => row.data.commit === head
-        ) ||
-        rowsOf(tx.fold, "integrate", "test-cleanup").some(
-          (row) => row.data.to === head
-        );
+      const known = rowsOf(tx.fold, "integrate").some(
+        (row) => recordedHead(row) === head
+      );
 
       if (
         known ||
@@ -210,7 +205,6 @@ const commitTestCleanup = async (
     let commit = head;
 
     if (dirty) {
-      // A worker edit outside the cleanup scope never reaches the commit.
       refuseNonCleanupPaths(changed, cleanupScope(plan));
 
       commit = await commitAll(
@@ -301,7 +295,6 @@ const commitHelperCleanup = async (ctx: HandlerContext, why: string) =>
     return result({ commit, reason: why });
   });
 
-/** `worktree commit`: a fix, a test cleanup or a helper cleanup. */
 export const commit = async (ctx: HandlerContext) => {
   const hasReviewFix =
     ctx.values["review-fix"] !== undefined ||
