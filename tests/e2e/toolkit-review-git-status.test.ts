@@ -73,9 +73,6 @@ const reviewResult = (result: { value: JsonValue }) =>
 const statusChanges = (result: { value: JsonValue }) =>
   narrow(result.value, StatusShowGuard).openRepositoryChanges;
 
-const repositoryPaths = (value: JsonValue) =>
-  narrow(value, listOf(RepoChangeEntryGuard)).flatMap((entry) => entry.paths);
-
 const openChanges = (value: JsonValue) =>
   narrow(value, listOf(isRecord)).map((row) => {
     const review = narrow(defined(row["review"], "review"), text);
@@ -206,12 +203,13 @@ const finishNativeRound = async (
   return done;
 };
 
-test("a native-round review lists each class of repository change and skips ignored and session files", async () => {
+test("a native-round review lists each class of repository change and a task worktree edit, and skips ignored and session files", async () => {
   const f = await toolkitRepo();
 
   try {
     await nativeRound(f);
-    await submitCandidate(f);
+
+    const worktree = await submitCandidate(f);
 
     // Each class edits its own tracked file, committed before the round so that the round sees it as a change.
     fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked base\n");
@@ -252,6 +250,10 @@ test("a native-round review lists each class of repository change and skips igno
     fs.writeFileSync(path.join(f.root, "src/staged.ts"), "staged base\n");
     fs.writeFileSync(path.join(f.root, "ignored"), "ignored edit\n");
     fs.writeFileSync(
+      path.join(worktree, "src/file.ts"),
+      "worktree edit during round\n"
+    );
+    fs.writeFileSync(
       path.join(f.session, "untracked-session.txt"),
       "session edit\n"
     );
@@ -259,8 +261,19 @@ test("a native-round review lists each class of repository change and skips igno
     const done = await finishNativeRound(f, "T1", waved);
 
     const changes = defined(reviewResult(done).repositoryChanges, "changes");
-    const listed = new Set(repositoryPaths(changes));
     const dump = JSON.stringify(changes);
+
+    // Each checkout reports under its own directory, so the worktree edit cannot stand in for a root change.
+    const listedUnder = (directory: string) =>
+      new Set(
+        narrow(changes, listOf(RepoChangeEntryGuard))
+          .filter((row) => path.resolve(row.cwd) === directory)
+          .flatMap((row) => row.paths)
+      );
+
+    const listed = listedUnder(path.resolve(f.root));
+
+    assert.deepEqual([...listedUnder(worktree)], ["src/file.ts"], dump);
 
     const expectListed = (file: string, cls: string) => {
       assert.ok(listed.has(file), `${cls} ${file} is listed: ${dump}`);
@@ -347,36 +360,6 @@ test("integration-root changes list an edit made during a native round", async (
 
     assert.ok(
       defined(entry, "integration entry").paths.includes("src/file.ts"),
-      JSON.stringify(reviewResult(done).repositoryChanges)
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("task-worktree changes list an edit made during a native round from the worktree root", async () => {
-  const f = await toolkitRepo();
-
-  try {
-    await nativeRound(f);
-
-    const worktree = await submitCandidate(f);
-    const waved = await launchNativeRound(f, "T1");
-
-    fs.writeFileSync(
-      path.join(worktree, "src/file.ts"),
-      "worktree edit during round\n"
-    );
-
-    const done = await finishNativeRound(f, "T1", waved);
-
-    const entry = narrow(
-      defined(reviewResult(done).repositoryChanges, "changes"),
-      listOf(RepoChangeEntryGuard)
-    ).find((row) => path.resolve(row.cwd) === worktree);
-
-    assert.ok(
-      defined(entry, "worktree entry").paths.includes("src/file.ts"),
       JSON.stringify(reviewResult(done).repositoryChanges)
     );
   } finally {
