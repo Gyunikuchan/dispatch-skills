@@ -125,20 +125,23 @@ const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   return `${lines.join("\n")}\n`;
 };
 
+export const fileBudgetMs = (file: string) =>
+  isE2eFile(file) ? E2E_FILE_BUDGET_MS : FILE_BUDGET_MS;
+
 const slowFiles = (fileDurations: ReadonlyMap<string, number>) => {
   const slowest = [...fileDurations]
     .toSorted((a, b) => b[1] - a[1])
     .slice(0, SLOW_FILE_LIMIT);
 
-  const overBudget = [...fileDurations].flatMap(([file, ms]) =>
-    ms > FILE_BUDGET_MS && !isE2eFile(file) ? [file] : []
+  const over = [...fileDurations].flatMap(([file, ms]) =>
+    ms > fileBudgetMs(file) ? [file] : []
   );
 
-  const e2eOverBudget = [...fileDurations].flatMap(([file, ms]) =>
-    ms > E2E_FILE_BUDGET_MS && isE2eFile(file) ? [file] : []
-  );
-
-  return { slowest, overBudget, e2eOverBudget };
+  return {
+    slowest,
+    overBudget: over.filter((file) => !isE2eFile(file)),
+    e2eOverBudget: over.filter(isE2eFile),
+  };
 };
 
 // SECTION: Reporter flow

@@ -99,9 +99,9 @@ const tableOrEmpty = (
     : [row(new Array<string>(columns.length).fill(empty))]),
 ];
 
-const tokenCells = (t: Totals | undefined, prefix = "") =>
+const tokenCells = (t: Totals | undefined) =>
   [t?.input, t?.cacheRead, t?.cacheWrite, t?.output].map((n) =>
-    n === undefined ? DASH : `${prefix}${num(n)}`
+    n === undefined ? DASH : num(n)
   );
 
 const capMarkerLines = (prefix: string, omitted: number) =>

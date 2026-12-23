@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
-import { FILE_BUDGET_MS } from "../../../../scripts/test-reporter.ts";
+import { fileBudgetMs } from "../../../../scripts/test-reporter.ts";
 import {
   errorMessage,
   toPosixPath,
@@ -280,7 +280,9 @@ export const findCandidates = (
 
   const budgetOverruns: BudgetOverrun[] = files
     .flatMap(({ path: entryPath, durationMs }) =>
-      durationMs > FILE_BUDGET_MS ? [{ path: entryPath, durationMs }] : []
+      durationMs > fileBudgetMs(entryPath)
+        ? [{ path: entryPath, durationMs }]
+        : []
     )
     .toSorted(
       (a, b) => b.durationMs - a.durationMs || a.path.localeCompare(b.path)

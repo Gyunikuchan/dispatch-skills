@@ -256,7 +256,10 @@ test("findCandidates identifies files over the reporter's file budget as budgetO
     tests: makeTests(20),
   });
 
+  const e2e = file("tests/e2e/flow.test.ts", { durationMs: 5000 });
+
   const { budgetOverruns, denseFiles } = findCandidates([
+    e2e,
     under,
     boundary,
     slow,

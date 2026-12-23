@@ -122,7 +122,6 @@ export interface Launch {
   stdin: string | null;
   env: Readonly<Record<string, string>>;
   cwd: string;
-  promptFile?: string;
 }
 
 export interface ProcessResult {

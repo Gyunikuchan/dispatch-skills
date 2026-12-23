@@ -272,14 +272,8 @@ export const ceilingIdPrefix = (review: string) =>
   `${CEILING_ID.prefix}${review}:`;
 
 /** The escalation of a disputed or unanswered MUST rejection. */
-export const REJECTION_ID = prefixed(
-  "rejection:",
-  "rejection:<review>:R<n>-F<nnn>",
-  `(?<review>${PART}):(?<finding>${FINDING_ID_SOURCE})`
-);
-
 export const rejectionId = (review: string, finding: string) =>
-  `${REJECTION_ID.prefix}${review}:${finding}`;
+  `rejection:${review}:${finding}`;
 
 /** The review that an escalation ID `<kind>:<review>:<tail>` names. */
 export const escalationReview = (id: string) => id.split(":")[1];

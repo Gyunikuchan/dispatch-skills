@@ -185,11 +185,9 @@ export const priceUnit = (
   };
 };
 
-/** The host stage a phase reports; `integration review` counts as `code review`. */
+/** The host stage a phase reports. */
 export const hostStageOfPhase = (phase: string | undefined) =>
-  phase === "integration review"
-    ? "code review"
-    : STAGE_ORDER.find((stage) => stage === phase);
+  STAGE_ORDER.find((stage) => stage === phase);
 
 const stageForPhase = (run: RunFacts, phaseKey: string | undefined) =>
   hostStageOfPhase(run.phases.find((p) => p.key === phaseKey)?.name) ?? DASH;

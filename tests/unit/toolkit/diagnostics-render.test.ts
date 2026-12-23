@@ -382,38 +382,6 @@ test("renders copilot actor stages", () => {
   );
 });
 
-test("renders integration review usage under code review", () => {
-  const { text: report } = renderDiagnostics([
-    {
-      phases: [{ key: "phase-ir", name: "integration review" }],
-      reviews: [],
-      invocations: [
-        {
-          phase: "phase-ir",
-          platform: "codex",
-          model: "m",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          usage: { input: 100, output: 10 },
-        },
-      ],
-    },
-  ]);
-
-  const stages = report.slice(report.indexOf("### Spend & Turns by Stage"));
-
-  assert.deepEqual(
-    stages
-      .slice(0, stages.indexOf("\n## "))
-      .split("\n")
-      .filter((line) => /^\| [a-z]/u.test(line)),
-    [
-      "| code review | ██████████ 100% | — | 110 | — | — | — | — | 1 legacy source unknown |",
-    ]
-  );
-});
-
 const hostRun = (hosts: readonly string[], host: string, measure = false) =>
   sanitizeFacts({
     phases: [],

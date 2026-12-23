@@ -6,7 +6,11 @@ import { pricingProblems } from "../../lib/pricing.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
 import { hasUsageTokens } from "../../lib/usage/read.ts";
-import { COVERAGE_REASONS, MAX_ACTUAL_MODELS } from "../../lib/usage/rows.ts";
+import {
+  COVERAGE_REASONS,
+  MAX_ACTUAL_MODELS,
+  STAGE_ORDER,
+} from "../../lib/usage/rows.ts";
 import type { CoverageReason } from "../../lib/usage/rows.ts";
 import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
@@ -61,23 +65,13 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-import { INTEGRATION_REVIEW, REVIEW_KINDS, reviewStageOf } from "./ids.ts";
+import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
 import { SEVERITIES } from "./severity.ts";
 import type { SeverityCounts } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
 export const COUNTER_MAX = 1_000_000;
-
-const PHASE_NAMES = [
-  "plan",
-  "implementation",
-  "verification",
-  "design",
-  ...REVIEW_KINDS.map(reviewStageOf),
-  "integration review",
-  "delegate",
-] as const;
 
 const zero = orElse(count, 0);
 
@@ -567,7 +561,7 @@ export const recoveryExecution = object({
 /** Tool-call durations can overlap; they do not measure session elapsed time. */
 const phaseFacts = object({
   key: orElse(phaseKey, ""),
-  name: orElse<string, string>(oneOf(PHASE_NAMES), DASH),
+  name: orElse<string, string>(oneOf(STAGE_ORDER), DASH),
   outcome: optional(token),
   wallMs: optional(millis),
 });
