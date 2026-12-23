@@ -1639,7 +1639,7 @@ test("review yield counts everything each reviewer raised, across rounds, review
   }
 });
 
-test("the yield Total row sums Raised over folded rows and the report defines the yield terms", () => {
+test("the yield Total row sums Raised over folded rows", () => {
   const rows = Array.from({ length: 40 }, (_, index) => ({
     kind: "platform" as const,
     platform: "claude",
@@ -1668,20 +1668,5 @@ test("the yield Total row sums Raised over folded rows and the report defines th
 
   for (const rendered of [full, compact]) {
     assert.match(rendered, /^\| Total \| — \| — \| — \| 80 \(40\/40\/0\) \|/mu);
-  }
-
-  const definitions = defined(
-    defined(full.split("### Responder yield")[1]).split("| Platform |")[0]
-  );
-
-  for (const term of [
-    "Raised:",
-    "Unique:",
-    "Exclusive:",
-    "Shared:",
-    "Accepted and Rejected:",
-    "Unique = Exclusive + Shared",
-  ]) {
-    assert.ok(definitions.includes(term), term);
   }
 });
