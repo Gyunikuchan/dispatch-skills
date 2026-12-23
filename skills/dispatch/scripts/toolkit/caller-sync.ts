@@ -8,6 +8,7 @@ import {
   parentsOf,
   pathsDigest,
   readOnlyEnv,
+  refCommit,
   unmergedPaths,
 } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -32,18 +33,13 @@ const RERUN = "rerun worktree deliver";
 const observe = async (deps: SyncDeps, cwd: string) => {
   const [head, mergeHead, unmerged] = await Promise.all([
     headCommit(deps, cwd),
-    git(
-      deps,
-      cwd,
-      ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
-      readOnlyEnv()
-    ),
+    refCommit(deps, cwd, "MERGE_HEAD"),
     unmergedPaths(deps, cwd),
   ]);
 
   return {
     head,
-    mergeHead: mergeHead.exit ? undefined : mergeHead.stdout.trim(),
+    mergeHead,
     unmerged,
   };
 };

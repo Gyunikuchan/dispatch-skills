@@ -24,6 +24,7 @@ import {
   isClean,
   parentsOf,
   readOnlyEnv,
+  refCommit,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
 import { readRequiredReason, readTextPayload } from "./input.ts";
@@ -425,18 +426,11 @@ const retainedSource = async (
   ref: string,
   source: string
 ) => {
-  const found = await git(
-    deps,
-    cwd,
-    ["rev-parse", "--verify", "--quiet", ref],
-    readOnlyEnv()
-  );
+  const retained = await refCommit(deps, cwd, ref);
 
-  if (found.exit !== 0) {
+  if (retained === undefined) {
     return "0".repeat(source.length);
   }
-
-  const retained = found.stdout.trim();
 
   if (retained !== source && !(await isAncestor(deps, cwd, retained, source))) {
     blockedRecovery(

@@ -1,12 +1,12 @@
 import {
   changedPaths,
   git,
-  gitFault,
   gitOk,
   gitRaw,
   headCommit,
   headMessage,
   pathsDigest,
+  refCommit,
   unmergedPaths,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -48,16 +48,8 @@ const checkGate = (ctx: HandlerContext, fold: Fold) => {
 };
 
 /** The commit that a stopped cherry-pick applies; undefined with none in progress. */
-const cherryHead = async (ctx: HandlerContext, cwd: string) => {
-  const args = ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"];
-  const picked = await git(ctx.deps, cwd, args);
-
-  if (picked.exit > 1) {
-    throw gitFault(args, cwd, picked);
-  }
-
-  return picked.exit === 0 ? picked.stdout.trim() : undefined;
-};
+const cherryHead = async (ctx: HandlerContext, cwd: string) =>
+  await refCommit(ctx.deps, cwd, "CHERRY_PICK_HEAD");
 
 /** The HEAD commit when it holds the pick of `hash`, by its `-x` line or by its patch. */
 const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {

@@ -232,6 +232,70 @@ describe("worktree cleanup on the Git model", () => {
     }
   });
 
+  // oxlint-disable eslint/no-await-in-loop -- each release builds its own world; they run in turn
+  it("keeps a ref that Git refuses to delete and releases it on the next cleanup, for a candidate and for the integration branch", async () => {
+    for (const release of ["candidate", "branch"]) {
+      const { w, writer } = await landed();
+
+      try {
+        await w.deliver();
+
+        const [refused, ref, relative] =
+          release === "candidate"
+            ? ["update-ref", candidateRef("test", "T1", 1), writer.relative]
+            : ["branch", `refs/heads/${BRANCH}`, INTEGRATION];
+
+        w.model.fail(
+          (args) => args[0] === refused && ["-d", "-D"].includes(args[1] ?? ""),
+          { exit: 1, stderr: "error: simulated ref lock" },
+          1
+        );
+
+        const partial = await w.cleanup();
+
+        assert.equal(partial.exit, 2, JSON.stringify(partial));
+        assert.ok(partial.value.removed.includes(relative));
+        assert.equal(row(partial.value, relative).reason, "ref-release-failed");
+        assert.equal(row(partial.value, relative).code, "GIT_EXIT_1");
+        assert.ok(await w.has(ref));
+        // A kept path of any owned worktree also keeps the branch for the retry.
+        assert.ok(await w.has(`refs/heads/${BRANCH}`));
+
+        const retry = await w.cleanup();
+
+        assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.ok(!(await w.has(ref)));
+        assert.ok(!(await w.has(`refs/heads/${BRANCH}`)));
+      } finally {
+        w.f.cleanup();
+      }
+    }
+  });
+  // oxlint-enable eslint/no-await-in-loop
+
+  it("keeps an abandoned writer whose index holds content that its files do not", async () => {
+    const w = await world();
+
+    try {
+      const writer = await w.launch();
+      const file = path.join(writer.dir, "src/file.ts");
+      const base = fs.readFileSync(file);
+
+      await w.abandon(writer);
+      fs.writeFileSync(file, "staged only\n");
+      await w.git(writer.dir, "add", "-A");
+      fs.writeFileSync(file, base);
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.equal(row(cleaned.value, writer.relative).reason, "unpreserved");
+      assert.ok(fs.existsSync(file));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("keeps registered control metadata when Git refuses an owned removal", async () => {
     const w = await world();
 

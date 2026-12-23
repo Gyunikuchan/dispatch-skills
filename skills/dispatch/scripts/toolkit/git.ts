@@ -352,6 +352,18 @@ export const gitPaths = async (
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 
+/** The commit that `ref` names; undefined for a missing ref (Git exits 1), and a fault for any other failure. */
+export const refCommit = async (deps: GitDeps, cwd: string, ref: string) => {
+  const args = ["rev-parse", "--verify", "--quiet", ref];
+  const found = await git(deps, cwd, args, readOnlyEnv());
+
+  if (found.exit !== 0 && found.exit !== 1) {
+    throw gitFault(args, cwd, found);
+  }
+
+  return found.exit === 0 ? found.stdout.trim() : undefined;
+};
+
 export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
   await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
 
