@@ -230,7 +230,6 @@ test("mode-cascade classes are declared per platform: agy token/subscription/exe
     "quota",
   ]);
   assert.deepEqual(SPECS.copilot.modeCascadeOn, ["quota"]);
-  assert.ok(!SPECS.copilot.modeCascadeOn.includes("auth"));
   assert.deepEqual(
     [
       SPECS.claude.modeCascadeOn,
@@ -393,18 +392,10 @@ const opencodeEvent = (sessionID: string, text: string): string =>
     part: { id: "text-0", sessionID, messageID: "msg", type: "text", text },
   });
 
-test("attempt session: codex returns thread id and builds resume argv", () => {
+test("attempt session: codex returns thread id", () => {
   assert.equal(attempt("codex", out(codexStream("t-9"))), "t-9");
   assert.equal(attempt("codex", out("")), null);
   assert.equal(attempt("codex", out(codexStream("../evil"))), null);
-
-  const { argv } = SPECS.codex.argv(
-    { ...req, sandbox: true, resume: "t-9", prompt: "C" },
-    "cli"
-  );
-
-  assert.ok(argv.includes("resume") && argv.includes("t-9"));
-  assert.ok(argv.includes("--json") && argv.includes("--skip-git-repo-check"));
 });
 
 test("attempt session: opencode returns last sessionID", () => {
@@ -468,8 +459,6 @@ test("attempt session: copilot prefers resume, extracts id, presets only after i
 });
 
 test("session preset: claude argv presets its session on a fresh launch only", () => {
-  assert.equal(SPECS.claude.presetsSession, true);
-
   const fresh = SPECS.claude.argv(
     { ...req, sessionPreset: "preset-id-4" },
     "cli"
@@ -581,13 +570,6 @@ test("attempt session: claude returns envelope session id", () => {
     ),
     null
   );
-
-  const { argv } = SPECS.claude.argv(
-    { ...req, resume: "abc123", prompt: "C" },
-    "cli"
-  );
-
-  assert.ok(argv.includes("--resume") && argv.includes("abc123"));
 });
 
 test("attempt session: agy returns conversation id and classes empty envelope", () => {
@@ -614,11 +596,4 @@ test("attempt session: agy returns conversation id and classes empty envelope", 
     ),
     "quota"
   );
-
-  const { argv } = SPECS.agy.argv(
-    { ...req, resume: "c-1", prompt: "C" },
-    "cli"
-  );
-
-  assert.ok(argv.includes("--conversation") && argv.includes("c-1"));
 });

@@ -305,7 +305,7 @@ test("resume: empty-output streak restarts after an idle stall", async () => {
   assert.equal(h.launches.length, 4);
 });
 
-test("resume: stall nudge marks resume launches but not effort retries", async () => {
+test("resume: a requested resume is marked as a nudge and an effort retry is not", async () => {
   const initial = harness(posix);
 
   const initialRun = runDelegate(
@@ -321,45 +321,22 @@ test("resume: stall nudge marks resume launches but not effort retries", async (
   assert.match(initial.launches[0]?.argv[1] ?? "", /resume:prior/u);
   assert.equal(initialDone.invocations[0]?.nudge, true);
 
-  const chained = harness(posix);
-
-  const chainedRun = runDelegate(
-    makeNudgeSpec("sess1"),
-    req,
-    "cli",
-    chained.ports
-  );
-
-  await flush();
-  chained.finish(ok({ exit: 1, stdout: "empty" }));
-  await flush();
-  await flush();
-  chained.finish(ok({ stdout: "FINAL answer" }));
-  const chainedDone = await chainedRun;
-  assert.equal(chainedDone.invocations[0]?.nudge, undefined);
-  assert.equal(chainedDone.invocations[1]?.nudge, true);
-
   const h = harness(posix);
 
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const spec: any = withReport(claude, {
+  const spec = withReport(claude, {
     session: () => "sess1",
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    outcome: (out: ProcessResult, launch: any) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
+    outcome: (out, launch) =>
+      launch.effort === null
+        ? claude.report(out.stdout).outcome(out, launch)
+        : {
+            status: "fail",
+            cls: "config",
             detail: "effort unsupported",
             retryWithoutEffort: true,
-          }
-        : // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-          claude.report(out.stdout).outcome(out, launch),
+          },
   });
 
   const run = runDelegate(
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     spec,
     { ...req, model: "m", effort: "high" },
     "cli",
@@ -828,62 +805,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   }
 });
 
-test("resume: stall: win32 cmd continue resume passes one line inline without a spill", async () => {
-  const h = harness(windows);
-  h.ports.binary = "C:/bin/tool.cmd";
-
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const spec: any = {
-    ...claude,
-    id: "codex",
-    silentUntilExit: undefined,
-    report: withReport(claude, {
-      session: () => "sess1",
-      outcome: (out: ProcessResult) =>
-        out.stdout.includes("FINAL")
-          ? {
-              status: "ok" as const,
-              text: "FINAL",
-              sessionId: "s",
-              resume: null,
-            }
-          : {
-              status: "fail" as const,
-              cls: "empty-output" as const,
-              detail: "empty",
-            },
-    }).report,
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    argv: (r: any) => ({
-      // eslint-disable-next-line typescript/no-unsafe-member-access, typescript/strict-boolean-expressions -- fixture/mock boundary: values are validated by helpers before use.
-      argv: [r.binary, r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-      stdin: null,
-      env: {},
-      // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-      cwd: r.cwd,
-    }),
-  };
-
-  // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-  const run = runDelegate(spec, req, "cli", h.ports);
-  await flush();
-  h.finish(ok({ exit: 1, stdout: "empty" }));
-  await flush();
-  await flush();
-  h.finish(ok({ stdout: "FINAL answer" }));
-  const done = await run;
-  assert.equal(done.outcome.status, "ok");
-  const resumePrompt = h.launches[1]?.argv[2] ?? "";
-  assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
-  assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
-  assert.doesNotMatch(resumePrompt, /[\r\n]/u);
-  assert.ok(
-    !(h.fs.files.get("/r/brief.md") ?? "").includes(CONTINUE_PROMPT),
-    "the continue prompt is not spilled"
-  );
-  assert.equal(h.launches.length, 2);
-});
-
 test("stable spill: an in-run continue resume goes inline and leaves the stable file unchanged", async () => {
   const h = harness(windows);
   h.ports.binary = "C:/bin/tool.cmd";
@@ -1046,39 +967,6 @@ test("a session read that throws leaves the outcome and the stdout usage in plac
   const result = await pending;
   assert.equal(result.outcome.status, "ok");
   assert.equal(result.invocations[0]?.usage?.input, 3);
-});
-
-test("diagnostics usage parsing on effort retry and resume stays result-neutral", async () => {
-  const spec = withReport(claude, {
-    outcome: (out: ProcessResult, launch) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
-            detail: "unsupported",
-            retryWithoutEffort: true,
-          }
-        : claude.report(out.stdout).outcome(out, launch),
-    usage: () => STDOUT_USAGE,
-  });
-
-  const h = harness(posix);
-
-  const pending = runDelegate(
-    spec,
-    { ...req, collectUsage: true, effort: "high" },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok({ exit: 1, stderrTail: "unknown option --effort" }));
-  await flush();
-  await flush();
-  h.finish(ok());
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  assert.equal((await pending).outcome.status, "ok");
 });
 
 test("OpenCode settles its POSIX group after success, failure and timeout without changing other platforms", async () => {

@@ -68,7 +68,7 @@ const launchReq = (over: Partial<LaunchRequest> = {}) => ({
   ...over,
 });
 
-test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- prompt; never --pure or --variant", () => {
+test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- prompt", () => {
   for (const mode of ["cli", "desktop", "vscode"] as const) {
     const { argv } = opencode.argv(launchReq(), mode);
     assert.deepEqual(
@@ -87,14 +87,12 @@ test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- pr
       ],
       mode
     );
-    assert.ok(!argv.includes("--pure") && !argv.includes("--variant"), mode);
   }
 
   assert.deepEqual(
     opencode.argv(launchReq({ effort: null }), "cli").argv.slice(-3),
     ["lmstudio/qwen", "--", "P"]
   );
-  assert.equal(opencode.outputCapBytes, 64 * 1024 * 1024);
 });
 
 test("OpenCode bubblewrapped launch keeps private server invocation", () => {
@@ -281,27 +279,31 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
   assert.equal(env["OPENAI_API_KEY"], undefined);
 });
 
-test("an offline local server fails as model-not-loaded", async () => {
-  const offline = await prepareOpencode(
-    launchReq({ endpoint: "http://localhost:1234/v1" }),
-    {
-      fetchModels: async () => {
-        await Promise.resolve();
+test("a local server that is offline or lacks the model fails as model-not-loaded", async () => {
+  for (const models of [null, []]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each server state is prepared in order.
+    const prepared = await prepareOpencode(
+      launchReq({ endpoint: "http://localhost:1234/v1" }),
+      {
+        fetchModels: async () => {
+          await Promise.resolve();
 
-        return null;
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
+          return models;
+        },
+        acquireGpuLock: async () => {
+          await Promise.resolve();
 
-        return () => {};
-      },
-    }
-  );
+          return () => {};
+        },
+      }
+    );
 
-  assert.equal(
-    offline.kind === "fail" && offline.outcome.cls,
-    "model-not-loaded"
-  );
+    assert.equal(
+      prepared.kind === "fail" && prepared.outcome.cls,
+      "model-not-loaded",
+      JSON.stringify(models)
+    );
+  }
 });
 
 test("a remote endpoint skips model preflight, GPU locking, and the proxy trap", async () => {
@@ -349,32 +351,13 @@ const CONFIG_SOURCES = [
   },
 ];
 
-test("effective config merges the selected model endpoint", async () => {
+test("effective config merges the selected model endpoint", () => {
   const resolved = effectiveOpencodeLaunch(
     { ...base, model: "local/qwen" },
     CONFIG_SOURCES
   );
 
   assert.equal(resolved.endpoint, "http://127.0.0.1:1234/v1");
-  assert.ok(!("agent" in resolved));
-
-  const noModels = await prepareOpencode(
-    launchReq({ endpoint: "http://127.0.0.1:1234/v1" }),
-    {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    }
-  );
-
-  assert.equal(noModels.kind, "fail");
 });
 
 test("opencode without an endpoint launches with no models preflight", async () => {

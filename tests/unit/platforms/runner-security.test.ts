@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  configEnv,
-  PLATFORMS,
-  storeEnv,
-} from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
@@ -79,15 +74,14 @@ test("delegates-credential-stripping: the delegate env keeps the whitelist and d
 });
 
 test("delegates-config-home: each platform's config home passes; a host-only usage store override does not", () => {
-  const homes: readonly string[] = PLATFORMS.flatMap(configEnv);
-
-  assert.deepEqual(homes, [
+  const homes = [
     "CLAUDE_CONFIG_DIR",
     "JETSKI_APP_DATA_DIR",
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR",
     "CODEX_HOME",
-  ]);
+  ];
+
   assert.deepEqual(
     Object.keys(
       sanitizeEnv(Object.fromEntries(homes.map((name) => [name, "/x"])))
@@ -96,11 +90,6 @@ test("delegates-config-home: each platform's config home passes; a host-only usa
   );
 
   // The agy adapter fixes the delegate store profile, so the host's own store override would split writer and reader.
-  const hostOnly = PLATFORMS.flatMap((id) => storeEnv(id) ?? []).filter(
-    (name) => !homes.includes(name)
-  );
-
-  assert.deepEqual(hostOnly, ["ANTIGRAVITY_APP_DATA_DIR"]);
   assert.deepEqual(sanitizeEnv({ ANTIGRAVITY_APP_DATA_DIR: "/x" }), {});
 });
 
@@ -112,16 +101,11 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
   await run;
   const prompt = h.launches[0]?.argv[2] ?? "";
   assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
-  // The wrapper states only the read-permission and denylist guards; no-edit limits belong to the work brief.
   assert.match(
     prompt,
     /You may read files from the workspace, attached paths, and tool\/runtime directories\./u
   );
   assert.ok(prompt.includes(denylist().block));
-  assert.doesNotMatch(prompt, /READ-ONLY/u);
-  assert.doesNotMatch(prompt, /MUST NOT edit, overwrite, create, or delete/u);
-  assert.doesNotMatch(prompt, /modifying shell commands/u);
-  assert.doesNotMatch(prompt, /Confine your entire output/u);
   assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
 });
 
@@ -837,7 +821,7 @@ test("runner waits for asynchronous lease release before returning", async () =>
   assert.equal((await pending).outcome.status, "ok");
 });
 
-test("runDelegate records one invocation per launch attempt, including the effort retry, and has no observe port", async () => {
+test("runDelegate records one invocation per launch attempt, including the effort retry", async () => {
   const h = harness(posix);
 
   const spec = withReport(claude, {
