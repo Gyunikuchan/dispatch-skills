@@ -316,6 +316,17 @@ export const withTempIndex = async <T>(
   }
 };
 
+const ancestry = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
+
+  return { args, out: await git(deps, root, args, readOnlyEnv()) };
+};
+
 /** Whether `ancestor` is reachable from `descendant`; Git exits 1 for no and above 1 for a fault. */
 export const isAncestor = async (
   deps: GitDeps,
@@ -323,12 +334,23 @@ export const isAncestor = async (
   ancestor: string,
   descendant: string
 ) => {
-  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
-  const out = await git(deps, root, args, readOnlyEnv());
+  const { args, out } = await ancestry(deps, root, ancestor, descendant);
 
   if (out.exit > 1) {
     throw gitFault(args, root, out);
   }
+
+  return out.exit === 0;
+};
+
+/** Whether Git proves that `descendant` holds `ancestor`; a commit that Git pruned proves nothing. */
+export const provesAncestor = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const { out } = await ancestry(deps, root, ancestor, descendant);
 
   return out.exit === 0;
 };
