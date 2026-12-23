@@ -8,7 +8,6 @@ import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
   INTEGRATION_REVIEW,
-  reviewId,
   reviewKindOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
@@ -25,8 +24,9 @@ import { slotFile } from "./fanout/state.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { boundReviews } from "./review-binding.ts";
 import {
   canonical,
   listRounds,
@@ -418,34 +418,31 @@ const isReplyBacked = (
 };
 
 export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
-  const bind = latest(fold, "bind");
+  const bound = binding(fold);
 
   const selected = new Map<
     string,
     (metadata: ConfirmationRound["metadata"]) => boolean
   >();
 
-  if (!bind) {
+  if (!bound) {
     return selected;
   }
 
-  const spec = canonical(path.resolve(manifest.repositoryRoot, bind.data.spec));
+  const spec = canonical(path.resolve(manifest.repositoryRoot, bound.spec));
 
-  for (const kind of ["plan", "design"] as const) {
-    const file = bind.data[kind];
-
-    if (file !== undefined) {
-      const artifact = canonical(path.resolve(manifest.repositoryRoot, file));
-
-      selected.set(
-        reviewId(kind, artifact),
-        (metadata) =>
-          canonical(metadata.spec.path) === spec &&
-          (metadata.artifactPath === undefined ||
-            metadata.artifactPath === "" ||
-            canonical(metadata.artifactPath) === artifact)
-      );
-    }
+  for (const { artifact, review } of boundReviews(
+    bound,
+    manifest.repositoryRoot
+  )) {
+    selected.set(
+      review,
+      (metadata) =>
+        canonical(metadata.spec.path) === spec &&
+        (metadata.artifactPath === undefined ||
+          metadata.artifactPath === "" ||
+          canonical(metadata.artifactPath) === canonical(artifact))
+    );
   }
 
   if (integrationRecord(fold)) {
@@ -466,7 +463,7 @@ export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
 
 /** One review's round predicate under the bound artifacts; without a bind or an entry for the review every round applies. */
 export const roundApplies = (session: string, fold: Fold, review: string) =>
-  (fold.records.some((record) => record.kind === "bind")
+  (binding(fold)
     ? applicableReviewIds(readManifest(session), fold).get(review)
     : undefined) ?? (() => true);
 

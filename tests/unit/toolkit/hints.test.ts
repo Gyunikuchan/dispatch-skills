@@ -31,6 +31,7 @@ import {
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   Hashes,
   LedgerRecord,
@@ -3015,10 +3016,7 @@ describe("stepHint state machine and router hint envelope", () => {
         const start = performance.now();
         const folded = foldLedger(f500.session);
 
-        const current = currentHashes(
-          f500.root,
-          folded.records.find((row) => row.kind === "bind")
-        );
+        const current = currentHashes(f500.root, binding(folded));
 
         const derived = stepHint({
           phases: {},

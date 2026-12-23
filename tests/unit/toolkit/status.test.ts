@@ -32,7 +32,10 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { completionNote } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  binding,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   dictionaryOf,
@@ -88,7 +91,7 @@ test("status report exposes bindings approval gate open escalations without a le
       spec: "mission.spec.md",
       plan: "work.plan.md",
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await append("confirm", "confirm", { spec: hashes.spec }, "user");
     await append("approval", "approval", hashes, "user");
     await append("level", "level", { level: "high" });
@@ -132,7 +135,7 @@ test("status report exposes bindings approval gate open escalations without a le
     const report = await run();
     assert.equal(report.level, "high");
     // The stored bind holds hashes, yet `bound` lists the paths only.
-    assert.deepEqual(latest(foldLedger(f.session), "bind")?.data.hashes, {
+    assert.deepEqual(binding(foldLedger(f.session))?.hashes, {
       spec: hashes.spec,
       plan: hashes.plan,
     });
@@ -1305,7 +1308,7 @@ test("compact status points to the active round as history grows and rejects unr
       spec: "mission.spec.md",
       plan: "work.plan.md",
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await append("level", "level", { level: "low" });
     await append("confirm", "confirm", { spec: hashes.spec }, "user");
     const relative = ".state/worktrees/integration";
@@ -1680,7 +1683,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await appendRecords(
     f.session,
     {
@@ -1787,7 +1790,7 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -2174,10 +2177,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         action: "approval",
       });
 
-      const hashes = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await appendRecords(
         f.session,
@@ -2353,7 +2353,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -2749,7 +2749,7 @@ const checkEscapingWriterPath = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -2919,7 +2919,7 @@ const checkEscapingIntegrationPath = async (
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -3058,7 +3058,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       f.deps
     );
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -3253,7 +3253,7 @@ test("compact status reports gate-blocked in open integration before review roun
       },
       f.deps
     );
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -3302,7 +3302,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
       return Promise.resolve({ exit: 0, stdout, stderr: "" });
     };
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await appendRecords(
       f.session,
       {
@@ -3881,7 +3881,7 @@ const syncFixture = async (plan = PLAN) => {
     plan: "work.plan.md",
   });
 
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
   await append("level", "level", { level: "low" });
   await append("confirm", "confirm", { spec: hashes.spec }, "user");
@@ -5421,8 +5421,7 @@ const designFixture = async (
     data: { level: "medium" },
   });
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const user = async (kind: "confirm" | "approval") => {
     const current = hashes();
@@ -6625,7 +6624,7 @@ test("an owed plan round routes fix-review-lite-pending ahead of approval and ba
 
     assert.deepEqual(await resumeCompact(f), owed);
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     for (const [kind, data] of [
       ["confirm", { spec: hashes.spec }],

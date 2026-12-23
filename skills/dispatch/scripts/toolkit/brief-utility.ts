@@ -46,7 +46,7 @@ import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
@@ -221,7 +221,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   // loadPlan refuses an unbound or unparsable plan before any write.
   const fold = foldLedger(ctx.session);
   const plan = loadPlan(fold, ctx.manifest);
-  const bind = present(latest(fold, "bind"), "bind record");
+  const bound = present(binding(fold), "bind record");
 
   // The ledger's integration base and path decide the set, so the skip record proves the paths judged here.
   const delta = await integrationDelta(ctx.session, fold, ctx.deps);
@@ -307,7 +307,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
         integrationPath: delta.cwd,
         planPath: path.resolve(
           ctx.manifest.repositoryRoot,
-          textValue(bind.data.plan)
+          textValue(bound.plan)
         ),
         quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
         scratchDir: statePath(ctx.session, "scratch"),

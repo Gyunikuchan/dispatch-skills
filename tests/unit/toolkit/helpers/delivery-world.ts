@@ -11,7 +11,7 @@ import {
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { loadPlan } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   abandonedRef,
   candidateRef,
@@ -124,7 +124,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
       f.deps
     );
 
-    const bound = currentHashes(root, latest(foldLedger(session), "bind"));
+    const bound = currentHashes(root, binding(foldLedger(session)));
 
     await appendRecords(
       session,
@@ -338,7 +338,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
     fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
 
-    const hashes = currentHashes(root, latest(foldLedger(session), "bind"));
+    const hashes = currentHashes(root, binding(foldLedger(session)));
     const head = await git(integration, "rev-parse", "HEAD");
 
     fs.writeFileSync(

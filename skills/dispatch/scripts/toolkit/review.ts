@@ -33,7 +33,7 @@ import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import {
   CODE_TARGETS,
   classifyCodeTarget,
@@ -257,7 +257,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       ? requested
       : path.resolve(manifest.repositoryRoot, requested);
 
-  const bound = latest(fold, "bind");
+  const bound = binding(fold);
 
   const isBoundTask = (id: string) => {
     if (!bound) {

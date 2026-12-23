@@ -19,7 +19,7 @@ import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { openingSeq } from "./integration-state.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { assertVerificationClosure, latest, rowsOf } from "./records.ts";
+import { assertVerificationClosure, binding, rowsOf } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
@@ -63,7 +63,7 @@ export const verifiedReqScope = (
   }
 
   const unapplied = `increment ${increment} REQ scope not applied: `;
-  const designPath = latest(fold, "bind")?.data.design;
+  const designPath = binding(fold)?.design;
 
   if (designPath === undefined) {
     return { warning: `${unapplied}the session binds no design` };
@@ -126,7 +126,7 @@ const specIdentity = (
   const read = readSpec(readManifest(session).repositoryRoot, spec);
 
   if (read === null) {
-    const bound = latest(fold, "bind")?.data.spec;
+    const bound = binding(fold)?.spec;
 
     return refuseRecord(
       `data.spec ${spec} cannot be read; ${bound === undefined ? "no spec is bound" : `the bound spec is ${bound}`}`

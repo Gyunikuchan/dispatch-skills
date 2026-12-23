@@ -30,7 +30,7 @@ import type { LedgerTransaction } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { latest, rowsOf, validateReviewFix } from "./records.ts";
+import { binding, rowsOf, validateReviewFix } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   dataTrailers,
@@ -148,7 +148,7 @@ const task = (ctx: HandlerContext) => {
 const checkGate = (ctx: HandlerContext, fold: Fold) => {
   const checked = gate(
     fold,
-    currentHashes(ctx.manifest.repositoryRoot, latest(fold, "bind")),
+    currentHashes(ctx.manifest.repositoryRoot, binding(fold)),
     ctx.phases["plan-review"]
   );
 

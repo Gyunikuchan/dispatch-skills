@@ -93,15 +93,15 @@ import {
 } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
+import { boundPlan, checks } from "./plan-view.ts";
 import {
   completionNote,
   focusRefusal,
   pendingBriefWarnings,
   proofView,
 } from "./proof-view.ts";
-import { latest, openEscalations, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import { binding, latest, openEscalations, rowsOf } from "./records.ts";
+import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   entriesOrEmpty,
@@ -515,8 +515,7 @@ export const statusReport = async (
   fold: Fold = foldLedger(session)
 ) => {
   const level = recordedLevel(fold);
-  const bind = latest(fold, "bind");
-  const bound = bindPaths(bind?.data ?? {});
+  const bound = bindPaths(binding(fold) ?? {});
   const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
   const opening = integrationRecord(fold);
   const late = opening && lateFixView(fold, opening.seq);
@@ -702,7 +701,7 @@ export const statusReport = async (
 
   // A crash between the `confirm` append and the stamp leaves the Status line without the quote.
   const confirm = latest(fold, "confirm");
-  const specPath = bind?.data.spec;
+  const specPath = bound.spec;
 
   const warnings = [
     lite.warning,
@@ -917,11 +916,11 @@ const incrementEntry = (
 const designResume = (
   ctx: SessionScope,
   fold: Fold,
-  bind: LedgerRecord<"bind">
+  bound: BoundPaths
 ): DesignView => {
   const { manifest } = ctx;
   const { repositoryRoot } = manifest;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
+  const { hashes, bytes } = currentSnapshot(repositoryRoot, bound);
 
   const parsed =
     typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
@@ -1494,18 +1493,15 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const opened = integrationRecord(fold);
 
     if (!opened) {
-      const bind = latest(fold, "bind");
+      const bound = binding(fold);
       const { owed, followup } = owedLiteRound(session, fold);
 
-      if (boundPlanPath(fold) === undefined) {
-        if (
-          manifest.increment === undefined &&
-          bind?.data.design !== undefined
-        ) {
+      if (bound?.plan === undefined) {
+        if (manifest.increment === undefined && bound?.design !== undefined) {
           const { reason, ...rest } = await completedDesign(
             ctx,
             fold,
-            designResume(ctx, fold, bind)
+            designResume(ctx, fold, bound)
           );
 
           // The gates that hold the spec or the design come first; the owed check and the review of an accepted batch precede design approval and the increments.
@@ -1534,7 +1530,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("review-required");
       }
 
-      const current = currentHashes(manifest.repositoryRoot, bind);
+      const current = currentHashes(manifest.repositoryRoot, bound);
 
       if (gate(fold, current, ctx.phases["plan-review"]).allowed) {
         return result("baseline-pending");
@@ -1647,10 +1643,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const last = numbers.at(-1);
 
     if (last === undefined) {
-      const current = currentHashes(
-        manifest.repositoryRoot,
-        latest(fold, "bind")
-      );
+      const current = currentHashes(manifest.repositoryRoot, binding(fold));
 
       if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
         return result("gate-blocked", { evidence: "approval" });
@@ -1742,11 +1735,11 @@ export const resumeStatus = async (ctx: SessionScope) => {
     const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
     const findings = readOptional(session, evidence, isFinalizedFindings);
 
-    const bind = latest(fold, "bind");
-    const current = currentHashes(manifest.repositoryRoot, bind);
+    const bound = binding(fold);
+    const current = currentHashes(manifest.repositoryRoot, bound);
 
     if (
-      boundPlanPath(fold) === undefined ||
+      bound?.plan === undefined ||
       (current.plan ?? "") === "" ||
       (current.spec ?? "") === ""
     ) {

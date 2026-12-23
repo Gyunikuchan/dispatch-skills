@@ -11,7 +11,7 @@ import {
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -439,7 +439,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
     if (historicalRounds > 0) {
       const fold = foldLedger(f.session);
 
-      const artifacts = currentHashes(f.root, latest(fold, "bind"));
+      const artifacts = currentHashes(f.root, binding(fold));
 
       const spec = {
         path: fs.realpathSync.native(path.join(f.root, "work.spec.md")),

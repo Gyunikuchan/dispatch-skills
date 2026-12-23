@@ -30,7 +30,7 @@ import {
   clipBytes,
   SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   inputDiff,
   plannedNewPaths,
@@ -3986,10 +3986,7 @@ const reviewAndAccept = async (f: Fixture, session = f.session) => {
 
 // Edits the plan once for every session and writes the edit fields from the bound hash.
 const fixPlan = (f: Fixture) => {
-  const before = currentHashes(
-    f.root,
-    latest(foldLedger(f.session), "bind")
-  ).plan;
+  const before = currentHashes(f.root, binding(foldLedger(f.session))).plan;
 
   fs.writeFileSync(
     f.plan,

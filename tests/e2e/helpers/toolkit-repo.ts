@@ -32,7 +32,7 @@ import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts"
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
@@ -322,7 +322,7 @@ const repoAt = async (root: string, bind: boolean) => {
         },
         deps
       );
-      const bound = currentHashes(root, latest(foldLedger(target), "bind"));
+      const bound = currentHashes(root, binding(foldLedger(target)));
       await appendRecords(
         target,
         {
@@ -337,7 +337,7 @@ const repoAt = async (root: string, bind: boolean) => {
     }
 
     const approve = async () => {
-      const hashes = currentHashes(root, latest(foldLedger(target), "bind"));
+      const hashes = currentHashes(root, binding(foldLedger(target)));
       await appendRecords(
         target,
         {
@@ -773,7 +773,7 @@ export const captureIntegrationReview = (
   );
 
   fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
-  const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
+  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
   const [opened] = rowsOf(foldLedger(r.session), "integrate", "opened");
 

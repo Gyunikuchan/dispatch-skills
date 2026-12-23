@@ -17,8 +17,14 @@ import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { isPhase, latest, openEscalations, rowsOf } from "./records.ts";
-import type { Fold, Hashes, LedgerRecord } from "./records.ts";
+import {
+  binding,
+  isPhase,
+  latest,
+  openEscalations,
+  rowsOf,
+} from "./records.ts";
+import type { BoundPaths, Fold, Hashes } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
 export const HINT_MAX_BYTES = 240;
@@ -157,7 +163,7 @@ const withOwedClause = (
 };
 
 // Review rows: a completed round names its rulings file or its clean next step.
-const reviewRunHint = (value: unknown, bind: LedgerRecord<"bind">) => {
+const reviewRunHint = (value: unknown, bound: BoundPaths) => {
   if (!isRecord(value) || value["skipped"] === true) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
@@ -207,11 +213,11 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord<"bind">) => {
     );
   }
 
-  if (bind.data.plan !== undefined) {
+  if (bound.plan !== undefined) {
     return "Review clean — help status show — status show --resume --session <session>";
   }
 
-  return bind.data.design === undefined
+  return bound.design === undefined
     ? // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
       undefined
     : "Review clean — help approval — present the design for user approval";
@@ -268,7 +274,7 @@ export const stepHint = ({
   }
 
   // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
-  const bind = latest(fold, "bind");
+  const bound = binding(fold);
 
   const step = isRecord(result.value) ? result.value["confirm"] : undefined;
 
@@ -278,13 +284,13 @@ export const stepHint = ({
       : action === "lint run" && isRecord(step) && step["deduped"] === false) &&
     last?.kind === "confirm" &&
     last.by === "user" &&
-    !bind
+    !bound
   ) {
     return SCOPE_ROUND;
   }
 
   // Row 5: bind precedes review and implementation hints.
-  if (!bind) {
+  if (!bound) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
@@ -297,23 +303,19 @@ export const stepHint = ({
 
   // Review rows precede the bind-review and task rows; no row means no hint.
   if (action === "review run") {
-    return reviewRunHint(result.value, bind);
+    return reviewRunHint(result.value, bound);
   }
 
   // Row 7: freshly appended non-deduped plan/design bind after level selection, with no subsequent approval or ruling.
-  const boundTarget: unknown =
-    last?.kind === "bind"
-      ? // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan path falls through to the design path.
-        last.data?.plan || last.data?.design
-      : undefined;
+  const boundTarget =
+    last?.kind === "bind" ? (last.data.plan ?? last.data.design) : undefined;
 
   if (
     action === "ledger append" &&
     !deduped &&
     latest(fold, "level") &&
     last?.kind === "bind" &&
-    typeof boundTarget === "string" &&
-    boundTarget.length > 0 &&
+    boundTarget !== undefined &&
     !fold.records.some(
       (record) =>
         (record.kind === "approval" || record.kind === "ruling") &&
@@ -331,11 +333,11 @@ export const stepHint = ({
 
   // Row 8b: a fresh approval starts the writer for a bound plan, or the increment seeding for a design-only bind.
   if (action === "ledger append" && last?.kind === "approval") {
-    if (bind.data.plan !== undefined) {
+    if (bound.plan !== undefined) {
       return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
     }
 
-    if (bind.data.design !== undefined) {
+    if (bound.design !== undefined) {
       return "Seed increments — help status show — status show --resume --session <session>";
     }
   }
@@ -343,7 +345,7 @@ export const stepHint = ({
   // Row 9: bound plan and opened integration worktree precede implementation hints.
   const integration = integrationRecord(fold);
 
-  if (bind?.data.plan === undefined || integration === undefined) {
+  if (bound.plan === undefined || integration === undefined) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }

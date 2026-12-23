@@ -42,7 +42,7 @@ import {
   writeResult,
 } from "./output.ts";
 import type { ToolResult } from "./output.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 
 const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
   Array.from(FLAG_GRAMMAR, ([flag, { type, multiple }]) => [
@@ -372,10 +372,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
       try {
         const fold = outcome.postFold ?? foldLedger(session);
 
-        const current = currentHashes(
-          manifest.repositoryRoot,
-          latest(fold, "bind")
-        );
+        const current = currentHashes(manifest.repositoryRoot, binding(fold));
 
         hint = stepHint({
           fold,

@@ -11,7 +11,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -38,7 +38,7 @@ const reviewed = (r: CheckRepo, head: string) => {
   const { records } = foldLedger(r.session);
 
   const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
-  const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
+  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
   const { base } = defined(
     integrationRecord(foldLedger(r.session)),

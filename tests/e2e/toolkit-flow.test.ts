@@ -10,8 +10,8 @@ import {
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
+  binding,
   isPhase,
-  latest,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
@@ -278,10 +278,7 @@ describe("toolkit session flow", () => {
 
       const brief = fs.readFileSync(briefRel, "utf-8");
 
-      const hashes = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
       const kinds = [
         ["spec", "Governing spec"],
@@ -323,10 +320,7 @@ describe("toolkit session flow", () => {
 
       assert.equal(created.exit, 0);
 
-      const before = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const before = currentHashes(f.root, binding(foldLedger(f.session)));
 
       fs.writeFileSync(
         path.join(f.root, "work.plan.md"),
@@ -337,10 +331,7 @@ describe("toolkit session flow", () => {
         )
       );
 
-      const after = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const after = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.edit({
         artifact: "plan",
@@ -416,20 +407,14 @@ describe("toolkit session flow", () => {
 
       assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
-      const bound = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const bound = currentHashes(f.root, binding(foldLedger(f.session)));
 
       fs.appendFileSync(
         path.join(f.root, "work.plan.md"),
         "\nIntent changed.\n"
       );
 
-      const changed = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const changed = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.edit({
         artifact: "plan",

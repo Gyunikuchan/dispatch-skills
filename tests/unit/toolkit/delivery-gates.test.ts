@@ -21,7 +21,7 @@ import {
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
@@ -297,7 +297,7 @@ const build = async (plan = PLAN) => {
 
   await append("bind", "bind", { spec: "s.spec.md", plan: "p.plan.md" });
 
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await append("level", "level", { level: "low" });
   await append("confirm", "confirm", { spec: hashes.spec }, "user");
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {

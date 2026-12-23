@@ -27,7 +27,7 @@ import {
 } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
@@ -59,15 +59,15 @@ const isReadableFile = (file: string) => {
 const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
-  const bind = latest(fold, "bind");
-  const designFile = bind?.data.design;
-  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
+  const bound = binding(fold);
+  const designFile = bound?.design;
+  const { hashes, bytes } = currentSnapshot(repositoryRoot, bound);
 
   const parsed =
     typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
 
   if (
-    bind === undefined ||
+    bound === undefined ||
     designFile === undefined ||
     typeof bytes.spec !== "string" ||
     parsed === null ||
@@ -141,7 +141,7 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   return {
     fold,
-    specFile: bind.data.spec,
+    specFile: bound.spec,
     designFile,
     design,
     row,

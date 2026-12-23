@@ -9,6 +9,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -182,10 +183,7 @@ describe("integrate steps on the Git model", () => {
       await r.level();
       await candidate(r);
 
-      const bind = defined(
-        foldLedger(r.session).records.find((record) => record.kind === "bind"),
-        "bind record"
-      );
+      const bind = binding(foldLedger(r.session));
 
       const hashes = currentHashes(r.root, bind);
 
@@ -264,15 +262,7 @@ describe("integrate steps on the Git model", () => {
 
       assert.equal(aborted.exit, 0);
 
-      const hashes = currentHashes(
-        r.root,
-        defined(
-          foldLedger(r.session).records.find(
-            (record) => record.kind === "bind"
-          ),
-          "bind record"
-        )
-      );
+      const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
       await r.edit({
         artifact: "plan",

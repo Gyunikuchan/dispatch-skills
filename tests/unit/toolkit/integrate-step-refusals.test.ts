@@ -18,7 +18,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { TEST_CLEANUP_DATA } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
@@ -86,8 +86,7 @@ const bound = async () => {
     f.deps
   );
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const append = async (kind: string, quote: string, data: JsonObject) => {
     await appendRecords(

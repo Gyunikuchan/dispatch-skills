@@ -137,13 +137,11 @@ const readSeedSource = (
   const bind = latest(fold, "bind");
   const level = latest(fold, "level");
   const confirm = latest(fold, "confirm");
-  const spec = bind?.data.spec;
   const designPath = bind?.data.design;
 
   if (
     bind === undefined ||
-    typeof spec !== "string" ||
-    typeof designPath !== "string" ||
+    designPath === undefined ||
     level === undefined ||
     !levelGate(fold).allowed
   ) {
@@ -156,7 +154,7 @@ const readSeedSource = (
 
   const { hashes, bytes } = currentSnapshot(
     designManifest.repositoryRoot,
-    bind
+    bind.data
   );
 
   if (confirm?.by !== "user" || !confirmGate(fold, hashes.spec).allowed) {
@@ -237,21 +235,21 @@ const readSeedSource = (
       kind: "bind",
       key: bind.key,
       by: bind.by,
-      data: { spec, design: designPath },
+      data: { spec: bind.data.spec, design: designPath },
     },
     {
       kind: "level",
       key: level.key,
       by: level.by,
       ...(level.quote !== undefined && { quote: level.quote }),
-      data: { level: level.data.level ?? null },
+      data: { level: level.data.level },
     },
     {
       kind: "confirm",
       key: confirm.key,
       by: confirm.by,
       ...(confirm.quote !== undefined && { quote: confirm.quote }),
-      data: { spec: confirm.data.spec ?? null },
+      data: { spec: confirm.data.spec },
     },
   ];
 

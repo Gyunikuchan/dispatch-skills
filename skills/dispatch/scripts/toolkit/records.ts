@@ -1,10 +1,10 @@
 import path from "node:path";
 
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isRecord } from "../lib/json.ts";
+import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { isUserLevel, LEVELS } from "../lib/level.ts";
-import { ARTIFACT_KINDS } from "./artifacts.ts";
+import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { CONCERN_ID, GRADES } from "./claim-table.ts";
 import {
@@ -161,9 +161,6 @@ const seq = check(
   "a non-negative integer",
   (value): value is number => isInteger(value) && value >= 0
 );
-
-const isPositiveInteger = (value: unknown): value is number =>
-  isInteger(value) && value > 0;
 
 const launch = check("a positive ledger seq", isPositiveInteger);
 const positive = check("a positive integer", isPositiveInteger);
@@ -1153,6 +1150,20 @@ export function rowsOf(
 /** The newest record of kind `K` in the fold. */
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
   fold.records.findLast((record) => isKind(record, kind));
+
+/** The bound paths; the registry proves each one a non-blank string. */
+export type BoundPaths = Readonly<Partial<Record<ArtifactKind, string>>>;
+
+/** The newest `bind`: its bound paths, and the hash of each file when it was bound. */
+export const binding = (fold: Fold) => latest(fold, "bind")?.data;
+
+/** The artifact kinds that the data of a `bind` or an approval names. */
+export const artifactKinds = (bound: BoundPaths) =>
+  Object.keys(bound).filter(isArtifactKind);
+
+/** The newest ruling on a subject. */
+export const latestRuling = (fold: Fold, subject: string) =>
+  rowsOf(fold, "ruling").findLast((row) => row.data.subject === subject)?.data;
 
 /** The newest escalation record per id, in first-seen id order. */
 export const latestEscalations = (records: readonly LedgerRecord[]) => {

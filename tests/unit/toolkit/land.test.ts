@@ -13,7 +13,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
@@ -123,7 +123,7 @@ const integrated = async (r: CheckRepo, files: Files) => {
 const reviewed = async (r: CheckRepo) => {
   const fold = foldLedger(r.session);
   const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
-  const hashes = currentHashes(r.root, latest(fold, "bind"));
+  const hashes = currentHashes(r.root, binding(fold));
 
   const { base } = defined(integrationRecord(fold), "opened").data;
 
@@ -417,7 +417,7 @@ describe("worktree land on the Git model", () => {
 
       const { plan } = currentHashes(
         r.root,
-        defined(latest(foldLedger(r.session), "bind"), "bind")
+        defined(binding(foldLedger(r.session)), "bind")
       );
 
       await r.edit({

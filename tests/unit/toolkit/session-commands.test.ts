@@ -23,6 +23,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
+  binding,
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -138,7 +139,7 @@ const seedRepo = async (
     data: { level },
   });
 
-  const hashes = currentHashes(root, latest(foldLedger(design), "bind"));
+  const hashes = currentHashes(root, binding(foldLedger(design)));
 
   await append({
     kind: "confirm",
@@ -256,15 +257,18 @@ test("seeding creates the increment session with verbatim bind, level and confir
       objective: "Design increment I01 of work.design.md",
     });
 
-    const [bind, level, confirm, ...rest] = r.records(seeded.path);
+    const [, level, confirm, ...rest] = r.records(seeded.path);
     const design = r.records(r.design);
     assert.deepEqual(rest, []);
-    const source = defined(design[0]);
-    const stored = defined(bind);
-    assert.deepEqual(bindPaths(stored.data), bindPaths(source.data));
+    const sourcePaths = bindPaths(defined(binding(foldLedger(r.design))));
+
+    assert.deepEqual(
+      bindPaths(defined(binding(foldLedger(seeded.path)))),
+      sourcePaths
+    );
 
     // The child bind records the file hashes of the seed time.
-    const bound = currentHashes(r.root, source);
+    const bound = currentHashes(r.root, sourcePaths);
     assert.deepEqual(
       defined(latest(foldLedger(seeded.path), "bind")).data.hashes,
       {
@@ -307,9 +311,7 @@ test("reusing a seeded session after a recorded design edit refuses nothing", as
     const designFile = path.join(r.root, "work.design.md");
 
     const designHash = () =>
-      defined(
-        currentHashes(r.root, latest(foldLedger(r.design), "bind")).design
-      );
+      defined(currentHashes(r.root, binding(foldLedger(r.design))).design);
 
     const before = designHash();
     const source = fs.readFileSync(designFile, "utf-8");
@@ -350,7 +352,7 @@ const editSpec = async (
   { cls = "non-intent", record = true } = {}
 ) => {
   const specHash = () =>
-    defined(currentHashes(r.root, latest(foldLedger(r.design), "bind")).spec);
+    defined(currentHashes(r.root, binding(foldLedger(r.design))).spec);
 
   const before = specHash();
   fs.writeFileSync(path.join(r.root, "mission.spec.md"), content);
@@ -384,7 +386,7 @@ const editKeys = (session: string) =>
 const specGate = (r: SeedRepo, session: string) =>
   confirmGate(
     foldLedger(session),
-    currentHashes(r.root, latest(foldLedger(r.design), "bind")).spec
+    currentHashes(r.root, binding(foldLedger(r.design))).spec
   ).allowed;
 
 test("a new increment takes the recorded spec edits and passes the confirmation gate", async () => {

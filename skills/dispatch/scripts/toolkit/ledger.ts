@@ -16,12 +16,7 @@ import {
 import { readManifest } from "../lib/session.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
 import type { PhasePolicy } from "../policy/roster.ts";
-import {
-  artifactHash,
-  artifactKind,
-  isArtifactKind,
-  readSpec,
-} from "./artifacts.ts";
+import { artifactHash, artifactKind, readSpec } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { normalizeBindPath } from "./bind-path.ts";
 import { loadRejections, pendingRejectionWarnings } from "./confirmations.ts";
@@ -56,11 +51,13 @@ import { integrationCheckout, lateFixes } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
 import {
+  artifactKinds,
+  binding,
   defaultKey,
   isKind,
   isPhase,
@@ -71,7 +68,13 @@ import {
   validateRecord,
   VERIFICATION_APPENDED,
 } from "./records.ts";
-import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
+import type {
+  BoundPaths,
+  Fold,
+  Hashes,
+  LedgerRecord,
+  RecordInput,
+} from "./records.ts";
 import {
   finishedPlanRound,
   readStored,
@@ -114,18 +117,12 @@ export const foldLedger = (session: string): Fold => {
   return { records, lastSeq: records.at(-1)?.seq ?? 0 };
 };
 
-export const currentSnapshot = (root: string, bind: unknown) => {
+export const currentSnapshot = (root: string, bound: BoundPaths = {}) => {
   const hashes: Hashes = {};
   const bytes: Hashes = {};
-  const data = isRecord(bind) && "data" in bind ? bind["data"] : bind;
 
-  for (const [kind, file] of Object.entries(isRecord(data) ? data : {})) {
-    if (!isArtifactKind(kind)) {
-      continue;
-    }
-
-    const source =
-      typeof file === "string" ? readRepositoryFile(root, file) : null;
+  for (const kind of artifactKinds(bound)) {
+    const source = readRepositoryFile(root, bound[kind] ?? "");
 
     bytes[kind] = source;
     hashes[kind] = source === null ? null : artifactHash(kind, source);
@@ -134,14 +131,12 @@ export const currentSnapshot = (root: string, bind: unknown) => {
   return { bytes, hashes };
 };
 
-export const currentHashes = (root: string, bind: unknown) =>
-  currentSnapshot(root, bind).hashes;
+export const currentHashes = (root: string, bound?: BoundPaths) =>
+  currentSnapshot(root, bound).hashes;
 
-/** The artifact-path entries of bind data; `hashes` is stored metadata, not a bound path. */
-export const bindPaths = (data: JsonObject): JsonObject =>
-  Object.fromEntries(
-    Object.entries(data).filter(([kind]) => isArtifactKind(kind))
-  );
+/** The bound paths alone, so a comparison ignores the stored `hashes`. */
+export const bindPaths = (bound: BoundPaths): BoundPaths =>
+  Object.fromEntries(artifactKinds(bound).map((kind) => [kind, bound[kind]]));
 
 /** The bind with the canonical hash of each bound file at bind time, so the first edit derives `before` from them; an unreadable file gets none, so every kind is optional. */
 export const withBindHashes = <T extends { data: JsonObject }>(
@@ -491,7 +486,7 @@ const checkWaiver = (
 /** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
 const deviationWarnings = (session: string, fold: Fold, subject: string) => {
   const req = DEVIATION_SUBJECT.parse(subject)?.["req"] ?? "";
-  const spec = latest(fold, "bind")?.data.spec;
+  const spec = binding(fold)?.spec;
 
   if (spec === undefined) {
     return [`deviation ${req} not verified: no spec is bound`];
@@ -739,7 +734,7 @@ const checkDelegatedApproval = (
   session: string,
   root: string,
   fold: Fold,
-  bind: LedgerRecord<"bind">,
+  bound: BoundPaths,
   approval: RecordInput<"approval">,
   hashes: Hashes
 ) => {
@@ -781,13 +776,13 @@ const checkDelegatedApproval = (
     );
   }
 
-  const plan = repositoryFile(root, present(bind.data.plan, "the bound plan"));
+  const plan = repositoryFile(root, present(bound.plan, "the bound plan"));
 
   if (plan === undefined) {
     throw delegationRefusal("the bound plan is not a repository file");
   }
 
-  const lint = lintArtifact(plan, { repositoryRoot: root, fold, bind });
+  const lint = lintArtifact(plan, { repositoryRoot: root, binding: bound });
 
   if (lint.errors.length > 0) {
     throw delegationRefusal(
@@ -815,7 +810,7 @@ const prepareRecord = (
   session: string,
   fold: Fold,
   input: unknown,
-  binding: TreeBinding | null = null,
+  treeBinding: TreeBinding | null = null,
   checkBind?: BindCheck
 ): PreparedRecord => {
   // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
@@ -833,7 +828,7 @@ const prepareRecord = (
     (isKind(validated, "ruling") &&
       INSPECTION_SUBJECT.has(validated.data.subject));
 
-  if (judged && binding?.dirty === true) {
+  if (judged && treeBinding?.dirty === true) {
     refuse(
       "integration-dirty",
       `${manual ? "manual-complete" : "inspection ruling"} refused: the integration checkout holds uncommitted work; commit or discard it, then record the decision on the tree that was judged`
@@ -841,7 +836,7 @@ const prepareRecord = (
   }
 
   const record = judged
-    ? stampTree(validated, binding?.tree ?? null)
+    ? stampTree(validated, treeBinding?.tree ?? null)
     : validated;
 
   const key = record.key ?? defaultKey(record);
@@ -890,12 +885,11 @@ const prepareRecord = (
         )
       : [];
 
-  const bind = latest(fold, "bind");
-  const bound = bindPaths(bind?.data ?? {});
+  const bound = binding(fold);
 
   if (record.kind === "bind") {
-    for (const [kind, file] of Object.entries(record.data)) {
-      const relative = textValue(file);
+    for (const kind of artifactKinds(record.data)) {
+      const relative = record.data[kind] ?? "";
 
       if (
         artifactKind(relative) !== kind ||
@@ -909,7 +903,7 @@ const prepareRecord = (
   }
 
   if (record.kind === "approval") {
-    if (!bind) {
+    if (!bound) {
       throw new ToolError(
         1,
         "invalid-record",
@@ -917,15 +911,11 @@ const prepareRecord = (
       );
     }
 
-    const hashes = currentHashes(root, bind);
-    const artifacts = Object.keys(bound).toSorted();
+    const hashes = currentHashes(root, bound);
+    const artifacts = artifactKinds(bound).toSorted();
 
-    const approved: JsonObject = record.data;
-
-    // `allIncrements` and `delegatedFrom` are fields of the approval, never artifact hashes.
-    const approvedArtifacts = Object.keys(approved)
-      .filter((field) => field !== "allIncrements" && field !== "delegatedFrom")
-      .toSorted();
+    const approved = record.data;
+    const approvedArtifacts = artifactKinds(approved).toSorted();
 
     if (
       stableValue(artifacts) !== stableValue(approvedArtifacts) ||
@@ -934,8 +924,8 @@ const prepareRecord = (
           !approvalChain(
             fold,
             artifact,
-            textValue(approved[artifact]),
-            isArtifactKind(artifact) ? hashes[artifact] : undefined
+            approved[artifact] ?? "",
+            hashes[artifact]
           ).allowed
       )
     ) {
@@ -952,12 +942,12 @@ const prepareRecord = (
       );
     }
 
-    checkDelegatedApproval(session, root, fold, bind, record, hashes);
+    checkDelegatedApproval(session, root, fold, bound, record, hashes);
   }
 
-  if (record.kind === "edit" && !Object.hasOwn(bound, record.data.artifact)) {
-    const boundKinds = Object.keys(bound).toSorted();
-    const boundSummary = boundKinds.length ? boundKinds.join(", ") : "none";
+  if (record.kind === "edit" && bound?.[record.data.artifact] === undefined) {
+    const kinds = artifactKinds(bound ?? {}).toSorted();
+    const boundSummary = kinds.length ? kinds.join(", ") : "none";
     throw new ToolError(
       1,
       "invalid-record",
@@ -1040,7 +1030,7 @@ const commitBatch = async (
   options: AppendRecordsOptions & { external?: boolean } = {}
 ) => {
   // One read serves the batch: an inspection or a user decision binds the tree that evidence binds to at this append.
-  const binding = items.some(
+  const treeBinding = items.some(
     (item) => isManualComplete(item) || isInspectionRuling(item)
   )
     ? await integrationHeadTree(session, fold, deps)
@@ -1060,7 +1050,7 @@ const commitBatch = async (
       session,
       working,
       item,
-      binding,
+      treeBinding,
       options.checkBind
     );
 
@@ -1337,8 +1327,7 @@ export const gate = (
   }
 
   const approval = latest(fold, "approval");
-  const bind = latest(fold, "bind");
-  const artifacts = Object.keys(bind ? bindPaths(bind.data) : current);
+  const artifacts = artifactKinds(binding(fold) ?? {});
 
   if (
     !approval ||
@@ -1347,14 +1336,14 @@ export const gate = (
     return { allowed: false, reason: "missing-approval" };
   }
 
-  const approved: JsonObject = approval.data;
+  const approved = approval.data;
 
   for (const artifact of artifacts) {
     const chain = approvalChain(
       fold,
       artifact,
-      textValue(approved[artifact]),
-      isArtifactKind(artifact) ? current[artifact] : undefined,
+      approved[artifact] ?? "",
+      current[artifact],
       approval.seq
     );
 

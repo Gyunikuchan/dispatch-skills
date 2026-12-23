@@ -8,7 +8,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -82,17 +82,17 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       }
     );
 
-    const binding = {
+    const bindInput = {
       kind: "bind",
       key: "bind",
       by: "orchestrator",
       data: { spec: "s.spec.md", plan: "p.plan.md" },
     };
 
-    const callResult = await call(binding);
+    const callResult = await call(bindInput);
 
     assert.equal(callResult.exit, 0);
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await assert.rejects(
       add(
         "approval",
@@ -106,7 +106,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     f.artifact("d.design.md", "design");
 
     const addResult = await add("bind", {
-      ...binding.data,
+      ...bindInput.data,
       design: "d.design.md",
     });
 
@@ -115,7 +115,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       add("approval", hashes, { by: "user", quote: "yes" }),
       { reason: "approval-stale" }
     );
-    const addResult2 = await add("bind", binding.data);
+    const addResult2 = await add("bind", bindInput.data);
 
     assert.ok(addResult2.seq > 0);
     await assert.rejects(
@@ -181,7 +181,7 @@ test("a plan-and-design bind keeps requiring an approval of all three artifacts"
       design: "d.design.md",
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     const user = { by: "user", quote: "yes" };
 
     for (const omitted of ["spec", "plan", "design"] as const) {

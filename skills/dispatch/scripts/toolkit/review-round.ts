@@ -88,7 +88,7 @@ import {
   designContextSection,
   reviewPrompt,
 } from "./prompts.ts";
-import { ceilingOptions, latest, rowsOf } from "./records.ts";
+import { binding, ceilingOptions, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import {
   captureReviewTarget,
@@ -191,7 +191,7 @@ const reviewWarning = async (
 ) => {
   if (
     target === "worktree" &&
-    latest(fold, "bind")?.data.plan !== undefined &&
+    binding(fold)?.plan !== undefined &&
     integratedTasks(fold).length > 0
   ) {
     return "implement code review targets integration, not worktree";
@@ -1132,13 +1132,9 @@ const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
     return [];
   }
 
-  const fold = cache.fold();
-  const bind = latest(fold, "bind");
-
   return assertLintClean(artifact, {
     repositoryRoot: manifest.repositoryRoot,
-    fold,
-    ...(bind && { bind }),
+    binding: binding(cache.fold()),
   });
 };
 
@@ -1465,7 +1461,7 @@ const fanOutRound = async (
 
   const nativeFailures = ctx.nativeFailures ?? [];
 
-  const bind = latest(cache.fold(), "bind");
+  const bound = binding(cache.fold());
   const requestsBySlot = new Map<string, RejectionRequest[]>();
 
   for (const request of round.requests ?? []) {
@@ -1489,7 +1485,7 @@ const fanOutRound = async (
   // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
   const read = repositoryReader(manifest.repositoryRoot);
 
-  const boundPlan = bind?.data.plan;
+  const boundPlan = bound?.plan;
 
   let planSource: string | null = null;
 
@@ -1502,7 +1498,7 @@ const fanOutRound = async (
   const designContext =
     kind === "design"
       ? ""
-      : designContextSection(planSource, read, bind?.data.design);
+      : designContextSection(planSource, read, bound?.design);
 
   const packet = readTextIfPresent(reviewPacketFile(fanoutDir)) ?? "";
 

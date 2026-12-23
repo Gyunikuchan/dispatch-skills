@@ -15,7 +15,7 @@ import {
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  latest,
+  binding,
   rowsOf as foldedRows,
 } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -204,7 +204,7 @@ export const checkRepo = async (
     f.deps
   );
 
-  const bound = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const bound = currentHashes(f.root, binding(foldLedger(f.session)));
 
   await appendRecords(
     f.session,

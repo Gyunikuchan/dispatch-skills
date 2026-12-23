@@ -13,7 +13,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -139,10 +139,7 @@ const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
 
 // Edits the plan and writes the edit fields from the bound hash.
 const fixPlan = (f: Repo, g: Second) => {
-  const before = currentHashes(
-    f.root,
-    latest(foldLedger(g.session), "bind")
-  ).plan;
+  const before = currentHashes(f.root, binding(foldLedger(g.session))).plan;
 
   fs.writeFileSync(
     planFile(f),

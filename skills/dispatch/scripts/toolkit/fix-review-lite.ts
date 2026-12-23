@@ -56,7 +56,8 @@ import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { artifactSections } from "./prompts.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
+import { boundReviews } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
@@ -153,18 +154,12 @@ export interface OwedLiteResult {
 
 /** The bound plan, else the bound design, as an absolute path with its review kind; undefined when the latest bind names neither. */
 const boundArtifact = (session: string, fold: Fold) => {
-  const { plan, design } = latest(fold, "bind")?.data ?? {};
-  const target = plan ?? design;
+  const [first] = boundReviews(
+    binding(fold),
+    readManifest(session).repositoryRoot
+  );
 
-  if (target !== undefined) {
-    return {
-      kind: plan === undefined ? "design" : "plan",
-      artifact: path.resolve(readManifest(session).repositoryRoot, target),
-    } as const;
-  }
-
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the bound and unbound branches.
-  return undefined;
+  return first;
 };
 
 /** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity; a round 1 with no saved cap admits nothing, so its fixes stay owed. */
@@ -214,8 +209,7 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
     return {};
   }
 
-  const { artifact } = bound;
-  const review = reviewId(bound.kind, artifact);
+  const { artifact, review } = bound;
   const reviewDir = reviewDirectory(session, review);
   const round = latestArtifactRound(reviewDir, artifact);
 

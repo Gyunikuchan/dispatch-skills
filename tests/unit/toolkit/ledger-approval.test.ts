@@ -16,7 +16,10 @@ import {
   gate,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  binding,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
@@ -94,8 +97,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
     });
     await add("level", { level: "low" });
 
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     await add(
       "confirm",
@@ -361,7 +363,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
     const verdict = () => {
       const fold = foldLedger(f.session);
 
-      return gate(fold, currentHashes(f.root, latest(fold, "bind")), undefined);
+      return gate(fold, currentHashes(f.root, binding(fold)), undefined);
     };
 
     for (const kind of kinds) {
@@ -376,10 +378,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
 
     assert.equal(appendRecordResult.seq > 0, true);
 
-    const approved = currentHashes(
-      f.root,
-      latest(foldLedger(f.session), "bind")
-    );
+    const approved = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await appendRecords(
       f.session,
@@ -410,7 +409,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
     }
 
     assert.deepEqual(
-      currentHashes(f.root, latest(foldLedger(f.session), "bind")),
+      currentHashes(f.root, binding(foldLedger(f.session))),
       approved
     );
     assert.deepEqual(verdict(), { allowed: true });
@@ -450,8 +449,7 @@ const boundPlan = async () => {
       f.deps
     );
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const edit = async (
     before: string,
@@ -805,8 +803,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
       design: "strategy.design.md",
     });
 
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     const { spec } = hashes();
     await add("confirm", { spec: defined(spec) }, user);
@@ -1038,7 +1035,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
   ) => await appendRecords(session, record, f.deps);
 
   const hashesOf = (session: string) =>
-    currentHashes(root, latest(foldLedger(session), "bind"));
+    currentHashes(root, binding(foldLedger(session)));
 
   await append(parent, {
     kind: "bind",

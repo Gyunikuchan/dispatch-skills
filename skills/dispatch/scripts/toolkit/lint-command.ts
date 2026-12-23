@@ -5,6 +5,7 @@ import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
+import type { ArtifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
 import { reviewId } from "./domain/ids.ts";
 import { specStatusLine, withSpecApproval } from "./domain/spec.ts";
@@ -23,7 +24,7 @@ import {
 } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import { latest, rowsOf, validateRecord } from "./records.ts";
+import { binding, rowsOf, validateRecord } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import {
   listRounds,
@@ -34,21 +35,28 @@ import {
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
-/** The artifact hash that the latest completed round of a review snapshotted as its target; a round is complete once its `findings.json` exists. */
-const reviewedTarget = (session: string, review: string) => {
+/** The rounds of a review that hold a `findings.json`, oldest first. */
+const completedRounds = (session: string, review: string) => {
   const directory = reviewDirectory(session, review);
 
-  for (const { name, number } of listRounds(directory).toReversed()) {
-    const round = reviewRoundDirectory(directory, number);
+  return listRounds(directory)
+    .map(({ name, number }) => ({
+      name,
+      directory: reviewRoundDirectory(directory, number),
+    }))
+    .filter((round) => fs.existsSync(reviewFindingsFile(round.directory)));
+};
 
-    if (!fs.existsSync(reviewFindingsFile(round))) {
-      continue;
-    }
-
+/** The artifact hash that the latest completed round of a review snapshotted as its target. */
+const reviewedTarget = (session: string, review: string) => {
+  for (const { name, directory } of completedRounds(
+    session,
+    review
+  ).toReversed()) {
     let stored: Round | null;
 
     try {
-      stored = readRound(round);
+      stored = readRound(directory);
     } catch (error) {
       // A corrupt round snapshots nothing; the next older round decides.
       if (error instanceof ToolError && error.reason === "review-corrupt") {
@@ -76,12 +84,33 @@ const sameFile = (left: string, right: string) => {
   }
 };
 
-// NOTE: a bound plan or design lints against its governing spec, so an omitted requirement fails the plain lint like the edit path.
-const lintBound = (fold: Fold, file: string, repositoryRoot: string) => {
-  const bind = latest(fold, "bind");
+/** The hash of a bound artifact that a row puts on record. */
+const hashOnRecord = (row: LedgerRecord, artifact: ArtifactKind) => {
+  if (row.kind === "bind") {
+    return row.data.hashes?.[artifact];
+  }
 
-  return lintArtifact(file, { repositoryRoot, fold, ...(bind && { bind }) });
+  if (row.kind === "edit") {
+    return row.data.artifact === artifact ? row.data.after : undefined;
+  }
+
+  if (row.kind === "approval") {
+    return row.data[artifact];
+  }
+
+  return row.kind === "confirm" && artifact === "spec"
+    ? row.data.spec
+    : undefined;
 };
+
+const newestHash = (rows: readonly LedgerRecord[], artifact: ArtifactKind) =>
+  rows
+    .map((row) => hashOnRecord(row, artifact))
+    .findLast((hash) => hash !== undefined);
+
+// NOTE: a bound plan or design lints against its governing spec, so an omitted requirement fails the plain lint like the edit path.
+const lintBound = (fold: Fold, file: string, repositoryRoot: string) =>
+  lintArtifact(file, { repositoryRoot, binding: binding(fold) });
 
 const appendLintEdit = async (
   session: string,
@@ -98,7 +127,7 @@ const appendLintEdit = async (
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
   await withLedger(session, deps, async (tx) => {
     const { repositoryRoot } = readManifest(session);
-    const bind = latest(tx.fold, "bind");
+    const current = binding(tx.fold);
     const value = lintBound(tx.fold, artifactPath, repositoryRoot);
 
     if (value.errors.length) {
@@ -107,7 +136,7 @@ const appendLintEdit = async (
 
     const { kind: artifact, hash: after } = value;
 
-    const bound = artifact === "context" ? undefined : bind?.data[artifact];
+    const bound = artifact === "context" ? undefined : current?.[artifact];
 
     if (artifact === "context" || bound === undefined) {
       throw new ToolError(
@@ -176,23 +205,13 @@ const appendLintEdit = async (
     }
 
     // The latest-sequenced of the previous edit, an approval and a confirmation starts the next edit.
-    const headOf = (row: LedgerRecord) => {
-      if (row.kind === "edit") {
-        return row === previous ? row.data.after : undefined;
-      }
-
-      if (row.kind === "approval") {
-        return row.data[artifact];
-      }
-
-      return row.kind === "confirm" && artifact === "spec"
-        ? row.data.spec
-        : undefined;
-    };
-
-    const head = tx.fold.records
-      .map(headOf)
-      .findLast((hash) => hash !== undefined);
+    const head = newestHash(
+      tx.fold.records.filter(
+        (row) =>
+          row.kind !== "bind" && (row.kind !== "edit" || row === previous)
+      ),
+      artifact
+    );
 
     // The first source that exists decides `before`: the chain head, else what the latest completed review round saw, else the hash stored when the path was bound.
     const review = reviewId(artifact, boundPath);
@@ -200,7 +219,7 @@ const appendLintEdit = async (
     const snapshot =
       head === undefined ? reviewedTarget(session, review) : undefined;
 
-    const bindHash = bind?.data.hashes?.[artifact];
+    const bindHash = current?.hashes?.[artifact];
 
     const source = [
       { hash: head, label: `the ${artifact} chain head ${head}` },
@@ -290,21 +309,13 @@ const checkLintFlags = (
   }
 };
 
-const planReviewed = (session: string, plan: string) => {
-  const directory = reviewDirectory(session, reviewId("plan", plan));
-
-  return listRounds(directory).some(({ number }) =>
-    fs.existsSync(reviewFindingsFile(reviewRoundDirectory(directory, number)))
-  );
-};
-
 /** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
 const planLock = (fold: Fold, session: string, plan: string) => {
   if (rowsOf(fold, "approval").some((row) => Object.hasOwn(row.data, "plan"))) {
     return "the session holds a plan approval";
   }
 
-  return planReviewed(session, plan)
+  return completedRounds(session, reviewId("plan", plan)).length > 0
     ? "a review round of the plan is complete"
     : undefined;
 };
@@ -330,24 +341,14 @@ const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
 const refuse = (message: string) =>
   new ToolError(1, "invalid-input", `--confirm ${message}`);
 
-// A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind (a confirm repeats one of them); a bind with none refuses.
-const specHashOf = (row: LedgerRecord) => {
-  if (row.kind === "bind") {
-    return row.data.hashes?.spec;
-  }
-
-  if (row.kind === "edit") {
-    return row.data.artifact === "spec" ? row.data.after : undefined;
-  }
-
-  return row.kind === "approval" ? row.data.spec : undefined;
-};
-
+/** A user gate covers only recorded text: the newest bind hash, edit `after` or approval since the bind. A confirm repeats one of them, so it is no source; a bind with none refuses. */
 const recordedSpecHash = (fold: Fold) =>
-  fold.records
-    .filter((row) => row.seq >= (latest(fold, "bind")?.seq ?? Infinity))
-    .map(specHashOf)
-    .findLast((hash) => hash !== undefined);
+  newestHash(
+    fold.records
+      .slice(fold.records.findLastIndex((row) => row.kind === "bind"))
+      .filter((row) => row.kind !== "confirm"),
+    "spec"
+  );
 
 // NOTE: the ledger append comes first, so a crash before the stamp leaves the ledger authoritative and a rerun with the same quote completes the stamp. The first confirm precedes any bind, since a bind needs a plan or design.
 const confirmSpec = async (
@@ -362,14 +363,12 @@ const confirmSpec = async (
   const { repositoryRoot } = ctx.manifest;
 
   return await withLedger(ctx.session, ctx.deps, async (tx) => {
-    const bind = latest(tx.fold, "bind");
-    const bound = bind?.data.spec;
+    const bound = binding(tx.fold)?.spec;
 
     if (
-      bind === undefined
+      bound === undefined
         ? artifactKind(artifactPath) !== "spec"
-        : typeof bound !== "string" ||
-          !sameFile(path.resolve(repositoryRoot, bound), artifactPath)
+        : !sameFile(path.resolve(repositoryRoot, bound), artifactPath)
     ) {
       throw refuse("applies only to the bound spec, or a spec before any bind");
     }
@@ -380,7 +379,7 @@ const confirmSpec = async (
       return { value };
     }
 
-    if (bind && recordedSpecHash(tx.fold) !== value.hash) {
+    if (bound !== undefined && recordedSpecHash(tx.fold) !== value.hash) {
       throw refuse(
         "needs recorded text; run lint run --edit, or rebind with a fresh key when the bind stored no spec hash"
       );

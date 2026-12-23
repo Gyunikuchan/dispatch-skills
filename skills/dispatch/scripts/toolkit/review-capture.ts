@@ -23,7 +23,7 @@ import {
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { artifactSections } from "./prompts.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   reviewerInputPath,
@@ -122,7 +122,7 @@ export const resolveSpec = (
   fold: Fold,
   root: string
 ) => {
-  const input: unknown = values?.["spec"] ?? latest(fold, "bind")?.data.spec;
+  const input: unknown = values?.["spec"] ?? binding(fold)?.spec;
 
   if (typeof input !== "string") {
     throw new ToolError(
@@ -230,7 +230,7 @@ export const captureReviewTarget = async (
   target: CodeTarget | undefined
 ) => {
   const current = foldLedger(session);
-  const bind = latest(current, "bind");
+  const bound = binding(current);
 
   const { text: specText, ...spec } = resolveSpec(
     values,
@@ -266,7 +266,7 @@ export const captureReviewTarget = async (
   const revision = async (ref: string) => await resolveRevision(deps, cwd, ref);
 
   if (target === "integration") {
-    if (bind?.data.plan === undefined) {
+    if (bound?.plan === undefined) {
       throw new ToolError(
         4,
         "lint-errors",
@@ -301,7 +301,7 @@ export const captureReviewTarget = async (
       summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
     }
   } else if (target === "task") {
-    if (bind?.data.plan === undefined) {
+    if (bound?.plan === undefined) {
       throw new ToolError(
         4,
         "lint-errors",
@@ -324,7 +324,7 @@ export const captureReviewTarget = async (
     base = launch.record.data.base.commit;
     head = launch.finished.data.candidate;
 
-    const planPath = path.resolve(manifest.repositoryRoot, bind.data.plan);
+    const planPath = path.resolve(manifest.repositoryRoot, bound.plan);
 
     const planText = fs.readFileSync(planPath, "utf-8");
     const plan = parsePlan(planText);
@@ -403,9 +403,9 @@ export const captureReviewTarget = async (
 
   return {
     ...(!isGitTarget(target) &&
-      bind && {
+      bound && {
         artifacts: {
-          ...currentHashes(manifest.repositoryRoot, bind),
+          ...currentHashes(manifest.repositoryRoot, bound),
           spec: spec.hash,
         },
       }),

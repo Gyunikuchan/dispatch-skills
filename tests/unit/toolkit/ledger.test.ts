@@ -252,7 +252,7 @@ test("ledger append processes record arrays atomically", async () => {
       data: { spec: "mission.spec.md", plan: "work.plan.md" },
     };
 
-    const hashes = currentHashes(f.root, bind);
+    const hashes = currentHashes(f.root, bind.data);
 
     const records = [
       {
@@ -589,9 +589,7 @@ test("severity correction and missing-bind approval rejections include current s
   try {
     f.artifact("mission.spec.md", "# Mission\n");
 
-    const specHash = currentHashes(f.root, {
-      data: { spec: "mission.spec.md" },
-    }).spec;
+    const specHash = currentHashes(f.root, { spec: "mission.spec.md" }).spec;
 
     await assert.rejects(
       appendRecords(

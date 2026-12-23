@@ -44,8 +44,8 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
+  binding,
   KINDS,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -1736,9 +1736,7 @@ test("session seed-increment names its refusal reason through the entry", async 
       by: "user",
       quote: "confirmed",
       data: {
-        spec: defined(
-          currentHashes(f.root, latest(foldLedger(design), "bind")).spec
-        ),
+        spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
       },
     });
 
@@ -1851,7 +1849,7 @@ test("status show --resume on a design session lists the ready increment, then r
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",
@@ -1986,7 +1984,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",

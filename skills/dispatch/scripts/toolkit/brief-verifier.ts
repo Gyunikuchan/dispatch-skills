@@ -41,7 +41,7 @@ import {
 import { appendRecords, foldLedger, recordedLevel } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { renderTemplate } from "./template-blocks.ts";
 import {
@@ -225,7 +225,7 @@ const verifierDefaults = (
   return {
     checkoutPath,
     base: opened ? currentBase(fold) : undefined,
-    specPath: latest(fold, "bind")?.data.spec,
+    specPath: binding(fold)?.spec,
     cycle: opened ? String(recheckOpen ? highest : highest + 1) : undefined,
   };
 };

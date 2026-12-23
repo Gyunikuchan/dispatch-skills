@@ -45,8 +45,8 @@ import {
   riskOf,
 } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
-import { latest, latestEscalations, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import { binding, latest, latestEscalations, rowsOf } from "./records.ts";
+import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
@@ -65,7 +65,7 @@ interface Current {
 interface Snapshot {
   risk: string;
   fold: Fold;
-  bind: LedgerRecord<"bind">;
+  bound: BoundPaths;
   plan: ParsedPlan;
   planPath: string;
   planHash: string;
@@ -125,10 +125,10 @@ const testCleanupView = ({
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
 const capture = async (ctx: HandlerContext, fold: Fold) => {
   const plan = loadPlan(fold, ctx.manifest);
-  const bind = present(latest(fold, "bind"), "the bind record");
-  const planPath = present(bind.data.plan, "the bound plan path");
-  const specPath = bind.data.spec;
-  const hashes = currentHashes(ctx.manifest.repositoryRoot, bind);
+  const bound = present(binding(fold), "the bind record");
+  const planPath = present(bound.plan, "the bound plan path");
+  const specPath = bound.spec;
+  const hashes = currentHashes(ctx.manifest.repositoryRoot, bound);
   const specHash = hashes.spec ?? "unavailable";
   const planHash = hashes.plan ?? "unavailable";
   const integration = integrationRecord(fold);
@@ -315,7 +315,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   return {
     fold,
-    bind,
+    bound,
     plan,
     planPath,
     planHash,
@@ -470,11 +470,11 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   }
 
   const root = ctx.manifest.repositoryRoot;
-  let bindingAtEdit: LedgerRecord<"bind"> | undefined;
+  let bindingAtEdit: BoundPaths = {};
 
   const edits = snapshot.fold.records.flatMap((record) => {
     if (record.kind === "bind") {
-      bindingAtEdit = record;
+      bindingAtEdit = record.data;
     }
 
     if (record.kind !== "edit") {
@@ -489,8 +489,8 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
       affects,
     } = record.data;
 
-    const bound = bindingAtEdit?.data[artifact];
-    const reported = snapshot.bind.data[artifact];
+    const bound = bindingAtEdit[artifact];
+    const reported = snapshot.bound[artifact];
 
     return bound !== undefined &&
       reported !== undefined &&
@@ -577,7 +577,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   const { glance } = snapshot.plan;
   const focusRecord = latest(snapshot.fold, "focus");
   let visuals = glance?.visuals ?? "";
-  const { design: designPath } = snapshot.bind.data;
+  const { design: designPath } = snapshot.bound;
 
   if (!visuals && designPath !== undefined) {
     const source = readRepositoryFile(ctx.manifest.repositoryRoot, designPath);
@@ -792,7 +792,7 @@ export const reportRender = async (ctx: HandlerContext) => {
 
   const fold = foldLedger(ctx.session);
 
-  if (latest(fold, "bind")?.data.plan === undefined) {
+  if (binding(fold)?.plan === undefined) {
     return unboundSummary(ctx, fold);
   }
 
