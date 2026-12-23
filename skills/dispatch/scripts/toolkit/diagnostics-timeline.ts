@@ -1,10 +1,5 @@
 import { stageAt } from "../lib/usage/read.ts";
-import { STAGE_ORDER } from "../lib/usage/rows.ts";
-import type {
-  HostStage,
-  Milestone,
-  PhaseMilestone,
-} from "../lib/usage/rows.ts";
+import type { Milestone, PhaseMilestone } from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, callKeyOf } from "./capture-store.ts";
 import type { HostReads } from "./diagnostics-hosts.ts";
@@ -21,13 +16,6 @@ import { isLaunchedCli } from "./domain/usage-math.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isPhase } from "./records.ts";
 import { verificationCycles } from "./verification-state.ts";
-
-const REVIEW_STAGES = STAGE_ORDER.filter(
-  (stage) => stage === "delegate" || stage.endsWith(" review")
-);
-
-const isReviewStage = (name: string): name is HostStage =>
-  REVIEW_STAGES.some((stage) => stage === name);
 
 const baseMilestones = (
   fold: Fold,
@@ -55,7 +43,9 @@ const baseMilestones = (
     .toSorted((a, b) => a - b);
 
   if (confirm === undefined) {
-    const first = finished.find(({ stage }) => isReviewStage(stage));
+    const first = finished.find(
+      ({ stage }) => stage === "delegate" || stage.endsWith(" review")
+    );
 
     return [{ stage: first?.stage ?? "spec", atMs: startMs }];
   }

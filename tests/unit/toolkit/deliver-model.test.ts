@@ -63,6 +63,42 @@ describe("worktree deliver gates on the Git model", () => {
     }
   });
 
+  it("names the unconfirmed MUST rejection that stops it", async () => {
+    const { w } = await landed({ bound: true });
+
+    try {
+      await w.review(1, [
+        {
+          id: "R1-F001",
+          severity: "MUST",
+          category: "correctness",
+          locus: "src/file.ts:1",
+          defect: "Unbounded writes",
+          proposedFix: "Bound writes",
+          sources: ["reviewer"],
+          scope: "in",
+        },
+      ]);
+      await w.add(
+        "ruling",
+        {
+          subject: "review:code-integration:R1-F001",
+          ruling: "rejected",
+          rationale: "Writes have a bound",
+        },
+        "rejection",
+        "orchestrator"
+      );
+
+      const result = await w.deliverCli();
+
+      assert.equal(result.reason, "review-confirmation-required");
+      assert.match(result.summary, /code-integration\/R1-F001 is pending/u);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("refuses review-required for a commit after the reviewed head that no record names", async () => {
     const { w } = await landed({ bound: true });
 

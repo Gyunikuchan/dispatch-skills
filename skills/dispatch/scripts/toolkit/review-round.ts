@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import {
@@ -25,13 +25,11 @@ import {
   ceilingId,
   isArtifactReviewKind,
   INTEGRATION_REVIEW,
-  REJECTION_ID,
   reviewPhase,
   worktreeSeries,
 } from "./domain/ids.ts";
 import { changedHeadings } from "./domain/markdown-structure.ts";
 import type { Settled } from "./domain/prompt.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   isUnresolvedLocus,
   parseCodeLocus,
@@ -50,17 +48,12 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import { fanOut } from "./fanout.ts";
 import {
-  nativePendingNote,
   fallbackNote,
+  nativePendingReply,
   underfillNote,
 } from "./fanout/launch.ts";
 import type { Overrides } from "./fanout/launch.ts";
-import {
-  cliWaveState,
-  fallbacksOf,
-  wrapUpsOf,
-  nativeSummaryItems,
-} from "./fanout/store.ts";
+import { cliWaveState, fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
@@ -163,23 +156,6 @@ const UNCHANGED_TARGET =
 
 const UNCHANGED_TEXT =
   "none; the governed text is unchanged since the previous round.";
-
-// Launching a voice, saving a CLI outcome or settling a reply rewrites a file under the fan-out directory; an unreadable listing returns a unique symbol, so it never matches and counts as work.
-const fanoutFingerprint = (dir: string) => {
-  try {
-    return fs
-      .readdirSync(dir, { recursive: true })
-      .map((name) => {
-        const stat = fs.statSync(path.join(dir, String(name)));
-
-        return `${String(name)}:${stat.size}:${stat.mtimeMs}`;
-      })
-      .toSorted()
-      .join("\n");
-  } catch {
-    return Symbol("unreadable");
-  }
-};
 
 const reviewWarning = async (
   ctx: HandlerContext,
@@ -858,28 +834,16 @@ const scopeText = async (
 
 // SECTION: Generation start
 
-// oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
-const startGeneration = async (
+/** The round a new generation runs, or the refusal of an unstaffed one; writes nothing. */
+// oxlint-disable-next-line eslint/complexity -- the plan branches per rerun state, replacement targets, and coverage narrowing.
+const planGeneration = async (
   view: RoundView,
   roundState: RoundState,
   generation: number,
   captured: Capture
-) => {
-  const {
-    ctx,
-    kind,
-    level,
-    review,
-    roster,
-    overrides,
-    modelPlatform,
-    directory,
-    cache,
-  } = view.env;
-
-  const { session, manifest, deps } = ctx;
-
-  const { admitted, n, cap1, dir, roundFile, previous, contextMapFile } = view;
+): Promise<Round> => {
+  const { ctx, level, roster, overrides, modelPlatform, cache } = view.env;
+  const { admitted, n, cap1, previous, contextMapFile } = view;
 
   const rerun = isRerunRound(view);
 
@@ -978,6 +942,10 @@ const startGeneration = async (
     return granted;
   });
 
+  if (!slots.some((entry) => !entry.reserve)) {
+    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
+  }
+
   const contextMapPath =
     contextMapFile !== undefined && fs.existsSync(contextMapFile)
       ? contextMapFile
@@ -985,7 +953,7 @@ const startGeneration = async (
 
   const pinsFlag: unknown = ctx.values["pins"];
 
-  const value: Round = {
+  return {
     round: n,
     generation,
     cap: cap1,
@@ -1009,10 +977,19 @@ const startGeneration = async (
     ...(admitted.coverage?.state === "readable" &&
       admitted.coverage.use && { coverageUse: admitted.coverage.use }),
   };
+};
 
-  if (!slots.some((entry) => !entry.reserve)) {
-    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
-  }
+/** Saves a planned round with the files its reviewers read, round.json last. */
+const writeGeneration = async (
+  view: RoundView,
+  planned: Round,
+  captured: Capture
+) => {
+  const { ctx, kind, review, directory, cache } = view.env;
+  const { session, manifest, deps } = ctx;
+  const { n, dir, roundFile } = view;
+  const { generation, mode } = planned;
+  const value = { ...planned };
 
   // The reviewer input is governed text only; artifactHash and review identity keep the original artifact.
   if (isArtifactReviewKind(kind) && captured.source !== undefined) {
@@ -1079,68 +1056,23 @@ const supersede = async (
   roundState: RoundState,
   captured: Capture
 ) => {
-  const { session, deps } = view.env.ctx;
-  const { dir, pendingFile, earlier } = view;
   roundState.lintWarnings = assertLint(view.env);
 
-  const staffed =
-    replacement(view, roundState.round).targets.some((slot) => !slot.reserve) ||
-    rejectionStates(view.env)
-      .filter((state) => state.state === "pending")
-      .some((state) =>
-        state.request.sourceSlots.some((source) =>
-          earlier.some(({ metadata }) =>
-            metadata.roster.some((slot) => slot.slot === source)
-          )
-        )
-      );
+  const { generation } = present(roundState.round, "the review round");
 
-  if (!staffed) {
-    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
-  }
-
-  const previousGeneration = present(
-    roundState.round,
-    "the review round"
-  ).generation;
-
-  const pending = readPending(view);
-
-  if (pending) {
-    await withLedger(session, deps, async (tx) => {
-      for (const escalation of pending.escalations) {
-        if (REJECTION_ID.has(escalation.data.id)) {
-          continue;
-        }
-
-        if (!tx.fold.records.some((row) => row.key === escalation.key)) {
-          continue;
-        }
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        await tx.append({
-          kind: "escalation",
-          by: "tool",
-          key: `${escalation.key}:superseded`,
-          data: {
-            id: escalation.data.id,
-            state: "resolved",
-            summary: "superseded: target moved",
-          },
-        });
-      }
-    });
-    fs.rmSync(pendingFile, { force: true });
-  }
-
-  // The carried baseline also lists the target's own change, which the orchestrator explains.
-  carryCheckoutBaseline(dir, previousGeneration);
-  roundState.round = await startGeneration(
+  // A refused plan must leave the saved round and its pending findings as they are.
+  const planned = await planGeneration(
     view,
     roundState,
-    previousGeneration + 1,
+    generation + 1,
     captured
   );
+
+  fs.rmSync(view.pendingFile, { force: true });
+
+  // The carried baseline also lists the target's own change, which the orchestrator explains.
+  carryCheckoutBaseline(view.dir, generation);
+  roundState.round = await writeGeneration(view, planned, captured);
 };
 
 /** Supersedes the round and refuses when the target or a ruling moved since it started; returns the capture that still matches. */
@@ -1180,7 +1112,11 @@ const chooseRound = async (
       roundState.lintWarnings = assertLint(view.env);
     }
 
-    roundState.round = await startGeneration(view, roundState, 1, current);
+    roundState.round = await writeGeneration(
+      view,
+      await planGeneration(view, roundState, 1, current),
+      current
+    );
   } else if (roundMoved(round, current, rulingSnapshot(view))) {
     await supersede(view, roundState, current);
 
@@ -1318,7 +1254,6 @@ interface RoundLaunch {
   fanoutDir: string;
   warningPrefix: string;
   warningValue: { warning?: string; lintWarnings?: string[] };
-  ignoredFailureReports: string[];
 }
 
 /** Launches or resumes the reviewers; a native descriptor returns the pending result, and a moved target or ruling supersedes and refuses. */
@@ -1352,7 +1287,6 @@ const fanOutRound = async (
     fanoutDir,
     warningPrefix,
     warningValue,
-    ignoredFailureReports,
   } = launch;
 
   const bound = binding(cache.fold());
@@ -1481,9 +1415,6 @@ const fanOutRound = async (
     // The runner falls back to `${logPath}.spill.md`.
   }
 
-  // When no voice ran, nothing could move the target, so the earlier capture still holds.
-  const fingerprintBefore = fanoutFingerprint(fanoutDir);
-
   const wrapUp = resolveWrapUp(ctx.phases[reviewPhase(kind)], round.level);
 
   // A confirmation-only voice continues the session that round n-1 left in its source slot.
@@ -1493,7 +1424,11 @@ const fanOutRound = async (
     ? readRound(previousDir)?.generation
     : undefined;
 
-  const replies = await fanOut(
+  const {
+    outcomes: replies,
+    ran,
+    ignoredReports,
+  } = await fanOut(
     {
       dir: fanoutDir,
       slots: round.roster,
@@ -1512,21 +1447,19 @@ const fanOutRound = async (
         ...(wrapUp && { wrapUp }),
       },
       nativeFailures,
-      onIgnoredReport: (attempt) => {
-        ignoredFailureReports.push(attempt);
-      },
     },
     deps
   );
 
   observeRecovery?.(replies);
 
+  // When no voice ran, nothing could move the target, so the earlier capture still holds.
   const captured = await refuseIfMoved(
     view,
     roundState,
     round,
     "fan-out",
-    fanoutFingerprint(fanoutDir) === fingerprintBefore ? current : undefined
+    ran ? undefined : current
   );
 
   const native = replies.filter((reply) => reply.state === "native");
@@ -1554,10 +1487,7 @@ const fanOutRound = async (
     const fallbacks = fallbacksOf(fanoutDir);
 
     return {
-      nativePending: {
-        ok: false,
-        exit: 4,
-        reason: "native-pending",
+      nativePending: nativePendingReply(native, wave, {
         value: {
           review,
           round: n,
@@ -1565,22 +1495,19 @@ const fanOutRound = async (
           ...warningValue,
           ...(wave !== undefined && { cliWave: wave }),
           ...(fallbacks.length && { fallbacks }),
-          ...(ignoredFailureReports.length && { ignoredFailureReports }),
+          ...(ignoredReports.length && {
+            ignoredFailureReports: ignoredReports,
+          }),
           ...blocked.fields,
           ...(round.underfill && { underfill: round.underfill }),
         },
-        summary: summaryWithItems(
-          `${warningPrefix}review ${review}: ${nativePendingNote(
-            native.length,
-            wave
-          )}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
-          nativeSummaryItems(native)
-        ),
-      },
+        before: `${warningPrefix}review ${review}: `,
+        after: `${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
+      }),
     } as const;
   }
 
-  return { replies, captured } as const;
+  return { replies, captured, ignoredReports } as const;
 };
 
 // SECTION: Settle and finalize
@@ -1589,9 +1516,16 @@ const fanOutRound = async (
 // oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
 const settleRound = async (
   view: RoundView,
-  launch: RoundLaunch,
-  replies: readonly SlotOutcome[],
-  captured: Capture
+  round: Round,
+  {
+    replies,
+    captured,
+    ignoredReports,
+  }: {
+    replies: readonly SlotOutcome[];
+    captured: Capture;
+    ignoredReports: readonly string[];
+  }
 ) => {
   const {
     ctx: { session, manifest, deps },
@@ -1605,8 +1539,6 @@ const settleRound = async (
   } = view.env;
 
   const { n, dir, earlier, pendingFile } = view;
-
-  const { round, ignoredFailureReports } = launch;
 
   // A failed compare never blocks finalization, because that would lose the replies.
   const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
@@ -1637,8 +1569,8 @@ const settleRound = async (
   ) {
     const { notice } = blockedReport(directory, n);
 
-    const ignoredSuffix = ignoredFailureReports.length
-      ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
+    const ignoredSuffix = ignoredReports.length
+      ? `; ignored reports: ${ignoredReports.join(", ")}`
       : "";
 
     const failedSummary = `${
@@ -1780,12 +1712,13 @@ const roundResult = (
   view: RoundView,
   launch: RoundLaunch,
   pending: Finalized,
+  ignoredReports: readonly string[],
   { findingsFile, rulingsFile }: Awaited<ReturnType<typeof publishRound>>
 ) => {
   const { ctx, cache, kind, review, directory } = view.env;
   const { session, manifest } = ctx;
   const { n, dir } = view;
-  const { round, warningPrefix, warningValue, ignoredFailureReports } = launch;
+  const { round, warningPrefix, warningValue } = launch;
 
   const counts = (severity: string) =>
     pending.findings.filter((finding) => finding.severity === severity).length;
@@ -1802,13 +1735,10 @@ const roundResult = (
   const replyWarnings = pending.warnings ?? [];
 
   const file = reviewFindingsFile(dir);
-  let findingsSectionReason: string | undefined;
 
-  const findings = isArtifactReviewKind(kind)
-    ? refreshFindingsSection(session, manifest, review, (reason) => {
-        findingsSectionReason = reason;
-      })
-    : null;
+  const refreshed = isArtifactReviewKind(kind)
+    ? refreshFindingsSection(session, manifest, review)
+    : undefined;
 
   const blocked = blockedReport(directory, n);
 
@@ -1872,19 +1802,14 @@ const roundResult = (
       ...(rulingsFile !== undefined && { rulingsFile }),
       ...warningValue,
       ...(replyWarnings.length > 0 && { warnings: replyWarnings }),
-      ...(ignoredFailureReports.length && { ignoredFailureReports }),
+      ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),
       ...(pending.repositoryChanges && {
         repositoryChanges: pending.repositoryChanges,
       }),
       ...(pending.repositoryCheck && {
         repositoryCheck: pending.repositoryCheck,
       }),
-      ...(typeof findings === "string" &&
-        findings !== "" && {
-          findingsSection: findings,
-          ...(typeof findingsSectionReason === "string" &&
-            findingsSectionReason !== "" && { findingsSectionReason }),
-        }),
+      ...refreshed,
       ...blocked.fields,
       ...(fallbacks.length && { fallbacks }),
       ...(round.underfill && { underfill: round.underfill }),
@@ -1979,8 +1904,9 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       ...(warning && { warning }),
       ...(lintCount > 0 && { lintWarnings }),
     },
-    ignoredFailureReports: [],
   };
+
+  let ignoredReports: readonly string[] = [];
 
   const observeRecovery =
     review === INTEGRATION_REVIEW && typeof round.target !== "string"
@@ -2008,10 +1934,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       return fanned.nativePending;
     }
 
-    pending = await settleRound(view, launch, fanned.replies, fanned.captured);
+    ({ ignoredReports } = fanned);
+    pending = await settleRound(view, round, fanned);
   }
 
   const published = await publishRound(view, roundState, round, pending);
 
-  return roundResult(view, launch, pending, published);
+  return roundResult(view, launch, pending, ignoredReports, published);
 };

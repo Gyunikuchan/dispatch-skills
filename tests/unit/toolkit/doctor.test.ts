@@ -20,7 +20,6 @@ import {
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  anything,
   defined,
   dictionaryOf,
   flag,
@@ -50,10 +49,6 @@ const doctorRunCheck = withFields({
       withFields({ levels: listOf(text), targets: numeric, sandbox: flag })
     )
   ),
-  explorers: optional(anything),
-  writers: optional(anything),
-  writersByLevel: optional(anything),
-  readDelegates: optional(anything),
   sandboxRemoved: optional(listOf(text)),
   writeConcurrency: optional(numeric),
   config: withFields({
@@ -214,7 +209,7 @@ test("doctor report resolves writers and level and reports integrity and config 
   }
 });
 
-test("doctor utility entry resolves contextLimit, reports missing host entry, and removes writer fallback", async () => {
+test("doctor resolves the utility entry of the host and reports a missing one", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -261,10 +256,8 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
       return readDoctorOutput(f.output().path);
     };
 
-    // Resolves contextLimit and removes explorers field
     const report = await run();
     assert.equal(report.ok, true);
-    assert.equal(report.explorers, undefined);
     assert.deepEqual(report.utility?.["codex"], {
       models: ["fast-explorer"],
       effort: "low",
@@ -273,68 +266,34 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
       launchAs: "launch: model fast-explorer, effort low",
     });
 
-    // Missing host entry: config has utility for claude only, but host is codex
-    fs.writeFileSync(
-      config,
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-        },
-        utility: {
-          claude: {
-            model: "cheap",
-            effort: "medium",
-            "context-limit": 150_000,
-          },
-        },
-      })
-    );
-    const missingHost = await run();
-    assert.equal(missingHost.ok, false);
-    assert.equal(missingHost.reason, "config-invalid");
-    assert.ok(
-      missingHost.config.problems.some((p: string) =>
-        p.includes("utility.codex")
-      )
-    );
+    // An entry of another host or a coding entry never stands in for the host's utility entry.
+    for (const tables of [
+      { utility: { claude: { model: "cheap", "context-limit": 150_000 } } },
+      {},
+      { coding: { codex: { low: { model: "writer-low" } } } },
+    ]) {
+      fs.writeFileSync(
+        config,
+        JSON.stringify({
+          reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+          ...tables,
+        })
+      );
 
-    // No utility table at all
-    fs.writeFileSync(
-      config,
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-        },
-      })
-    );
-    const absentTable = await run();
-    assert.equal(absentTable.ok, false);
-    assert.equal(absentTable.reason, "config-invalid");
-    assert.ok(
-      absentTable.config.problems.some((p: string) =>
-        p.includes("utility.codex")
-      )
-    );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each config is read alone
+      const missing = await run();
+      const label = JSON.stringify(tables);
 
-    // No coding fallback: coding present for codex, but no utility
-    fs.writeFileSync(
-      config,
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-        },
-        coding: {
-          codex: { low: { model: "writer-low", effort: "low" } },
-        },
-      })
-    );
-    const writerFallback = await run();
-    assert.equal(writerFallback.utility?.["codex"], undefined);
-    assert.ok(
-      writerFallback.config.problems.some((p: string) =>
-        p.includes("utility.codex")
-      )
-    );
+      assert.equal(missing.ok, false, label);
+      assert.equal(missing.reason, "config-invalid", label);
+      assert.equal(missing.utility?.["codex"], undefined, label);
+      assert.ok(
+        missing.config.problems.some((problem) =>
+          problem.includes("utility.codex")
+        ),
+        label
+      );
+    }
   } finally {
     f.cleanup();
   }
@@ -454,7 +413,6 @@ test("doctor resolves the utility entry per canonical platform", async () => {
     }
 
     const max = await run(["--level", "max"]);
-    assert.equal(max.explorers, undefined);
     assert.deepEqual(
       doctorReport({ session: f.session, skillRoot: skill, level: "max" })
         .coding,
@@ -1061,7 +1019,7 @@ const repairLedger = (session: string) => {
   });
 };
 
-test("doctor run on a declared host adds ledger status, per-level writers and delegate summary, and omits host instructions", async () => {
+test("doctor run on a declared host adds ledger status, per-level writers and delegate summary", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1082,18 +1040,8 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
 
     const { out, report } = await run(["--host", "codex"]);
 
-    // Session commands own `instructions`, so the doctor report carries no such field.
-    const raw: unknown = JSON.parse(
-      fs.readFileSync(defined(out.path), "utf-8")
-    );
-
-    assert.ok(typeof raw === "object" && raw !== null);
-    assert.ok(!Object.hasOwn(raw, "instructions"));
     assert.equal(report.ok, true);
     assert.deepEqual(report.ledger, { status: "ok" });
-    assert.equal(report.writers, undefined);
-    assert.equal(report.writersByLevel, undefined);
-    assert.equal(report.readDelegates, undefined);
     assert.deepEqual(Object.keys(report.codingByLevel ?? {}), ["codex"]);
     assert.deepEqual(
       Object.fromEntries(

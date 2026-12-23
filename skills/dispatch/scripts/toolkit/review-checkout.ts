@@ -2,10 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
+import {
+  errorMessage,
+  nodeErrorCode,
+  strictlyWithin,
+  toPosixPath,
+} from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { readFanoutState } from "./fanout/store.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -18,7 +22,7 @@ import type {
   RepositoryComparison,
 } from "./review-state.ts";
 import { readStored } from "./stored-file.ts";
-import { launches } from "./writers.ts";
+import { latestFinishedLaunch } from "./writers.ts";
 
 type CheckoutEntryMap = Record<string, string>;
 
@@ -447,13 +451,8 @@ const generationLaunchedNative = (dir: string, generation: number) => {
   );
 };
 
-const taskWorktreeOf = (session: string, task: string) => {
-  const launch = launches(foldLedger(session), task).findLast(
-    (entry) => "finished" in entry
-  );
-
-  return launch?.record.data.path;
-};
+const taskWorktreeOf = (session: string, task: string) =>
+  latestFinishedLaunch(foldLedger(session), task)?.record.data.path;
 
 export const comparedDirsFor = (
   session: string,

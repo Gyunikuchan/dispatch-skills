@@ -7,9 +7,8 @@ import { isTestSource, OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 /** Justified exceptions as `<overlay path>: <reason>`; raising it is an explicit, reviewed edit. */
-export const ALLOW_TIMING: readonly string[] = [
+const ALLOW_TIMING: readonly string[] = [
   "tests/unit/toolkit/domain/report.test.ts: adversarial parser bounds need a measured elapsed time.",
-  "tests/unit/toolkit/hints.test.ts: measures and reports 500-record fold+hash latency.",
   "tests/unit/toolkit/helpers/check-fixture.ts: the rendezvous timeout only ends a deadlock when concurrent waves run serially; a passing run never waits on it.",
 ];
 
@@ -24,7 +23,7 @@ const TOKENS = [
 ];
 /* eslint-enable no-useless-concat */
 
-export const checkTiming = (
+const checkTiming = (
   files: FileTable,
   allow: readonly string[] = ALLOW_TIMING
 ) => {

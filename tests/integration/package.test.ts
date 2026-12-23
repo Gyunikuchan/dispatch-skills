@@ -11,7 +11,7 @@ import { OVERLAY_ROOT } from "./scan.ts";
 // Escalation approved: local CodeGraph CLI so MCP and index sync need no global install.
 // User-requested Vite+ migration: vite-plus bundles Oxlint, Oxfmt, tsrs type-checking and Git hooks.
 // User-approved engine floor: latest Node 22 LTS, or Node 24 LTS and later.
-export const EXPECTED = {
+const EXPECTED = {
   // SAFETY: test fixture pins the concrete shape asserted below.
   dependencies: [] as string[],
   devDependencies: [
@@ -38,7 +38,7 @@ interface Manifest {
   engines?: unknown;
 }
 
-export const checkPackage = (pkg: Manifest) => {
+const checkPackage = (pkg: Manifest) => {
   const errors: string[] = [];
 
   const fix =

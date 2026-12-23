@@ -5,9 +5,14 @@ import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
-import { ROLE_KEYS, sourceOfUsage, sourcesOf } from "./report-vocabulary.ts";
+import { ROLE_KEYS } from "./report-vocabulary.ts";
 import { measured, sum, isLaunchedCli } from "./usage-math.ts";
-import { costBasisOf, costsOf } from "./usage-units.ts";
+import {
+  costBasisOf,
+  costsOf,
+  sourceOfUsage,
+  sourcesOf,
+} from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
 /** Code-unit order with `null` compared as its text, as a bare `sort()` orders these values. */

@@ -555,6 +555,20 @@ test("a criterion takes only Review, Enforcement infeasibility and Integration b
   assert.equal(parsePlan(withClass("inspect", REVIEW)).ok, true);
 });
 
+test("a field above the first criterion is unexpected", () => {
+  const heading = "## Success Criteria\n";
+
+  const source = withClass("check").replace(
+    heading,
+    `${heading}\n  - Integration: spans\n`
+  );
+
+  const found = defectsOf(source, "criterion-format");
+
+  assert.equal(found.length, 1);
+  assert.match(found[0]?.message ?? "", /Unexpected line.*Integration: spans/u);
+});
+
 test("Review lines belong to inspect and review criteria only, and Enforcement infeasibility to review only", () => {
   const check = defectsOf(withClass("check", REVIEW), "criterion-format");
 

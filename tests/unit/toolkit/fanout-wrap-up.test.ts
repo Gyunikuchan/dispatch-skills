@@ -9,10 +9,13 @@ import type {
   DelegateRequest,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import { reviewLaunch, sessionFixture } from "./helpers/session.ts";
+import {
+  fanOutcomes,
+  reviewLaunch,
+  sessionFixture,
+} from "./helpers/session.ts";
+import type { FixtureFanOut } from "./helpers/session.ts";
 
 const POLICY = {
   floorMs: 100,
@@ -92,9 +95,9 @@ const harness = () => {
   const dir = path.join(f.session, "round");
 
   const input = (
-    slots: FanOutInput["slots"],
-    extra: Partial<FanOutInput> = {}
-  ): FanOutInput => ({
+    slots: FixtureFanOut["slots"],
+    extra: Partial<FixtureFanOut> = {}
+  ): FixtureFanOut => ({
     dir,
     slots,
     prompt: "question",
@@ -124,9 +127,9 @@ test("a CLI voice is armed at its soft cap until every peer settles, then at the
   const h = harness();
 
   try {
-    const run = fanOut(
+    const run = fanOutcomes(
       h.input([slot("claude"), slot("agy"), slot("codex")]),
-      h.f.deps
+      h.f
     );
 
     await settle();
@@ -163,8 +166,8 @@ test("a native voice is no peer: the CLI voices of a mixed wave time each other"
     ]);
 
     h.f.deps.orchestrator = { platform: "claude" };
-    await fanOut(input, h.f.deps);
-    const run = fanOut(input, h.f.deps);
+    await fanOutcomes(input, h.f);
+    const run = fanOutcomes(input, h.f);
     await settle();
     h.clock.now = 10;
     await h.call("agy").finish(OK);
@@ -182,7 +185,7 @@ test("a single CLI voice and a voice whose peers all failed keep the soft cap", 
     const h = harness();
 
     try {
-      const run = fanOut(h.input(slots), h.f.deps);
+      const run = fanOutcomes(h.input(slots), h.f);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
       await settle();
 
@@ -206,7 +209,7 @@ test("each cascade attempt starts its own clock and records its own skip or trig
   const h = harness();
 
   try {
-    const run = fanOut(h.input([slot("agy", ["a", "b"])]), h.f.deps);
+    const run = fanOutcomes(h.input([slot("agy", ["a", "b"])]), h.f);
     await settle();
     h.clock.now = 30;
     h.call("agy", "a").soft?.onOutcome({
@@ -241,14 +244,14 @@ test("a launched reserve joins from its own start, and a peer duration runs from
   const h = harness();
 
   try {
-    const run = fanOut(
+    const run = fanOutcomes(
       h.input([
         slot("agy", ["a", "b"]),
         slot("claude"),
         slot("codex"),
         slot("copilot", "good", true),
       ]),
-      h.f.deps
+      h.f
     );
 
     await settle();
@@ -275,9 +278,9 @@ test("without a policy no launch carries a wrap-up signal", async () => {
   const h = harness();
 
   try {
-    const run = fanOut(
+    const run = fanOutcomes(
       h.input([slot("codex")], { review: reviewLaunch(h.f) }),
-      h.f.deps
+      h.f
     );
 
     await settle();
@@ -294,7 +297,7 @@ test("an attempt that fails after its early wrap-up is not counted by the round 
     const h = harness();
 
     try {
-      const run = fanOut(h.input([slot("codex")]), h.f.deps);
+      const run = fanOutcomes(h.input([slot("codex")]), h.f);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
       await settle();
@@ -327,20 +330,20 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
       const input = h.input([slot("codex")]);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps
-      const [pending] = await fanOut(input, h.f.deps);
+      const [pending] = await fanOutcomes(input, h.f);
       assert.ok(pending?.state === "native");
       assert.ok(fs.existsSync(pending.promptPath));
 
       h.f.deps.orchestrator = { platform: "opencode" };
 
-      const run = fanOut(
+      const run = fanOutcomes(
         {
           ...input,
           nativeFailures: [
             { attempt: pending.attempt, reason: "no handle", reasonHash: "h" },
           ],
         },
-        h.f.deps
+        h.f
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential fixture steps

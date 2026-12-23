@@ -6,6 +6,10 @@ import path from "node:path";
 
 import { CONFIG_CANDIDATES } from "../skills/dispatch/scripts/lib/config.ts";
 import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
+import {
+  errorMessage,
+  toPosixPath,
+} from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
 import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
@@ -200,7 +204,7 @@ export const portableText = (text: string, roots: readonly PathRoot[]) => {
     normalized = normalized.replaceAll(
       pattern,
       (_match: string, rest: string | undefined) =>
-        placeholder + (rest ?? "").replaceAll("\\", "/")
+        placeholder + toPosixPath(rest ?? "")
     );
   }
 
@@ -380,11 +384,10 @@ const seedDesignSession = (layout: Layout, kit: Toolkit) => {
 
 type BriefRunner = (
   argv: readonly string[],
-  key: "path" | "briefPath",
   session?: string
 ) => Promise<string>;
 
-/** Runs one toolkit action through `main` and reads the file that the result names under `key`. */
+/** Runs one toolkit action through `main` and reads the brief that the result names. */
 const briefRunner = (
   layout: Layout,
   kit: Toolkit,
@@ -411,7 +414,7 @@ const briefRunner = (
     hostOs: FIXTURE.hostOs,
   };
 
-  return async (argv, key, session = layout.session) => {
+  return async (argv, session = layout.session) => {
     const action = argv.slice(0, 2).join(" ");
     lines.length = 0;
 
@@ -427,10 +430,10 @@ const briefRunner = (
     }
 
     const value: unknown = JSON.parse(fs.readFileSync(out["path"], "utf-8"));
-    const file = isRecord(value) ? value[key] : undefined;
+    const file = isRecord(value) ? value["briefPath"] : undefined;
 
     if (typeof file !== "string") {
-      throw new TypeError(`${action} returned no ${key}`);
+      throw new TypeError(`${action} returned no briefPath`);
     }
 
     return fs.readFileSync(file, "utf-8");
@@ -491,32 +494,29 @@ export const briefRenders = ({
     {
       name: "writer",
       worktree: layout.taskWorktree,
-      render: async () =>
-        await brief(["brief", "render", FIXTURE.task], "path"),
+      render: async () => await brief(["brief", "render", FIXTURE.task]),
     },
     onIntegration(
       "explorer-map",
       async () =>
-        await brief(
-          [
-            "brief",
-            "explorer",
-            ...toolkitValues({
-              objective,
-              questions,
-              outputPath: path.join(layout.repo, FIXTURE.explorer.mapFile),
-            }),
-          ],
-          "briefPath"
-        )
+        await brief([
+          "brief",
+          "explorer",
+          ...toolkitValues({
+            objective,
+            questions,
+            outputPath: path.join(layout.repo, FIXTURE.explorer.mapFile),
+          }),
+        ])
     ),
     onIntegration(
       "explorer-research",
       async () =>
-        await brief(
-          ["brief", "explorer", ...toolkitValues({ objective, questions })],
-          "briefPath"
-        )
+        await brief([
+          "brief",
+          "explorer",
+          ...toolkitValues({ objective, questions }),
+        ])
     ),
     onIntegration(
       "child-orchestrator",
@@ -530,36 +530,31 @@ export const briefRenders = ({
             "--parent-model-effort",
             FIXTURE.orchestrator.parentModelEffort,
           ],
-          "briefPath",
           layout.designSession
         )
     ),
     onIntegration(
       "test-cleanup",
-      async () => await brief(["brief", "test-cleanup"], "briefPath")
+      async () => await brief(["brief", "test-cleanup"])
     ),
     onIntegration(
       "verifier",
       async () =>
-        await brief(
-          [
-            "brief",
-            "verifier",
-            ...toolkitValues({
-              checkoutPath: integration,
-              base: FIXTURE.commit,
-              specPath: layout.specPath,
-              cycle: FIXTURE.verifier.cycle,
-              constraints: FIXTURE.verifier.constraints,
-            }),
-          ],
-          "briefPath"
-        )
+        await brief([
+          "brief",
+          "verifier",
+          ...toolkitValues({
+            checkoutPath: integration,
+            base: FIXTURE.commit,
+            specPath: layout.specPath,
+            cycle: FIXTURE.verifier.cycle,
+            constraints: FIXTURE.verifier.constraints,
+          }),
+        ])
     ),
     onIntegration(
       "fix-review-lite",
-      async () =>
-        await brief(["brief", "fix-review-lite", layout.planPath], "briefPath")
+      async () => await brief(["brief", "fix-review-lite", layout.planPath])
     ),
     onIntegration("delegate", () =>
       kit.prompt.delegatePrompt(
@@ -590,10 +585,7 @@ export const renderAll = async (
       // oxlint-disable-next-line eslint/no-await-in-loop -- renders run in order: they share one session ledger and briefs folder.
       text = await render();
     } catch (error) {
-      throw new Error(
-        `${name}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
+      throw new Error(`${name}: ${errorMessage(error)}`, { cause: error });
     }
 
     const roots = [

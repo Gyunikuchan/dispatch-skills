@@ -2,13 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, strictlyWithin } from "../lib/fs-ext.ts";
+import { errorMessage, strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isRecord, sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath } from "../lib/session-paths.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   currentTree,
   isCleanTree,

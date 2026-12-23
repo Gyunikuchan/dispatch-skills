@@ -84,6 +84,9 @@ const advance = (launch: Launch, row: LedgerRecord): Launch => {
   return launch;
 };
 
+export const latestFinishedLaunch = (fold: Fold, task: string) =>
+  launches(fold, task).findLast((launch) => "finished" in launch);
+
 export const launches = (fold: Fold, task: string) => {
   let rows: Launch[] = [];
 

@@ -1466,7 +1466,7 @@ test("REQ gaps match whole identifiers only", async () => {
     ["a list in one row", ["REQ-1", "REQ-2, REQ-12"], ["REQ-3"]],
     ["REQ-12 alone", ["REQ-12"], ["REQ-1", "REQ-3"]],
     ["REQ-10 does not cover REQ-1", ["REQ-10"], all],
-    ["a prefix", ["XREQ-1"], all],
+    ["a prefix", ["XREQ-1", "PRE-REQ-1"], all],
     ["a suffix", ["REQ-1a"], all],
     ["lower case", ["req-1"], all],
     ["semicolon list", ["REQ-1;REQ-3"], ["REQ-12"]],
@@ -2645,6 +2645,20 @@ test("increment scope: an out-of-increment not proved row keeps the verification
       storedRows(f).map(({ id, grade }) => `${id}:${grade}`),
       ["A1:observed", "A2:observed", "A3:not proved"]
     );
+  });
+});
+
+test("increment scope: a not proved row whose text only resembles a REQ still derives partial", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "XREQ-3", "no such requirement"))
+    );
+
+    assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
 });
 

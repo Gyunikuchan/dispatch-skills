@@ -20,7 +20,7 @@ import {
 import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
-  // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real conflict is in toolkit-flow.test.ts.
+  // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real cherry-pick conflict is a git-contract.ts scenario.
   test("keeps concurrent append results distinct and complete", async () => {
     const f = await toolkitRepo();
 

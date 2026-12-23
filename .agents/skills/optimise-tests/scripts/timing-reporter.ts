@@ -32,12 +32,12 @@ export interface TestLine {
   suite: boolean;
 }
 
-export interface CoverageLine {
+interface CoverageLine {
   kind: "coverage";
   files: { path: string; covered: number; total: number }[];
 }
 
-export interface SummaryLine {
+interface SummaryLine {
   kind: "summary";
   durationMs: number;
 }
@@ -61,7 +61,7 @@ const num = (data: Data, field: keyof Data) => {
   return Number.isFinite(value) ? Number(value) : 0;
 };
 
-export const toLine = (type: string, data: Data) => {
+const toLine = (type: string, data: Data) => {
   if (type === "test:pass" || type === "test:fail") {
     const details: Data = isData(data.details) ? data.details : {};
 

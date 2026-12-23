@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { artifactHash } from "./artifacts.ts";
@@ -10,7 +10,6 @@ import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
 import { selectTaskBrief, taskMarkdown } from "./domain/plan-views.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { latestCleanup } from "./evidence.ts";
 import { diffPaths, git, gitOk, withTempIndex, headCommit } from "./git.ts";
@@ -32,7 +31,7 @@ import {
   targetSnapshotFile,
 } from "./review-state.ts";
 import type { ReviewSnapshot } from "./review-state.ts";
-import { launches } from "./writers.ts";
+import { latestFinishedLaunch } from "./writers.ts";
 
 // NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
@@ -301,9 +300,7 @@ export const captureReviewTarget = async (
   } else if (target === "task") {
     requireBoundPlan(current, "Review of a task needs a bound plan");
 
-    const launch = launches(current, requested).findLast(
-      (entry) => "finished" in entry
-    );
+    const launch = latestFinishedLaunch(current, requested);
 
     if (!launch) {
       throw new ToolError(

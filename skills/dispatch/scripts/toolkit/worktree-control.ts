@@ -5,9 +5,9 @@ import {
   nodeErrorCode,
   samePath,
   strictlyWithin,
+  toPosixPath,
   within,
 } from "../lib/fs-ext.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { gitCommonDir, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 

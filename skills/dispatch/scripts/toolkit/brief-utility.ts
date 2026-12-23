@@ -228,9 +228,6 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 
     const reason = skipReason(paths);
 
-    // The checkpoint's own late-fix warnings surface as `ledger append - --cleanup skip` surfaces them.
-    const skipWarnings = [...warnings, ...(result.warnings ?? [])];
-
     return {
       ok: true,
       exit: 0,
@@ -241,12 +238,12 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
         required,
         reason,
         seq: result.seq,
-        ...(skipWarnings.length > 0 && { warnings: skipWarnings }),
+        ...(warnings.length > 0 && { warnings }),
       },
       summary: capSummary(
         summaryWithItems(
           `test cleanup skipped (${reason}): ${paths.length} path(s) at ${head}`,
-          skipWarnings
+          warnings
         )
       ),
       postFold,

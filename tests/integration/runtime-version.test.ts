@@ -7,7 +7,7 @@ import { OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 // The root manifest is not shipped, so the script tree declares its own type; other subtrees must not introduce package boundaries.
-export const checkRuntimeVersion = (files: FileTable) => {
+const checkRuntimeVersion = (files: FileTable) => {
   const errors: string[] = [];
 
   for (const { path: file } of files) {
@@ -78,7 +78,7 @@ test("shipped code has no .mjs or nested package.json and violations identify th
 });
 
 // The type check passes syntax and `.js` specifiers that type stripping on the Node 22 floor rejects; CI runs this load on Node 22.
-export const checkModulesLoad = async (
+const checkModulesLoad = async (
   files: readonly string[],
   load: (file: string) => Promise<unknown>
 ) => {

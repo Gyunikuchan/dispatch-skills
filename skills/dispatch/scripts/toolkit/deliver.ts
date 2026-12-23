@@ -12,7 +12,7 @@ import {
 import type { CallerTree, TreeEntry } from "./caller-tree.ts";
 import { deleteLaneState } from "./cleanup-lanes.ts";
 import { boundRejections } from "./confirmations.ts";
-import { deliveryGates, unconfirmedRejection } from "./delivery-gates.ts";
+import { deliveryGates, rejectionBlock } from "./delivery-gates.ts";
 import {
   diffPaths,
   git,
@@ -587,8 +587,10 @@ const deliverOnce = async (
   // A rerun of the same write recovers under existing rules and skips the gates that its first call passed.
   const resuming = write?.data.source === source && write.data.from === from;
 
-  if (unconfirmedRejection(boundRejections(ctx, tx.fold))) {
-    refuse("review-confirmation-required");
+  const rejection = rejectionBlock(boundRejections(ctx, tx.fold));
+
+  if (rejection) {
+    refuse(rejection.reason, rejection.message);
   }
 
   await requireSource(deps, cwd, source);

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
 import { linter, partitionFindings } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
@@ -8,7 +9,6 @@ import {
   lineRangeFits,
   parseLineRef,
   safeRelativePath,
-  toPosixPath,
 } from "./relative-path.ts";
 import type { FileRef } from "./relative-path.ts";
 

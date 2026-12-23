@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
@@ -11,7 +12,6 @@ import type {
   InvocationFacts,
   CapturedInvocation,
 } from "./domain/diagnostics-facts.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { nativePromptName, PROMPTS_DIR } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { slotRecord } from "./review-state.ts";

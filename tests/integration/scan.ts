@@ -82,7 +82,7 @@ export const scanOverlay = (root = OVERLAY_ROOT, withText = true) => {
   return out.toSorted((a, b) => a.path.localeCompare(b.path));
 };
 
-export interface ImportRef {
+interface ImportRef {
   specifier: string;
   typeOnly: boolean;
 }

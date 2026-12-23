@@ -1,3 +1,4 @@
+import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
 import {
   CRITERION_ID_SOURCE,
@@ -6,7 +7,6 @@ import {
   REQ_ID_SOURCE,
 } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";
-import { toPosixPath } from "./relative-path.ts";
 import {
   isUnresolvedLocus,
   parseCodeLocus,

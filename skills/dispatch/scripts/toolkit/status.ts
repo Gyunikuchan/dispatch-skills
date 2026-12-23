@@ -16,6 +16,7 @@ import type { ParsedPlan, RecoverySelection } from "./domain/types.ts";
 import {
   currentTree,
   criterionStatuses,
+  isProved,
   skipsCheckEvidence,
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
@@ -37,6 +38,7 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import { currentHashes, currentSnapshot, foldLedger } from "./ledger.ts";
+import { lintLine } from "./lint.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
@@ -257,9 +259,7 @@ const deriveStatusSections = async (
 
           return {
             criteria: evidenceStatuses
-              .filter(
-                (row) => row.state !== "verified" && row.state !== "inspected"
-              )
+              .filter((row) => !isProved(row))
               .map((row) => row.criterion),
             criterionStatuses: evidenceStatuses,
           };
@@ -507,9 +507,7 @@ const DEFECTS_LISTED = 3;
 
 /** The first defects of a design that fails to parse, as `L<line|-> <code>: <message>`. */
 const defectEvidence = (defects: readonly LintDefect[]) => {
-  const listed = defects
-    .slice(0, DEFECTS_LISTED)
-    .map(({ line, code, message }) => `L${line ?? "-"} ${code}: ${message}`);
+  const listed = defects.slice(0, DEFECTS_LISTED).map(lintLine);
 
   const more = defects.length - listed.length;
 

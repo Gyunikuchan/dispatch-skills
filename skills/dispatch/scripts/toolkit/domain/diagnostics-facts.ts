@@ -6,7 +6,7 @@ import { pricingProblems } from "../../lib/pricing.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
 import { hasUsageTokens } from "../../lib/usage/read.ts";
-import { COVERAGE_REASONS } from "../../lib/usage/rows.ts";
+import { COVERAGE_REASONS, MAX_ACTUAL_MODELS } from "../../lib/usage/rows.ts";
 import type { CoverageReason } from "../../lib/usage/rows.ts";
 import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
@@ -61,8 +61,9 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
+import { INTEGRATION_REVIEW, REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 import { SEVERITIES } from "./severity.ts";
+import type { SeverityCounts } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
@@ -70,12 +71,10 @@ export const COUNTER_MAX = 1_000_000;
 
 const PHASE_NAMES = [
   "plan",
-  "plan review",
   "implementation",
   "verification",
-  "code review",
   "design",
-  "design review",
+  ...REVIEW_KINDS.map(reviewStageOf),
   "integration review",
   "delegate",
 ] as const;
@@ -193,12 +192,10 @@ const USAGE = {
   endMs: optional(millis),
 };
 
-const MAX_REPORTED_MODELS = 8;
-
 const reportedModelsOf = (raw: JsonObject, clean: Usage | undefined) => {
   const saved = raw["reportedModels"];
   const given = Array.isArray(saved) ? saved.length : 0;
-  const names = listOf(modelName, MAX_REPORTED_MODELS)(saved);
+  const names = listOf(modelName, MAX_ACTUAL_MODELS)(saved);
   const reported = [...new Set(names)];
 
   const models = isRecord(raw["usage"]) ? raw["usage"]["models"] : undefined;
@@ -446,8 +443,6 @@ const roundWorkload = object({
 export type RoundWorkload = Infer<typeof roundWorkload>;
 
 // SECTION: Reviewer yield
-
-export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
 
 const severityCounts: (raw: unknown) => SeverityCounts = orElse(
   object({

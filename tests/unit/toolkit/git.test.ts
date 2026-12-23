@@ -10,6 +10,9 @@ import {
   headBranch,
   headState,
   isAncestor,
+  isIgnored,
+  isSparseCheckout,
+  listWorktrees,
   refCommit,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type {
@@ -115,6 +118,24 @@ describe("silent Git exit on Windows", () => {
         run: async (deps: GitDeps) =>
           await gitRaw(deps, CWD, ["rev-list", "HEAD"]),
       },
+      {
+        label: "worktree list, SILENT",
+        exit: SILENT,
+        subcommand: "worktree",
+        run: async (deps: GitDeps) => await listWorktrees(deps, CWD),
+      },
+      {
+        label: "check-ignore, SILENT",
+        exit: SILENT,
+        subcommand: "check-ignore",
+        run: async (deps: GitDeps) => await isIgnored(deps, CWD, "a.log"),
+      },
+      {
+        label: "config read, SILENT",
+        exit: SILENT,
+        subcommand: "config",
+        run: async (deps: GitDeps) => await isSparseCheckout(deps, CWD),
+      },
     ];
 
     for (const c of cases) {
@@ -194,6 +215,7 @@ describe("silent Git exit on Windows", () => {
     for (const [subcommand, args] of [
       ["commit", ["commit", "-m", "x"]],
       ["merge", ["merge", "--no-ff", "topic"]],
+      ["worktree", ["worktree", "prune"]],
       ["cherry-pick", ["-c", "core.editor=true", "cherry-pick", "--continue"]],
     ] as const) {
       const f = scripted("win32", [silent]);

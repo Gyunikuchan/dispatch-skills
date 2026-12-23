@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { errorMessage } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { generateSkillHashes } from "../skills/dispatch/scripts/lib/integrity.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   ACTION_CONTRACTS,
   GENERATED_MARKER,
@@ -11,7 +13,6 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { isMain } from "./cli-args.ts";
 import { pointerErrors } from "./doc-links.ts";
 import { VERBS } from "./reading-size.ts";
 
@@ -476,14 +477,12 @@ const main = async (args: readonly string[]) => {
 
     return errors.length ? 1 : 0;
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n`
-    );
+    process.stderr.write(`${errorMessage(error)}\n`);
 
     return 1;
   }
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

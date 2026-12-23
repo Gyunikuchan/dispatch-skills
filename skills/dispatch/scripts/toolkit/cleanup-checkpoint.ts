@@ -41,7 +41,6 @@ import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { addedLateFixWarnings } from "./verification-state.ts";
 
 const cleanupPaths = async (
   deps: GitDeps,
@@ -291,14 +290,7 @@ export const appendCleanupCheckpoint = async (
       },
     });
 
-    const warnings = result.deduped
-      ? []
-      : addedLateFixWarnings(fold, result.seq);
-
-    return {
-      result: { ...result, ...(warnings.length > 0 && { warnings }) },
-      fold,
-    };
+    return { result, fold };
   });
 
 /** The commit that the skip note `text` proves needs no cleanup: its tree and its paths since `base` still match. */

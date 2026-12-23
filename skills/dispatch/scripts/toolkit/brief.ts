@@ -13,6 +13,7 @@ import {
 } from "./brief-shared.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { mapEntries, parseContextMap } from "./domain/context.ts";
+import { specRefs } from "./domain/ids.ts";
 import {
   headingSlug,
   sectionOf,
@@ -47,14 +48,12 @@ import {
   writerReportFile,
 } from "./writers.ts";
 
-const SPEC_ID = /\b(?:REQ|DEC)-\d+\b/gu;
-
 /** A governing spec of at most this many file bytes is read whole, because a scoped read of a small spec saves less than its section lookups cost. */
 export const WHOLE_SPEC_MAX_BYTES = 16_384;
 
 /** The REQ and DEC IDs that the texts cite, once each, in numeric order. */
 const citedSpecIds = (...taskText: string[]) =>
-  [...new Set(taskText.join("\n").match(SPEC_ID))].toSorted((a, b) =>
+  [...new Set(specRefs(taskText.join("\n")))].toSorted((a, b) =>
     a.localeCompare(b, "en", { numeric: true })
   );
 
@@ -67,16 +66,13 @@ export const specScope = (specBytes: number, ...taskText: string[]) => {
     : `read its \`## Constraints\`, \`## Non-goals\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
 };
 
-const SPEC_ID_HEADING = /^###\s+(?<id>(?:REQ|DEC)-\d+)\b/u;
-
 /** The brief block that quotes the whole spec section of each cited ID; empty when no ID has a section. */
 const specExcerpts = (spec: string, ids: readonly string[]) => {
   const lines = structuralLines(spec);
 
   const sections = ids.flatMap((id) => {
-    const heading = lines.find(
-      (line) => SPEC_ID_HEADING.exec(line.text)?.groups?.["id"] === id
-    );
+    const start = new RegExp(String.raw`^###\s+${id}\b`, "u");
+    const heading = lines.find((line) => start.test(line.text));
 
     const section =
       heading &&
@@ -356,7 +352,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const { warnings } = resolved;
 
   const value = {
-    path: file,
+    briefPath: file,
     task,
     launch: launch.launch,
     tier,
@@ -420,7 +416,7 @@ export const createWorktree = async (ctx: HandlerContext) => {
     ...rendered,
     value: {
       ...value,
-      briefPath: brief.path,
+      briefPath: brief.briefPath,
       brief,
       ...(lintWarnings && { lintWarnings }),
     },

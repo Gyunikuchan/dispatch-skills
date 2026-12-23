@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
 
 import type {
   ChangedSince,
@@ -12,7 +10,6 @@ import type {
 // NOTE: literal dynamic imports keep each leaf test independently failing before implementation lands.
 import {
   aggregate,
-  isEntry,
   loadSessions,
   main,
   renderMarkdown,
@@ -550,7 +547,7 @@ test("triage --section exits non-zero for an unknown key and lists the keys", ()
   assert.equal(main(["--dir", "root", "--section", "nope"], ports), 2);
   assert.match(
     err.join(""),
-    /section keys: yield, drivers, timing, reconcile; top-level keys: .*costDrivers/u
+    /section keys: yield, drivers, timing; top-level keys: .*costDrivers.*reconcile/u
   );
 });
 
@@ -932,25 +929,4 @@ test("triage skill maps to plan and is user-invoked only", () => {
   assert.ok(shipped.files.includes("skills"));
   assert.ok(shipped.files.every((entry) => !entry.startsWith(".agents")));
   assert.doesNotMatch(dispatchSkill, /triage-diagnostics/u);
-});
-
-test("isEntry matches a symlinked argv path through its real path", () => {
-  const moduleUrl = pathToFileURL(path.resolve("real/triage.ts")).href;
-
-  assert.equal(
-    isEntry(
-      "linked/triage.ts",
-      () => path.resolve("real/triage.ts"),
-      moduleUrl
-    ),
-    true
-  );
-  assert.equal(
-    isEntry("other.ts", () => path.resolve("other.ts"), moduleUrl),
-    false
-  );
-  assert.equal(
-    isEntry(undefined, () => "", moduleUrl),
-    false
-  );
 });

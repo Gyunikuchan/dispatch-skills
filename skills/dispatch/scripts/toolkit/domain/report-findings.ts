@@ -7,7 +7,7 @@ import type {
   RetroObservation,
   Stake,
 } from "./diagnostics-types.ts";
-import { addOmitted, midOf } from "./report-values.ts";
+import { addOmitted, midOf, sumCostValues } from "./report-values.ts";
 import { sum } from "./usage-math.ts";
 
 /** Attempt rows print only in the appendix and agent rows only in the agent table, so a report that drops one counts its cited rows as omitted. */
@@ -54,13 +54,12 @@ export interface PrintedFinding {
 
 /** The summed costs of the causes, else their summed times. */
 const stakeSumOf = (causes: readonly Finding[]): Stake => {
-  const costs = causes.flatMap((f) => ("low" in f.stake ? [f.stake] : []));
+  const cost = sumCostValues(
+    causes.flatMap((f) => ("low" in f.stake ? [f.stake] : []))
+  );
 
-  if (costs.length > 0) {
-    return {
-      low: costs.reduce((n, c) => n + c.low, 0),
-      high: costs.reduce((n, c) => n + c.high, 0),
-    };
+  if ("low" in cost) {
+    return cost;
   }
 
   const ms = sum(causes.map((f) => ("ms" in f.stake ? f.stake.ms : undefined)));

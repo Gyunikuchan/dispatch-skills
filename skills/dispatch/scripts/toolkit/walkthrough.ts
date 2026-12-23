@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { GRADES } from "./claim-table.ts";
 import type { ClaimRow } from "./claim-table.ts";
 import type { CoverageState } from "./coverage.ts";
@@ -9,7 +10,6 @@ import {
 } from "./domain/document-lint.ts";
 import { formatDuration } from "./domain/format.ts";
 import { foldDetails, headingSlug } from "./domain/markdown-structure.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cell,
   line,
@@ -17,7 +17,7 @@ import {
   plural,
   stripControls,
 } from "./domain/sanitize.ts";
-import { criterionStatusCounts } from "./evidence.ts";
+import { criterionStatusCounts, isProved } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import type { ProofView } from "./proof-view.ts";
 import type { ReviewFix } from "./records.ts";
@@ -686,7 +686,7 @@ const reviewFocus = (view: WalkthroughView) => {
   }
 
   for (const edit of view.edits) {
-    if (!["intent", "dependency", "discard"].includes(edit.class)) {
+    if (edit.class === "non-intent") {
       continue;
     }
 
@@ -789,9 +789,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   }
 
   const exceptionCount =
-    statuses.filter(
-      (row) => row.state !== "verified" && row.state !== "inspected"
-    ).length +
+    statuses.filter((row) => !isProved(row)).length +
     Number(
       view.runtimeProof !== undefined &&
         openProofItems(view.runtimeProof).length > 0

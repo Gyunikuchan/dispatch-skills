@@ -56,6 +56,10 @@ export const CRITERION_STATES = [
   "missing",
 ] as const;
 
+/** Whether evidence proves the criterion, so that it needs neither a user decision nor more work. */
+export const isProved = ({ state }: Pick<CriterionStatus, "state">) =>
+  state === "verified" || state === "inspected";
+
 /** A plan command that the user waived, with the decision that excuses it. */
 interface WaivedCommand {
   command: string;

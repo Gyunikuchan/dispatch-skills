@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
+import { toPosixPath } from "../lib/fs-ext.ts";
+import { safeRelativePath } from "./domain/relative-path.ts";
 
 type Realpath = (file: string) => string;
 

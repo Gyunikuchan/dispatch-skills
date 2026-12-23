@@ -1,11 +1,10 @@
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
-import { strictlyWithin } from "../lib/fs-ext.ts";
+import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
 import {
@@ -239,10 +238,9 @@ const runningIntegration = (view: HintView) => {
 const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
   const tasks = new Set(rowsOf(fold, "writer").map(({ data }) => data.task));
 
-  const editedSince = (seq: number, task: string) =>
+  const planEditedSince = (seq: number) =>
     rowsOf(fold, "edit").some(
-      ({ seq: at, data }) =>
-        at > seq && (data.artifact === "plan" || data.affects.includes(task))
+      ({ seq: at, data }) => at > seq && data.artifact === "plan"
     );
 
   return [...tasks]
@@ -251,14 +249,11 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
 
       return launch &&
         !isStale(fold, launch.record, taskSection(plan, task)) &&
-        !editedSince(launch.record.data.base.seq, task)
+        !planEditedSince(launch.record.data.base.seq)
         ? [{ task, finished: launch.finished.seq }]
         : [];
     })
-    .toSorted(
-      (left, right) =>
-        left.finished - right.finished || left.task.localeCompare(right.task)
-    );
+    .toSorted((left, right) => left.finished - right.finished);
 };
 
 /** Whether `checked` proves the live tree: every plan check has a pass there or a waiver by name, and the pass is later than the last record of an integration commit. A plan with no command, or no landed task, needs no proof. */

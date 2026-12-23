@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { errorMessage } from "./lib/fs-ext.ts";
+import { isEntry } from "./lib/node-fs-ext.ts";
 import { AmbiguousSessionIdentityError, findRepoRoot } from "./lib/session.ts";
 import { main as toolkitMain } from "./toolkit/cli.ts";
 import {
@@ -158,16 +158,6 @@ export const main = async (
   }
 };
 
-export const isEntry = (
-  argvPath: string | undefined,
-  realpath: (file: string) => string = fs.realpathSync,
-  moduleUrl = import.meta.url
-) =>
-  argvPath !== undefined &&
-  argvPath !== "" &&
-  pathToFileURL(realpath(path.resolve(argvPath))).href === moduleUrl;
-
-// NOTE: Node resolves symlinks for import.meta.url but not argv[1]; compare real paths so symlinked skill installs run.
-if (isEntry(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main();
 }

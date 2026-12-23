@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { run } from "node:test";
 
-import { isMain } from "./cli-args.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { directGitFolder } from "./direct-git.ts";
 import reporter from "./test-reporter.ts";
 import { E2E_TIER, isE2eFile, TIERS } from "./test-tiers.ts";
@@ -93,7 +93,7 @@ const runSuite = (mode: keyof typeof SUITES) => {
   Readable.from(reporter(stream)).pipe(process.stdout);
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
 
   if (mode === undefined || (mode === "--e2e" && rest.length === 0)) {

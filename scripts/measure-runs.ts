@@ -4,11 +4,13 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import {
+  errorMessage,
   nodeErrorCode,
   stripBom,
   within,
 } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   isPlatformId,
   sessionEnv,
@@ -56,7 +58,6 @@ import {
   reviewRoot,
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
-import { isMain } from "./cli-args.ts";
 import { runEvidenceOf } from "./measure-evidence.ts";
 import type { RunEvidence } from "./measure-evidence.ts";
 
@@ -432,10 +433,7 @@ const folderOf = (given: string, where: string) => {
     }
   } catch (error) {
     if (!isMissing(error)) {
-      throw new Error(
-        `${where}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
+      throw new Error(`${where}: ${errorMessage(error)}`, { cause: error });
     }
   }
 
@@ -456,10 +454,7 @@ const manifestOf = (folder: string, where: string) => {
       throw error;
     }
 
-    throw new Error(
-      `${where}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
+    throw new Error(`${where}: ${errorMessage(error)}`, { cause: error });
   }
 };
 
@@ -467,9 +462,7 @@ const foldOf = (folder: string, unavailable: string[]) => {
   try {
     return foldLedger(folder);
   } catch (error) {
-    unavailable.push(
-      `ledger: ${error instanceof Error ? error.message : String(error)}`
-    );
+    unavailable.push(`ledger: ${errorMessage(error)}`);
 
     return { records: [], lastSeq: 0 };
   }
@@ -1840,15 +1833,13 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
 
     return 0;
   } catch (error) {
-    io.stderr(
-      `measure-runs: ${error instanceof Error ? error.message : String(error)}\n`
-    );
+    io.stderr(`measure-runs: ${errorMessage(error)}\n`);
 
     return 1;
   }
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   process.exitCode = runMeasureRuns(process.argv.slice(2), {
     cwd: process.cwd(),
     home: os.homedir(),

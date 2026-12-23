@@ -3,7 +3,7 @@
 import path from "node:path";
 
 import { sha256 } from "../../lib/hash.ts";
-import { ToolError } from "../output.ts";
+import { ToolError } from "../../lib/tool-error.ts";
 
 // SECTION: document IDs
 export const CRITERION_ID_SOURCE = "SC[1-9][0-9]*";
@@ -33,6 +33,18 @@ export const isCriterionId = whole(CRITERION_ID_SOURCE);
 export const isTaskId = whole(TASK_ID_SOURCE);
 export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
+
+const wholeWords = (source: string) => {
+  const token = new RegExp(String.raw`(?<![\w-])(?:${source})\b`, "gu");
+
+  return (text: string): readonly string[] => text.match(token) ?? [];
+};
+
+/** The REQ IDs that `text` names as whole words: `XREQ-1`, `PRE-REQ-1`, `REQ-1a` and `req-1` name none. */
+export const requirementRefs = wholeWords(REQ_ID_SOURCE);
+
+/** The REQ and DEC IDs that `text` names as whole words. */
+export const specRefs = wholeWords(`${REQ_ID_SOURCE}|${DEC_ID_SOURCE}`);
 
 export const criterionHeading = (text: string) => {
   const match = /^\[(?<cap1>[^\]]+)\]\s+/u.exec(text);
@@ -129,6 +141,11 @@ export const reviewId = (
 export const worktreeSeries = (head: string) => `@${head}`;
 
 export const REVIEW_KINDS = ["code", "plan", "design"] as const;
+
+/** The stage and phase name of a review of `kind` in usage and diagnostics. */
+export const reviewStageOf = <K extends (typeof REVIEW_KINDS)[number]>(
+  kind: K
+): `${K} review` => `${kind} review`;
 
 /** The configuration phase that staffs a review. */
 export const reviewPhase = (kind: (typeof REVIEW_KINDS)[number]) =>

@@ -1,3 +1,5 @@
+import { toPosixPath } from "../skills/dispatch/scripts/lib/fs-ext.ts";
+
 /** Test tiers by directory; every test file sits under one of them. */
 export const TIERS = [
   "tests/unit/policy/",
@@ -14,7 +16,7 @@ export const E2E_TIER = "tests/e2e/";
 
 /** True for a path (absolute or repository-relative, any separator) inside the e2e tier. */
 export const isE2eFile = (file: string) => {
-  const posix = file.replaceAll("\\", "/");
+  const posix = toPosixPath(file);
 
   return posix.startsWith(E2E_TIER) || posix.includes(`/${E2E_TIER}`);
 };

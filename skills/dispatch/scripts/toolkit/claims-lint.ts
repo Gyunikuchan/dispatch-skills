@@ -1,14 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { within } from "../lib/fs-ext.ts";
+import { toPosixPath, within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { artifactKind } from "./artifacts.ts";
 import { parseClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { ToolError } from "./output.ts";
-import { reportRel } from "./verification-layout.ts";
+import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
 import { evidenceGaps } from "./verification-record.ts";
 
 const refuse = (message: string): never => {
@@ -31,15 +30,14 @@ const documentCycle = (
   relative: string,
   flag: string | undefined
 ) => {
-  if (flag !== undefined && !/^[1-9]\d{0,8}$/u.test(flag)) {
+  const given = flag === undefined ? undefined : parseCycle(flag);
+
+  if (flag !== undefined && given === undefined) {
     refuse(`--cycle must be a positive integer, not ${flag}`);
   }
 
-  const fromPath = /(?:^|\/)verification\/(?<cap1>[1-9]\d{0,8})\//u.exec(
-    relative
-  )?.[1];
-
-  const cycle = flag ?? fromPath;
+  const fromPath = cycleOfPath(relative);
+  const cycle = given ?? fromPath;
 
   if (cycle === undefined) {
     return refuse(
@@ -51,7 +49,7 @@ const documentCycle = (
     refuse(`--cycle ${cycle} contradicts the cycle ${fromPath} in ${relative}`);
   }
 
-  return Number(cycle);
+  return cycle;
 };
 
 /** Checks a claims or corrections file before its author reports it: one refusal names every gap. */

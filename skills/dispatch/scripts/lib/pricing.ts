@@ -149,7 +149,7 @@ interface PriceEntry {
   periods?: Period[];
 }
 
-export type CostReason =
+type CostReason =
   | "unpriced model"
   | "no usage"
   | "tier unknown"

@@ -501,7 +501,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(result.path, "utf-8");
+    const brief = fs.readFileSync(result.briefPath, "utf-8");
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(result.bytes, Buffer.byteLength(brief));
     assert.match(brief, /\[SC200\] 日本語 works/u);

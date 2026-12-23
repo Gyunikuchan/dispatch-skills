@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { performance } from "node:perf_hooks";
 import { describe, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -33,14 +29,12 @@ import {
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   Hashes,
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { seedRows } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const SPEC_SOURCE =
@@ -112,7 +106,6 @@ const PLAN_HASH = `sha256:${"3".repeat(64)}`;
 const COMMIT_A = "a".repeat(40);
 const COMMIT_B = "b".repeat(40);
 const COMMIT_C = "c".repeat(40);
-const TASK_HASH = `sha256:${"4".repeat(64)}`;
 
 const baseHashes: Hashes = { spec: SPEC_HASH, plan: PLAN_HASH };
 const designHashes: Hashes = { spec: SPEC_HASH, design: DESIGN_HASH };
@@ -494,162 +487,276 @@ describe("stepHint review run rows", () => {
   });
 });
 
-describe("stepHint state machine and router hint envelope", () => {
-  test("rows 1-6 omit hints on failure, native-pending, excluded actions, open escalations, level gate, missing bind, and unconfirmed spec", () => {
-    const validBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+const LAND = (task: string) =>
+  `Land ${task} — help worktree land — worktree land ${task} --session <session>`;
 
-    const confirmed = rec(
-      2,
-      "confirm",
-      { spec: SPEC_HASH },
-      "user",
-      "Confirmed"
+type Row = readonly [kind: string, data: JsonObject, by?: string];
+
+const finished = (task: string, commit: string): Row => [
+  "writer",
+  { phase: "finished", task, launch: 1, candidate: commit },
+];
+
+const edit = (
+  artifact: "spec" | "plan",
+  hash: string | null | undefined,
+  affects: string[]
+): Row => [
+  "edit",
+  {
+    artifact,
+    before: hash ?? null,
+    after: hash ?? null,
+    class: "non-intent",
+    affects,
+    rationale: "Clarify",
+    diffRef: "d",
+  },
+  "orchestrator",
+];
+
+/** An approved session whose integration is open and whose tasks each have a finished candidate, `second` before `T1`. */
+const landing = async (plan = PLAN_SOURCE, second = "T2") => {
+  const f = sessionFixture({ memory: true });
+  const paths = { spec: "s.spec.md", plan: "p.plan.md" };
+  f.artifact(paths.spec, SPEC_SOURCE);
+  f.artifact(paths.plan, plan);
+
+  const manifest = readManifest(f.session);
+  const hashes = () => currentHashes(f.root, paths);
+  const fold = () => foldLedger(f.session);
+
+  const append = async (...rows: Row[]) => {
+    const { lastSeq } = fold();
+
+    await appendRecords(
+      f.session,
+      rows.map(([kind, data, by = "tool"], index) => ({
+        kind,
+        by,
+        key: `${kind}-${lastSeq + index + 1}`,
+        ...(by === "user" && { quote: "Yes" }),
+        data,
+      })),
+      f.deps
     );
+  };
 
-    const approved = rec(
-      3,
-      "approval",
-      { spec: SPEC_HASH, plan: PLAN_HASH },
-      "user",
-      "Approved"
-    );
+  const launched = (task: string, launch = 1): Row => [
+    "writer",
+    {
+      phase: "launched",
+      task,
+      path: `.state/worktrees/${task}-${launch}`,
+      base: {
+        commit: COMMIT_A,
+        taskSection: taskSection(loadPlan(fold(), manifest), task),
+        seq: fold().lastSeq,
+      },
+    },
+  ];
 
-    const opened = openedIntegrate(4);
-
-    const delivered = rec(
-      5,
+  await append(
+    ["bind", paths, "orchestrator"],
+    ["confirm", { spec: hashes().spec ?? null }, "user"],
+    ["approval", { ...hashes() }, "user"],
+    ["level", { level: "low" }, "orchestrator"],
+    [
       "integrate",
       {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: COMMIT_A,
+        dest: { path: f.root, branch: "main" },
+      },
+    ]
+  );
+  await append(launched("T1"), launched(second));
+  await append(finished(second, COMMIT_C), finished("T1", COMMIT_B));
+
+  return {
+    append,
+    artifact: f.artifact,
+    cleanup: f.cleanup,
+    hashes,
+    launched,
+    command: loadPlan(fold(), manifest).checks[0],
+    hint: (action = "status show", result = okResult()) =>
+      hintOf({
+        phases: {},
+        fold: fold(),
+        current: hashes(),
+        action,
+        result,
+        session: f.session,
+        manifest,
+      }),
+  };
+};
+
+/** `landing` with `T1` landed at `COMMIT_B`, so only a proven tree offers `T2`. */
+const landed = async (plan?: string) => {
+  const l = await landing(plan);
+  await l.append([
+    "integrate",
+    { phase: "done", task: "T1", commit: COMMIT_B },
+  ]);
+
+  return {
+    ...l,
+    evidence: async (extra: JsonObject = {}) => {
+      await l.append([
+        "evidence",
+        {
+          command: defined(l.command),
+          tree: COMMIT_B,
+          clean: true,
+          before: COMMIT_B,
+          after: COMMIT_B,
+          exit: 0,
+          path: ".state/evidence/ev.json",
+          ...extra,
+        },
+      ]);
+    },
+  };
+};
+
+describe("stepHint state machine and router hint envelope", () => {
+  test("a report on a landed delivery points to cleanup until one fact holds the session up", () => {
+    const step = (seq: number, data: JsonObject) =>
+      rec(seq, "integrate", data, "tool");
+
+    const noopAt = (seq: number) =>
+      step(seq, {
         phase: "delivered",
         dest: { path: "/repo", branch: "main" },
         from: COMMIT_B,
         source: COMMIT_B,
         noop: true,
-      },
-      "tool"
-    );
+      });
 
-    // Row 1: !result.ok and native-pending
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(validBind, confirmed, approved, opened, delivered),
-        current: baseHashes,
-        action: "worktree deliver",
-        result: { ok: false, reason: "checks-failed", value: {} },
-      }),
-      undefined
-    );
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(validBind, confirmed, approved, opened, delivered),
-        current: baseHashes,
-        action: "worktree deliver",
-        result: { ok: true, reason: "native-pending", value: {} },
-      }),
-      undefined
-    );
+    const base = {
+      bind: rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" }),
+      confirm: rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed"),
+      approval: rec(
+        3,
+        "approval",
+        { spec: SPEC_HASH, plan: PLAN_HASH },
+        "user",
+        "Approved"
+      ),
+      opened: openedIntegrate(4),
+      delivered: noopAt(5),
+    };
 
-    // Row 3: open escalation blocks; resolved escalation allows downstream hint
-    const openEsc = rec(6, "escalation", {
-      id: "E1",
-      state: "open",
-      summary: "Need decision",
+    const written = step(5, {
+      phase: "delivered",
+      dest: { path: "/repo", branch: "main" },
+      from: COMMIT_A,
+      source: COMMIT_B,
     });
 
-    assert.equal(
+    const committed = step(6, {
+      phase: "committed",
+      commit: COMMIT_C,
+      source: COMMIT_B,
+    });
+
+    const syncing = (seq: number) =>
+      step(seq, {
+        phase: "sync-started",
+        from: COMMIT_A,
+        to: COMMIT_B,
+        head: COMMIT_C,
+      });
+
+    const synced = step(6, {
+      phase: "synced",
+      from: COMMIT_A,
+      to: COMMIT_B,
+      head: COMMIT_C,
+      merge: COMMIT_C,
+    });
+
+    const escalation = (seq: number, state: string) =>
+      rec(seq, "escalation", { id: "E1", state, summary: "Need decision" });
+
+    const report = ({
+      changed = {},
+      more = [],
+      current = baseHashes,
+      result = okResult(),
+    }: {
+      changed?: Partial<Record<keyof typeof base, LedgerRecord | null>>;
+      more?: LedgerRecord[];
+      current?: Hashes;
+      result?: ReturnType<typeof okResult>;
+    }) =>
       hintOf({
         phases: {},
         fold: makeFold(
-          validBind,
-          confirmed,
-          approved,
-          opened,
-          delivered,
-          openEsc
+          ...Object.values({ ...base, ...changed })
+            .filter((row) => row !== null)
+            .concat(more)
         ),
-        current: baseHashes,
-        action: "worktree deliver",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    const resolvedEsc = rec(7, "escalation", {
-      id: "E1",
-      state: "resolved",
-      summary: "Resolved",
-    });
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(
-          validBind,
-          confirmed,
-          approved,
-          opened,
-          delivered,
-          openEsc,
-          resolvedEsc
-        ),
-        current: baseHashes,
+        current,
         action: "report complete",
-        result: okResult(),
-      }),
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
-    );
+        result,
+      });
 
-    // Row 4: !levelGate
-    const xhighOrch = rec(5, "level", { level: "xhigh" }, "orchestrator");
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(validBind, confirmed, approved, opened, xhighOrch),
-        current: baseHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
+    const cleanup =
+      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
 
-    // Row 5: !bind
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(confirmed),
-        current: baseHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
+    for (const [name, change] of Object.entries({
+      "a no-op delivery": {},
+      "a delivery with its commit": {
+        changed: { delivered: written },
+        more: [committed],
+      },
+      "a delivery after a completed caller sync": {
+        changed: { delivered: null },
+        more: [syncing(5), synced, noopAt(7)],
+      },
+      "a resolved escalation": {
+        more: [escalation(6, "open"), escalation(7, "resolved")],
+      },
+    })) {
+      assert.equal(report(change), cleanup, name);
+    }
 
-    // Row 6: !confirmGate (newly confirmed spec missing or mismatched)
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(validBind),
-        current: baseHashes,
-        action: "ledger append",
-        result: okResult({ deduped: false }),
-      }),
-      undefined
-    );
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(validBind, confirmed),
-        current: { spec: `sha256:${"9".repeat(64)}`, plan: PLAN_HASH },
-        action: "ledger append",
-        result: okResult({ deduped: false }),
-      }),
-      undefined
-    );
+    for (const [name, change] of Object.entries({
+      "a failed call": { result: { ...okResult(), ok: false } },
+      "a wait for a native slot": { result: okResult({}, "native-pending") },
+      "an open escalation": { more: [escalation(6, "open")] },
+      "an extreme level that no user chose": {
+        more: [rec(6, "level", { level: "xhigh" })],
+      },
+      "no bind": { changed: { bind: null } },
+      "no approval": { changed: { approval: null } },
+      "a plan that changed after its approval": {
+        current: { spec: SPEC_HASH, plan: `sha256:${"8".repeat(64)}` },
+      },
+      "a closed session": {
+        more: [step(6, { phase: "closed", reason: "done" })],
+      },
+      "a pick that stopped on a conflict": {
+        more: [
+          step(6, { phase: "started", task: "T2", candidate: COMMIT_C }),
+          step(7, { phase: "conflict", task: "T2", paths: ["src/b.ts"] }),
+        ],
+      },
+      "a caller sync that has not finished": { more: [syncing(6)] },
+      "a written delivery without its commit": {
+        changed: { delivered: written },
+      },
+    })) {
+      assert.equal(report(change), undefined, name);
+    }
   });
 
-  test("row 7 emits review run only on fresh non-deduped bind after level and confirmation with no subsequent approval or ruling", () => {
+  test("a fresh bind asks for a review once a level and the confirmed spec exist, until an approval or a ruling follows", () => {
     const level = rec(0, "level", { level: "medium" });
     const confirm = rec(1, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
 
@@ -681,6 +788,26 @@ describe("stepHint state machine and router hint envelope", () => {
       }),
       "Run review — help review run — review run d.design.md --session <session> --host <platform> [--pins <pins>]"
     );
+
+    // An unconfirmed spec, or one that changed after its confirmation, asks for no review.
+    for (const [rows, current] of [
+      [[level, designBind], designHashes],
+      [
+        [level, confirm, designBind],
+        { ...designHashes, spec: `sha256:${"9".repeat(64)}` },
+      ],
+    ] as const) {
+      assert.equal(
+        hintOf({
+          phases: {},
+          fold: makeFold(...rows),
+          current,
+          action: "ledger append",
+          result: okResult({ seq: 2, deduped: false }),
+        }),
+        undefined
+      );
+    }
 
     // Unsafe characters or >240-byte path substitute <artifact> keeping required flags intact
     const longTarget = `plans/${"x".repeat(240)}.plan.md`;
@@ -754,7 +881,7 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Design approved, then plan bound -> Row 7 fires for the plan!
+    // Design approved, then plan bound asks for a review of the plan
     const designApproval = rec(
       3,
       "approval",
@@ -780,7 +907,7 @@ describe("stepHint state machine and router hint envelope", () => {
       "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
     );
 
-    // Re-bind after ruling -> Row 7 fires for the newly bound artifact!
+    // Re-bind after ruling asks for a review of the newly bound artifact
     const ruling = rec(3, "ruling", {
       subject: "review:plan-p.plan:R1-F001",
       ruling: "accepted",
@@ -799,7 +926,7 @@ describe("stepHint state machine and router hint envelope", () => {
       "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
     );
 
-    // Approval or ruling with seq > at(-1).seq blocks Row 7
+    // Approval or ruling with seq > at(-1).seq blocks the review hint
     const laterRuling = rec(5, "ruling", {
       subject: "review:plan-p.plan:R1-F001",
       ruling: "accepted",
@@ -855,7 +982,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
   });
 
-  test("row 8 reads the plan-review config: an exact zero at the selected level passes the gate with no approval record", () => {
+  test("a zero plan-review target at the selected level needs no approval for a hint", () => {
     const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
     const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
 
@@ -887,2005 +1014,206 @@ describe("stepHint state machine and router hint envelope", () => {
     assert.equal(hint("low", {}), undefined);
   });
 
-  test("rows 8-13 handle gate, baseline check, closed, pending, and a landed delivery -> report complete -> cleanup", () => {
-    const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+  type Landing = Awaited<ReturnType<typeof landing>>;
 
-    const designBind = rec(1, "bind", {
-      spec: "s.spec.md",
-      design: "d.design.md",
+  const candidates: {
+    name: string;
+    change: (l: Landing) => Promise<void> | void;
+    hint: string | undefined;
+  }[] = [
+    {
+      name: "two finished candidates land in finish order",
+      change: () => {},
+      hint: LAND("T2"),
+    },
+    {
+      name: "an abandoned integration leaves the other candidate",
+      change: async (l) => {
+        await l.append([
+          "integrate",
+          {
+            phase: "abandoned",
+            task: "T2",
+            candidate: COMMIT_C,
+            reason: "wrong approach",
+          },
+        ]);
+      },
+      hint: LAND("T1"),
+    },
+    {
+      name: "a relaunch that still runs replaces the finished candidate of its task",
+      change: async (l) => {
+        await l.append(l.launched("T2", 2));
+      },
+      hint: LAND("T1"),
+    },
+    {
+      name: "a re-approved plan that changed one task makes its candidate stale",
+      change: async (l) => {
+        l.artifact("p.plan.md", PLAN_SOURCE.replace("implement B", "redo B"));
+        await l.append(["approval", { ...l.hashes() }, "user"]);
+      },
+      hint: LAND("T1"),
+    },
+    {
+      name: "a spec edit makes the candidates of the tasks it affects stale",
+      change: async (l) => {
+        await l.append(edit("spec", l.hashes().spec, ["T2"]));
+      },
+      hint: LAND("T1"),
+    },
+    {
+      name: "a plan edit that names no task makes every candidate stale",
+      change: async (l) => {
+        await l.append(edit("plan", l.hashes().plan, []));
+      },
+      hint: undefined,
+    },
+    {
+      name: "a plan that changed after its approval names no candidate",
+      change: (l) => {
+        l.artifact("p.plan.md", `${PLAN_SOURCE}\nMore.\n`);
+      },
+      hint: undefined,
+    },
+  ];
+
+  for (const { name, change, hint } of candidates) {
+    test(`land hint: ${name}`, async () => {
+      const l = await landing();
+
+      try {
+        await change(l);
+        assert.equal(l.hint(), hint);
+      } finally {
+        l.cleanup();
+      }
     });
+  }
 
-    const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
+  test("after a landed task, the next candidate waits for a pass of the plan command on the live tree", async () => {
+    const l = await landed();
+    const other = "d".repeat(40);
 
-    const approval = rec(
-      3,
-      "approval",
-      { spec: SPEC_HASH, plan: PLAN_HASH },
-      "user",
-      "Approved"
-    );
-
-    const designApproval = rec(
-      3,
-      "approval",
-      { spec: SPEC_HASH, design: DESIGN_HASH },
-      "user",
-      "Approved"
-    );
-
-    // Row 8: unapproved or unrecorded change
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm),
-        current: baseHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm, approval),
-        current: { spec: SPEC_HASH, plan: `sha256:${"8".repeat(64)}` },
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    // Row 9: design-only approved -> undefined; approved plan before baseline check -> undefined
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(designBind, confirm, designApproval),
-        current: designHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm, approval),
-        current: baseHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    const opened = openedIntegrate(4);
-
-    // Row 10: closed integration -> undefined
-    const closed = rec(
-      5,
-      "integrate",
-      { phase: "closed", reason: "done" },
-      "tool"
-    );
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm, approval, opened, closed),
-        current: baseHashes,
-        action: "report complete",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    // Row 11: pending conflict beats finished candidate
-    const launched = rec(
-      5,
-      "writer",
-      {
-        phase: "launched",
-        task: "T1",
-        path: ".state/worktrees/T1-1",
-        base: { commit: COMMIT_A, taskSection: TASK_HASH, seq: 4 },
-      },
-      "tool"
-    );
-
-    const finished = rec(
-      6,
-      "writer",
-      { phase: "finished", task: "T1", launch: 1, candidate: COMMIT_B },
-      "tool"
-    );
-
-    const startedT2 = rec(
-      7,
-      "integrate",
-      { phase: "started", task: "T2", candidate: COMMIT_C },
-      "tool"
-    );
-
-    const conflictT2 = rec(
-      8,
-      "integrate",
-      { phase: "conflict", task: "T2", paths: ["src/b.ts"] },
-      "tool"
-    );
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(
-          planBind,
-          confirm,
-          approval,
-          opened,
-          launched,
-          finished,
-          startedT2,
-          conflictT2
-        ),
-        current: baseHashes,
-        action: "worktree land",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    // Row 11: a pending caller sync gives no hint, and a completed sync gives hints again
-    const syncStarted = rec(
-      5,
-      "integrate",
-      { phase: "sync-started", from: COMMIT_A, to: COMMIT_B, head: COMMIT_C },
-      "tool"
-    );
-
-    const synced = rec(
-      6,
-      "integrate",
-      {
-        phase: "synced",
-        from: COMMIT_A,
-        to: COMMIT_B,
-        head: COMMIT_C,
-        merge: COMMIT_C,
-      },
-      "tool"
-    );
-
-    const syncHint = (action: string, ...records: LedgerRecord[]) =>
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm, approval, opened, ...records),
-        current: baseHashes,
-        action,
-        result: okResult(),
-      });
-
-    assert.equal(syncHint("report complete", syncStarted), undefined);
-    assert.equal(syncHint("worktree deliver", syncStarted), undefined);
-
-    const landedAfterSync = rec(
-      7,
-      "integrate",
-      {
-        phase: "delivered",
-        dest: { path: "/repo", branch: "main" },
-        from: COMMIT_B,
-        source: COMMIT_B,
-        noop: true,
-      },
-      "tool"
-    );
-
-    assert.equal(
-      syncHint("report complete", syncStarted, synced, landedAfterSync),
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
-    );
-
-    // Row 13: only a landed delivery points report complete to cleanup
-    const delivered = rec(
-      5,
-      "integrate",
-      {
-        phase: "delivered",
-        dest: { path: "/repo", branch: "main" },
-        from: COMMIT_A,
-        source: COMMIT_B,
-      },
-      "tool"
-    );
-
-    const hintAfter = (action: string, ...records: LedgerRecord[]) =>
-      hintOf({
-        phases: {},
-        fold: makeFold(planBind, confirm, approval, opened, ...records),
-        current: baseHashes,
-        action,
-        result: okResult(),
-      });
-
-    const cleanupHint =
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
-
-    // A written delivery without its commit is not landed: no hint after delivery or report complete.
-    assert.equal(hintAfter("worktree deliver", delivered), undefined);
-    assert.equal(hintAfter("report complete", delivered), undefined);
-    assert.equal(hintAfter("status show", delivered), undefined);
-
-    const committed = rec(
-      6,
-      "integrate",
-      { phase: "committed", commit: COMMIT_C, source: COMMIT_B },
-      "tool"
-    );
-
-    assert.equal(
-      hintAfter("worktree deliver", delivered, committed),
-      undefined
-    );
-    assert.equal(
-      hintAfter("report complete", delivered, committed),
-      cleanupHint
-    );
-
-    const noop = rec(
-      5,
-      "integrate",
-      {
-        phase: "delivered",
-        dest: { path: "/repo", branch: "main" },
-        from: COMMIT_B,
-        source: COMMIT_B,
-        noop: true,
-      },
-      "tool"
-    );
-
-    assert.equal(hintAfter("report complete", noop), cleanupHint);
-  });
-
-  test("row 14 covers candidates, tie-breaking, unchecked done, staleness with or without edit, shared-context plan edits, superseded/abandoned launches, and default omissions", async () => {
-    const f = sessionFixture({ memory: true });
+    const check = (...args: Parameters<typeof checkResult>) =>
+      l.hint("check run", checkResult(...args));
 
     try {
-      f.artifact("s.spec.md", SPEC_SOURCE);
-      f.artifact("p.plan.md", PLAN_SOURCE);
-      const manifest = readManifest(f.session);
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "s.spec.md", plan: "p.plan.md" },
-        },
-        f.deps
-      );
+      assert.equal(check(COMMIT_B), undefined, "no evidence");
 
-      const hashes = currentHashes(f.root, {
-        spec: "s.spec.md",
-        plan: "p.plan.md",
-      });
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "confirm",
-          by: "user",
-          key: "confirm",
-          quote: "Confirmed",
-          data: { spec: hashes.spec },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "approval",
-          by: "user",
-          key: "approval",
-          quote: "Approved",
-          data: hashes,
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: "level",
-          data: { level: "low" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "opened",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: COMMIT_A,
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
-
-      // Failed baseline check and opened integration without candidates omit hints (Row 15 default)
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "check run",
-          result: { ok: false, reason: "checks-failed", value: {} },
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "check run",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Active launch -> undefined
-      const loadedPlan = loadPlan(foldLedger(f.session), manifest);
-      // The one plan command: every criterion and the contract section name it.
-      const command = defined(loadedPlan.checks[0]);
-
-      const t1Section = taskSection(loadedPlan, "T1");
-      const t2Section = taskSection(loadedPlan, "T2");
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-launch-1",
-          data: {
-            phase: "launched",
-            task: "T1",
-            path: ".state/worktrees/T1-1",
-            base: {
-              commit: COMMIT_A,
-              taskSection: t1Section,
-              seq: foldLedger(f.session).lastSeq,
-            },
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "brief render",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Superseded launch followed by active launch -> undefined
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-launch-2",
-          data: {
-            phase: "launched",
-            task: "T1",
-            path: ".state/worktrees/T1-2",
-            base: {
-              commit: COMMIT_A,
-              taskSection: t1Section,
-              seq: foldLedger(f.session).lastSeq,
-            },
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "status show",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Two non-stale candidates -> picks lowest finished.seq (T2 finished before T1)
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-launch-1",
-          data: {
-            phase: "launched",
-            task: "T2",
-            path: ".state/worktrees/T2-1",
-            base: {
-              commit: COMMIT_A,
-              taskSection: t2Section,
-              seq: foldLedger(f.session).lastSeq,
-            },
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-fin-1",
-          data: {
-            phase: "finished",
-            task: "T2",
-            launch: 1,
-            candidate: COMMIT_C,
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-fin-2",
-          data: {
-            phase: "finished",
-            task: "T1",
-            launch: 2,
-            candidate: COMMIT_B,
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "worktree land",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        "Land T2 — help worktree land — worktree land T2 --session <session>"
-      );
-
-      // Integrate T2 without later passing clean evidence for T2's SC2 omits the T1 land hint
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "int-t2-done",
-          data: { phase: "done", task: "T2", commit: COMMIT_C },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "worktree continue",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Once passing clean non-mutating evidence for SC2 is recorded after T2 integration, check run on COMMIT_C emits T1 candidate hint
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-t2",
-          data: {
-            command,
-            tree: COMMIT_C,
-            clean: true,
-            before: COMMIT_C,
-            after: COMMIT_C,
-            exit: 0,
-            path: ".state/evidence/sc2.json",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "check run",
-          result: checkResult(COMMIT_C),
-          session: f.session,
-          manifest,
-        }),
-        "Land T1 — help worktree land — worktree land T1 --session <session>"
-      );
-
-      // Verify done T1 requires action === 'check run' and passing clean non-mutating evidence on the live check tree before suggesting Land T2
-      const fDone = sessionFixture({ memory: true });
-
-      try {
-        fDone.artifact("s.spec.md", SPEC_SOURCE);
-        fDone.artifact("p.plan.md", PLAN_SOURCE);
-        const mDone = readManifest(fDone.session);
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "bind",
-            by: "orchestrator",
-            key: "bind",
-            data: { spec: "s.spec.md", plan: "p.plan.md" },
-          },
-          fDone.deps
-        );
-
-        const hDone = currentHashes(fDone.root, {
-          spec: "s.spec.md",
-          plan: "p.plan.md",
-        });
-
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "confirm",
-            by: "user",
-            key: "confirm",
-            quote: "Confirmed",
-            data: { spec: hDone.spec },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "approval",
-            by: "user",
-            key: "approval",
-            quote: "Approved",
-            data: hDone,
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "opened",
-            data: {
-              phase: "opened",
-              path: ".state/worktrees/integration",
-              branch: "dispatch/test/integration",
-              base: COMMIT_A,
-              dest: { path: fDone.root, branch: "main" },
-            },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w-t1-l",
-            data: {
-              phase: "launched",
-              task: "T1",
-              path: ".state/worktrees/T1-1",
-              base: { commit: COMMIT_A, taskSection: t1Section, seq: 4 },
-            },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w-t1-f",
-            data: {
-              phase: "finished",
-              task: "T1",
-              launch: 1,
-              candidate: COMMIT_B,
-            },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w-t2-l",
-            data: {
-              phase: "launched",
-              task: "T2",
-              path: ".state/worktrees/T2-1",
-              base: { commit: COMMIT_A, taskSection: t2Section, seq: 4 },
-            },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w-t2-f",
-            data: {
-              phase: "finished",
-              task: "T2",
-              launch: 1,
-              candidate: COMMIT_C,
-            },
-          },
-          fDone.deps
-        );
-        await appendRecords(
-          fDone.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "done-t1",
-            data: { phase: "done", task: "T1", commit: COMMIT_B },
-          },
-          fDone.deps
-        );
-
-        const baseFold = foldLedger(fDone.session);
-
-        const withEvidence = (extra: JsonObject) => ({
-          ...baseFold,
-          lastSeq: baseFold.lastSeq + 1,
-          records: [
-            ...baseFold.records,
-            rec(
-              baseFold.lastSeq + 1,
-              "evidence",
-              {
-                command,
-                tree: COMMIT_B,
-                clean: true,
-                before: COMMIT_B,
-                after: COMMIT_B,
-                exit: 0,
-                path: ".state/evidence/ev.json",
-                ...extra,
-              },
-              "tool"
-            ),
-          ],
-        });
-
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({ exit: 1 }),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({ clean: false }),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({ after: COMMIT_C }),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        // Non-check-run action omits even when evidence is on COMMIT_B
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({}),
-            current: hDone,
-            action: "status show",
-            result: okResult(),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        // Newer live check tree COMMIT_C omits when SC1 evidence is still on COMMIT_B
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({}),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_C),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        // Unclean live check result omits
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({}),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B, { clean: false }),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          undefined
-        );
-        // Matching live check run on COMMIT_B emits Land T2
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: withEvidence({}),
-            current: hDone,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fDone.session,
-            manifest: mDone,
-          }),
-          "Land T2 — help worktree land — worktree land T2 --session <session>"
-        );
-      } finally {
-        fDone.cleanup();
+      for (const extra of [
+        { exit: 1 },
+        { clean: false },
+        { after: COMMIT_C },
+        { tree: other, before: other, after: other },
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each record is judged before the next one
+        await l.evidence(extra);
+        assert.equal(check(COMMIT_B), undefined, JSON.stringify(extra));
       }
 
-      // Changed task section on disk with no later edit record -> stale -> undefined
-      f.artifact(
-        "p.plan.md",
-        PLAN_SOURCE.replace(
-          "- Purpose: implement A.",
-          "- Purpose: implement updated A."
-        )
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "status show",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
+      await l.evidence();
+      assert.equal(check(COMMIT_B), LAND("T2"));
 
-      // Shared-context plan edit not naming the candidate task still suppresses Row 14
-      f.artifact("p.plan.md", PLAN_SOURCE);
-      await appendRecords(
-        f.session,
-        {
-          kind: "edit",
-          by: "orchestrator",
-          key: "edit-shared",
-          data: {
-            artifact: "plan",
-            before: hashes.plan,
-            after: hashes.plan,
-            class: "non-intent",
-            affects: [],
-            rationale: "Clarify shared context",
-            diffRef: "d0",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "status show",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
+      // The same pass proves nothing about another tree, an unclean run or a call that ran no check.
+      assert.equal(check(COMMIT_C), undefined);
+      assert.equal(check(COMMIT_B, { clean: false }), undefined);
+      assert.equal(check(COMMIT_B, { after: COMMIT_C }), undefined);
+      assert.equal(l.hint(), undefined);
 
-      // Restore plan, then record plan edit affecting T1 -> stale -> undefined!
-      await appendRecords(
-        f.session,
-        {
-          kind: "edit",
-          by: "orchestrator",
-          key: "edit-t1",
-          data: {
-            artifact: "plan",
-            before: hashes.plan,
-            after: hashes.plan,
-            class: "non-intent",
-            affects: ["T1"],
-            rationale: "Update T1",
-            diffRef: "d",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "status show",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Unreadable plan when checking staleness -> fail-open omits (undefined)
-      fs.rmSync(path.join(f.root, "p.plan.md"));
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: { spec: defined(hashes.spec), plan: null },
-          action: "status show",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Passing checks after all tasks integrated -> undefined
-      f.artifact("p.plan.md", PLAN_SOURCE);
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "int-t1-done",
-          data: { phase: "done", task: "T1", commit: COMMIT_B },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: currentHashes(f.root, {
-            spec: "s.spec.md",
-            plan: "p.plan.md",
-          }),
-          action: "check run",
-          result: okResult(),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Abandoned writer -> undefined
-      const f2 = sessionFixture({ memory: true });
-
-      try {
-        f2.artifact("s.spec.md", SPEC_SOURCE);
-        f2.artifact("p.plan.md", PLAN_SOURCE);
-        await appendRecords(
-          f2.session,
-          {
-            kind: "bind",
-            by: "orchestrator",
-            key: "bind",
-            data: { spec: "s.spec.md", plan: "p.plan.md" },
-          },
-          f2.deps
+      // `worktree land` carries its check run under `check`.
+      const land = (tree: string) =>
+        l.hint(
+          "worktree land",
+          okResult({ task: "T1", check: checkResult(tree).value })
         );
 
-        const h2 = currentHashes(f2.root, {
-          spec: "s.spec.md",
-          plan: "p.plan.md",
-        });
-
-        await appendRecords(
-          f2.session,
-          {
-            kind: "confirm",
-            by: "user",
-            key: "confirm",
-            quote: "Confirmed",
-            data: { spec: h2.spec },
-          },
-          f2.deps
-        );
-        await appendRecords(
-          f2.session,
-          {
-            kind: "approval",
-            by: "user",
-            key: "approval",
-            quote: "Approved",
-            data: h2,
-          },
-          f2.deps
-        );
-        await appendRecords(
-          f2.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "opened",
-            data: {
-              phase: "opened",
-              path: ".state/worktrees/integration",
-              branch: "dispatch/test/integration",
-              base: COMMIT_A,
-              dest: { path: f2.root, branch: "main" },
-            },
-          },
-          f2.deps
-        );
-        await appendRecords(
-          f2.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w1",
-            data: {
-              phase: "launched",
-              task: "T1",
-              path: ".state/worktrees/T1-1",
-              base: { commit: COMMIT_A, taskSection: t1Section, seq: 4 },
-            },
-          },
-          f2.deps
-        );
-        await appendRecords(
-          f2.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w2",
-            data: {
-              phase: "abandoned",
-              task: "T1",
-              launch: 1,
-              reason: "stuck",
-            },
-          },
-          f2.deps
-        );
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: foldLedger(f2.session),
-            current: h2,
-            action: "worktree abandon",
-            result: okResult(),
-            session: f2.session,
-            manifest: readManifest(f2.session),
-          }),
-          undefined
-        );
-      } finally {
-        f2.cleanup();
-      }
+      assert.equal(land(COMMIT_B), LAND("T2"));
+      assert.equal(land(other), undefined);
+      assert.equal(l.hint("worktree land"), undefined);
     } finally {
-      f.cleanup();
+      l.cleanup();
     }
   });
 
-  test("requires a pass of every plan command on the live post-fix tree and allows plans that list no command", async () => {
-    const multiPlan = [
-      "# Plan",
-      "",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | Task one | Works | none | SC1, SC2 |",
-      "| T2 | Task two | Works | T1 | SC3 |",
-      "",
-      "## Proposed Changes",
-      "### T1 — Task one",
-      "#### [MODIFY] src/a.ts",
-      "- Purpose: implement A.",
-      "",
-      "### T2 — Task two",
-      "#### [MODIFY] src/b.ts",
-      "- Purpose: implement B.",
-      "",
-      "## Success Criteria",
-      "",
-      "- [SC1] A check one (REQ-1 · check)",
-      "- [SC2] A check two (REQ-1 · check)",
-      "- [SC3] B check (REQ-1 · check)",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      '- `node -e "process.exit(0)"`',
-      "",
-      "</details>",
-      "",
-    ].join("\n");
-
-    const f = sessionFixture({ memory: true });
+  test("a fix or a caller sync after the pass asks for a new pass on the same tree", async () => {
+    const l = await landed();
+    const check = () => l.hint("check run", checkResult(COMMIT_B));
 
     try {
-      f.artifact("s.spec.md", SPEC_SOURCE);
-      f.artifact("p.plan.md", multiPlan);
-      const manifest = readManifest(f.session);
-      await appendRecords(
-        f.session,
+      await l.evidence();
+      assert.equal(check(), LAND("T2"));
+
+      for (const data of [
+        { phase: "fix", commit: COMMIT_B, reason: "Repair" },
         {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "s.spec.md", plan: "p.plan.md" },
+          phase: "synced",
+          from: COMMIT_A,
+          to: COMMIT_C,
+          head: COMMIT_B,
+          merge: COMMIT_B,
         },
-        f.deps
-      );
-
-      const hashes = currentHashes(f.root, {
-        spec: "s.spec.md",
-        plan: "p.plan.md",
-      });
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "confirm",
-          by: "user",
-          key: "confirm",
-          quote: "Confirmed",
-          data: { spec: hashes.spec },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "approval",
-          by: "user",
-          key: "approval",
-          quote: "Approved",
-          data: hashes,
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: "level",
-          data: { level: "low" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "opened",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: COMMIT_A,
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
-
-      const loaded = loadPlan(foldLedger(f.session), manifest);
-      const command = defined(loaded.checks[0]);
-
-      const t1Sec = taskSection(loaded, "T1");
-      const t2Sec = taskSection(loaded, "T2");
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-l",
-          data: {
-            phase: "launched",
-            task: "T1",
-            path: ".state/worktrees/T1-1",
-            base: { commit: COMMIT_A, taskSection: t1Sec, seq: 5 },
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-f",
-          data: {
-            phase: "finished",
-            task: "T1",
-            launch: 1,
-            candidate: COMMIT_B,
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-l",
-          data: {
-            phase: "launched",
-            task: "T2",
-            path: ".state/worktrees/T2-1",
-            base: { commit: COMMIT_A, taskSection: t2Sec, seq: 5 },
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-f",
-          data: {
-            phase: "finished",
-            task: "T2",
-            launch: 1,
-            candidate: COMMIT_C,
-          },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "done-t1",
-          data: { phase: "done", task: "T1", commit: COMMIT_B },
-        },
-        f.deps
-      );
-
-      // A failing command on the done task's tree -> undefined
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-fail",
-          data: {
-            command,
-            tree: COMMIT_B,
-            clean: true,
-            before: COMMIT_B,
-            after: COMMIT_B,
-            exit: 1,
-            path: ".state/evidence/fail.json",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "check run",
-          result: checkResult(COMMIT_B),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // A repair fix record follows the failure
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "fix-t1",
-          data: {
-            phase: "fix",
-            commit: COMMIT_C,
-            reason: "Repair check failure",
-          },
-        },
-        f.deps
-      );
-      // A pass on a tree other than the live one -> undefined
-      const treeD = "d".repeat(40);
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-diff-tree",
-          data: {
-            command,
-            tree: treeD,
-            clean: true,
-            before: treeD,
-            after: treeD,
-            exit: 0,
-            path: ".state/evidence/sc1-d.json",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "check run",
-          result: checkResult(COMMIT_C),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // A pass on the live post-fix tree -> emits Land T2
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          by: "tool",
-          key: "ev-same-tree",
-          data: {
-            command,
-            tree: COMMIT_C,
-            clean: true,
-            before: COMMIT_C,
-            after: COMMIT_C,
-            exit: 0,
-            path: ".state/evidence/sc1-c.json",
-          },
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "check run",
-          result: checkResult(COMMIT_C),
-          session: f.session,
-          manifest,
-        }),
-        "Land T2 — help worktree land — worktree land T2 --session <session>"
-      );
-
-      // worktree land carries the check run value under `check`, so it earns the same next-task hint
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "worktree land",
-          result: okResult({
-            task: "T1",
-            checks: { passed: 2 },
-            check: checkResult(COMMIT_C).value,
-          }),
-          session: f.session,
-          manifest,
-        }),
-        "Land T2 — help worktree land — worktree land T2 --session <session>"
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "worktree land",
-          result: okResult({
-            task: "T1",
-            check: checkResult("e".repeat(40)).value,
-          }),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: hashes,
-          action: "worktree land",
-          result: okResult({ task: "T1", checks: { passed: 2 } }),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
-
-      // Discriminating post-fix seq test: the pass on COMMIT_B precedes the fix, so a check run on COMMIT_B yields undefined until the command passes again after the fix
-      const fPostFix = sessionFixture({ memory: true });
-
-      try {
-        fPostFix.artifact("s.spec.md", SPEC_SOURCE);
-        fPostFix.artifact("p.plan.md", multiPlan);
-        const mPF = readManifest(fPostFix.session);
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "bind",
-            by: "orchestrator",
-            key: "bind",
-            data: { spec: "s.spec.md", plan: "p.plan.md" },
-          },
-          fPostFix.deps
-        );
-
-        const hPF = currentHashes(fPostFix.root, {
-          spec: "s.spec.md",
-          plan: "p.plan.md",
-        });
-
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "confirm",
-            by: "user",
-            key: "confirm",
-            quote: "Confirmed",
-            data: { spec: hPF.spec },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "approval",
-            by: "user",
-            key: "approval",
-            quote: "Approved",
-            data: hPF,
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "opened",
-            data: {
-              phase: "opened",
-              path: ".state/worktrees/integration",
-              branch: "dispatch/test/integration",
-              base: COMMIT_A,
-              dest: { path: fPostFix.root, branch: "main" },
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w1l",
-            data: {
-              phase: "launched",
-              task: "T1",
-              path: ".state/worktrees/T1-1",
-              base: { commit: COMMIT_A, taskSection: t1Sec, seq: 4 },
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w1f",
-            data: {
-              phase: "finished",
-              task: "T1",
-              launch: 1,
-              candidate: COMMIT_B,
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w2l",
-            data: {
-              phase: "launched",
-              task: "T2",
-              path: ".state/worktrees/T2-1",
-              base: { commit: COMMIT_A, taskSection: t2Sec, seq: 4 },
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "writer",
-            by: "tool",
-            key: "w2f",
-            data: {
-              phase: "finished",
-              task: "T2",
-              launch: 1,
-              candidate: COMMIT_C,
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "done-t1",
-            data: { phase: "done", task: "T1", commit: COMMIT_B },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "evidence",
-            by: "tool",
-            key: "pre-pass",
-            data: {
-              command,
-              tree: COMMIT_B,
-              clean: true,
-              before: COMMIT_B,
-              after: COMMIT_B,
-              exit: 0,
-              path: ".state/evidence/pre1.json",
-            },
-          },
-          fPostFix.deps
-        );
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "fix-after-pass",
-            data: { phase: "fix", commit: COMMIT_B, reason: "Post-pass fix" },
-          },
-          fPostFix.deps
-        );
-
-        // Pre-fix evidence on COMMIT_B is rejected purely by ev.seq > minSeq
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: foldLedger(fPostFix.session),
-            current: hPF,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fPostFix.session,
-            manifest: mPF,
-          }),
-          undefined
-        );
-
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "evidence",
-            by: "tool",
-            key: "post-pass",
-            data: {
-              command,
-              tree: COMMIT_B,
-              clean: true,
-              before: COMMIT_B,
-              after: COMMIT_B,
-              exit: 0,
-              path: ".state/evidence/post1.json",
-            },
-          },
-          fPostFix.deps
-        );
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: foldLedger(fPostFix.session),
-            current: hPF,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fPostFix.session,
-            manifest: mPF,
-          }),
-          "Land T2 — help worktree land — worktree land T2 --session <session>"
-        );
-
-        // A merge of the caller branch moves the integration tree past that pass
-        await appendRecords(
-          fPostFix.session,
-          {
-            kind: "integrate",
-            by: "tool",
-            key: "synced",
-            data: {
-              phase: "synced",
-              from: COMMIT_A,
-              to: COMMIT_C,
-              head: COMMIT_B,
-              merge: COMMIT_B,
-            },
-          },
-          fPostFix.deps
-        );
-        assert.equal(
-          hintOf({
-            phases: {},
-            fold: foldLedger(fPostFix.session),
-            current: hPF,
-            action: "check run",
-            result: checkResult(COMMIT_B),
-            session: fPostFix.session,
-            manifest: mPF,
-          }),
-          undefined
-        );
-      } finally {
-        fPostFix.cleanup();
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each commit follows the pass before it
+        await l.append(["integrate", data]);
+        assert.equal(check(), undefined, data.phase);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the new pass follows that commit
+        await l.evidence();
+        assert.equal(check(), LAND("T2"), data.phase);
       }
-
-      // A listed command edited on disk has no pass (plan re-approved so Row 8 gate passes) -> undefined
-      f.artifact(
-        "p.plan.md",
-        multiPlan.replace(
-          '- `node -e "process.exit(0)"`',
-          '- `node -e "process.exit(0)" -- --updated`'
-        )
-      );
-
-      const updatedHashes = currentHashes(f.root, {
-        spec: "s.spec.md",
-        plan: "p.plan.md",
-      });
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "approval",
-          by: "user",
-          key: "reapprove-check",
-          quote: "Approved updated check",
-          data: updatedHashes,
-        },
-        f.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(f.session),
-          current: updatedHashes,
-          action: "check run",
-          result: checkResult(COMMIT_C),
-          session: f.session,
-          manifest,
-        }),
-        undefined
-      );
     } finally {
-      f.cleanup();
-    }
-
-    // Review-only done task (zero automated criteria) vacuously passes verification check and emits Land T2
-    const reviewOnlyPlan = [
-      "# Plan",
-      "",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | Docs | Reviewed | none | SC1 |",
-      "| T2 | Code | Works | T1 | SC2 |",
-      "",
-      "## Proposed Changes",
-      "### T1 — Docs",
-      "#### [MODIFY] src/a.ts",
-      "- Purpose: update docs.",
-      "",
-      "### T2 — Code",
-      "#### [MODIFY] src/b.ts",
-      "- Purpose: implement B.",
-      "",
-      "## Success Criteria",
-      "",
-      "- [SC1] Docs reviewed (REQ-1 · review)",
-      "- [SC2] B works (REQ-1 · review)",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      "- None: every criterion is reviewed.",
-      "",
-      "</details>",
-      "",
-    ].join("\n");
-
-    const fRev = sessionFixture({ memory: true });
-
-    try {
-      fRev.artifact("s.spec.md", SPEC_SOURCE);
-      fRev.artifact("p.plan.md", reviewOnlyPlan);
-      const mRev = readManifest(fRev.session);
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "s.spec.md", plan: "p.plan.md" },
-        },
-        fRev.deps
-      );
-
-      const hRev = currentHashes(fRev.root, {
-        spec: "s.spec.md",
-        plan: "p.plan.md",
-      });
-
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "confirm",
-          by: "user",
-          key: "confirm",
-          quote: "Confirmed",
-          data: { spec: hRev.spec },
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "approval",
-          by: "user",
-          key: "approval",
-          quote: "Approved",
-          data: hRev,
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "opened",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: COMMIT_A,
-            dest: { path: fRev.root, branch: "main" },
-          },
-        },
-        fRev.deps
-      );
-      const pRev = loadPlan(foldLedger(fRev.session), mRev);
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-l",
-          data: {
-            phase: "launched",
-            task: "T1",
-            path: ".state/worktrees/T1-1",
-            base: {
-              commit: COMMIT_A,
-              taskSection: taskSection(pRev, "T1"),
-              seq: 4,
-            },
-          },
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t1-f",
-          data: {
-            phase: "finished",
-            task: "T1",
-            launch: 1,
-            candidate: COMMIT_B,
-          },
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-l",
-          data: {
-            phase: "launched",
-            task: "T2",
-            path: ".state/worktrees/T2-1",
-            base: {
-              commit: COMMIT_A,
-              taskSection: taskSection(pRev, "T2"),
-              seq: 4,
-            },
-          },
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-t2-f",
-          data: {
-            phase: "finished",
-            task: "T2",
-            launch: 1,
-            candidate: COMMIT_C,
-          },
-        },
-        fRev.deps
-      );
-      await appendRecords(
-        fRev.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "done-t1",
-          data: { phase: "done", task: "T1", commit: COMMIT_B },
-        },
-        fRev.deps
-      );
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: foldLedger(fRev.session),
-          current: hRev,
-          action: "worktree land",
-          result: okResult(),
-          session: fRev.session,
-          manifest: mRev,
-        }),
-        "Land T2 — help worktree land — worktree land T2 --session <session>"
-      );
-    } finally {
-      fRev.cleanup();
+      l.cleanup();
     }
   });
 
-  test("caps hints at 240 UTF-8 single-line bytes, isolates router errors, preserves lazy doctor --level on corrupt ledger, and measures 500-record latency", async (t) => {
+  test("every plan command needs its pass, and a plan with no command needs none", async () => {
+    const command = '- `node -e "process.exit(0)"`';
+
+    const two = await landed(
+      PLAN_SOURCE.replace(command, `${command}\n- \`node --version\``)
+    );
+
+    try {
+      await two.evidence();
+      assert.equal(two.hint("check run", checkResult(COMMIT_B)), undefined);
+
+      await two.evidence({ command: "node --version" });
+      assert.equal(two.hint("check run", checkResult(COMMIT_B)), LAND("T2"));
+    } finally {
+      two.cleanup();
+    }
+
+    const none = await landed(
+      PLAN_SOURCE.replace(
+        command,
+        "- None: every criterion is reviewed."
+      ).replaceAll("· check", "· review")
+    );
+
+    try {
+      assert.equal(none.hint("worktree land"), LAND("T2"));
+    } finally {
+      none.cleanup();
+    }
+  });
+
+  test("a landing hint for an overlong task ID stays one line within the byte bound", async () => {
     const longTask = `T${"1".repeat(220)}`;
-    const fCap = sessionFixture({ memory: true });
+    const l = await landing(PLAN_SOURCE.replaceAll("T2", longTask), longTask);
 
     try {
-      fCap.artifact("s.spec.md", SPEC_SOURCE);
-      const longPlan = PLAN_SOURCE.replaceAll("T1", longTask);
-      fCap.artifact("p.plan.md", longPlan);
-      const capManifest = readManifest(fCap.session);
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "s.spec.md", plan: "p.plan.md" },
-        },
-        fCap.deps
-      );
+      const clipped = defined(l.hint());
 
-      const capHashes = currentHashes(fCap.root, {
-        spec: "s.spec.md",
-        plan: "p.plan.md",
-      });
-
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "confirm",
-          by: "user",
-          key: "confirm",
-          quote: "Confirmed",
-          data: { spec: capHashes.spec },
-        },
-        fCap.deps
-      );
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "approval",
-          by: "user",
-          key: "approval",
-          quote: "Approved",
-          data: capHashes,
-        },
-        fCap.deps
-      );
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          key: "opened",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: COMMIT_A,
-            dest: { path: fCap.root, branch: "main" },
-          },
-        },
-        fCap.deps
-      );
-
-      const longSection = taskSection(
-        loadPlan(foldLedger(fCap.session), capManifest),
-        longTask
-      );
-
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-long-1",
-          data: {
-            phase: "launched",
-            task: longTask,
-            path: ".state/worktrees/long-1",
-            base: {
-              commit: COMMIT_A,
-              taskSection: longSection,
-              seq: foldLedger(fCap.session).lastSeq,
-            },
-          },
-        },
-        fCap.deps
-      );
-      await appendRecords(
-        fCap.session,
-        {
-          kind: "writer",
-          by: "tool",
-          key: "w-long-fin",
-          data: {
-            phase: "finished",
-            task: longTask,
-            launch: 1,
-            candidate: COMMIT_B,
-          },
-        },
-        fCap.deps
-      );
-
-      const clipped = hintOf({
-        phases: {},
-        fold: foldLedger(fCap.session),
-        current: capHashes,
-        action: "worktree land",
-        result: okResult(),
-        session: fCap.session,
-        manifest: capManifest,
-      });
-
-      assert.ok((clipped ?? "").length > 0);
-      assert.ok(Buffer.byteLength(defined(clipped), "utf-8") <= HINT_MAX_BYTES);
-      assert.ok(!/[\r\n]/u.test(defined(clipped)));
+      assert.ok(clipped.startsWith("Land T111"));
+      assert.ok(Buffer.byteLength(clipped, "utf-8") <= HINT_MAX_BYTES);
+      assert.ok(!/[\r\n]/u.test(clipped));
     } finally {
-      fCap.cleanup();
+      l.cleanup();
     }
+  });
 
-    // Router envelope: ok:true excluded actions skip folding and omit hint; explicit --level doctor run succeeds on corrupt ledger; post-bind ledger append includes hint
+  test("the router omits the hint of a no-hint action and of a session whose ledger is corrupt", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -3049,57 +1377,6 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(f.output().ok, true);
       assert.equal("hint" in f.output(), false);
-
-      // Measure and report 500-record fold + currentHashes + stepHint latency
-      const f500 = sessionFixture({ memory: true });
-
-      try {
-        f500.artifact("s.spec.md", SPEC_SOURCE);
-        f500.artifact("p.plan.md", PLAN_SOURCE);
-
-        const h500 = currentHashes(f500.root, {
-          spec: "s.spec.md",
-          plan: "p.plan.md",
-        });
-
-        const rows = [
-          rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" }),
-          rec(2, "confirm", { spec: h500.spec }, "user", "Confirmed"),
-          rec(3, "approval", h500, "user", "Approved"),
-          openedIntegrate(4),
-          ...Array.from({ length: 496 }, (_, index) =>
-            rec(index + 5, "note", { text: `note ${index}` })
-          ),
-        ];
-
-        writeDb(f500.session, (tx) => {
-          insertLedgerRows(tx, seedRows(rows));
-        });
-        const manifest500 = readManifest(f500.session);
-        const start = performance.now();
-        const folded = foldLedger(f500.session);
-
-        const current = currentHashes(f500.root, binding(folded));
-
-        const derived = hintOf({
-          phases: {},
-          fold: folded,
-          current,
-          action: "status show",
-          result: okResult(),
-          session: f500.session,
-          manifest: manifest500,
-        });
-
-        const elapsedMs = performance.now() - start;
-        assert.equal(folded.records.length, 500);
-        assert.equal(derived, undefined);
-        t.diagnostic(
-          `500-record fold + currentHashes + stepHint latency: ${elapsedMs.toFixed(2)} ms`
-        );
-      } finally {
-        f500.cleanup();
-      }
     } finally {
       f.cleanup();
     }

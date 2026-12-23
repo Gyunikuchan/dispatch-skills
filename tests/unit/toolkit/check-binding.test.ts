@@ -8,6 +8,7 @@ import {
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import {
   defined,
@@ -18,8 +19,12 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
+import { shape, write } from "./helpers/land-fixture.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const isCheckRun = withFields({
   executed: numeric,
@@ -226,6 +231,39 @@ describe("check run on the Git model", () => {
 
       assert.equal(defined(after["contract"], "contract").state, "verified");
       assert.equal(defined(after["SC1"], "SC1").state, "verified");
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("a plan command holds no session lease, so a writer submits while it runs", async () => {
+    const r = await checkRepo();
+
+    try {
+      skipLowApproval(r);
+      await r.level();
+      await write(r);
+
+      // The second claimant sees a live holder, as another process would.
+      const deps = { ...r.deps, isAlive: () => true };
+
+      r.script(PASS, async () => {
+        const submitted = await mainWith(
+          ["worktree", "land", "T1", "--session", r.session],
+          { ...deps, stdout: () => {}, handler: taskStep(submit) }
+        );
+
+        return { exit: submitted };
+      });
+
+      const checked = await r.run(["check", "run"]);
+
+      assert.equal(checked.output.ok, true, JSON.stringify(checked.output));
+      assert.deepEqual(shape(r).slice(-3), [
+        "writer:finished",
+        "evidence:",
+        "evidence:",
+      ]);
     } finally {
       r.cleanup();
     }

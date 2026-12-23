@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { canonicalMarkdown } from "./canonical-markdown.ts";
+import { toPosixPath } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, sortedJson } from "./json.ts";
 
@@ -40,8 +41,6 @@ const hashSkillFile = (file: string) => {
   return sha256(text.replaceAll("\r\n", "\n"));
 };
 
-const forward = (value: string) => value.split(path.sep).join("/");
-
 const collect = (
   skillDir: string,
   sub: string,
@@ -55,7 +54,7 @@ const collect = (
   }
 
   for (const entry of fs.readdirSync(root, { recursive: true })) {
-    const relative = `${sub}/${forward(String(entry))}`;
+    const relative = `${sub}/${toPosixPath(String(entry))}`;
 
     if (!pattern.test(relative)) {
       continue;

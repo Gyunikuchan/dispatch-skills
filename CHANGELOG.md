@@ -12,11 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With diagnostics on, retro notes now name the rule at fault, the counted cost and the smallest fix, are written when the friction happens, and include one measured note per grounding round.
 - With diagnostics on, writers, explorers and verifier leads may report up to two lines of Dispatch friction in their replies.
 - **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt.
-- Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, and a slot that an interrupted call left open no longer hides the fallback notes of the other slots.
-- Fixes in delivery: a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, and `report render` works after Git has pruned a reviewed commit.
+- Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, a slot that an interrupted call left open no longer hides the fallback notes of the other slots, and your agent can correct the severity of a finding from a commit-range review.
+- Fixes in delivery: a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, `report render` works after Git has pruned a reviewed commit, and a verification row with a misspelled requirement ID counts toward the outcome of a design increment.
 - Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, a changed code fence in a change note marks the writer launch as out of date, and an edit to a `Review:` line updates the task.
-- Fixes on OpenCode, Copilot and nested hosts: `session init` takes the host's own session ID.
-- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, and a model name that holds a local path no longer reaches a report.
+- Fixes on OpenCode, Copilot and nested hosts: `session init` takes the host's own session ID. It no longer reads `CODEX_SESSION_ID`, `OPENAI_CODEX_THREAD_ID` or `ANTIGRAVITY_SESSION_ID`, and an ID that is unsafe as a file name gives a random ID and a warning.
+- A delegate answer keeps its first lines when they look like tool output, such as `$ npm test` or `> build`.
+- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, a model name that holds a local path no longer reaches a report, and an agent has the same label in every table.
 
 ## [0.9.2] - 2026-12-22
 

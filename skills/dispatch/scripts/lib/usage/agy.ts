@@ -4,7 +4,7 @@ import { types } from "node:util";
 
 import { hasText, isCount } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
-import { storeEnv } from "../platform-registry.ts";
+import { responseBasis, storeEnv } from "../platform-registry.ts";
 import {
   MAX_DESCENDANTS,
   MAX_FILE_BYTES,
@@ -69,7 +69,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   const result: StoreRead = {
     calls,
     agents,
-    response: { basis: "agy-planner-response" },
+    response: { basis: responseBasis("agy") },
     notes,
   };
 

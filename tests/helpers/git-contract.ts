@@ -32,7 +32,7 @@ export interface GitDriver {
  * Placeholders: `<name>` is an object id; the first use binds it to the output, so later uses must equal that id and
  * two names never share one id. `<name:7>` is its first seven digits. `<@dir>` is the absolute path of `dir`.
  */
-export interface GitStep {
+interface GitStep {
   git: readonly string[];
   cwd?: string;
   env?: Readonly<Record<string, string>>;

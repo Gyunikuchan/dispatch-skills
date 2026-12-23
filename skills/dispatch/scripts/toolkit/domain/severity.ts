@@ -22,6 +22,8 @@ export const SEVERITIES = [
   "CONSIDER",
 ] as const satisfies readonly Severity[];
 
+export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
+
 export const RANK: Readonly<Record<Severity, number>> = {
   MUST: 2,
   SHOULD: 1,

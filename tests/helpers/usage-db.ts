@@ -31,7 +31,7 @@ export const agyDb = (blobsOf: (file: string) => readonly Uint8Array[]) =>
     }
   });
 
-export interface SessionSeed {
+interface SessionSeed {
   id: string;
   parentId?: string;
 }

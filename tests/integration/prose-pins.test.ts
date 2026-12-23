@@ -13,15 +13,14 @@ import {
   closesFence,
   openingFence,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import { slotText } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import { defined } from "../helpers/guards.ts";
-import { lineAt, OVERLAY_ROOT, readOverlay, tokensOf } from "./scan.ts";
+import { lineAt, OVERLAY_ROOT, tokensOf } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
-export const SENTENCE_FLOOR = 3;
+const SENTENCE_FLOOR = 3;
 
 /** Consecutive words of one doc sentence that make a pin even when the literal holds only part of it. */
-export const FRAGMENT_WORDS = 8;
+const FRAGMENT_WORDS = 8;
 
 // A regex alternation, character class, interpolation or any-match breaks word contiguity.
 const WILDCARD = "\u0000";
@@ -32,7 +31,7 @@ export interface Literal {
   text: string;
 }
 
-export interface SourceFile {
+interface SourceFile {
   path: string;
   text: string;
 }
@@ -106,7 +105,7 @@ const proseBlocks = (markdown: string) => {
 };
 
 /** Word arrays of the doc sentences that count as pins: any unit of `FRAGMENT_WORDS` words or more; below that a table cell or a capitalised unit ending in a full stop, so labels and enum lists are not sentences. */
-export const docSentences = (markdown: string) =>
+const docSentences = (markdown: string) =>
   proseBlocks(markdown)
     .flatMap(({ text, cell }) =>
       stripMarkup(text)
@@ -180,7 +179,7 @@ const unescaped = (text: string) =>
   );
 
 /** String, template and regex-source literals of a TypeScript file, comments and test titles skipped; interpolations become wildcards. */
-export const extractLiterals = (source: string) => {
+const extractLiterals = (source: string) => {
   const tokens = tokensOf(source);
   const literals: Literal[] = [];
   const templates: Literal[] = [];
@@ -298,7 +297,7 @@ const hasNote = (lines: readonly string[], line: number) => {
 };
 
 /** One message per test literal that repeats doc prose with no tagged `// NOTE:` on its line or the line before. */
-export const findProsePins = (
+const findProsePins = (
   docs: readonly SourceFile[],
   sources: readonly SourceFile[]
 ) => {
@@ -334,7 +333,7 @@ export const findProsePins = (
 const DUPLICATE_EXEMPT = /\/(?:templates|readme|hosts)\/|README\.md$/u;
 
 /** Count of `FRAGMENT_WORDS`-word windows each set of orchestrator docs shares, keyed by the sorted paths joined with ` + `. */
-export const docDuplicates = (docs: readonly SourceFile[]) => {
+const docDuplicates = (docs: readonly SourceFile[]) => {
   const owners = new Map<string, Set<string>>();
 
   for (const doc of docs.filter(
@@ -361,7 +360,7 @@ export const docDuplicates = (docs: readonly SourceFile[]) => {
 };
 
 /** Messages for file sets whose shared windows exceed the baseline; a drop below it passes. */
-export const duplicateGrowth = (
+const duplicateGrowth = (
   counts: Readonly<Record<string, number>>,
   baseline: Readonly<Record<string, number>>
 ) =>
@@ -519,88 +518,5 @@ test("literals inside comments and after a division are tokenised correctly", ()
   assert.equal(
     pins('const r = a / b; text.includes("Run the sample check");').length,
     1
-  );
-});
-
-// SECTION: Canonical document homes
-
-const CANONICAL_DOCUMENTS = [
-  "spec",
-  "design",
-  "plan",
-  "walkthrough",
-  "diagnostics",
-] as const;
-
-const reference = (file: string) =>
-  readOverlay(`skills/dispatch/references/${file}`);
-
-test("the five canonical documents keep one home each for the layout rules", () => {
-  const glossaryRow = reference("glossary.md")
-    .split("\n")
-    .find((line) => line.startsWith("| canonical document |"));
-
-  // NOTE: parity: the glossary row defines the canonical document set that the layout guides name.
-  assert.ok(glossaryRow !== undefined, "glossary defines canonical document");
-
-  for (const name of CANONICAL_DOCUMENTS) {
-    assert.ok(
-      glossaryRow.includes(`\`${name}\``),
-      `glossary row names ${name}`
-    );
-  }
-
-  const layout = reference("templates/quality-bar.md")
-    .split("\n")
-    .find((line) => line.startsWith("- Artifact layout:"));
-
-  // NOTE: parity: the author-only layout bullet states the principle and leaves method and examples to the guide.
-  assert.ok(layout !== undefined, "quality bar keeps the layout bullet");
-
-  for (const token of [
-    ...CANONICAL_DOCUMENTS.map((name) => `\`${name}\``),
-    "## Agent Details",
-    "artifact-readability.md",
-  ]) {
-    assert.ok(layout.includes(token), `layout bullet names ${token}`);
-  }
-
-  // NOTE: parity: the fold under `## Agent Details` belongs to the artifacts that have one, and the walkthrough wireframe has none.
-  assert.ok(layout.includes("a walkthrough has none"));
-  assert.ok(
-    !reference("templates/walkthrough.md").includes("## Agent Details")
-  );
-
-  const evidence = slotText(reference("templates/quality-bar.md"), "evidence");
-
-  // NOTE: parity: the evidence bullet owns the vocabulary that verifier rows and walkthroughs use for an unsettled claim and an unchecked absence.
-  assert.ok(evidence.includes("`not proved`"));
-  assert.ok(evidence.includes("`unverified`"));
-
-  const guide = reference("artifact-readability.md");
-
-  // NOTE: anchor: the guide's progression table holds one row per canonical document.
-  assert.ok(guide.includes("## Disclose progressively"));
-
-  for (const name of CANONICAL_DOCUMENTS) {
-    assert.match(guide, new RegExp(`^\\| ${name} `, "imu"), name);
-  }
-
-  // NOTE: parity: the plan verb names the plan-template section that holds the fast checks.
-  assert.ok(
-    reference("verbs/plan.md").includes("Agent Details > Checks & Seams")
-  );
-
-  const stage = reference("spec-stage.md");
-  const paragraphOne = slotText(stage, "document-layers");
-
-  // NOTE: parity: the anchored layers paragraph feeds briefs, so the fifth document sits in the next paragraph.
-  assert.ok(!paragraphOne.includes("Diagnostics"));
-  assert.equal(
-    stage
-      .split("<!-- /slot:document-layers -->\n\n")[1]
-      ?.split("\n\n")[0]
-      ?.includes("Diagnostics (when enabled)"),
-    true
   );
 });

@@ -1461,7 +1461,7 @@ const CONTRACTS = {
   }),
 } satisfies Readonly<Record<string, CallerContract>>;
 
-// SECTION: Doc inventories — the reader contract of diagnostics-format.md and the author inputs of the walkthrough template.
+// SECTION: Doc inventories — the reader contract of diagnostics-format.md (diagnostics-contract.test.ts derives its JSON keys) and the author inputs of the walkthrough template.
 const DOC_CONTRACTS = {
   "diagnostics-format.md": contract({
     inputs: ["references/pricing.json", "pricing"],
@@ -1550,7 +1550,6 @@ const DOC_CONTRACTS = {
       "<n> failed · <time>",
       "review churn",
       "<n> unattributed review launches",
-      "startedAt",
       "H11",
       "H12",
       "H13",
@@ -1577,9 +1576,6 @@ const DOC_CONTRACTS = {
       "diagnostics.md",
       "schemaVersion",
       "truncated",
-      "provenance",
-      "warnings",
-      "reconcile",
       "usage-counted-once",
       "drivers-sum",
       "yield-total",
@@ -1588,26 +1584,6 @@ const DOC_CONTRACTS = {
       "yieldTotal",
       "startOffsetMs",
       "slackMs",
-      "summary",
-      "reviewHealth",
-      "roles",
-      "tiers",
-      "stages",
-      "costDrivers",
-      "grounding",
-      "tokensByPlatform",
-      "tokensByStage",
-      "phases",
-      "recovery",
-      "roundTiming",
-      "roundWorkload",
-      "agents",
-      "rows",
-      "noLabel",
-      "responseRows",
-      "findings",
-      "invocations",
-      "omitted",
       "omittedEntries",
       '{"state":"lowerBound","value":12,"unmeasured":2}',
       '{"state":"unavailable"}',
@@ -1800,10 +1776,6 @@ test("the keys equal the toolkit headings and cover every action, kind and sessi
 
 test("every inventory token appears in the section that help serves", () => {
   assert.deepEqual(missing(CONTRACTS, sectionOf), []);
-});
-
-test("the review run help names no retired ceiling grant", () => {
-  assert.ok(!sectionOf("review run").includes("model-effort:"));
 });
 
 test("the toolkit reference names every refusal code that a script raises, and the delivery help every code that delivery raises", () => {

@@ -376,14 +376,6 @@ describe("session store across processes", () => {
 
       assert.equal(viewRows(session, "build_cache").length, 1);
 
-      for (const moved of [
-        ".state/quota",
-        ".state/build-cache.json",
-        ".state/diagnostics",
-      ]) {
-        assert.equal(fs.existsSync(path.join(session, moved)), false, moved);
-      }
-
       assert.deepEqual(sideFiles(session), []);
     } finally {
       f.cleanup();

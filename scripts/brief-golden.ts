@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { toPosixPath } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { briefRenders, renderAll, withBriefFixture } from "./brief-fixture.ts";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -46,7 +47,7 @@ export const renderBriefGoldens = async (options: BriefGoldenOptions = {}) =>
 // SECTION: Golden files
 
 const goldenLabel = (dir: string, name: string) =>
-  path.relative(REPO_ROOT, path.join(dir, name)).replaceAll("\\", "/");
+  toPosixPath(path.relative(REPO_ROOT, path.join(dir, name)));
 
 /** One message per golden that differs, is missing or has no render; each names the regenerate command. */
 export const compareBriefGoldens = (

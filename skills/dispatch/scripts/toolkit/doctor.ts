@@ -109,7 +109,7 @@ const reasoningSummary = (
     )
   );
 
-export interface DoctorOptions {
+interface DoctorOptions {
   session: string;
   skillRoot: string;
   /** The `--level` flag; absent reads the ledger's recorded level. */
@@ -239,7 +239,7 @@ const readDoctor = ({
 export const doctorReport = (options: DoctorOptions) =>
   readDoctor(options).report;
 
-export type DoctorReport = ReturnType<typeof doctorReport>;
+type DoctorReport = ReturnType<typeof doctorReport>;
 
 /** The partial report a caller returns when the doctor itself throws, so a session path still answers. */
 export const doctorFault = (error: unknown) =>

@@ -7,7 +7,8 @@ import {
   generateSkillHashes,
   MANIFEST_NAME,
 } from "../skills/dispatch/scripts/lib/integrity.ts";
-import { isMain, toolingRoot } from "./cli-args.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { toolingRoot } from "./cli-args.ts";
 
 /** `$version` from the repository package.json; omitted when it is absent. */
 const packageVersion = (root: string) => {
@@ -64,7 +65,7 @@ export const hashes = (root: string, check = false) => {
   return [];
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const args = process.argv.slice(2);
   const errors = hashes(toolingRoot(args), args.includes("--check"));
 
