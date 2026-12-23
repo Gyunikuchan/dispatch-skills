@@ -73,23 +73,56 @@ Not sure whether you need `plan` or `design`? Ask for either; Dispatch recommend
 
 ```mermaid
 flowchart TD
-    Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
-    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
-    Spec --> Scope{"Multi-increment?"}
-    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (unless config skips it)"]
-    Scope -->|No| Plan
-    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
-    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
-    Tasks --> Checks["✅ Plan checks"]
-    Checks --> Verify["🧪 Runtime verification<br/>(verifier lead proves behaviour)"]
-    Checks --> Review["⚡ Multi-platform code review"]
-    Verify --> Fixes["🛠️ One batch of accepted fixes"]
-    Review --> Fixes
-    Fixes --> SignOff["🔁 Review sign-off, then verification sign-off"]
-    SignOff --> Manual["✋ You decide review-only criteria<br/>(when the plan has any)"]
-    Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
-    Deliver -.->|Next increment| Plan
-    Deliver --> Handoff(["✅ Walkthrough"])
+    Request(["👤 /dispatch implement"]) --> Understand
+
+    subgraph Understand["Understand"]
+        direction LR
+        Ground["🔍 Explorers read<br/>your code"] --> Spec{{"✋ You confirm<br/>the spec"}}
+    end
+
+    Understand --> Size{"Large work?"}
+    Size -->|"Yes"| DesignPhase
+    Size -->|No| PlanPhase
+
+    subgraph DesignPhase["Design"]
+        direction LR
+        Design["🗺️ Design splits work into<br/>increments; reviewers challenge it"] --> ApproveDesign{{"✋ You approve<br/>the design"}}
+    end
+
+    DesignPhase -->|"Repeat Plan to Deliver<br/>for each increment"| PlanPhase
+
+    subgraph PlanPhase["Plan"]
+        direction LR
+        Plan["📝 Plan, challenged by<br/>independent reviewers"] --> ApprovePlan{{"✋ You approve<br/>the plan"}}
+    end
+
+    PlanPhase --> Build
+
+    subgraph Build["Build"]
+        direction LR
+        Tasks["🧩 Writers build tasks in<br/>isolated worktrees"] --> Checks["✅ All plan checks run on<br/>the combined result"]
+    end
+
+    Build --> Prove
+
+    subgraph Prove["Prove"]
+        direction LR
+        Verify["🧪 Verifier runs it to<br/>prove the behaviour"] --> Rule["⚖️ Your agent checks each<br/>finding against the code"]
+        Review["⚡ Independent reviewers<br/>review the code"] --> Rule
+        Rule --> Fixes["🛠️ Accepted fixes land,<br/>then get re-checked"]
+    end
+
+    Prove --> Deliver
+
+    subgraph Deliver["Deliver"]
+        direction LR
+        Manual{{"✋ You judge what<br/>checks cannot, if any"}} --> Commit["📦 One local commit<br/>on your branch"] --> Walkthrough["📋 Walkthrough<br/>of the evidence"]
+    end
+
+    classDef you fill:#fff3cd,stroke:#b58900,stroke-width:2px,color:#000
+    classDef phase fill:#8881,stroke:#888
+    class Spec,ApproveDesign,ApprovePlan,Manual you
+    class Understand,DesignPhase,PlanPhase,Build,Prove,Deliver phase
 ```
 
 1. **Understand:** explorers read the relevant code. Dispatch asks only the questions that change the outcome, each with options and a recommendation, then writes a short **spec**.
