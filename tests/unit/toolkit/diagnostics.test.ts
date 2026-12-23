@@ -75,6 +75,7 @@ import {
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
@@ -87,7 +88,6 @@ import {
   fanOutcomes,
   listCaptures,
   patchManifest,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,

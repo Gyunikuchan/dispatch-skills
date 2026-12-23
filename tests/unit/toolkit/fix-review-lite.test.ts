@@ -57,6 +57,7 @@ import {
   planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
+import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import { patchManifest } from "./helpers/session.ts";
 
@@ -3752,23 +3753,13 @@ const rowsOf = (session: string, kind: string) =>
   foldLedger(session).records.filter((record) => record.kind === kind);
 
 // A second session on the same repository, bound and confirmed like the fixture session.
-const twinOf = (f: Fixture) => {
-  const session = path.join(path.dirname(f.session), "20261023T0001Z-twin");
-
-  fs.mkdirSync(session, { recursive: true });
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "twin",
-      safeSessionId: "twin",
-      repositoryRoot: fs.realpathSync(f.root),
-    },
-    records: seedRows(foldLedger(f.session).records),
-  });
-
-  return session;
-};
+const twinOf = (f: Fixture) =>
+  createSession(
+    f.root,
+    "20261023T0001Z-twin",
+    { sessionId: "twin" },
+    seedRows(foldLedger(f.session).records)
+  );
 
 // Reviews the plan in one session and accepts its only finding; the caller then edits the plan.
 const reviewAndAccept = async (f: Fixture, session = f.session) => {

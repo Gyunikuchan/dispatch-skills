@@ -29,9 +29,10 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
-import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const PLAN = planOf([
   {

@@ -24,10 +24,10 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import {
   captureRuns,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,

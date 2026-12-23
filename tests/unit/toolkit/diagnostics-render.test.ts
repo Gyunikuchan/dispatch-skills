@@ -11,11 +11,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
-import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import {
-  canonicalRepositoryRoot,
-  readManifest,
-} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   CallEvidence,
@@ -62,6 +58,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
+import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
 import { reportPlan } from "./helpers/report-fixture.ts";
@@ -70,7 +67,6 @@ import {
   dropDocs,
   listCaptures,
   patchManifest,
-  sessionFixture,
   writeCapture,
   writeJson,
   captureBody,
@@ -1707,20 +1703,8 @@ test("a design session render aggregates its completed increment sessions and wa
       );
     };
 
-    const incrementSession = (id: string, folder: string) => {
-      const dir = path.join(f.root, ".scratch", "dispatch-skills", folder);
-      fs.mkdirSync(dir, { recursive: true });
-      createSessionDb(dir, {
-        manifest: {
-          schemaVersion: 1,
-          folderName: folder,
-          sessionId: id,
-          safeSessionId: id,
-          repositoryRoot: canonicalRepositoryRoot(f.root),
-          increment: id,
-        },
-      });
-    };
+    const incrementSession = (id: string, folder: string) =>
+      createSession(f.root, folder, { sessionId: id, increment: id });
 
     incrementSession("I01", "20261023T0001Z-i01");
     incrementSession("I02", "20261023T0002Z-i02");

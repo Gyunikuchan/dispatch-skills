@@ -25,7 +25,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {

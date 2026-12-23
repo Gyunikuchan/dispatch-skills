@@ -14,7 +14,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const HEAD = "a".repeat(40);
 

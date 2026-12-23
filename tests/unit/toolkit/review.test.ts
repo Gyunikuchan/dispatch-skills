@@ -3067,7 +3067,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         `- Spec Hash: ${round.spec.hash}`,
         `- Target: ${path.join(f.directory, "round-2.input.md")}`,
         `- Target Revision: ${round.target}`,
-        `- Checkout Path: ${fs.realpathSync(f.root)}`,
+        `- Checkout Path: ${readManifest(f.session).repositoryRoot}`,
         `- Plan: ${path.join(f.directory, "round-2.input.md")}`,
         `- Scope: ${round.scope}`,
         "- Finding: R1-F001",

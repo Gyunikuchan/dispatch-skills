@@ -1,16 +1,11 @@
-import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { createSessionDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendOne } from "./append-one.ts";
 import {
   taskMap,
@@ -21,9 +16,8 @@ import {
   contextMap,
 } from "./artifacts.ts";
 import { defaultTestHost } from "./default-host.ts";
-import { jsonValue, readJson, text } from "./guards.ts";
-import { memoryFs } from "./memory-fs.ts";
-import { useMemorySessionDb } from "./session-db.ts";
+import { jsonValue, readJson } from "./guards.ts";
+import { sessionFixture } from "./session-world.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 
@@ -172,24 +166,6 @@ const templates = [
     ] as const
 );
 
-interface CliOutput {
-  ok: boolean;
-  summary: string;
-  path: string | null;
-  reason?: string;
-}
-
-const isCliOutput = (value: unknown): value is CliOutput =>
-  typeof value === "object" &&
-  value !== null &&
-  "ok" in value &&
-  typeof value.ok === "boolean" &&
-  "summary" in value &&
-  typeof value.summary === "string" &&
-  "path" in value &&
-  (value.path === null || typeof value.path === "string") &&
-  (!("reason" in value) || typeof value.reason === "string");
-
 const tryReadHost = (session: string) => {
   try {
     return readManifest(session).host ?? "";
@@ -207,95 +183,7 @@ const tryNormalize = (host: string) => {
 };
 
 export const fixture = async (bound = true, confirmed = true) => {
-  // A shallow virtual root avoids physical ancestor probes in quota-path validation.
-  const root = path.join(
-    path.parse(os.tmpdir()).root,
-    `review-${crypto.randomUUID()}`
-  );
-
-  const restoreFs = memoryFs(root);
-  const restoreDb = useMemorySessionDb(root);
-
-  const cleanup = () => {
-    restoreDb();
-    restoreFs();
-  };
-
-  const session = path.join(
-    root,
-    ".scratch/dispatch-skills/20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(session, { recursive: true });
-
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: fs.realpathSync(root),
-    },
-  });
-
-  const lines: string[] = [];
-
-  const launches: {
-    platform: Parameters<CliDeps["delegate"]>[0];
-    request: Parameters<CliDeps["delegate"]>[1];
-    mode: Parameters<CliDeps["delegate"]>[2];
-  }[] = [];
-
-  const deps: CliDeps = {
-    run: async () =>
-      await Promise.reject(new Error("Unit tests must not spawn processes")),
-    delegate: async () =>
-      await Promise.reject(new Error("Unscripted delegate")),
-    modes: () => ["cli"],
-    orchestrator: null,
-    liveness: {
-      claude: true,
-      agy: true,
-      codex: true,
-      copilot: true,
-      opencode: true,
-    },
-    stdout: (line) => {
-      lines.push(line);
-    },
-    env: {},
-    clock: () => 0,
-    sleep: async () => {
-      await Promise.resolve();
-    },
-    pid: 42,
-    host: "test-host",
-    isAlive: () => false,
-    skillRoot: path.resolve("skills/dispatch"),
-  };
-
-  const f = {
-    root,
-    session,
-    lines,
-    launches,
-    deps,
-    cleanup,
-    artifact: (name: string, source: string) => {
-      const file = path.join(root, name);
-      fs.writeFileSync(file, source);
-
-      return file;
-    },
-    output: () => {
-      assert.equal(lines.length, 1);
-      const value: unknown = JSON.parse(lines[0] ?? "");
-      assert.ok(isCliOutput(value), "unexpected CLI output shape");
-
-      return value;
-    },
-  };
-
+  const f = sessionFixture({ memory: true });
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(path.join(skill, "references/templates"), { recursive: true });
 
@@ -396,11 +284,9 @@ export const fixture = async (bound = true, confirmed = true) => {
     f.lines.length = 0;
 
     const host = (() => {
-      // SAFETY: fixture orchestrator is null or a stub carrying platform; the cast narrows a known test stub.
-      const platform = (f.deps.orchestrator as { platform: string } | null)
-        ?.platform;
+      const platform = f.deps.orchestrator?.platform;
 
-      if (text(platform) && platform !== "") {
+      if (platform !== undefined) {
         return normalizePlatform(platform);
       }
 

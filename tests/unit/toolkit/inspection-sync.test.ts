@@ -6,10 +6,10 @@ import { after, before, describe, test } from "node:test";
 import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import { preservedInspections } from "../../../skills/dispatch/scripts/toolkit/inspection-sync.ts";
 import { checks } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { gitModel } from "./helpers/git-model.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 import { PLAN } from "./helpers/resume-session.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const FILES = [
   "(group)/page.tsx",

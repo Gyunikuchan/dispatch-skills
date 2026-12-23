@@ -17,7 +17,6 @@ import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import {
-  createSessionDb,
   getDoc,
   insertLedgerRows,
   readDb,
@@ -38,8 +37,10 @@ import {
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { stubDeps } from "../helpers/cli-deps.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
+import { sessionManifest, createSession } from "../helpers/session-world.ts";
 import { slotRequest } from "../helpers/slot-request.ts";
 import { writeCapture, captureBody } from "../unit/toolkit/helpers/session.ts";
 
@@ -78,22 +79,14 @@ const unusedPort = (): never => {
 };
 
 // Unused ports reject loudly, so a measurement that starts to need one fails its test.
-const cliDeps = (ports: Partial<CliDeps>) => ({
-  delegate: unusedPort,
-  modes: unusedPort,
-  orchestrator: null,
-  liveness: {},
-  run: unusedPort,
-  stdout: unusedPort,
-  env: {},
-  clock: unusedPort,
-  sleep: unusedPort,
-  pid: 0,
-  host: "",
-  isAlive: unusedPort,
-  skillRoot: "",
-  ...ports,
-});
+const cliDeps = (ports: Partial<CliDeps>) =>
+  stubDeps({
+    modes: unusedPort,
+    clock: unusedPort,
+    sleep: unusedPort,
+    isAlive: unusedPort,
+    ...ports,
+  });
 
 /** A temporary repository with in-memory session databases; `files` keeps real ones for a test that needs the bytes or a nested connection. */
 const fixture = ({ files = false }: { files?: boolean } = {}) => {
@@ -142,33 +135,25 @@ const subjectFor = (base: string, round: number, generation = 1) =>
     )
   );
 
-const sessionBody = (fx: Fixture, name: string, sessionId: string) => ({
-  schemaVersion: 1,
-  folderName: name,
-  sessionId,
-  safeSessionId: sessionId,
-  repositoryRoot: fx.root,
-  sessionTitle: "fixture",
-  createdAt: CREATED,
-});
+const sessionBody = (fx: Fixture, name: string, sessionId: string) =>
+  sessionManifest(fx.root, name, {
+    sessionId,
+    sessionTitle: "fixture",
+    createdAt: CREATED,
+  });
 
 const sessionFolder = (fx: Fixture, name: string) =>
   path.join(fx.root, ".scratch", "dispatch-skills", name);
 
 const makeSession = (
   fx: Fixture,
-  options: { name?: string; sessionId?: string } = {}
-) => {
-  const name = options.name ?? SESSION;
-  const session = sessionFolder(fx, name);
-  fs.mkdirSync(session, { recursive: true });
-
-  createSessionDb(session, {
-    manifest: sessionBody(fx, name, options.sessionId ?? "host-1"),
+  { name = SESSION, sessionId = "host-1" } = {}
+) =>
+  createSession(fx.root, name, {
+    sessionId,
+    sessionTitle: "fixture",
+    createdAt: CREATED,
   });
-
-  return session;
-};
 
 // A folder that holds a legacy manifest and no database: every session gate refuses it.
 const makeLegacySession = (fx: Fixture, name: string) => {
@@ -532,13 +517,7 @@ test("fails the run naming the side when the session folder is missing or the ma
     );
     const session = makeSession(fx);
     writeDb(session, (tx) => {
-      writeManifestBody(tx, {
-        schemaVersion: 1,
-        folderName: "other-name",
-        sessionId: "host-1",
-        safeSessionId: "host-1",
-        repositoryRoot: fx.root,
-      });
+      writeManifestBody(tx, sessionBody(fx, "other-name", "host-1"));
     });
     assert.throws(
       () => measureSides(fx, [{ session, host: "claude" }]),

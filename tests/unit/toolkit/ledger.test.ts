@@ -34,7 +34,8 @@ import {
   readJson,
   refusal,
 } from "../../helpers/guards.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { leaseNames } from "./helpers/session.ts";
 
 const note = (key: string, text = key) => ({
   kind: "note",

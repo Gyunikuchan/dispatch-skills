@@ -28,10 +28,10 @@ import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/d
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
-import { sessionFixture } from "../toolkit/helpers/session.ts";
 import { sessionReadOf } from "./helpers/runner-harness.ts";
 
 /** The counters that a launch's stdout reports. */

@@ -17,8 +17,9 @@ import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts"
 import { planOf } from "../../../helpers/artifacts.ts";
 import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture, skipLowApproval } from "./session.ts";
+import { skipLowApproval } from "./session.ts";
 
 export const PLAN = planOf([
   {

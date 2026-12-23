@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -25,8 +24,8 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -997,38 +996,11 @@ const VALID_CLAIMS = JSON.stringify({
   concerns: [],
 });
 
-/** Runs `body` while the OS temporary directory holds a space, so every fixture path does. */
-const withSpacedTemp = async (body: () => Promise<void>) => {
-  const names = ["TMPDIR", "TMP", "TEMP"] as const;
-  const saved = names.map((name) => process.env[name]);
-  const spaced = path.join(path.parse(os.tmpdir()).root, "tmp with space");
-
-  for (const name of names) {
-    process.env[name] = spaced;
-  }
-
-  try {
-    await body();
-  } finally {
-    for (const [index, name] of names.entries()) {
-      const value = saved[index];
-
-      if (value === undefined) {
-        Reflect.deleteProperty(process.env, name);
-      } else {
-        process.env[name] = value;
-      }
-    }
-  }
-};
-
 /** Renders the brief, checks its lint command, then runs that command's arguments through the in-process CLI on a valid claims file. */
-const lintAsWritten = async (spaced: boolean) => {
-  const f = sessionFixture({ memory: true });
+const lintAsWritten = async (prefix: string) => {
+  const f = sessionFixture({ memory: true, prefix });
 
   try {
-    assert.equal(f.session.includes(" "), spaced);
-
     const { exit, brief } = await render(f, values(f));
     const { cli, claims, session } = LINT_COMMAND.exec(brief)?.groups ?? {};
 
@@ -1059,10 +1031,8 @@ const lintAsWritten = async (spaced: boolean) => {
 };
 
 test("the lint command has no placeholder, quotes its paths and passes as written, also when a path holds a space", async () => {
-  await lintAsWritten(false);
-  await withSpacedTemp(async () => {
-    await lintAsWritten(true);
-  });
+  await lintAsWritten("toolkit-");
+  await lintAsWritten("path with space-");
 });
 
 test("the brief bans Git writes and the toolkit in the checkout and session", async () => {

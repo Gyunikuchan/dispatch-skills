@@ -36,11 +36,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { reportPlan } from "./helpers/report-fixture.ts";
-import { sessionFixture, writeCapture } from "./helpers/session.ts";
+import { writeCapture } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);

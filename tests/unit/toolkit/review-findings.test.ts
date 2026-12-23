@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
-  createSessionDb,
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -27,48 +24,15 @@ import {
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { memoryFs } from "../../helpers/memory-fs.ts";
-import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 
 const fixture = () => {
-  const root = path.join(os.tmpdir(), `review-findings-${randomUUID()}`);
-  const restoreFs = memoryFs(root);
-  const restoreDb = useMemorySessionDb(root);
-
-  const session = path.join(
-    root,
-    ".scratch",
-    "dispatch-skills",
-    "20261028T0000Z-review-findings"
-  );
-
-  const docs = path.join(root, "docs");
-  fs.mkdirSync(session, { recursive: true });
+  const f = sessionFixture({ memory: true });
+  const docs = path.join(f.root, "docs");
   fs.mkdirSync(docs, { recursive: true });
 
-  const manifest: Manifest = {
-    schemaVersion: 1,
-    folderName: "20261028T0000Z-review-findings",
-    sessionId: "findings",
-    safeSessionId: "findings",
-    repositoryRoot: root,
-    sessionTitle: "Review findings",
-    createdAt: "2026-10-28T00:00:00.000Z",
-  };
-
-  createSessionDb(session, { manifest: { ...manifest } });
-
-  return {
-    root,
-    session,
-    docs,
-    manifest,
-    cleanup: () => {
-      restoreDb();
-      restoreFs();
-    },
-  };
+  return { ...f, docs, manifest: readManifest(f.session) };
 };
 
 const addRound = (
@@ -1053,14 +1017,6 @@ test("rulings template: the step-back outcome skeleton follows the findings only
 test("findings file: a filled batch appends and a later ruling needs a new key", async () => {
   const f = fixture();
 
-  const deps = {
-    pid: 42,
-    host: "test",
-    clock: () => 0,
-    sleep: async () => {},
-    isAlive: () => false,
-  };
-
   try {
     const review = "plan-work.plan";
     const template = rulingsTemplate(review, 1, [ratedFinding, legacyFinding]);
@@ -1078,7 +1034,7 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
         },
       }))
     );
-    await assert.rejects(appendRecords(f.session, template, deps), {
+    await assert.rejects(appendRecords(f.session, template, f.deps), {
       reason: "invalid-record",
     });
 
@@ -1092,7 +1048,7 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
       },
     }));
 
-    const { results } = await appendRecords(f.session, filled, deps);
+    const { results } = await appendRecords(f.session, filled, f.deps);
 
     assert.equal(results.at(-1)?.seq, 2);
     const initial = defined(filled[0]);
@@ -1107,14 +1063,14 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
       },
     };
 
-    await assert.rejects(appendRecords(f.session, later, deps), {
+    await assert.rejects(appendRecords(f.session, later, f.deps), {
       reason: "key-conflict",
     });
 
     const appendRecordsResult2 = await appendOne(
       f.session,
       { ...later, key: `${later.key}:2` },
-      deps
+      f.deps
     );
 
     assert.equal(appendRecordsResult2.seq, 3);

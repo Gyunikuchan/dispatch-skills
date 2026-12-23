@@ -36,7 +36,7 @@ import type {
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 const SPEC_SOURCE = minimalSpec();
 

@@ -12,7 +12,7 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
   const f = sessionFixture({ memory: true });

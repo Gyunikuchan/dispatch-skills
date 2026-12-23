@@ -29,7 +29,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,

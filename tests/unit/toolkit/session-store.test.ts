@@ -12,7 +12,6 @@ import {
   openSessionDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
-  canonicalRepositoryRoot,
   readManifest,
   scanSession,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -33,7 +32,10 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import {
+  sessionFixture,
+  sessionManifest,
+} from "../../helpers/session-world.ts";
 
 const LEGACY_FILES = [
   ["manifest.json"],
@@ -64,14 +66,11 @@ const legacyRepo = () => {
     return { exit, ...f.output() };
   };
 
-  const legacyManifest = (name: string) => ({
-    schemaVersion: 1,
-    folderName: name,
-    sessionId: "legacy-id",
-    safeSessionId: "legacy-id",
-    repositoryRoot: canonicalRepositoryRoot(f.root),
-    objective: "Retired objective",
-  });
+  const legacyManifest = (name: string) =>
+    sessionManifest(f.root, name, {
+      sessionId: "legacy-id",
+      objective: "Retired objective",
+    });
 
   const legacy = (name: string, files: readonly string[]) => {
     const dir = path.join(sessions, name);

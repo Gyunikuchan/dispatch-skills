@@ -46,6 +46,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionManifest } from "../../helpers/session-world.ts";
 
 const envelopeGuard = withFields({
   ok: flag,
@@ -566,13 +567,7 @@ export const toolkitRepo = async (
   // The spawned toolkit reads this file, so it is a real database, not the in-memory one.
   fs.mkdirSync(session);
   createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: root,
-    },
+    manifest: sessionManifest(root, path.basename(session)),
   });
 
   return await repoAt(root, true);

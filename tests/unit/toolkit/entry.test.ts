@@ -53,12 +53,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import {
   copyDispatchRulesSources,
   listCaptures,
   patchManifest,
-  sessionFixture,
 } from "./helpers/session.ts";
 
 /** Points a fixture at a skill root with no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test; the first test keeps the shipped root. */

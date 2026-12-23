@@ -17,7 +17,7 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bind suffixes match their keys while prior retries stay write-free", async () => {
   const f = sessionFixture({ memory: true });

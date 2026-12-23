@@ -48,11 +48,8 @@ import {
   planSource,
   MISSION_SPEC,
 } from "../../helpers/review-fixture.ts";
-import {
-  listCaptures,
-  patchManifest,
-  sessionFixture,
-} from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { listCaptures, patchManifest } from "./helpers/session.ts";
 
 const inlineNote = (key: string) => ({
   kind: "note",

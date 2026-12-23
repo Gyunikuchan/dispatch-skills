@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("file lock skips dead breaker slots without displacing a live breaker", async () => {
   const f = sessionFixture({ memory: true });

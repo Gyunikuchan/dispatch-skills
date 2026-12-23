@@ -60,11 +60,11 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { dropAttemptStates, storedAttempts } from "./helpers/lane-manifest.ts";
 import {
   copyDispatchRulesSources,
   leaseNames,
-  sessionFixture,
   skipLowApproval,
   writePhasesConfig,
 } from "./helpers/session.ts";

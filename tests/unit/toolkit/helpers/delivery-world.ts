@@ -29,8 +29,8 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture } from "./session.ts";
 
 export const BRANCH = "dispatch/test/integration";
 export const INTEGRATION = ".state/worktrees/integration";

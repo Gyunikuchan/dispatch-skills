@@ -347,6 +347,8 @@ test("a session is not resumed when its model left the slot, or the slot did not
   const f = await rejected("codex");
 
   try {
+    // Past the quota cooldown of round 1, so the slot launches on its own CLI again.
+    f.deps.clock = () => 86_400_000;
     script(f, (_, request) => ok(agreement(request)));
     assert.equal(await exitOf(f), 0);
     assert.deepEqual(launched(f), [["claude", null]]);

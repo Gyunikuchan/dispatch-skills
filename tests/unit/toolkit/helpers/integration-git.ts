@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import type { sessionFixture } from "./session.ts";
 
 /**
  * Gives a memory session the verified Git model: `base` is the caller commit, and the integration checkout stands one

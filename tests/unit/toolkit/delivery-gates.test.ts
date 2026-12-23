@@ -28,8 +28,8 @@ import {
   withHeader,
 } from "../../helpers/artifacts.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const BASE = "a".repeat(40);
 const REVIEWED = "b".repeat(40);

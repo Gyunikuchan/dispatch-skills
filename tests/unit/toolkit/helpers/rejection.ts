@@ -5,7 +5,7 @@ import { loadRejections } from "../../../../skills/dispatch/scripts/toolkit/conf
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../../helpers/guards.ts";
-import type { sessionFixture } from "./session.ts";
+import type { sessionFixture } from "../../../helpers/session-world.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 

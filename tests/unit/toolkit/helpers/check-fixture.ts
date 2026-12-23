@@ -33,8 +33,8 @@ import {
 } from "../../../helpers/guards.ts";
 import type { StubDeps } from "../../../helpers/main-with.ts";
 import { mainWith } from "../../../helpers/main-with.ts";
+import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture } from "./session.ts";
 
 const envelope = withFields({
   ok: flag,

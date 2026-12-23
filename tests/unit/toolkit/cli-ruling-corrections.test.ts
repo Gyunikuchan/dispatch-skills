@@ -8,7 +8,7 @@ import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 interface Seeded {
   id: string;

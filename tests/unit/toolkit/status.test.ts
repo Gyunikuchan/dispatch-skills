@@ -54,6 +54,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
 import {
   confirmRejection,
@@ -65,7 +66,6 @@ import {
 import {
   leaseNames,
   patchManifest,
-  sessionFixture,
   skipLowApproval,
   writePhasesConfig,
 } from "./helpers/session.ts";

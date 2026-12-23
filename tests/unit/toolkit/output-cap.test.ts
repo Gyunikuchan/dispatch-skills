@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import {
-  createSessionDb,
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -30,131 +26,23 @@ import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
-  flag,
   listOf,
-  nullable,
-  optional,
   parseJson,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { memoryFs } from "../../helpers/memory-fs.ts";
 import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
-import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { copyDispatchRulesSources } from "./helpers/session.ts";
-
-const sessionFixture = () => {
-  // Quota ancestor checks stay inside this shallow virtual root.
-  const root = path.join(
-    path.parse(os.tmpdir()).root,
-    `output-cap-${crypto.randomUUID()}`
-  );
-
-  const cleanup = memoryFs(root);
-
-  const session = path.join(
-    root,
-    ".scratch/dispatch-skills/20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(session, { recursive: true });
-
-  const restoreDb = useMemorySessionDb(root);
-
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: fs.realpathSync(root),
-    },
-  });
-
-  const lines: string[] = [];
-  const replies = new Map<string, string>();
-
-  const deps: CliDeps = {
-    run: () => {
-      throw new Error("Unit tests must not spawn processes");
-    },
-    delegate: async (platform, request) => {
-      await Promise.resolve();
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = replies.get(`${platform}:${request.model}`);
-
-      if (text === undefined) {
-        throw new Error(`Unscripted delegate ${platform}:${request.model}`);
-      }
-
-      return {
-        outcome: { status: "ok", text, sessionId: null },
-        invocations: [],
-      };
-    },
-    modes: () => ["cli"],
-    orchestrator: null,
-    liveness: {
-      claude: true,
-      agy: true,
-      codex: true,
-      copilot: true,
-      opencode: true,
-    },
-    stdout: (line) => {
-      lines.push(line);
-    },
-    env: {},
-    clock: () => 0,
-    sleep: async () => {},
-    pid: 42,
-    host: "test-host",
-    isAlive: () => false,
-    skillRoot: path.resolve("skills/dispatch"),
-  };
-
-  return {
-    root,
-    session,
-    lines,
-    deps,
-    cleanup: () => {
-      restoreDb();
-      cleanup();
-    },
-    artifact: (name: string, source: string) => {
-      const file = path.join(root, name);
-      fs.writeFileSync(file, source);
-
-      return file;
-    },
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    script: (platform: string, model: string, text: string) =>
-      replies.set(`${platform}:${model}`, text),
-    output: () => {
-      assert.equal(lines.length, 1);
-
-      return parseJson(
-        defined(lines[0]),
-        withFields({
-          ok: flag,
-          summary: text,
-          path: nullable(text),
-          reason: optional(text),
-        })
-      );
-    },
-  };
-};
 
 test("summary byte cap preserves large delegate answers review findings and native slots", async () => {
   const missingReasons: string[] = [];
 
   for (const scenario of ["delegate", "findings", "native"] as const) {
-    const f = sessionFixture();
+    const f = sessionFixture({ memory: true });
 
     try {
       const skill = path.join(f.root, "skill");
@@ -203,6 +91,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
         })
       );
       f.deps.skillRoot = skill;
+      f.deps.configRoot = skill;
 
       if (native) {
         f.deps.orchestrator = { platform: "codex" };
@@ -425,7 +314,7 @@ const multibytePlan = (ids: readonly string[]) =>
     .replace("implements behavior.", "日本語.");
 
 test("summary byte cap keeps the full gated multibyte brief for two hundred criteria", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const ids = Array.from({ length: 200 }, (_, i) => `SC${i + 1}`);
@@ -498,6 +387,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
         {
           ...f.deps,
           skillRoot: skill,
+          configRoot: skill,
           hook: (point) => {
             if (point === "brief:after-gate") {
               fs.writeFileSync(plan, "UNGATED");
@@ -523,7 +413,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
 });
 
 test("summary byte cap applies to every tool with full result files including refusals", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const records: unknown[] = Array.from({ length: 500 }, (_, i) => ({
@@ -638,7 +528,7 @@ test("summary byte cap applies to every tool with full result files including re
 });
 
 test("summary byte cap keeps all report rows in its result file", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const ids = Array.from({ length: 300 }, (_, i) => `SC${i + 1}`);
@@ -708,6 +598,7 @@ test("summary byte cap keeps all report rows in its result file", async () => {
       await main(["report", "render", "--session", f.session], {
         ...f.deps,
         skillRoot: skill,
+        configRoot: skill,
       }),
       0
     );

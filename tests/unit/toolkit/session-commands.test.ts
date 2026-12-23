@@ -43,8 +43,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  sessionFixture,
+  sessionManifest,
+} from "../../helpers/session-world.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
-import { listCaptures, sessionFixture } from "./helpers/session.ts";
+import { listCaptures } from "./helpers/session.ts";
 
 const NOW = new Date("2026-12-08T10:00:00.000Z");
 const LATER = new Date("2026-12-08T10:07:00.000Z");
@@ -992,16 +996,14 @@ test("session list marks legacy folders without opening them and keeps listing t
     const both = "20261208T0700Z-old-both";
 
     const manifestText = (name: string) =>
-      JSON.stringify({
-        schemaVersion: 1,
-        folderName: name,
-        sessionId: "old",
-        safeSessionId: "old",
-        repositoryRoot: l.root,
-        sessionTitle: "old title",
-        objective: "Retired objective",
-        createdAt: "2026-12-08T06:30:00.000Z",
-      });
+      JSON.stringify(
+        sessionManifest(l.root, name, {
+          sessionId: "old",
+          sessionTitle: "old title",
+          objective: "Retired objective",
+          createdAt: "2026-12-08T06:30:00.000Z",
+        })
+      );
 
     for (const [name, files] of [
       [manifestOnly, ["manifest.json"]],

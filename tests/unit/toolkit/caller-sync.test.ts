@@ -7,7 +7,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { isPhase } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 
 const BASE = "a".repeat(40);
 const SOURCE = "b".repeat(40);

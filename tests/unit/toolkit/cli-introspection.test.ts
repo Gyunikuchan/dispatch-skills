@@ -9,7 +9,8 @@ import type { SlotRequest } from "../../../skills/dispatch/scripts/toolkit/handl
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const unusedRequest = () => ({
   promptPath: "/unused",

@@ -29,13 +29,10 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
 import { reportPlan } from "./helpers/report-fixture.ts";
-import {
-  leaseNames,
-  sessionFixture,
-  skipLowApproval,
-} from "./helpers/session.ts";
+import { leaseNames, skipLowApproval } from "./helpers/session.ts";
 
 let eventNumber = 0;
 

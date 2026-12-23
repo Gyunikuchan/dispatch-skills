@@ -7,16 +7,11 @@ import { test } from "node:test";
 
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
-  createSessionDb,
   listDocs,
   putDoc,
   writeDb,
-  writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import {
-  canonicalRepositoryRoot,
-  safePathId,
-} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   coverageState,
   liveCoverageSlots,
@@ -29,6 +24,7 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
 // SECTION: In-memory review tree
@@ -91,22 +87,7 @@ const tree = () => {
     restoreFs();
   };
 
-  const session = path.join(
-    root,
-    ".scratch/dispatch-skills/20261023T0000Z-test"
-  );
-
-  fs.mkdirSync(session, { recursive: true });
-  // The manifest roots the bound spec path when a test binds one.
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: safePathId("test"),
-      repositoryRoot: root,
-    },
-  });
+  const session = createSession(root);
 
   // oxlint-disable-next-line eslint/complexity -- put helper branches over every coverage input shape; splitting would scatter the fixture
   const put = (input: Put) => {
@@ -629,20 +610,7 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
   });
 });
 
-// The quota store checks the manifest's repository root against the canonical root.
 const breakerStore = (t: ReturnType<typeof tree>) => {
-  const manifest = {
-    schemaVersion: 1,
-    folderName: path.basename(t.session),
-    sessionId: "test",
-    safeSessionId: safePathId("test"),
-    repositoryRoot: canonicalRepositoryRoot(t.root),
-  };
-
-  writeDb(t.session, (tx) => {
-    writeManifestBody(tx, manifest);
-  });
-
   const store = quotaStore(t.session, canonicalRepositoryRoot(t.root));
 
   return {

@@ -36,7 +36,8 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 

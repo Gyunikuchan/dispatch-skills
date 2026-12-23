@@ -33,6 +33,7 @@ import {
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import {
   confirmRejection,
   corruptRejectionRound,
@@ -41,7 +42,6 @@ import {
   REJECTED_REVIEW,
   rejectMust,
 } from "./helpers/rejection.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 test("design-stage bindings retain revisions and block plan-dependent effects until a complete rebind", async () => {
   const f = sessionFixture({ memory: true });

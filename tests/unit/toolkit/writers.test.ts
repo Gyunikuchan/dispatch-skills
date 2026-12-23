@@ -23,8 +23,8 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined, flag, narrow, withFields } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const row = (seq: number, kind: string, data: JsonObject) =>
   ledgerRow({ seq, kind, data, key: String(seq), at: "now", by: "tool" });

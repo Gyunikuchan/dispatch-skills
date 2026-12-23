@@ -26,8 +26,8 @@ import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/recor
 import { appendOne } from "../../helpers/append-one.ts";
 import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
-import { sessionFixture } from "./helpers/session.ts";
 
 const record = (kind: string, data: JsonObject) => ({
   kind,

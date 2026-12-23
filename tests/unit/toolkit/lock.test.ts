@@ -8,7 +8,8 @@ import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
+import { leaseNames } from "./helpers/session.ts";
 
 test("lock file creates parents refuses a live owner and reclaims a dead owner", async () => {
   const f = sessionFixture({ memory: true });

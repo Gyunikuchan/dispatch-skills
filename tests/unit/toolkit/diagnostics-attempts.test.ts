@@ -30,6 +30,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
@@ -38,7 +39,6 @@ import {
   captureRuns,
   failCaptureWrites,
   listCaptures,
-  sessionFixture,
   writeCapture,
   writeJson,
 } from "./helpers/session.ts";
