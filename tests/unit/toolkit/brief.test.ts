@@ -67,9 +67,9 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { dropAttemptStates, storedAttempts } from "./helpers/lane-manifest.ts";
 import {
-  copyDispatchRulesSources,
   leaseNames,
   skipLowApproval,
   writePhasesConfig,
@@ -143,14 +143,6 @@ const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
 sharedFixture.artifact("mission.spec.md", cleanSpec());
-
-let cachedQuality: string | null = null;
-
-const getQuality = (root: string) =>
-  (cachedQuality ??= fs.readFileSync(
-    path.join(root, "references/templates/quality-bar.md"),
-    "utf-8"
-  ));
 
 let cachedWriterTemplate: string | null = null;
 
@@ -987,16 +979,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
     await f.approve();
     await f.launch();
 
-    const skill = path.join(f.root, "friction-skill");
-    limitSkill(skill, skillRoot);
-    f.deps.skillRoot = skill;
-
-    for (const name of ["writer-brief.md", "verifier-brief.md"]) {
-      fs.copyFileSync(
-        path.join(skillRoot, "references", "templates", name),
-        path.join(skill, "references", "templates", name)
-      );
-    }
+    f.deps.skillRoot = limitSkill(path.join(f.root, "friction-skill"));
 
     const map = {
       objective: "Map.",
@@ -1074,7 +1057,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       ["verifier", verifier, ["`concerns: <n>`"]],
     ] as const;
 
-    const config = path.join(skill, "config.jsonc");
+    const config = path.join(f.deps.skillRoot, "config.jsonc");
     const base = readJson(config, jsonObject);
 
     const setDiagnostics = (diagnostics: boolean) => {
@@ -1109,44 +1092,19 @@ test("diagnostics add only the friction request to each subagent reply list", as
   }
 });
 
-/** Skill root whose claude-code utility entry has a 150,000-token limit, with the explorer templates copied in. */
-const limitSkill = (skill: string, skillRoot: string) => {
-  const templates = path.join(skill, "references", "templates");
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const name of ["explorer-brief.md", "context-map.md"]) {
-    fs.copyFileSync(
-      path.join(skillRoot, "references", "templates", name),
-      path.join(templates, name)
-    );
-  }
-
-  fs.writeFileSync(
-    path.join(templates, "quality-bar.md"),
-    getQuality(skillRoot)
-  );
-  fs.copyFileSync(
-    path.join(skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, skillRoot);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-      utility: {
-        "claude-code": {
-          model: ["cheap-a", "cheap-b"],
-          effort: "medium",
-          "context-limit": 150_000,
-        },
-        "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
+/** A copy of the skill whose claude-code utility entry has a 150,000-token limit. */
+const limitSkill = (skill: string) =>
+  copySkill(skill, {
+    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+    utility: {
+      "claude-code": {
+        model: ["cheap-a", "cheap-b"],
+        effort: "medium",
+        "context-limit": 150_000,
       },
-    })
-  );
-
-  return skill;
-};
+      "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
+    },
+  });
 
 describe("explorer brief", () => {
   test("explorer map brief renders complete with no unfilled placeholder", async () => {
@@ -1253,10 +1211,7 @@ describe("explorer brief", () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
-    const skill = limitSkill(
-      path.join(f.root, "explorer-skill-sc4"),
-      skillRoot
-    );
+    const skill = limitSkill(path.join(f.root, "explorer-skill-sc4"));
 
     try {
       await f.approve();
@@ -1416,10 +1371,7 @@ describe("explorer brief", () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
-    const skill = limitSkill(
-      path.join(f.root, "explorer-skill-sc5"),
-      skillRoot
-    );
+    const skill = limitSkill(path.join(f.root, "explorer-skill-sc5"));
 
     try {
       await f.approve();
@@ -1947,22 +1899,6 @@ describe("explorer map brief selection", () => {
   });
 });
 
-/** Copies a real directory tree into the active (possibly in-memory) filesystem. */
-const copyTree = (source: string, target: string) => {
-  fs.mkdirSync(target, { recursive: true });
-
-  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-    const from = path.join(source, entry.name);
-    const to = path.join(target, entry.name);
-
-    if (entry.isDirectory()) {
-      copyTree(from, to);
-    } else {
-      fs.copyFileSync(from, to);
-    }
-  }
-};
-
 test("agy briefs carry the host-neutral launch line", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
@@ -1971,28 +1907,13 @@ test("agy briefs carry the host-neutral launch line", async () => {
   try {
     await f.approve();
 
-    const skill = path.join(f.root, "agy-skill");
-    fs.mkdirSync(skill, { recursive: true });
-    fs.copyFileSync(
-      path.join(skillRoot, "SKILL.md"),
-      path.join(skill, "SKILL.md")
-    );
-    copyTree(
-      path.join(skillRoot, "references"),
-      path.join(skill, "references")
-    );
-
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
-        utility: {
-          agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
-        },
-        coding: { agy: { low: { model: "agy-writer" } } },
-      })
-    );
-    f.deps.skillRoot = skill;
+    f.deps.skillRoot = copySkill(path.join(f.root, "agy-skill"), {
+      reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
+      utility: {
+        agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
+      },
+      coding: { agy: { low: { model: "agy-writer" } } },
+    });
     f.deps.orchestrator = { platform: "agy" };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
@@ -3169,28 +3090,7 @@ test("brief results name the host model and effort", async () => {
   await f.openIntegration();
   const { skillRoot, orchestrator } = f.deps;
   const skill = path.join(f.root, "launch-skill");
-  const templates = path.join(skill, "references", "templates");
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const name of [
-    "writer-brief.md",
-    "explorer-brief.md",
-    "test-cleanup-brief.md",
-    "verifier-brief.md",
-    "quality-bar.md",
-    "context-map.md",
-  ]) {
-    fs.copyFileSync(
-      path.join(skillRoot, "references", "templates", name),
-      path.join(templates, name)
-    );
-  }
-
-  fs.copyFileSync(
-    path.join(skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, skillRoot);
+  copySkill(skill);
   const configPath = path.join(skill, "config.jsonc");
 
   const writeConfig = () => {
@@ -3520,41 +3420,9 @@ test("brief results name the host model and effort", async () => {
 
 // SECTION: worker renders and the config
 
-/** A skill root holding every template a worker render reads and a `config.jsonc` with the given text (none when null). */
-const workerSkill = (f: Fixture, name: string, config: string | null) => {
-  const source = path.resolve("skills/dispatch");
-  const skill = path.join(f.root, name);
-  const templates = path.join(skill, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-
-  for (const template of [
-    "writer-brief.md",
-    "explorer-brief.md",
-    "test-cleanup-brief.md",
-    "verifier-brief.md",
-    "increment-orchestrator-brief.md",
-    "quality-bar.md",
-    "context-map.md",
-  ]) {
-    fs.copyFileSync(
-      path.join(source, "references", "templates", template),
-      path.join(templates, template)
-    );
-  }
-
-  fs.copyFileSync(
-    path.join(source, "references", "spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, source);
-
-  if (config !== null) {
-    fs.writeFileSync(path.join(skill, "config.jsonc"), config);
-  }
-
-  return skill;
-};
+/** A copy of the skill with `config` as the text of its config file (none when null). */
+const workerSkill = (f: Fixture, name: string, config: string | null) =>
+  copySkill(path.join(f.root, name), config ?? undefined);
 
 const VALID_WORKER_CONFIG = JSON.stringify({
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
@@ -4495,24 +4363,9 @@ const LEAD_CONFIG = {
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
-/** Points `f` at a skill root with the verifier templates and a `config.jsonc` (none when `config` is null; a string is written as is). */
+/** Points `f` at a copy of the skill with `config` (none when null; a string is written as is). */
 const leadSkill = (f: Fixture, config: unknown) => {
-  const source = path.resolve("skills/dispatch");
-  const skill = path.join(f.root, "lead-skill");
-  const templates = path.join(skill, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-
-  fs.copyFileSync(
-    path.join(source, "references", "templates", "verifier-brief.md"),
-    path.join(templates, "verifier-brief.md")
-  );
-
-  fs.copyFileSync(
-    path.join(source, "references", "spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDispatchRulesSources(skill, source);
+  const skill = copySkill(path.join(f.root, "lead-skill"));
 
   const configFile = path.join(skill, "config.jsonc");
 
@@ -4717,30 +4570,9 @@ const orchestratorFlags = (id: string) => [
   "claude-sonnet, high",
 ];
 
-// The template and the dispatch-rules sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
-const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
-  const root = path.join(f.root, name);
-  const templates = path.join(root, "references", "templates");
-
-  fs.mkdirSync(templates, { recursive: true });
-  fs.copyFileSync(
-    path.join(
-      f.deps.skillRoot,
-      "references",
-      "templates",
-      "increment-orchestrator-brief.md"
-    ),
-    path.join(templates, "increment-orchestrator-brief.md")
-  );
-
-  copyDispatchRulesSources(root, f.deps.skillRoot);
-
-  if (config !== undefined) {
-    fs.writeFileSync(path.join(root, "config.jsonc"), config);
-  }
-
-  return root;
-};
+// A copy with a chosen config sets the diagnostics state.
+const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
+  copySkill(path.join(f.root, name), config);
 
 /** Runs `brief orchestrator` with the given arguments and returns the exit code, the output and, on success, the stored value. */
 const runOrchestratorBrief = async (

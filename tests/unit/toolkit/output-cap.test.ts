@@ -36,8 +36,8 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
 import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
-import { copyDispatchRulesSources } from "./helpers/session.ts";
 
 test("summary byte cap preserves large delegate answers review findings and native slots", async () => {
   const missingReasons: string[] = [];
@@ -47,26 +47,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
     try {
       const skill = path.join(f.root, "skill");
-      fs.mkdirSync(path.join(skill, "references/templates"), {
-        recursive: true,
-      });
-
-      for (const file of [
-        "review-prompt.md",
-        "review-prompt-plan.md",
-        "quality-bar.md",
-        "review-severity.md",
-      ]) {
-        fs.copyFileSync(
-          path.join(f.deps.skillRoot, "references/templates", file),
-          path.join(skill, "references/templates", file)
-        );
-      }
-
-      fs.copyFileSync(
-        path.join(f.deps.skillRoot, "references/spec-stage.md"),
-        path.join(skill, "references/spec-stage.md")
-      );
+      copySkill(skill);
       const native = scenario === "native";
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
@@ -316,22 +297,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
     const plan = f.artifact("large-multibyte.plan.md", source);
     f.artifact("mission.spec.md", cleanSpec());
     const skill = path.join(f.root, "skill");
-    const templates = path.join(skill, "references/templates");
-    fs.mkdirSync(templates, { recursive: true });
-
-    for (const file of ["writer-brief.md", "quality-bar.md"]) {
-      fs.copyFileSync(
-        path.join(f.deps.skillRoot, "references/templates", file),
-        path.join(templates, file)
-      );
-    }
-
-    fs.copyFileSync(
-      path.join(f.deps.skillRoot, "references/spec-stage.md"),
-      path.join(skill, "references/spec-stage.md")
-    );
-
-    copyDispatchRulesSources(skill, f.deps.skillRoot);
+    copySkill(skill);
 
     const add = async (
       kind: string,

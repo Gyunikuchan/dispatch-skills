@@ -17,11 +17,9 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import type { Check } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import {
-  setupTestSkill,
-  toolkitRepo as createToolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { toolkitRepo as createToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const RoundFileGuard = withFields({
   target: withFields({ base: text, head: text }),
@@ -72,7 +70,7 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
 const nativeBesideCli = async () => {
   const f = await toolkitRepo();
 
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
+  f.deps.skillRoot = copySkill(path.join(f.session, "mixed-skill"), {
     reasoning: {
       claude: { targets: [{ low: { model: "native-model" } }] },
       agy: { targets: [{ low: { model: "cli-model" } }] },
@@ -171,7 +169,7 @@ const stoppedIntegrationReview = async () => {
   const f = await toolkitRepo();
 
   try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "recovery-skill", {
+    f.deps.skillRoot = copySkill(path.join(f.session, "recovery-skill"), {
       reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },

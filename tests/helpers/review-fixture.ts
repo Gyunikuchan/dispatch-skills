@@ -19,6 +19,7 @@ import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson } from "./guards.ts";
 import { recordBound } from "./ledger-setup.ts";
 import { sessionFixture } from "./session-world.ts";
+import { copySkill } from "./skill-copy.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 
@@ -149,24 +150,6 @@ export const designSource = (body = "Single writer.", title = "Gate design") =>
 
 export const CONTEXT_MAP = contextMap("- Work — `work.plan.md:1`");
 
-const templates = [
-  "review-prompt.md",
-  "review-prompt-plan.md",
-  "review-prompt-design.md",
-  "review-prompt-code.md",
-  "quality-bar.md",
-  "review-severity.md",
-].map(
-  (file) =>
-    [
-      file,
-      fs.readFileSync(
-        path.resolve("skills/dispatch/references/templates", file),
-        "utf-8"
-      ),
-    ] as const
-);
-
 const tryReadHost = (session: string) => {
   try {
     return readManifest(session).host ?? "";
@@ -185,17 +168,8 @@ const tryNormalize = (host: string) => {
 
 export const fixture = async (bound = true, confirmed = true) => {
   const f = sessionFixture({ memory: true });
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(path.join(skill, "references/templates"), { recursive: true });
+  const skill = copySkill(path.join(f.root, "skill"));
 
-  for (const [file, source] of templates) {
-    fs.writeFileSync(path.join(skill, "references/templates", file), source);
-  }
-
-  fs.copyFileSync(
-    path.resolve("skills/dispatch/references/spec-stage.md"),
-    path.join(skill, "references/spec-stage.md")
-  );
   f.deps.skillRoot = skill;
   f.deps.configRoot = skill;
 

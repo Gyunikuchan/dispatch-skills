@@ -26,6 +26,7 @@ import {
 import { recordOpened, checkEvidence } from "../../helpers/ledger-setup.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
@@ -321,27 +322,9 @@ test("a first run renders one brief that names the spec, base, revision, report 
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** Copies the skill's references into a test skill root that holds `config`, and points the fixture's deps at it and at the codex host. */
+/** Points the fixture at a copy of the skill that holds `config`, and at the codex host. */
 const configureSkill = (f: Fixture, config: JsonObject) => {
-  const source = f.deps.skillRoot;
-  const skill = path.join(f.root, "configured-skill");
-
-  const copy = (from: string, to: string) => {
-    fs.mkdirSync(to, { recursive: true });
-
-    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        copy(path.join(from, entry.name), path.join(to, entry.name));
-      } else {
-        fs.copyFileSync(path.join(from, entry.name), path.join(to, entry.name));
-      }
-    }
-  };
-
-  copy(path.join(source, "references"), path.join(skill, "references"));
-  fs.copyFileSync(path.join(source, "SKILL.md"), path.join(skill, "SKILL.md"));
-  fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
-  f.deps.skillRoot = skill;
+  f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), config);
   f.deps.orchestrator = { platform: "codex" };
 };
 

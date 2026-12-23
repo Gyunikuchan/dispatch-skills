@@ -77,6 +77,7 @@ import {
   roundDirectory,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
@@ -5358,21 +5359,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
 
     try {
       const skill = path.join(f.root, "skill");
-      fs.cpSync(
-        path.join(f.deps.skillRoot, "references"),
-        path.join(skill, "references"),
-        {
-          recursive: true,
-        }
-      );
-      fs.copyFileSync(
-        path.join(f.deps.skillRoot, "SKILL.md"),
-        path.join(skill, "SKILL.md")
-      );
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({ ...HOSTED_CONFIG, diagnostics: enabled })
-      );
+      copySkill(skill, { ...HOSTED_CONFIG, diagnostics: enabled });
       f.deps.skillRoot = skill;
 
       const values = path.join(f.session, "values.json");
@@ -5914,37 +5901,17 @@ const HOSTED_CONFIG = {
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
-const skillWithConfig = (
-  root: string,
-  sourceRoot: string,
-  enabled: boolean
-) => {
-  const skill = path.join(root, "skill");
-
-  fs.cpSync(
-    path.join(sourceRoot, "references"),
-    path.join(skill, "references"),
-    {
-      recursive: true,
-    }
-  );
-  fs.copyFileSync(
-    path.join(sourceRoot, "SKILL.md"),
-    path.join(skill, "SKILL.md")
-  );
-  writeJson(path.join(skill, "config.jsonc"), {
+const skillWithConfig = (root: string, enabled: boolean) =>
+  copySkill(path.join(root, "skill"), {
     ...HOSTED_CONFIG,
     diagnostics: enabled,
   });
-
-  return skill;
-};
 
 test("launch record: brief explorer and brief orchestrator each record the brief they wrote", async () => {
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const skill = skillWithConfig(f.root, true);
     const deps = { ...f.deps, skillRoot: skill };
     seedDesignSession(f);
 
@@ -5992,7 +5959,7 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const skill = skillWithConfig(f.root, true);
     f.artifact("mission.spec.md", cleanSpec());
 
     const exit = await main(
@@ -6031,7 +5998,7 @@ test("launch record: a failed brief orchestrator writes no record", async () => 
   const f = sessionFixture();
 
   try {
-    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const skill = skillWithConfig(f.root, true);
 
     seedDesignSession(f);
 

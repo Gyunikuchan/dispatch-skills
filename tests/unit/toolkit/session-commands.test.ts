@@ -47,6 +47,7 @@ import {
   sessionFixture,
   sessionManifest,
 } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { listCaptures } from "./helpers/session.ts";
 
@@ -1054,21 +1055,7 @@ const useDiagnostics = (r: SeedRepo, on: boolean) => {
   const skill = path.join(r.root, "skill");
 
   if (!fs.existsSync(skill)) {
-    const shipped = path.resolve("skills/dispatch");
-
-    const references = fs
-      .readdirSync(path.join(shipped, "references"), {
-        recursive: true,
-        encoding: "utf-8",
-      })
-      .map((name) => path.join("references", name))
-      .filter((name) => path.extname(name) !== "");
-
-    // The renders read the config and references only; copying the scripts too slows every run.
-    for (const name of ["SKILL.md", ...references]) {
-      fs.mkdirSync(path.dirname(path.join(skill, name)), { recursive: true });
-      fs.copyFileSync(path.join(shipped, name), path.join(skill, name));
-    }
+    copySkill(skill);
   }
 
   fs.writeFileSync(

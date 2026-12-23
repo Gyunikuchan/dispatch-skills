@@ -17,12 +17,10 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import {
-  setupTestSkill,
-  toolkitRepo as createToolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { toolkitRepo as createToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const RepoChangeEntryGuard = withFields({
   cwd: text,
@@ -117,7 +115,7 @@ type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 // Sets up a native review round for T1 with one clean reviewer and one review level.
 const nativeRound = async (f: Repo) => {
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
+  f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
     reasoning: {
       claude: { targets: [{ low: { model: "native-model" } }] },
     },

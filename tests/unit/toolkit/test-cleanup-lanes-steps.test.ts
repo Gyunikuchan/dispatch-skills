@@ -17,13 +17,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
-import {
-  copyDispatchRulesSources,
-  skipLowApproval,
-} from "./helpers/session.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 import {
   cleanups,
   crashAfterCommit,
@@ -44,30 +42,11 @@ assert.notEqual(
   "the changed file heading is in the plan"
 );
 
-const SKILL_CONFIG = {
-  reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
-};
-
-/** Points the fixture at a configured copy of the skill files a brief render reads, because the shipped skill root has no config in CI and the render then warns about it. */
+/** Points the fixture at a configured copy of the skill, because the shipped skill root has no config in CI and the render then warns about it. */
 const configureSkill = (r: CheckRepo) => {
-  const source = r.deps.skillRoot;
-  const skill = path.join(r.root, ".scratch/skill");
-
-  fs.mkdirSync(skill, { recursive: true });
-  copyDispatchRulesSources(skill, source);
-
-  for (const file of ["spec-stage.md", "templates/test-cleanup-brief.md"]) {
-    fs.copyFileSync(
-      path.join(source, "references", file),
-      path.join(skill, "references", file)
-    );
-  }
-
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(SKILL_CONFIG)
-  );
-  r.deps.skillRoot = skill;
+  r.deps.skillRoot = copySkill(path.join(r.root, ".scratch/skill"), {
+    reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+  });
 };
 
 const isClassified = withFields({

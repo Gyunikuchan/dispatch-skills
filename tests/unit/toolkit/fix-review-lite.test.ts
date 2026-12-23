@@ -119,21 +119,6 @@ const gitStub = (
   return calls;
 };
 
-// The fixture copies only the review templates; the fix-review-lite template is read from the skill root.
-const installLiteTemplate = (f: Fixture) => {
-  fs.copyFileSync(
-    path.resolve(
-      "skills/dispatch/references/templates/fix-review-lite-brief.md"
-    ),
-    path.join(
-      f.deps.skillRoot,
-      "references",
-      "templates",
-      "fix-review-lite-brief.md"
-    )
-  );
-};
-
 // `artifact` null renders the owed review without a target; more targets than one are for the refusal test.
 const brief = async (
   f: Fixture,
@@ -141,7 +126,6 @@ const brief = async (
   ...more: string[]
 ) => {
   f.lines.length = 0;
-  installLiteTemplate(f);
 
   const exit = await main(
     [
@@ -3835,7 +3819,6 @@ const liteFixture = async ({
       },
     })
   );
-  installLiteTemplate(f);
   gitStub(f, []);
 
   const g = twin ? twinOf(f) : f.session;

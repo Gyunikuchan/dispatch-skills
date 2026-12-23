@@ -17,11 +17,9 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import type { Check } from "../helpers/guards.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import {
-  setupTestSkill,
-  toolkitRepo as createToolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { toolkitRepo as createToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const RepoChangeEntryGuard = withFields({
   cwd: text,
@@ -101,7 +99,7 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 const codexRound = (f: Repo) => {
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
+  f.deps.skillRoot = copySkill(path.join(f.session, "native-skill"), {
     reasoning: {
       codex: {
         nativeSubagentsOnly: true,
@@ -344,7 +342,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
   const f = await toolkitRepo();
 
   try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
+    f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
       reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
@@ -420,7 +418,7 @@ test("inter-round diff holds governed text from real Git", async () => {
   const f = await toolkitRepo();
 
   try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "inter-round-skill", {
+    f.deps.skillRoot = copySkill(path.join(f.session, "inter-round-skill"), {
       reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
       phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
     });
@@ -523,7 +521,7 @@ test("review prompts carry no sensitive content from real Git, a renamed sensiti
       "EXTRA=hunter2-renamed\n"
     );
     fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "packet-skill", {
+    f.deps.skillRoot = copySkill(path.join(f.session, "packet-skill"), {
       reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
     });

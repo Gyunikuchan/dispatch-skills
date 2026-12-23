@@ -54,18 +54,13 @@ import {
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
-import {
-  copyDispatchRulesSources,
-  listCaptures,
-  patchManifest,
-} from "./helpers/session.ts";
+import { listCaptures, patchManifest } from "./helpers/session.ts";
 
 /** Points a fixture at a skill root with no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test; the first test keeps the shipped root. */
 const leanSkill = (f: ReturnType<typeof sessionFixture>) => {
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  copyDispatchRulesSources(skill, f.deps.skillRoot);
+  const skill = copySkill(path.join(f.root, "skill"));
   f.deps.skillRoot = skill;
 };
 
@@ -572,9 +567,7 @@ ${rules}`
 const hostBriefFixture = (hostOs: NodeJS.Platform) => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  copyDispatchRulesSources(skill, f.deps.skillRoot);
+  const skill = copySkill(path.join(f.root, "skill"));
 
   const deps = { ...f.deps, skillRoot: skill, hostOs, cwd: () => f.root };
 
@@ -928,9 +921,7 @@ test("session init embeds the host doctor and names the host brief as a recovery
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    copyDispatchRulesSources(skill, f.deps.skillRoot);
+    const skill = copySkill(path.join(f.root, "skill"));
 
     const deps = {
       ...f.deps,
@@ -1024,9 +1015,7 @@ test("the session init reply stays within its size budget", async () => {
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    copyDispatchRulesSources(skill, f.deps.skillRoot);
+    const skill = copySkill(path.join(f.root, "skill"));
 
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
@@ -1087,9 +1076,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    copyDispatchRulesSources(skill, f.deps.skillRoot);
+    const skill = copySkill(path.join(f.root, "skill"));
 
     const deps = {
       ...f.deps,

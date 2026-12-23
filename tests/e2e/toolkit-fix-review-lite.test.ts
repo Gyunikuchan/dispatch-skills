@@ -23,11 +23,8 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import { saveIntegrationRound } from "../helpers/review-round.ts";
-import {
-  DELIVER,
-  setupTestSkill,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { copySkill } from "../helpers/skill-copy.ts";
+import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -63,7 +60,7 @@ const hitFiles = (stdout: string) =>
 const startRepo = async () => {
   const f = await toolkitRepo();
 
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
+  f.deps.skillRoot = copySkill(path.join(f.session, "skill"), {
     reasoning: {
       claude: { targets: [{ low: { model: "fake" } }] },
       agy: { targets: [{ low: { model: "fake" } }] },
@@ -351,7 +348,7 @@ const reviewingRepo = async () => {
     "reviewed.txt": "base\n",
   });
 
-  r.deps.skillRoot = setupTestSkill(r.deps, r.session, "skill", {
+  r.deps.skillRoot = copySkill(path.join(r.session, "skill"), {
     reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
     utility: {
       opencode: {

@@ -33,6 +33,7 @@ import {
   recordBound,
 } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { copySkill } from "../../helpers/skill-copy.ts";
 
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,
@@ -892,35 +893,10 @@ describe("CLI payload forms", () => {
       ];
 
       // Briefs route through the config's tables, so they render against a skill with its own config.
-      const repoSkill = f.deps.skillRoot;
-      const configured = path.join(f.root, "configured-skill");
-
-      for (const entry of fs.readdirSync(path.join(repoSkill, "references"), {
-        recursive: true,
-        withFileTypes: true,
-      })) {
-        if (entry.isFile()) {
-          const from = path.join(entry.parentPath, entry.name);
-          const to = path.join(configured, path.relative(repoSkill, from));
-          fs.mkdirSync(path.dirname(to), { recursive: true });
-          fs.writeFileSync(to, fs.readFileSync(from));
-        }
-      }
-
-      fs.copyFileSync(
-        path.join(repoSkill, "SKILL.md"),
-        path.join(configured, "SKILL.md")
-      );
-
-      fs.writeFileSync(
-        path.join(configured, "config.jsonc"),
-        JSON.stringify({
-          reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-          utility: { codex: { model: "stub", "context-limit": 300_000 } },
-        })
-      );
-
-      f.deps.skillRoot = configured;
+      f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), {
+        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+        utility: { codex: { model: "stub", "context-limit": 300_000 } },
+      });
 
       for (const { action, payload, marker, warnings } of cases) {
         const json = JSON.stringify(payload);

@@ -144,32 +144,6 @@ export const captureRuns = (session: string, invocations: unknown[]) => {
   );
 };
 
-/** Copies the files a dispatch-rules render reads, and the files its links name, into a test skill root. */
-export const copyDispatchRulesSources = (skill: string, skillRoot: string) => {
-  const references = path.join(skill, "references");
-  fs.copyFileSync(
-    path.join(skillRoot, "SKILL.md"),
-    path.join(skill, "SKILL.md")
-  );
-  fs.mkdirSync(path.join(references, "hosts"), { recursive: true });
-  fs.mkdirSync(path.join(references, "templates"), { recursive: true });
-
-  for (const file of [
-    "templates/dispatch-rules.md",
-    "templates/quality-bar.md",
-    "quality-bar.md",
-    "diagnostics.md",
-    ...fs
-      .readdirSync(path.join(skillRoot, "references", "hosts"))
-      .map((name) => `hosts/${name}`),
-  ]) {
-    fs.copyFileSync(
-      path.join(skillRoot, "references", file),
-      path.join(references, file)
-    );
-  }
-};
-
 /** The names of the lease rows a session holds. */
 export const leaseNames = (session: string) =>
   readDb(session, (db) =>
