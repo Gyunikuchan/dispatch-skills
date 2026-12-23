@@ -254,7 +254,6 @@ const claimLease = (
     return { acquired: true, previous: holder };
   });
 
-/** Deletes the lease row only while it still names `ours`. */
 const releaseLease = async (
   session: string,
   name: string,

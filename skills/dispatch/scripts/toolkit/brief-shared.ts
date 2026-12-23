@@ -38,7 +38,6 @@ const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
       }
     : { model: null, effort: null, launchAs: null };
 
-/** The session-relative path of one file in `.state/briefs`. */
 export const briefShortPath = (file: string) =>
   stateRel("briefs", path.basename(file));
 
@@ -156,7 +155,6 @@ export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
   return qualityCriteria(bar, consumer, 0, specStage);
 };
 
-/** Renders `<name>-brief.md` through the one template pipeline. */
 export const renderBriefTemplate = (
   skillRoot: string,
   name: string,
@@ -184,7 +182,6 @@ export const nextBriefPath = (session: string, base: string) => {
   return path.join(directory, `${base}-${index}.md`);
 };
 
-/** Writes one brief and reports it to the launch hook; every brief kind publishes through here. */
 export const writeBrief = (
   ctx: HandlerContext,
   file: string,

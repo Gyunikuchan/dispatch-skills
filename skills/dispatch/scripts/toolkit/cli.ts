@@ -68,7 +68,6 @@ const joinNegativeSince = (argv: readonly string[]) =>
     return [arg];
   });
 
-/** The `KEY_FIELDS` of a result; a non-scalar stays in the file. */
 const keyFields = (value: unknown) =>
   Object.fromEntries(
     Object.entries(isRecord(value) ? value : {}).filter(
@@ -97,7 +96,6 @@ const structuredSummary = (summary: string) => {
     : JSON.stringify({ truncated: true, bytes });
 };
 
-/** Runs one toolkit action under the contract that `contractOf` gives it. */
 // oxlint-disable-next-line eslint/complexity -- dispatch branches per handler lookup, host rule, and native-pending reason.
 export const runAction = async (
   argv: string[],
@@ -208,7 +206,6 @@ export const runAction = async (
   const args = parsed.positionals.slice(2);
   const kind = contract.observedKind?.(parsed.values, args);
 
-  // A recorded host builds the orchestrator; a copy keeps the caller's deps unmodified.
   const resolvedDeps = {
     ...deps,
     orchestrator: orchestratorFor(manifest.host) ?? deps.orchestrator,

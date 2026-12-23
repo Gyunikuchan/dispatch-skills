@@ -26,7 +26,6 @@ export const artifactKind = (file: string) => {
   return null;
 };
 
-/** The review kind a target implies: a plan or design artifact path, else code. */
 export const defaultReviewKind = (target: string) => {
   const kind = artifactKind(target);
 

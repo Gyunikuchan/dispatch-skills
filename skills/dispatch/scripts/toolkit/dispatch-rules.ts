@@ -6,14 +6,11 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "./output.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
-const ROLES = [
-  "host",
-  "child-orchestrator",
-  "explorer",
-  "verifier-lead",
-] as const;
-
-export type DispatchRulesRole = (typeof ROLES)[number];
+export type DispatchRulesRole =
+  | "host"
+  | "child-orchestrator"
+  | "explorer"
+  | "verifier-lead";
 
 export interface DispatchRulesInput {
   skillRoot: string;
@@ -32,9 +29,6 @@ const UNCONFIGURED =
 /** A marked block opens with `role: a, b` and closes with the same list, each marker alone on its line. */
 const ROLE_BLOCK =
   /<!--[ \t]*role:[ \t]*(?<roles>[^\r\n]*?)[ \t]*-->\r?\n(?<body>[\s\S]*?)<!--[ \t]*\/role:[ \t]*\k<roles>[ \t]*-->\r?\n?/gu;
-
-const isRole = (value: string): value is DispatchRulesRole =>
-  ROLES.some((role) => role === value);
 
 const listsRole = (roles: string, role: DispatchRulesRole) =>
   roles.split(",").some((listed) => listed.trim() === role);
@@ -107,14 +101,6 @@ const sourceSection = (
 /** The role- and platform-filtered dispatch rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
 export const renderDispatchRules = (input: DispatchRulesInput) => {
   const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
-
-  if (!isRole(role)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `Unknown dispatch-rules role ${String(role)}; expected one of ${ROLES.join(", ")}`
-    );
-  }
 
   const references = path.join(skillRoot, "references");
   const templates = path.join(references, "templates");

@@ -412,10 +412,7 @@ export const createWorktree = async (ctx: HandlerContext) => {
   const { value } = created;
   const tail = `; worktree ${value.path}`;
 
-  const rendered = await renderWriterBrief(
-    { ...ctx, args: [textValue(ctx.args[0])] },
-    Buffer.byteLength(tail)
-  );
+  const rendered = await renderWriterBrief(ctx, Buffer.byteLength(tail));
 
   const { lintWarnings, ...brief } = rendered.value;
 

@@ -509,7 +509,6 @@ const renderHostRules = (
 
 const hostBriefText = (rules: string) => `# Host brief\n\n${rules}`;
 
-/** The `host.md` text of a host: the printed `hostRules` under a title. */
 export const renderHostBrief = (
   host: PlatformId,
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
@@ -768,7 +767,6 @@ export const captureCommand = async ({
   };
 };
 
-/** Binds `host` to the session and returns its rules. */
 const bindHost = (
   { command, deps }: SessionInput,
   host: PlatformId,

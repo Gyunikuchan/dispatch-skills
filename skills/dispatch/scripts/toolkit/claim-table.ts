@@ -136,7 +136,6 @@ type GradeFields = Partial<Record<(typeof ROW_TEXT_KEYS)[number], Json>> & {
   source: string[] | undefined;
 };
 
-/** Refuses every field that a row of this grade lacks, with what it needs. */
 const refuseGradeGaps = (
   grade: Grade,
   { evidence, source, action, observed, reason, issue }: GradeFields,
@@ -178,7 +177,6 @@ type RowParts = { [Key in keyof RowCore]: RowCore[Key] | undefined };
 const isComplete = (parts: RowParts): parts is RowCore =>
   Object.values(parts).every((part) => part !== undefined);
 
-/** The unknown keys and the wrongly typed optional fields of a row. */
 const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
   for (const key of Object.keys(given)) {
     if (!ROW_KEYS.includes(key)) {

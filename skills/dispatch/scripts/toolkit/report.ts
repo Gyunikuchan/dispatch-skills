@@ -129,7 +129,6 @@ export const testCleanupView = (fold: Fold) => {
   return { from, deleted, merged };
 };
 
-/** The walkthrough file and its session-relative path. */
 const walkthroughPaths = (session: string, { planStem }: Snapshot) => {
   const file = path.join(session, `${planStem}.walkthrough.md`);
 
@@ -392,7 +391,6 @@ const verificationContextOf = (
   };
 };
 
-/** Joins captured facts with changes and review results to form a rendered report. */
 // oxlint-disable-next-line eslint/complexity -- materialization branches per command exit, name-status action, and ledger kind.
 const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   const changes: WalkthroughView["changes"][number][] = [];

@@ -645,21 +645,6 @@ test("host files render under their own heading with nested headings demoted", (
   assert.match(text, /^## Windows$/mu);
 });
 
-test("an unknown role refuses", () => {
-  let refusal: unknown;
-
-  try {
-    // SAFETY: the role is outside the type on purpose; the renderer's runtime check is the behaviour under test.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the unknown role must reach the runtime check.
-    render("auditor" as DispatchRulesRole);
-  } catch (error) {
-    refusal = error;
-  }
-
-  assert.ok(refusal instanceof ToolError);
-  assert.match(refusal.message, /Unknown dispatch-rules role.*auditor/u);
-});
-
 test("a missing or unreadable source file refuses and names the file", () => {
   for (const [rel, options] of [
     ["references/templates/dispatch-rules.md", {}],

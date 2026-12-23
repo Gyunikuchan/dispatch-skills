@@ -27,7 +27,6 @@ export const toolFailure = (error: unknown, exit: number, reason: string) =>
     ? error
     : new ToolError(exit, reason, errorMessage(error));
 
-/** Prints one JSON reply line; a top-level `summary` is capped at `summaryMaxBytes` (default `SUMMARY_MAX_BYTES`). */
 export const printReply = (
   stdout: (line: string) => void,
   reply: unknown,

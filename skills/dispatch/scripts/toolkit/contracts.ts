@@ -348,7 +348,6 @@ const isToolAction = (action: string): action is ToolAction =>
 
 export const TOOL_ACTIONS: readonly string[] = Object.keys(ACTION_CONTRACTS);
 
-/** The contract of `action`, or undefined for an unknown action. */
 export const actionContract = (action: string): ActionContract | undefined =>
   isToolAction(action) ? ACTION_CONTRACTS[action] : undefined;
 
@@ -413,7 +412,6 @@ export const FLAG_GRAMMAR = flagGrammar(ACTION_CONTRACTS);
 // `--session` names every action and `--host` has its own rule, so scope checks skip both.
 const UNSCOPED_FLAGS = new Set(["session", "host"]);
 
-/** Refuses the first given flag that `action`'s contract does not name. */
 export const checkFlagScope = (
   values: HandlerContext["values"],
   action: string
@@ -457,7 +455,6 @@ export const HOST_SCOPE = `--host is only for ${alternatives(
   "and"
 )}`;
 
-/** The platform a `--host` value names. */
 export const parseHost = (raw: string) => {
   const host = normalizePlatform(raw);
 
@@ -684,7 +681,6 @@ const formatFields = (
     })
     .join(", ");
 
-/** Renders the bounded `### call table` help section from canonical action, record, and session contracts. */
 export const renderCallTable = () => {
   const rows: string[] = [
     "| Type | Heading | Arguments |",
@@ -742,6 +738,5 @@ const HELP_MARKER = new RegExp(
   "gmu"
 );
 
-/** Removes generated delimiters from help while preserving surrounding bytes. */
 export const stripGeneratedMarkers = (markdown: string) =>
   markdown.replaceAll(HELP_MARKER, "");
