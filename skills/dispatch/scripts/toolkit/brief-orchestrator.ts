@@ -3,11 +3,9 @@ import path from "node:path";
 
 import {
   dispatchRulesFor,
-  prepareBriefDirectory,
+  publishBrief,
+  renderBriefTemplate,
   resolveHost,
-  warningCount,
-  writeBrief,
-  templatesDir,
 } from "./brief-shared.ts";
 import { incrementRequirements } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
@@ -20,9 +18,8 @@ import type { HandlerContext } from "./handler.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { capSummary, summaryWithItems, ToolError } from "./output.ts";
+import { ToolError } from "./output.ts";
 import { rowsOf } from "./records.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
 export const INHERITS_MODEL_EFFORT: ReadonlySet<string> = new Set(["claude"]);
@@ -211,7 +208,6 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const { repositoryRoot } = ctx.manifest;
   const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
-  const templates = templatesDir(ctx.deps.skillRoot);
   const level = recordedLevel(fold);
 
   const optIn = latestDesignApproval(fold)?.data.allIncrements === true;
@@ -233,12 +229,9 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
       .map((item) => `- Note: ${item.data.text}`),
   ];
 
-  const text = renderTemplate(
-    "orchestrator",
-    fs.readFileSync(
-      path.join(templates, "increment-orchestrator-brief.md"),
-      "utf-8"
-    ),
+  const text = renderBriefTemplate(
+    ctx.deps.skillRoot,
+    "increment-orchestrator",
     {
       slots: {
         controllerPaths: `\`${repositoryRoot}\` (repository), \`${ctx.deps.skillRoot}\` (controller)`,
@@ -258,25 +251,10 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     }
   );
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const file = nextBriefPath(directory, "orchestrator");
-  writeBrief(ctx, file, "child-orchestrator", text);
-  const size = Buffer.byteLength(text);
-  const { warnings } = resolved;
-
-  return {
-    ok: true,
-    exit: 0,
-    value: {
-      briefPath: file,
-      bytes: size,
-      ...(warnings.length > 0 && { warnings }),
-    },
-    summary: capSummary(
-      summaryWithItems(
-        `orchestrator brief written to ${file} (${size} bytes)${warningCount(warnings)}`,
-        warnings
-      )
-    ),
-  };
+  return publishBrief(ctx, {
+    kind: "orchestrator",
+    role: "child-orchestrator",
+    text,
+    resolved,
+  });
 };

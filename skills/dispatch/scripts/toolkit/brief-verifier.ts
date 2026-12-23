@@ -6,15 +6,13 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import {
   briefQuality,
   briefShortPath,
+  cliPathFor,
   dispatchRulesFor,
-  prepareBriefDirectory,
-  publishUtilityBrief,
+  publishBrief,
+  renderBriefTemplate,
   resolveHost,
-  validateValues,
-  valueForm,
-  templatesDir,
 } from "./brief-shared.ts";
-import { cliPathFor } from "./brief-utility.ts";
+import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
@@ -29,7 +27,6 @@ import {
 import { recordedLevel } from "./gates.ts";
 import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
 import {
   currentBase,
   integrationCheckout,
@@ -45,7 +42,6 @@ import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { renderTemplate } from "./template-blocks.ts";
 import {
   claimsName,
   cycleFiles,
@@ -60,14 +56,32 @@ import {
   verifiedReqScope,
 } from "./verification-record.ts";
 
-const VERIFIER_REQUIRED_VALUES = [] as const;
+const CONSTRAINTS = {
+  ...TEXT,
+  accepts: `${TEXT.accepts}; constraints is one string`,
+};
 
-const VERIFIER_OPTIONAL_VALUES = [
-  "constraints",
-  "checkoutPath",
-  "base",
-  "specPath",
-  "cycle",
+/** A JSON number names the same directory as its digit string. */
+const CYCLE = {
+  accepts:
+    "a positive integer or a digit string without leading zeros is required",
+  read: (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+      ? String(value)
+      : TEXT.read(value),
+};
+
+const VERIFIER_FIELDS = [
+  {
+    flag: "constraints",
+    key: "constraints",
+    optional: true,
+    form: CONSTRAINTS,
+  },
+  { flag: "cycle", key: "cycle", optional: true, form: CYCLE },
+  { flag: "checkout-path", key: "checkoutPath", optional: true },
+  { flag: "base", key: "base", optional: true },
+  { flag: "spec-path", key: "specPath", optional: true },
 ] as const;
 
 // SECTION: Continuation files
@@ -237,14 +251,14 @@ const verifierValues = (
   given: Partial<Record<DefaultKey, string>>,
   defaults: Record<DefaultKey, string | undefined>
 ) => {
-  const take = (key: DefaultKey) => {
+  const take = (key: DefaultKey, { accepts } = TEXT) => {
     const value = given[key] ?? defaults[key];
 
     if (value === undefined) {
       throw new ToolError(
         1,
         "invalid-input",
-        `Missing value ${key}; ${valueForm(key)}, and ${DEFAULT_SOURCE[key]} supplies no default`
+        `Missing value ${key}; ${accepts}, and ${DEFAULT_SOURCE[key]} supplies no default`
       );
     }
 
@@ -255,7 +269,7 @@ const verifierValues = (
     checkoutPath: take("checkoutPath"),
     base: take("base"),
     specPath: take("specPath"),
-    cycle: take("cycle"),
+    cycle: take("cycle", CYCLE),
   };
 };
 
@@ -415,25 +429,10 @@ const carriedList = (rows: readonly ClaimRow[]) => {
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const payload = readJsonPayload(ctx, {
-    positional: "values",
-    inlineFlag: "json",
-    optional: true,
-    direct: [
-      { flag: "constraints", key: "constraints", optional: true },
-      { flag: "cycle", key: "cycle", optional: true },
-      { flag: "checkout-path", key: "checkoutPath", optional: true },
-      { flag: "base", key: "base", optional: true },
-      { flag: "spec-path", key: "specPath", optional: true },
-    ],
-    label: "verifier values",
-  });
-
-  // Strict `undefined` only: a JSON `null` stays a malformed payload.
-  const { constraints, ...given } = validateValues(
-    payload === undefined ? {} : payload,
-    VERIFIER_REQUIRED_VALUES,
-    VERIFIER_OPTIONAL_VALUES
+  const { constraints, ...given } = readBriefValues(
+    ctx,
+    "verifier values",
+    VERIFIER_FIELDS
   );
 
   const fold = foldLedger(ctx.session);
@@ -466,12 +465,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
-  const template = fs.readFileSync(
-    path.join(templatesDir(ctx.deps.skillRoot), "verifier-brief.md"),
-    "utf-8"
-  );
-
-  const text = renderTemplate("verifier", template, {
+  const text = renderBriefTemplate(ctx.deps.skillRoot, "verifier", {
     blocks: [
       ["dispatch-rules", dispatchRules !== ""],
       ["revision", revision !== undefined],
@@ -531,18 +525,16 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   ];
 
   fs.mkdirSync(cycleDir, { recursive: true });
-  const directory = prepareBriefDirectory(ctx.session);
 
-  const published = publishUtilityBrief(
-    ctx,
-    directory,
-    "verifier",
-    "verifier-lead",
+  const published = publishBrief(ctx, {
+    kind: "verifier",
+    role: "verifier-lead",
     text,
-    { evidenceDir },
     resolved,
-    warnings
-  );
+    launch: resolved.launch,
+    details: { evidenceDir },
+    warnings,
+  });
 
   // The record follows the write: a failed append keeps the brief, which then misses the cycle metrics.
   await appendRecords(

@@ -2,17 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveWriteConcurrency } from "../lib/config.ts";
+import { isNonBlank } from "../lib/json.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
+  cliPathFor,
   dispatchRulesFor,
-  prepareBriefDirectory,
-  publishUtilityBrief,
+  nextBriefPath,
+  publishBrief,
+  renderBriefTemplate,
   resolveHost,
-  validateValues,
   templatesDir,
   writeBrief,
 } from "./brief-shared.ts";
+import { readBriefValues, readGivenBriefValues, TEXT } from "./brief-values.ts";
 import {
   appendCleanupCheckpoint,
   cleanupLanes,
@@ -32,7 +35,6 @@ import {
   MAP_HARD_LIMIT,
   readingBudget,
 } from "./domain/context.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupRequiredPaths,
   cleanupScope,
@@ -41,17 +43,11 @@ import {
 } from "./evidence.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
-
-/** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
-export const cliPathFor = (skillRoot: string) =>
-  toPosixPath(path.join(skillRoot, "scripts", "dispatch.ts"));
 
 /** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
 const explorerRender = (values: { outputPath?: string }) =>
@@ -75,32 +71,34 @@ const explorerBlocks = (
     ["solo", solo],
   ] as const;
 
-const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
-const EXPLORER_OPTIONAL_VALUES = ["outputPath"] as const;
-const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
+/** One text or a list of them, which the brief shows one per line. */
+const QUESTIONS = {
+  accepts:
+    "a non-blank string or a non-empty array of non-blank strings is required",
+  read: (value: unknown) =>
+    Array.isArray(value) && value.length > 0 && value.every(isNonBlank)
+      ? value.join("\n")
+      : TEXT.read(value),
+};
+
+const EXPLORER_FIELDS = [
+  { flag: "objective", key: "objective" },
+  { flag: "questions", key: "questions", form: QUESTIONS },
+  { flag: "output-path", key: "outputPath", optional: true },
+] as const;
+
+const TEST_CLEANUP_FIELDS = [
+  { flag: "base", key: "base" },
+  { flag: "integration-path", key: "integrationPath" },
+] as const;
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderExplorerBrief = async (ctx: HandlerContext) => {
-  const values = validateValues(
-    readJsonPayload(ctx, {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "objective", key: "objective" },
-        { flag: "questions", key: "questions" },
-        { flag: "output-path", key: "outputPath", optional: true },
-      ],
-      label: "explorer values",
-    }),
-    EXPLORER_REQUIRED_VALUES,
-    EXPLORER_OPTIONAL_VALUES
-  );
+  const values = readBriefValues(ctx, "explorer values", EXPLORER_FIELDS);
 
   const render = explorerRender(values);
   const { kind } = render;
   const solo = ctx.values["solo"] === true;
-
-  const templates = templatesDir(ctx.deps.skillRoot);
 
   const resolved = resolveHost(ctx);
   const entry = resolved.utility;
@@ -110,11 +108,6 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   const budget = entry
     ? `${readingBudget(entry.contextLimit)} of file and command output`
     : "utility entry not configured; the orchestrator reports a blocker";
-
-  const templateText = fs.readFileSync(
-    path.join(templates, "explorer-brief.md"),
-    "utf-8"
-  );
 
   const slots = {
     objective: values.objective,
@@ -130,7 +123,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
           mapBudget: DEFAULT_MAP_BUDGET.toLocaleString("en-US"),
           mapHardLimit: MAP_HARD_LIMIT.toLocaleString("en-US"),
           contextMapTemplate: fs.readFileSync(
-            path.join(templates, "context-map.md"),
+            path.join(templatesDir(ctx.deps.skillRoot), "context-map.md"),
             "utf-8"
           ),
         }
@@ -139,28 +132,25 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
         }),
   };
 
-  const text = renderTemplate("explorer", templateText, {
+  const text = renderBriefTemplate(ctx.deps.skillRoot, "explorer", {
     blocks: explorerBlocks(render, solo),
     slots,
   });
 
-  const directory = prepareBriefDirectory(ctx.session);
-
-  return publishUtilityBrief(
-    ctx,
-    directory,
-    "explorer",
-    "explorer",
+  return publishBrief(ctx, {
+    kind: "explorer",
+    role: "explorer",
     text,
-    { kind, contextLimit },
-    resolved
-  );
+    resolved,
+    launch: resolved.launch,
+    details: { kind, contextLimit },
+  });
 };
 
 /** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
 const cleanupValueWarnings = async (
   ctx: HandlerContext,
-  given: Partial<Record<(typeof TEST_CLEANUP_VALUES)[number], string>>,
+  given: { base?: string; integrationPath?: string },
   recorded: { base: string; cwd: string }
 ) => {
   const warnings: string[] = [];
@@ -204,19 +194,11 @@ const skipReason = (paths: readonly string[]) =>
   paths.every((file) => isDocPath(file)) ? "doc-only" : "no-test-paths";
 
 export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
-  const given = readJsonPayload(ctx, {
-    positional: "values",
-    inlineFlag: "json",
-    direct: [
-      { flag: "base", key: "base" },
-      { flag: "integration-path", key: "integrationPath" },
-    ],
-    label: "test-cleanup values",
-    optional: true,
-  });
-
-  const values =
-    given === undefined ? {} : validateValues(given, TEST_CLEANUP_VALUES);
+  const given = readGivenBriefValues(
+    ctx,
+    "test-cleanup values",
+    TEST_CLEANUP_FIELDS
+  );
 
   // loadPlan refuses an unbound or unparsable plan before any write.
   const fold = foldLedger(ctx.session);
@@ -228,7 +210,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const { head, paths } = delta;
   const scope = cleanupScope(plan);
   const required = cleanupRequiredPaths(paths, scope);
-  const warnings = await cleanupValueWarnings(ctx, values, delta);
+  const warnings = await cleanupValueWarnings(ctx, given ?? {}, delta);
 
   // A diff with no test, support or declared `Test paths:` path has no test to clean, so it skips like a doc-only diff.
   if (testTouchedPaths(paths, scope).length === 0) {
@@ -286,16 +268,9 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     ctx.laneFailures ?? []
   );
 
-  const templates = templatesDir(ctx.deps.skillRoot);
-
-  const template = fs.readFileSync(
-    path.join(templates, "test-cleanup-brief.md"),
-    "utf-8"
-  );
-
   // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.
   const render = (lane?: LaneLaunch, laneReports = "") =>
-    renderTemplate("test-cleanup", template, {
+    renderBriefTemplate(ctx.deps.skillRoot, "test-cleanup", {
       blocks: [
         [String.raw`mode:\s*single`, lane === undefined],
         [String.raw`mode:\s*diff`, lane?.kind === "diff"],
@@ -319,20 +294,16 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
       },
     });
 
-  const directory = prepareBriefDirectory(ctx.session);
-
   if (!lanes) {
-    const published = publishUtilityBrief(
-      ctx,
-      directory,
-      "test-cleanup",
-      "utility",
-      render(),
-      {},
+    const published = publishBrief(ctx, {
+      kind: "test-cleanup",
+      role: "utility",
+      text: render(),
       resolved,
+      launch: resolved.launch,
       warnings,
-      `; ${required.length} path(s) need cleanup`
-    );
+      tail: `; ${required.length} path(s) need cleanup`,
+    });
 
     return {
       ...published,
@@ -364,7 +335,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     .join(", ");
 
   const briefs = wave.lanes.map((lane) => {
-    const briefPath = nextBriefPath(directory, "test-cleanup");
+    const briefPath = nextBriefPath(ctx.session, "test-cleanup");
 
     writeBrief(ctx, briefPath, "utility", render(lane, laneReports));
 

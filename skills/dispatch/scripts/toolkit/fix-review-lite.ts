@@ -9,7 +9,8 @@ import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
   briefSummary,
-  prepareBriefDirectory,
+  nextBriefPath,
+  renderBriefTemplate,
   resolveHost,
   templatesDir,
   warningCount,
@@ -88,7 +89,6 @@ import {
   reviewerInputPath,
   specSnapshotFile,
 } from "./review-state.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
 type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
@@ -1112,19 +1112,13 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
   // An invalid config refuses before the first write, so no brief directory, governed text, diff or launch exists.
   const { host, utility: entry, launch, warnings } = resolveHost(ctx);
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const briefFile = nextBriefPath(directory, "fix-review-lite");
+  const briefFile = nextBriefPath(ctx.session, "fix-review-lite");
   const base = briefFile.slice(0, -".md".length);
   const diffFile = `${base}.diff`;
   const written: string[] = [];
 
   try {
     const collected = await collector.collect({ base, diffFile, written });
-
-    const template = fs.readFileSync(
-      path.join(templatesDir(ctx.deps.skillRoot), "fix-review-lite-brief.md"),
-      "utf-8"
-    );
 
     const slots = {
       ...barSlots(ctx, collector.kind),
@@ -1142,7 +1136,10 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
       replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
 
-    const text = renderTemplate("fix-review-lite", template, { slots });
+    const text = renderBriefTemplate(ctx.deps.skillRoot, "fix-review-lite", {
+      slots,
+    });
+
     writeBrief(ctx, briefFile, "utility", text);
 
     const noteSkeleton = liteNoteSkeleton(

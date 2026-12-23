@@ -7,11 +7,10 @@ import {
   briefQuality,
   briefSummary,
   codingLaunchValues,
-  prepareBriefDirectory,
   resolveHost,
+  templatesDir,
   warningCount,
   writeBrief,
-  templatesDir,
 } from "./brief-shared.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { mapEntries } from "./domain/context.ts";
@@ -354,7 +353,6 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     slots
   );
 
-  prepareBriefDirectory(ctx.session);
   const file = writerBriefFile(ctx.session, task, launch.launch);
   writeBrief(ctx, file, "writer", text);
 
