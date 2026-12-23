@@ -93,7 +93,8 @@ flowchart TD
 
     subgraph PlanPhase["Plan"]
         direction LR
-        Plan["📝 Plan, challenged by<br/>independent reviewers"] --> ApprovePlan{{"✋ You approve<br/>the plan"}}
+        Plan["📝 Plan"] --> PlanReview["⚡ Independent reviewers<br/>challenge it"]
+        Plan --> ApprovePlan{{"✋ You approve the plan<br/>while review runs"}}
     end
 
     PlanPhase --> Build
@@ -109,7 +110,8 @@ flowchart TD
         direction LR
         Verify["🧪 Verifier runs it to<br/>prove the behaviour"] --> Rule["⚖️ Your agent checks each<br/>finding against the code"]
         Review["⚡ Independent reviewers<br/>review the code"] --> Rule
-        Rule --> Fixes["🛠️ Accepted fixes land,<br/>then get re-checked"]
+        Rule --> Fixes["🛠️ Accepted fixes land,<br/>affected tests run"]
+        Fixes --> Final["✅ All plan checks again<br/>if the tree changed"]
     end
 
     Prove --> Deliver
@@ -126,15 +128,15 @@ flowchart TD
 ```
 
 1. **Understand:** explorers read the relevant code. Dispatch asks only the questions that change the outcome, each with options and a recommendation, then writes a short **spec**.
-2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. `plan` and `design` stop here.
+2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. You can approve a plan while they work. `plan` and `design` stop here.
 3. **Build:** writers implement each task in its own worktree, working to the plan's check commands.
-4. **Prove:** Dispatch runs every plan check once, then proves the behaviour by running it while the code is reviewed. A fix that changes proved behaviour is proved again.
+4. **Prove:** Dispatch runs every plan check on the combined result, then proves the behaviour by running it while the code is reviewed. Fixes run the affected tests, a fix that changes proved behaviour is proved again, and every plan check runs once more on a changed final tree.
 5. **Deliver:** you get one local commit on your branch and a walkthrough. A design repeats steps 2–5 for each increment.
 
 ### When Dispatch asks you
 
 - **Spec:** you confirm it before any plan or design is written.
-- **Plan or design:** you approve it before coding starts, unless your configuration sets the level's `plan-review` target to `0` (the sample does for `low`). Then Dispatch continues and shows it at the end.
+- **Plan or design:** you approve it before coding starts, unless your configuration sets the level's `plan-review` target to `0` (the sample does for `low`). Then Dispatch continues and shows it at the end. A plan is shown while its review still runs: accepted fixes that keep your intent are reported to you, any other change asks again, and coding waits for the review.
 - **Review-only criteria:** checks the plan leaves to human judgement wait for your decision, asked last because a later commit voids it. To accept a command that still fails, you waive that one command by its exact text; the waiver excuses every later failure of it.
 - **Big decisions:** a change of intent, deleting existing code, or a risky check (for example one that touches an external service).
 

@@ -7,6 +7,7 @@ import {
   isRecord,
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   defined,
@@ -280,6 +281,97 @@ describe("toolkit check reuse", () => {
       assert.equal(clean.reused, 2);
     } finally {
       r.cleanup();
+    }
+  });
+});
+
+const openings = (r: CheckRepo) =>
+  rowsOf(r, "integrate").filter((row) => row.data.phase === "opened");
+
+const moveCaller = (r: CheckRepo) => {
+  fs.writeFileSync(path.join(r.root, "src/caller.ts"), "moved\n");
+  r.git.commit(r.root, "caller moves");
+};
+
+// The move itself needs `reset --keep`, so tests/e2e/toolkit-check.test.ts covers it.
+describe("toolkit check run checkout", () => {
+  test("--open opens the checkout on an unapproved plan, runs no command and refuses --no-reuse", async () => {
+    const r = await checkRepo();
+
+    try {
+      const refused = await r.run(["check", "run", "--open", "--no-reuse"]);
+
+      assert.equal(refused.output.reason, "invalid-input");
+      assert.equal(openings(r).length, 0);
+
+      const opened = await r.run(["check", "run", "--open"]);
+
+      assert.equal(opened.exit, 0);
+      assert.deepEqual(opened.value, { checkout: r.integration });
+      assert.equal(openings(r).length, 1);
+      assert.equal(r.shells.length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("refuses to move a dirty checkout", async () => {
+    const r = await checkRepo();
+
+    try {
+      await r.run(["check", "run", "--open"]);
+      moveCaller(r);
+      fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
+
+      const dirty = await r.run(["check", "run"]);
+
+      assert.equal(dirty.output.reason, "integration-dirty");
+      assert.equal(openings(r).length, 1);
+      assert.equal(r.shells.length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("leaves a checkout with commits of its own, or with a started sync, where it is", async () => {
+    const own = await checkRepo();
+    const syncing = await checkRepo();
+
+    try {
+      await own.run(["check", "run", "--open"]);
+      own.commitInIntegration("src/repair.ts");
+      moveCaller(own);
+
+      await syncing.run(["check", "run", "--open"]);
+
+      const base = await syncing.gitOut(["rev-parse", "HEAD"]);
+
+      moveCaller(syncing);
+      await appendRecords(
+        syncing.session,
+        {
+          kind: "integrate",
+          by: "tool",
+          data: {
+            phase: "sync-started",
+            from: base,
+            to: await syncing.gitOut(["rev-parse", "HEAD"]),
+            head: base,
+          },
+        },
+        syncing.deps
+      );
+
+      for (const r of [own, syncing]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each repository runs on its own
+        const run = await r.run(["check", "run"]);
+
+        assert.equal(run.output.ok, true);
+        assert.equal(openings(r).length, 1);
+      }
+    } finally {
+      own.cleanup();
+      syncing.cleanup();
     }
   });
 });

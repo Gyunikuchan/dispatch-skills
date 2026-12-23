@@ -22,7 +22,7 @@ import type {
   RunnerFs,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 import { defined, listOf, narrow, text } from "../helpers/guards.ts";
-import { pause, removeReleasedTree } from "./helpers/released-tree.ts";
+import { removeReleasedTree } from "./helpers/released-tree.ts";
 
 type Scenario =
   | "inspect"
@@ -146,18 +146,29 @@ const assertOwnedProcessExited = async (
   pid: number,
   deadline = Date.now() + 10_000
 ) => {
-  assert.ok(
-    Date.now() < deadline,
-    `owned OpenCode descendant ${pid} remained alive after teardown`
-  );
+  // Polls on a timer, never `Atomics.wait`: concurrent scenarios keep their timers and handle closes.
+  // oxlint-disable-next-line promise/avoid-new -- the interval handler settles the promise.
+  await new Promise<void>((resolve, reject) => {
+    const poll = setInterval(() => {
+      try {
+        assert.ok(
+          Date.now() < deadline,
+          `owned OpenCode descendant ${pid} remained alive after teardown`
+        );
 
-  if (!ownedProcessAlive(pid)) {
-    return;
-  }
+        if (ownedProcessAlive(pid)) {
+          return;
+        }
 
-  pause(20);
+        resolve();
+      } catch (error) {
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- forwards the assertion or probe error verbatim.
+        reject(error);
+      }
 
-  await assertOwnedProcessExited(pid, deadline);
+      clearInterval(poll);
+    }, 20);
+  });
 };
 
 const makeFixture = (scenario: Scenario) => {
@@ -285,7 +296,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   const cleanup = async () => {
     await stopDescendant();
 
-    removeReleasedTree(root);
+    await removeReleasedTree(root);
   };
 
   return {
@@ -420,7 +431,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
         fs.existsSync(`${fixture.request.logPath}.introspect-config`),
         false
       );
-      removeReleasedTree(fixture.worktree);
+      await removeReleasedTree(fixture.worktree);
       assert.equal(fs.existsSync(fixture.worktree), false);
     } finally {
       await fixture.cleanup();
@@ -554,7 +565,7 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
           }
 
           try {
-            removeReleasedTree(fixture.worktree);
+            await removeReleasedTree(fixture.worktree);
           } catch (error) {
             assert.fail(
               `${scenario} worktree removal failed after the run settled: ${String(error)}`
@@ -652,7 +663,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
               false,
               "a confirmed POSIX process group exit must preserve the CLI result"
             );
-            removeReleasedTree(fixture.worktree);
+            await removeReleasedTree(fixture.worktree);
             assert.equal(fs.existsSync(fixture.worktree), false);
           }
         } finally {
@@ -711,7 +722,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
         await assertOwnedProcessExited(
           await readChildPid(hanging.childPidPath)
         );
-        removeReleasedTree(hanging.worktree);
+        await removeReleasedTree(hanging.worktree);
 
         return true;
       } finally {
@@ -794,7 +805,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             assert.equal(ownedProcessAlive(childPid), true);
           } else {
             await assertOwnedProcessExited(childPid);
-            removeReleasedTree(fixture.worktree);
+            await removeReleasedTree(fixture.worktree);
           }
         } finally {
           await fixture.cleanup();
@@ -846,7 +857,7 @@ test("nodeProbeSpawn tears down a timed-out process tree and leaves no files", a
       }
     }
 
-    removeReleasedTree(root);
+    await removeReleasedTree(root);
   }
 });
 
@@ -874,7 +885,7 @@ test(
 
       assert.deepEqual([output.exit, output.stdout], [0, "version label"]);
     } finally {
-      removeReleasedTree(root);
+      await removeReleasedTree(root);
     }
   }
 );
@@ -910,7 +921,7 @@ test(
         }
       }
 
-      removeReleasedTree(root);
+      await removeReleasedTree(root);
     }
   }
 );

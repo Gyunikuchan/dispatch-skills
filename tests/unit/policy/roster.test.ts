@@ -576,19 +576,26 @@ test("normalizePlatform canonicalizes every alias and keeps an unknown key uncha
   }
 });
 
-test("wrap-up policy: defaults at low and medium, overlaid per level, then resolved sparsely", () => {
-  const grace = { peerGraceFactor: 1.5, peerGraceMinMs: 120_000 };
-  const low = { floorMs: 240_000, softCapMs: 480_000, ...grace };
-  const medium = { floorMs: 360_000, softCapMs: 720_000, ...grace };
+test("wrap-up policy: one default at every level, overlaid per level, then resolved sparsely", () => {
+  const byDefault = {
+    floorMs: 900_000,
+    peerGraceFactor: 1.5,
+    peerGraceMinMs: 120_000,
+  };
+
   const own = { floorMs: 1, softCapMs: 2, peerGraceMinMs: 0 };
   const resolved = { ...own, peerGraceFactor: 1.5 };
 
   for (const [wrapUp, expected] of [
-    [undefined, [low, medium, null, null, null]],
+    [undefined, [byDefault, byDefault, byDefault, byDefault, byDefault]],
     [false, [null, null, null, null, null]],
-    [{ medium: own }, [low, resolved, null, null, null]],
-    [{ high: own }, [low, medium, resolved, resolved, resolved]],
-    [{ low: false, max: own }, [null, medium, null, null, resolved]],
+    [{ low: own }, [resolved, byDefault, byDefault, byDefault, byDefault]],
+    [{ medium: own }, [byDefault, resolved, byDefault, byDefault, byDefault]],
+    [{ high: own }, [byDefault, byDefault, resolved, resolved, resolved]],
+    [
+      { low: false, max: own },
+      [null, byDefault, byDefault, byDefault, resolved],
+    ],
   ] as const) {
     assert.deepEqual(
       (["low", "medium", "high", "xhigh", "max"] as const).map((level) =>

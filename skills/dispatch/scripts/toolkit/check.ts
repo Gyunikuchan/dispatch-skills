@@ -15,10 +15,10 @@ import {
   testedTree,
 } from "./evidence.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { ensureIntegration } from "./integration.ts";
+import { refreshIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { refuse, summaryWithItems, warningCount } from "./output.ts";
+import { refuse, summaryWithItems, ToolError, warningCount } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -246,7 +246,7 @@ const openIntegration = async (ctx: HandlerContext) =>
   await withLedger(
     ctx.session,
     ctx.deps,
-    async (tx) => await ensureIntegration(tx, ctx)
+    async (tx) => await refreshIntegration(tx, ctx)
   );
 
 /** The `check run` summary line; a segment appears only when it has members, so a passing run reads as counts alone. */
@@ -369,4 +369,24 @@ export const checkRun = async (ctx: HandlerContext) => {
   }
 
   return checkRunResult(state);
+};
+
+/** The `check run` action: `--open` only opens or refreshes the integration checkout and returns its path, so a plan's setup command can run there before the first check. */
+export const checkAction = async (ctx: HandlerContext) => {
+  if (ctx.values["open"] !== true) {
+    return await checkRun(ctx);
+  }
+
+  if (ctx.values["no-reuse"] === true) {
+    throw new ToolError(1, "invalid-input", "--open takes no --no-reuse");
+  }
+
+  loadPlan(foldLedger(ctx.session), ctx.manifest);
+
+  return {
+    ok: true,
+    exit: 0,
+    summary: "integration checkout open; no check ran",
+    value: { checkout: await openIntegration(ctx) },
+  };
 };

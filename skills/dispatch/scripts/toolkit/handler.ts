@@ -92,6 +92,8 @@ export interface CliDeps {
   stdout: (line: string) => void;
   env: NodeJS.ProcessEnv;
   clock: () => number;
+  /** A repeating timer that returns its stop; defaults to an unreferenced interval. */
+  every?: (run: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   pid: number;
   host: string;

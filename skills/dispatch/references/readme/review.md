@@ -17,7 +17,7 @@ When a review mixes native subagent and platform delegate reviewers, the call th
 ### Faster rounds
 
 - **Diff in the prompt:** each reviewer gets a short, size-capped list of changed files and diff hunks, so it need not rebuild the diff; it still reads the full source. Plan and design reviews get it from round 2. Sensitive paths are left out of it and only counted, although the prompt's scope line still names changed paths.
-- **Slow reviewers:** at `low` and `medium`, a platform delegate that runs long after its peers, or past a time cap, is asked to answer from its work so far. Every voice stays; [tune or turn it off](configuration.md#tune-early-wrap-up).
+- **Slow reviewers:** at every level, once 75% of all the round's voices, native ones included, have settled, a platform delegate still running is asked after a grace to answer from its work so far, never before 15 minutes. With three or fewer voices, or before that share, it is asked at 25 minutes. Only platform delegates are asked. An optional soft cap stops one sooner; a platform delegate whose session cannot be named keeps running to its deadline. Every voice stays; [tune or turn off the early stop](configuration.md#tune-early-wrap-up).
 - **Confirming a rejected must-fix:** when the target is unchanged and no must-fix finding was accepted, only the reviewers who raised the rejected findings are asked again, and each resumes its earlier platform delegate session where it can.
 
 ### Proposed fixes and fix choices

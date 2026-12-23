@@ -5,6 +5,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { TestContext } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -18,6 +20,7 @@ import {
   warnedPlan,
   addCriterion,
   FILE_PLAN,
+  minimalSpec,
 } from "../../helpers/artifacts.ts";
 import {
   defined,
@@ -30,6 +33,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -927,5 +931,143 @@ describe("writer brief lint gate", () => {
     const next = await r.run(briefedCreate("T2"));
 
     assert.equal(next.exit, 0, JSON.stringify(next));
+  });
+});
+
+const approvedRepo = async () => {
+  const r = await checkRepo();
+  skipLowApproval(r);
+  await r.level();
+
+  return r;
+};
+
+const createT1 = async (r: CheckRepo, brief = false) =>
+  await r.run([
+    "worktree",
+    "create",
+    "T1",
+    ...(brief ? ["--brief", "--host", "claude"] : []),
+  ]);
+
+describe("toolkit writer creation behind a plan review", () => {
+  const REVIEW = "plan-work.plan";
+
+  const planRound = (r: CheckRepo, findings?: JsonObject[]) => {
+    const root = (name: string) =>
+      fs.realpathSync.native(path.join(r.root, name));
+
+    saveRound(r.session, REVIEW, 1, {
+      metadata: {
+        cap: 3,
+        startSeq: 0,
+        rulingSnapshot: "[]",
+        target: artifactHash("plan", FILE_PLAN),
+        roster: [],
+        spec: {
+          path: root("work.spec.md"),
+          hash: artifactHash("spec", minimalSpec()),
+        },
+        artifactPath: root("work.plan.md"),
+      },
+      findings,
+    });
+  };
+
+  for (const brief of [false, true]) {
+    it(`refuses the first writer while the review is open ${brief ? "with" : "without"} --brief and leaves nothing behind`, async (t) => {
+      const r = await approvedRepo();
+      t.after(r.cleanup);
+      planRound(r);
+
+      const worktrees = await r.gitOut(["worktree", "list", "--porcelain"]);
+      const refused = await createT1(r, brief);
+
+      assert.equal(refused.exit, 4);
+      assert.equal(refused.output.reason, "plan-review-open");
+      assert.equal(rowsOf(foldLedger(r.session), "writer").length, 0);
+      assert.equal(rowsOf(foldLedger(r.session), "integrate").length, 0);
+      assert.equal(
+        await r.gitOut(["worktree", "list", "--porcelain"]),
+        worktrees
+      );
+      assert.equal(
+        fs.existsSync(path.join(r.session, ".state/worktrees")),
+        false
+      );
+
+      planRound(r, []);
+
+      const launched = await createT1(r, brief);
+
+      assert.equal(launched.exit, 0, JSON.stringify(launched));
+    });
+  }
+
+  it("creates the writer after a ceiling is resolved with defer:", async (t) => {
+    const r = await approvedRepo();
+    t.after(r.cleanup);
+    planRound(r, [
+      {
+        id: "R1-F001",
+        severity: "MUST",
+        category: "correctness",
+        locus: "§ Work",
+        defect: "Defect",
+        proposedFix: "Fix",
+        sources: ["claude[0]"],
+        scope: "in",
+      },
+    ]);
+
+    const add = async (record: JsonObject) =>
+      await appendRecords(r.session, record, r.deps);
+
+    await add({
+      kind: "escalation",
+      key: "ceiling:open",
+      by: "tool",
+      data: { id: `ceiling:${REVIEW}:3`, state: "open", summary: "ceiling" },
+    });
+    const held = await createT1(r);
+    assert.equal(held.output.reason, "plan-review-open");
+
+    await add({
+      kind: "escalation",
+      key: "ceiling:defer",
+      by: "user",
+      quote: "defer them",
+      data: {
+        id: `ceiling:${REVIEW}:3`,
+        state: "resolved",
+        summary: "defer: follow up",
+      },
+    });
+    await add({
+      kind: "ruling",
+      key: "ruling:deferred",
+      by: "orchestrator",
+      data: {
+        subject: `review:${REVIEW}:R1-F001`,
+        ruling: "deferred",
+        rationale: "Deferred by the user",
+      },
+    });
+
+    const launched = await createT1(r);
+    assert.equal(launched.exit, 0);
+  });
+
+  it("never refuses for an open review after the first launch", async (t) => {
+    const r = await approvedRepo();
+    t.after(r.cleanup);
+
+    const first = await createT1(r);
+    assert.equal(first.exit, 0);
+    planRound(r);
+
+    // The open launch refuses on its own, so the call passed the review gate.
+    const again = await createT1(r);
+    assert.equal(again.output.reason, "writer-open");
   });
 });

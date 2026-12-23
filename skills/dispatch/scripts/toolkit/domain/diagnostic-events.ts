@@ -82,6 +82,7 @@ export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
   "user-only",
   // Call order
   "out-of-scope",
+  "plan-review-open",
   "review-required",
   "checks-required",
   "verification-required",

@@ -54,7 +54,7 @@ Levels are routing presets: `low`, `medium`, `high`, `xhigh`, and `max`. The lev
 - `medium` is the normal level for bounded behavior in one feature or subsystem, such as validation, forms, flags, contained refactors, or backward-compatible integration. Use it when uncertainty is meaningful but failures remain observable and recoverable.
 - `high` requires a credible consequential risk: financial or data-integrity errors, persisted-format or journal-replay invariants, security or write authority, an incompatible external contract that could materially harm callers, or cross-boundary failures that are difficult to recover. A large diff, changed external contract, finance repository, or state-machine file alone does not require high; a small rate-precision change can, while a broad reversible accessibility change may not.
 
-- **Explicit vs. proposed level:** An explicit level stays in force. Otherwise, Dispatch proposes a level with a reason after it authors and lints a plan or design, then records it before the first review. That review uses the recorded level; you confirm the proposal with artifact approval after review.
+- **Explicit vs. proposed level:** An explicit level stays in force. Otherwise, Dispatch proposes a level with a reason after it authors and lints a plan or design, then records it before the first review. That review uses the recorded level; you confirm the proposal with artifact approval, which comes for a plan while its review runs and for a design after its review.
 - **Design runs & raises:** For a design, record the level before design review and carry it to its increment plans. Review or implementation may raise the level up to `high` and record the change when they find more complexity; the level never decreases mid-run.
 - **Opt-in & defaults:** `xhigh` and `max` require your explicit choice. `delegate run` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`. A level selects your configured routing preset; it does not guarantee a fixed number of models or review rounds.
 
@@ -78,18 +78,17 @@ Start with the sample's defaults. Increase breadth or rounds when the work needs
 
 ### Tune early wrap-up
 
-A review round need not wait for one slow platform delegate: Dispatch can stop it early and resume its session with a request to answer from the work done so far, for at most 5 more minutes. No voice is dropped. The stop comes at the earlier of two times:
+A review round need not wait for one slow platform delegate: Dispatch can stop it early and resume its session with a request to answer from the work done so far, for at most 5 more minutes. No voice is dropped. Only platform delegates are asked to wrap up; native subagent reviewers are not.
 
-- the soft cap (`softCapMs`) after the reviewer's launch;
-- once every other platform delegate in the round has finished and at least one succeeded, a grace after the last one: `peerGraceFactor` times their median duration, but at least `peerGraceMinMs`, and never before `floorMs`.
+By default, one rule applies at every level. No platform delegate is stopped before `floorMs` (15 minutes) after its launch. The early stop arms once 75% of all the round's voices, native ones included, have settled and at least one of them succeeded. A voice still running is then stopped a grace after that moment: `peerGraceFactor` times the median duration of the platform delegates that succeeded in the same call, but at least `peerGraceMinMs`, and never before `floorMs`. A round of three or fewer voices therefore has no early stop.
 
-| Level | `floorMs` | `softCapMs` | `peerGraceFactor` | `peerGraceMinMs` |
-| --- | --- | --- | --- | --- |
-| `low` | 240000 | 480000 | 1.5 | 120000 |
-| `medium` | 360000 | 720000 | 1.5 | 120000 |
-| `high` and above | off | off | off | off |
+| `floorMs` | `softCapMs` | `peerGraceFactor` | `peerGraceMinMs` |
+| --- | --- | --- | --- |
+| 900000 | none | 1.5 | 120000 |
 
-Set `wrapUp` in `plan-review` (design and plan reviews) or `code-review` to change it. Your levels overlay this table, and missing levels then resolve like other [level settings](#understand-levels-and-pins), so `xhigh` and `max` follow `high` unless they have their own entry. An entry replaces the level's defaults: it needs `floorMs` and `softCapMs` (not below `floorMs`), and the two grace fields default as shown. Use `false` for one level, or for the whole `wrapUp` key, to turn it off.
+An optional soft cap (`softCapMs`) also stops a platform delegate that long after its launch, however many voices have settled. The earlier stop wins. Without an early stop, the platform delegate is asked to wrap up at 25 minutes.
+
+Set `wrapUp` in `plan-review` (design and plan reviews) or `code-review` to change it. Your levels overlay this default, and missing levels then resolve like other [level settings](#understand-levels-and-pins), so `xhigh` and `max` follow `high` unless they have their own entry. An entry replaces the level's defaults: it needs `floorMs`, takes an optional `softCapMs` (not below `floorMs`), and the two grace fields default as shown. Use `false` for one level, or for the whole `wrapUp` key, to turn off the early stop only: a platform delegate is still asked to wrap up at 25 minutes.
 
 ```jsonc
 {
@@ -127,7 +126,7 @@ One `session init` call prints the session `path`, the `hostRules` (your host's 
 | `utility` | Host `utility` entry with `contextLimit`, `readingBudget` and `launchAs` |
 | `reasoning` | Each pinnable reasoning platform: configured levels, target count and sandbox |
 
-When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; exit code zero does not mean `ok`, so read `ok` and `summary`, and open the result file only for a value they lack.
 
 If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A platform delegate is not a substitute for a native writer. A review or `delegate run` voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 

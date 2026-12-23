@@ -59,6 +59,94 @@ const phaseOf = (
 const isOpen = (outcome: SlotOutcome | undefined) =>
   outcome?.state === "native";
 
+/** How often a call looks for native replies while its CLI voices run. */
+const NATIVE_LOOK_MS = 30_000;
+
+const unreferencedInterval: NonNullable<CliDeps["every"]> = (run, ms) => {
+  const timer = setInterval(run, ms);
+
+  timer.unref();
+
+  return () => {
+    clearInterval(timer);
+  };
+};
+
+type WrapUpRound = ReturnType<typeof wrapUpCoordinator>;
+
+/** One slot of a call: its saved outcome and what the call does with it. */
+interface Entry {
+  slot: RosterSlot;
+  saved: SlotOutcome | undefined;
+  step: Step;
+}
+
+/** Counts every slot of the round before its first CLI voice starts: an earlier call ended it, or it runs. */
+const seatRound = (
+  wrapUp: WrapUpRound | undefined,
+  entries: readonly Entry[]
+) => {
+  for (const { slot, saved, step } of entries) {
+    const ended =
+      (saved?.state === "failed" && step.do !== "launch") ||
+      (saved?.state === "done" && step.do === "keep");
+
+    wrapUp?.seat(slot.slot, ended ? saved.state === "done" : undefined);
+  }
+};
+
+/** Counts what a call ended with for a slot; a native reserve reopens its slot. */
+const recount = (
+  wrapUp: WrapUpRound | undefined,
+  { slot, step }: Entry,
+  outcome: SlotOutcome
+) => {
+  if (step.do === "keep") {
+    return;
+  }
+
+  if (outcome.state === "native") {
+    wrapUp?.seat(slot.slot);
+  } else {
+    wrapUp?.settle(slot.slot, outcome.state === "done");
+  }
+};
+
+/** Settles each open native voice in the wrap-up count once its reply is valid; it only reads, at once and then at each interval, until stopped. */
+const watchNativeReplies = (
+  wrapUp: WrapUpRound | undefined,
+  entries: readonly Entry[],
+  every: CliDeps["every"],
+  replyOf: ReturnType<typeof nativeVoice>["replyOf"]
+) => {
+  const open = entries.flatMap(({ step }) =>
+    step.do === "keep" && step.outcome.state === "native" ? [step.outcome] : []
+  );
+
+  if (!wrapUp || !open.length) {
+    return () => {
+      void 0;
+    };
+  }
+
+  const look = () => {
+    for (const native of open) {
+      try {
+        if (replyOf(native)?.ok === true) {
+          wrapUp.settle(native.slot, true);
+        }
+      } catch {
+        void 0;
+        // The later steps read the reply again and report the fault.
+      }
+    }
+  };
+
+  look();
+
+  return (every ?? unreferencedInterval)(look, NATIVE_LOOK_MS);
+};
+
 /** Reports slot events; `ordinals` counts the CLI launches of each slot. */
 const emitter =
   (
@@ -184,6 +272,7 @@ const openGeneration = (
   return {
     emit,
     native,
+    wrapUp,
     cascade,
     orphans,
     physicalOf,
@@ -207,7 +296,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   assertSlotLabels(input.slots);
 
   const generation = openGeneration(input, deps, targets);
-  const { emit, native, cascade, orphans, physicalOf } = generation;
+  const { emit, native, wrapUp, cascade, orphans, physicalOf } = generation;
   const phase = phaseOf(targets, generation.wave(), host);
 
   const stepOf = (
@@ -245,6 +334,8 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     saved,
     step: stepOf(slot, saved, phase === "direct" || phase === "consume"),
   }));
+
+  seatRound(wrapUp, entries);
 
   const openAttempts = new Set(
     entries.flatMap(({ saved }) =>
@@ -326,13 +417,26 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
           if (outcome) {
             outcomes.set(entry.slot.slot, outcome);
+
+            recount(wrapUp, entry, outcome);
           }
         })
       )
     );
   };
 
-  await forEach(perform);
+  const stopWatching = watchNativeReplies(
+    wrapUp,
+    entries,
+    deps.every,
+    native.replyOf
+  );
+
+  try {
+    await forEach(perform);
+  } finally {
+    stopWatching();
+  }
 
   if (
     generation.wave() === "pending" &&

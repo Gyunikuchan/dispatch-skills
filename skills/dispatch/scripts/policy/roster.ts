@@ -110,12 +110,15 @@ export const parsePins: (text: string) => Pins = (text) => {
 
 // SECTION: Roster
 
-export type WrapUpPolicy = Required<WrapUpEntry>;
+export type WrapUpPolicy = Required<Omit<WrapUpEntry, "softCapMs">> &
+  Pick<WrapUpEntry, "softCapMs">;
+
+const WRAP_UP_DEFAULT: WrapUpEntry = { floorMs: 900_000 };
 
 const WRAP_UP_DEFAULTS: LevelMap<WrapUpEntry | false> = {
-  low: { floorMs: 240_000, softCapMs: 480_000 },
-  medium: { floorMs: 360_000, softCapMs: 720_000 },
-  high: false,
+  low: WRAP_UP_DEFAULT,
+  medium: WRAP_UP_DEFAULT,
+  high: WRAP_UP_DEFAULT,
 };
 
 /** The early wrap-up numbers at `level`, or null when it is off there. */

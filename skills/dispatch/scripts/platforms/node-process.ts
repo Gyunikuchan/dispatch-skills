@@ -144,11 +144,21 @@ export const nodeProcess: ProcessPort = {
         return;
       }
 
-      killChildTree(child);
-      capTimer = setTimeout(() => {
+      const killer = killChildTree(child);
+
+      const release = () => {
         child.stdout.destroy();
         child.stderr.destroy();
         child.kill("SIGKILL");
+      };
+
+      capTimer = setTimeout(() => {
+        // taskkill cannot find the descendants of a parent that already died; a killer that failed to start has an exit code.
+        if (killer?.exitCode === null && killer.signalCode === null) {
+          killer.once("exit", release);
+        } else {
+          release();
+        }
       }, KILL_ESCALATION_MS);
     };
 

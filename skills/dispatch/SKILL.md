@@ -17,7 +17,7 @@ Read the requested verb's guide: [design](references/verbs/design.md), [plan](re
 
 Report the set level under [run level](references/spec-stage.md#run-level).
 
-Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` (every launch, continuation, reply and write boundary included) and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
 To resume (also after context compaction), when the user names several retained sessions without selecting one, ask which first; an explicit selection wins over a remembered directory. Select under `help session commands` (`sessionIdSource` decides reuse), then follow `status show --resume` and inspect retained worktrees.
 
@@ -33,7 +33,7 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 ## Tool loop
 
-Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; `help call table` gives exit and result semantics and lists all actions and record kinds.
+Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and the summary, and read the result `path` only for a value that the printed output lacks. Issue independent calls in one turn, because every extra turn rereads your context. `help call table` gives exit and result semantics and lists all actions and record kinds.
 
 Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when uncertain, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
@@ -52,10 +52,6 @@ Keep on the orchestrator the judgment it must own at any size (rulings, spec and
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic whose reading would cost more context than a launch's startup (brief, rules, reconnaissance), since raw reading stays in your context for every later turn: one explorer per independent topic, launched together, each returning a distilled, cited reply. Run dependent work serially (related failures, unknown root causes, shared mutable state), as they interact.
 
 At any step, launch a research explorer with `brief explorer` and no output path, or ask a same-stage explorer within its limit a follow-up; both reply inline within 8,192 UTF-8 bytes and alter no map.
-
-## Launch and continue
-
-Follow `hostRules` for every launch, continuation, reply and write boundary.
 
 ## Invariants and recovery
 

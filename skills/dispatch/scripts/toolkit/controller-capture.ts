@@ -232,7 +232,7 @@ export const captureController = async ({
 
     captured = true;
 
-    return { path: destination, commit, inventory, doctor };
+    return { path: destination, commit, inventory };
   } catch (error) {
     if (inventoried) {
       fs.rmSync(inventory, { force: true });

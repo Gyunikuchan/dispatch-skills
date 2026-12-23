@@ -8,7 +8,7 @@ Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
 Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:29dc6d2f3ff0f918283b295e1e923acc5ae049220d6de11c29920e034b2966d2). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
-Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable.
+Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable. Start from the source ranges that the task names, group independent reads in one turn, and read further when the change needs it.
 
 1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. You own the changed outcome and its Changes; report out-of-scope paths and wrong or infeasible plan details.
 2. Apply Quality below; local coverage is optional feedback. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.

@@ -47,7 +47,8 @@ flowchart TD
 
     subgraph PlanPhase["Plan"]
         direction LR
-        Plan["📝 Plan, challenged by<br/>independent reviewers"] --> ApprovePlan{{"✋ You approve<br/>the plan"}}
+        Plan["📝 Plan"] --> PlanReview["⚡ Independent reviewers<br/>challenge it"]
+        Plan --> ApprovePlan{{"✋ You approve the plan<br/>while review runs"}}
     end
 
     PlanPhase --> Build
@@ -63,7 +64,8 @@ flowchart TD
         direction LR
         Verify["🧪 Verifier runs it to<br/>prove the behaviour"] --> Rule["⚖️ Your agent checks each<br/>finding against the code"]
         Review["⚡ Independent reviewers<br/>review the code"] --> Rule
-        Rule --> Fixes["🛠️ Accepted fixes land,<br/>then get re-checked"]
+        Rule --> Fixes["🛠️ Accepted fixes land,<br/>affected tests run"]
+        Fixes --> Final["✅ All plan checks again<br/>if the tree changed"]
     end
 
     Prove --> Deliver

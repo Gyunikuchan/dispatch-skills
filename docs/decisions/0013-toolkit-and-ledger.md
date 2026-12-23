@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-25
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-24
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0024 (increment records, plan normalization, contract-or-cache, shared pure modules)
 
@@ -38,6 +38,8 @@ A frame-per-step state machine made protocol recovery and receipt admission a la
 - **Bind hashes:** A `bind` stores the canonical hash of each readable bound file (a file unreadable at bind time gets none) when its key is first stored (`hashes` is stored-only: an input that carries it refuses), so the first `lint run` edit derives `before` with no hash payload. An older bind without `hashes` stays valid and yields no bind source, and a replay of the same bind after a file change dedupes and keeps the stored hashes.
 - **Design-only approval:** A design can be approved before any plan exists. An `approval` holds `spec` and at least one of `plan` or `design`, and its artifact keys equal the `bind` keys. A design session records one design approval; its optional `allIncrements` flag (stored, never compared with `bind`) lets the parent approve each increment plan without returning to the user, and covers nothing else.
 - **User authority:** Approval tuples (at levels whose `plan-review` targets are not `0`), spec confirmations, waivers, manual completions, and `xhigh`/`max` level selection require `by: "user"` with a verbatim user quote. Recorded non-intent edits extend an approval chain; intent, dependency, runtime prerequisite, or discard changes require new user approval ([ADR 0010](0010-canonical-session-intent.md), [ADR 0012](0012-orchestrator-user-deputy.md)).
+- **Writers wait for plan review:** An approval can arrive while plan review is open ([ADR 0010](0010-canonical-session-intent.md)), so before the first writer launch `status show --resume` names the open review and `worktree create` refuses `plan-review-open`. Why: prose alone would let an early approval start a writer from an unreviewed plan.
+- **Planning baseline:** The baseline `check run` starts beside plan review, so it adds no wait after approval. It runs again only when the caller moved or the plan gained a command: an unused integration checkout follows the caller HEAD, and `check run --open` opens it for a plan's setup command. A checkout with commits of its own stays, and delivery merges the caller into it.
 - **Ledger-first spec confirm:** `lint run <spec> --confirm "<quote>"` lints the bound spec (or a spec before the first bind, which needs a plan or design), refuses before any record when the `Status` stamp would change the spec hash or a bound spec's text has no recorded hash (bind, edit or approval), appends the `confirm` record, and only then stamps the spec `Status` line. A crash between the two steps leaves a recorded confirmation and an unstamped spec, which `status show` reports as `spec-status-pending` once the spec is bound; rerunning the call finishes the stamp. The recorded-hash refusal exists because the confirmation is a user gate and must cover only text that the ledger records. The record comes first because the ledger is the authority, and a stamp without a record would claim a confirmation that no gate reads.
 
 ### Worktrees, writer testing, and merge-back delivery

@@ -564,7 +564,7 @@ export type SessionReply =
       path: string;
       commit: string;
       inventory: string;
-      doctor: object;
+      doctor: { ok: true };
     }
   | {
       ok: true;
@@ -763,7 +763,8 @@ export const captureCommand = async ({
     path: captured.path,
     commit: captured.commit,
     inventory: captured.inventory,
-    doctor: captured.doctor,
+    // The capture refuses a doctor that is not ok, so the full report would tell the caller nothing.
+    doctor: { ok: true },
   };
 };
 
@@ -787,7 +788,7 @@ const bindHost = (
     path: session.path,
     reused: session.reused,
     hostRules,
-    instructions: `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${copyPath}.`,
+    instructions: `Ground first unless earlier grounding still holds. Follow hostRules. If compacted away, reread ${copyPath}.`,
     doctor,
     hint: sessionInitHint(session.reused),
   };

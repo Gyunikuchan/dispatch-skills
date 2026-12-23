@@ -12,7 +12,7 @@ Declare `- Tier: utility` on a well-specified, self-contained task: Changes sett
 
 When the phase context map exists, take items from it and, for an increment plan, increment-local items from its increment map. A stale item misleads every task, so apply [map checks](../grounding.md#check-and-recover) to these sources. Carry verified items: existing test seams and helpers into `Seams:`; unchanged consumers and callers into `Rollback & Blast Radius`; parallel implementations of each changed predicate or contract into the owning task's `Invariants:`; test and fixture files that call each changed signature into the owning task.
 
-Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the plan; bind the complete spec/plan/design set, and review the semantic gaps that its `lintWarnings` name.
+Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the plan; bind the complete spec/plan/design set, and review the semantic gaps that its `lintWarnings` name. Together with plan review, start the baseline `check run` where the host has background commands, and request plan approval unless [approval](../spec-stage.md#approval) puts review first. A setup command that Constraints names runs first, in the checkout that `check run --open` returns.
 
 ## Step reads
 

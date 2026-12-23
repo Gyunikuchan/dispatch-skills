@@ -49,6 +49,7 @@ SHA-256: <spec hash>
 Approve <path> at <level>? <reason>
 Risk/options: <risk and alternatives>
 Recommend <bounded unit> (<why>)
+Review: <settled, or still running: accepted non-intent fixes are reported, not re-approved>
 Strategy: <strategy>
 Scope: <scope>
 Delivery: one local commit (one per increment for a design) on <branch>, never pushed

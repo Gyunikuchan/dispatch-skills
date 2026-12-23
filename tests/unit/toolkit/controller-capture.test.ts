@@ -9,6 +9,7 @@ import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integr
 import {
   anything,
   defined,
+  jsonObject,
   narrow,
   parseJson,
   text,
@@ -509,14 +510,11 @@ describe("session controller-capture over a modelled repository", () => {
         fs.readFileSync(path.join(destination, "config.local.jsonc"), "utf-8"),
         `// local\n${LOCAL_CONFIG}`
       );
-      assert.equal(
-        narrow(
-          value,
-          withFields({
-            doctor: withFields({ config: withFields({ path: text }) }),
-          })
-        ).doctor.config.path,
-        path.join(destination, "config.local.jsonc")
+      assert.deepEqual(
+        narrow(value, withFields({ doctor: jsonObject })).doctor,
+        {
+          ok: true,
+        }
       );
       assert.doesNotMatch(
         fs.readFileSync(

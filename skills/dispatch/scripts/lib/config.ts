@@ -463,8 +463,8 @@ const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
   return (
     Object.keys(entry).every((key) => WRAP_UP_KEYS.has(key)) &&
     isPositiveInteger(floorMs) &&
-    isPositiveInteger(softCapMs) &&
-    softCapMs >= floorMs &&
+    (softCapMs === undefined ||
+      (isPositiveInteger(softCapMs) && softCapMs >= floorMs)) &&
     (peerGraceFactor === undefined ||
       (typeof peerGraceFactor === "number" &&
         Number.isFinite(peerGraceFactor) &&
@@ -513,7 +513,7 @@ const parseWrapUp = (where: string, value: unknown, problems: string[]) =>
         value,
         problems,
         (entry) => entry === false || isWrapUpEntry(entry),
-        "false or an object with positive integers floorMs and softCapMs (softCapMs >= floorMs), optional positive peerGraceFactor, optional non-negative integer peerGraceMinMs, and no other key",
+        "false or an object with a positive integer floorMs, optional positive integer softCapMs (>= floorMs), optional positive peerGraceFactor, optional non-negative integer peerGraceMinMs, and no other key",
         "false or a non-empty object"
       );
 

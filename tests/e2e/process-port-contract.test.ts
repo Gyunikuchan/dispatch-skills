@@ -17,8 +17,8 @@ before(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "process-contract-"));
 });
 
-after(() => {
-  removeReleasedTree(root);
+after(async () => {
+  await removeReleasedTree(root);
 });
 
 /** The Node program for `program`; it ends by itself, so no write races a `process.exit`. */

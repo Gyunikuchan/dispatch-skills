@@ -68,6 +68,7 @@ import {
   failedAttempt,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { gitModel } from "./helpers/git-model.ts";
 import { integrationGit, openIntegration } from "./helpers/integration-git.ts";
 import {
   confirmRejection,
@@ -826,6 +827,27 @@ test("compact status reports plan-pending before binding, including an empty led
   }
 });
 
+// The plan phase ends at the first writer launch; from then on an open integration routes by review and task state.
+const recordLaunched = async (f: ReturnType<typeof sessionFixture>) =>
+  await appendRecords(
+    f.session,
+    {
+      kind: "writer",
+      by: "tool",
+      data: {
+        phase: "launched",
+        task: "T1",
+        path: ".state/worktrees/T1-1",
+        base: {
+          commit: "a".repeat(40),
+          taskSection: `sha256:${"0".repeat(64)}`,
+          seq: 1,
+        },
+      },
+    },
+    f.deps
+  );
+
 /** An open integration at a low level whose code review holds `rounds` rounds, the last one active; each round in `shown` must resume as pending within 2048 B. */
 const activeRound = async (
   f: ReturnType<typeof sessionFixture>,
@@ -864,6 +886,7 @@ const activeRound = async (
   const relative = ".state/worktrees/integration";
   fs.mkdirSync(path.join(f.session, relative), { recursive: true });
   await recordOpened(f, base);
+  await recordLaunched(f);
   await append("integrate", "done", {
     phase: "done",
     task: "T1",
@@ -2238,6 +2261,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       recursive: true,
     });
     await recordOpened(f, base);
+    await recordLaunched(f);
     await appendRecords(
       f.session,
       {
@@ -2350,6 +2374,7 @@ test("compact status reports gate-blocked in open integration before review roun
 
   try {
     const { planFile } = await setupLowOpened(f);
+    await recordLaunched(f);
     await recordLevel(f, "medium");
     await recordApproved(f);
 
@@ -2374,6 +2399,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
     // An isolated skill root keeps a maintainer's local diagnostics config from adding `resumeRef`.
     f.deps.skillRoot = path.join(f.root, "isolated-skill");
     const { planFile, base: head } = await setupLowOpened(f);
+    await recordLaunched(f);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.run = ([, ...args]) => {
       let stdout = `${head}\n`;
@@ -5780,6 +5806,167 @@ for (const { name, seed, expected } of PLAN_REVIEW_CASES) {
     }
   });
 }
+
+// SECTION: approval during plan review
+
+const approvePlan = async (f: ReturnType<typeof sessionFixture>) => {
+  await recordLevel(f, "medium");
+  await recordConfirmed(f);
+  await recordApproved(f);
+};
+
+const openCheckout = async (f: ReturnType<typeof sessionFixture>) => {
+  const git = gitModel([".scratch"]);
+  f.deps.run = git.run;
+  const base = git.commit(f.root);
+  git.worktree(path.join(f.session, ".state/worktrees/integration"), base);
+  await recordOpened(f, base);
+};
+
+const BASELINE_ROUTE = {
+  next: "continue",
+  reason: "baseline-pending",
+  action: "check run",
+};
+
+const APPROVED_CASES = [
+  ...PLAN_REVIEW_CASES.map(({ name, seed, expected }) => ({
+    name,
+    seed,
+    expected:
+      expected["reason"] === "approval-pending" ? BASELINE_ROUTE : expected,
+  })),
+  {
+    name: "an open ceiling escalation waits for the user",
+    seed: async (f: ReturnType<typeof sessionFixture>) => {
+      seedPlanRound(f, 1, { findings: [] });
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          key: "ceiling:open",
+          by: "tool",
+          data: {
+            id: `ceiling:${PLAN_REVIEW}:5`,
+            state: "open",
+            summary: "the round ceiling is reached",
+          },
+        },
+        f.deps
+      );
+    },
+    expected: {
+      next: "inspect",
+      reason: "gate-blocked",
+      action: "status show",
+      evidence: "escalation-open",
+    },
+  },
+];
+
+for (const checkout of [false, true]) {
+  for (const { name, seed, expected } of APPROVED_CASES) {
+    test(`an approved plan ${checkout ? "with" : "without"} a checkout: ${name}`, async () => {
+      const f = sessionFixture({ memory: true });
+
+      try {
+        await bindPlan(f);
+        await seed(f);
+        await approvePlan(f);
+
+        if (checkout) {
+          await openCheckout(f);
+        }
+
+        assert.deepEqual(await resumeCompact(f), expected);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
+}
+
+test("an intent edit of an approved plan returns the review step and, once that settles, approval-pending", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    seedPlanRound(f, 1, { findings: [] });
+    await approvePlan(f);
+
+    const edited = `${PLAN}\nA new intent.\n`;
+    f.artifact("work.plan.md", edited);
+
+    assert.deepEqual(await resumeCompact(f), {
+      next: "review",
+      reason: "target-moved",
+      action: "review run",
+      round: PLAN_ROUND_FILE,
+    });
+
+    seedPlanRound(f, 2, {
+      target: artifactHash("plan", edited),
+      findings: [],
+    });
+    assert.deepEqual(await resumeCompact(f), {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a ceiling resolved with close: ends the plan review once its fixes are applied and checked", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    seedPlanRound(f, 1, { findings: [mustFinding()] });
+    await appendRecords(
+      f.session,
+      {
+        kind: "ruling",
+        key: "ruling:accepted",
+        by: "orchestrator",
+        data: {
+          subject: `review:${PLAN_REVIEW}:R1-F001`,
+          ruling: "accepted",
+          rationale: "Reason",
+          fix: "proposed",
+        },
+      },
+      f.deps
+    );
+
+    for (const [key, by, state, summary] of [
+      ["ceiling:open", "tool", "open", "the round ceiling is reached"],
+      ["ceiling:close", "user", "resolved", "close: apply and close"],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- records append to one ledger in order
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          key,
+          by,
+          ...(by === "user" && { quote: "close it" }),
+          data: { id: `ceiling:${PLAN_REVIEW}:3`, state, summary },
+        },
+        f.deps
+      );
+    }
+
+    f.artifact("work.plan.md", `${PLAN}\nThe applied fix.\n`);
+    await approvePlan(f);
+    await noteLite(f, PLAN_REVIEW, "work.plan.md");
+
+    assert.deepEqual(await resumeCompact(f), BASELINE_ROUTE);
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("status show reports the owed lite round", async () => {
   const f = sessionFixture({ memory: true });

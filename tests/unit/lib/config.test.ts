@@ -462,6 +462,7 @@ test("config accepts a per-level phase wrapUp and names an invalid one", () => {
   for (const wrapUp of [
     false,
     { high: false },
+    { low: { floorMs: 5 } },
     { medium: { ...entry, peerGraceFactor: 0.5, peerGraceMinMs: 0 } },
   ]) {
     assert.deepEqual(wrapUpProblems(wrapUp), []);
@@ -472,7 +473,7 @@ test("config accepts a per-level phase wrapUp and names an invalid one", () => {
     {},
     { turbo: entry },
     { low: true },
-    { low: { floorMs: 5 } },
+    { low: { softCapMs: 5 } },
     { low: { floorMs: 0, softCapMs: 5 } },
     { low: { floorMs: 6, softCapMs: 5 } },
     { low: { ...entry, peerGraceFactor: 0 } },

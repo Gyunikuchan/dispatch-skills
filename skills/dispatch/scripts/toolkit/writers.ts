@@ -16,7 +16,7 @@ import {
 import type { HandlerContext } from "./handler.ts";
 import { readRequiredReason } from "./input.ts";
 import { integratedTasks } from "./integration-state.ts";
-import { ensureIntegration } from "./integration.ts";
+import { refreshIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
@@ -453,7 +453,7 @@ const launchFresh = async (
   return { value: { task: id, launch: n, path: relative } };
 };
 
-/** `preflight` runs inside the create transaction before any worktree or record, so a refused `--brief` gate leaves nothing behind. */
+/** `preflight` runs inside the create transaction before any worktree or record, so a refused gate leaves nothing behind. */
 export const create = async (
   ctx: HandlerContext,
   preflight?: (fold: Fold, task: string) => void
@@ -471,9 +471,7 @@ export const create = async (
     ctx.session,
     ctx.deps,
     async (tx) => {
-      if (withBrief) {
-        preflight?.(tx.fold, id);
-      }
+      preflight?.(tx.fold, id);
 
       const rows = launches(tx.fold, id);
       const previous = rows.at(-1);
@@ -522,7 +520,7 @@ export const create = async (
         }
       }
 
-      const integrationPath = await ensureIntegration(tx, ctx);
+      const integrationPath = await refreshIntegration(tx, ctx);
 
       if (previous?.state === "submitted") {
         refuse("candidate-pending");

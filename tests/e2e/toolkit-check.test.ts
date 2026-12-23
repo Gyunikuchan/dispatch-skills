@@ -59,3 +59,50 @@ test("binds evidence to the real tree of the integration worktree, ignoring igno
     f.cleanup();
   }
 });
+
+test("moves an unused checkout to a moved caller once, also after a stop between the branch move and its record", async () => {
+  const f = await toolkitRepo();
+
+  try {
+    const commitCaller = (name: string) => {
+      fs.writeFileSync(path.join(f.root, name), name);
+      f.git(["add", name]);
+      f.git(["commit", "-m", name]);
+
+      return f.git(["rev-parse", "HEAD"]);
+    };
+
+    const openings = () =>
+      foldLedger(f.session).records.flatMap((row) =>
+        row.kind === "integrate" && row.data.phase === "opened"
+          ? [row.data.base]
+          : []
+      );
+
+    await f.run(["check", "run"]);
+
+    const moved = commitCaller("first.txt");
+
+    const stopped = await f.run(["check", "run"], (at) => {
+      if (at === "refresh:after-move") {
+        throw new Error("stop");
+      }
+    });
+
+    assert.equal(stopped.exit, 2);
+    assert.equal(f.git(["rev-parse", "HEAD"], f.integration), moved);
+    assert.equal(openings().length, 1);
+
+    const rerun = await f.run(["check", "run"]);
+
+    assert.equal(rerun.output.ok, true);
+    assert.equal(openings().length, 2);
+    assert.equal(openings().at(-1), moved);
+
+    await f.run(["check", "run"]);
+
+    assert.equal(openings().length, 2);
+  } finally {
+    f.cleanup();
+  }
+});

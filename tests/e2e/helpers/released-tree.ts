@@ -1,18 +1,15 @@
 import fs from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeErrorCode } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
 
-export const pause = (ms: number) => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
 const HELD = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
-/** Removes a tree whose killed process may still hold a directory: Windows releases the handle after it reports exit, and load stretches that gap past a second. A leaked live process still outlasts the deadline. */
-export const removeReleasedTree = (
+/** Removes a tree whose killed process may still hold a directory: Windows releases the handle after it reports exit, and load stretches that gap past a second. A leaked live process still outlasts the deadline. The wait yields, so concurrent scenarios keep their timers. */
+export const removeReleasedTree = async (
   target: string,
   deadline = Date.now() + 20_000
-) => {
+): Promise<void> => {
   // NOTE: On Node 22, `rmSync` ignores `maxRetries` and throws at once on a directory that a process holds.
   try {
     fs.rmSync(target, { recursive: true, force: true });
@@ -21,7 +18,7 @@ export const removeReleasedTree = (
       throw error;
     }
 
-    pause(100);
-    removeReleasedTree(target, deadline);
+    await delay(100);
+    await removeReleasedTree(target, deadline);
   }
 };

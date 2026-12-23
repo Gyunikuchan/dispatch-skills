@@ -26,6 +26,7 @@ import { approvalChain, levelGate, gate } from "./gates.ts";
 import { treeOf } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import { currentHashes } from "./ledger.ts";
+import { owedLiteRound } from "./lite-debt.ts";
 import { textValue, present } from "./narrow.ts";
 import { openEscalations, rowsOf, binding } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
@@ -365,6 +366,26 @@ export const artifactReviewStep = (
   } catch (error) {
     return unreadableStep(error);
   }
+};
+
+/** The first open step of the bound plan's review, which holds the baseline and the first writer even after approval: an owed lite review, then an owed follow-up round, then the latest round's step; null once settled. */
+export const openPlanReview = (
+  ctx: Pick<SessionScope, "session" | "manifest">,
+  fold: Fold
+) => {
+  const { owed, followup } = owedLiteRound(ctx.session, fold);
+
+  if (owed) {
+    return { reason: "fix-review-lite-pending" as const, owedLite: owed };
+  }
+
+  if (followup) {
+    return { reason: "review-required" as const };
+  }
+
+  const { plan } = currentHashes(ctx.manifest.repositoryRoot, binding(fold));
+
+  return artifactReviewStep(ctx, fold, "plan", plan);
 };
 
 // SECTION: Integration review

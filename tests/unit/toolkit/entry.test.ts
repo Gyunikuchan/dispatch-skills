@@ -545,7 +545,7 @@ const scratchFolder = (session: string) =>
   path.join(session, ".state", "scratch");
 
 const recoveryInstructions = (session: string) =>
-  `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${hostBriefFile(session)}.`;
+  `Ground first unless earlier grounding still holds. Follow hostRules. If compacted away, reread ${hostBriefFile(session)}.`;
 
 /** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (

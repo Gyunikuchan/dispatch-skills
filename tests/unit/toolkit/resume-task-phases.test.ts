@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import type { Session } from "./helpers/resume-session.ts";
@@ -30,8 +31,10 @@ const phaseRows: [
   ReturnType<typeof view>,
 ][] = [
   [
-    "a task that no writer launched is task-ready",
-    async () => {},
+    "a task that no writer launched is task-ready once the baseline has run",
+    async (s) => {
+      await s.evidence(await s.tree(s.integration));
+    },
     view("continue", "task-ready", "worktree create T1"),
   ],
   [
@@ -305,5 +308,80 @@ test("resume walks checks, verification and review once every task is integrated
     } finally {
       s.f.cleanup();
     }
+  }
+});
+
+test("the baseline is complete once every plan command has a recorded run, failed ones included", async () => {
+  const s = await resumeSession();
+
+  try {
+    await s.open();
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "baseline-pending", "check run")
+    );
+
+    await s.evidence(await s.tree(s.integration), 1);
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "task-ready", "worktree create T1")
+    );
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("a moved caller owes a new baseline only while the checkout holds no commit of its own", async () => {
+  const s = await resumeSession();
+
+  try {
+    await s.open();
+    await s.evidence(await s.tree(s.integration));
+    fs.writeFileSync(path.join(s.f.root, "src/other.ts"), "moved\n");
+    s.git.commit(s.f.root, "caller moves");
+
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "baseline-pending", "check run")
+    );
+
+    fs.writeFileSync(path.join(s.integration, "src/file.ts"), "repair\n");
+    s.git.commit(s.integration, "baseline repair");
+    await s.evidence(await s.tree(s.integration));
+
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "task-ready", "worktree create T1")
+    );
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("a plan without commands goes to the first ready task before a checkout exists", async () => {
+  const s = await resumeSession(
+    planOf(
+      [
+        {
+          id: "T1",
+          title: "File",
+          criteria: ["SC1"],
+          files: ["[MODIFY] src/file.ts"],
+        },
+      ],
+      {
+        checks: [],
+        criteria: [{ id: "SC1", title: "File works", evidence: "review" }],
+      }
+    )
+  );
+
+  try {
+    assert.deepEqual(
+      await s.resume(),
+      view("continue", "task-ready", "worktree create T1")
+    );
+  } finally {
+    s.f.cleanup();
   }
 });

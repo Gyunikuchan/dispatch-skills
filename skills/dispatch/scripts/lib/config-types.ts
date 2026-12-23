@@ -32,7 +32,7 @@ export interface UtilityEntry extends LaunchEntry {
 
 export interface WrapUpEntry {
   floorMs: number;
-  softCapMs: number;
+  softCapMs?: number;
   peerGraceFactor?: number;
   peerGraceMinMs?: number;
 }

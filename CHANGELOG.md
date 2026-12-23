@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- For a plan, your agent now asks for your approval while plan review is still running, and says so. Writers wait until the review settles, fixes that keep your intent are reported to you without a second approval, and any other change asks again. `status show --resume` names the open review first, and `worktree create` refuses `plan-review-open` until it settles.
+- The baseline checks now run during planning, beside plan review, and run again only when your branch moved or the plan gained a command. The new `check run --open` opens the integration checkout without running a command, so a plan's setup command can run there first.
+- `implement` now runs every plan check on the integrated tree and, when fixes changed it, once more on the final tree. Affected tests cover the steps between. Delivery still needs passing evidence for every plan command.
+- One wrap-up rule now applies at every level, `high` and above included: by default, no platform delegate is asked to wrap up before 15 minutes. Once 75% of all voices in a round, native ones included, have settled, a platform delegate still running is asked after a grace period; otherwise it is asked at 25 minutes. The default 8 and 12 minute caps of `low` and `medium` are gone, and `softCapMs` in a `wrapUp` entry is now optional ([Tune early wrap-up](skills/dispatch/references/readme/configuration.md#tune-early-wrap-up)).
+- Writers are told to start from the source ranges that their task names and to group independent reads in one turn.
+- Your agent is told to open a toolkit result file only for a value that the printed output lacks, and to issue independent calls in one turn. `session init` and `session reactivate` now ask it to reread the saved host rules only if compaction removed them, and `session controller-capture` prints `doctor: {ok: true}` instead of the full report.
+- On Windows, a platform delegate stopped for passing its output limit can no longer leave a child process running.
 - `implement` no longer runs a test cleanup stage: once the plan checks pass, verification and code review start at once, with no cleanup worker or extra check run. Writers now delete their own tests that miss the testing bar, and code review enforces it.
 - Verification now runs the verifications that your repository's rule files ask for in ordinary prose, such as a clean implementation or rules that do not contradict each other, and reports each one. A check proved by reading that names no requirement no longer makes the outcome `partial`.
 - The doctor report shows the utility tier's reading budget in KB, so your agent no longer converts the token limit itself.

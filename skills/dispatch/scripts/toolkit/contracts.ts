@@ -8,7 +8,7 @@ import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { renderExplorerBrief } from "./brief-utility.ts";
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
-import { checkRun } from "./check.ts";
+import { checkAction } from "./check.ts";
 import { commit } from "./commit.ts";
 import { delegateRun } from "./delegate.ts";
 import { close, deliver } from "./deliver.ts";
@@ -248,8 +248,8 @@ export const ACTION_CONTRACTS = {
     positionals: ONE_TASK,
   },
   "check run": {
-    arguments: "check run --session <session> [--no-reuse]",
-    handler: checkRun,
+    arguments: "check run --session <session> [--no-reuse | --open]",
+    handler: checkAction,
     hint: checkRunHint,
     step: "check",
   },

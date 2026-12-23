@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-16
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-24
 - **Absorbs**: ADR 0024 (fail-closed lint and traceability)
 - **Audience**: Maintainers
 
@@ -31,6 +31,7 @@ Governing documents follow a strict hierarchy where each downstream layer cites 
 
 - **Canonical hashing:** Artifact identity uses the formatting-tolerant canonical SHA-256 hash from [`lint run`](../../skills/dispatch/references/toolkit.md#lint-run) (excluding generated `Review Findings & Resolutions` sections).
 - **Settlement and approval:** Settle governing intent before `design`, `plan`, `implement`, or `review` (the base layer and `delegate run` need no spec). Confirm new-spec intent at every level before planning. At every level whose `plan-review` targets entry is not `0`, implementation requires a user-quoted approval tuple binding spec, plan, and optional design hashes ([spec operation](../../skills/dispatch/references/spec-stage.md)).
+- **Approval beside plan review:** A plan's approval is asked in the turn that starts its review and covers later non-intent edits, so accepted review fixes are reported without a wait; for a design, an increment plan or a host without background commands, approval still follows the review. Why: the user's wait and plan review ran one after the other in the sampled runs, and overlapping them risks no rework because writers still wait for the settled review ([ADR 0013](0013-toolkit-and-ledger.md)). The cost is that the user reads a draft that review may still change. Rejected: starting independent writers during review, and starting code review beside the full checks (both build or review on work that may still change).
 - **Readers and review:** Authors and reviewers read the full governing spec so material decisions are never lost to summarization; writers read a small spec whole and a larger one in the sections their brief names, plus shared plan context and their assigned task ([ADR 0009](0009-quality-bar-and-context-packs.md), [review rules](../../skills/dispatch/references/review-rules.md#adjudicate), [ADR 0005](0005-review-rounds-policy.md)).
 - **In-place revision:** Edit canonical artifacts in place and append a ledger `edit` record ([toolkit](../../skills/dispatch/references/toolkit.md#edit)). Non-intent edits extend an approved chain; intent edits require a recorded user quote, a new spec `confirm`, and a new approval tuple where applicable ([revision protocol](../../skills/dispatch/references/spec-stage.md#revision-protocol)).
 

@@ -20,7 +20,7 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus, CurrentTree } from "./evidence.ts";
 import { codeReviewOwed, gate, recordedLevel } from "./gates.ts";
-import { headCommit, isClean, unmergedPaths } from "./git.ts";
+import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
@@ -36,6 +36,7 @@ import {
   syncedRecords,
   unlandedWrite,
 } from "./integration-state.ts";
+import { checkoutLag } from "./integration.ts";
 import { currentHashes, currentSnapshot, foldLedger } from "./ledger.ts";
 import { lintLine } from "./lint.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
@@ -60,6 +61,7 @@ import {
   artifactReviewStep,
   EVIDENCE_MAX_CHARS,
   integrationReviewStep,
+  openPlanReview,
   unreadableStep,
 } from "./review-resume.ts";
 import type { ReviewStep } from "./review-resume.ts";
@@ -765,6 +767,43 @@ const syncHasConflict = async (
   return unmerged.length > 0;
 };
 
+/** Whether the baseline still owes a run: a plan with commands and no checkout, a checkout that the caller left behind, or a command without a recorded run, passed or failed, on the clean tree of the integration HEAD. A plan that does not read owes one, so that `check run` reports why. */
+const baselineIncomplete = async (
+  { deps, manifest }: SessionScope,
+  fold: Fold,
+  cwd: string | null
+) => {
+  const read = boundPlan(fold, manifest.repositoryRoot);
+
+  if (read.state !== "ok") {
+    return true;
+  }
+
+  const { checks: commands } = read.plan;
+
+  if (commands.length === 0) {
+    return false;
+  }
+
+  if (
+    cwd === null ||
+    (await checkoutLag(deps, manifest.repositoryRoot, fold, cwd))
+  ) {
+    return true;
+  }
+
+  const tree = await treeOf(deps, cwd);
+  const runs = rowsOf(fold, "evidence");
+
+  return commands.some(
+    (command) =>
+      !runs.some(
+        ({ data }) =>
+          data.command === command && data.clean && data.tree === tree
+      )
+  );
+};
+
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
 export const resumeStatus = async (ctx: SessionScope) => {
   const { session, manifest, deps } = ctx;
@@ -808,6 +847,27 @@ export const resumeStatus = async (ctx: SessionScope) => {
   const reviewResult = ({ reason, ...rest }: ReviewStep) =>
     result(reason, rest);
 
+  // Before the first writer launch, the open plan review, the approval gate and the baseline hold the run in that order; null when none does.
+  const planPhase = async (fold: Fold, cwd: string | null) => {
+    const review = openPlanReview(ctx, fold);
+
+    if (review) {
+      const { reason, ...rest } = review;
+
+      return result(reason, rest);
+    }
+
+    const current = currentHashes(manifest.repositoryRoot, binding(fold));
+
+    if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
+      return result("approval-pending");
+    }
+
+    return (await baselineIncomplete(ctx, fold, cwd))
+      ? result("baseline-pending")
+      : null;
+  };
+
   // Every gate of the predicate passed, so only focus, which moves no tree, can still hold the delivery.
   const deliverable = (fold: Fold, plan: ParsedPlan) =>
     focusRefusal(fold, plan) === undefined
@@ -833,9 +893,10 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     if (!opened) {
       const bound = binding(fold);
-      const { owed, followup } = owedLiteRound(session, fold);
 
       if (bound?.plan === undefined) {
+        const { owed, followup } = owedLiteRound(session, fold);
+
         if (manifest.increment === undefined && bound?.design !== undefined) {
           const { reason, ...rest } = await completedDesign(
             ctx,
@@ -861,23 +922,23 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("plan-pending");
       }
 
-      if (owed) {
-        return result("fix-review-lite-pending", { owedLite: owed });
+      const held = await planPhase(fold, null);
+
+      if (held) {
+        return held;
       }
 
-      if (followup) {
-        return result("review-required");
-      }
+      // Only a plan without commands passes the plan phase before a checkout exists.
+      const read = boundPlan(fold, manifest.repositoryRoot);
 
-      const current = currentHashes(manifest.repositoryRoot, bound);
+      const ready =
+        read.state === "ok"
+          ? read.plan.tasks.find((task) => task.prerequisites.length === 0)
+          : undefined;
 
-      if (gate(fold, current, ctx.phases["plan-review"]).allowed) {
-        return result("baseline-pending");
-      }
-
-      const step = artifactReviewStep(ctx, fold, "plan", current.plan);
-
-      return step ? reviewResult(step) : result("approval-pending");
+      return ready
+        ? result("task-ready", { task: ready.id })
+        : result("state-unreadable");
     }
 
     if (integrationClosed(fold)) {
@@ -945,6 +1006,14 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     if (!derived.plan) {
       return result("state-unreadable");
+    }
+
+    if (rowsOf(fold, "writer", "launched").length === 0) {
+      const held = await planPhase(fold, cwd);
+
+      if (held) {
+        return held;
+      }
     }
 
     const review = await integrationReviewStep(ctx, fold, {

@@ -35,13 +35,15 @@ import { assertLintClean } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import {
   capSummary,
+  refuse,
   summaryWithItems,
   ToolError,
   warningCount,
 } from "./output.ts";
-import { binding } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { packetScope, safeText, sensitiveScan } from "./review-packet.ts";
+import { openPlanReview } from "./review-resume.ts";
 import { canonical } from "./review-state.ts";
 import { fillSlots } from "./template-blocks.ts";
 import {
@@ -392,9 +394,26 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 export const renderBrief = async (ctx: HandlerContext) =>
   await renderWriterBrief(ctx, 0);
 
-/** `worktree create`, plus the writer brief when `--brief` is set; the brief gates and host config run before any worktree or record. */
+/** `worktree create`, plus the writer brief when `--brief` is set; the plan review gate, the brief gates and host config run before any worktree or record. */
 export const createWorktree = async (ctx: HandlerContext) => {
   const created = await create(ctx, (fold, task) => {
+    // Only the first launch waits, so a plan edit during implementation never traps a relaunch or a later task.
+    const review =
+      rowsOf(fold, "writer", "launched").length === 0
+        ? openPlanReview(ctx, fold)
+        : null;
+
+    if (review) {
+      refuse(
+        "plan-review-open",
+        `Plan review is open (${review.reason}); settle the step that status show --resume names, then rerun worktree create ${task}.`
+      );
+    }
+
+    if (ctx.values["brief"] !== true) {
+      return;
+    }
+
     const { selected } = writerBriefGates(fold, ctx, task);
 
     // An invalid host config or a missing utility entry refuses here, before the worktree or launch record exists.

@@ -14,6 +14,21 @@ export const CLEAN = { status: "CLEAN", findings: [] };
 
 const EMPTY_SCENARIO: Scenario = { responses: [CLEAN] };
 
+// NOTE: a CLI call runs dozens of child processes in turn, so its total time scales with machine load; only a silent gap shows that it stopped.
+const STALL_MS = 25_000;
+
+/** Preloaded into each launched CLI: reports every child start and exit on fd 3. */
+const PROGRESS_PRELOAD = `data:text/javascript,${encodeURIComponent(`
+import { subscribe } from "node:diagnostics_channel";
+import { writeSync } from "node:fs";
+subscribe("child_process", ({ process: child }) => {
+  child.once("spawn", () => {
+    writeSync(3, "start " + child.pid + " " + child.spawnargs.join(" ").replaceAll("\\n", " ").slice(0, 160) + "\\n");
+    child.once("exit", (code) => writeSync(3, "exit " + child.pid + " " + code + "\\n"));
+  });
+});
+`)}`;
+
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const STUB = path.resolve(ROOT, "tests/e2e/helpers/stub-provider.ts");
 
@@ -185,12 +200,16 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
   const running = new Set<ReturnType<typeof spawn>>();
 
   const launch = (args: readonly string[]) => {
-    const child = spawn(process.execPath, [entry, ...withHost(args)], {
-      cwd: repo,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const child = spawn(
+      process.execPath,
+      [`--import=${PROGRESS_PRELOAD}`, entry, ...withHost(args)],
+      {
+        cwd: repo,
+        env,
+        stdio: ["ignore", "pipe", "pipe", "pipe"],
+        windowsHide: true,
+      }
+    );
 
     running.add(child);
 
@@ -209,10 +228,30 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
     const done = new Promise<{ exit: number; stdout: string; stderr: string }>(
       (resolve, reject) => {
-        const timer = setTimeout(() => {
+        const started = Date.now();
+        let progress = "";
+
+        const stop = () => {
+          const state =
+            child.exitCode === null
+              ? "still running"
+              : `exited ${child.exitCode} with its pipes held open`;
+
           child.kill("SIGKILL");
-          reject(new Error(`CLI timeout: ${args.join(" ")}\n${stderr}`));
-        }, 25_000);
+          reject(
+            new Error(
+              `CLI timeout: ${args.join(" ")}\nNo child process started or ended for ${STALL_MS} ms; the CLI ran ${Date.now() - started} ms and was ${state}.\nLast steps:\n${progress.split("\n").slice(-11).join("\n")}\n${stderr}`
+            )
+          );
+        };
+
+        let timer = setTimeout(stop, STALL_MS);
+
+        child.stdio[3]?.on("data", (bytes: Buffer) => {
+          progress += bytes.toString("utf-8");
+          clearTimeout(timer);
+          timer = setTimeout(stop, STALL_MS);
+        });
 
         child.once("error", (error) => {
           clearTimeout(timer);

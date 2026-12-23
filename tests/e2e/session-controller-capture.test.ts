@@ -13,7 +13,6 @@ import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import {
   defined,
   flag,
-  listOf,
   narrow,
   nullable,
   optional,
@@ -48,13 +47,7 @@ const reply = withFields({
   reason: optional(text),
 });
 
-const doctorReply = withFields({
-  doctor: withFields({
-    ok: flag,
-    integrity: withFields({ status: text }),
-    config: withFields({ path: text, problems: listOf(text) }),
-  }),
-});
+const doctorReply = withFields({ doctor: withFields({ ok: flag }) });
 
 const git = (cwd: string, args: string[]) =>
   execFileSync("git", args, {
@@ -228,10 +221,7 @@ describe("session controller-capture", () => {
         generateSkillHashes(destination)
       );
 
-      const { doctor } = narrow(value, doctorReply);
-      assert.equal(doctor.ok, true);
-      assert.equal(doctor.integrity.status, "ok");
-      assert.equal(doctor.config.path, path.join(destination, "config.jsonc"));
+      assert.deepEqual(narrow(value, doctorReply).doctor, { ok: true });
       assert.deepEqual(f.leftovers().toSorted(), [
         f.head,
         `inventory-${f.head}.json`,

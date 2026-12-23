@@ -8,7 +8,7 @@ If intent changes during standalone planning, the host updates the spec and retu
 
 ## What happens
 
-Dispatch helps identify the outcomes, affected files, prerequisites, and verification steps, then runs the plan review and fix rounds enabled by your level's `plan-review` policy. A level with zero `targets` or `rounds` skips plan review; only zero `targets` also skips your approval. Read the settled plan and its verification commands, then run `implement` to begin.
+Dispatch helps identify the outcomes, affected files, prerequisites, and verification steps, then runs the plan review and fix rounds enabled by your level's `plan-review` policy. A level with zero `targets` or `rounds` skips plan review; only zero `targets` also skips your approval. Dispatch asks for your approval while the review still runs and starts the plan's checks as a baseline. The plan may still receive review fixes after you approve: fixes that keep your intent are reported to you, and any other change asks again. Read the settled plan and its verification commands, then run `implement` to begin.
 
 ### Flow at a glance
 
@@ -20,12 +20,13 @@ flowchart TD
     Plan --> Graph["🧩 Task prerequisite graph"]
     Graph --> Lint["🔍 Plan lint"]
     Lint --> Review["⚡ Multi-platform plan review"]
+    Lint --> Gate{"✋ You approve the plan<br/>(unless config skips it)"}
     Review --> Fix["🔧 Verified fixes"]
     Fix --> Settled{"🔄 Settled?"}
     Settled -->|Findings remain| Review
     Settled -->|Decision needed| User
-    Settled -->|Yes| Gate{"✋ You approve the plan<br/>(unless config skips it)"}
-    Gate --> Next["▶️ implement: plan path"]
+    Settled -->|Yes| Next["▶️ implement: plan path"]
+    Gate --> Next
 ```
 
 ## How to use it
