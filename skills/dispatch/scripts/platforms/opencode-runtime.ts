@@ -9,15 +9,10 @@ import { types } from "node:util";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { nodeProcess } from "./node-process.ts";
-import {
-  KILL_ESCALATION_MS,
-  killLogPath,
-  sanitizeEnv,
-  startTreeKill,
-  waitWithin,
-} from "./process-policy.ts";
-import type { DelegateRequest, LifecycleStep, ProcessResult } from "./types.ts";
+import { nodeClock, nodeProcess } from "./node-process.ts";
+import { killLogPath, startOwned } from "./owned-process.ts";
+import { sanitizeEnv } from "./process-policy.ts";
+import type { DelegateRequest, LifecycleStep } from "./types.ts";
 
 export const STANDALONE_UPGRADE =
   "OpenCode binary does not support --standalone; upgrade to a supported v2 binary";
@@ -195,114 +190,35 @@ export const readNativeOpencodeConfig = async (
   }
 
   const started = Date.now();
-  let outcome: LifecycleStep["outcome"] = "ok";
-  const commandDeadline = started + remaining;
-  const settlementDeadline = commandDeadline + KILL_ESCALATION_MS;
+  let outcome: LifecycleStep["outcome"] = "failed";
   const logPath = `${req.logPath}.introspect-config`;
 
-  const launch = {
-    argv: [binary, ...STANDALONE_DEBUG, "config"],
-    env: sanitizeEnv(env),
-    stdin: null,
-    cwd: req.cwd,
-  };
-
-  const child = nodeProcess.start(launch, {
-    logPath,
-    capBytes: 1024 * 1024,
-  });
-
-  let killerDone: Promise<ProcessResult> | undefined;
-  let teardownStartFailed = false;
-  let timedOut = false;
-
-  const timer = setTimeout(() => {
-    if (child.pid <= 1) {
-      return;
+  const { settled } = startOwned(
+    {
+      argv: [binary, ...STANDALONE_DEBUG, "config"],
+      env: sanitizeEnv(env),
+      stdin: null,
+      cwd: req.cwd,
+    },
+    { process: nodeProcess, clock: nodeClock, os: process.platform },
+    {
+      io: { logPath, capBytes: 1024 * 1024 },
+      timeoutMs: remaining,
+      graceMs: 0,
+      confirmTeardown: true,
     }
-
-    timedOut = true;
-
-    try {
-      killerDone =
-        startTreeKill(
-          nodeProcess,
-          process.platform,
-          child.pid,
-          launch,
-          logPath,
-          "SIGKILL"
-        ) ?? undefined;
-    } catch {
-      teardownStartFailed = true;
-    }
-  }, remaining);
+  );
 
   try {
-    const result = await waitWithin(
-      child.done,
-      Math.max(0, settlementDeadline - Date.now())
-    );
+    const { result, teardown } = await settled;
 
-    clearTimeout(timer);
-
-    const commandTimedOut =
-      timedOut ||
-      (child.pid > 1 && Date.now() > commandDeadline) ||
-      result?.timedOut === true;
-
-    if (!result) {
-      throw launchError(
-        "timeout",
-        "native introspection process exit unconfirmed after bounded teardown"
-      );
+    if (teardown?.unconfirmed !== undefined) {
+      outcome = "unconfirmed";
+      throw launchError("timeout", teardown.unconfirmed);
     }
 
-    const killerResult = killerDone
-      ? await waitWithin(
-          killerDone,
-          Math.max(0, settlementDeadline - Date.now())
-        )
-      : null;
-
-    if (killerDone && !killerResult) {
-      throw launchError(
-        "timeout",
-        "OpenCode teardown process exit unconfirmed after bounded teardown"
-      );
-    }
-
-    if (
-      teardownStartFailed ||
-      (killerResult !== null && killerResult.exit !== 0)
-    ) {
-      throw launchError(
-        "timeout",
-        "OpenCode process-tree teardown did not confirm exit within the bounded deadline"
-      );
-    }
-
-    if (
-      child.pid > 1 &&
-      process.platform !== "win32" &&
-      nodeProcess.settleGroup
-    ) {
-      const grace = Math.max(
-        0,
-        Math.min(KILL_ESCALATION_MS, settlementDeadline - Date.now())
-      );
-
-      const confirmed = await nodeProcess.settleGroup(child.pid, grace);
-
-      if (!confirmed) {
-        throw launchError(
-          "timeout",
-          "process group exit unconfirmed; retain the worktree and verify process exit before cleanup"
-        );
-      }
-    }
-
-    if (commandTimedOut) {
+    if (result.timedOut) {
+      outcome = "timeout";
       throw launchError(
         "timeout",
         "native introspection exceeded its command deadline"
@@ -320,25 +236,15 @@ export const readNativeOpencodeConfig = async (
     }
 
     try {
-      return parseJson(result.stdout);
+      const sources = parseJson(result.stdout);
+
+      outcome = "ok";
+
+      return sources;
     } catch {
       throw launchError("config", "native introspection returned invalid JSON");
     }
-  } catch (error) {
-    const reason = String(error);
-
-    if (/exit unconfirmed|did not confirm exit/u.test(reason)) {
-      outcome = "unconfirmed";
-    } else if (launchErrorClass(error) === "timeout") {
-      outcome = "timeout";
-    } else {
-      outcome = "failed";
-    }
-
-    throw error;
   } finally {
-    clearTimeout(timer);
-
     // Covers the command and its own process-tree settlement; the response teardown is measured by the runner.
     steps?.push({
       step: "debug-config",

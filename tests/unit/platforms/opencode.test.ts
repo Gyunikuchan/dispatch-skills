@@ -125,6 +125,7 @@ const ports = (results: ProcessResult[]) => {
         };
       },
       signal: () => {},
+      settleGroup: async () => await Promise.resolve(true),
     },
     clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {

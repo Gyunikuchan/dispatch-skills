@@ -4,7 +4,6 @@ import type { ChildProcess } from "node:child_process";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { configEnv, PLATFORMS } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import type { Launch, ProcessPort, ProcessResult } from "./types.ts";
 
 // cmd.exe's own command-line ceiling (8191 chars) sits far below CreateProcess's 32767.
 const BATCH_LAUNCHER_ARG_BYTE_LIMIT = 8000;
@@ -236,59 +235,6 @@ export const killChildTree = (
 
   return null;
 };
-
-/** The taskkill log beside the killed launch's own log. */
-export const killLogPath = (logPath: string) => `${logPath}.kill`;
-
-/**
- * Starts the tree kill of a port-launched process: the taskkill launch on Windows (its result, logged at
- * `killLogPath`), else `posixSignal` to the POSIX group. A taskkill launch that cannot start throws.
- */
-export const startTreeKill = (
-  port: Pick<ProcessPort, "start" | "signal">,
-  os: string,
-  pid: number,
-  launch: Pick<Launch, "env" | "cwd">,
-  logPath: string,
-  posixSignal: "SIGTERM" | "SIGKILL"
-): Promise<ProcessResult> | null => {
-  if (os === "win32") {
-    return port.start(
-      { argv: killArgv(pid), stdin: null, env: launch.env, cwd: launch.cwd },
-      { logPath: killLogPath(logPath), capBytes: 4096 }
-    ).done;
-  }
-
-  port.signal(-pid, posixSignal);
-
-  return null;
-};
-
-/** Waits for an owned process effect without allowing teardown to hold a caller indefinitely. */
-export const waitWithin = async <T>(promise: Promise<T>, ms: number) =>
-  // oxlint-disable-next-line promise/avoid-new -- deferred wraps setTimeout with clearTimeout teardown; timers/promises delay cannot cancel the timer.
-  await new Promise<T | null>((resolve, reject) => {
-    const timer = setTimeout(
-      () => {
-        resolve(null);
-      },
-      Math.max(0, ms)
-    );
-
-    // oxlint-disable-next-line promise/catch-or-return, promise/prefer-catch -- two-arg then settles one deferred; a catch chain would split the resolve/reject teardown paths.
-    promise.then(
-      // oxlint-disable-next-line promise/always-return -- callbacks settle the outer deferred via resolve/reject; a return value would fork an unobserved promise.
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- reason forwarded verbatim from the wrapped promise; wrapping would change caller-observed identity.
-        reject(error);
-      }
-    );
-  });
 
 // SECTION: Windows batch launchers
 

@@ -7,17 +7,17 @@ import { validSessionId } from "../lib/session.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
 import { measureLaunch } from "./measure.ts";
+import { startOwned } from "./owned-process.ts";
 import {
   KILL_ESCALATION_MS,
   mustSpill,
-  startTreeKill,
   sanitizeEnv,
-  waitWithin,
 } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
 import { formatSafetyPrompt, sessionScope } from "./sensitive-paths.ts";
 import { launchMarksOf, MAX_RESUMES, NEW_SESSION } from "./types.ts";
 import type {
+  Clock,
   DelegateRequest,
   Invocation,
   Launch,
@@ -416,7 +416,7 @@ const runAttempts = async (
 
   for (;;) {
     const steps: LifecycleStep[] | undefined =
-      req.collectLifecycle === true && spec.ownedTreeLabel !== undefined
+      req.collectLifecycle === true && spec.confirmTeardown === true
         ? []
         : undefined;
 
@@ -946,17 +946,9 @@ const spillPointer = (briefFile: string) =>
 
 // SECTION: runDelegate
 
-interface RunnerClock {
-  now: () => number;
-  every: (ms: number, fn: () => void) => () => void;
-  /** One-shot timer; the returned stop cancels it before it fires. */
-  after: (ms: number, fn: () => void) => () => void;
-  elapsed?: () => number;
-}
-
 export interface RunnerPorts {
   process: ProcessPort;
-  clock: RunnerClock;
+  clock: Clock;
   fs: RunnerFs;
   /** Reads one launch's own records from the platform's session store. */
   readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
@@ -985,8 +977,7 @@ const noop = () => {
   /* no timer scheduled */
 };
 
-/** Deadline/idleness kills the tree; owned group settlement is bounded after normal completion, timeout, or failure. */
-// oxlint-disable-next-line eslint/complexity -- process launch enumerates every stream, timeout, and cleanup branch; refactor deferred.
+/** Runs one launch to its exit; the deadline, idleness or the wrap-up time stops it. */
 const launchOnce = async (
   launch: Launch,
   req: DelegateRequest,
@@ -994,90 +985,33 @@ const launchOnce = async (
   spec: PlatformSpec,
   steps?: LifecycleStep[],
   wrapUp?: WrapUpPort
-) => {
-  const { ownedTreeLabel, stepEvent } = spec;
+): Promise<ProcessResult> => {
+  const { stepEvent } = spec;
   let lastActivity = ports.clock.now();
   let betweenSteps = false;
+  const cause: Pick<ProcessResult, "idleMs" | "wrapUpStop"> = {};
 
-  const { pid, done } = ports.process.start(launch, {
-    logPath: req.logPath,
-    capBytes: outputCapOf(spec),
-    onActivity: () => {
-      lastActivity = ports.clock.now();
-    },
-    ...(stepEvent && {
-      onLine: (line: string, fragment?: boolean) => {
-        betweenSteps = fragment !== true && stepEvent(line) === "step-end";
+  const owned = startOwned(
+    launch,
+    { process: ports.process, clock: ports.clock, os: ports.osEnv.os },
+    {
+      io: {
+        logPath: req.logPath,
+        capBytes: outputCapOf(spec),
+        onActivity: () => {
+          lastActivity = ports.clock.now();
+        },
+        ...(stepEvent && {
+          onLine: (line: string, fragment?: boolean) => {
+            betweenSteps = fragment !== true && stepEvent(line) === "step-end";
+          },
+        }),
       },
-    }),
-  });
-
-  let timedOut = false;
-  let idleMs: number | undefined;
-  const wrapUpState = { stopped: false };
-  let escalate: (() => void) | null = null;
-  let taskkillDone: Promise<ProcessResult> | null = null;
-  let taskkillStartFailed = false;
-  let markKilled!: () => void;
-
-  // oxlint-disable-next-line promise/avoid-new -- kill notification is a deferred resolved by an OS signal callback; no async boundary exists to await.
-  const killed = new Promise<void>((resolve) => {
-    markKilled = resolve;
-  });
-
-  const kill = () => {
-    if (timedOut || pid <= 1) {
-      stopTimeout();
-      stopIdle();
-
-      return;
+      timeoutMs: req.timeoutMs,
+      graceMs: KILL_ESCALATION_MS,
+      confirmTeardown: spec.confirmTeardown === true,
     }
-
-    // NOTE: the stop attempt runs before the timers cancel so a failed stop keeps the deadline kill.
-    try {
-      const killer = startTreeKill(
-        ports.process,
-        ports.osEnv.os,
-        pid,
-        launch,
-        req.logPath,
-        "SIGTERM"
-      );
-
-      if (hasText(ownedTreeLabel)) {
-        taskkillDone = killer;
-      }
-    } catch (error) {
-      if (!hasText(ownedTreeLabel) || ports.osEnv.os !== "win32") {
-        throw error;
-      }
-
-      taskkillStartFailed = true;
-    }
-
-    stopTimeout();
-    stopIdle();
-    timedOut = true;
-    markKilled();
-
-    if (ports.osEnv.os !== "win32") {
-      escalate = ports.clock.after(KILL_ESCALATION_MS, () => {
-        ports.process.signal(-pid, "SIGKILL");
-      });
-    }
-  };
-
-  // Settlement is measured apart from the response; budgets are the existing bounds.
-  const teardown = (since: number, budgetMs: number, settled: boolean) =>
-    steps?.push({
-      step: "teardown",
-      elapsedMs: Math.round(ports.clock.now() - since),
-      budgetMs,
-      outcome: settled ? "ok" : "unconfirmed",
-    });
-
-  // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
-  const stopTimeout = ports.clock.every(req.timeoutMs, kill);
+  );
 
   const stopIdle =
     spec.silentUntilExit === true
@@ -1091,12 +1025,12 @@ const launchOnce = async (
             idleLimit = betweenSteps ? BETWEEN_STEPS_MS : IN_STEP_MS;
           }
 
-          if (silent < idleLimit || timedOut) {
+          if (silent < idleLimit || owned.isOver()) {
             return;
           }
 
-          idleMs = silent;
-          kill();
+          cause.idleMs = silent;
+          owned.stop();
         });
 
   // Run-level wrap-up: at run deadline - lead or an earlier armed time, stop a nameable launch once so it can resume with WRAP_UP_PROMPT.
@@ -1110,7 +1044,7 @@ const launchOnce = async (
     let unsubscribe: () => void = noop;
 
     const fire = () => {
-      if (timedOut) {
+      if (owned.isOver()) {
         return null;
       }
 
@@ -1127,13 +1061,13 @@ const launchOnce = async (
       }
 
       try {
-        kill();
+        owned.stop();
       } catch {
         /* a failed stop leaves today's deadline kill */
         return null;
       }
 
-      wrapUpState.stopped = true;
+      cause.wrapUpStop = true;
 
       return "triggered" as const;
     };
@@ -1197,129 +1131,29 @@ const launchOnce = async (
   }
 
   try {
-    if (!hasText(ownedTreeLabel)) {
-      const result = await done;
+    const { result, teardown } = await owned.settled;
+    const unconfirmed = teardown?.unconfirmed;
 
-      if (!timedOut) {
-        return result;
-      }
-
-      if (wrapUpState.stopped) {
-        return { ...result, timedOut: true, wrapUpStop: true as const };
-      }
-
-      return idleMs === undefined
-        ? { ...result, timedOut: true }
-        : { ...result, timedOut: true, idleMs };
+    // Settlement is measured apart from the response.
+    if (teardown) {
+      steps?.push({
+        step: "teardown",
+        elapsedMs: teardown.elapsedMs,
+        budgetMs: teardown.budgetMs,
+        outcome: unconfirmed === undefined ? "ok" : "unconfirmed",
+      });
     }
-
-    const first = await Promise.race([
-      done.then((result) => ({ kind: "finished" as const, result })),
-      killed.then(() => ({ kind: "killed" as const })),
-    ]);
-
-    const completed = first.kind === "finished" ? first.result : null;
-
-    if (completed && !timedOut) {
-      stopTimeout();
-      stopIdle();
-      stopWrapUp();
-
-      if (pid > 1 && ports.osEnv.os !== "win32" && ports.process.settleGroup) {
-        const since = ports.clock.now();
-
-        const confirmed = await ports.process.settleGroup(
-          pid,
-          KILL_ESCALATION_MS
-        );
-
-        teardown(since, KILL_ESCALATION_MS, confirmed);
-
-        if (!confirmed) {
-          return {
-            ...completed,
-            lifecycleError: `${ownedTreeLabel} process group exit unconfirmed; retain the worktree and verify process exit before cleanup`,
-          };
-        }
-      }
-
-      return completed;
-    }
-
-    const teardownBudgetMs =
-      ports.osEnv.os === "win32" ? KILL_ESCALATION_MS : KILL_ESCALATION_MS * 2;
-
-    const teardownStart = ports.clock.now();
-    const teardownDeadline = teardownStart + teardownBudgetMs;
-
-    const settleDelegate = completed
-      ? Promise.resolve(completed)
-      : waitWithin(done, teardownBudgetMs);
-
-    const settleTaskkill: Promise<ProcessResult | null> =
-      ports.osEnv.os === "win32" && taskkillDone !== null
-        ? waitWithin(taskkillDone, teardownBudgetMs)
-        : Promise.resolve(null);
-
-    const [result, killer] = await Promise.all([
-      settleDelegate,
-      settleTaskkill,
-    ] as const);
-
-    let lifecycleError: string | undefined;
-
-    if (!result) {
-      lifecycleError = `${ownedTreeLabel} owned process tree ${pid} exit was not confirmed within ${teardownBudgetMs} ms`;
-    } else if (ports.osEnv.os === "win32" && taskkillStartFailed) {
-      lifecycleError = `${ownedTreeLabel} owned process tree ${pid} teardown could not start`;
-    } else if (ports.osEnv.os === "win32" && !killer) {
-      lifecycleError = `${ownedTreeLabel} owned process tree ${pid} taskkill exit was not confirmed within ${teardownBudgetMs} ms`;
-    } else if (ports.osEnv.os === "win32" && killer?.exit !== 0) {
-      lifecycleError = `${ownedTreeLabel} owned process tree ${pid} taskkill exited with status ${String(killer?.exit)}`;
-    }
-
-    if (pid > 1 && ports.osEnv.os !== "win32" && ports.process.settleGroup) {
-      const remaining = Math.max(0, teardownDeadline - ports.clock.now());
-      const confirmed = await ports.process.settleGroup(pid, remaining);
-
-      if (!confirmed) {
-        lifecycleError = `${ownedTreeLabel} process group exit unconfirmed`;
-      }
-    }
-
-    teardown(teardownStart, teardownBudgetMs, !hasText(lifecycleError));
-
-    if (hasText(lifecycleError)) {
-      lifecycleError +=
-        "; retain the worktree and verify process exit before cleanup";
-    }
-
-    const settled = result ?? {
-      exit: null,
-      signal: null,
-      stdout: "",
-      stdoutPath: req.logPath,
-      stderrTail: "",
-      durationMs: req.timeoutMs + KILL_ESCALATION_MS,
-      timedOut: true,
-      truncated: false,
-    };
 
     return {
-      ...(idleMs === undefined
-        ? { ...settled, timedOut: true }
-        : { ...settled, timedOut: true, idleMs }),
-      ...(wrapUpState.stopped && { wrapUpStop: true as const }),
-      ...(hasText(lifecycleError) && { lifecycleError }),
+      ...result,
+      ...(result.timedOut && cause),
+      ...(unconfirmed !== undefined && {
+        lifecycleError: `${spec.id} ${unconfirmed}`,
+      }),
     };
   } finally {
-    stopTimeout();
     stopIdle();
     stopWrapUp();
-
-    // Stop on exit: a process that died from SIGTERM needs no SIGKILL.
-    // SAFETY: `kill` may assign the timer handle from its callback; control-flow analysis cannot observe that mutation.
-    (escalate as (() => void) | null)?.();
   }
 };
 

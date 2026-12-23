@@ -70,7 +70,7 @@ export interface DelegateRequest {
   collectUsage?: boolean;
   /** The baseline that the resumed session's last invocation row carried. */
   baseline?: SessionBaseline;
-  /** Set only by the diagnostics observer; a spec with `ownedTreeLabel` or `resolveLaunch` then records bounded lifecycle steps. */
+  /** Set only by the diagnostics observer; a spec with `confirmTeardown` or `resolveLaunch` then records bounded lifecycle steps. */
   collectLifecycle?: boolean;
   promptPath: string;
   model: string | null;
@@ -141,7 +141,7 @@ export interface ProcessResult {
   idleMs?: number;
   /** Set when the wrap-up timer stopped the launch; the session may still be resumable. */
   wrapUpStop?: true;
-  /** OpenCode-owned teardown failure; callers must retain the path and report the unconfirmed exit. */
+  /** The process tree is not proven gone; callers must retain the path and report the unconfirmed exit. */
   lifecycleError?: string;
 }
 
@@ -280,8 +280,8 @@ export interface PlatformSpec {
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
   /** Reads the stdout of one launch, whole or cut; the runner calls it once per launch. */
   report: (stdout: string) => StdoutReport;
-  /** Process-tree ownership requires bounded settlement and optional lifecycle evidence. */
-  ownedTreeLabel?: string;
+  /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
+  confirmTeardown?: true;
   stepEvent?: (line: string) => "step-start" | "step-end" | null;
   /** The session store of a delegate in `mode`, where it differs from the host's. */
   storeDir?: (osEnv: OsEnv, mode: ModeId) => string;
@@ -331,6 +331,14 @@ export type SpecOf<K extends PlatformId> = PlatformSpec & {
     ? { sandbox: SandboxSpec }
     : { sandbox?: never });
 
+export interface Clock {
+  now: () => number;
+  every: (ms: number, fn: () => void) => () => void;
+  /** One-shot timer; the returned stop cancels it before it fires. */
+  after: (ms: number, fn: () => void) => () => void;
+  elapsed?: () => number;
+}
+
 export interface ProcessPort {
   /** Launches detached (own process group on POSIX), streaming stdout to `logPath` up to `capBytes`; `onActivity` fires per stdout or stderr chunk. */
   start: (
@@ -344,7 +352,7 @@ export interface ProcessPort {
   ) => { pid: number; done: Promise<ProcessResult> };
   signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
   /** Settle only the invocation's POSIX group; false means exit is unconfirmed, not permission to remove its directory. */
-  settleGroup?: (pid: number, budgetMs: number) => Promise<boolean>;
+  settleGroup: (pid: number, budgetMs: number) => Promise<boolean>;
 }
 
 export interface RunnerFs {

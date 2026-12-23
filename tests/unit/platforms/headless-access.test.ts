@@ -310,6 +310,7 @@ function ports(
         return { pid: 7, done: Promise.resolve(result) };
       },
       signal: () => {},
+      settleGroup: async () => await Promise.resolve(true),
     },
     clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {

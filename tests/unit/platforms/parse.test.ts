@@ -93,6 +93,7 @@ function runnerPorts(
         return { pid: 7, done: Promise.resolve(pending.shift() ?? out("", 1)) };
       },
       signal: () => {},
+      settleGroup: async () => await Promise.resolve(true),
     },
     clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {

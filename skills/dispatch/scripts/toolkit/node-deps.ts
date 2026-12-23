@@ -14,7 +14,11 @@ import { nodeHostUsageFs } from "../lib/usage/index.ts";
 import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
-import { nodeProcess, nodeRunnerFs } from "../platforms/node-process.ts";
+import {
+  nodeClock,
+  nodeProcess,
+  nodeRunnerFs,
+} from "../platforms/node-process.ts";
 import { launchErrorClass } from "../platforms/opencode-runtime.ts";
 import { nodeProbeSpawn } from "../platforms/probe.ts";
 import { runDelegate, sandboxBlocked } from "../platforms/runner.ts";
@@ -163,23 +167,7 @@ export const nodeDeps = (): CliDeps => {
           binary,
           nonce: crypto.randomUUID,
           workspaceRoot: request.cwd,
-          clock: {
-            now: () => Date.now(),
-            every: (ms, fn) => {
-              const timer = setInterval(fn, ms);
-
-              return () => {
-                clearInterval(timer);
-              };
-            },
-            after: (ms, fn) => {
-              const timer = setTimeout(fn, ms);
-
-              return () => {
-                clearTimeout(timer);
-              };
-            },
-          },
+          clock: nodeClock,
           readSession: (query) =>
             readDelegateSession({
               ...query,

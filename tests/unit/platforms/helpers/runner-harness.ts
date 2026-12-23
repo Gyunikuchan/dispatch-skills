@@ -247,6 +247,7 @@ export const harness = (
           }),
         };
       },
+      settleGroup: async () => await Promise.resolve(true),
       signal: (pid, sig) => {
         signals.push(`${pid}:${sig}`);
       },

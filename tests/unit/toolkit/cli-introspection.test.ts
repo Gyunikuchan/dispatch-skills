@@ -13,18 +13,8 @@ import type {
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
-import { defined, narrow } from "../../helpers/guards.ts";
+import { defined } from "../../helpers/guards.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
-
-const withSettleGroup = (port: typeof nodeProcess) =>
-  narrow(
-    port,
-    (value): value is Required<typeof nodeProcess> =>
-      typeof value === "object" &&
-      value !== null &&
-      "settleGroup" in value &&
-      typeof value.settleGroup === "function"
-  );
 
 const unusedRequest = () => ({
   promptPath: "/unused",
@@ -128,7 +118,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     };
   });
   t.mock.method(
-    withSettleGroup(nodeProcess),
+    nodeProcess,
     "settleGroup",
     () => currentScenario !== "group-unconfirmed"
   );
@@ -140,6 +130,13 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
       child.resolve(taskResult("terminated"));
     }
   });
+
+  const stepOutcomes = new Map<string, string>([
+    ["unsupported", "failed"],
+    ["timeout", "timeout"],
+    ["child-unconfirmed", "unconfirmed"],
+    ["group-unconfirmed", "unconfirmed"],
+  ]);
 
   for (const scenario of [
     "child-unconfirmed",
@@ -178,7 +175,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     try {
       const pending = nodeDeps().delegate(
         "opencode",
-        scenario === "unsupported"
+        stepOutcomes.has(scenario)
           ? { ...request, collectLifecycle: true }
           : request,
         "cli"
@@ -256,7 +253,9 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
           step.step,
           step.outcome,
         ]),
-        scenario === "unsupported" ? [["debug-config", "failed"]] : undefined,
+        stepOutcomes.has(scenario)
+          ? [["debug-config", stepOutcomes.get(scenario)]]
+          : undefined,
         "preflight steps ride on the unlaunched row only when requested"
       );
       assert.equal(launches.filter((argv) => argv[0] !== "taskkill").length, 1);
@@ -302,7 +301,7 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
       }),
     }));
     t.mock.method(
-      withSettleGroup(nodeProcess),
+      nodeProcess,
       "settleGroup",
       async () =>
         // oxlint-disable-next-line promise/avoid-new -- deferred handle settles the confirmation gate from the scenario driver
@@ -370,7 +369,7 @@ test("interrupted launch: preflight steps of a continued launch attach to its re
 
     return { pid: 50, done: Promise.resolve(taskResult("", stdout)) };
   });
-  t.mock.method(withSettleGroup(nodeProcess), "settleGroup", () => true);
+  t.mock.method(nodeProcess, "settleGroup", () => true);
 
   const f = sessionFixture({ memory: true });
 
@@ -582,7 +581,7 @@ test("introspection allows 10000 ms per command and fails past it", async (t) =>
   Object.defineProperty(process, "platform", { ...descriptor, value: "linux" });
   t.after(() => Object.defineProperty(process, "platform", descriptor));
   t.mock.method(fs, "unlinkSync", () => {});
-  t.mock.method(withSettleGroup(nodeProcess), "settleGroup", () => true);
+  t.mock.method(nodeProcess, "settleGroup", () => true);
 
   let finish!: (value: ProcessResult) => void;
   t.mock.method(nodeProcess, "start", () => ({

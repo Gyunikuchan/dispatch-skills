@@ -421,7 +421,7 @@ const opencodeOutcome = (
 export const opencode: SpecOf<"opencode"> = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
-  ownedTreeLabel: "OpenCode",
+  confirmTeardown: true,
   resolveLaunch: async (binary, req, env, steps) =>
     effectiveOpencodeLaunch(
       req,

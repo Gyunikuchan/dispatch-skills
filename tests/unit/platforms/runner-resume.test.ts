@@ -1282,7 +1282,7 @@ test("POSIX owned-group checks distinguish missing groups, permission failure an
     try {
       // A 20 ms budget keeps the real escalation waits short; the oracle is the outcome and signal sequence, not timing.
       // eslint-disable-next-line no-await-in-loop -- scenarios run one after another over the same process mock.
-      const settled = await defined(nodeProcess.settleGroup)(50, 20);
+      const settled = await nodeProcess.settleGroup(50, 20);
       assert.equal(
         settled,
         !["permission", "unconfirmed"].includes(scenario),
