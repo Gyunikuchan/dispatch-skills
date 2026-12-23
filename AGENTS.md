@@ -54,6 +54,8 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 - **Pinned files in plans:** The task whose change can exceed a size ceiling or alter a golden owns that file as `[MODIFY]` or `[GENERATED]`, because an unowned one fails only at final integration.
 - **Toolkit changes:** Test every caller family, including failures after each durable boundary. Run candidate toolkit code only against disposable repositories that you create and remove, never the real session, because a candidate defect can corrupt its records.
 - **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan.
+- **Clean implementation:** Verify that the finished change is easy to read and maintain: no dead code, duplicated logic, needless indirection or unclear names.
+- **Rule contradictions:** When a change touches agent-read prose, verify that no changed rule contradicts another rule that the same agent reads, starting from the rules that [Documentation Standards](#documentation-standards) names, and quote both sides of any conflict.
 
 ## Long-Running Work and Handoff
 

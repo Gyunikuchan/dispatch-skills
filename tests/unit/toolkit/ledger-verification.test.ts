@@ -97,6 +97,14 @@ const SAMPLE = {
   },
 };
 
+const HOST_ROW = {
+  id: "C7",
+  req: "AGENTS.md: verify that no changed rule contradicts another",
+  claim: "changed rules agree",
+  grade: "inspected",
+  source: ["AGENTS.md:1"],
+};
+
 const omit = (row: JsonObject, key: string) => {
   const { [key]: _gone, ...rest } = row;
 
@@ -1069,6 +1077,21 @@ test("derived outcome accepts the derived value and refuses the others", async (
       derived: "proved",
     },
     { label: "mixed grades", file: partialRows, data: {}, derived: "partial" },
+    {
+      label: "inspected row that names a rule file and no REQ",
+      file: claims(SAMPLE.observed, HOST_ROW),
+      data: {},
+      derived: "proved",
+    },
+    {
+      label: "inspected row that names a rule file and a REQ",
+      file: claims(SAMPLE.observed, {
+        ...HOST_ROW,
+        req: "AGENTS.md: keep REQ-4 documented",
+      }),
+      data: {},
+      derived: "partial",
+    },
   ];
 
   for (const { label, file, data, derived } of cases) {
@@ -1097,6 +1120,22 @@ test("derived outcome accepts the derived value and refuses the others", async (
       });
     }
   }
+});
+
+test("a reading that names no REQ passes only with a source and no REQ gap", () => {
+  const row: ClaimRow = {
+    ...HOST_ROW,
+    grade: "inspected",
+    cycle: 1,
+    evidence: [],
+  };
+
+  assert.equal(deriveOutcome([], true, [row], []), "proved");
+  assert.equal(
+    deriveOutcome([], true, [{ ...row, source: [] }], []),
+    "partial"
+  );
+  assert.equal(deriveOutcome([], true, [row], ["REQ-4"]), "partial");
 });
 
 test("derived outcome refuses a no-op record that names a corrections file", async () => {

@@ -724,6 +724,11 @@ test("templates: the verifier brief states its principles first, offers verify t
   // The lead names what could break before probing, the type list is open, a baseline is credited, and a rejection batch is answered once.
   assert.match(text, /Name for each claim what could break/u);
   assert.match(text, /rules may add types/u);
+  // Host verifications are found by meaning, with no required heading.
+  assert.match(text, /under any heading or none/u);
+  assert.match(text, /no host verification asks for/u);
+  // A trial agent once reported a broken writer instruction as a failed verification.
+  assert.match(text, /plan the work is no verification/u);
   // A fresh lead may continue the rows of a lost lead of the same cycle.
   assert.match(text, /lost lead of this cycle/u);
   assert.match(text, /withdraw each, or uphold/u);

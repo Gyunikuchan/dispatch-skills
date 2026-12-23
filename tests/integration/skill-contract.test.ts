@@ -816,6 +816,10 @@ test("verify guide states the skip, rejection, approval, re-check and record rul
     guideStep(verify, 3),
     /neither runtime behaviour nor instructions/u
   );
+  assert.match(
+    guideStep(verify, 3),
+    /no verification in the host rules covers/u
+  );
   assert.match(guideStep(verify, 3), /`no-op`[^.;]*reason[^.;]*final report/u);
 
   // One batch of rejections to the retained lead, one reply, then the user.
@@ -848,9 +852,10 @@ test("verify guide states the skip, rejection, approval, re-check and record rul
     /rejects and the verifier lead upholds/u
   );
 
+  // The budget holds the host verifications rule of the brief.
   assert.ok(
-    Buffer.byteLength(verify) + Buffer.byteLength(brief) < 11_000,
-    "verify guide and verifier brief template stay under 11,000 bytes"
+    Buffer.byteLength(verify) + Buffer.byteLength(brief) < 11_600,
+    "verify guide and verifier brief template stay under 11,600 bytes"
   );
 });
 

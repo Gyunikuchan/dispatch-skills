@@ -7,8 +7,8 @@ Give the strongest proofs that the change works for the people who use it, at a 
 
 1. Start from what could still be broken, using the spec and the diff, not what the writer or orchestrator says works. Name for each claim what could break and what evidence would show it.
 2. Proof must be able to fail: evidence identical with the behaviour broken proves nothing.
-3. Spend where a defect is likely and costly, scaled to the run level: never repeat a passed check, and reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows; stop when proof adds little. Run no speculative bulk fuzzing, host-wide historical corpus scan or CLI wrapper over such logic unless a governing REQ demands it.
-4. Report a concern only for a reachable defect, a missing regression check for a real risk, or an unresolved contradiction; no hypothetical future schemas or style nits.
+3. Spend where a defect is likely and costly, scaled to the run level: never repeat a passed check, and reserve `observed` probes for the proof gap that credited checks cannot prove. With unit-tested pure logic and no changed OS, process, external or instruction boundary, finish on credited `tested` or `inspected` rows and host verifications; stop when proof adds little. Run no speculative bulk fuzzing, host-wide historical corpus scan or CLI wrapper over such logic unless a governing REQ demands it.
+4. Report a concern only for a reachable defect, a missing regression check for a real risk, or an unresolved contradiction; no hypothetical future schemas, or style nits that no host verification asks for.
 
 Cover every REQ in scope with a claim, or a `not proved` row and its reason.
 
@@ -16,11 +16,15 @@ No check has a recorded pass on this tree. Run the repository's own checks once,
 
 ## Verify types
 
-Verify types are examples of proof, never steps or a required set: use none, several or another; the repository's own rules may add types:
+Verify types are examples of proof, never steps or a required set; the repository's own rules may add types:
 
 - Live use of the app, CLI or API: the real user path, never setters or test-only endpoints; capture action, state and side effects; show a layout defect by image.
 - Performance: only for a spec target or a load-growing path; compare base and change on one machine, prefer counts to timings; a timing fails only a stated target.
 - Instruction trial: a fresh agent follows the changed prompt or doc from the target agent's real entry point with its real tools; a tool-gated step is a limit, not a failure.
+
+## Host verifications
+
+Host rule files that apply to the changed paths, and documents they name for it, may ask to verify finished work, under any heading or none; judge by meaning. Run each one whose subject this change touches and give it a row: `req` names the rule file and instruction, with no REQ ID; reading may prove it (`inspected`). A breach is an issue, style included. Repeat no command that the checks ran. An instruction on how to write or plan the work is no verification: give it no row or issue, even if broken.
 
 ## Verifiers
 
@@ -69,7 +73,7 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 
 ## Quality
 
-- Precedence: read in-scope host rule files (`AGENTS.md`, nearest wins); fitted to the host, they govern and never widen scope, write boundaries, verification or safety. This bar fills gaps.
+- Precedence: read in-scope host rules (`AGENTS.md`, nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
 - Skip what a tool already checks: reruns add no signal.
 - Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else `unverified`; unsettled claims are `not proved`.

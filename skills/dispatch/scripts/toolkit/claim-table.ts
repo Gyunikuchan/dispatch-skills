@@ -555,10 +555,13 @@ export const assembleTable = (
   };
 };
 
-// A stored `tested` row without evidence cannot prove: only an appended row refuses that shape.
+// A stored row without its proof field cannot pass: only an appended row refuses that shape. Reading proves a judgment that names no REQ, never a REQ.
 const isPassing = (row: ClaimRow) =>
   row.grade === "observed" ||
-  (row.grade === "tested" && row.evidence.length > 0);
+  (row.grade === "tested" && row.evidence.length > 0) ||
+  (row.grade === "inspected" &&
+    row.source.length > 0 &&
+    row.req.match(REQ_TOKEN) === null);
 
 /** The one total function from open issues, named files, rows and REQ gaps to the outcome; a gap keeps a record that names files from `proved`. */
 export const deriveOutcome = (

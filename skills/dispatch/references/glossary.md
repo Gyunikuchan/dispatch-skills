@@ -31,6 +31,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | verification stage | Stage that runs checks first, then runtime verification led by a verifier lead (run by `verify` and `implement`). |  |
 | runtime verification | Proof from exercising delivered behaviour, planned and judged by the verifier lead. |  |
 | verify type | Kind of proof, such as live use or edge values; an example for the verifier lead, never a required step. |  |
+| host verification | Verification that the host's rule files ask for in prose. |  |
 | lane | One verifier's share of a verification cycle; it may cover several verify types. |  |
 | verifier lead | Utility-tier subagent that did not build the change; it plans the proof, judges the evidence and returns one report. |  |
 | verifier | Utility-tier subagent that a verifier lead launches for one lane. |  |
