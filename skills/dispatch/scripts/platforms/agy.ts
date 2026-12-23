@@ -25,11 +25,8 @@ import type {
   StdoutUsage,
 } from "./types.ts";
 
-const AGY_MODE_PROFILES: Readonly<Record<ModeId, string>> = {
-  cli: "antigravity-cli",
-  desktop: "antigravity",
-  vscode: "antigravity-ide",
-};
+const profileOf = (mode: ModeId) =>
+  mode === "desktop" ? "antigravity" : "antigravity-cli";
 
 // The delegate store profile, a directory name under `~/.gemini`.
 const [PROFILE_ENV] = configEnv("agy");
@@ -248,20 +245,6 @@ export const agy: SpecOf<"agy"> = {
       id: "desktop",
       candidates: desktopCandidates,
     },
-    {
-      id: "vscode",
-      candidates: (env) => [
-        osJoin(
-          env,
-          env.home,
-          ".vscode",
-          "extensions",
-          "google.antigravity-*",
-          "bin",
-          env.os === "win32" ? "agy.exe" : "agy"
-        ),
-      ],
-    },
   ],
 
   // token/subscription → quota or auth; execution → not-found (mode unreachable or crashed).
@@ -269,8 +252,7 @@ export const agy: SpecOf<"agy"> = {
 
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
-  storeDir: (osEnv, mode) =>
-    agyProfileRoot(osEnv.home, AGY_MODE_PROFILES[mode]),
+  storeDir: (osEnv, mode) => agyProfileRoot(osEnv.home, profileOf(mode)),
   argv(req, mode) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));
 
@@ -304,7 +286,7 @@ export const agy: SpecOf<"agy"> = {
     return {
       argv,
       stdin: null,
-      env: { [PROFILE_ENV]: AGY_MODE_PROFILES[mode] },
+      env: { [PROFILE_ENV]: profileOf(mode) },
       cwd: req.cwd,
     };
   },

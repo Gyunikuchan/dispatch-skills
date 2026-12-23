@@ -154,21 +154,6 @@ export const copilot: SpecOf<"copilot"> = {
       id: "desktop",
       candidates: copilotDesktopCandidates,
     },
-    {
-      id: "vscode",
-      candidates: (env) => [
-        osJoin(
-          env,
-          env.home,
-          ".vscode",
-          "extensions",
-          "github.copilot-chat-*",
-          "dist",
-          "cli",
-          env.os === "win32" ? "copilot.exe" : "copilot"
-        ),
-      ],
-    },
   ],
   sandbox: {
     inactive:

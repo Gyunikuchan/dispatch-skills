@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The doctor report shows the utility tier's reading budget in KB, so your agent no longer converts the token limit itself.
 - With diagnostics on, `diagnostics render` and `report complete` now name each refused retro note with its reason and the accepted form, so your agent can repair it.
 - With diagnostics on, retro notes now name the rule at fault, the counted cost and the smallest fix, are written when the friction happens, and include one measured note per grounding round.
+- Dispatch now finds the Codex CLI inside the VS Code Insiders, VS Code Server and Cursor extension, as it does for Claude. It no longer looks in the Antigravity, OpenCode and Copilot extensions, which hold no CLI.
 - With diagnostics on, writers, explorers and verifier leads may report up to two lines of Dispatch friction in their replies.
 - **Breaking:** Finish open sessions on the version that started them. This version refuses a review round that an earlier version left open, and reads diagnostics captures from earlier versions as corrupt.
 - Fixes in review: a renamed file shows both paths to reviewers, a corrupt `findings.json` always stops with `review-corrupt`, a slot that an interrupted call left open no longer hides the fallback notes of the other slots, and your agent can correct the severity of a finding from a commit-range review.

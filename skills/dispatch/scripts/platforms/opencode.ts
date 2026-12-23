@@ -467,20 +467,6 @@ export const opencode: SpecOf<"opencode"> = {
       id: "desktop",
       candidates: opencodeDesktopCandidates,
     },
-    {
-      id: "vscode",
-      candidates: (env) => [
-        osJoin(
-          env,
-          env.home,
-          ".vscode",
-          "extensions",
-          "sst-dev.opencode-*",
-          "bin",
-          env.os === "win32" ? "opencode.exe" : "opencode"
-        ),
-      ],
-    },
   ],
   sandbox: {
     inactive:

@@ -78,6 +78,32 @@ test("discovery resolves platform × mode to path | missing | unlaunchable on a 
   });
 });
 
+test("Claude and Codex resolve from the extension folder of every supported editor", () => {
+  const binaries = {
+    claude: "anthropic.claude-code-2.1.0/resources/native-binary/claude",
+    codex: "openai.chatgpt-26.1.0/bin/linux-x86_64/codex",
+  };
+
+  for (const folder of [
+    ".vscode",
+    ".vscode-insiders",
+    ".vscode-server",
+    ".cursor",
+  ]) {
+    for (const platform of ["claude", "codex"] as const) {
+      const file = `/h/${folder}/extensions/${binaries[platform]}`;
+
+      assert.deepEqual(
+        createDiscovery(env, table({ [file]: "exec" })).resolve(
+          platform,
+          "vscode"
+        ),
+        { status: "path", path: file }
+      );
+    }
+  }
+});
+
 test("each candidate is probed once per invocation (in-memory cache)", () => {
   const fs = table({ "/usr/bin/copilot": "exec" });
   const discovery = createDiscovery(env, fs);

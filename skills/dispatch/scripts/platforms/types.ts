@@ -17,9 +17,7 @@ import type {
 
 export type { OsEnv } from "../lib/platform.ts";
 
-export const MODE_IDS = ["cli", "desktop", "vscode"] as const;
-
-export type ModeId = (typeof MODE_IDS)[number];
+export type ModeId = "cli" | "desktop" | "vscode";
 
 /** Stall resumes one delegate run may spend; saved fan-out state past it is stale. */
 export const MAX_RESUMES = 3;

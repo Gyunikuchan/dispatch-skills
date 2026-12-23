@@ -69,7 +69,7 @@ const launchReq = (over: Partial<LaunchRequest> = {}) => ({
 });
 
 test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- prompt", () => {
-  for (const mode of ["cli", "desktop", "vscode"] as const) {
+  for (const mode of ["cli", "desktop"] as const) {
     const { argv } = opencode.argv(launchReq(), mode);
     assert.deepEqual(
       argv,
@@ -409,7 +409,7 @@ test("resume argv: opencode inserts --session before --", () => {
   const fresh = opencode.argv(launchReq(), "cli").argv;
   assert.ok(!fresh.includes("--session"));
 
-  for (const mode of ["cli", "desktop", "vscode"] as const) {
+  for (const mode of ["cli", "desktop"] as const) {
     const { argv } = opencode.argv(launchReq({ resume: "ses_abc123" }), mode);
     const session = argv.indexOf("--session");
     const dash = argv.indexOf("--");

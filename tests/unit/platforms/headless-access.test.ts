@@ -6,8 +6,8 @@ import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-r
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
-import { MODE_IDS } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type {
+  ModeId,
   OsEnv,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -57,7 +57,7 @@ const UNGUARDED_ARGS = new Set([
 const argvFor = (
   id: PlatformId,
   sandbox: boolean,
-  mode: (typeof MODE_IDS)[number],
+  mode: ModeId,
   resume: boolean
 ) => {
   const base = request(sandbox);
@@ -80,7 +80,7 @@ const valueAfter = (argv: readonly string[], flag: string) => {
 
 test("every platform x mode x sandbox x fresh/resume argv has no flag that drops approvals and the sandbox together", () => {
   for (const id of PLATFORMS) {
-    for (const mode of MODE_IDS) {
+    for (const { id: mode } of SPECS[id].modes) {
       for (const sandbox of [true, false]) {
         for (const resume of [false, true]) {
           const argv = argvFor(id, sandbox, mode, resume);

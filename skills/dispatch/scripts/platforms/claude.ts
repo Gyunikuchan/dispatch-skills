@@ -18,7 +18,7 @@ import {
   soleModelUsage,
 } from "../lib/usage/rows.ts";
 import type { MeasuredUsage } from "../lib/usage/rows.ts";
-import { osJoin } from "./os-path.ts";
+import { inEditorExtensions, osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
@@ -306,18 +306,12 @@ export const claude: SpecOf<"claude"> = {
     {
       id: "vscode",
       candidates: (env) =>
-        [".vscode", ".vscode-insiders", ".vscode-server", ".cursor"].map(
-          (dir) =>
-            osJoin(
-              env,
-              env.home,
-              dir,
-              "extensions",
-              "anthropic.claude-code-*",
-              "resources",
-              "native-binary",
-              `claude${exe(env)}`
-            )
+        inEditorExtensions(
+          env,
+          "anthropic.claude-code-*",
+          "resources",
+          "native-binary",
+          `claude${exe(env)}`
         ),
     },
   ],

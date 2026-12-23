@@ -9,7 +9,7 @@ import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
-import { osJoin } from "./os-path.ts";
+import { inEditorExtensions, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type { OsEnv, ProcessResult, RunOutcome, SpecOf } from "./types.ts";
 
@@ -191,18 +191,14 @@ export const codex: SpecOf<"codex"> = {
     },
     {
       id: "vscode",
-      candidates: (env) => [
-        osJoin(
+      candidates: (env) =>
+        inEditorExtensions(
           env,
-          env.home,
-          ".vscode",
-          "extensions",
           "openai.chatgpt-*",
           "bin",
           "*",
           env.os === "win32" ? "codex.exe" : "codex"
         ),
-      ],
     },
   ],
   sandbox: {
