@@ -20,12 +20,12 @@ import {
   structuralLines,
 } from "./domain/markdown-structure.ts";
 import { planPathKey } from "./domain/plan-lint.ts";
+import { parsePlan } from "./domain/plan-parse.ts";
 import {
-  parsePlan,
   selectTaskBrief,
   taskParts,
   writerPlanContext,
-} from "./domain/plan.ts";
+} from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
 import type { HandlerContext } from "./handler.ts";

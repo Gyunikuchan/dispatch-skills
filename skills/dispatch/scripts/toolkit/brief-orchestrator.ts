@@ -3,6 +3,7 @@ import path from "node:path";
 
 import {
   dispatchRulesFor,
+  nextBriefPath,
   prepareBriefDirectory,
   resolveHost,
   warningCount,
@@ -28,7 +29,7 @@ import {
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import { latest, rowsOf } from "./records.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+import { renderTemplate } from "./template-blocks.ts";
 
 /** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
 export const INHERITS_MODEL_EFFORT: ReadonlySet<string> = new Set(["claude"]);

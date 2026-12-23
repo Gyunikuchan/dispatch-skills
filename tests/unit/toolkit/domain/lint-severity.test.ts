@@ -8,10 +8,8 @@ import {
   parseDesign,
   validateApproachRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import {
-  lint,
-  validateSpecTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { validateSpecTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import { parseSpec } from "../../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import type { ParsedPlan } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 

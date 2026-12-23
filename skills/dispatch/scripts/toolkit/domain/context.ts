@@ -29,13 +29,6 @@ type ContextSection = (typeof CONTEXT_SECTIONS)[number];
 export const DEFAULT_MAP_BUDGET = 16_384;
 export const MAP_HARD_LIMIT = 2 * DEFAULT_MAP_BUDGET;
 
-// One byte of reading per token of `context-limit`: on 330 Claude-host launches, startup plus 0.66 tokens per byte read put a 150 KB launch near 147,000 tokens.
-export const readingBudget = (contextLimit: number) =>
-  `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
-
-/** Research explorer inline reply size limit rendered into the explorer brief. */
-export const DEFAULT_RESEARCH_REPLY_LIMIT = 8192;
-
 const lint = linter({
   "context-ref-unsafe": "defect",
   "context-ref-missing": "defect",

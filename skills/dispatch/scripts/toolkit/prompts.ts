@@ -5,7 +5,7 @@ import { requestAliases } from "./confirmations.ts";
 import { detailField, parseDesign } from "./domain/design.ts";
 import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
-import { parentPin } from "./domain/plan.ts";
+import { parentPin } from "./domain/plan-parse.ts";
 import {
   assembleTemplate,
   extractTemplate,

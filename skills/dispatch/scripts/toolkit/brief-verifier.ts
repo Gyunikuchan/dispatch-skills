@@ -12,12 +12,12 @@ import {
   validateValues,
   valueForm,
   templatesDir,
+  readingBudget,
 } from "./brief-shared.ts";
 import { cliPathFor } from "./brief-utility.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
-import { readingBudget } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupScope,

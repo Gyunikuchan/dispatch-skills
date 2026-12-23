@@ -5,12 +5,15 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   dispatchRulesFor,
+  nextBriefPath,
   prepareBriefDirectory,
   publishUtilityBrief,
+  readingBudget,
   resolveHost,
   validateValues,
   templatesDir,
   writeBrief,
+  RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
 import {
   appendCleanupCheckpoint,
@@ -25,12 +28,7 @@ import {
   writeLaneManifest,
 } from "./cleanup-lanes.ts";
 import type { LaneLaunch } from "./cleanup-lanes.ts";
-import {
-  DEFAULT_MAP_BUDGET,
-  DEFAULT_RESEARCH_REPLY_LIMIT,
-  MAP_HARD_LIMIT,
-  readingBudget,
-} from "./domain/context.ts";
+import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupRequiredPaths,
@@ -47,7 +45,7 @@ import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { latest } from "./records.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+import { renderTemplate } from "./template-blocks.ts";
 
 /** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
 export const cliPathFor = (skillRoot: string) =>
@@ -135,7 +133,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
           ),
         }
       : {
-          replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+          replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
         }),
   };
 

@@ -22,7 +22,6 @@ import {
   summaryWithItems,
   ToolError,
 } from "./output.ts";
-import { nextBriefPath } from "./template-blocks.ts";
 
 interface LaunchValues {
   model: readonly string[] | null;
@@ -164,6 +163,24 @@ export const writeBrief = (
   fs.writeFileSync(file, text);
   ctx.deps.launch?.(role, file);
 };
+
+/** The first free `<base>-<n>.md` path in `directory`. */
+export const nextBriefPath = (directory: string, base: string) => {
+  let index = 1;
+
+  while (fs.existsSync(path.join(directory, `${base}-${index}.md`))) {
+    index += 1;
+  }
+
+  return path.join(directory, `${base}-${index}.md`);
+};
+
+/** Research explorer inline reply size limit rendered into the explorer brief. */
+export const RESEARCH_REPLY_LIMIT = 8192;
+
+// One byte of reading per token of `context-limit`: on 330 Claude-host launches, startup plus 0.66 tokens per byte read put a 150 KB launch near 147,000 tokens.
+export const readingBudget = (contextLimit: number) =>
+  `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
 export const publishUtilityBrief = (
   ctx: HandlerContext,

@@ -309,7 +309,7 @@ describe("toolkit import boundary", () => {
     }
 
     for (const specifier of [
-      "./domain/plan.ts",
+      "./domain/plan-parse.ts",
       "../platforms/types.ts",
       "../lib/session.ts",
       "../policy/roster.ts",

@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { outsideIncrementWarnings } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { outsideIncrementWarnings } from "../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
 import { defined } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 

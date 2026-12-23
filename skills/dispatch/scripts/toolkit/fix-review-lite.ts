@@ -14,9 +14,10 @@ import {
   templatesDir,
   warningCount,
   writeBrief,
+  nextBriefPath,
+  RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
 import { roundApplies } from "./confirmations.ts";
-import { DEFAULT_RESEARCH_REPLY_LIMIT } from "./domain/context.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
@@ -86,7 +87,7 @@ import {
   reviewerInputPath,
   specSnapshotFile,
 } from "./review-state.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+import { renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
 type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
@@ -1144,7 +1145,7 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
         ? `\n\n- Withheld paths. Never read them, even as a search hit:\n\n${list(collected.withheld)}`
         : "",
       consumerSearch: consumerSearchText(collected.excludes),
-      replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+      replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
 
     const text = renderTemplate("fix-review-lite", template, { slots });

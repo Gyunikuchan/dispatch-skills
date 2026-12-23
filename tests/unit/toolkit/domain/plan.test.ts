@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
-import { writerPlanContext } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { validateDesignTraceability } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
 import {
   isTestPath,
-  lint,
   normalizePlanPath,
-  parsePlan,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-lint.ts";
+import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
+import {
+  writerPlanContext,
   selectTaskBrief,
-  structuralLines,
   taskExecutionSummary,
   taskMapRows,
   taskParts,
-  validateDesignTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
 
 const splitMessage = (action: string, text: string) =>

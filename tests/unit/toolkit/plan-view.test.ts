@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { writerPlanContext } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
+import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
-  parsePlan,
+  writerPlanContext,
   selectTaskBrief,
   taskParts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   taskSection,
   checks,

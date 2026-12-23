@@ -6,10 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { lintContextMap } from "../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import {
-  parsePlan,
-  selectTaskBrief,
-} from "../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
+import { selectTaskBrief } from "../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   familiesIn,
   qualityBar,

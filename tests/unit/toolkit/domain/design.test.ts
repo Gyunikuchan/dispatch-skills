@@ -13,7 +13,7 @@ import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/dom
 import {
   validateSpecTraceability,
   validateDesignTraceability,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/plan-graph.ts";
 import type {
   LintDefect,
   ParsedPlan,
