@@ -258,10 +258,6 @@ export const terminalWorktrees = (
 };
 
 export const taskId = (ctx: HandlerContext) => {
-  if (ctx.args.length !== 1) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
-
   const id = present(ctx.args[0], "the task ID argument");
   const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
   const paths = ownedPaths(plan, id);

@@ -19,7 +19,6 @@ import {
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -44,6 +43,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import type { StubDeps } from "../../helpers/main-with.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 
 const envelopeGuard = withFields({
   ok: flag,
@@ -491,7 +492,7 @@ const repoAt = async (root: string, bind: boolean) => {
       hook?: CliDeps["hook"],
       seedVerification = true,
       gitRun = deps.run,
-      overrides: Partial<CliDeps> = {}
+      overrides: Partial<StubDeps> = {}
     ) => {
       if (args[0] === "worktree" && args[1] === "deliver") {
         seedReviewed();
@@ -504,7 +505,7 @@ const repoAt = async (root: string, bind: boolean) => {
 
       const lines: string[] = [];
 
-      const exit = await main([...withHost(args), "--session", target], {
+      const exit = await mainWith([...withHost(args), "--session", target], {
         ...deps,
         run: gitRun,
         stdout: (line) => {

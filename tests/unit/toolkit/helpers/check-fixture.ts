@@ -7,7 +7,6 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -31,6 +30,8 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import type { StubDeps } from "../../../helpers/main-with.ts";
+import { mainWith } from "../../../helpers/main-with.ts";
 import { gitModel } from "./git-model.ts";
 import { sessionFixture } from "./session.ts";
 
@@ -221,11 +222,11 @@ export const checkRepo = async (
   const exec = async (
     args: string[],
     hook?: CliDeps["hook"],
-    overrides: Partial<CliDeps> = {}
+    overrides: Partial<StubDeps> = {}
   ) => {
     f.lines.length = 0;
 
-    const exit = await main([...args, "--session", f.session], {
+    const exit = await mainWith([...args, "--session", f.session], {
       ...f.deps,
       ...(hook && { hook }),
       ...overrides,

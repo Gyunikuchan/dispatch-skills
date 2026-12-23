@@ -92,7 +92,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { resultFilePattern, ToolError } from "./output.ts";
+import { resultFilePattern } from "./output.ts";
 import {
   binding,
   isAlternativeFix,
@@ -2944,18 +2944,9 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,
-  args,
   deps,
   manifest,
 }: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "diagnostics render takes no positional arguments"
-    );
-  }
-
   if (!diagnosticsEnabled(deps.skillRoot)) {
     return {
       ok: true,

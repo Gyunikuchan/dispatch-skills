@@ -187,14 +187,6 @@ const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
 /** `brief orchestrator --increment`: every value derives from the design session's ledger and bound design, so a refusal writes nothing. */
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
-  if (ctx.args.length > 0) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "brief orchestrator takes no values; pass --increment, and --parent-model-effort where the host does not inherit it"
-    );
-  }
-
   const id = flagText(ctx, "increment");
 
   const parentModelEffort =

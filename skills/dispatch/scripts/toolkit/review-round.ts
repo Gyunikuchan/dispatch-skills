@@ -69,7 +69,7 @@ import {
 } from "./findings.ts";
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
 import { git, gitPaths, readOnlyEnv } from "./git.ts";
-import type { CliDeps, HandlerContext } from "./handler.ts";
+import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
@@ -272,6 +272,7 @@ interface ReviewRoundEnv {
   review: string;
   cap: number;
   roster: Roster & { nativeFirstPlatforms: readonly string[] };
+  nativeFailures: readonly NativeFailure[];
   pins: Pins | null;
   overrides: Overrides;
   /** The one platform that may take `overrides.model`; absent without `--model`. */
@@ -1440,6 +1441,7 @@ const fanOutRound = async (
     deps,
     kind,
     review,
+    nativeFailures,
     pins,
     roster,
     directory,
@@ -1459,8 +1461,6 @@ const fanOutRound = async (
     warningValue,
     ignoredFailureReports,
   } = launch;
-
-  const nativeFailures = ctx.nativeFailures ?? [];
 
   const bound = binding(cache.fold());
   const requestsBySlot = new Map<string, RejectionRequest[]>();

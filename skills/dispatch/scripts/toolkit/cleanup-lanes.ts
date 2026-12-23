@@ -9,7 +9,8 @@ import { isGitObjectId } from "./domain/ids.ts";
 import { isCleanupOwned } from "./evidence.ts";
 import type { CleanupScope } from "./evidence.ts";
 import { splitPaths } from "./git.ts";
-import type { NativeFailure } from "./handler.ts";
+import type { HandlerContext, NativeFailure } from "./handler.ts";
+import { readFailures } from "./input.ts";
 import {
   integrationClosedOrDelivered,
   integrationRecord,
@@ -478,6 +479,28 @@ const cappedReason = ({ attempts }: CleanupLane) => {
 
 const finished = (lane: CleanupLane) =>
   lane.attempts.at(-1)?.state === "settled" || cappedReason(lane) !== undefined;
+
+const LANE_KEY = /^(?:L[1-9]\d*|sweep)@[1-9]\d*$/u;
+
+/** The `--lane-failed` reports of a brief call: `attempt` holds `<lane-id>@<attempt>`. */
+export const readLaneFailures = (ctx: HandlerContext) => {
+  const failures = readFailures(
+    ctx,
+    "lane-failed",
+    "<lane-id>@<attempt>=<reason>",
+    LANE_KEY
+  );
+
+  if (new Set(failures.map(({ attempt }) => attempt)).size < failures.length) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "--lane-failed names a lane attempt twice"
+    );
+  }
+
+  return failures;
+};
 
 /**
  * The one rule that moves attempts. A launched attempt settles on a report with first line `Status: DONE` and a readable count block, and fails on `Status: BLOCKED` or `Status: NEEDS_CONTEXT`; any other state of its report keeps it open. Then each `--lane-failed` key closes the open attempt it names, and a key that names none refuses before any change. Age never closes an attempt, because only the host knows that a worker ended.

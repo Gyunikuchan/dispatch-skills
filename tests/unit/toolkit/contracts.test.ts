@@ -695,6 +695,7 @@ describe("contracts and help call table", () => {
         "check=check run",
         "edit=lint run",
         "fix-review-lite=brief fix-review-lite",
+        "integrate:integration-abandoned=worktree create",
         "note=ledger append",
         "review=review run",
       ]

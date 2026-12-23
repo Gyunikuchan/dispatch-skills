@@ -23,7 +23,7 @@ import {
 import type { Overrides, SlotOutcome } from "./fanout.ts";
 import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readTextPayload } from "./input.ts";
+import { readNativeFailures, readTextPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
@@ -56,6 +56,7 @@ export const delegateStateKey = (input: DelegateKeyInput) => {
 
 export const delegateRun = async (ctx: HandlerContext) => {
   const { session, manifest, values, deps } = ctx;
+  const nativeFailures = readNativeFailures(ctx);
 
   const question = readTextPayload(ctx, {
     positional: "question",
@@ -97,7 +98,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
     );
   }
 
-  const nativeFailures = ctx.nativeFailures ?? [];
   assertHostNotSandboxed(deps, slots, nativeFailures.length > 0);
 
   const digest = delegateStateKey({

@@ -24,6 +24,7 @@ import {
   lintContextMapFile,
 } from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
+import { present } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { binding, rowsOf, validateRecord } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
@@ -509,23 +510,14 @@ const readLintEditFields = (ctx: HandlerContext) => {
   return fields;
 };
 
-/** The `lint run` grammar; its arity refusal quotes it. */
+/** The `lint run` grammar; its positional refusal quotes it. */
 export const LINT_RUN_ARGUMENTS =
   "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json|-> | --class <class> --rationale <text> --affects <id[,id...]> --diff-ref <ref>] [--confirm <quote>] [--fix-review-lite] [--fix] [--cycle <n>]";
 
 // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, edit payload, and brief flag.
 export const lintRun = async (ctx: HandlerContext) => {
-  const { args, manifest, session, deps } = ctx;
-  const [target] = args;
-
-  if (args.length !== 1 || target === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `lint run takes one artifact path. Usage: ${LINT_RUN_ARGUMENTS}`
-    );
-  }
-
+  const { manifest, session, deps } = ctx;
+  const target = present(ctx.args[0], "the artifact argument");
   const fix = ctx.values["fix"] === true;
 
   const kind = documentKind(target);
@@ -642,10 +634,7 @@ export const lintRun = async (ctx: HandlerContext) => {
 
     try {
       // NOTE: pass the process-resolved path so a relative target is not re-resolved against the repository root.
-      rendered = await renderFixReviewLiteBrief({
-        ...ctx,
-        args: [artifactPath],
-      });
+      rendered = await renderFixReviewLiteBrief(ctx, artifactPath);
     } catch (error) {
       throw inStep(error, "fix-review-lite", recorded);
     }

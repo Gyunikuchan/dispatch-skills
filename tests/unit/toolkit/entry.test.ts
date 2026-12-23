@@ -28,7 +28,6 @@ import {
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
-import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   CALL_TABLE_MAX_BYTES,
   SESSION_CONTRACTS,
@@ -37,6 +36,7 @@ import {
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -60,6 +60,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import {
   copyDispatchRulesSources,
   listCaptures,
@@ -1289,7 +1290,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       });
     };
 
-    f.deps.handler = async ({ deps }) => {
+    const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "opencode",
         {
@@ -1313,9 +1314,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     };
 
     assert.equal(
-      await toolkitMain(
+      await mainWith(
         ["delegate", "run", "--session", f.session, "--host", "opencode"],
-        f.deps
+        { ...f.deps, handler }
       ),
       0
     );

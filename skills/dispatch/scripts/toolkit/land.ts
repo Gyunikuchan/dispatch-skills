@@ -164,13 +164,7 @@ const landTask = async (
 };
 
 const taskList = (ctx: HandlerContext) => {
-  const [list] = ctx.args;
-
-  if (ctx.args.length !== 1 || list === undefined) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
-
-  const ids = list
+  const ids = present(ctx.args[0], "the task ID argument")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);

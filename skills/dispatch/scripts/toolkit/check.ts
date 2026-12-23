@@ -15,7 +15,7 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { refuse, summaryWithItems, ToolError } from "./output.ts";
+import { refuse, summaryWithItems } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -327,11 +327,7 @@ const checkRunResult = (state: RunState) => {
 
 /** Runs every plan check once on the integration checkout, in plan order, and keeps going after a failure: the host needs every failed command, and a waiver excuses one command only. */
 export const checkRun = async (ctx: HandlerContext) => {
-  const { session, manifest, deps, values, args } = ctx;
-
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "check run takes only options");
-  }
+  const { session, manifest, deps, values } = ctx;
 
   const fold = foldLedger(session);
   const { checks } = loadPlan(fold, manifest);

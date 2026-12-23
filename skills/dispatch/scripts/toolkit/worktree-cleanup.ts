@@ -28,7 +28,7 @@ import {
   taskIntegrated,
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger-append.ts";
-import { ToolError, capSummary, result } from "./output.ts";
+import { capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import {
   integrationTerminal,
@@ -289,12 +289,8 @@ const probeWorktreeMove = (cwd: string) => {
   }
 };
 
-export const cleanup = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "cleanup takes no task");
-  }
-
-  return await withPostFold(
+export const cleanup = async (ctx: HandlerContext) =>
+  await withPostFold(
     ctx.session,
     ctx.deps,
     // oxlint-disable-next-line eslint/complexity -- cleanup branches per registered worktree, recovery path, and boundary containment.
@@ -1159,4 +1155,3 @@ export const cleanup = async (ctx: HandlerContext) => {
         : result(value);
     }
   );
-};

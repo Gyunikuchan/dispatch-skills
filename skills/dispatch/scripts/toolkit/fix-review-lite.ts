@@ -1187,19 +1187,10 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
 };
 
 /** Renders the brief of one plan or design artifact. */
-export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
-  const [target] = ctx.args;
-
-  if (ctx.args.length !== 1 || target === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "One plan or design artifact path is required"
-    );
-  }
-
-  return await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
-};
+export const renderFixReviewLiteBrief = async (
+  ctx: HandlerContext,
+  target: string
+) => await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
 
 /** The oldest owed lite review: a sync review, else the code, plan or design review that `owedLite` names. Reads files only, so a refusal writes nothing. */
 const owedReview = (ctx: HandlerContext, fold: Fold) => {
@@ -1408,14 +1399,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 };
 
 export const renderLiteReview = async (ctx: HandlerContext) => {
-  if (ctx.args.length > 1) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "At most one plan or design artifact path or code review ID is accepted"
-    );
-  }
-
   const [target] = ctx.args;
 
   if (ctx.values["skip"] === true) {
@@ -1459,5 +1442,5 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
     );
   }
 
-  return await renderFixReviewLiteBrief(ctx);
+  return await renderFixReviewLiteBrief(ctx, target);
 };

@@ -1902,11 +1902,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 };
 
 export const statusShow = async (ctx: HandlerContext) => {
-  const { session, manifest, args, deps } = ctx;
-
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "status takes no arguments");
-  }
+  const { session, manifest, deps } = ctx;
 
   if (ctx.values["resume"] === true) {
     const result = await resumeStatus(ctx);

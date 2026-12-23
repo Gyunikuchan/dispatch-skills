@@ -22,7 +22,7 @@ import type { OwedRoundResult } from "./fix-review-lite.ts";
 import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
 import { git } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
+import { readJsonPayload, readNativeFailures } from "./input.ts";
 import { assertHandWritten, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
@@ -222,16 +222,7 @@ export const requestedReviewKind = (
 const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const { session, manifest, deps } = ctx;
 
-  if (ctx.args.length !== 1) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `One review target is required: ${
-        CODE_TARGETS
-      }; plan and design targets are artifact paths`
-    );
-  }
-
+  const nativeFailures = readNativeFailures(ctx);
   const requested = present(ctx.args[0], "the review target");
 
   const requestedKind = requestedReviewKind(ctx.values, ctx.args);
@@ -374,7 +365,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const cap = roster.rounds;
 
-  const nativeFailures = ctx.nativeFailures ?? [];
   assertHostNotSandboxed(deps, roster, nativeFailures.length > 0);
 
   if (cache.rejections().some((state) => state.state === "escalated")) {
@@ -407,6 +397,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         review,
         cap,
         roster,
+        nativeFailures,
         pins,
         overrides,
         modelPlatform,

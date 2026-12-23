@@ -881,10 +881,6 @@ const deliverOnce = async (
 };
 
 export const deliver = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "deliver takes no task");
-  }
-
   const message = readTextPayload(ctx, {
     fileFlag: "commit",
     inlineFlag: "message",
@@ -900,10 +896,6 @@ export const deliver = async (ctx: HandlerContext) => {
 
 export const close = async (ctx: HandlerContext) => {
   const why = readRequiredReason(ctx);
-
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "close takes no task");
-  }
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     await tx.append({

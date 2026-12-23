@@ -26,6 +26,7 @@ import {
   currentReports,
   launchWave,
   noLaneManifest,
+  readLaneFailures,
   writeLaneManifest,
 } from "./cleanup-lanes.ts";
 import type { LaneLaunch } from "./cleanup-lanes.ts";
@@ -194,6 +195,8 @@ const skipReason = (paths: readonly string[]) =>
   paths.every((file) => isDocPath(file)) ? "doc-only" : "no-test-paths";
 
 export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
+  const laneFailures = readLaneFailures(ctx);
+
   const given = readGivenBriefValues(
     ctx,
     "test-cleanup values",
@@ -214,7 +217,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 
   // A diff with no test, support or declared `Test paths:` path has no test to clean, so it skips like a doc-only diff.
   if (testTouchedPaths(paths, scope).length === 0) {
-    if ((ctx.laneFailures?.length ?? 0) > 0) {
+    if (laneFailures.length > 0) {
       throw noLaneManifest();
     }
 
@@ -265,7 +268,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     ctx.deps,
     delta,
     scope,
-    ctx.laneFailures ?? []
+    laneFailures
   );
 
   // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.

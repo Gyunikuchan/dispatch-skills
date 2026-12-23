@@ -29,6 +29,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
 
@@ -152,7 +153,7 @@ const bound = async () => {
   const step = async (task: string) => {
     f.lines.length = 0;
 
-    const exit = await main(
+    const exit = await mainWith(
       ["worktree", "land", task, "--session", f.session],
       {
         ...f.deps,

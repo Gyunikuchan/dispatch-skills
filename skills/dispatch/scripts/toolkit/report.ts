@@ -788,14 +788,6 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
 };
 
 export const reportRender = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "report render takes no positional arguments"
-    );
-  }
-
   const fold = foldLedger(ctx.session);
 
   if (binding(fold)?.plan === undefined) {
@@ -888,14 +880,6 @@ const refusal = (snapshot: Snapshot) => {
 };
 
 export const reportComplete = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "report complete takes no positional arguments"
-    );
-  }
-
   const captured = await withLedger(ctx.session, ctx.deps, async (tx) => {
     const snapshot = await capture(ctx, tx.fold);
 

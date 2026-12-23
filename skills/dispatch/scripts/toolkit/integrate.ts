@@ -137,10 +137,6 @@ const readBoundPlan = (ctx: HandlerContext, fold: Fold) => {
 };
 
 const task = (ctx: HandlerContext) => {
-  if (ctx.args.length !== 1) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
-
   const id = present(ctx.args[0], "the task ID argument");
   taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
 
@@ -431,10 +427,6 @@ export const continueIntegration = async (ctx: HandlerContext) => {
 };
 
 export const commit = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "commit takes no task");
-  }
-
   const hasReviewFix =
     ctx.values["review-fix"] !== undefined ||
     ctx.values["review-fix-json"] !== undefined;

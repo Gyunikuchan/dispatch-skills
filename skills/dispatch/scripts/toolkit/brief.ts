@@ -33,7 +33,7 @@ import type { HandlerContext } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
-import { textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -262,11 +262,7 @@ const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
 
 /** `reserve` leaves summary room for text the caller appends. */
 const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
-  const [task] = ctx.args;
-
-  if (ctx.args.length !== 1 || task === undefined) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
+  const task = present(ctx.args[0], "the task ID argument");
 
   const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
     const gates = writerBriefGates(tx.fold, ctx, task);

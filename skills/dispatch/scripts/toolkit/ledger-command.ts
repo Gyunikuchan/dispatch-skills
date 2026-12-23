@@ -199,15 +199,7 @@ export const ledgerAppend = async ({
 };
 
 // oxlint-disable-next-line eslint/require-await -- handlers return a promise; the query path is synchronous.
-export const ledgerQuery = async ({
-  session,
-  values,
-  args,
-}: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "query takes only filters");
-  }
-
+export const ledgerQuery = async ({ session, values }: HandlerContext) => {
   const fold = foldLedger(session);
 
   const value = queryLedger(fold, {
