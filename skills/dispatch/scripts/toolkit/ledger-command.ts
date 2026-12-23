@@ -112,10 +112,7 @@ export const ledgerAppend = async ({
     return {
       ok: true,
       value,
-      summary: warnedSummary(
-        `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`,
-        value.warnings ?? []
-      ),
+      summary: `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`,
       exit: 0,
       postFold,
     };

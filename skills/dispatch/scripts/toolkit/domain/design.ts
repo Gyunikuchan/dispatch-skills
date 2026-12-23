@@ -11,7 +11,7 @@ import {
   INCREMENT_ID_SOURCE,
   isIncrementId,
   namesIncrement,
-  REQ_ID_SOURCE,
+  requirementRefs,
 } from "./ids.ts";
 import {
   CODE_SPAN,
@@ -23,11 +23,6 @@ import {
 import type { StructuralLine } from "./markdown-structure.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import type { DesignIncrement, ParsedDesign } from "./types.ts";
-
-const REQUIREMENT_REF = new RegExp(String.raw`\b${REQ_ID_SOURCE}\b`, "gu");
-
-const requirementRefs = (text: string): readonly string[] =>
-  text.match(REQUIREMENT_REF) ?? [];
 
 // NOTE: every design code blocks except these presentation notices, so a bad design is withheld.
 const lint = linter({

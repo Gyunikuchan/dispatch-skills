@@ -12,7 +12,7 @@ import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
 /** The argv and stdin a payload reader reads; a full handler context satisfies it. */
-export interface PayloadInput {
+interface PayloadInput {
   readonly args: HandlerContext["args"];
   readonly values: HandlerContext["values"];
   readonly deps: Pick<CliDeps, "readStdin">;
@@ -76,14 +76,14 @@ export interface DirectFieldSpec {
   readonly list?: true;
 }
 
-export interface TextPayloadSpec {
+interface TextPayloadSpec {
   readonly positional?: string;
   readonly fileFlag?: string;
   readonly inlineFlag?: string;
   readonly label: string;
 }
 
-export type JsonPayloadSpec = TextPayloadSpec & {
+type JsonPayloadSpec = TextPayloadSpec & {
   readonly direct?: readonly DirectFieldSpec[];
   readonly optional?: boolean;
   /** Appended to the unreadable-file refusal; malformed JSON keeps its own message. */

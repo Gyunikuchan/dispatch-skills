@@ -10,6 +10,7 @@ import type { Manifest } from "../lib/session.ts";
 import {
   actionContract,
   checkFlagScope,
+  checkPositionals,
   FLAG_GRAMMAR,
   HOST_SCOPE,
   hostRequired,
@@ -224,14 +225,7 @@ export const runAction = async (
       phases = loadPhases(configRootOf(resolvedDeps));
     }
 
-    const { positionals } = contract;
-
-    if (
-      positionals &&
-      (args.length < positionals.min || args.length > positionals.max)
-    ) {
-      throw new ToolError(1, "invalid-input", positionals.refusal);
-    }
+    checkPositionals(contract, args);
 
     outcome = await contract.handler({
       session,

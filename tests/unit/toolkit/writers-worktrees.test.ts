@@ -246,7 +246,7 @@ describe("toolkit writer worktrees with a brief", () => {
     launch: numeric,
     path: text,
     briefPath: text,
-    brief: withFields({ path: text, task: text, launch: numeric }),
+    brief: withFields({ briefPath: text, task: text, launch: numeric }),
   });
 
   it("creates the worktree, renders its brief and returns briefPath in one call", async (t) => {
@@ -263,7 +263,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const value = narrow(made.value, isCreated);
 
     assert.equal(value.launch, 1);
-    assert.equal(value.briefPath, value.brief.path);
+    assert.equal(value.briefPath, value.brief.briefPath);
     assert.equal(path.basename(value.briefPath), "T1-1.md");
     assert.equal(fs.existsSync(value.briefPath), true);
     assert.equal(fs.existsSync(launchPath(r)), true);

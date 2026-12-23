@@ -22,6 +22,7 @@ import { approvalChain } from "./gates.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout } from "./integration-state.ts";
 import { currentHashes } from "./ledger.ts";
+import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
@@ -89,16 +90,12 @@ const checkCorrection = (
   }
 
   const { subject } = data;
-  const parsed = parseReviewSubject(subject);
 
-  // The review charset has no separator or leading dot, so the file stays inside the session reviews; `..` is refused by name.
-  if (parsed === null || parsed.review.includes("..")) {
-    refuseCorrection(
-      "data.subject must be review:<review>:R<n>-F<nnn>, with no `..` in the review name"
-    );
-  }
-
-  const { review, finding: id, round } = parsed;
+  const {
+    review,
+    finding: id,
+    round,
+  } = present(parseReviewSubject(subject), "review subject of a correction");
 
   const finding = storedFindings(session, review, round)?.findings.find(
     (row) => row.id === id

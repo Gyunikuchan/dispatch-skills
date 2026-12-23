@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
@@ -147,6 +148,24 @@ describe("severity corrections through the CLI", () => {
           ["degrades", "realistic"],
         ]
       );
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  test("correction recorded: a finding of a range code review", async () => {
+    const h = correctionHarness();
+    const review = reviewId("code", "main..HEAD", "series");
+
+    try {
+      await h.ready();
+      h.seed(review, [SHOULD_FINDING]);
+
+      const { exit, output } = await h.ruling(`review:${review}:R1-F001`, {
+        impact: "blocks",
+      });
+
+      assert.equal(exit, 0, output.summary);
     } finally {
       h.cleanup();
     }

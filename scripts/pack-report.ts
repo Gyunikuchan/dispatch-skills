@@ -112,32 +112,26 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
       name: "explorer-pre-spec",
       worktree: layout.integration,
       render: async () =>
-        await brief(
-          [
-            "brief",
-            "explorer",
-            ...toolkitValues({
-              objective,
-              questions,
-              outputPath: path.join(layout.repo, preSpecMapFile),
-            }),
-          ],
-          "briefPath"
-        ),
+        await brief([
+          "brief",
+          "explorer",
+          ...toolkitValues({
+            objective,
+            questions,
+            outputPath: path.join(layout.repo, preSpecMapFile),
+          }),
+        ]),
     },
     {
       name: "explorer-research-solo",
       worktree: layout.integration,
       render: async () =>
-        await brief(
-          [
-            "brief",
-            "explorer",
-            ...toolkitValues({ objective, questions }),
-            "--solo",
-          ],
-          "briefPath"
-        ),
+        await brief([
+          "brief",
+          "explorer",
+          ...toolkitValues({ objective, questions }),
+          "--solo",
+        ]),
     },
     {
       name: "review-plan-native",
