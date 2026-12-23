@@ -15,11 +15,9 @@ import { orchestratorFor } from "../skills/dispatch/scripts/lib/platform.ts";
 import {
   formatCost,
   resolvePricing,
+  costRangeOf,
 } from "../skills/dispatch/scripts/lib/pricing.ts";
-import type {
-  CostReason,
-  Pricer,
-} from "../skills/dispatch/scripts/lib/pricing.ts";
+import type { Pricer } from "../skills/dispatch/scripts/lib/pricing.ts";
 import {
   statePath,
   stateRel,
@@ -35,7 +33,9 @@ import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.t
 import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import type { CostCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
 import { costCoverage } from "../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
+import { defined } from "../skills/dispatch/scripts/toolkit/domain/defined.ts";
 import { reviewKey } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { formatDuration } from "../skills/dispatch/scripts/toolkit/domain/format.ts";
@@ -44,6 +44,7 @@ import {
   isGitObjectId,
 } from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
+import { pricedRunsOf } from "../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
 import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -105,8 +106,6 @@ export interface PerRound {
   hostTokens?: number;
   hostTurns?: number;
 }
-
-type CostCoverage = ReturnType<typeof costCoverage>;
 
 type VerificationState = (typeof CRITERION_STATES)[number];
 
@@ -1076,10 +1075,9 @@ const measureSide = (
     phase.wallMs === undefined ? [] : [phase.wallMs]
   );
 
-  const { total, priced, unpriced, coverage, rateBasis } = costCoverage(
-    [facts],
-    pricer
-  );
+  const pricedRuns = pricedRunsOf([facts], pricer);
+  const cover = costCoverage(pricedRuns, pricer);
+  const { total, priced, unpriced, coverage, rateBasis } = cover;
 
   // Host-role notes only: a subagent note marks cost partial but leaves the host-token cell unflagged.
   const hostRoleNotes = Object.keys(host.notes?.host ?? {}).toSorted();
@@ -1184,7 +1182,7 @@ const measureSide = (
     byReview[row.review] = (byReview[row.review] ?? 0) + 1;
   }
 
-  const efficiency = runEvidenceOf(facts, pricer);
+  const efficiency = runEvidenceOf(defined(pricedRuns[0]), pricer, cover);
 
   const verification = verificationOf(folder, side.reportComplete);
 
@@ -1220,8 +1218,7 @@ const measureSide = (
     perRound,
     denials,
     cost: {
-      low: total.low,
-      high: total.high,
+      ...costRangeOf(total),
       priced: total.priced,
       reasons: coverage.reasons,
       partial: coverage.partial,
@@ -1454,16 +1451,8 @@ const denialText = (side: SideResult) => {
     : `${denials.config} / ${denials.hook} / ${denials.other}`;
 };
 
-const costText = (side: SideResult) => {
-  const text = formatCost({
-    low: side.cost.low,
-    high: side.cost.high,
-    priced: side.cost.priced,
-    reasons: new Set<CostReason>(),
-  });
-
-  return side.cost.partial && side.cost.priced ? `${text} (partial)` : text;
-};
+const costText = ({ cost }: SideResult) =>
+  cost.priced ? withPartial(formatCost(cost), cost.partial) : "—";
 
 const labels = (values: readonly (string | null)[], fallback: string) =>
   values.map((value) => value ?? fallback).join(", ") || "—";
@@ -1586,7 +1575,7 @@ export const renderComparison = (comparison: Comparison) => {
           Object.entries(recovery.byCause)
             .map(
               ([cause, { count, cost }]) =>
-                `${cause} ${count} (${cost ? withPartial(formatCost({ ...cost, priced: true, reasons: new Set() }), cost.partial) : "unavailable"})`
+                `${cause} ${count} (${cost ? withPartial(formatCost(cost), cost.partial) : "unavailable"})`
             )
             .join(" · ") || "—"
       ),

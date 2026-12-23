@@ -1,11 +1,12 @@
 import { hasText } from "../../lib/json.ts";
 import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
-import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
+import type { Cost, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
   STAGE_ORDER,
   splitUsageKey,
   withoutActivity,
+  MAX_RESPONSE_AGENTS,
 } from "../../lib/usage/rows.ts";
 import type {
   CacheRebuilds,
@@ -19,7 +20,6 @@ import {
   isSessionDelegate,
 } from "./diagnostics-facts.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { midOf } from "./diagnostics-heuristics.ts";
 import type { RatioValue, RoleLabel } from "./diagnostics-types.ts";
 import type {
   DelegateResponseFacts,
@@ -32,8 +32,9 @@ import {
   UNAVAILABLE_RATIO,
   countOf,
   exactOf,
+  midOrNone,
 } from "./report-values.ts";
-import { billedTokens, measured } from "./usage-math.ts";
+import { billedTokens, measured, isLaunchedCli } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 
 /** The launches with an unrecorded step among the rows, each counted once however many rows it has. */
@@ -134,8 +135,8 @@ export interface Unit {
   agent?: string;
   /** A call of the advisor model inside its parent agent's turn; the unit keeps its parent's role and tier. */
   advisor?: true;
-  /** One object per delegate launch, shared by its units; absent on a host or subagent unit. */
-  launch?: object;
+  /** The launch a delegate unit belongs to; absent on a host or subagent unit. */
+  launch?: InvocationFacts;
   /** The run prefix of a host or subagent unit, which keeps unlabelled agents of two runs apart. */
   runPrefix?: string;
   /** Absent when the records cannot show rebuilds. */
@@ -168,18 +169,14 @@ export const priceUnitFor = (
   usage: ModelUsage | undefined,
   inOutput: boolean | undefined,
   onDate: string | undefined
-) => {
+): Cost => {
   if (usage && model !== DASH) {
     return pricer.price(model, usage, inOutput, onDate);
   }
 
   return {
-    low: 0,
-    high: 0,
     priced: false,
-    reasons: new Set<CostReason>([
-      usage === undefined ? "no usage" : "unpriced model",
-    ]),
+    reasons: new Set([usage === undefined ? "no usage" : "unpriced model"]),
   };
 };
 
@@ -264,16 +261,13 @@ export const invocationUnits = (
     responses?: readonly DelegateResponseFacts[];
   },
   stage: string,
-  phase: string | undefined,
   pricer: Pricer | undefined,
-  onDate: string | undefined,
-  agent?: string
+  onDate: string | undefined
 ) => {
   const out: Unit[] = [];
   const { usage } = i;
   const effort = i.effort ?? DASH;
   const unrecorded = unrecordedMarkOf(i);
-  const launch = {};
 
   const unit = (
     model: string,
@@ -286,16 +280,13 @@ export const invocationUnits = (
 
     return {
       platform: i.platform,
-      ...opt("phase", phase),
       stage,
       role: "delegate",
-      launch,
       model,
       effort: effortName,
       configured,
       ...(cleanPart && { usage: cleanPart }),
       ...opt("dispatchRole", i.dispatchRole),
-      ...opt("agent", agent),
       ...(!(usage?.reasoningInOutput === undefined) && {
         reasoningInOutput: usage.reasoningInOutput,
       }),
@@ -350,25 +341,6 @@ export const invocationUnits = (
   return out;
 };
 
-/** The summed cost of a launched invocation; `undefined` unless it yields at least one unit and every unit is priced. */
-export const pricedCostOf = (
-  run: RunFacts,
-  i: InvocationFacts,
-  pricer: Pricer
-) => {
-  const costs = invocationUnits(
-    { ...i, usage: measured(i) },
-    stageForPhase(run, i.phase),
-    i.phase,
-    pricer,
-    run.startedAt
-  ).map((u) => u.cost);
-
-  return costs.length > 0 && costs.every((c) => c?.priced === true)
-    ? sumCost(costs.filter((c) => c !== undefined))
-    : undefined;
-};
-
 /** The label prefix that keeps the same agent label of different runs apart; empty for a single run. */
 export const runPrefixOf = (index: number, runCount: number) =>
   runCount > 1 ? `run ${index + 1} ` : "";
@@ -408,71 +380,99 @@ const hostUnitOf = (
   cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
 });
 
+/** The label of each agent of a run that has responses, in first-seen order; the agents past the label cap have none. */
+export const agentLabelsOf = (run: RunFacts) => {
+  const labels = new Map<string, string>();
+  // NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all labels together.
+  const ordinals = new Map<string, number>();
+  const unlabelled = new Set<string>();
+
+  const responses: readonly { agent?: string; role: string }[] = [
+    ...(run.hostUsages ?? []).flatMap((record) => record.responses ?? []),
+    ...run.invocations
+      .filter(isLaunchedCli)
+      .flatMap((launch) => launch.responses ?? []),
+  ];
+
+  for (const { agent, role } of responses) {
+    if (!hasText(agent) || labels.has(agent)) {
+      continue;
+    }
+
+    if (labels.size >= MAX_RESPONSE_AGENTS) {
+      unlabelled.add(agent);
+      continue;
+    }
+
+    const prefix = agent.startsWith(DELEGATE_CHILD_PREFIX)
+      ? "delegate-child"
+      : role;
+
+    const ordinal = (ordinals.get(prefix) ?? 0) + 1;
+
+    ordinals.set(prefix, ordinal);
+    labels.set(agent, `${prefix}-${ordinal}`);
+  }
+
+  return { labels, unlabelled: unlabelled.size };
+};
+
 /** The units of one run; its agent labels carry the run prefix of a multi-run report. */
 export const unitsOf = (
   run: RunFacts,
   pricer: Pricer | undefined,
   runPrefix = ""
-) => {
-  const out: Unit[] = [];
-  // NOTE: An invocation gets the label `registerResponse` gives its first non-child response: `<role>-<n>` in first-seen order per role, one label for every unit of the invocation.
-  const labels = new Map<string, string>();
-  const ordinals = new Map<string, number>();
+): Unit[] => {
+  const { labels } = agentLabelsOf(run);
 
-  for (const record of run.hostUsages ?? []) {
-    out.push(
-      ...record.rows.map((h) =>
-        hostUnitOf(record.platform ?? DASH, h, pricer, run, runPrefix)
-      )
-    );
-  }
+  const hostUnits = (run.hostUsages ?? []).flatMap((record) =>
+    record.rows.map((h) =>
+      hostUnitOf(record.platform ?? DASH, h, pricer, run, runPrefix)
+    )
+  );
 
-  for (const i of run.invocations) {
-    if (i.surface !== "cli" || !i.launched) {
-      continue;
-    }
+  const delegateUnits = run.invocations
+    .filter(isLaunchedCli)
+    .flatMap((launch) => {
+      const agent = launch.responses?.find(
+        (r) => hasText(r.agent) && !r.agent.startsWith(DELEGATE_CHILD_PREFIX)
+      )?.agent;
 
-    const named = i.responses?.find(
-      (r) => hasText(r.agent) && !r.agent.startsWith(DELEGATE_CHILD_PREFIX)
-    );
+      const label = agent === undefined ? undefined : labels.get(agent);
 
-    let label: string | undefined;
-
-    if (named?.agent !== undefined) {
-      const ordinal = (ordinals.get(named.role) ?? 0) + 1;
-
-      label = labels.get(named.agent);
-
-      if (label === undefined) {
-        label = `${named.role}-${ordinal}`;
-        labels.set(named.agent, label);
-        ordinals.set(named.role, ordinal);
-      }
-    }
-
-    out.push(
-      ...invocationUnits(
-        { ...i, usage: measured(i) },
-        stageForPhase(run, i.phase),
-        i.phase,
+      return invocationUnits(
+        launch,
+        stageForPhase(run, launch.phase),
         pricer,
-        run.startedAt,
-        label === undefined ? undefined : `${runPrefix}${label}`
-      )
-    );
-  }
+        run.startedAt
+      ).map((unit) => ({
+        ...unit,
+        phase: launch.phase,
+        launch,
+        ...(label !== undefined && { agent: `${runPrefix}${label}` }),
+      }));
+    });
 
-  return out;
+  return [...hostUnits, ...delegateUnits];
 };
 
-/** Each run's units, with agent labels qualified by run as the agent table prints them. */
-export const runUnitsOf = (
+/** A run, its units and their summed cost; each launch is priced once here. */
+export interface PricedRun {
+  run: RunFacts;
+  units: readonly Unit[];
+  total: Cost;
+}
+
+/** Agent labels are qualified by run, as the agent table prints them. */
+export const pricedRunsOf = (
   runs: readonly RunFacts[],
   pricer: Pricer | undefined
-) =>
-  runs.map((run, index) =>
-    unitsOf(run, pricer, runPrefixOf(index, runs.length))
-  );
+): PricedRun[] =>
+  runs.map((run, index) => {
+    const units = unitsOf(run, pricer, runPrefixOf(index, runs.length));
+
+    return { run, units, total: sumCost(costsOf(units)) };
+  });
 
 /** Unified turn rows across host, subagents, delegates, and delegate-child responses without duplicating cost/tokens. */
 // oxlint-disable-next-line eslint/complexity -- rows branch per unit usage, response role and coverage.
@@ -491,11 +491,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   }));
 
   for (const i of run.invocations) {
-    if (
-      i.surface !== "cli" ||
-      !i.launched ||
-      (i.responses?.length ?? 0) === 0
-    ) {
+    if (!isLaunchedCli(i)) {
       continue;
     }
 
@@ -573,7 +569,7 @@ export const computeShares = (
     hasPriced ? g.cost.priced : g.hasUsage;
 
   const total = hasPriced
-    ? groups.filter((g) => g.cost.priced).reduce((n, g) => n + midOf(g.cost), 0)
+    ? groups.reduce((n, g) => n + (midOrNone(g.cost) ?? 0), 0)
     : groups.reduce((n, g) => n + g.tokens, 0);
 
   if (total === 0) {
@@ -586,7 +582,7 @@ export const computeShares = (
     shareable.map((i) => {
       const group = defined(groups[i]);
 
-      return ((hasPriced ? midOf(group.cost) : group.tokens) / total) * 100;
+      return ((midOrNone(group.cost) ?? group.tokens) / total) * 100;
     })
   );
 

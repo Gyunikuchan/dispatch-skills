@@ -673,9 +673,7 @@ const sessionsLabel = (folders: string[]) => {
 };
 
 const costCell = (cost: CostRange | null) =>
-  formatCost(
-    cost === null ? undefined : { ...cost, priced: true, reasons: new Set() }
-  );
+  cost === null ? DASH : formatCost(cost);
 
 const elapsedCell = (elapsed: RunRow["elapsed"]) =>
   elapsed === null

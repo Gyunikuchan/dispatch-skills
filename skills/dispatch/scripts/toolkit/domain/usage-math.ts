@@ -61,8 +61,12 @@ export const uncached = (
   u.output +
   (reasoningInOutput === false ? (u.reasoning ?? 0) : 0);
 
+/** A launch of a platform CLI; a native reviewer run and a skipped attempt have no usage of their own. */
+export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
+  surface === "cli" && launched;
+
 export const measured = (i: InvocationFacts) =>
-  i.surface !== "cli" || !i.launched ? undefined : i.usage;
+  isLaunchedCli(i) ? i.usage : undefined;
 
 /** Tokens a row bills: reasoning adds to the total only when the platform counts it apart from output. */
 export const billedTokens = (u: Counters, reasoningInOutput?: boolean) =>

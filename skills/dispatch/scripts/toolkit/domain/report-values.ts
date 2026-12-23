@@ -1,7 +1,6 @@
 import { hasText } from "../../lib/json.ts";
-import type { Cost } from "../../lib/pricing.ts";
+import type { Cost, CostRange } from "../../lib/pricing.ts";
 import type { ResponseCoverage } from "../../lib/usage/rows.ts";
-import { midOf } from "./diagnostics-heuristics.ts";
 import type {
   CostValue,
   CountValue,
@@ -83,7 +82,9 @@ export const shareValueOf = (share: number | typeof NA | null): CountValue => {
   return share === null ? UNAVAILABLE_COUNT : { state: "exact", value: share };
 };
 
-/** A cost cell's value: the priced range, or `unavailable` where `formatCost` prints `—`. */
+export const midOf = (cost: CostRange) => (cost.low + cost.high) / 2;
+
+/** A cost cell's value: the priced range, or `unavailable` where the cell prints `—`. */
 export const costValueOf = (cost: Cost | undefined): CostValue =>
   cost?.priced === true
     ? { low: cost.low, high: cost.high }

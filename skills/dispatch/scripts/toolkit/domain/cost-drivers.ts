@@ -1,7 +1,6 @@
 import { sumCost } from "../../lib/pricing.ts";
-import type { Cost, CostReason } from "../../lib/pricing.ts";
+import type { Cost } from "../../lib/pricing.ts";
 import { defined } from "./defined.ts";
-import { midOf } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CostDriverGroupValues,
@@ -16,6 +15,8 @@ import {
   countOf,
   shareValueOf,
   tokenCountOf,
+  midOrNone,
+  midOf,
 } from "./report-values.ts";
 import { TIERS, tierOf } from "./report-vocabulary.ts";
 import {
@@ -81,12 +82,12 @@ export const rebuildTotalOf = (units: readonly Unit[]) => {
         longestWaitMs: Math.max(...tallies.map((t) => t.longestWaitMs)),
         cost:
           count === 0
-            ? {
+            ? ({
                 low: 0,
                 high: 0,
                 priced: true,
-                reasons: new Set<CostReason>(),
-              }
+                reasons: new Set(),
+              } satisfies Cost)
             : sumCost(units.flatMap((u) => u.rebuildCost ?? [])),
       };
 };
@@ -140,22 +141,24 @@ const driverOf = (key: string, units: Unit[]) => {
 /** The rebuild cost of one run and the host or subagent that paid most of it; only host units hold a tally. */
 export const rebuildContextOf = (units: readonly Unit[]) => {
   const own = units.filter((u) => u.rebuilds !== undefined);
-  const cost = rebuildTotalOf(own)?.cost;
+  const total = rebuildTotalOf(own)?.cost;
 
   const [top] = [...unitsBy(own, driverKeyOf).values()]
     .flatMap((agentUnits) => {
-      const total = rebuildTotalOf(agentUnits);
       const first = defined(agentUnits[0]);
+      const tally = rebuildTotalOf(agentUnits);
 
-      return total?.cost.priced === true ? [{ first, ...total }] : [];
+      return tally?.cost.priced === true
+        ? [{ first, ...tally, cost: tally.cost }]
+        : [];
     })
     .toSorted((a, b) => midOf(b.cost) - midOf(a.cost));
 
-  return cost === undefined || top === undefined
+  return total?.priced !== true || top === undefined
     ? {}
     : {
         rebuild: {
-          cost,
+          cost: total,
           agent: {
             id: agentNameOf(top.first),
             dispatchRole: roleLabelOf(top.first),
@@ -180,7 +183,10 @@ const rankByCost = <
   const ordered = [
     ...entries
       .filter((g) => g.cost.priced)
-      .toSorted((a, b) => midOf(b.cost) - midOf(a.cost) || byTokens(a, b)),
+      .toSorted(
+        (a, b) =>
+          (midOrNone(b.cost) ?? 0) - (midOrNone(a.cost) ?? 0) || byTokens(a, b)
+      ),
     ...entries.filter((g) => !g.cost.priced).toSorted(byTokens),
   ];
 
@@ -230,6 +236,17 @@ const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
 
     return { driver: g.driver, value };
   });
+};
+
+const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
+  const parts = cost.priced ? cost.parts : undefined;
+
+  return {
+    input: costPartOf(parts?.input),
+    cacheWrite: costPartOf(parts?.cacheWrite),
+    cacheRead: costPartOf(parts?.cacheRead),
+    output: costPartOf(parts?.output),
+  };
 };
 
 /** Every cost driver, ranked by cost with unpriced drivers last by tokens, plus the rows the table prints: all of up to `driversAll` drivers, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
@@ -314,12 +331,7 @@ export const costDriversOf = (units: readonly Unit[]) => {
       tiers: g.tiers,
       launches: g.launches,
       cost: costValueOf(g.cost),
-      parts: {
-        input: costPartOf(g.cost.parts?.input),
-        cacheWrite: costPartOf(g.cost.parts?.cacheWrite),
-        cacheRead: costPartOf(g.cost.parts?.cacheRead),
-        output: costPartOf(g.cost.parts?.output),
-      },
+      parts: partValuesOf(g.cost),
       share: shareValueOf(shares[idx] ?? null),
       cumulativeShare: shareValueOf(cumulative[idx] ?? null),
       tokens: tokenCountOf(g),

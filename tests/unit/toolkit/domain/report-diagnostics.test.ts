@@ -5,7 +5,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import type {
+  Pricer,
+  PricedCost,
+} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type {
   HostResponseAggregate,
@@ -5333,6 +5336,13 @@ test("no-label count: native and delegate identities above the label cap count t
   );
 
   assert.deepEqual(whole(model).agents.noLabel, { state: "exact", value: 4 });
+  // A cost driver never names a label that the agent table does not have.
+  assert.deepEqual(
+    whole(model).costDrivers.flatMap((driver) =>
+      driver.groups.flatMap((g) => (g.role === "delegate" ? [g.agent] : []))
+    ),
+    ["—"]
+  );
 });
 
 test("no-label count: a host read that dropped agents makes the count a lower bound of its unmeasured record", () => {
@@ -8321,11 +8331,11 @@ test("the agent table shows tokens, cache hit and LLM turns, and a delegate row 
 
 // SECTION: Ranked findings, cache rebuild finding, and short phases
 
-const usd = (value: number) => ({
+const usd = (value: number): PricedCost => ({
   low: value,
   high: value,
   priced: true,
-  reasons: new Set<never>(),
+  reasons: new Set(),
 });
 
 const rebuildFindings = (total: number, cost: number) =>

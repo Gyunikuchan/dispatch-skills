@@ -21,6 +21,7 @@ import {
 } from "./domain/report.ts";
 import { isOmittedRating, SEVERITIES } from "./domain/severity.ts";
 import type { Severity } from "./domain/types.ts";
+import { isLaunchedCli } from "./domain/usage-math.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
@@ -71,8 +72,7 @@ const servedBy = (
 ) =>
   launches.findLast(
     (row) =>
-      row.surface === "cli" &&
-      row.launched &&
+      isLaunchedCli(row) &&
       (responder === undefined ||
         (row.platform === responder.platform &&
           (responder.model === null || row.model === responder.model)))

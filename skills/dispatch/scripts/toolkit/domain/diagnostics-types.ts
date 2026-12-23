@@ -1,4 +1,4 @@
-import type { Cost, CostParts } from "../../lib/pricing.ts";
+import type { CostParts, CostRange, PricedCost } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { SeverityCounts } from "./diagnostics-facts.ts";
 
@@ -110,7 +110,7 @@ export interface AgentRow {
   run: number;
   id: string;
   dispatchRole: RoleLabel;
-  cost?: Cost;
+  cost?: PricedCost;
   /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
   costPartial: boolean;
 }
@@ -138,9 +138,7 @@ export type TextValue =
   | { state: "notApplicable" };
 
 /** A cost cell: the priced range, or `unavailable` where the cell prints `—`. */
-export type CostValue =
-  | { low: number; high: number }
-  | { state: "unavailable" };
+export type CostValue = CostRange | { state: "unavailable" };
 
 /** The values of one row of the Role, Tier or Stage table; each field is the value its cell formats. */
 export interface TurnRowValues {

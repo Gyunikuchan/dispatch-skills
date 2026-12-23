@@ -17,6 +17,7 @@ import { opt } from "./domain/defined.ts";
 import { completeDelegateResponses } from "./domain/diagnostics-facts.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
 import { reviewSubjectPrefix, liteNoteKeyPrefix } from "./domain/ids.ts";
+import { isLaunchedCli } from "./domain/usage-math.ts";
 import { verificationCycles } from "./integration-state.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isPhase } from "./records.ts";
@@ -281,7 +282,7 @@ const reviewerTurnsOf = (round: ReviewedRound, runOf: SlotRunOf) => {
     }
 
     for (const launch of run.launches) {
-      if (launch.surface !== "cli" || !launch.launched) {
+      if (!isLaunchedCli(launch)) {
         continue;
       }
 

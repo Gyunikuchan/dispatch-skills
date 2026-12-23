@@ -1,4 +1,4 @@
-import { bySeverity, midOf } from "./diagnostics-heuristics.ts";
+import { bySeverity } from "./diagnostics-heuristics.ts";
 import type {
   Category,
   Finding,
@@ -7,7 +7,7 @@ import type {
   RetroObservation,
   Stake,
 } from "./diagnostics-types.ts";
-import { addOmitted } from "./report-values.ts";
+import { addOmitted, midOf } from "./report-values.ts";
 import { sum } from "./usage-math.ts";
 
 /** Attempt rows print only in the appendix and agent rows only in the agent table, so a report that drops one counts its cited rows as omitted. */

@@ -13,9 +13,13 @@ import {
   pricingProblems,
   resolvePricing,
   sumCost,
+  costRangeOf,
 } from "../../../skills/dispatch/scripts/lib/pricing.ts";
-import type { Cost } from "../../../skills/dispatch/scripts/lib/pricing.ts";
-import { defined } from "../../helpers/guards.ts";
+import type {
+  Cost,
+  PricedCost,
+} from "../../../skills/dispatch/scripts/lib/pricing.ts";
+import { defined, pricedOf } from "../../helpers/guards.ts";
 
 const SKILL_ROOT = fileURLToPath(
   new URL("../../../skills/dispatch/", import.meta.url)
@@ -141,7 +145,7 @@ test("model id matching prices bare and stacked free suffixes at the list price"
 
   assert.ok(pricer);
   const usage = { input: 1_000_000, output: 0 };
-  const low = (id: string) => pricer.price(id, usage).low;
+  const low = (id: string) => pricedOf(pricer.price(id, usage)).low;
 
   for (const id of [
     "openrouter/muse-ember-1.1-free",
@@ -203,15 +207,15 @@ test("model id matching lets a provider wildcard override win and a longer overr
     "LMStudio/Qwen",
   ]) {
     assert.deepEqual(
-      [pricer.price(id, usage).low, pricer.price(id, usage).priced],
+      [pricedOf(pricer.price(id, usage)).low, pricer.price(id, usage).priced],
       [0, true],
       id
     );
   }
 
-  assert.equal(pricer.price("other/claude-opus-5-5", usage).low, 4);
-  assert.equal(pricer.price("acme.claude-opus-5-5", usage).low, 1);
-  assert.equal(pricer.price("bedrock.claude-opus-5-5", usage).low, 4);
+  assert.equal(pricedOf(pricer.price("other/claude-opus-5-5", usage)).low, 4);
+  assert.equal(pricedOf(pricer.price("acme.claude-opus-5-5", usage)).low, 1);
+  assert.equal(pricedOf(pricer.price("bedrock.claude-opus-5-5", usage)).low, 4);
   assert.equal(pricer.price("other/qwen", usage).priced, false);
 });
 
@@ -266,7 +270,7 @@ test("Qualified pricing identifies the applied basis for exact routes and fallba
   ] as const;
 
   for (const [id, day, usd, origin, match, effectiveDay, periodFrom] of cases) {
-    const cost = pricer.price(id, usage, undefined, day);
+    const cost = pricedOf(pricer.price(id, usage, undefined, day));
     assert.deepEqual(
       [cost.priced, cost.low, cost.high, cost.rateBasis],
       [true, usd, usd, { origin, match, effectiveDay, periodFrom }],
@@ -276,8 +280,11 @@ test("Qualified pricing identifies the applied basis for exact routes and fallba
 
   const missing = pricer.price("paid/model", { ...usage, cacheRead: 100 });
   assert.equal(missing.priced, false);
-  assert.equal(missing.rateBasis, undefined);
-  const partial = sumCost([pricer.price("shared/model", usage), missing]);
+
+  const partial = pricedOf(
+    sumCost([pricer.price("shared/model", usage), missing])
+  );
+
   assert.deepEqual(
     [partial.priced, partial.low, partial.high, reasonsOf(partial)],
     [true, 1, 1, ["unpriced model"]]
@@ -301,21 +308,25 @@ const TIER_AT_200K = {
 test("cost pricing takes the tier of each prompt-size band and ranges a band that an off-edge threshold splits", () => {
   const pricer = shipped();
 
-  const at90k = pricer.price(haiku, {
-    input: 90_000,
-    output: 1000,
-    bands: { le100k: { input: 90_000, output: 1000 } },
-  });
+  const at90k = pricedOf(
+    pricer.price(haiku, {
+      input: 90_000,
+      output: 1000,
+      bands: { le100k: { input: 90_000, output: 1000 } },
+    })
+  );
 
   near(at90k.low, perMillion(90_000, 0.1) + perMillion(1000, 0.5), "base tier");
   assert.equal(at90k.high, at90k.low);
   assert.equal(at90k.reasons.size, 0);
 
-  const at110k = pricer.price(haiku, {
-    input: 110_000,
-    output: 1000,
-    bands: { le200k: { input: 110_000, output: 1000 } },
-  });
+  const at110k = pricedOf(
+    pricer.price(haiku, {
+      input: 110_000,
+      output: 1000,
+      bands: { le200k: { input: 110_000, output: 1000 } },
+    })
+  );
 
   near(
     at110k.low,
@@ -324,52 +335,62 @@ test("cost pricing takes the tier of each prompt-size band and ranges a band tha
   );
   assert.equal(at110k.high, at110k.low);
 
-  const both = pricer.price(haiku, {
-    input: 200_000,
-    output: 0,
-    bands: {
-      le100k: { input: 90_000, output: 0 },
-      le200k: { input: 110_000, output: 0 },
-    },
-  });
+  const both = pricedOf(
+    pricer.price(haiku, {
+      input: 200_000,
+      output: 0,
+      bands: {
+        le100k: { input: 90_000, output: 0 },
+        le200k: { input: 110_000, output: 0 },
+      },
+    })
+  );
 
   near(both.low, at90k.low - perMillion(1000, 0.5) + perMillion(110_000, 0.5));
   // A request of exactly 100,000 prompt tokens is in the lowest band and takes the base tier.
   near(
-    pricer.price(haiku, {
-      input: 100_000,
-      output: 0,
-      bands: { le100k: { input: 100_000, output: 0 } },
-    }).low,
+    pricedOf(
+      pricer.price(haiku, {
+        input: 100_000,
+        output: 0,
+        bands: { le100k: { input: 100_000, output: 0 } },
+      })
+    ).low,
     perMillion(100_000, 0.1)
   );
 
   const split = custom({ x: TIER_AT_150K });
 
-  const ranged = split.price("x", {
-    input: 120_000,
-    output: 0,
-    bands: { le200k: { input: 120_000, output: 0 } },
-  });
+  const ranged = pricedOf(
+    split.price("x", {
+      input: 120_000,
+      output: 0,
+      bands: { le200k: { input: 120_000, output: 0 } },
+    })
+  );
 
   near(ranged.low, perMillion(120_000, 1));
   near(ranged.high, perMillion(120_000, 3));
   assert.deepEqual(reasonsOf(ranged), ["tier unknown"]);
 
-  const exact = split.price("x", {
-    input: 50_000,
-    output: 0,
-    bands: { le100k: { input: 50_000, output: 0 } },
-  });
+  const exact = pricedOf(
+    split.price("x", {
+      input: 50_000,
+      output: 0,
+      bands: { le100k: { input: 50_000, output: 0 } },
+    })
+  );
 
   assert.equal(exact.low, exact.high);
   assert.equal(exact.reasons.size, 0);
 
-  const top = split.price("x", {
-    input: 300_000,
-    output: 0,
-    bands: { gt272k: { input: 300_000, output: 0 } },
-  });
+  const top = pricedOf(
+    split.price("x", {
+      input: 300_000,
+      output: 0,
+      bands: { gt272k: { input: 300_000, output: 0 } },
+    })
+  );
 
   near(top.low, perMillion(300_000, 3));
   assert.equal(top.high, top.low);
@@ -377,11 +398,11 @@ test("cost pricing takes the tier of each prompt-size band and ranges a band tha
 
 test("cost pricing ranges an aggregate only when its prompt exceeds the lowest tier threshold", () => {
   const pricer = shipped();
-  const small = pricer.price(haiku, { input: 80_000, output: 0 });
+  const small = pricedOf(pricer.price(haiku, { input: 80_000, output: 0 }));
   near(small.low, perMillion(80_000, 0.1));
   assert.equal(small.high, small.low);
   assert.equal(small.reasons.size, 0);
-  const large = pricer.price(haiku, { input: 250_000, output: 0 });
+  const large = pricedOf(pricer.price(haiku, { input: 250_000, output: 0 }));
   near(large.low, perMillion(250_000, 0.1));
   near(large.high, perMillion(250_000, 0.5));
   assert.deepEqual(reasonsOf(large), ["tier unknown"]);
@@ -394,9 +415,9 @@ test("cost pricing ranges an aggregate only when its prompt exceeds the lowest t
   );
 
   const model = custom({ y: TIER_AT_200K });
-  const exact = model.price("y", { input: 150_000, output: 0 });
+  const exact = pricedOf(model.price("y", { input: 150_000, output: 0 }));
   assert.equal(exact.low, exact.high);
-  const range = model.price("y", { input: 250_000, output: 0 });
+  const range = pricedOf(model.price("y", { input: 250_000, output: 0 }));
   near(range.low, perMillion(250_000, 1));
   near(range.high, perMillion(250_000, 3));
 
@@ -411,7 +432,7 @@ test("cost pricing ranges an aggregate only when its prompt exceeds the lowest t
   });
 
   near(
-    middle.price("z", { input: 150_000, output: 0 }).high,
+    pricedOf(middle.price("z", { input: 150_000, output: 0 })).high,
     perMillion(150_000, 2),
     "a prompt below the second threshold never reaches its tier"
   );
@@ -421,38 +442,45 @@ test("cost pricing splits cache writes by TTL and ranges an unsplit remainder", 
   const pricer = shipped();
   const opus = "claude-opus-5-5#high";
   near(
-    pricer.price(opus, {
-      input: 0,
-      output: 0,
-      cacheWrite: 1000,
-      cacheWrite1h: 1000,
-    }).low,
+    pricedOf(
+      pricer.price(opus, {
+        input: 0,
+        output: 0,
+        cacheWrite: 1000,
+        cacheWrite1h: 1000,
+      })
+    ).low,
     perMillion(1000, 8),
     "1h rate"
   );
   near(
-    pricer.price(opus, {
-      input: 0,
-      output: 0,
-      cacheWrite: 1000,
-      cacheWrite5m: 1000,
-    }).low,
+    pricedOf(
+      pricer.price(opus, {
+        input: 0,
+        output: 0,
+        cacheWrite: 1000,
+        cacheWrite5m: 1000,
+      })
+    ).low,
     perMillion(1000, 5),
     "5m rate"
   );
   near(
-    pricer.price(opus, { input: 1000, output: 1000, cacheRead: 1000 }).low,
+    pricedOf(pricer.price(opus, { input: 1000, output: 1000, cacheRead: 1000 }))
+      .low,
     perMillion(1000, 4) + perMillion(1000, 20) + perMillion(1000, 0.2),
     "effort never changes the rate"
   );
 
-  const mixed = pricer.price(opus, {
-    input: 0,
-    output: 0,
-    cacheWrite: 3000,
-    cacheWrite5m: 1000,
-    cacheWrite1h: 1000,
-  });
+  const mixed = pricedOf(
+    pricer.price(opus, {
+      input: 0,
+      output: 0,
+      cacheWrite: 3000,
+      cacheWrite5m: 1000,
+      cacheWrite1h: 1000,
+    })
+  );
 
   near(
     mixed.low,
@@ -465,7 +493,11 @@ test("cost pricing splits cache writes by TTL and ranges an unsplit remainder", 
     "remainder at the 1h rate"
   );
   assert.deepEqual(reasonsOf(mixed), ["cache TTL unknown"]);
-  const unsplit = pricer.price(opus, { input: 0, output: 0, cacheWrite: 1000 });
+
+  const unsplit = pricedOf(
+    pricer.price(opus, { input: 0, output: 0, cacheWrite: 1000 })
+  );
+
   near(unsplit.low, perMillion(1000, 5));
   near(unsplit.high, perMillion(1000, 8));
   assert.deepEqual(reasonsOf(unsplit), ["cache TTL unknown"]);
@@ -474,7 +506,10 @@ test("cost pricing splits cache writes by TTL and ranges an unsplit remainder", 
     eq: { rates: { input: 1, output: 1, cacheWrite5m: 2, cacheWrite1h: 2 } },
   });
 
-  const exact = equal.price("eq", { input: 0, output: 0, cacheWrite: 1000 });
+  const exact = pricedOf(
+    equal.price("eq", { input: 0, output: 0, cacheWrite: 1000 })
+  );
+
   assert.equal(exact.low, exact.high);
   assert.equal(exact.reasons.size, 0);
 });
@@ -520,8 +555,8 @@ test("cost pricing leaves a unit unpriced when a nonzero counter has no rate", (
 
   for (const [name, cost] of cases) {
     assert.deepEqual(
-      [cost.priced, cost.low, cost.high, reasonsOf(cost)],
-      [false, 0, 0, ["unpriced model"]],
+      [cost.priced, reasonsOf(cost)],
+      [false, ["unpriced model"]],
       name
     );
   }
@@ -540,7 +575,7 @@ test("cost pricing leaves a unit unpriced when a nonzero counter has no rate", (
 test("cost pricing adds reasoning at the output rate only when the unit counts it apart from output", () => {
   const pricer = shipped();
   const usage = { input: 0, output: 1000, reasoning: 500 };
-  const inside = pricer.price("claude-opus-5-5", usage);
+  const inside = pricedOf(pricer.price("claude-opus-5-5", usage));
   near(inside.low, perMillion(1000, 20));
   assert.deepEqual(pricer.price("claude-opus-5-5", usage, true), inside);
   assert.deepEqual(
@@ -548,12 +583,13 @@ test("cost pricing adds reasoning at the output rate only when the unit counts i
     inside,
     "no reasoning counter adds nothing"
   );
-  near(pricer.price("claude-opus-5-5", usage, false).low, perMillion(1500, 20));
+  near(
+    pricedOf(pricer.price("claude-opus-5-5", usage, false)).low,
+    perMillion(1500, 20)
+  );
 
-  const banded = pricer.price(
-    haiku,
-    { ...usage, bands: { le100k: usage } },
-    false
+  const banded = pricedOf(
+    pricer.price(haiku, { ...usage, bands: { le100k: usage } }, false)
   );
 
   near(banded.low, perMillion(1500, 0.5));
@@ -563,10 +599,12 @@ test("cost pricing adds reasoning at the output rate only when the unit counts i
   });
 
   near(
-    bare.price(
-      "gemini-4-hydrogen",
-      { input: 0, output: 100_000, reasoning: 100_000 },
-      false
+    pricedOf(
+      bare.price(
+        "gemini-4-hydrogen",
+        { input: 0, output: 100_000, reasoning: 100_000 },
+        false
+      )
     ).low,
     3
   );
@@ -592,7 +630,7 @@ test("cost pricing never throws and keeps finite non-negative ordered costs for 
 
   for (const usage of hostile) {
     for (const model of ["claude-haiku-5-5", "gpt-6.1-sol", "nope"]) {
-      const cost = untrusted.price(model, usage);
+      const cost = costRangeOf(untrusted.price(model, usage));
       assert.ok(
         Number.isFinite(cost.low) &&
           Number.isFinite(cost.high) &&
@@ -604,7 +642,7 @@ test("cost pricing never throws and keeps finite non-negative ordered costs for 
   }
 });
 
-test("cost pricing sums unit costs, formats them with an estimate mark and marks unpriced cells", () => {
+test("cost pricing sums unit costs, formats them with an estimate mark and keeps an unpriced sum apart", () => {
   const exact: Cost = { low: 0.5, high: 0.5, priced: true, reasons: new Set() };
 
   const ranged: Cost = {
@@ -615,13 +653,11 @@ test("cost pricing sums unit costs, formats them with an estimate mark and marks
   };
 
   const unpriced: Cost = {
-    low: 0,
-    high: 0,
     priced: false,
     reasons: new Set(["unpriced model"]),
   };
 
-  const total = sumCost([exact, ranged, unpriced]);
+  const total = pricedOf(sumCost([exact, ranged, unpriced]));
   assert.deepEqual(
     [total.low, total.high, total.priced, reasonsOf(total)],
     [0.6, 0.75, true, ["tier unknown", "unpriced model"]]
@@ -630,8 +666,6 @@ test("cost pricing sums unit costs, formats them with an estimate mark and marks
   assert.deepEqual([none.priced, reasonsOf(none)], [false, ["unpriced model"]]);
   assert.equal(sumCost([]).priced, false);
 
-  assert.equal(formatCost(undefined), "—");
-  assert.equal(formatCost(unpriced), "—");
   assert.equal(formatCost(exact), "~$0.50");
   assert.equal(formatCost(ranged), "~$0.10–$0.25");
   assert.equal(formatCost({ ...exact, low: 0, high: 0 }), "~$0");
@@ -668,24 +702,24 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
   };
 
   // Undefined or before first period uses base rates and base tiers.
-  near(pricer.price("staged", usage).low, 1);
-  near(pricer.price("staged", usage, undefined, "2026-11-30").low, 1);
+  near(pricedOf(pricer.price("staged", usage)).low, 1);
+  near(pricedOf(pricer.price("staged", usage, undefined, "2026-11-30")).low, 1);
   near(
-    pricer.price("staged", tiered, undefined, "2026-11-30").low,
+    pricedOf(pricer.price("staged", tiered, undefined, "2026-11-30")).low,
     perMillion(150_000, 2)
   );
 
   // On and after first period `from` uses that period's rates and tiers.
-  near(pricer.price("staged", usage, undefined, "2026-12-01").low, 3);
-  near(pricer.price("staged", usage, undefined, "2026-12-15").low, 3);
+  near(pricedOf(pricer.price("staged", usage, undefined, "2026-12-01")).low, 3);
+  near(pricedOf(pricer.price("staged", usage, undefined, "2026-12-15")).low, 3);
   near(
-    pricer.price("staged", tiered, undefined, "2026-12-01").low,
+    pricedOf(pricer.price("staged", tiered, undefined, "2026-12-01")).low,
     perMillion(150_000, 5)
   );
 
   // Period without tiers has no tiers even when base entry has tiers.
   near(
-    pricer.price("staged", tiered, undefined, "2027-01-01").low,
+    pricedOf(pricer.price("staged", tiered, undefined, "2027-01-01")).low,
     perMillion(150_000, 10)
   );
   assert.equal(
@@ -694,8 +728,8 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
   );
 
   // Undated entry prices identically for any date.
-  near(pricer.price("flat", usage, undefined, "2026-11-30").low, 4);
-  near(pricer.price("flat", usage, undefined, "2027-01-01").low, 4);
+  near(pricedOf(pricer.price("flat", usage, undefined, "2026-11-30")).low, 4);
+  near(pricedOf(pricer.price("flat", usage, undefined, "2027-01-01")).low, 4);
 });
 
 // SECTION: Shipped rate table
@@ -798,9 +832,20 @@ test("shipped rate table holds the recorded official rates per model and no unco
   assert.equal(pricer.meta.asOf, "2026-12-16");
   assert.deepEqual(pricer.meta.source, file.source);
   const usage = { input: 1_000_000, output: 0 };
-  near(pricer.price("gemini-4-carbon", usage, undefined, "2026-11-30").low, 2);
-  near(pricer.price("gemini-4-carbon", usage, undefined, "2026-12-01").low, 4);
-  near(pricer.price("gemini-4-neon", usage, undefined, "2026-11-19").low, 3);
+  near(
+    pricedOf(pricer.price("gemini-4-carbon", usage, undefined, "2026-11-30"))
+      .low,
+    2
+  );
+  near(
+    pricedOf(pricer.price("gemini-4-carbon", usage, undefined, "2026-12-01"))
+      .low,
+    4
+  );
+  near(
+    pricedOf(pricer.price("gemini-4-neon", usage, undefined, "2026-11-19")).low,
+    3
+  );
 });
 
 test("shipped rate table prices every confirmed model in the sample config", () => {
@@ -919,17 +964,19 @@ test("pricing override replaces a shipped rate, adds ids and keeps absent ids on
   );
 
   const usage = { input: 1_000_000, output: 0 };
-  assert.equal(pricer.price("claude-opus-5-5", usage).low, 1);
-  assert.equal(pricer.price("bedrock.claude-opus-5-5", usage).low, 1);
-  assert.equal(pricer.price("house-model", usage).low, 3);
-  near(pricer.price("claude-sonnet-5-5", usage).low, 2);
+  assert.equal(pricedOf(pricer.price("claude-opus-5-5", usage)).low, 1);
+  assert.equal(pricedOf(pricer.price("bedrock.claude-opus-5-5", usage)).low, 1);
+  assert.equal(pricedOf(pricer.price("house-model", usage)).low, 3);
+  near(pricedOf(pricer.price("claude-sonnet-5-5", usage)).low, 2);
 
-  const local = pricer.price("lmstudio/qwen3.8-27b-ridge", {
-    input: 1000,
-    output: 1000,
-    cacheRead: 5000,
-    cacheWrite: 3000,
-  });
+  const local = pricedOf(
+    pricer.price("lmstudio/qwen3.8-27b-ridge", {
+      input: 1000,
+      output: 1000,
+      cacheRead: 5000,
+      cacheWrite: 3000,
+    })
+  );
 
   assert.equal(formatCost(local), "~$0");
 
@@ -938,7 +985,7 @@ test("pricing override replaces a shipped rate, adds ids and keeps absent ids on
     '{ // local\n "pricing": { "house-model": { "rates": { "input": 3, "output": 3, }, }, }, }'
   );
 
-  assert.equal(commented.price("house-model", usage).low, 3);
+  assert.equal(pricedOf(commented.price("house-model", usage)).low, 3);
 });
 
 test("pricing override entries that are malformed are skipped and named by key and reason", () => {
@@ -1129,15 +1176,25 @@ test("pricing override entries that are malformed are skipped and named by key a
 test("pricing override falls back to the shipped table when the config is missing, unparsable or unreadable", () => {
   const usage = { input: 1_000_000, output: 0 };
   assert.equal(
-    loadPricing("/skill", readShipped())?.price("claude-opus-5-5", usage).low,
+    pricedOf(
+      loadPricing("/skill", readShipped())?.price("claude-opus-5-5", usage)
+    ).low,
     4
   );
-  assert.equal(shipped("{ broken").price("claude-opus-5-5", usage).low, 4);
-  assert.equal(shipped("[1, 2]").price("claude-opus-5-5", usage).low, 4);
   assert.equal(
-    shipped(JSON.stringify({ pricing: "cheap" })).price(
-      "claude-opus-5-5",
-      usage
+    pricedOf(shipped("{ broken").price("claude-opus-5-5", usage)).low,
+    4
+  );
+  assert.equal(
+    pricedOf(shipped("[1, 2]").price("claude-opus-5-5", usage)).low,
+    4
+  );
+  assert.equal(
+    pricedOf(
+      shipped(JSON.stringify({ pricing: "cheap" })).price(
+        "claude-opus-5-5",
+        usage
+      )
     ).low,
     4
   );
@@ -1150,7 +1207,7 @@ test("pricing override falls back to the shipped table when the config is missin
     throw Object.assign(new Error("EACCES"), { code: "EACCES" });
   });
 
-  assert.equal(unreadable?.price("claude-opus-5-5", usage).low, 4);
+  assert.equal(pricedOf(unreadable?.price("claude-opus-5-5", usage)).low, 4);
 
   const mixed = shipped(
     JSON.stringify({
@@ -1162,16 +1219,16 @@ test("pricing override falls back to the shipped table when the config is missin
   );
 
   assert.equal(
-    mixed.price("claude-opus-5-5", usage).low,
+    pricedOf(mixed.price("claude-opus-5-5", usage)).low,
     4,
     "a malformed entry keeps the shipped rate"
   );
-  assert.equal(mixed.price("house-model", usage).low, 3);
+  assert.equal(pricedOf(mixed.price("house-model", usage)).low, 3);
 });
 
 // SECTION: Cost parts and cache rebuilds
 
-const partTotals = (cost: Cost) => {
+const partTotals = (cost: PricedCost) => {
   const parts = Object.values(defined(cost.parts));
 
   return {
@@ -1206,27 +1263,37 @@ test("cost parts sum to the total for a flat rate, a tier range and an unsplit c
     cacheWrite1h: 3000,
   };
 
-  const flat = pricer.price("flat", usage);
+  const flat = pricedOf(pricer.price("flat", usage));
   // The le200k band spans both tiers.
-  const range = pricer.price("tiered", { ...usage, bands: { le200k: usage } });
 
-  const unsplit = pricer.price("flat", {
-    input: 1000,
-    output: 2000,
-    cacheWrite: 4000,
-  });
+  const range = pricedOf(
+    pricer.price("tiered", { ...usage, bands: { le200k: usage } })
+  );
+
+  const unsplit = pricedOf(
+    pricer.price("flat", {
+      input: 1000,
+      output: 2000,
+      cacheWrite: 4000,
+    })
+  );
 
   assert.ok(range.low < range.high);
   assert.ok(unsplit.low < unsplit.high);
 
-  for (const cost of [flat, range, unsplit, sumCost([flat, range, unsplit])]) {
+  for (const cost of [
+    flat,
+    range,
+    unsplit,
+    pricedOf(sumCost([flat, range, unsplit])),
+  ]) {
     near(partTotals(cost).low, cost.low);
     near(partTotals(cost).high, cost.high);
   }
 
   near(defined(flat.parts).output.low, perMillion(2000, 5));
   const { parts: _parts, ...bare } = flat;
-  assert.equal(sumCost([flat, bare]).parts, undefined);
+  assert.equal(pricedOf(sumCost([flat, bare])).parts, undefined);
 });
 
 const opusRebuild = (split: { cacheWrite5m: number; cacheWrite1h: number }) =>
@@ -1239,7 +1306,16 @@ const opusRebuild = (split: { cacheWrite5m: number; cacheWrite1h: number }) =>
   });
 
 test("a rebuild costs its write price minus its read price", () => {
-  near(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 }).low, 0.96);
-  near(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 }).high, 0.96);
-  near(opusRebuild({ cacheWrite5m: 0, cacheWrite1h: 200_000 }).low, 1.56);
+  near(
+    pricedOf(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 })).low,
+    0.96
+  );
+  near(
+    pricedOf(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 })).high,
+    0.96
+  );
+  near(
+    pricedOf(opusRebuild({ cacheWrite5m: 0, cacheWrite1h: 200_000 })).low,
+    1.56
+  );
 });

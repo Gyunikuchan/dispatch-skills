@@ -7,9 +7,9 @@ import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
 import { ROLE_KEYS, sourceOfUsage, sourcesOf } from "./report-vocabulary.ts";
-import { billedTokens, measured, sum } from "./usage-math.ts";
-import { costsOf, runUnitsOf } from "./usage-units.ts";
-import type { Unit } from "./usage-units.ts";
+import { billedTokens, measured, sum, isLaunchedCli } from "./usage-math.ts";
+import { costsOf } from "./usage-units.ts";
+import type { Unit, PricedRun } from "./usage-units.ts";
 
 /** Code-unit order with `null` compared as its text, as a bare `sort()` orders these values. */
 const byText = (a: string | null, b: string | null) => {
@@ -23,8 +23,11 @@ const byText = (a: string | null, b: string | null) => {
   return left < right ? -1 : 1;
 };
 
-const basesOf = (units: readonly Unit[]) =>
-  units.flatMap((u) => u.cost?.rateBasis ?? []);
+/** The rate basis of each priced unit. */
+export const basesOf = (units: readonly Unit[]) =>
+  costsOf(units).flatMap((cost) =>
+    cost.priced && cost.rateBasis ? [cost.rateBasis] : []
+  );
 
 /** A host usage record, or `undefined` for the record a run lacks. */
 export type HostRecord = HostUsageFacts | undefined;
@@ -66,16 +69,17 @@ export const gapRolesOf = (run: RunFacts) =>
 
 // Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
-  runs: readonly RunFacts[],
-  pricer: Pricer | undefined,
-  units: readonly Unit[] = runUnitsOf(runs, pricer).flat()
+  priced: readonly PricedRun[],
+  pricer: Pricer | undefined
 ) => {
+  const runs = priced.map(({ run }) => run);
+  const units = priced.flatMap((run) => run.units);
   const costs = costsOf(units);
 
   const total = sumCost(costs);
 
   const delegates = runs.flatMap((run) =>
-    run.invocations.filter((i) => i.surface === "cli" && i.launched)
+    run.invocations.filter(isLaunchedCli)
   );
 
   const sources = sourcesOf(delegates);
@@ -87,15 +91,15 @@ export const costCoverage = (
   const unreadHostSessions =
     sum(runs.map((run) => run.unreadHostSessions)) ?? 0;
 
-  const priced = costs.filter((c) => c.priced).length;
+  const pricedUnits = costs.filter((c) => c.priced).length;
   const reasons = new Set<string>(total.reasons);
-  let partial = !pricer || priced < costs.length;
+  let partial = !pricer || pricedUnits < costs.length;
 
   if (!pricer) {
     reasons.add("rate table unavailable");
   }
 
-  if (total.low < total.high) {
+  if (total.priced && total.low < total.high) {
     reasons.add("bounded cost range");
   }
 
@@ -221,14 +225,16 @@ export const costCoverage = (
 
   return {
     total,
-    priced,
-    unpriced: costs.length - priced,
+    priced: pricedUnits,
+    unpriced: costs.length - pricedUnits,
     coverage: { partial, reasons: [...reasons].toSorted(), sources },
     rateBasis,
     roles,
     delegateReasons,
   };
 };
+
+export type CostCoverage = ReturnType<typeof costCoverage>;
 
 /** The record's host rows' shared `reasoningInOutput`; undefined when they disagree or set none. */
 export const hostReasoningInOutput = (record: HostRecord) => {
@@ -240,10 +246,8 @@ export const hostReasoningInOutput = (record: HostRecord) => {
 export const rateNotes = (units: readonly Unit[]) => {
   const notes = new Set<string>();
 
-  for (const { cost } of units) {
-    const basis = cost?.rateBasis;
-
-    if (basis && (basis.origin === "override" || basis.match !== "generic")) {
+  for (const basis of basesOf(units)) {
+    if (basis.origin === "override" || basis.match !== "generic") {
       notes.add(
         `${basis.origin} ${basis.match} rate (${basis.effectiveDay ?? "base fallback"})`
       );
@@ -275,7 +279,7 @@ export const measuredText = (
 
 /** The coverage cell of launched CLI invocations; `—` with none. */
 export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
-  const launched = items.filter((i) => i.surface === "cli" && i.launched);
+  const launched = items.filter(isLaunchedCli);
 
   return launched.length
     ? measuredText(

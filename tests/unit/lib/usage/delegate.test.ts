@@ -18,7 +18,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
-import { defined } from "../../../helpers/guards.ts";
+import { defined, pricedOf } from "../../../helpers/guards.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
@@ -1027,7 +1027,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
   assert.equal(usage.reasoning, 160);
   assert.equal(billedTokens(usage, usage.reasoningInOutput), 310);
   assert.equal(
-    pricer.price("gemini-helium", usage, usage.reasoningInOutput).low,
+    pricedOf(pricer.price("gemini-helium", usage, usage.reasoningInOutput)).low,
     (310 * 7.5) / 1_000_000
   );
 });

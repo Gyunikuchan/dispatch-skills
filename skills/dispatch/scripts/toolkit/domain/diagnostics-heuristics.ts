@@ -1,5 +1,5 @@
-import { formatCost, sumCost } from "../../lib/pricing.ts";
-import type { Cost } from "../../lib/pricing.ts";
+import { formatCost, sumCost, sumCostIfAll } from "../../lib/pricing.ts";
+import type { Cost, CostRange, PricedCost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
@@ -20,8 +20,9 @@ import type {
   Stake,
 } from "./diagnostics-types.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
+import { midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
-import { measured, uncached, sum } from "./usage-math.ts";
+import { measured, uncached, sum, isLaunchedCli } from "./usage-math.ts";
 
 // Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 export const DIAGNOSTIC_THRESHOLDS = {
@@ -90,9 +91,6 @@ type MeteredInvocation = InvocationFacts & {
 
 export type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
-export const midOf = (cost: { low: number; high: number }) =>
-  (cost.low + cost.high) / 2;
-
 const NO_STAKE: Stake = { state: "unavailable" };
 
 const stakeOf = (cost: Cost | undefined): Stake =>
@@ -102,11 +100,7 @@ const stakeOf = (cost: Cost | undefined): Stake =>
 const citedCostOf = (
   items: readonly InvocationFacts[],
   costOf: InvocationCost | undefined
-) => {
-  const costs = items.map((i) => costOf?.(i));
-
-  return costs.every((c) => c !== undefined) ? sumCost(costs) : undefined;
-};
+) => sumCostIfAll(items.map((i) => costOf?.(i)));
 
 const tally = (values: readonly string[]) =>
   [...new Set(values)]
@@ -325,8 +319,7 @@ const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
 
     return run.invocations.slice(failedIndex + 1).some((later) => {
       if (
-        later.surface !== "cli" ||
-        !later.launched ||
+        !isLaunchedCli(later) ||
         later.subject !== failedItem.subject ||
         later.outcome !== "ok" ||
         (later.validationOutcome !== undefined &&
@@ -400,7 +393,7 @@ const h1Failures = (
       source: "H1",
       category: "correctness",
       component,
-      stake: cost?.priced === true && midOf(cost) > 0 ? stakeOf(cost) : time,
+      stake: cost !== undefined && midOf(cost) > 0 ? stakeOf(cost) : time,
       evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
       impact:
         "Failed attempts delay the wave and trigger retries or cascade launches.",
@@ -488,12 +481,9 @@ const h4PlatformCache = (
     }
 
     // Cache reuse matters for the cost it saves: a platform whose every invocation is priced at zero has none to save.
-    const costs = reporting.map((i) => costOf?.(i));
+    const cost = citedCostOf(reporting, costOf);
 
-    if (
-      costs.every((c) => c !== undefined) &&
-      costs.reduce((total, c) => total + c.high, 0) === 0
-    ) {
+    if (cost?.high === 0) {
       continue;
     }
 
@@ -501,7 +491,7 @@ const h4PlatformCache = (
       source: "H4",
       category: "token-economy",
       component: "scripts/toolkit/domain/prompt.ts",
-      stake: stakeOf(citedCostOf(reporting, costOf)),
+      stake: stakeOf(cost),
       evidence: `${platform}: cache read ${pct(share)} of input and cache tokens (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
       impact: "Uncached input is billed and processed in full on every launch.",
       proposedFix:
@@ -722,11 +712,11 @@ export interface CostContext {
   agents: readonly AgentRow[];
   /** The priced cache rebuilds of the run, and the host or subagent that paid most of them. */
   rebuild?: {
-    cost: Cost;
+    cost: PricedCost;
     agent: {
       id: string;
       dispatchRole: RoleLabel;
-      cost: Cost;
+      cost: PricedCost;
       count: number;
       longestWaitMs: number;
     };
@@ -751,28 +741,31 @@ const isAgentOf = (g: CostGroup, a: AgentRow) =>
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
+  const { total } = costs;
 
-  if (costs.total?.priced !== true || midOf(costs.total) <= 0) {
+  if (total?.priced !== true || midOf(total) <= 0) {
     return;
   }
 
-  const totalMid = midOf(costs.total);
+  const heavy = <Row extends { cost?: Cost }>(
+    items: readonly Row[]
+  ): (Row & { cost: PricedCost })[] =>
+    items.flatMap((item) =>
+      item.cost?.priced === true &&
+      midOf(item.cost) > T.hotspotMinUsd &&
+      midOf(item.cost) / midOf(total) > T.hotspotShare
+        ? [{ ...item, cost: item.cost }]
+        : []
+    );
 
-  const heavy = (cost: Cost) =>
-    cost.priced &&
-    midOf(cost) > T.hotspotMinUsd &&
-    midOf(cost) / totalMid > T.hotspotShare;
+  const evidenceOf = (label: string, cost: CostRange) =>
+    `${label}: ${formatCost(cost)} of ${formatCost(total)} priced run cost (${pct(midOf(cost) / midOf(total))}).`;
 
-  const evidenceOf = (label: string, cost: Cost) =>
-    `${label}: ${formatCost(cost)} of ${formatCost(costs.total)} priced run cost (${pct(midOf(cost) / totalMid)}).`;
-
-  const heavyAgents = costs.agents.filter(
-    (a) => a.cost !== undefined && heavy(a.cost)
-  );
+  const heavyAgents = heavy(costs.agents);
 
   const merged = new Set<AgentRow>();
 
-  for (const g of costs.groups.filter((group) => heavy(group.cost))) {
+  for (const g of heavy(costs.groups)) {
     const groupEvidence = evidenceOf(
       `${g.platform} ${g.role} ${g.model} (${g.effort}) in ${g.stage}`,
       g.cost
@@ -780,7 +773,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
 
     const same = heavyAgents.find((a) => !merged.has(a) && isAgentOf(g, a));
 
-    if (same?.cost === undefined) {
+    if (same === undefined) {
       // NOTE: a group inside an agent that an earlier cause covers would count that spend twice.
       const covered = [...merged].some((a) => isAgentOf(g, a));
 
@@ -817,10 +810,6 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   }
 
   for (const a of heavyAgents.filter((agent) => !merged.has(agent))) {
-    if (a.cost === undefined) {
-      continue;
-    }
-
     add({
       source: "H11",
       category: "token-economy",
@@ -862,8 +851,8 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     source: "H12",
     category: "review-convergence",
     component: "references/review-rules.md",
-    stake: { low: pastCap.cost.low, high: pastCap.cost.high },
-    evidence: `${plural(pastCap.rounds, "review round")} past the cap: ${formatCost({ ...pastCap.cost, priced: true, reasons: new Set() })} of ${formatCost(total)} priced run cost (${pct(share)}).`,
+    stake: pastCap.cost,
+    evidence: `${plural(pastCap.rounds, "review round")} past the cap: ${formatCost(pastCap.cost)} of ${formatCost(total)} priced run cost (${pct(share)}).`,
     impact:
       "Rounds past the cap add reviewer launches and host ruling turns that the rounds before it did not settle.",
     proposedFix:
@@ -878,7 +867,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
 const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  if (total?.priced !== true || rebuild?.cost.priced !== true) {
+  if (total?.priced !== true || rebuild === undefined) {
     return;
   }
 
@@ -923,7 +912,7 @@ export const heuristics = (
   };
 
   // Quota-store skips never launch, so they cost no driver time and are not attempts.
-  const cli = run.invocations.filter((i) => i.surface === "cli" && i.launched);
+  const cli = run.invocations.filter(isLaunchedCli);
   const metered = run.invocations.filter(isMetered);
 
   h1Failures(run, cli, add, costOf);

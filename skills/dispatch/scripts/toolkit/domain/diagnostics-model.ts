@@ -1,5 +1,5 @@
 import { hasText } from "../../lib/json.ts";
-import { sumCost } from "../../lib/pricing.ts";
+import { sumCost, sumCostIfAll } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS, STAGE_ORDER } from "../../lib/usage/rows.ts";
 import {
@@ -18,18 +18,16 @@ import { defined } from "./defined.ts";
 import { sanitizeFacts } from "./diagnostics-facts.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { retroObservations } from "./diagnostics-gates.ts";
-import { heuristics, midOf } from "./diagnostics-heuristics.ts";
+import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
-  CostValue,
   CountValue,
   ProvenanceValues,
   RatioValue,
   ReconcileId,
   ReconcileValues,
-  RecoveryValues,
   ReportModel,
   RoleCoverageValues,
   SummaryValues,
@@ -49,9 +47,7 @@ import { FOLD_ORDER, copilotRowsOf, sectionsOf } from "./report-sections.ts";
 import type { Fold, FoldTable } from "./report-sections.ts";
 import {
   NOT_APPLICABLE_COUNT,
-  NOT_APPLICABLE_RATIO,
   UNAVAILABLE_COUNT,
-  UNAVAILABLE_RATIO,
   UNAVAILABLE_TEXT,
   capList,
   cappedText,
@@ -62,6 +58,7 @@ import {
   shareValueOf,
   textOf,
   unique,
+  midOrNone,
 } from "./report-values.ts";
 import {
   ROLE_KEYS,
@@ -88,13 +85,12 @@ import {
   computeShares,
   costsOf,
   groupDispatchRole,
-  pricedCostOf,
-  runUnitsOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,
+  pricedRunsOf,
 } from "./usage-units.ts";
-import type { Unit } from "./usage-units.ts";
+import type { Unit, PricedRun } from "./usage-units.ts";
 
 /** The values of a Role, Tier or Stage row; each field is the value its cell formats. */
 const turnValuesOf = (
@@ -189,7 +185,7 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
 ];
 
 const centsOf = (costs: readonly Cost[]) =>
-  Math.round(100 * costs.reduce((n, c) => n + (c.priced ? midOf(c) : 0), 0));
+  Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
 
 /** Every value of the report before compaction, from each run's sanitized facts. */
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
@@ -208,25 +204,28 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       .map((o) => ({ ...o, run: index + 1 }))
   );
 
-  const runUnits = runUnitsOf(runs, pricer);
-  const allUnits = runUnits.flat();
+  const priced = pricedRunsOf(runs, pricer);
+  const allUnits = priced.flatMap(({ units }) => units);
+  const cover = costCoverage(priced, pricer);
 
-  const turnRowsByRun = runs.map((run, idx) =>
-    turnRowsOf(run, defined(runUnits[idx]))
-  );
+  const turnRowsByRun = priced.map(({ run, units }) => turnRowsOf(run, units));
 
   const allTurnRows = turnRowsByRun.flat();
   const { rows: responses, noLabel } = responseEvidence(runs);
   const agentRows = agentRowsOf(responses, pricer);
-  const recovery = recoveryOf(runs, pricer);
+  const recovery = recoveryOf(priced, pricer, cover);
 
   // A run's findings weigh its own host and subagent groups, agents and past-cap review churn against its own priced cost.
-  const costContextOf = (idx: number): CostContext => {
-    const units = defined(runUnits[idx]);
-    const pastCap = recovery.reviewChurn.byRun.find((c) => c.run === idx + 1);
+  const costContextOf = (
+    { units, total }: PricedRun,
+    idx: number
+  ): CostContext => {
+    const pastCap = recovery.values.reviewChurn.byRun.find(
+      (c) => c.run === idx + 1
+    );
 
     return {
-      total: sumCost(costsOf(units)),
+      total,
       groups: unitGroupsOf(units)
         .filter((g) => g.role === "host" || g.role === "subagent")
         .map((g) => ({
@@ -252,12 +251,16 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   };
 
   const findings = printedFindingsOf(
-    runs.flatMap((run, index) => [
+    priced.flatMap((run, index) => [
       ...heuristics(
-        run,
+        run.run,
         index + 1,
-        pricer && ((i) => pricedCostOf(run, i, pricer)),
-        costContextOf(index)
+        pricer &&
+          ((i) =>
+            sumCostIfAll(
+              run.units.flatMap((u) => (u.launch === i ? [u.cost] : []))
+            )),
+        costContextOf(run, index)
       ),
       ...(retro[index]?.values ?? [])
         .filter((o) => !isGrounding(o))
@@ -300,7 +303,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       0
     );
 
-  const cover = costCoverage(runs, pricer, allUnits);
   const { total, coverage: scope } = cover;
   const hosts = [...new Set(runs.flatMap(hostsOf))];
   const anyHostGap = runs.some((run) => gapRolesOf(run).includes("host"));
@@ -345,15 +347,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   );
 
   const maxSubagentDepthVals = hostRecords.map((h) => h?.maxSubagentDepth);
-
-  // A priced total of 0 makes the waste share a measured zero; no waste cost or no priced total leaves no share.
-  const zeroWasteShare = Boolean(
-    recovery.wasteCost && total.priced && midOf(total) === 0
-  );
-
-  const noShareRatio = zeroWasteShare
-    ? NOT_APPLICABLE_RATIO
-    : UNAVAILABLE_RATIO;
 
   // Role table (reconciles Summary & Stage via allTurnRows)
   const roleGroups = ROLE_KEYS.map((role) => {
@@ -521,19 +514,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ? tierGroups
     : [];
 
-  const wasteCost: CostValue = recovery.wasteCost
-    ? { low: recovery.wasteCost.low, high: recovery.wasteCost.high }
-    : { state: "unavailable" };
-
-  const wasteShare: RatioValue =
-    recovery.wasteShare === null
-      ? noShareRatio
-      : {
-          state: "exact",
-          value: recovery.wasteShare,
-          partial: recovery.wastePartial,
-        };
-
   const ownUnits = allUnits.filter((u) => u.launch === undefined);
   const measuredUnits = ownUnits.filter((u) => u.rebuilds !== undefined);
   const rebuilt = rebuildTotalOf(measuredUnits);
@@ -581,49 +561,28 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         : undefined,
     ]),
     waste: {
-      cost: wasteCost,
-      costPartial: recovery.wasteCost?.partial === true,
-      share: wasteShare,
-      sharePartial: recovery.wastePartial,
+      cost: recovery.values.wasteCost,
+      costPartial: recovery.wasteCostPartial,
+      share: recovery.values.wasteShare,
+      sharePartial: recovery.values.wastePartial,
     },
     recovery: {
-      extraLaunches: countOf([recovery.extraLaunches ?? undefined]),
-      supersededLaunches: countOf([recovery.reworkLaunches ?? undefined]),
-      nudges: countOf([recovery.nudges ?? undefined]),
-      wrapUps: countOf([recovery.wrapUps ?? undefined]),
-      writerRelaunches: countOf([recovery.writerRelaunches ?? undefined]),
+      extraLaunches: recovery.values.extraLaunches,
+      supersededLaunches: recovery.values.reworkLaunches,
+      nudges: recovery.values.nudges,
+      wrapUps: recovery.values.wrapUps,
+      writerRelaunches: recovery.values.writerRelaunches,
     },
   };
 
-  const recoveryValues: RecoveryValues = {
-    coverage: recovery.coverage,
-    extraLaunches: summaryValues.recovery.extraLaunches,
-    reworkLaunches: summaryValues.recovery.supersededLaunches,
-    nudges: summaryValues.recovery.nudges,
-    wrapUps: summaryValues.recovery.wrapUps,
-    writerRelaunches: summaryValues.recovery.writerRelaunches,
-    failedAttempts: recovery.failedAttempts,
-    failedDriverMs: recovery.failedDriverMs,
-    wasteCost,
-    wasteShare,
-    wastePartial: recovery.wastePartial,
-    byCause: Object.fromEntries(
-      Object.entries(recovery.byCause).map(([cause, { count, cost }]) => [
-        cause,
-        {
-          count,
-          cost: cost
-            ? { low: cost.low, high: cost.high }
-            : { state: "unavailable" },
-          partial: cost?.partial === true,
-          driverMs: recovery.causeDriverMs[cause] ?? UNAVAILABLE_COUNT,
-        },
-      ])
-    ),
-    reviewChurn: recovery.reviewChurn,
-  };
+  const sections = sectionsOf(
+    runs,
+    responses,
+    grounding,
+    priced.map(({ units }) => units),
+    pricer
+  );
 
-  const sections = sectionsOf(runs, responses, grounding, runUnits, pricer);
   const drivers = costDriversOf(allUnits);
   const copilotRows = copilotRowsOf(runs);
   const hostCut = capList(hosts, LIST_CAPS.hosts);
@@ -781,7 +740,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     warnings,
     reconcile,
     provenance,
-    recoveryValues,
     responses,
     agentRows,
     noLabel,
@@ -789,7 +747,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     hostTurnsComplete,
     allHaveCollection,
     workloadCalls,
-    zeroWasteShare,
     roleGroups,
     roleShares: computeShares(roleGroups),
     tierGroups: tiersShown,
@@ -868,7 +825,7 @@ export const reportModel = (
     tokensByPlatform: sections.platformValues(fold),
     tokensByStage: sections.stageValues(fold),
     phases: sections.phaseValues(fold),
-    recovery: data.recoveryValues,
+    recovery: data.recovery.values,
     roundTiming: sections.timingValues(fold),
     roundWorkload: sections.workloadValues(fold),
     agents: {

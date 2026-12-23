@@ -24,6 +24,7 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { costCoverage } from "../../../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
@@ -34,7 +35,10 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
+import {
+  unitsOf,
+  pricedRunsOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import {
   appendRecords,
   foldLedger,
@@ -50,6 +54,7 @@ import {
   readJson,
   text,
   withFields,
+  pricedOf,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
@@ -173,7 +178,9 @@ test("Copilot qualified models survive public collection gates rendering and exa
   assert.ok(pricer);
   assert.ok(
     unitsOf(facts, pricer).every(
-      (u) => u.cost?.high === 140 && u.cost.rateBasis?.match === "qualified"
+      (u) =>
+        pricedOf(u.cost)?.high === 140 &&
+        pricedOf(u.cost).rateBasis?.match === "qualified"
     )
   );
   assert.match(renderDiagnostics([facts], pricer).text, new RegExp(model, "u"));
@@ -1473,10 +1480,16 @@ const timedRound = (
       fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
     );
 
+    const priced = pricedRunsOf([sanitizeFacts(facts)], undefined);
+
     return {
       markdown: fs.readFileSync(markdown, "utf-8"),
       json: isRecord(json) ? json : {},
-      span: runEvidenceOf(sanitizeFacts(facts), undefined).criticalPath[0],
+      span: runEvidenceOf(
+        defined(priced[0]),
+        undefined,
+        costCoverage(priced, undefined)
+      ).criticalPath[0],
     };
   } finally {
     f.cleanup();

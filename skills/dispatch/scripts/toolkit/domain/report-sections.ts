@@ -1,4 +1,4 @@
-import { sumCost } from "../../lib/pricing.ts";
+import { sumCost, costRangeOf } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import { HOST_ROLES } from "../../lib/usage/rows.ts";
 import type { CopilotEvidence, CoverageReason } from "../../lib/usage/rows.ts";
@@ -51,7 +51,13 @@ import { ROLE_NAMES, stageRank } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
-import { billedTokens, measured, sum, totals } from "./usage-math.ts";
+import {
+  billedTokens,
+  measured,
+  sum,
+  totals,
+  isLaunchedCli,
+} from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 import {
   costsOf,
@@ -104,7 +110,7 @@ export const foldTable = <R extends Foldable>(
   }
 
   const best = free
-    .map((r) => ({ r, c: sumCost(r.units.flatMap((u) => u.cost ?? [])) }))
+    .map((r) => ({ r, c: costRangeOf(sumCost(costsOf(r.units))) }))
     .toSorted(
       (a, b) =>
         b.c.high - a.c.high ||
@@ -397,9 +403,7 @@ export const sectionsOf = (
 
     const delegates = runs
       .flatMap((r) => r.invocations)
-      .filter(
-        (i) => i.platform === platform && i.surface === "cli" && i.launched
-      );
+      .filter((i) => i.platform === platform && isLaunchedCli(i));
 
     if (delegates.length) {
       segments.push(`delegates ${delegateCoverageOf(delegates)}`);
@@ -514,7 +518,6 @@ export const sectionsOf = (
               effort: row.effort,
             },
             "code review",
-            undefined,
             pricer,
             run.startedAt
           )

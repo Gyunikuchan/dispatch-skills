@@ -1,7 +1,7 @@
 import { hasText } from "../../lib/json.ts";
-import { sumCost } from "../../lib/pricing.ts";
-import type { Cost, Pricer } from "../../lib/pricing.ts";
-import { MAX_RESPONSE_AGENTS, splitUsageKey } from "../../lib/usage/rows.ts";
+import { sumCostIfAll } from "../../lib/pricing.ts";
+import type { Pricer } from "../../lib/pricing.ts";
+import { splitUsageKey } from "../../lib/usage/rows.ts";
 import type {
   DiagnosticModelUsage,
   ResponseCoverage,
@@ -32,10 +32,9 @@ import {
   midOrNone,
   perTurnRatio,
 } from "./report-values.ts";
-import { billedTokens, sum } from "./usage-math.ts";
+import { billedTokens, sum, isLaunchedCli } from "./usage-math.ts";
 import {
   cacheHitOf,
-  costsOf,
   groupDispatchRole,
   hostStageOfPhase,
   priceUnitFor,
@@ -43,6 +42,7 @@ import {
   tokensOf,
   unitTurnsOf,
   unrecordedOf,
+  agentLabelsOf,
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
 
@@ -51,7 +51,7 @@ export const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
   run: agentRow.run,
   id: agentRow.id,
   dispatchRole: agentRow.dispatchRole,
-  ...(agentRow.cost?.priced === true && { cost: costValueOf(agentRow.cost) }),
+  ...(agentRow.cost && { cost: costValueOf(agentRow.cost) }),
   costPartial: agentRow.costPartial,
 });
 
@@ -67,47 +67,29 @@ export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   startedAt?: string;
 };
 
-// NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all aliases together.
-const registerResponse = (
-  entry: ResponseEvidence,
-  aliases: Map<string, string>,
-  ordinals: Map<string, number>,
+/** The entry with the agent label its run gives it; an identity past the label cap has none, so its row is partial. */
+const labelledEntry = (
+  { agent, ...entry }: ResponseEvidence,
+  labels: ReadonlyMap<string, string>,
   runCount: number,
   index: number
-) => {
-  const { agent, ...rest } = entry;
-
-  if (agent === undefined || agent === "") {
-    return rest;
+): ResponseEvidence => {
+  if (!hasText(agent)) {
+    return entry;
   }
 
-  let label = aliases.get(agent);
+  const id = labels.get(agent);
 
-  if (
-    (label === undefined || label === "") &&
-    aliases.size < MAX_RESPONSE_AGENTS
-  ) {
-    const prefix = agent.startsWith(DELEGATE_CHILD_PREFIX)
-      ? "delegate-child"
-      : entry.role;
-
-    const ordinal = (ordinals.get(prefix) ?? 0) + 1;
-
-    ordinals.set(prefix, ordinal);
-    label = `${prefix}-${ordinal}`;
-    aliases.set(agent, label);
-  }
-
-  return label === undefined || label === ""
+  return id === undefined
     ? {
-        ...rest,
+        ...entry,
         coverage: entry.coverage === "complete" ? "partial" : entry.coverage,
       }
     : {
-        ...rest,
-        agent: `${runPrefixOf(index, runCount)}${label}`,
+        ...entry,
+        agent: `${runPrefixOf(index, runCount)}${id}`,
         run: index + 1,
-        id: label,
+        id,
       };
 };
 
@@ -169,7 +151,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     ) => void,
     targetRows: ResponseEvidence[]
   ) => {
-    if (invocation.surface !== "cli" || !invocation.launched) {
+    if (!isLaunchedCli(invocation)) {
       return;
     }
 
@@ -187,28 +169,19 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
   };
 
   for (const [index, run] of runs.entries()) {
-    const aliases = new Map<string, string>();
-    const ordinals = new Map<string, number>();
-    const identities = new Set<string>();
+    const agents = agentLabelsOf(run);
 
     // A delegate has no host record; its entries price with the run's first record, as the single record did.
     const delegateReasoning = hostReasoningInOutput(run.hostUsages?.[0]);
 
-    const register = (entry: ResponseEvidence) => {
-      if (hasText(entry.agent)) {
-        identities.add(entry.agent);
-      }
-
-      return registerResponse(
+    const register = (entry: ResponseEvidence) =>
+      labelledEntry(
         { ...entry, ...opt("startedAt", run.startedAt) },
-        aliases,
-        ordinals,
+        agents.labels,
         runs.length,
         index
       );
-    };
 
-    // The responses of all the run's records pass one register loop, so every label stays unique.
     for (const record of run.hostUsages ?? []) {
       const reasoningInOutput = hostReasoningInOutput(record);
 
@@ -244,8 +217,8 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       unknown("delegate");
     }
 
-    // Each run labels its identities up to MAX_RESPONSE_AGENTS; a run's identities are never shared with another run.
-    unlabelled += [...identities].filter((agent) => !aliases.has(agent)).length;
+    // A run's identities are never shared with another run.
+    unlabelled += agents.unlabelled;
     hiding += recordsHidingAgentsOf(run);
   }
 
@@ -349,33 +322,24 @@ export const groupResponseRows = (
 const entriesCostOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
-): Cost | undefined => {
-  if (pricer === undefined || entries.length === 0) {
-    return undefined;
-  }
-
-  const costs = entries.flatMap((entry) => {
-    const models = Object.entries(entry.models ?? {});
-
-    if (entry.coverage !== "complete" || models.length === 0) {
-      return [];
-    }
-
-    const unitCosts = models.map(([model, usage]) =>
-      priceUnitFor(
-        pricer,
-        model,
-        usage,
-        entry.reasoningInOutput,
-        entry.startedAt
-      )
-    );
-
-    return unitCosts.every((cost) => cost.priced) ? [sumCost(unitCosts)] : [];
-  });
-
-  return costs.length === entries.length ? sumCost(costs) : undefined;
-};
+) =>
+  sumCostIfAll(
+    entries.map((entry) =>
+      pricer === undefined || entry.coverage !== "complete"
+        ? undefined
+        : sumCostIfAll(
+            Object.entries(entry.models ?? {}).map(([model, usage]) =>
+              priceUnitFor(
+                pricer,
+                model,
+                usage,
+                entry.reasoningInOutput,
+                entry.startedAt
+              )
+            )
+          )
+    )
+  );
 
 /** The model with the largest billed-token share over the entries, whatever its effort. */
 const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
@@ -443,24 +407,15 @@ const entriesUsageOf = (
 };
 
 /** The cost and usage values of a delegate agent row, from the units of its launches; its cost needs every unit priced. */
-const launchUsageOf = (units: readonly Unit[]) => {
-  const costs = costsOf(units);
-
-  return {
-    cost:
-      units.length > 0 &&
-      costs.length === units.length &&
-      costs.every((c) => c.priced)
-        ? sumCost(costs)
-        : undefined,
-    tokens: countOf(
-      units.map((u) => (u.usage ? tokensOf([u]) : undefined)),
-      unrecordedOf(units)
-    ),
-    cacheHit: cacheHitOf(units),
-    llmTurns: unitTurnsOf(units),
-  };
-};
+const launchUsageOf = (units: readonly Unit[]) => ({
+  cost: sumCostIfAll(units.map((u) => u.cost)),
+  tokens: countOf(
+    units.map((u) => (u.usage ? tokensOf([u]) : undefined)),
+    unrecordedOf(units)
+  ),
+  cacheHit: cacheHitOf(units),
+  llmTurns: unitTurnsOf(units),
+});
 
 /** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model, cost and usage, and those groups sort by cost midpoint (unpriced last), then observed turns. */
 export const responseTableGroups = (

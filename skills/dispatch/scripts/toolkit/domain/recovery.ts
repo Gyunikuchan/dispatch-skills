@@ -2,18 +2,16 @@ import { FAILURE_CLASSES } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
 import { sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
+import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage } from "./cost-coverage.ts";
-import { defined } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import {
-  midOf,
-  phaseName,
-  reviewSubjectKey,
-} from "./diagnostics-heuristics.ts";
+import { phaseName, reviewSubjectKey } from "./diagnostics-heuristics.ts";
 import type {
   CostValue,
   ReviewChurnRunValues,
   ReviewChurnValues,
+  CountValue,
+  RecoveryValues,
 } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import {
@@ -22,16 +20,13 @@ import {
   costValueOf,
   countOf,
   sumCostValues,
+  NOT_APPLICABLE_RATIO,
+  countCell,
+  midOf,
 } from "./report-values.ts";
-import { measured, sum } from "./usage-math.ts";
-import {
-  costsOf,
-  hasPartialCost,
-  invocationUnits,
-  priceUnitFor,
-  runUnitsOf,
-} from "./usage-units.ts";
-import type { Unit } from "./usage-units.ts";
+import { sum, isLaunchedCli } from "./usage-math.ts";
+import { costsOf, hasPartialCost, priceUnitFor } from "./usage-units.ts";
+import type { Unit, PricedRun } from "./usage-units.ts";
 
 const failureCauses: ReadonlySet<string> = new Set(FAILURE_CLASSES);
 
@@ -108,13 +103,17 @@ export const reviewRoundsOf = (run: RunFacts) => {
   });
 };
 
+/** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
+export const reviewLabel = (run: RunFacts, key: string) =>
+  reviewSubjectKey(key) ?? phaseName(run, key);
+
 /** One run's review churn: the rounds past the cap or with a fix-induced finding, priced from the round's host counters and its delegate launches. */
 const churnOfRun = (
-  run: RunFacts,
+  priced: PricedRun,
   runNumber: number,
-  units: readonly Unit[],
   pricer: Pricer | undefined
 ): ReviewChurnRunValues => {
+  const { run, units, total } = priced;
   const reviews = new Set<string>();
   const pastCapReviews = new Set<string>();
   const costs: Cost[] = [];
@@ -123,13 +122,11 @@ const churnOfRun = (
   let rounds = 0;
   let pastCapRounds = 0;
 
-  const launched = run.invocations.filter(
-    (i) => i.surface === "cli" && i.launched
-  );
-
-  const unattributed = launched.filter(
+  const unattributed = run.invocations.filter(
     (i) =>
-      reviewSubjectKey(i.phase) !== undefined && i.reviewRound === undefined
+      isLaunchedCli(i) &&
+      reviewSubjectKey(i.phase) !== undefined &&
+      i.reviewRound === undefined
   );
 
   for (const {
@@ -171,17 +168,9 @@ const churnOfRun = (
           )
         : [];
 
-      const delegates = launched
-        .filter((i) => i.phase === key && i.reviewRound === round)
-        .flatMap((i) =>
-          invocationUnits(
-            { ...i, usage: measured(i) },
-            "unattributed",
-            i.phase,
-            pricer,
-            run.startedAt
-          )
-        );
+      const delegates = units.filter(
+        ({ launch }) => launch?.phase === key && launch.reviewRound === round
+      );
 
       const roundCosts = [...hostCosts, ...costsOf(delegates)];
 
@@ -202,8 +191,6 @@ const churnOfRun = (
     partial ||= churned && unattributed.some((i) => i.phase === key);
   }
 
-  const total = sumCost(costsOf(units));
-
   const asValue = (list: readonly Cost[], n: number): CostValue =>
     n === 0 && pricer ? { low: 0, high: 0 } : costValueOf(sumCost(list));
 
@@ -217,7 +204,7 @@ const churnOfRun = (
     share: costShareOf(
       cost,
       total,
-      partial || costCoverage([run], pricer, units).coverage.partial
+      partial || costCoverage([priced], pricer).coverage.partial
     ),
     partial,
     pastCapReviews: [...pastCapReviews],
@@ -227,21 +214,69 @@ const churnOfRun = (
   };
 };
 
-export const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
-  const groups = new Map<
-    string,
-    { units: Unit[]; count: number; driverMs: (number | undefined)[] }
-  >();
+const reviewChurnOf = (
+  priced: readonly PricedRun[],
+  pricer: Pricer | undefined,
+  { total, coverage }: CostCoverage
+): ReviewChurnValues => {
+  const byRun = priced.flatMap((run, idx) => {
+    const c = churnOfRun(run, idx + 1, pricer);
 
-  const wasteUnits: Unit[] = [];
-  const failedDriverMs: (number | undefined)[] = [];
+    return c.rounds > 0 || c.unattributedReviewLaunches > 0 ? [c] : [];
+  });
+
+  const rounds = byRun.reduce((n, c) => n + c.rounds, 0);
+  const partial = byRun.some((c) => c.partial);
+
+  const cost: CostValue =
+    rounds === 0 && pricer
+      ? { low: 0, high: 0 }
+      : sumCostValues(byRun.map((c) => c.cost));
+
+  return {
+    rounds,
+    cost,
+    share: costShareOf(cost, total, partial || coverage.partial),
+    partial,
+    unattributedReviewLaunches: byRun.reduce(
+      (n, c) => n + c.unattributedReviewLaunches,
+      0
+    ),
+    byRun,
+  };
+};
+
+const recoveryCoverageOf = (
+  runs: readonly RunFacts[]
+): RecoveryValues["coverage"] => {
+  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
+    return "partial";
+  }
+
+  return runs.some((run) => run.invocations.some(isLaunchedCli))
+    ? "observed"
+    : "unknown";
+};
+
+const driverMsOf = ({ durationMs }: InvocationFacts) =>
+  Number.isFinite(durationMs) ? durationMs : undefined;
+
+interface CauseGroup {
+  units: Unit[];
+  driverMs: (number | undefined)[];
+}
+
+/** The launches that repeat, replace or follow up another one, by cause, and what they cost; `wasteCostPartial` marks a waste cost that lacks a part. */
+export const recoveryOf = (
+  priced: readonly PricedRun[],
+  pricer: Pricer | undefined,
+  cover: CostCoverage
+) => {
+  const groups = new Map<string, CauseGroup>();
   let extraLaunches = 0;
   let reworkLaunches = 0;
-  let nudges = 0;
-  let wrapUps = 0;
-  const writerRelaunches = sum(runs.map((run) => run.relaunches)) ?? null;
 
-  for (const run of runs) {
+  for (const { run, units } of priced) {
     const previous = new Map<string, InvocationFacts>();
 
     for (const attempt of run.invocations) {
@@ -265,22 +300,6 @@ export const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
         continue;
       }
 
-      if (attempt.nudge === true) {
-        nudges += 1;
-      }
-
-      if (attempt.wrapUp === true) {
-        wrapUps += 1;
-      }
-
-      const durationMs = Number.isFinite(attempt.durationMs)
-        ? attempt.durationMs
-        : undefined;
-
-      if (attempt.outcome !== "ok") {
-        failedDriverMs.push(durationMs);
-      }
-
       const { cause, rework, extra } = attemptCauseOf(attempt, prior);
 
       reworkLaunches += rework;
@@ -290,148 +309,85 @@ export const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
         continue;
       }
 
-      const units = invocationUnits(
-        { ...attempt, usage: measured(attempt) },
-        "unattributed",
-        attempt.phase,
-        pricer,
-        run.startedAt
-      );
-
-      wasteUnits.push(...units);
-      const group = groups.get(cause) ?? { units: [], count: 0, driverMs: [] };
-      group.count += 1;
-      group.driverMs.push(durationMs);
-      group.units.push(...units);
+      const group = groups.get(cause) ?? { units: [], driverMs: [] };
+      group.driverMs.push(driverMsOf(attempt));
+      group.units.push(...units.filter((u) => u.launch === attempt));
       groups.set(cause, group);
     }
   }
 
-  const byCause = Object.fromEntries(
-    [...groups.entries()]
-      .toSorted(([a], [b]) => a.localeCompare(b))
-      .map(([cause, group]) => {
-        const cost = sumCost(costsOf(group.units));
-
-        const partial = group.units.some(hasPartialCost);
-
-        return [
-          cause,
-          {
-            count: group.count,
-            cost: cost.priced
-              ? { low: cost.low, high: cost.high, partial }
-              : null,
-          },
-        ];
-      })
+  const launched = priced.flatMap(({ run }) =>
+    run.invocations.filter(isLaunchedCli)
   );
 
-  let collectionCoverage: "partial" | "observed" | "unknown" = "unknown";
+  const failedDriverMs = launched.flatMap((attempt) =>
+    attempt.outcome === "ok" ? [] : [driverMsOf(attempt)]
+  );
 
-  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
-    collectionCoverage = "partial";
-  } else if (
-    runs.some((run) =>
-      run.invocations.some(
-        (attempt) => attempt.surface === "cli" && attempt.launched
-      )
-    )
-  ) {
-    collectionCoverage = "observed";
-  }
+  const { total } = cover;
+  const coverage = recoveryCoverageOf(priced.map(({ run }) => run));
+  const wasteUnits = [...groups.values()].flatMap((group) => group.units);
 
-  const runUnits = runUnitsOf(runs, pricer);
-  const allUnits = runUnits.flat();
-  const totalCost = sumCost(costsOf(allUnits));
-  const wasteSum = sumCost(costsOf(wasteUnits));
-  const denomPartial = costCoverage(runs, pricer, allUnits).coverage.partial;
+  const unitsPartial = wasteUnits.some(hasPartialCost);
+  const wastePartial = unitsPartial || cover.coverage.partial;
 
-  const finishRecovery = () => {
-    const wastePartial = wasteUnits.some(hasPartialCost) || denomPartial;
+  const observed = (count: CountValue) =>
+    coverage === "unknown" ? UNAVAILABLE_COUNT : count;
 
-    const wasteCostOf = (collection: typeof collectionCoverage) => {
-      if (collection === "unknown") {
-        return null;
-      }
+  const wasteCostOf = (): CostValue => {
+    if (coverage === "unknown") {
+      return { state: "unavailable" };
+    }
 
-      if (wasteUnits.length === 0) {
-        return { low: 0, high: 0, partial: false };
-      }
-
-      return wasteSum.priced
-        ? {
-            low: wasteSum.low,
-            high: wasteSum.high,
-            partial: wasteUnits.some(hasPartialCost),
-          }
-        : null;
-    };
-
-    const wasteCost = wasteCostOf(collectionCoverage);
-
-    const wasteShare =
-      wasteCost && totalCost.priced && midOf(totalCost) > 0
-        ? midOf(wasteCost) / midOf(totalCost)
-        : null;
-
-    const byRun = runs.flatMap((run, idx) => {
-      const c = churnOfRun(run, idx + 1, defined(runUnits[idx]), pricer);
-
-      return c.rounds > 0 || c.unattributedReviewLaunches > 0 ? [c] : [];
-    });
-
-    const churnRounds = byRun.reduce((n, c) => n + c.rounds, 0);
-    const churnPartial = byRun.some((c) => c.partial);
-
-    const churnCost =
-      churnRounds === 0 && pricer
-        ? ({ low: 0, high: 0 } satisfies CostValue)
-        : sumCostValues(byRun.map((c) => c.cost));
-
-    const reviewChurn: ReviewChurnValues = {
-      rounds: churnRounds,
-      cost: churnCost,
-      share: costShareOf(churnCost, totalCost, churnPartial || denomPartial),
-      partial: churnPartial,
-      unattributedReviewLaunches: byRun.reduce(
-        (n, c) => n + c.unattributedReviewLaunches,
-        0
-      ),
-      byRun,
-    };
-
-    const unknown = collectionCoverage === "unknown";
-    // No failed attempt is a measured zero; a failed attempt without a duration makes the time a lower bound.
-    const failed = countOf([failedDriverMs.length]);
-
-    const failedMs = countOf(
-      failedDriverMs.length === 0 ? [0] : failedDriverMs
-    );
-
-    return {
-      failedAttempts: unknown ? UNAVAILABLE_COUNT : failed,
-      failedDriverMs: unknown ? UNAVAILABLE_COUNT : failedMs,
-      causeDriverMs: Object.fromEntries(
-        [...groups].map(([cause, group]) => [cause, countOf(group.driverMs)])
-      ),
-      reviewChurn,
-      extraLaunches: collectionCoverage === "unknown" ? null : extraLaunches,
-      reworkLaunches: collectionCoverage === "unknown" ? null : reworkLaunches,
-      nudges: collectionCoverage === "unknown" ? null : nudges,
-      wrapUps: collectionCoverage === "unknown" ? null : wrapUps,
-      writerRelaunches,
-      coverage: collectionCoverage,
-      byCause,
-      wasteCost,
-      wasteShare,
-      wastePartial,
-    };
+    return wasteUnits.length === 0
+      ? { low: 0, high: 0 }
+      : costValueOf(sumCost(costsOf(wasteUnits)));
   };
 
-  return finishRecovery();
-};
+  const wasteCost = wasteCostOf();
 
-/** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
-export const reviewLabel = (run: RunFacts, key: string) =>
-  reviewSubjectKey(key) ?? phaseName(run, key);
+  const values: RecoveryValues = {
+    coverage,
+    extraLaunches: observed(countCell(extraLaunches)),
+    reworkLaunches: observed(countCell(reworkLaunches)),
+    nudges: observed(
+      countCell(launched.filter((a) => a.nudge === true).length)
+    ),
+    wrapUps: observed(
+      countCell(launched.filter((a) => a.wrapUp === true).length)
+    ),
+    writerRelaunches: countCell(sum(priced.map(({ run }) => run.relaunches))),
+    failedAttempts: observed(countCell(failedDriverMs.length)),
+    // NOTE: no failed attempt is a measured zero; a failed attempt without a duration makes the time a lower bound.
+    failedDriverMs: observed(
+      countOf(failedDriverMs.length === 0 ? [0] : failedDriverMs)
+    ),
+    wasteCost,
+    // NOTE: a priced total of 0 makes the share a measured zero.
+    wasteShare:
+      "low" in wasteCost && total.priced && midOf(total) === 0
+        ? NOT_APPLICABLE_RATIO
+        : costShareOf(wasteCost, total, wastePartial),
+    wastePartial,
+    byCause: Object.fromEntries(
+      [...groups]
+        .toSorted(([a], [b]) => a.localeCompare(b))
+        .map(([cause, { units, driverMs }]) => {
+          const cost = sumCost(costsOf(units));
+
+          return [
+            cause,
+            {
+              count: driverMs.length,
+              cost: costValueOf(cost),
+              partial: cost.priced && units.some(hasPartialCost),
+              driverMs: countOf(driverMs),
+            },
+          ];
+        })
+    ),
+    reviewChurn: reviewChurnOf(priced, pricer, cover),
+  };
+
+  return { values, wasteCostPartial: "low" in wasteCost && unitsPartial };
+};

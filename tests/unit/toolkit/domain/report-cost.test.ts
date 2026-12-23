@@ -5,13 +5,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  formatCost,
   resolvePricing,
   sumCost,
+  costRangeOf,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type {
   Cost,
-  CostReason,
   Pricer,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
@@ -19,7 +18,10 @@ import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import {
+  renderDiagnostics,
+  costValueText,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { DIAGNOSTIC_LIMITS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
   CostValue,
@@ -27,6 +29,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { Usage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
 
 // SECTION: Diagnostics reports
@@ -201,14 +204,14 @@ interface Source {
   cost: Cost;
 }
 
-const exactCost = (usd: number) => ({
+const exactCost = (usd: number): Cost => ({
   low: usd,
   high: usd,
   priced: true,
-  reasons: new Set<CostReason>(),
+  reasons: new Set(),
 });
 
-const sourceRow = (index: number) => {
+const sourceRow = (index: number): Omit<Source, "key"> & { model: string } => {
   const m = (index % 7) + 1;
   const quarter = 250_000 * m;
 
@@ -225,7 +228,7 @@ const sourceRow = (index: number) => {
           low: m / 4,
           high: m,
           priced: true,
-          reasons: new Set<CostReason>(["tier unknown"]),
+          reasons: new Set(["tier unknown"]),
         },
       };
     }
@@ -235,10 +238,8 @@ const sourceRow = (index: number) => {
         model: "mystery",
         tokens: 1000 * ((index % 11) + 1),
         cost: {
-          low: 0,
-          high: 0,
           priced: false,
-          reasons: new Set<CostReason>(["unpriced model"]),
+          reasons: new Set(["unpriced model"]),
         },
       };
     }
@@ -256,14 +257,14 @@ const sourceRow = (index: number) => {
 const rankOrder = (rows: readonly Source[]) =>
   [...rows].toSorted(
     (a, b) =>
-      b.cost.high - a.cost.high ||
-      b.cost.low - a.cost.low ||
+      costRangeOf(b.cost).high - costRangeOf(a.cost).high ||
+      costRangeOf(b.cost).low - costRangeOf(a.cost).low ||
       b.tokens - a.tokens ||
       byKey(a.key, b.key)
   );
 
 const totalOf = (rows: readonly Source[]) =>
-  formatCost(sumCost(rows.map((r) => r.cost)));
+  costValueText(costValueOf(sumCost(rows.map((r) => r.cost))));
 
 const reasonsOf = (rows: readonly Source[]) =>
   [...new Set(rows.flatMap((r) => [...r.cost.reasons]))].toSorted();

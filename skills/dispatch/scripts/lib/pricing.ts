@@ -162,10 +162,7 @@ export interface AppliedRateBasis {
 const PART_KEYS = ["input", "cacheWrite", "cacheRead", "output"] as const;
 
 /** A cost split by token class; the four sum to the cost's `low` and `high`. */
-export type CostParts = Record<
-  (typeof PART_KEYS)[number],
-  { low: number; high: number }
->;
+export type CostParts = Record<(typeof PART_KEYS)[number], CostRange>;
 
 const emptyParts = (): CostParts => ({
   input: { low: 0, high: 0 },
@@ -175,14 +172,19 @@ const emptyParts = (): CostParts => ({
 });
 
 /** USD; `low` equals `high` unless a tier or cache TTL is unknown. */
-export interface Cost {
+export interface CostRange {
   low: number;
   high: number;
-  priced: boolean;
+}
+
+export interface PricedCost extends CostRange {
+  priced: true;
   reasons: Set<CostReason>;
   rateBasis?: AppliedRateBasis;
   parts?: CostParts;
 }
+
+export type Cost = PricedCost | { priced: false; reasons: Set<CostReason> };
 
 interface MatchedRate {
   entry: PriceEntry;
@@ -554,11 +556,9 @@ export const loadPricing = (
 const MTOK = 1_000_000;
 const NONE: Counters = { input: 0, output: 0 };
 
-const unpriced = () => ({
-  low: 0,
-  high: 0,
+const unpriced = (): Cost => ({
   priced: false,
-  reasons: new Set<CostReason>(["unpriced model"]),
+  reasons: new Set(["unpriced model"]),
 });
 
 const tokens = (v: unknown) =>
@@ -715,9 +715,8 @@ export const priceRebuilds = (
 
 // SECTION: Rendering helpers
 
-/** The parts of the priced costs; undefined without one, or when one of them has no parts. */
-const sumParts = (costs: readonly Cost[]): CostParts | undefined => {
-  const priced = costs.filter((c) => c.priced);
+/** The parts of the priced costs; undefined when one of them has no parts. */
+const sumParts = (priced: readonly PricedCost[]): CostParts | undefined => {
   const total = emptyParts();
 
   for (const { parts } of priced) {
@@ -731,19 +730,42 @@ const sumParts = (costs: readonly Cost[]): CostParts | undefined => {
     }
   }
 
-  return priced.length > 0 ? total : undefined;
+  return total;
 };
 
+/** The sum of the priced costs, with the reasons of all; unpriced when none is priced. */
 export const sumCost = (costs: readonly Cost[]): Cost => {
-  const parts = sumParts(costs);
+  const priced = costs.filter((c) => c.priced);
+  const reasons = new Set(costs.flatMap((c) => [...c.reasons]));
+
+  if (priced.length === 0) {
+    return { priced: false, reasons };
+  }
+
+  const parts = sumParts(priced);
 
   return {
-    low: costs.reduce((total, c) => total + c.low, 0),
-    high: costs.reduce((total, c) => total + c.high, 0),
-    priced: costs.some((c) => c.priced),
-    reasons: new Set(costs.flatMap((c) => [...c.reasons])),
+    low: priced.reduce((total, c) => total + c.low, 0),
+    high: priced.reduce((total, c) => total + c.high, 0),
+    priced: true,
+    reasons,
     ...(parts && { parts }),
   };
+};
+
+/** The sum when there is at least one cost and every cost is priced. */
+export const sumCostIfAll = (
+  costs: readonly (Cost | undefined)[]
+): PricedCost | undefined => {
+  const priced = costs.flatMap((c) => (c?.priced === true ? [c] : []));
+
+  if (priced.length === 0 || priced.length < costs.length) {
+    return undefined;
+  }
+
+  const total = sumCost(priced);
+
+  return total.priced ? total : undefined;
 };
 
 const usd = (v: number) => {
@@ -758,12 +780,12 @@ const usd = (v: number) => {
   return `$${v.toFixed(2)}`;
 };
 
-/** `—` without a priced unit, else `~$value` or `~$low–$high`. */
-export const formatCost = (cost: Cost | undefined) => {
-  if (cost?.priced !== true) {
-    return "—";
-  }
+/** The range of a cost for ranking and totals, where an unpriced one counts 0. */
+export const costRangeOf = (cost: Cost): CostRange =>
+  cost.priced ? { low: cost.low, high: cost.high } : { low: 0, high: 0 };
 
+/** `~$value`, or `~$low–$high` for a range. */
+export const formatCost = (cost: CostRange) => {
   const [low, high] = [usd(cost.low), usd(cost.high)];
 
   return low === high ? `~${low}` : `~${low}–${high}`;
