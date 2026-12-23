@@ -86,9 +86,6 @@ export const targetSnapshotFile = (roundDir: string) =>
 export const specSnapshotFile = (roundDir: string) =>
   path.join(roundDir, "spec.snapshot.md");
 
-export const reviewAttemptsFile = (generationDir: string) =>
-  path.join(generationDir, "attempts.json");
-
 // Reviewer input holds governed plan/design text; code reviews read the working tree directly.
 export const reviewerInputPath = (reviewDir: string, roundNumber: number) =>
   path.join(reviewDir, `round-${roundNumber}.input.md`);
@@ -168,7 +165,7 @@ export interface RejectionRequest {
 
 export type RejectionReply = RejectionRequest & {
   sourceSlot: string;
-  responder?: Extract<SlotOutcome, { state: "done" }>["responder"];
+  responder: Extract<SlotOutcome, { state: "done" }>["responder"];
   decision: ConfirmationDecision;
   replyRationale: string;
 };

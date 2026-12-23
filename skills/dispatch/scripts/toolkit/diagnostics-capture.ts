@@ -662,7 +662,6 @@ export const observeTool = (
           const execution = facts.recoveryExecution;
 
           if (execution) {
-            // A second fan-out wave can replay slots launched earlier in this call.
             const saved = [...reused].filter(
               (slot) => !launched.has(slot)
             ).length;

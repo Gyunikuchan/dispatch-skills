@@ -1070,106 +1070,95 @@ test("host changes start a new state key and deferred waves reconcile saved stat
       },
     },
     {
-      name: "deferred cli wave reconciles either slot withFields",
+      name: "a deferred cli wave keeps a saved answer whose slot left the roster",
       run: async () => {
-        for (const legacy of [false, true]) {
-          const f = fixture();
+        const f = fixture();
 
-          try {
-            fs.writeFileSync(
-              path.join(f.deps.skillRoot, "config.jsonc"),
-              JSON.stringify({
-                reasoning: {
-                  claude: { targets: [{ medium: { model: "target" } }] },
-                  agy: { targets: [{ medium: { model: "answer" } }] },
-                },
-              })
-            );
-            f.deps.orchestrator = { platform: "claude", model: null };
-            // Claude is not live, so the roster holds only the agy cli target while
-            // the seeded claude answer stays saved: the launch holds no launchable
-            // native, so the deferred wave reconciles both in the same call.
-            f.deps.liveness = { claude: false, agy: true };
-            f.script("agy", "answer", "Deferred cli answer");
+        try {
+          fs.writeFileSync(
+            path.join(f.deps.skillRoot, "config.jsonc"),
+            JSON.stringify({
+              reasoning: {
+                claude: { targets: [{ medium: { model: "target" } }] },
+                agy: { targets: [{ medium: { model: "answer" } }] },
+              },
+            })
+          );
+          f.deps.orchestrator = { platform: "claude", model: null };
+          // Claude is not live, so the roster holds only the agy cli target while
+          // the seeded claude answer stays saved: the launch holds no launchable
+          // native, so the deferred wave reconciles both in the same call.
+          f.deps.liveness = { claude: false, agy: true };
+          f.script("agy", "answer", "Deferred cli answer");
 
-            // A saved done orphan plus an unsaved cli target: the launch holds no
-            // launchable native, so the deferred wave reconciles both at once.
-            const digest = delegateStateKey({
-              host: "claude",
-              question: fs.readFileSync(f.question, "utf-8"),
-              level: "medium",
-              pins: null,
-            });
+          // A saved done orphan plus an unsaved cli target: the launch holds no
+          // launchable native, so the deferred wave reconciles both at once.
+          const digest = delegateStateKey({
+            host: "claude",
+            question: fs.readFileSync(f.question, "utf-8"),
+            level: "medium",
+            pins: null,
+          });
 
-            const dir = path.join(
-              f.session,
-              ".state",
-              "delegates",
-              digest,
-              "attempt-1"
-            );
+          const dir = path.join(
+            f.session,
+            ".state",
+            "delegates",
+            digest,
+            "attempt-1"
+          );
 
-            for (const sub of ["slots", "prompts", "replies"]) {
-              fs.mkdirSync(path.join(dir, sub), { recursive: true });
-            }
-
-            fs.writeFileSync(
-              path.join(dir, "prompts", "claude[0].md"),
-              "Why does this work?"
-            );
-            fs.writeFileSync(
-              path.join(dir, "slots", "claude[0].json"),
-              legacy
-                ? JSON.stringify({
-                    slot: "claude[0]",
-                    state: "done",
-                    text: "kept",
-                    platform: "claude",
-                    model: "target",
-                  })
-                : JSON.stringify({
-                    slot: "claude[0]",
-                    state: "done",
-                    text: "kept",
-                    responder: {
-                      slot: "claude[0]",
-                      platform: "claude",
-                      model: "target",
-                      native: false,
-                    },
-                  })
-            );
-            // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-            const done = await f.call();
-            assert.equal(done.exit, 0, JSON.stringify(done.output));
-            assert.equal(
-              done.value.answers?.length,
-              2,
-              JSON.stringify(done.value.answers)
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "agy[0]")
-                ?.text,
-              "Deferred cli answer"
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "claude[0]")
-                ?.text,
-              "kept"
-            );
-            assert.equal(
-              done.value.answers?.find((answer) => answer.slot === "claude[0]")
-                ?.platform,
-              "claude"
-            );
-            assert.equal(
-              f.launches.length,
-              1,
-              "only the unsaved cli voice launches"
-            );
-          } finally {
-            f.cleanup();
+          for (const sub of ["slots", "prompts", "replies"]) {
+            fs.mkdirSync(path.join(dir, sub), { recursive: true });
           }
+
+          fs.writeFileSync(
+            path.join(dir, "prompts", "claude[0].md"),
+            "Why does this work?"
+          );
+          fs.writeFileSync(
+            path.join(dir, "slots", "claude[0].json"),
+            JSON.stringify({
+              slot: "claude[0]",
+              state: "done",
+              text: "kept",
+              responder: {
+                slot: "claude[0]",
+                platform: "claude",
+                model: "target",
+                native: false,
+              },
+            })
+          );
+          const done = await f.call();
+          assert.equal(done.exit, 0, JSON.stringify(done.output));
+          assert.equal(
+            done.value.answers?.length,
+            2,
+            JSON.stringify(done.value.answers)
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "agy[0]")
+              ?.text,
+            "Deferred cli answer"
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "claude[0]")
+              ?.text,
+            "kept"
+          );
+          assert.equal(
+            done.value.answers?.find((answer) => answer.slot === "claude[0]")
+              ?.platform,
+            "claude"
+          );
+          assert.equal(
+            f.launches.length,
+            1,
+            "only the unsaved cli voice launches"
+          );
+        } finally {
+          f.cleanup();
         }
       },
     },

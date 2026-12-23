@@ -1533,7 +1533,9 @@ test("compact status points to the active round as history grows and rejects unr
     const statusResult3 = await status(true);
 
     assert.deepEqual(unreadableView(statusResult3.value), unreadable);
-    write(`${prefix}/gen-1/fanout.json`, { reserveUsedBy: slot });
+    write(`${prefix}/gen-1/fanout.json`, {
+      reserve: { owner: slot, state: "claimed" },
+    });
     const statusResult4 = await status(true);
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions

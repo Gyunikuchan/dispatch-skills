@@ -1131,7 +1131,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
 
   const slots = `${generation}/slots`;
 
-  const reserveUsedBy = () => {
+  const reserveOwner = () => {
     existingRecoveryPath(session, `${generation}/fanout.json`);
     const read = readFanoutState(path.join(session, generation));
 
@@ -1139,7 +1139,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       throw new Error("Invalid recovery state");
     }
 
-    return read.state === "ok" ? read.value.reserveUsedBy : undefined;
+    return read.state === "ok" ? read.value.reserve?.owner : undefined;
   };
 
   const slotsDir = existingRecoveryPath(session, slots, "directory");
@@ -1160,7 +1160,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       throw new Error("Invalid recovery state");
     }
 
-    if (slot.state !== "native" || slot.cliFallback) {
+    if (slot.state !== "native" || slot.failure) {
       continue;
     }
 
@@ -1185,11 +1185,9 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       physical.platform !== slot.platform ||
       (physical !== logical &&
         (physical !== saved.roster.find((entry) => entry.reserve) ||
-          reserveUsedBy() !== slot.slot)) ||
+          reserveOwner() !== slot.slot)) ||
       path.posix.dirname(reply) !== parent ||
-      ![replyName(slot.slot, attempt.nonce), replyName(slot.slot)].includes(
-        path.posix.basename(reply)
-      )
+      path.posix.basename(reply) !== replyName(slot.slot, attempt.nonce)
     ) {
       throw new Error("Invalid recovery state");
     }

@@ -21,7 +21,7 @@ import {
 } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
-import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
+import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
 import {
@@ -42,7 +42,7 @@ import {
   SEVERITIES,
 } from "./domain/severity.ts";
 import type { Finding, ReviewKind } from "./domain/types.ts";
-import { fanOutComplete } from "./fanout.ts";
+import { fanOut } from "./fanout.ts";
 import {
   nativePendingNote,
   fallbackNote,
@@ -976,48 +976,21 @@ const startGeneration = async (
     return saved;
   };
 
-  const unstaffedReserves = (staffed: readonly RosterSlot[]) =>
-    roster.reserves.filter(
-      (reserve) => !staffed.some((slot) => slot.slot === reserve.slot)
-    );
+  // A confirmation-only round staffs only the source slots of its requests.
+  const staffed = confirmationOnlyRound ? [] : [...targets];
 
-  let slots: RosterSlot[];
-
-  if (confirmationOnlyRound) {
-    // Only the assigned source slots and configured reserves are staffed; the
-    // reserves answer the source slot's own prompt when that slot fails.
-    const resolved: RosterSlot[] = [];
-
-    for (const source of new Set(
-      requests.flatMap((request) => request.sourceSlots)
-    )) {
-      const saved = savedSourceOf(source);
-
-      if (!resolved.some((slot) => slot.slot === source)) {
-        resolved.push({ ...saved, reserve: false });
-      }
-    }
-
-    slots = [...resolved, ...unstaffedReserves(resolved)];
-  } else {
-    slots = [...targets, ...unstaffedReserves(targets)];
-
-    for (const request of requests) {
-      for (const source of request.sourceSlots) {
-        if (!slots.some((slot) => slot.slot === source && !slot.reserve)) {
-          const saved = savedSourceOf(source);
-
-          const existing = slots.findIndex((slot) => slot.slot === source);
-
-          if (existing !== -1) {
-            slots.splice(existing, 1);
-          }
-
-          slots.push({ ...saved, reserve: false });
-        }
-      }
+  for (const source of requests.flatMap((request) => request.sourceSlots)) {
+    if (!staffed.some((slot) => slot.slot === source)) {
+      staffed.push({ ...savedSourceOf(source), reserve: false });
     }
   }
+
+  // The reserve answers the failed slot's own prompt.
+  const spare = roster.reserves.find(
+    (reserve) => !staffed.some((slot) => slot.slot === reserve.slot)
+  );
+
+  let slots = spare ? [...staffed, spare] : staffed;
 
   // The roster saved here also feeds `launchAs` and findings attribution, so one step grants every staffed slot.
   slots = slots.map((slot) => {
@@ -1589,17 +1562,6 @@ const fanOutRound = async (
     };
   };
 
-  // NOTE: the entry precedes the failed slot file; coverage state reads a failed file without an entry as unreadable.
-  const onFailed = (slot: string, outcome: { cls: string }) => {
-    appendAttempt(reviewGenerationDirectory(dir, round.generation), {
-      slot,
-      seq: cache.fold().lastSeq,
-      wholeTarget: isWholeTargetRound(round),
-      outcome: outcome.cls,
-    });
-    cache.invalidate();
-  };
-
   // Fail open: a missing directory only sends each launch to its per-attempt spill file.
   const spillDir = path.join(directory, "spill");
 
@@ -1637,7 +1599,7 @@ const fanOutRound = async (
     }
   }
 
-  const replies = await fanOutComplete(
+  const replies = await fanOut(
     {
       dir: fanoutDir,
       slots: round.roster,
@@ -1647,12 +1609,12 @@ const fanOutRound = async (
       sessionRoot: session,
       review: {
         round: { review, round: round.round },
+        wholeTarget: isWholeTargetRound(round),
         spillDir,
         pinned: Boolean(pins),
         priorSessions,
         ...(wrapUp && { wrapUp }),
       },
-      onFailed,
       nativeFailures,
       onIgnoredReport: (attempt) => {
         ignoredFailureReports.push(attempt);
@@ -1678,11 +1640,7 @@ const fanOutRound = async (
     );
   }
 
-  // fanOut never returns a fallback marker, so every native here is launchable.
-  const native = replies.filter(
-    (reply): reply is Extract<SlotOutcome, { state: "native" }> =>
-      reply.state === "native"
-  );
+  const native = replies.filter((reply) => reply.state === "native");
 
   if (native.length) {
     // A round that returns a native descriptor saves a baseline of each

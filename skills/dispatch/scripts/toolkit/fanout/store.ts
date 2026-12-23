@@ -4,14 +4,14 @@ import path from "node:path";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
-import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
+import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { launchLine, summaryLaunch } from "../../lib/platform.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
-import type { CliDeps, NativeFailure } from "../handler.ts";
+import type { NativeFailure } from "../handler.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 
@@ -44,11 +44,17 @@ export type Validation =
       blocked?: { reason: string; reasonHash: string };
     };
 
+/** Why a voice gave no answer; `reason` is the text shown to the host. */
+export interface VoiceEnd {
+  cls: FailureClass;
+  reason: string;
+}
+
 export type SlotOutcome = { slot: string; blocked?: BlockedAttempt[] } & (
   | {
       state: "done";
       text: string;
-      responder?: {
+      responder: {
         slot: string;
         platform: string;
         model: string | null;
@@ -65,13 +71,18 @@ export type SlotOutcome = { slot: string; blocked?: BlockedAttempt[] } & (
       cwd: string;
       model?: string | readonly string[];
       effort?: string;
-      launchAs?: string;
+      launchAs: string;
+      /** Why the last reply was rejected; the attempt stays open. */
       error?: string;
-      cliFallback?: true;
-      nativeError?: string;
+      /** The attempt has ended; the call that saved it, or the next one, launches what answers instead. */
+      failure?: VoiceEnd;
     }
-  | { state: "failed"; cls: FailureClass; reason: string; cliOnly?: true }
+  | ({ state: "failed" } & VoiceEnd)
 );
+
+export type NativeOutcome = Extract<SlotOutcome, { state: "native" }>;
+
+export type FailedOutcome = Extract<SlotOutcome, { state: "failed" }>;
 
 const nativeModels = (model: string | readonly string[] | undefined) => {
   if (model === undefined) {
@@ -87,9 +98,7 @@ export const nativeLaunchAs = (
 ) => launchLine(nativeModels(model), effort ?? null);
 
 /** Distinct first-model summary launch lines for pending native descriptors. */
-export const nativeSummaryItems = (
-  outcomes: readonly Extract<SlotOutcome, { state: "native" }>[]
-) => [
+export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
   ...new Set(
     outcomes.map((outcome) =>
       summaryLaunch(nativeModels(outcome.model), outcome.effort ?? null)
@@ -97,30 +106,21 @@ export const nativeSummaryItems = (
   ),
 ];
 
-const normalizeNative = (outcome: SlotOutcome) => {
-  if (outcome.state !== "native") {
-    return outcome;
-  }
-
-  return {
-    ...outcome,
-    launchAs: outcome.launchAs ?? nativeLaunchAs(outcome.model, outcome.effort),
-  };
-};
-
 // Only fan-out writes slot and state files; these guards prove the tag and the table, not every field.
 const isSavedOutcome = (value: unknown): value is SlotOutcome =>
   isRecord(value) && typeof value["state"] === "string";
 
 const isFanoutState = (value: unknown): value is FanoutState =>
   isRecord(value) &&
-  (value["reserveUsedBy"] === undefined ||
-    typeof value["reserveUsedBy"] === "string") &&
+  (value["reserve"] === undefined ||
+    (isRecord(value["reserve"]) &&
+      typeof value["reserve"]["owner"] === "string")) &&
   (value["failures"] === undefined || isRecord(value["failures"])) &&
   (value["wrapUps"] === undefined || isRecord(value["wrapUps"])) &&
-  ["nativeFirst", "cliWaveDone", "nativeLaunched"].every(
-    (flag) => value[flag] === undefined || value[flag] === true
-  );
+  (value["wave"] === undefined ||
+    value["wave"] === "pending" ||
+    value["wave"] === "done") &&
+  (value["nativeLaunched"] === undefined || value["nativeLaunched"] === true);
 
 const parseSavedOutcome = (text: string) => {
   const parsed: unknown = parseJson(text);
@@ -145,6 +145,8 @@ export interface PriorSession {
 
 export interface ReviewLaunch {
   round: { review: string; round: number };
+  /** Whether the round reviews its whole target; saved with each failed attempt. */
+  wholeTarget: boolean;
   /** Gives a fresh CLI launch the same brief file in every round. */
   spillDir: string;
   /** Explicit pins skip the dead-CLI open check. */
@@ -166,18 +168,16 @@ export interface FanOutInput {
   sessionRoot?: string;
   /** Present only for a review round; it also selects the round-level dead-CLI breaker in place of the attempt-level one. */
   review?: ReviewLaunch;
-  onFailed?: (
-    slot: string,
-    outcome: Extract<SlotOutcome, { state: "failed" }>
-  ) => void;
   nativeFailures?: readonly NativeFailure[];
+  /** Called for each report whose attempt no slot held when the call started. */
   onIgnoredReport?: (attempt: string) => void;
-  /** Set only by the second pass of `fanOutComplete`: appended orphans never make a round mixed. */
-  withOrphans?: true;
 }
 
 /** The fan-out state file of one generation directory. */
 export const fanoutStateFile = (dir: string) => path.join(dir, "fanout.json");
+
+/** The prompts directory of one generation directory. */
+export const PROMPTS_DIR = "prompts";
 
 /** The replies directory of one generation directory. */
 export const REPLIES_DIR = "replies";
@@ -189,9 +189,37 @@ export const SLOTS_DIR = "slots";
 export const slotFile = (dir: string, slot: string) =>
   path.join(dir, SLOTS_DIR, `${slot}.json`);
 
-/** A native reply file name: `<slot>.<nonce>.md`, or `<slot>.md` for a reply written before attempts carried a nonce. */
-export const replyName = (slot: string, nonce?: string) =>
-  nonce === undefined ? `${slot}.md` : `${slot}.${nonce}.md`;
+/** The reply file name of one native attempt; the nonce keeps a late write of a stopped attempt out of the next one. */
+export const replyName = (slot: string, nonce: string) => `${slot}.${nonce}.md`;
+
+/** The prompt file of a native attempt; `<slot>.md` beside it is the CLI voice's. */
+export const nativePromptName = (slot: string) => `${slot}.native.md`;
+
+/** The failed attempts of one generation directory. */
+export const attemptsFile = (dir: string) => path.join(dir, "attempts.json");
+
+/** One failed attempt of a review slot; coverage counts them. */
+export interface FailedAttempt {
+  slot: string;
+  seq: number;
+  wholeTarget: boolean;
+  outcome: string;
+}
+
+/** Appends one failed attempt. It precedes the failed slot file, because coverage reads a failed slot without an entry as unreadable. */
+export const appendFailedAttempt = (dir: string, attempt: FailedAttempt) => {
+  const file = attemptsFile(dir);
+  const text = readTextIfPresent(file);
+  const saved: unknown = text === null ? [] : parseJson(text);
+
+  if (!Array.isArray(saved)) {
+    throw new TypeError(`Failed attempts are unreadable: ${file}`);
+  }
+
+  const rows: unknown[] = saved;
+
+  writeJsonAtomic(file, [...rows, attempt]);
+};
 
 const ATTEMPT_ID = new RegExp(
   `^(?<slot>${SLOT_LABEL_SOURCE})#(?<nonce>[a-f0-9]{6})$`,
@@ -203,10 +231,6 @@ export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 
 /** The physical slot an attempt ID names. */
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
-
-/** The failure report for an attempt, if the caller sent one. */
-export const reportOf = (failures: readonly NativeFailure[], attempt: string) =>
-  failures.find((entry) => entry.attempt === attempt);
 
 /** A well-formed attempt ID's slot and 6-hex nonce, as `makeNonce` writes it; recovery trusts no other form. */
 export const parseAttemptId = (value: unknown) => {
@@ -255,9 +279,11 @@ export const readFanoutState = (
 };
 
 export interface FanoutState {
-  nativeFirst?: true;
-  cliWaveDone?: true;
-  reserveUsedBy?: string;
+  /** Set once the host's native voices are launched and saved; `pending` until the CLI voices beside them have run. */
+  wave?: "pending" | "done";
+  /** `claimed` lets its owner take the reserve again after a crash; `consumed` ends it for every slot. */
+  reserve?: { owner: string; state: "claimed" | "consumed" } | undefined;
+  /** A native voice launched in this generation: the change check tells a lost baseline from a round that never needed one. */
   nativeLaunched?: true;
   /** Failed CLI models by logical slot, in cascade order. */
   failures?: Readonly<Record<string, readonly VoiceFailure[]>>;
@@ -268,12 +294,7 @@ export interface FanoutState {
 export const cliWaveState = (dir: string) => {
   const read = readFanoutState(dir);
 
-  if (read.state !== "ok" || !read.value.nativeFirst) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unreadable-state and decided branches.
-    return undefined;
-  }
-
-  return read.value.cliWaveDone ? "done" : "pending";
+  return read.state === "ok" ? read.value.wave : undefined;
 };
 
 export const sessionOf = (directory: string) => {
@@ -320,25 +341,6 @@ export const mergeBlocked = (
   return out;
 };
 
-// Step 1 of the fallback transition only: persist the marker with the
-// native error and merged blocked evidence, without running the CLI
-// cascade. The deferred wave resumes the cascade, so the marker never
-// returns as a launchable pending voice.
-export const persistDeferredMarker = (
-  file: string,
-  nativeSaved: Extract<SlotOutcome, { state: "native" }>,
-  nativeError: string,
-  extraBlocked?: BlockedAttempt[]
-) => {
-  const merged = mergeBlocked(nativeSaved.blocked, extraBlocked);
-  writeJsonAtomic(file, {
-    ...nativeSaved,
-    cliFallback: true as const,
-    nativeError,
-    ...(merged.length && { blocked: merged }),
-  });
-};
-
 export const readState = (dir: string): FanoutState => {
   const read = readFanoutState(dir);
 
@@ -350,9 +352,7 @@ export const readState = (dir: string): FanoutState => {
 };
 
 const answeringVoice = (dir: string, slot: string) => {
-  const saved = parseSavedOutcome(
-    fs.readFileSync(slotFile(dir, slot), "utf-8")
-  );
+  const saved = readOutcome(dir, slot);
 
   if (saved.state === "native") {
     return {
@@ -361,7 +361,7 @@ const answeringVoice = (dir: string, slot: string) => {
     };
   }
 
-  return saved.state === "done" && saved.responder
+  return saved.state === "done"
     ? { platform: saved.responder.platform, model: saved.responder.model }
     : null;
 };
@@ -403,9 +403,25 @@ export const writeState = (dir: string, state: FanoutState) => {
   writeJsonAtomic(fanoutStateFile(dir), state);
 };
 
-// Saved voices whose logical slot left the recomputed roster reconcile as
-// targets, with their saved outcome; settled failures stay dropped.
-export const savedOrphans = (dir: string) => {
+const readOutcome = (dir: string, slot: string) =>
+  parseSavedOutcome(fs.readFileSync(slotFile(dir, slot), "utf-8"));
+
+/** The saved outcome of `slot`, or undefined when none is saved. */
+export const savedOutcome = (dir: string, slot: string) => {
+  try {
+    return readOutcome(dir, slot);
+  } catch (error) {
+    if (nodeErrorCode(error) === "ENOENT") {
+      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and parsed branches.
+      return undefined;
+    }
+
+    throw error;
+  }
+};
+
+/** Saved voices whose slot left the roster, with a target rebuilt from each; a settled failure stays dropped, and so does an unreadable file. */
+export const savedOrphans = (dir: string, targets: readonly RosterSlot[]) => {
   let files: string[];
 
   try {
@@ -414,61 +430,40 @@ export const savedOrphans = (dir: string) => {
     return [];
   }
 
-  const out: { target: RosterSlot; saved: SlotOutcome }[] = [];
+  return files.flatMap((file) => {
+    const slot = file.endsWith(".json") ? file.slice(0, -5) : undefined;
 
-  for (const file of files) {
-    const name = file.endsWith(".json") ? file.slice(0, -5) : undefined;
-
-    if (!isSlotLabel(name)) {
-      continue;
+    if (!isSlotLabel(slot) || targets.some((entry) => entry.slot === slot)) {
+      return [];
     }
 
     let saved: SlotOutcome;
 
     try {
-      saved = normalizeNative(
-        parseSavedOutcome(fs.readFileSync(slotFile(dir, name), "utf-8"))
-      );
+      saved = readOutcome(dir, slot);
     } catch {
-      continue;
+      return [];
     }
 
-    // A legacy done outcome keeps platform, model and effort beside its text.
-    const fields: {
-      state: string;
-      platform?: unknown;
-      model?: string | readonly string[];
-      effort?: string;
-      responder?: { platform?: unknown };
-    } = saved;
-
-    const platform =
-      typeof fields.platform === "string"
-        ? fields.platform
-        : fields.responder?.platform;
-
-    if (
-      (fields.state !== "native" && fields.state !== "done") ||
-      typeof platform !== "string"
-    ) {
-      continue;
+    if (saved.state === "failed") {
+      return [];
     }
 
-    out.push({
-      saved,
-      target: {
-        slot: name,
-        platform,
-        index: Number(name.slice(name.lastIndexOf("[") + 1, -1)),
-        native: false,
-        reserve: false,
-        ...(!(fields.model === undefined) && { model: fields.model }),
-        ...(!(fields.effort === undefined) && { effort: fields.effort }),
-      },
-    });
-  }
+    const { platform, model, effort } =
+      saved.state === "native" ? saved : saved.responder;
 
-  return out;
+    const target: RosterSlot = {
+      slot,
+      platform,
+      index: Number(slot.slice(slot.lastIndexOf("[") + 1, -1)),
+      native: false,
+      reserve: false,
+      ...(model !== undefined && model !== null && { model }),
+      ...(effort !== undefined && { effort }),
+    };
+
+    return [{ target, saved }];
+  });
 };
 
 // Distributes over the event union so each kind keeps its own detail fields.
@@ -486,120 +481,13 @@ export type Emit = (
   event: EventDetail<DiagnosticEvent>
 ) => void;
 
-const name = (slot: string) => {
-  if (!isSlotLabel(slot)) {
-    throw new Error(`Invalid roster slot ${JSON.stringify(slot)}`);
+/** Slot names become file names, so a malformed one must not lead a path out of its directory. */
+export const assertSlotLabels = (slots: readonly RosterSlot[]) => {
+  for (const { slot } of slots) {
+    if (!isSlotLabel(slot)) {
+      throw new Error(`Invalid roster slot ${JSON.stringify(slot)}`);
+    }
   }
-
-  return slot;
-};
-
-export const slotFiles = (
-  dir: string,
-  onFailed: FanOutInput["onFailed"],
-  emit: Emit,
-  hook: CliDeps["hook"]
-) => {
-  const fileOfLogical = (logical: string) => slotFile(dir, name(logical));
-
-  const basePathOf = (logical: string) =>
-    path.join(dir, "prompts", `${name(logical)}.md`);
-
-  const nativePathOf = (logical: string) =>
-    path.join(dir, "prompts", `${name(logical)}.native.md`);
-
-  const replayMarkerOf = (logical: string) =>
-    path.join(dir, `replay-emitted-${name(logical)}.flag`);
-
-  const replyPathFor = (logical: string, nonce: string) =>
-    path.join(dir, REPLIES_DIR, replyName(name(logical), nonce));
-
-  const oldReplyPathOf = (logical: string) =>
-    path.join(dir, REPLIES_DIR, replyName(name(logical)));
-
-  const readSaved = (logical: string) => {
-    try {
-      return normalizeNative(
-        parseSavedOutcome(fs.readFileSync(fileOfLogical(logical), "utf-8"))
-      );
-    } catch (error) {
-      if (nodeErrorCode(error) === "ENOENT") {
-        // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and parsed branches.
-        return undefined;
-      }
-
-      throw error;
-    }
-  };
-
-  const hasNativeHistory = (logical: string) => {
-    try {
-      if (fs.existsSync(nativePathOf(logical))) {
-        return true;
-      }
-    } catch {
-      return true;
-    }
-
-    try {
-      const prior = readSaved(logical);
-
-      if (prior?.state === "native") {
-        return true;
-      }
-
-      if (prior?.state === "failed" && prior.cliOnly !== true) {
-        return true;
-      }
-    } catch {
-      return true;
-    }
-
-    return false;
-  };
-
-  const saveLogical = async (target: RosterSlot, outcome: SlotOutcome) => {
-    // CLI-only-ness is crash-consistent: the marker rides the atomic failed write.
-    // A lost write means no saved failed to retake; an old file without the marker
-    // fails closed to no-retake. Any native history bars the marker: the prompt
-    // file, a still-pending native attempt, or a prior failed save without the
-    // marker (which itself saw native history).
-    let toSave = outcome;
-
-    if (
-      outcome.state === "failed" &&
-      !target.native &&
-      !hasNativeHistory(target.slot)
-    ) {
-      toSave = { ...outcome, cliOnly: true as const };
-    }
-
-    if (toSave.state === "failed") {
-      onFailed?.(toSave.slot, toSave);
-    }
-
-    writeJsonAtomic(fileOfLogical(target.slot), toSave);
-    emit(target, {
-      kind: "slot",
-      state: toSave.state,
-      ...(toSave.state === "failed" && { cls: toSave.cls }),
-    });
-    await hook?.("fanout:after-slot");
-
-    return toSave;
-  };
-
-  return {
-    name,
-    fileOfLogical,
-    basePathOf,
-    nativePathOf,
-    replayMarkerOf,
-    replyPathFor,
-    oldReplyPathOf,
-    readSaved,
-    saveLogical,
-  };
 };
 
 export const throwRejected = (

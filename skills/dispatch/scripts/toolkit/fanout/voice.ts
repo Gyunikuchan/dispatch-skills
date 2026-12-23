@@ -32,17 +32,19 @@ import type { cliHealth } from "../cli-health.ts";
 import { failureReasonDisplay } from "../domain/blocker.ts";
 import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
-import { mergeBlocked } from "./store.ts";
+import { mergeBlocked, savedOutcome } from "./store.ts";
 import type {
   BlockedAttempt,
   Emit,
+  FailedOutcome,
   FanOutInput,
   SlotOutcome,
   Validation,
   VoiceFailure,
-  slotFiles,
 } from "./store.ts";
 import type { wrapUpCoordinator } from "./wrap-up.ts";
+
+type VoiceOutcome = Exclude<SlotOutcome, { state: "native" }>;
 
 type WrapUpSlot = ReturnType<ReturnType<typeof wrapUpCoordinator>>;
 
@@ -145,7 +147,6 @@ export const cliVoice = (
     health: ReturnType<typeof cliHealth>;
     deadline: number;
     rerun: boolean;
-    files: Pick<ReturnType<typeof slotFiles>, "name" | "readSaved">;
     emit: Emit;
     beginAttempt: (logical: string) => void;
     setFailures: (
@@ -155,16 +156,8 @@ export const cliVoice = (
     wrapUp?: ReturnType<typeof wrapUpCoordinator>;
   }
 ) => {
-  const {
-    cwd,
-    health,
-    deadline,
-    rerun,
-    files: { name, readSaved },
-    emit,
-    beginAttempt,
-    setFailures,
-  } = ports;
+  const { cwd, health, deadline, rerun, emit, beginAttempt, setFailures } =
+    ports;
 
   // oxlint-disable-next-line eslint/complexity -- voice launch branches per platform id, model shape, and mode availability.
   const runVoice = async (
@@ -173,12 +166,12 @@ export const cliVoice = (
     logicalSlot: string,
     promptPath: string,
     nativeFallback: boolean
-  ): Promise<SlotOutcome> => {
+  ): Promise<VoiceOutcome> => {
     const failed = (
-      cls: Extract<SlotOutcome, { state: "failed" }>["cls"],
+      cls: FailureClass,
       reason: string,
       attempts: BlockedAttempt[] = []
-    ): SlotOutcome => ({
+    ): FailedOutcome => ({
       slot: physical.slot,
       state: "failed",
       cls,
@@ -305,13 +298,9 @@ export const cliVoice = (
     let sessionUsage: DiagnosticUsage | undefined;
     let usageBaseline: UsageBaseline = "cumulative";
     let usageWindowEndMs: number | undefined;
-    const logPath = path.join(input.dir, "logs", `${name(logicalSlot)}.log`);
+    const logPath = path.join(input.dir, "logs", `${logicalSlot}.log`);
 
-    const statePath = path.join(
-      input.dir,
-      "logs",
-      `${name(logicalSlot)}.state.json`
-    );
+    const statePath = path.join(input.dir, "logs", `${logicalSlot}.state.json`);
 
     let crossRun = false;
     // The launch continues the session a failed alias left; the next alias keeps it.
@@ -357,7 +346,10 @@ export const cliVoice = (
     }
 
     let saved: Partial<SlotState> | undefined;
-    const priorOutcome = rerun ? readSaved(logicalSlot) : undefined;
+
+    const priorOutcome = rerun
+      ? savedOutcome(input.dir, logicalSlot)
+      : undefined;
 
     if (priorOutcome?.state === "done" || priorOutcome?.state === "failed") {
       restart = "saved outcome retake";
@@ -1009,7 +1001,7 @@ export const cliVoice = (
     logicalSlot: string,
     promptPath: string,
     nativeFallback = false
-  ): Promise<SlotOutcome> => {
+  ): Promise<VoiceOutcome> => {
     const wrapUpSlot = ports.wrapUp?.(logicalSlot);
     let answered = false;
 

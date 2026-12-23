@@ -22,7 +22,12 @@ const finding = (id: string, extra: Partial<Saved> = {}): Saved => ({
   ...extra,
 });
 
-const done: SlotOutcome = { slot: "agy[0]", state: "done", text: "{}" };
+const done: SlotOutcome = {
+  slot: "agy[0]",
+  state: "done",
+  text: "{}",
+  responder: { slot: "agy[0]", platform: "agy", model: "good", native: false },
+};
 
 const failed: SlotOutcome = {
   slot: "claude[0]",

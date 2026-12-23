@@ -295,9 +295,6 @@ function saveRound<Outcome extends { slot: string; state: string }>(input: {
 }
 
 test("Copilot native replacement clears primary effort in persistence and saved replay", async () => {
-  const { fanOutComplete } =
-    await import("../../../skills/dispatch/scripts/toolkit/fanout.ts");
-
   const f = sessionFixture({ memory: true });
 
   try {
@@ -345,11 +342,11 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       observeTool(f.session, "review", "run", undefined, f.deps)
     );
 
-    const first = await fanOutComplete(input, observer.deps);
+    const first = await fanOut(input, observer.deps);
     const pending = first.find((r) => r.state === "native");
     assert.ok(pending?.state === "native");
 
-    const second = await fanOutComplete(
+    const second = await fanOut(
       {
         ...input,
         nativeFailures: [
@@ -564,9 +561,6 @@ test("Copilot native replacement clears primary effort in persistence and saved 
 });
 
 test("native failed slots retain captured physical settings after roster changes", async () => {
-  const { fanOutComplete } =
-    await import("../../../skills/dispatch/scripts/toolkit/fanout.ts");
-
   for (const failReserve of [true, false]) {
     const f = sessionFixture({ memory: true });
 
@@ -623,13 +617,13 @@ test("native failed slots retain captured physical settings after roster changes
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutCompleteResult = await fanOutComplete(input, observer.deps);
+      const fanOutCompleteResult = await fanOut(input, observer.deps);
       let native = fanOutCompleteResult.find((row) => row.state === "native");
       assert.ok(native?.state === "native");
 
       if (failReserve) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const fanOutCompleteResult2 = await fanOutComplete(
+        const fanOutCompleteResult2 = await fanOut(
           {
             ...input,
             nativeFailures: [
@@ -649,7 +643,7 @@ test("native failed slots retain captured physical settings after roster changes
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const fanOutCompleteResult3 = await fanOutComplete(
+      const fanOutCompleteResult3 = await fanOut(
         {
           ...input,
           nativeFailures: [
@@ -718,9 +712,6 @@ test("native failed slots retain captured physical settings after roster changes
 });
 
 test("saved invalid and interrupted native fallback markers remain terminal", async (t) => {
-  const { fanOutComplete } =
-    await import("../../../skills/dispatch/scripts/toolkit/fanout.ts");
-
   const invalidFixture = sessionFixture({ memory: true });
 
   try {
@@ -767,7 +758,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutCompleteResult4 = await fanOutComplete(input, observer.deps);
+    const fanOutCompleteResult4 = await fanOut(input, observer.deps);
 
     const launched = fanOutCompleteResult4.find(
       (row) => row.state === "native"
@@ -776,7 +767,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     assert.ok(launched?.state === "native");
     fs.writeFileSync(launched.replyPath, "invalid reply");
 
-    const fanOutCompleteResult5 = await fanOutComplete(
+    const fanOutCompleteResult5 = await fanOut(
       {
         ...input,
         validate: () => ({
@@ -837,7 +828,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
     try {
       await assert.rejects(
-        fanOutComplete(input, observer.deps),
+        fanOut(input, observer.deps),
         /interrupted done save/u
       );
     } finally {
@@ -934,7 +925,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
       )
     );
 
-    const fanOutCompleteResult6 = await fanOutComplete(input, observer.deps);
+    const fanOutCompleteResult6 = await fanOut(input, observer.deps);
 
     const launched = fanOutCompleteResult6.find(
       (row) => row.state === "native"
@@ -942,7 +933,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
     assert.ok(launched?.state === "native");
 
-    const next = await fanOutComplete(
+    const next = await fanOut(
       {
         ...input,
         slots: [replacement],
@@ -960,10 +951,13 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     const savedPath = path.join(dir, "slots", `${original.slot}.json`);
     const marked: unknown = JSON.parse(fs.readFileSync(savedPath, "utf-8"));
     assert.ok(isRecord(marked));
-    const { slot: savedSlot, state, cliFallback } = marked;
+    const { slot: savedSlot, state, failure } = marked;
     assert.equal(savedSlot, original.slot);
     assert.ok(typeof state === "string");
-    assert.equal(cliFallback, true);
+    assert.deepEqual(failure, {
+      cls: "refusal",
+      reason: "refusal: interrupted",
+    });
 
     const newPending = defined(
       next.find((row) => row.slot === replacement.slot)
@@ -1601,7 +1595,19 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       review: "code-alpha",
       round: 1,
       roster: [rosterSlot("codex[0]", "codex", { native: true })],
-      outcomes: [{ slot: "codex[0]", state: "done" }],
+      outcomes: [
+        {
+          slot: "codex[0]",
+          state: "done",
+          text: "ok",
+          responder: {
+            slot: "codex[0]",
+            platform: "codex",
+            model: "good",
+            native: true,
+          },
+        },
+      ],
       findings: [finding("F1", { recurrence: { of: "F0" } })],
     });
     saveRound({
@@ -1874,7 +1880,17 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
       round: 1,
       roster: [rosterSlot("claude[0]", "claude"), rosterSlot("agy[0]", "agy")],
       outcomes: [
-        { slot: "claude[0]", state: "done", text: "review complete" },
+        {
+          slot: "claude[0]",
+          state: "done",
+          text: "review complete",
+          responder: {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "good",
+            native: false,
+          },
+        },
         {
           slot: "agy[0]",
           state: "failed",
@@ -1899,7 +1915,17 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
           cls: "config",
           reason: "platform unavailable",
         },
-        { slot: "copilot[0]", state: "done", text: "reserve review complete" },
+        {
+          slot: "copilot[0]",
+          state: "done",
+          text: "reserve review complete",
+          responder: {
+            slot: "copilot[0]",
+            platform: "copilot",
+            model: "good",
+            native: false,
+          },
+        },
       ],
       findings: reraised,
     });
@@ -2120,7 +2146,17 @@ const causeFinding = (
 });
 
 const doneOutcomes: SlotOutcome[] = [
-  { slot: "claude[0]", state: "done", text: "review complete" },
+  {
+    slot: "claude[0]",
+    state: "done",
+    text: "review complete",
+    responder: {
+      slot: "claude[0]",
+      platform: "claude",
+      model: "good",
+      native: false,
+    },
+  },
 ];
 
 /** The `findings.json` body `runReviewRound` saves: a `finalizeRound` value, plus `cause` from round 2. */
@@ -2411,7 +2447,17 @@ test("review JSON errors identify malformed round, findings, and slot files", ()
         round: 1,
         roster: [rosterSlot("claude[0]", "claude")],
         outcomes: [
-          { slot: "claude[0]", state: "done", text: "review complete" },
+          {
+            slot: "claude[0]",
+            state: "done",
+            text: "review complete",
+            responder: {
+              slot: "claude[0]",
+              platform: "claude",
+              model: "good",
+              native: false,
+            },
+          },
         ],
       });
 
@@ -5136,7 +5182,19 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
       review: "review-alpha",
       round: 1,
       roster: [rosterSlot("claude[0]", "claude")],
-      outcomes: [{ slot: "claude[0]", state: "done", text: "review complete" }],
+      outcomes: [
+        {
+          slot: "claude[0]",
+          state: "done",
+          text: "review complete",
+          responder: {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "good",
+            native: false,
+          },
+        },
+      ],
       findings: [finding("F001"), finding("F002"), finding("F003")],
     });
     saveRound({
@@ -5144,7 +5202,19 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
       review: "review-alpha",
       round: 2,
       roster: [rosterSlot("claude[0]", "claude")],
-      outcomes: [{ slot: "claude[0]", state: "done", text: "review complete" }],
+      outcomes: [
+        {
+          slot: "claude[0]",
+          state: "done",
+          text: "review complete",
+          responder: {
+            slot: "claude[0]",
+            platform: "claude",
+            model: "good",
+            native: false,
+          },
+        },
+      ],
       findings: [
         finding("F004", { recurrence: { of: "F001" } }),
         finding("F005", { unresolved: { of: "F002" } }),

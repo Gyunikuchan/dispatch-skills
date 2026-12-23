@@ -9,7 +9,7 @@ import { statePath } from "../lib/session-paths.ts";
 import type { Pins } from "../policy/roster.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
-import { fanOutComplete } from "./fanout.ts";
+import { fanOut } from "./fanout.ts";
 import {
   assertHostNotSandboxed,
   fallbackNote,
@@ -23,7 +23,6 @@ import {
   nativeSummaryItems,
   cliWaveState,
 } from "./fanout/store.ts";
-import type { SlotOutcome } from "./fanout/store.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readTextPayload } from "./input.ts";
 import { foldLedger, levelGate, selectedLevel } from "./ledger.ts";
@@ -134,7 +133,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     const dir = path.join(directory, `attempt-${attempt}`);
     const ignoredFailureReports: string[] = [];
 
-    const outcomes = await fanOutComplete(
+    const outcomes = await fanOut(
       {
         dir,
         slots: [...slots.targets, ...slots.reserves],
@@ -165,16 +164,8 @@ export const delegateRun = async (ctx: HandlerContext) => {
         ? [
             {
               slot: outcome.slot,
-              platform:
-                outcome.responder?.platform ??
-                slots.targets.find((slot) => slot.slot === outcome.slot)
-                  ?.platform ??
-                // Saved outcomes may carry a platform the done shape does not declare.
-                ("platform" in outcome && typeof outcome.platform === "string"
-                  ? outcome.platform
-                  : undefined) ??
-                "unknown",
-              ...(outcome.responder && { responder: outcome.responder }),
+              platform: outcome.responder.platform,
+              responder: outcome.responder,
               text: outcome.text,
             },
           ]
@@ -183,10 +174,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     const failed = outcomes.filter((outcome) => outcome.state === "failed");
 
-    const native = outcomes.filter(
-      (outcome): outcome is Extract<SlotOutcome, { state: "native" }> =>
-        outcome.state === "native"
-    );
+    const native = outcomes.filter((outcome) => outcome.state === "native");
 
     const wave = cliWaveState(dir);
 

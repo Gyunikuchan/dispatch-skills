@@ -584,7 +584,7 @@ const generationLaunchedNative = (dir: string, generation: number) => {
   return (
     read.state === "unreadable" ||
     (read.state === "ok" &&
-      (read.value.nativeFirst === true || read.value.nativeLaunched === true))
+      (read.value.wave !== undefined || read.value.nativeLaunched === true))
   );
 };
 

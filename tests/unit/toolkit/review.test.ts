@@ -148,8 +148,8 @@ test("review rename retry: fan-out atomic write persists its value", async () =>
   const locks = failFirstRoundRenames(dir);
 
   try {
-    writeJsonAtomic(file, { cliWaveDone: true });
-    assert.deepEqual(f.read(1, "fanout.json"), { cliWaveDone: true });
+    writeJsonAtomic(file, { wave: "done" });
+    assert.deepEqual(f.read(1, "fanout.json"), { wave: "done" });
     assert.equal(locks.attempts.get(file), 2);
   } finally {
     locks.restore();
@@ -5575,8 +5575,8 @@ test("review run grants a pending-rejection request slot added to a moved-target
         rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
         [
           { slot: "claude[0]", effort: "high" },
-          { slot: "copilot[0]", effort: "high" },
           { slot: "agy[0]", effort: "high" },
+          { slot: "copilot[0]", effort: "high" },
         ]
       );
     } finally {

@@ -56,6 +56,7 @@ export const reviewLaunch = (
   extra: Partial<ReviewLaunch> = {}
 ): ReviewLaunch => ({
   round: { review: "code", round: 1 },
+  wholeTarget: true,
   spillDir: path.join(f.session, "spill"),
   pinned: false,
   priorSessions: {},

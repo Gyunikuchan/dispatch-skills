@@ -1,15 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { quotaStore } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
 import { deadCliBreakerOpen } from "../policy/quota.ts";
 import { cliHealth } from "./cli-health.ts";
 import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
-import type { SlotOutcome } from "./fanout/store.ts";
-import { slotFile } from "./fanout/store.ts";
+import { attemptsFile, slotFile } from "./fanout/store.ts";
+import type { FailedAttempt, SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { coverageDecision, rowsOf } from "./records.ts";
@@ -19,7 +18,6 @@ import {
   listRounds,
   readRound,
   readStoredJson,
-  reviewAttemptsFile,
   reviewDirectory,
   reviewGenerationNumber,
   reviewRoundFile,
@@ -51,14 +49,6 @@ export interface CoverageState {
   decision: CoverageDecision;
 }
 
-/** One failed attempt row of a generation's attempts.json. */
-interface Attempt {
-  slot: string;
-  seq: number;
-  wholeTarget: boolean;
-  outcome: string;
-}
-
 interface Tracked {
   complete: boolean;
   failures: { seq: number; whole: boolean }[];
@@ -69,12 +59,6 @@ interface Tracked {
  * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
  * completions come from the current generation of a finalized round. It writes nothing; unreadable files fail closed.
  */
-/** Appends one failed attempt; call it before the failed slot file, since coverage state reads a failed slot file without an entry as unreadable. */
-export const appendAttempt = (generationDir: string, attempt: Attempt) => {
-  const file = reviewAttemptsFile(generationDir);
-  writeJsonAtomic(file, [...(readStoredJson<Attempt[]>(file) ?? []), attempt]);
-};
-
 export const coverageState = (session: string, fold: Fold, review: string) => {
   const applies = roundApplies(session, fold, review);
   const root = reviewDirectory(session, review);
@@ -129,8 +113,8 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
       .filter((gen) => gen !== undefined)
       .toSorted((a, b) => a - b)
       .flatMap((gen) => {
-        const file = reviewAttemptsFile(reviewGenerationDirectory(dir, gen));
-        const list = load<Attempt[]>(file) ?? [];
+        const file = attemptsFile(reviewGenerationDirectory(dir, gen));
+        const list = load<FailedAttempt[]>(file) ?? [];
 
         if (
           !Array.isArray(list) ||
