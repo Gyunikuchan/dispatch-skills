@@ -27,8 +27,8 @@ export interface OpencodeRead {
   // Assistant messages with no token record, apart from `skipped`; absent when none.
   unrecorded?: number;
   truncated: "sessions" | "rows" | null;
+  /** Absent when the root session holds more user messages than the read limit. */
   userMessageTimes?: number[];
-  userTurnsTruncated?: true;
   /** The first user message text of each descendant session that has one, by session id. */
   userTexts: Map<string, string>;
 }
@@ -250,8 +250,7 @@ const buildMessage = (
   }
 
   const createdMs = row["time_created"];
-  const { input } = row;
-  const { output } = row;
+  const { input, output, variant } = row;
   const messageDepth = depths.get(sessionId);
 
   if (messageDepth === undefined || !isCount(createdMs)) {
@@ -277,7 +276,6 @@ const buildMessage = (
 
   const providerId = row["provider_id"];
   const modelId = row["model_id"];
-  const { variant } = row;
   const msgId = row["id"];
   const compaction = row["type"] === "compaction";
 
@@ -372,20 +370,14 @@ export const readOpencodeMessages = (
     `)
     .all(rootSessionId, options.fromMs, options.toMs, maxRows + 1);
 
-  const userTurnsTruncated = userRows.length > maxRows;
-
   return {
     messages,
     skipped,
     ...(unrecorded > 0 && { unrecorded }),
     truncated,
-    ...(userTurnsTruncated
-      ? { userTurnsTruncated: true as const }
-      : {
-          userMessageTimes: userRows
-            .map((r) => r["time_created"])
-            .filter(isCount),
-        }),
+    ...(userRows.length <= maxRows && {
+      userMessageTimes: userRows.map((r) => r["time_created"]).filter(isCount),
+    }),
     userTexts: readUserTexts(db, ids.slice(1)),
   };
 };

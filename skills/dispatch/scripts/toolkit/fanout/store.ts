@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { FailureClass } from "../../lib/failure-class.ts";
-import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
 import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { sessionDbExists } from "../../lib/session-db.ts";
@@ -85,6 +84,13 @@ export type NativeOutcome = Extract<SlotOutcome, { state: "native" }>;
 
 export type FailedOutcome = Extract<SlotOutcome, { state: "failed" }>;
 
+/** The model a voice tries first; null leaves the choice to the platform. */
+export const firstModelOf = ({
+  model,
+}: {
+  model?: string | readonly string[] | undefined;
+}) => (typeof model === "string" ? model : (model?.[0] ?? null));
+
 const nativeModels = (model: string | readonly string[] | undefined) => {
   if (model === undefined) {
     return [];
@@ -98,7 +104,6 @@ export const nativeLaunchAs = (
   effort: string | undefined
 ) => launchLine(nativeModels(model), effort ?? null);
 
-/** Distinct first-model summary launch lines for pending native descriptors. */
 export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
   ...new Set(
     outcomes.map((outcome) =>
@@ -126,16 +131,6 @@ const isFanoutState = (value: unknown): value is FanoutState =>
     value["wave"] === "pending" ||
     value["wave"] === "done") &&
   (value["nativeLaunched"] === undefined || value["nativeLaunched"] === true);
-
-const parseSavedOutcome = (text: string) => {
-  const parsed: unknown = parseJson(text);
-
-  if (!isSlotOutcome(parsed)) {
-    throw new TypeError("Saved slot outcome has no state");
-  }
-
-  return parsed;
-};
 
 export interface ReviewLaunch {
   round: { review: string; round: number };
@@ -167,19 +162,14 @@ export interface FanOutInput {
   onIgnoredReport?: (attempt: string) => void;
 }
 
-/** The fan-out state file of one generation directory. */
 export const fanoutStateFile = (dir: string) => path.join(dir, "fanout.json");
 
-/** The prompts directory of one generation directory. */
 export const PROMPTS_DIR = "prompts";
 
-/** The replies directory of one generation directory. */
 export const REPLIES_DIR = "replies";
 
-/** The saved-outcome directory of one generation directory. */
 export const SLOTS_DIR = "slots";
 
-/** The saved outcome file of one slot. */
 export const slotFile = (dir: string, slot: string) =>
   path.join(dir, SLOTS_DIR, `${slot}.json`);
 
@@ -189,11 +179,10 @@ export const replyName = (slot: string, nonce: string) => `${slot}.${nonce}.md`;
 /** The prompt file of a native attempt; `<slot>.md` beside it is the CLI voice's. */
 export const nativePromptName = (slot: string) => `${slot}.native.md`;
 
-/** The failed attempts of one generation directory. */
 export const attemptsFile = (dir: string) => path.join(dir, "attempts.json");
 
 /** One failed attempt of a review slot; coverage counts them. */
-export interface FailedAttempt {
+interface FailedAttempt {
   slot: string;
   seq: number;
   wholeTarget: boolean;
@@ -246,7 +235,6 @@ const ATTEMPT_ID = new RegExp(
 /** A native attempt ID `<physical slot>#<nonce>`. */
 export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 
-/** The physical slot an attempt ID names. */
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
 
 /** A well-formed attempt ID's slot and 6-hex nonce, as `makeNonce` writes it; recovery trusts no other form. */
@@ -266,28 +254,18 @@ export const readFanoutState = (
   | { state: "missing" }
   | { state: "unreadable" }
   | { state: "ok"; value: FanoutState } => {
-  let raw: string;
+  const raw = readTextIfPresent(fanoutStateFile(dir));
 
-  try {
-    raw = fs.readFileSync(fanoutStateFile(dir), "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return { state: "missing" };
-    }
-
-    throw error;
+  if (raw === null) {
+    return { state: "missing" };
   }
 
   let data: unknown;
 
   try {
     data = parseJson(raw);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return { state: "unreadable" };
-    }
-
-    throw error;
+  } catch {
+    return { state: "unreadable" };
   }
 
   return isFanoutState(data)
@@ -369,16 +347,13 @@ export const readState = (dir: string): FanoutState => {
 };
 
 const answeringVoice = (dir: string, slot: string) => {
-  const saved = readOutcome(dir, slot);
+  const saved = savedOutcome(dir, slot);
 
-  if (saved.state === "native") {
-    return {
-      platform: saved.platform,
-      model: nativeModels(saved.model)[0] ?? null,
-    };
+  if (saved?.state === "native") {
+    return { platform: saved.platform, model: firstModelOf(saved) };
   }
 
-  return saved.state === "done"
+  return saved?.state === "done"
     ? { platform: saved.responder.platform, model: saved.responder.model }
     : null;
 };
@@ -406,7 +381,6 @@ export const fallbacksOf = (dir: string) => {
   }
 };
 
-/** The early wrap-ups a generation recorded. */
 export const wrapUpsOf = (dir: string) => {
   try {
     return readState(dir).wrapUps ?? {};
@@ -420,21 +394,23 @@ export const writeState = (dir: string, state: FanoutState) => {
   writeJsonAtomic(fanoutStateFile(dir), state);
 };
 
-const readOutcome = (dir: string, slot: string) =>
-  parseSavedOutcome(fs.readFileSync(slotFile(dir, slot), "utf-8"));
+export const savedOutcome = (
+  dir: string,
+  slot: string
+): SlotOutcome | undefined => {
+  const text = readTextIfPresent(slotFile(dir, slot));
 
-/** The saved outcome of `slot`, or undefined when none is saved. */
-export const savedOutcome = (dir: string, slot: string) => {
-  try {
-    return readOutcome(dir, slot);
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and parsed branches.
-      return undefined;
-    }
-
-    throw error;
+  if (text === null) {
+    return undefined;
   }
+
+  const saved: unknown = parseJson(text);
+
+  if (!isSlotOutcome(saved)) {
+    throw new TypeError("Saved slot outcome has no state");
+  }
+
+  return saved;
 };
 
 /** Saved voices whose slot left the roster, with a target rebuilt from each; a settled failure stays dropped, and so does an unreadable file. */
@@ -454,15 +430,15 @@ export const savedOrphans = (dir: string, targets: readonly RosterSlot[]) => {
       return [];
     }
 
-    let saved: SlotOutcome;
+    let saved: SlotOutcome | undefined;
 
     try {
-      saved = readOutcome(dir, slot);
+      saved = savedOutcome(dir, slot);
     } catch {
       return [];
     }
 
-    if (saved.state === "failed") {
+    if (saved === undefined || saved.state === "failed") {
       return [];
     }
 

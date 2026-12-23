@@ -10,7 +10,6 @@ import { textValue } from "./narrow.ts";
 import { isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
 
-/** A stored `integrate` record in one of the phases `P`. */
 export type IntegrateRow<P extends PhaseOf<"integrate">> = Extract<
   LedgerRecord,
   { kind: "integrate"; data: { phase: P } }
@@ -34,7 +33,6 @@ export const integrationCheckout = (session: string, fold: Fold) => {
   }
 };
 
-/** The seq of the opening record; 0 without an opening. */
 export const openingSeq = (fold: Fold) => integrationRecord(fold)?.seq ?? 0;
 
 /** The `integrate` records of the opening in `phases`, oldest first. */
@@ -49,7 +47,6 @@ export const openingRows = <P extends PhaseOf<"integrate">>(
   );
 };
 
-/** A `closed` record follows the opening. */
 export const integrationClosed = (fold: Fold) =>
   openingRows(fold, "closed").length > 0;
 
@@ -97,7 +94,6 @@ export const unlandedWrite = (fold: Fold) => {
 };
 
 // SECTION: Caller sync
-/** The `synced` records of the opening, oldest first. */
 export const syncedRecords = (fold: Fold) => openingRows(fold, "synced");
 
 /** The caller commit that the integration holds: `to` of the latest `synced` record, else the opening base. */
@@ -212,12 +208,6 @@ const integrationEnded = (fold: Fold, task: string, after: number) =>
       row.seq > after &&
       isPhase(row, "integrate", "done", "abandoned") &&
       row.data.task === task
-  );
-
-/** The latest `done` record of `task` after seq `after`. */
-export const taskIntegrated = (fold: Fold, task: string, after = 0) =>
-  rowsOf(fold, "integrate", "done").findLast(
-    (row) => row.seq > after && row.data.task === task
   );
 
 /** The tasks with a `done` record, in first-integration order. */

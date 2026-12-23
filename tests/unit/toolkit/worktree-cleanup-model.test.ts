@@ -532,6 +532,24 @@ describe("worktree cleanup on the Git model", () => {
   });
   // oxlint-enable eslint/no-await-in-loop
 
+  it("keeps a registered integration that moved past its delivered source", async () => {
+    const { w } = await landed();
+
+    try {
+      await w.deliver();
+      fs.writeFileSync(path.join(w.integration, "src/file.ts"), "after\n");
+      w.model.commit(w.integration, "after");
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.equal(row(cleaned.value, INTEGRATION).reason, "non-terminal");
+      assert.ok(fs.existsSync(w.integration));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
   it("lists an ignored folder once and a lone ignored file by its path", async () => {
     const w = await world();
 

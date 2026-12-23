@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { PLATFORMS, responseBasis } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
 
@@ -105,16 +106,10 @@ export interface CacheRebuilds {
 
 export const MAX_RESPONSE_AGENTS = 32;
 
-export const HOST_RESPONSE_BASES = [
-  "agy-planner-response",
-  "claude-assistant-message",
-  "codex-token-count",
-  "opencode-assistant-message",
-  "copilot-usage-record",
-] as const;
-
 export const RESPONSE_STAGES = [...STAGE_ORDER, "unattributed"] as const;
 export const RESPONSE_COVERAGES = ["complete", "partial", "unknown"] as const;
+
+export const HOST_RESPONSE_BASES = PLATFORMS.map(responseBasis);
 
 type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
 
@@ -317,8 +312,8 @@ export interface StoreQuery {
   hostModel?: string | undefined;
   /** The folder the session ran in; without it, a reader searches the folders of its store. */
   cwd?: string;
-  /** The Antigravity data directory of the launch, in place of the host's own. */
-  appDataDir?: string;
+  /** The session store of the launch, where it is not the host's own. */
+  storeDir?: string;
 }
 
 /** The span of one host session that another run of the same report already counts. */

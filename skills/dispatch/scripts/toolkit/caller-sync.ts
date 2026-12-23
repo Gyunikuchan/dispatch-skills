@@ -2,6 +2,7 @@ import {
   diffPaths,
   git,
   gitFault,
+  gitOk,
   headCommit,
   isAncestor,
   isClean,
@@ -175,7 +176,7 @@ const startMerge = async (deps: SyncDeps, cwd: string, to: string) => {
 
 // A merge that stops before its commit leaves `MERGE_HEAD`; the commit runs the hooks of the repository.
 const commitMerge = async (deps: SyncDeps, cwd: string) => {
-  await git(deps, cwd, ["add", "-A"]);
+  await gitOk(deps, cwd, ["add", "-A"]);
 
   const made = await git(deps, cwd, ["commit", "--no-edit"]);
 

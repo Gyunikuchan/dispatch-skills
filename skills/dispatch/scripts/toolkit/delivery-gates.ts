@@ -65,7 +65,6 @@ export const DELIVERY_REASONS = [
 type DeliveryReason = (typeof DELIVERY_REASONS)[number];
 
 export interface DeliveryBlock {
-  /** The refusal reason of `worktree deliver`. */
   reason: DeliveryReason;
   route: DeliveryRoute;
   message?: string;

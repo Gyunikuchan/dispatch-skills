@@ -82,7 +82,7 @@ export const nodeDeps = (): CliDeps => {
           cwd: options.cwd,
           env: { ...process.env, ...options.env },
           windowsHide: true,
-          windowsVerbatimArguments: options.verbatim === true,
+          windowsVerbatimArguments: options.windowsVerbatimArguments === true,
           stdio: "pipe",
         });
 

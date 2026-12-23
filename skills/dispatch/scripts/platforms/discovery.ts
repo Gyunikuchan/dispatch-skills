@@ -1,8 +1,9 @@
-import nodeFs from "node:fs";
 // Executable discovery: expand each mode's candidates (`*` segments via
 // the fs table, bare names via PATH/PATHEXT), probe executability, cache platform × mode per invocation.
 
-import { PLATFORMS } from "../lib/platform-registry.ts";
+import nodeFs from "node:fs";
+
+import { escapeRegExp } from "../lib/escape-regexp.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { SPECS } from "./index.ts";
 import { osSeparator } from "./os-path.ts";
@@ -21,15 +22,10 @@ type Resolution =
   | { status: "missing"; path: null }
   | { status: "unlaunchable"; path: string };
 
-type DoctorRow = { platform: PlatformId; mode: ModeId } & Resolution;
-
 const isAbsolute = (file: string) => /^(?:[a-zA-Z]:[/\\]|[/\\])/u.test(file);
 
 const globMatch = (pattern: string, name: string) => {
-  const source = pattern
-    .split("*")
-    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/gu, String.raw`\$&`))
-    .join(".*");
+  const source = pattern.split("*").map(escapeRegExp).join(".*");
 
   return new RegExp(`^${source}$`, "iu").test(name);
 };
@@ -74,15 +70,11 @@ const onPath = (name: string, env: OsEnv) => {
 
 export interface Discovery {
   resolve: (platform: PlatformId, mode: ModeId) => Resolution;
-  doctor: () => DoctorRow[];
-  /** Probes performed so far (each candidate path at most once per invocation). */
-  readonly probes: number;
 }
 
-export const createDiscovery = (env: OsEnv, fs: DiscoveryFs) => {
+export const createDiscovery = (env: OsEnv, fs: DiscoveryFs): Discovery => {
   const cache = new Map<string, Resolution>();
   const probed = new Map<string, "exec" | "present" | "absent">();
-  let probes = 0;
 
   const probe = (file: string) => {
     const known = probed.get(file);
@@ -90,8 +82,6 @@ export const createDiscovery = (env: OsEnv, fs: DiscoveryFs) => {
     if (known) {
       return known;
     }
-
-    probes += 1;
 
     let state: "exec" | "present" | "absent";
 
@@ -152,20 +142,7 @@ export const createDiscovery = (env: OsEnv, fs: DiscoveryFs) => {
     return result;
   };
 
-  return {
-    resolve,
-    doctor: () =>
-      PLATFORMS.flatMap((platform) =>
-        SPECS[platform].modes.map((mode) => ({
-          platform,
-          mode: mode.id,
-          ...resolve(platform, mode.id),
-        }))
-      ),
-    get probes() {
-      return probes;
-    },
-  };
+  return { resolve };
 };
 
 export const createNodeDiscovery = (osEnv: OsEnv) =>

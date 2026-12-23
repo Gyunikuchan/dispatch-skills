@@ -1,5 +1,5 @@
 // Platform contracts. Specs are declarative data, pure `argv`/`report` and the `prepare`/`resolveLaunch`
-// launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
+// launch hooks; the runner owns process I/O through `ProcessPort`.
 
 import type { FailureClass } from "../lib/failure-class.ts";
 import type { JsonValue } from "../lib/json.ts";
@@ -45,7 +45,7 @@ export const LAUNCH_MARKS = ["nudge", "wrapUp"] as const;
 
 type LaunchMark = (typeof LAUNCH_MARKS)[number];
 
-export type LaunchMarks = { [Mark in LaunchMark]?: true };
+type LaunchMarks = { [Mark in LaunchMark]?: true };
 
 /** The marks that `source` sets to `true`, in `LAUNCH_MARKS` order. */
 export const launchMarksOf = (source: {
@@ -104,7 +104,7 @@ export interface DelegateRequest {
   briefPath: string;
   /** Per-slot spill file a fresh initial launch writes instead of `briefPath`, so Turn 1 stays identical across rounds. */
   stableBriefPath?: string;
-  /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default model provider. */
+  /** Base URL that the CLI's configuration sets for the model provider (e.g. `http://127.0.0.1:1234/v1`); null when it sets none. */
   endpoint?: string | null;
 }
 
@@ -184,7 +184,7 @@ export const LIFECYCLE_OUTCOMES = [
   "unconfirmed",
 ] as const;
 
-/** One measured OpenCode lifecycle step: enums and bounded integers only, never raw output or configuration. */
+/** One measured lifecycle step: enums and bounded integers only, never raw output or configuration. */
 export interface LifecycleStep {
   step: (typeof LIFECYCLE_STEPS)[number];
   elapsedMs: number;

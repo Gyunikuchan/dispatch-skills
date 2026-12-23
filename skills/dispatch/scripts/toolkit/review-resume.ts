@@ -17,7 +17,9 @@ import { parsePinsFlag } from "./fanout/launch.ts";
 import {
   isSlotOutcome,
   parseAttemptId,
+  fanoutStateFile,
   readFanoutState,
+  SLOTS_DIR,
   REPLIES_DIR,
   replyName,
 } from "./fanout/store.ts";
@@ -50,7 +52,6 @@ import {
 import type { Round } from "./review-state.ts";
 
 // SECTION: Saved review files
-/** The real path of a saved review file or directory; undefined while it is absent. */
 const recoveryPath = (
   session: string,
   relative: string,
@@ -131,11 +132,12 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
     reviewGenerationDirectory(roundDir, saved.generation)
   );
 
-  const slots = `${generation}/slots`;
+  const slots = `${generation}/${SLOTS_DIR}`;
 
   const reserveOwner = () => {
-    recoveryPath(session, `${generation}/fanout.json`);
-    const read = readFanoutState(path.join(session, generation));
+    const directory = path.join(session, generation);
+    recoveryPath(session, reviewPointer(session, fanoutStateFile(directory)));
+    const read = readFanoutState(directory);
 
     if (read.state === "unreadable") {
       throw new Error("Invalid recovery state");
@@ -221,7 +223,6 @@ export interface ReviewStep {
 
 export const EVIDENCE_MAX_CHARS = 300;
 
-/** The step of a read that threw. */
 export const unreadableStep = (error: unknown) => ({
   reason: "state-unreadable" as const,
   evidence: errorMessage(error).slice(0, EVIDENCE_MAX_CHARS),
@@ -440,16 +441,14 @@ export const integrationReviewStep = async (
   }
 
   const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-  const { budget } = admission(session, fold, REVIEW);
+  const rejections = loadRejections(session, fold, [REVIEW]);
+  const { budget } = admission(session, fold, REVIEW, { rejections });
 
   if (budget.coverage?.state === "unreadable") {
     return { held: { reason: "state-unreadable" } };
   }
 
-  const held = heldByUser(
-    loadRejections(session, fold, [REVIEW]),
-    budget.state === "escalation-open"
-  );
+  const held = heldByUser(rejections, budget.state === "escalation-open");
 
   if (held) {
     return { held };

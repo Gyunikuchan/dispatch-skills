@@ -1,7 +1,6 @@
 // Real `ProcessPort` over node:child_process: detached (own group on POSIX), stdout streamed to the slot log up to
 // the cap, stderr tail kept in memory. `owned-process.ts` owns the deadline and the tree kill.
 
-import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -12,13 +11,7 @@ import {
   signalGroup,
   spawnTree,
 } from "./process-policy.ts";
-import type {
-  Clock,
-  Launch,
-  ProcessPort,
-  ProcessResult,
-  RunnerFs,
-} from "./types.ts";
+import type { Clock, ProcessPort, ProcessResult, RunnerFs } from "./types.ts";
 
 export const nodeClock: Clock = {
   now: () => Date.now(),
@@ -112,15 +105,7 @@ export const stdoutLines = (
 };
 
 export const nodeProcess: ProcessPort = {
-  start(
-    launch: Launch,
-    io: {
-      logPath: string;
-      capBytes: number;
-      onActivity?: () => void;
-      onLine?: (line: string, fragment?: boolean) => void;
-    }
-  ) {
+  start(launch, io) {
     const started = process.hrtime.bigint();
     const [command, ...args] = launch.argv;
 
@@ -130,7 +115,7 @@ export const nodeProcess: ProcessPort = {
 
     // Open the log first so a failure cannot orphan a running child.
     const log = fs.openSync(io.logPath, "w", 0o600);
-    let child: ChildProcess;
+    let child: ReturnType<typeof spawnTree>;
 
     try {
       child = spawnTree(command, args, {
@@ -161,13 +146,13 @@ export const nodeProcess: ProcessPort = {
 
       killChildTree(child);
       capTimer = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
         child.kill("SIGKILL");
       }, KILL_ESCALATION_MS);
     };
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       io.onActivity?.();
       lines?.write(chunk);
       const room = io.capBytes - written;
@@ -193,7 +178,7 @@ export const nodeProcess: ProcessPort = {
         cancelCap();
       }
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
+    child.stderr.on("data", (chunk: Buffer) => {
       io.onActivity?.();
       stderr = (stderr + chunk.toString("utf-8")).slice(-STDERR_TAIL);
     });

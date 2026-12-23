@@ -33,9 +33,9 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 ## Tool loop
 
-Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; the [toolkit contract](references/toolkit.md) owns exit and result semantics.
+Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; `help call table` gives exit and result semantics and lists all actions and record kinds.
 
-Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|test-cleanup|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. `help call table` lists all actions and record kinds; run `help <action|kind>` for arguments or fields when uncertain and after each `ok:false` result with a `help` field. At each step read only its linked quality-bar sections and `help <heading>` pointers.
+Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|test-cleanup|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when uncertain, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
 On `native-pending`, follow `help native-slot replies` and [native slots](references/platforms.md#native-slots); [platforms](references/platforms.md) own platform controls.
 

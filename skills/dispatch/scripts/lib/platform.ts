@@ -37,7 +37,7 @@ const xdgOverrides = (env: EnvGet) => {
   return Object.keys(xdg).length ? { xdg } : {};
 };
 
-export type OsId = "win32" | "darwin" | "linux";
+type OsId = "win32" | "darwin" | "linux";
 
 export interface OsEnv {
   os: OsId;
@@ -47,11 +47,9 @@ export interface OsEnv {
   /** Conservative per-argv-element ceiling in bytes. */
   argvLimit: number;
   home: string;
-  /** PATH directories, in order. */
   path: readonly string[];
   /** Windows executable extensions (lowercase, with dot); empty elsewhere. */
   pathExt: readonly string[];
-  /** XDG_DATA_HOME / XDG_CACHE_HOME / XDG_STATE_HOME when set. */
   xdg?: { data?: string; cache?: string; state?: string };
 }
 
@@ -113,7 +111,6 @@ export const osFacts = (input: OsInput) => {
 
 const processEnv: EnvGet = (name) => process.env[name];
 
-/** Real process facts; bubblewrap is present when `bwrap` sits on PATH. */
 export const currentOs: () => OsEnv = () => {
   const dirs = (process.env["PATH"] ?? "")
     .split(path.delimiter)
@@ -135,11 +132,10 @@ export const currentOs: () => OsEnv = () => {
 
 // SECTION: Host
 
-/** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. Lives here, not in `cli.ts`: `contracts.ts` imports `brief.ts`, so `brief.ts` cannot value-import the CLI. */
+/** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. */
 export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
   deps.hostOs ?? process.platform;
 
-/** The host model that the environment names. */
 export const hostModel = (host: PlatformId, env: EnvGet) =>
   modelEnv(host).map(env).find(Boolean);
 

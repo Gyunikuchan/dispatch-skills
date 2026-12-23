@@ -16,7 +16,6 @@ const OSC = String.raw`${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)`;
 const OTHER_CONTROLS = String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f]`;
 const CONTROL = new RegExp(`${CSI}|${OSC}|${OTHER_CONTROLS}`, "gu");
 
-/** Drops ANSI CSI/OSC sequences and C0/C1 controls other than tab and newline. */
 export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
 
 /** Replaces HTML comment delimiters with inert entities so rendered Markdown never hides text. */

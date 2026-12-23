@@ -78,10 +78,7 @@ const UNAVAILABLE = (reason: string): RepositoryCheckState => ({
   reason,
 });
 
-// Fingerprints stream file contents in bounded chunks: the plan requires an
-// uncapped content hash, but the read itself stays proportional to the chunk,
-// not the file. Error mapping is unchanged (ENOENT becomes deleted, any other
-// error throws).
+// Streams, because a dirty file of any size is hashed.
 const hashFileContents = (full: string) => {
   const hash = crypto.createHash("sha256");
   const fd = fs.openSync(full, "r");
@@ -110,9 +107,7 @@ const hashFileContents = (full: string) => {
   return hash.digest("hex");
 };
 
-// One entry per path keeps the raw porcelain record (modes, index hash, XY state),
-// the lstat executable bit (covers untracked and index-flagged files) and a content
-// fingerprint (covers a second edit of a dirty path). No size cap applies.
+// Git's status record alone misses a second edit of a dirty path and the executable bit of an untracked or index-flagged file.
 const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   const full = path.join(cwd, ...rel.split("/"));
   let stat: fs.Stats;
@@ -167,8 +162,7 @@ const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   return { exec, fingerprint };
 };
 
-// The prefix covers the whole session root, so a sibling session's files never
-// count as repository changes.
+// The prefix covers every session, so a sibling session's files never count as repository changes.
 const sessionPrefix = (cwd: string, sessionRoot: string) => {
   // NOTE: a symlinked checkout or session root would otherwise yield a "../" relation and exclude nothing.
   const from = canonical(cwd);
@@ -182,87 +176,37 @@ const sessionPrefix = (cwd: string, sessionRoot: string) => {
   return toPosixPath(path.relative(from, to));
 };
 
-const excludedBySession = (relPath: string, prefix: string | undefined) => {
-  if (prefix === undefined || prefix === "") {
-    return false;
-  }
+const excludedBySession = (relPath: string, prefix: string | undefined) =>
+  prefix !== undefined &&
+  (relPath === prefix || relPath.startsWith(`${prefix}/`));
 
-  return relPath === prefix || relPath.startsWith(`${prefix}/`);
-};
+// Porcelain v2 record type to the index of its path, the last field; `--no-renames` yields no type 2.
+const STATUS_PATH_FIELD = new Map([
+  ["?", 1],
+  ["1", 8],
+  ["u", 10],
+]);
 
 const parseStatus = (raw: string) => {
   const out = new Map<string, string>();
 
   for (const entry of raw.split("\0")) {
-    if (!entry) {
-      continue;
-    }
+    const fields = entry.split(" ");
+    const pathField = STATUS_PATH_FIELD.get(fields[0] ?? "");
 
-    if (entry.startsWith("? ")) {
-      out.set(entry.slice(2), entry);
-      continue;
-    }
-
-    if (entry.startsWith("! ")) {
-      continue;
-    }
-
-    if (entry.startsWith("1 ")) {
-      const parts = entry.split(" ");
-
-      // 1 <XY> <subm> <mH> <mI> <mW> <hH> <hI> <path>
-      if (parts.length >= 9) {
-        out.set(parts.slice(8).join(" "), entry);
-      }
-
-      continue;
-    }
-
-    if (entry.startsWith("2 ")) {
-      const parts = entry.split(" ");
-
-      if (parts.length >= 10) {
-        out.set(parts.slice(9).join(" "), entry);
-      }
-
-      continue;
-    }
-
-    if (entry.startsWith("u ")) {
-      const parts = entry.split(" ");
-
-      if (parts.length >= 11) {
-        out.set(parts.slice(10).join(" "), entry);
-      }
-
-      continue;
+    if (pathField !== undefined) {
+      out.set(fields.slice(pathField).join(" "), entry);
     }
   }
 
   return out;
 };
 
-const parseFlagged = (raw: string) => {
-  const out = new Set<string>();
-
-  for (const entry of raw.split("\0")) {
-    if (!entry) {
-      continue;
-    }
-
-    const [tag] = entry;
-
-    if (tag === undefined || entry[1] !== " ") {
-      continue;
-    }
-
-    if (tag === tag.toLowerCase() || tag === "S" || tag === "s") {
-      out.add(entry.slice(2));
-    }
-  }
-
-  return out;
-};
+const parseFlagged = (raw: string) =>
+  // `git ls-files -v`: a lowercase tag is assume-unchanged, `S` is skip-worktree.
+  splitPaths(raw)
+    .filter((entry) => /^[a-zS] /u.test(entry))
+    .map((entry) => entry.slice(2));
 
 const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
   if (fingerprint !== "directory") {
@@ -274,10 +218,7 @@ const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
   }
 
   const parts = statusRaw.split(" ");
-  // Empirical porcelain v2 shape: clean has no entry; dirty worktree shows
-  // subm S.M. (modified), S..U (untracked) or SCM. (commit plus dirty).
-  // S prefix alone marks a gitlink; S... (staged, clean worktree) and
-  // SC.. (commit changed, clean worktree) are not dirty worktree state.
+  // Porcelain v2 marks a submodule `S<c><m><u>`; only `M` (modified) and `U` (untracked) mean a dirty worktree.
   const subm = parts[2] ?? "";
 
   return subm.includes("M") || subm.includes("U");
@@ -335,8 +276,7 @@ const captureCheckouts = async (
     const flagged = parseFlagged(flaggedResult.stdout);
     const prefix = sessionPrefix(cwd, path.dirname(path.resolve(sessionDir)));
     const names = new Set([...statusMap.keys(), ...flagged]);
-    // A null-prototype map: a repository-root path named __proto__ must create
-    // an entry instead of invoking Object.prototype's setter.
+    // A repository path may be named `__proto__`.
     const entries: CheckoutEntryMap = {};
     Object.setPrototypeOf(entries, null);
 
@@ -367,8 +307,7 @@ const diffEntries = (
     ...Object.keys(baseline),
     ...Object.keys(current),
   ])) {
-    // Own-property reads: a "__proto__" entry must compare its stored value,
-    // never Object.prototype on a side that lacks the path.
+    // A repository path may be named `__proto__`, which every plain object inherits.
     const left = Object.hasOwn(baseline, name) ? baseline[name] : undefined;
     const right = Object.hasOwn(current, name) ? current[name] : undefined;
 
@@ -380,8 +319,7 @@ const diffEntries = (
   return changed.toSorted();
 };
 
-// Stored entries keep trailing ` <exec> <fingerprint>` tokens without spaces, so the
-// raw porcelain record is everything before those two tokens.
+// A stored entry ends with ` <exec> <fingerprint>`, both without spaces.
 const splitStored = (stored: string | undefined): StoredEntry => {
   if (stored === undefined) {
     return { raw: "", fingerprint: "" };
@@ -421,8 +359,6 @@ const compareCheckouts = async (
     const paths = new Set<string>();
     const prefix = sessionPrefix(key, path.dirname(path.resolve(sessionDir)));
 
-    // A moved HEAD that leaves the target unchanged still lists its diff, so both
-    // sides of a committed rename appear in the report.
     if (prev.head !== next.head) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
       const diff = await git(deps, key, [
@@ -446,14 +382,8 @@ const compareCheckouts = async (
       }
     }
 
-    // A dirty gitlink in both snapshots keeps the same porcelain record and
-    // directory fingerprint, so diffEntries omits it. Check every entry present
-    // in both snapshots for dirty worktree in both, including ignore=dirty
-    // (captured with --ignore-submodules=none), and report unavailable.
+    // A submodule that is dirty in both snapshots has the same record in both, so an edit between them cannot be seen.
     for (const name of Object.keys(prev.entries)) {
-      // Own-property gate: "__proto__" is an inherited member of every plain
-      // parsed object, so `in` alone would compare a missing path against
-      // Object.prototype instead of skipping it.
       if (!Object.hasOwn(next.entries, name)) {
         continue;
       }
@@ -497,32 +427,13 @@ const compareCheckouts = async (
   return { repositoryChanges };
 };
 
-// Compared directories are the round cwd, the repository root and, for a task
-// review, the launch worktree path resolved against the session, without duplicates.
-const comparedDirs = (
-  session: string,
-  repositoryRoot: string,
-  cwd: string,
-  taskWorktree?: string
-) => {
-  const dirs = [path.resolve(cwd), path.resolve(repositoryRoot)];
-
-  if (taskWorktree !== undefined && taskWorktree !== "") {
-    dirs.push(path.resolve(session, taskWorktree));
-  }
-
-  return [...new Set(dirs)];
-};
-
 const baselineFileFor = (dir: string, generation: number) =>
   path.join(
     reviewGenerationDirectory(dir, generation),
     "checkout-baseline.json"
   );
 
-// Durable per-generation evidence that a native voice launched, covering
-// every native descriptor (native-first, native-only, reserve substitutes).
-// fanout.json carries it; it never affects routing.
+// Evidence that cannot be read counts as launched, so a lost baseline is never hidden.
 const generationLaunchedNative = (dir: string, generation: number) => {
   let read: ReturnType<typeof readFanoutState>;
 
@@ -532,7 +443,6 @@ const generationLaunchedNative = (dir: string, generation: number) => {
     return true;
   }
 
-  // Unreadable evidence counts as launched.
   return (
     read.state === "unreadable" ||
     (read.state === "ok" &&
@@ -555,22 +465,27 @@ export const comparedDirsFor = (
   target: CodeTarget | undefined,
   requested: string
 ): ComparedDirs => {
-  const worktree =
+  const recorded =
     target === "task" ? taskWorktreeOf(session, requested) : undefined;
 
-  const dirs = comparedDirs(session, repositoryRoot, cwd, worktree);
+  const worktree =
+    recorded !== undefined && recorded !== ""
+      ? path.resolve(session, recorded)
+      : undefined;
 
-  const absentWorktree =
-    worktree !== undefined &&
-    worktree !== "" &&
-    !fs.existsSync(path.resolve(session, worktree));
+  const dirs = [
+    path.resolve(cwd),
+    path.resolve(repositoryRoot),
+    ...(worktree === undefined ? [] : [worktree]),
+  ];
 
-  return { dirs, absentWorktree };
+  return {
+    dirs: [...new Set(dirs)],
+    absentWorktree: worktree !== undefined && !fs.existsSync(worktree),
+  };
 };
 
-/**
- * The generation's checkout baseline. A baseline lost after a native launch, and one that is unreadable or malformed, reads as unavailable with its reason, so the round keeps its replies.
- */
+/** A baseline that is lost after a native launch, unreadable or malformed reads as unavailable with its reason, so the round keeps its replies. */
 const readBaseline = (dir: string, generation: number): BaselineRead => {
   const read = readStored(baselineFileFor(dir, generation));
 

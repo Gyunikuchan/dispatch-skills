@@ -64,7 +64,6 @@ export const readFailures = (
     };
   });
 
-/** The `--native-failed` reports of a fan-out call. */
 export const readNativeFailures = (ctx: Pick<PayloadInput, "values">) =>
   readFailures(ctx, "native-failed", "<attempt>=<reason>");
 

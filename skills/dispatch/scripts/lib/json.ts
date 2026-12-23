@@ -22,11 +22,9 @@ export const isRecord = (value: unknown): value is JsonObject =>
 export const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-/** A string with a non-whitespace character. */
 export const isNonBlank = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 
-/** A present, non-empty string. */
 export const hasText = (value: string | null | undefined): value is string =>
   value !== undefined && value !== null && value !== "";
 

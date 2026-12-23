@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { escapeRegExp } from "../../skills/dispatch/scripts/lib/escape-regexp.ts";
+
 // SECTION: types
 export interface GitResult {
   exit: number;
@@ -65,9 +67,6 @@ const ID = "[0-9a-f]{40}";
 
 const parts = (template: string) => template.split(PLACEHOLDER);
 
-const escape = (text: string) =>
-  text.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`);
-
 const run = async (scenario: Scenario, driver: GitDriver) => {
   const bound = new Map<string, string>();
 
@@ -122,7 +121,7 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
     let pattern = "";
 
     for (let at = 0; at < pieces.length; at += 3) {
-      pattern += escape(pieces[at] ?? "");
+      pattern += escapeRegExp(pieces[at] ?? "");
       const name = pieces[at + 1];
 
       if (name === undefined) {
@@ -130,9 +129,9 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
       }
 
       if (name.startsWith("@")) {
-        pattern += escape(dir(name.slice(1)));
+        pattern += escapeRegExp(dir(name.slice(1)));
       } else if (bound.has(name) || pieces[at + 2] !== undefined) {
-        pattern += escape(known(name, pieces[at + 2], where));
+        pattern += escapeRegExp(known(name, pieces[at + 2], where));
       } else {
         captures.push(name);
         pattern += `(${ID})`;

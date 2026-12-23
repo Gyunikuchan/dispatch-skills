@@ -181,7 +181,6 @@ const requireTransaction = (db: DatabaseSync, operation: string) => {
   }
 };
 
-/** The manifest row's parsed body, or undefined when the row is absent. */
 export const readManifestBody = (db: DatabaseSync) => {
   const body = db.prepare("SELECT body FROM manifest WHERE id = 1").get()?.[
     "body"
@@ -227,7 +226,6 @@ export const insertLedgerRows = (
 
 // SECTION: connections
 
-/** Runs `fn` on `db` with SQLite errors mapped, then closes `db`. */
 const closing = <T>(db: DatabaseSync, fn: (db: DatabaseSync) => T) => {
   try {
     return mapped(() => fn(db));

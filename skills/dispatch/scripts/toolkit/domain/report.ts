@@ -2,7 +2,7 @@
 // Parse failures are named so the wave can fall back; findings dedup with `dupOf`.
 
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
-import { isNonBlank, isRecord } from "../../lib/json.ts";
+import { isNonBlank, isRecord, parseJson } from "../../lib/json.ts";
 import { documentIds, findingId } from "./ids.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
 import { toPosixPath } from "./relative-path.ts";
@@ -193,7 +193,6 @@ const parses = (text: string) => {
 const MAX_CANDIDATES = 1024;
 const FENCE = "```";
 
-/** Index just past the last character before i that is not whitespace. */
 const endOfPrior = (text: string, i: number) => {
   let index = i;
 
@@ -202,6 +201,17 @@ const endOfPrior = (text: string, i: number) => {
   }
 
   return index;
+};
+
+/** Where the line of `at` starts, or null when text other than an indent stands before `at` on it. */
+const indentedLineStart = (text: string, at: number) => {
+  let start = at;
+
+  while (start > 0 && (text[start - 1] === " " || text[start - 1] === "\t")) {
+    start -= 1;
+  }
+
+  return start === 0 || text[start - 1] === "\n" ? start : null;
 };
 
 /** A line-start or json-tagged opener; a raw newline cannot occur in a JSON string, so embedded fences never qualify. */
@@ -214,18 +224,9 @@ const fencedBody = (text: string) => {
     open = open === 0 ? -1 : text.lastIndexOf(FENCE, open - 1)
   ) {
     const body = text.slice(open + FENCE.length, close);
-    let lineStart = open;
-
-    while (
-      lineStart > 0 &&
-      (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
-    ) {
-      lineStart -= 1;
-    }
-
     const tagged = /^json[ \t]*\r?\n/iu.test(body);
 
-    if (tagged || lineStart === 0 || text[lineStart - 1] === "\n") {
+    if (tagged || indentedLineStart(text, open) !== null) {
       return (tagged ? body.slice(4) : body).trim();
     }
   }
@@ -281,20 +282,9 @@ const extractJsonText = (raw: string) => {
     brace >= 0 && tried < MAX_CANDIDATES;
     brace = brace === 0 ? -1 : text.lastIndexOf("{", brace - 1)
   ) {
-    let lineStart = brace;
+    const lineStart = indentedLineStart(text, brace);
 
-    while (
-      lineStart > 0 &&
-      (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
-    ) {
-      lineStart -= 1;
-    }
-
-    if (lineStart > 0 && text[lineStart - 1] !== "\n") {
-      continue;
-    }
-
-    if (continuesContainer(text, lineStart)) {
+    if (lineStart === null || continuesContainer(text, lineStart)) {
       continue;
     }
 
@@ -341,7 +331,7 @@ interface Confirmation {
 }
 
 /** A stored request and the finding-ID alias reviewers see in the prompt and reply with. */
-export interface ExpectedRequest {
+interface ExpectedRequest {
   requestId: string;
   alias: string;
 }
@@ -366,7 +356,6 @@ export const requestAliases = (
       : finding,
   }));
 
-/** The confirmation requests that one reviewer slot answers. */
 export const slotRequests = <
   Request extends { sourceSlots: readonly string[] },
 >(
@@ -386,14 +375,11 @@ const fail = (kind: ReportFailureKind, detail: string): ReportResult => ({
   failure: { kind, detail },
 });
 
-const parseJson = (
-  text: string
-): { ok: true; value: unknown } | { ok: false } => {
+const replyValue = (text: string): JsonValue | undefined => {
   try {
-    // SAFETY: JSON.parse returns any; narrowing to unknown forces downstream validation via isRecord.
-    return { ok: true, value: JSON.parse(extractJsonText(text)) as unknown };
+    return parseJson(extractJsonText(text));
   } catch {
-    return { ok: false };
+    return undefined;
   }
 };
 
@@ -674,7 +660,6 @@ const parseFinding = (
   return { ok: true, value: { draft, dedupKey, folded: extras.length } };
 };
 
-/** Adds each fix that differs from the survivor's fix, in source order and without repeats; the field stays absent when none. */
 const addAlternateFixes = (
   survivor: Pick<Finding, "proposedFix" | "alternateFixes">,
   fixes: readonly string[]
@@ -697,7 +682,6 @@ const tagOf = (
   finding.sourceTag?.replace(ADJACENT_PREFIX, "") ??
   finding.category;
 
-/** Adds each tag that differs from the survivor's own tag, in source order and without repeats; the field stays absent when none. */
 const addAlternateTags = (
   survivor: Pick<
     DraftFinding,
@@ -780,15 +764,13 @@ export const parseReport = (input: ReportInput): ReportResult => {
     return fail("empty-output", "the delegate returned no text");
   }
 
-  const parsed = parseJson(text);
+  const value = replyValue(text);
 
-  if (!parsed.ok) {
+  if (value === undefined) {
     return REFUSAL.test(text)
       ? fail("refusal", sanitizeText(text).slice(0, 200))
       : fail("uncovered-scope", "no JSON report object found");
   }
-
-  const { value } = parsed;
 
   if (!isRecord(value)) {
     return fail("uncovered-scope", "report must be a JSON object");
@@ -1064,7 +1046,6 @@ export const collectFindings = (
     const id = findingId(round, index + 1);
     const key = identityKey(draft);
 
-    // Round 1 has no earlier fix; later rounds keep a reviewer's known value and mark every other reply `unknown`.
     const origin: FindingOrigin = originOf(round, draft.origin);
 
     const first = out.find(
@@ -1076,7 +1057,6 @@ export const collectFindings = (
       first.sources = [...new Set([...first.sources, ...draft.sources])];
       first.origin = mergeOrigin(first.origin, origin) ?? "unknown";
 
-      // An in-scope report anywhere keeps the finding in scope.
       if (draft.scope === "in") {
         first.scope = "in";
       }

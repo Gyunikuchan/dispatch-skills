@@ -8,6 +8,7 @@ import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
+import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   PLATFORMS,
   sessionEnv,
@@ -1352,8 +1353,9 @@ const toolkitText = stripGeneratedMarkers(
 ).replaceAll("\r\n", "\n");
 
 const sectionOf = (heading: string) => {
-  const escaped = heading.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-  const match = new RegExp(`^(#{2,3}) ${escaped}$`, "mu").exec(toolkitText);
+  const match = new RegExp(`^(#{2,3}) ${escapeRegExp(heading)}$`, "mu").exec(
+    toolkitText
+  );
 
   if (!match) {
     throw new Error(`Missing toolkit heading: ${heading}`);

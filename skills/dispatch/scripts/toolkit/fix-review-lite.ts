@@ -315,7 +315,6 @@ interface DiffRange {
   pathspec: string;
 }
 
-/** One labelled `git diff` section per range, each with every excluded path as an exclude pathspec. */
 const diffSections = async (
   ctx: HandlerContext,
   ranges: readonly DiffRange[],
@@ -348,7 +347,6 @@ const diffSections = async (
 
 // SECTION: fix questions
 
-/** The findings of a saved round; none when its file is missing or malformed. */
 const roundFindings = (session: string, review: string, round: number) => {
   const { findings } = savedRound(reviewDirectory(session, review), round);
 
@@ -435,7 +433,6 @@ const REPAIR_SUBJECT =
 
 const NO_FINDINGS = "- None: a sync merge has no accepted findings.";
 
-/** Reads every Git range of one owed sync review. */
 const readSyncRanges = async (
   ctx: HandlerContext,
   fold: Fold,
@@ -583,7 +580,6 @@ const syncCollector = (
 
 // SECTION: code collector
 
-/** A reviewed code round: the integration review's, or a worktree review's. */
 interface CodeSelection {
   review: string;
   round: number;
@@ -873,7 +869,6 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
   }
 };
 
-/** Renders the brief of one plan or design artifact. */
 export const renderFixReviewLiteBrief = async (
   ctx: HandlerContext,
   target: string

@@ -100,7 +100,6 @@ const checkCorrection = (
 
   const { review, finding: id, round } = parsed;
 
-  // Absent and unreadable findings refuse alike.
   const finding = storedFindings(session, review, round)?.findings.find(
     (row) => row.id === id
   );
@@ -166,7 +165,6 @@ export const checkStepBack = (
       continue;
     }
 
-    // Absent and unreadable findings impose no requirement.
     if (storedFindings(session, review, round)?.stepBack) {
       missing.add(subject);
     }
@@ -329,7 +327,6 @@ export const integrationHeadTree = async (
     return null;
   }
 
-  // A missing, removed or escaping checkout binds no tree.
   const cwd = integrationCheckout(session, fold);
 
   if (cwd === null) {
@@ -341,7 +338,6 @@ export const integrationHeadTree = async (
 
     return { tree: current.headTree, dirty: !isCleanTree(current) };
   } catch {
-    // A checkout that Git cannot read binds no tree.
     return null;
   }
 };

@@ -14,10 +14,7 @@ import type {
   Fold,
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  integrationTerminal,
-  terminalWorktrees,
-} from "../../../skills/dispatch/scripts/toolkit/worktree-cleanup.ts";
+import { integrationTerminal } from "../../../skills/dispatch/scripts/toolkit/worktree-cleanup.ts";
 import {
   isStale,
   launches,
@@ -221,7 +218,7 @@ describe("writer records", () => {
     );
   });
 
-  it("cleanup retains unfinished writer work after delivery", () => {
+  it("an integration is terminal after its close, or after its delivery when no launch still needs it", () => {
     const opened = row(1, "integrate", {
       phase: "opened",
       path: "integration",
@@ -234,33 +231,6 @@ describe("writer records", () => {
       noop: true,
     });
 
-    const observed = { integration: { head: "head" } };
-    assert.deepEqual(
-      terminalWorktrees(fold(opened, launch, delivered), observed),
-      []
-    );
-
-    const abandoned = row(3, "writer", {
-      phase: "abandoned",
-      task: "T1",
-      launch: 1,
-    });
-
-    assert.deepEqual(
-      terminalWorktrees(
-        fold(opened, launch, abandoned, delivered),
-        observed
-      ).toSorted(),
-      [".state/worktrees/T1-1", "integration"]
-    );
-    assert.deepEqual(
-      terminalWorktrees(
-        fold(opened, row(2, "integrate", { phase: "closed" })),
-        observed
-      ),
-      ["integration"]
-    );
-
     const finished = row(3, "writer", {
       phase: "finished",
       task: "T1",
@@ -268,59 +238,47 @@ describe("writer records", () => {
       candidate: "commit",
     });
 
-    assert.deepEqual(
-      terminalWorktrees(fold(opened, launch, finished, delivered), observed),
-      []
-    );
-    assert.deepEqual(
-      terminalWorktrees(
-        fold(
-          opened,
-          launch,
-          finished,
-          row(4, "integrate", { phase: "done", task: "T1", commit: "picked" }),
-          delivered
-        ),
-        observed
-      ).toSorted(),
-      [".state/worktrees/T1-1", "integration"]
-    );
-    assert.deepEqual(
-      terminalWorktrees(fold(opened, delivered), {
-        integration: { head: "other" },
-      }),
-      []
-    );
+    const terminal = (...rows: LedgerRecord[]) => {
+      const all = fold(opened, ...rows);
 
-    // A finished launch whose integration abandoned its own candidate is settled; an abandoned older candidate is not.
-    const abandonedIntegration = (candidate: string) =>
-      fold(
-        opened,
-        launch,
-        finished,
-        row(4, "integrate", {
-          phase: "abandoned",
-          task: "T1",
-          candidate,
-          reason: "drop",
-        }),
-        delivered
-      );
+      return integrationTerminal(all, writerLaunches(all));
+    };
 
-    const settled = abandonedIntegration("commit");
+    const abandonedCandidate = (candidate: string) =>
+      row(4, "integrate", {
+        phase: "abandoned",
+        task: "T1",
+        candidate,
+        reason: "drop",
+      });
 
-    assert.deepEqual(integrationTerminal(settled, writerLaunches(settled)), {
-      source: "head",
+    assert.deepEqual(terminal(row(2, "integrate", { phase: "closed" })), {
+      closed: true,
     });
-    assert.deepEqual(terminalWorktrees(settled, observed).toSorted(), [
-      ".state/worktrees/T1-1",
-      "integration",
-    ]);
+    assert.equal(terminal(launch, delivered), undefined, "open launch");
+    assert.equal(
+      terminal(launch, finished, delivered),
+      undefined,
+      "submitted launch"
+    );
+    assert.equal(
+      terminal(launch, finished, abandonedCandidate("older"), delivered),
+      undefined,
+      "only an older candidate abandoned"
+    );
 
-    const stale = abandonedIntegration("older");
-
-    assert.equal(integrationTerminal(stale, writerLaunches(stale)), undefined);
-    assert.deepEqual(terminalWorktrees(stale, observed), []);
+    for (const settling of [
+      [row(3, "writer", { phase: "abandoned", task: "T1", launch: 1 })],
+      [
+        finished,
+        row(4, "integrate", { phase: "done", task: "T1", commit: "picked" }),
+      ],
+      [finished, abandonedCandidate("commit")],
+    ]) {
+      assert.deepEqual(terminal(launch, ...settling, delivered), {
+        source: "head",
+      });
+    }
   });
 });
 

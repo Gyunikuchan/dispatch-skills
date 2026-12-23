@@ -7,8 +7,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { types } from "node:util";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { isRecord, parseJson } from "../lib/json.ts";
+import {
+  hasText,
+  isNonBlank,
+  isPositiveInteger,
+  isRecord,
+  parseJson,
+} from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
+import { row } from "../lib/usage/read.ts";
 import { nodeClock, nodeProcess } from "./node-process.ts";
 import { killLogPath, startOwned } from "./owned-process.ts";
 import { sanitizeEnv } from "./process-policy.ts";
@@ -28,17 +35,6 @@ export const unsupportedStandaloneDiagnostic = (text: string) =>
 
 /** Introspection command prefix; the probe and the launch run the same commands. */
 export const STANDALONE_DEBUG = ["--standalone", "debug"] as const;
-
-const pause = async (ms: number) => {
-  await delay(ms);
-};
-
-const hasContent = (value: JsonValue | null) =>
-  value !== null &&
-  value !== undefined &&
-  value !== false &&
-  value !== 0 &&
-  value !== "";
 
 const merge = (a: JsonObject, b: JsonObject) => {
   const out = { ...a };
@@ -73,7 +69,34 @@ export const launchErrorClass = (error: unknown) => {
   return LAUNCH_CLASSES.find((cls) => launchCode(cls) === code);
 };
 
-// oxlint-disable-next-line eslint/complexity -- effective-config resolution enumerates every agent/provider source; refactor deferred.
+/** The base URL that the configuration sets for a model provider, or null when it sets none. */
+const endpointOf = (config: JsonObject, providerId: string | undefined) => {
+  if (!hasText(providerId)) {
+    return null;
+  }
+
+  const providers = row(config["providers"]) ?? row(config["provider"]);
+  const provider = row(providers?.[providerId]);
+  const settings = row(provider?.["settings"]) ?? row(provider?.["options"]);
+  const endpoint = settings?.["baseURL"];
+
+  if (typeof endpoint !== "string" || endpoint === "") {
+    return null;
+  }
+
+  const url = new URL(endpoint);
+
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  ) {
+    throw launchError("config", "unsupported endpoint");
+  }
+
+  return endpoint;
+};
+
 export const effectiveOpencodeLaunch = (
   req: DelegateRequest,
   sources: JsonValue
@@ -86,20 +109,14 @@ export const effectiveOpencodeLaunch = (
   let config: JsonObject = {};
 
   for (const source of sources) {
-    if (!isRecord(source)) {
-      throw launchError("config", "unsupported native source");
-    }
-
-    const { type: sourceType } = source;
-
     if (
-      typeof sourceType !== "string" ||
-      !["document", "directory"].includes(sourceType)
+      !isRecord(source) ||
+      (source["type"] !== "document" && source["type"] !== "directory")
     ) {
       throw launchError("config", "unsupported native source");
     }
 
-    if (sourceType === "document") {
+    if (source["type"] === "document") {
       const { info } = source;
 
       if (!isRecord(info)) {
@@ -113,56 +130,7 @@ export const effectiveOpencodeLaunch = (
   const model =
     req.model ?? (typeof config["model"] === "string" ? config["model"] : null);
 
-  const providerId = model?.split("/")[0];
-
-  const { providers: fromProviders, provider: fromProvider } = config;
-  let providers: JsonObject;
-
-  if (isRecord(fromProviders)) {
-    providers = fromProviders;
-  } else if (isRecord(fromProvider)) {
-    providers = fromProvider;
-  } else {
-    providers = {};
-  }
-
-  const configured =
-    providerId !== undefined && providerId !== ""
-      ? providers[providerId]
-      : undefined;
-
-  const provider: JsonObject = isRecord(configured) ? configured : {};
-  const { settings: providerSettings, options: providerOptions } = provider;
-  let settings: JsonObject;
-
-  if (isRecord(providerSettings)) {
-    settings = providerSettings;
-  } else if (isRecord(providerOptions)) {
-    settings = providerOptions;
-  } else {
-    settings = {};
-  }
-
-  const endpoint =
-    typeof settings["baseURL"] === "string" ? settings["baseURL"] : null;
-
-  if (endpoint !== null && endpoint !== "") {
-    const url = new URL(endpoint);
-
-    if (
-      !["http:", "https:"].includes(url.protocol) ||
-      url.username ||
-      url.password
-    ) {
-      throw launchError("config", "unsupported endpoint");
-    }
-  }
-
-  return {
-    ...req,
-    model,
-    endpoint,
-  };
+  return { ...req, model, endpoint: endpointOf(config, model?.split("/")[0]) };
 };
 
 /** The CLI's own resolved config sources, read by a debug command that this call owns to its exit. */
@@ -176,7 +144,7 @@ export const readNativeOpencodeConfig = async (
 ) => {
   const inlineConfig = env["OPENCODE_CONFIG_CONTENT"];
 
-  if (inlineConfig !== undefined && inlineConfig !== "") {
+  if (hasText(inlineConfig)) {
     throw launchError(
       "config",
       "inline config propagation requires an explicit user choice"
@@ -312,20 +280,20 @@ export const fetchModels = async (endpoint: string, timeoutMs = 5000) => {
 
     const ids: string[] = [];
 
-    for (const row of value["data"]) {
+    for (const entry of value["data"]) {
+      const id = row(entry)?.["id"];
+
       if (
-        !isRecord(row) ||
-        typeof row["id"] !== "string" ||
-        !row["id"].trim() ||
-        row["id"].length > 1024 ||
+        !isNonBlank(id) ||
+        id.length > 1024 ||
         // A code unit below U+0020 is a control character.
         // oxlint-disable-next-line eslint/require-unicode-regexp -- code-unit check; `u` would reject astral ids.
-        /[^ -￿]/.test(row["id"])
+        /[^ -￿]/.test(id)
       ) {
         return null;
       }
 
-      ids.push(row["id"]);
+      ids.push(id);
     }
 
     return ids;
@@ -347,6 +315,47 @@ const gpuLockPath = () =>
     ".locks",
     "opencode-local-gpu.lock"
   );
+
+/** True when no live process holds the lock; removes the lock of a dead one, and throws when its owner cannot be checked. */
+const lockIsFree = (file: string, host: string) => {
+  let saved: JsonValue;
+
+  try {
+    saved = parseJson(fs.readFileSync(file, "utf-8"));
+  } catch (error) {
+    if (nodeErrorCode(error) === "ENOENT") {
+      return true;
+    }
+
+    throw new Error("gpu-lock-unverifiable", { cause: error });
+  }
+
+  const held = row(saved);
+  const pid = held?.["pid"];
+
+  if (
+    held?.["host"] !== host ||
+    !isPositiveInteger(pid) ||
+    typeof held["token"] !== "string" ||
+    !held["token"]
+  ) {
+    throw new Error("gpu-lock-foreign-or-unverifiable");
+  }
+
+  try {
+    process.kill(pid, 0);
+
+    return false;
+  } catch (error) {
+    if (nodeErrorCode(error) !== "ESRCH") {
+      throw new Error("gpu-lock-owner-unverifiable", { cause: error });
+    }
+
+    fs.unlinkSync(file);
+
+    return true;
+  }
+};
 
 export const acquireGpuLock = async (
   timeoutMs = 30_000,
@@ -381,49 +390,7 @@ export const acquireGpuLock = async (
 
     if (fd !== null) {
       try {
-        let prior: JsonValue = null;
-
-        try {
-          prior = parseJson(fs.readFileSync(file, "utf-8"));
-        } catch (error) {
-          if (nodeErrorCode(error) !== "ENOENT") {
-            throw new Error("gpu-lock-unverifiable", { cause: error });
-          }
-        }
-
-        if (hasContent(prior)) {
-          const held: JsonObject = isRecord(prior) ? prior : {};
-
-          const { host, pid, token } = {
-            host: held["host"],
-            pid: held["pid"],
-            token: held["token"],
-          };
-
-          if (
-            host !== owner.host ||
-            typeof pid !== "number" ||
-            !Number.isInteger(pid) ||
-            pid <= 0 ||
-            typeof token !== "string" ||
-            !token
-          ) {
-            throw new Error("gpu-lock-foreign-or-unverifiable");
-          }
-
-          try {
-            process.kill(pid, 0);
-          } catch (error) {
-            if (nodeErrorCode(error) === "ESRCH") {
-              fs.unlinkSync(file);
-              prior = null;
-            } else {
-              throw new Error("gpu-lock-owner-unverifiable", { cause: error });
-            }
-          }
-        }
-
-        if (!hasContent(prior)) {
+        if (lockIsFree(file, owner.host)) {
           fs.writeFileSync(file, JSON.stringify(owner), {
             flag: "wx",
             mode: 0o600,
@@ -460,8 +427,8 @@ export const acquireGpuLock = async (
               throw new Error("gpu-lock-release-guard-unavailable");
             }
 
-            // oxlint-disable-next-line eslint/no-await-in-loop -- lock acquisition is a bounded sequential poll.
-            await pause(Math.min(25, until - Date.now()));
+            // oxlint-disable-next-line eslint/no-await-in-loop -- release retries are a bounded sequential poll.
+            await delay(Math.min(25, until - Date.now()));
           }
 
           try {
@@ -500,8 +467,8 @@ export const acquireGpuLock = async (
       throw new Error("gpu-lock-timeout");
     }
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- release retries are a bounded sequential poll.
-    await pause(Math.min(25, deadline - Date.now()));
+    // oxlint-disable-next-line eslint/no-await-in-loop -- lock acquisition is a bounded sequential poll.
+    await delay(Math.min(25, deadline - Date.now()));
   }
 };
 

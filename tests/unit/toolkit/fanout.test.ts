@@ -832,6 +832,40 @@ test("the fallback note shows three bounded entries and counts the rest", () => 
   }
 });
 
+test("a slot that an interrupted call left without an outcome hides no other fallback", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "interrupted");
+    const failure = { status: "fail", cls: "quota", detail: "quota" } as const;
+
+    f.script("claude", "bad", failure);
+    f.script("claude", "good", "answer");
+    f.script("codex", "bad", failure);
+    f.script("codex", "good", "answer");
+    await fanOut(
+      {
+        dir,
+        slots: [
+          slot("claude", ["bad", "good"]),
+          slot("codex", ["bad", "good"]),
+        ],
+        prompt: "question",
+        validate,
+      },
+      f.deps
+    );
+    fs.rmSync(path.join(dir, "slots", "codex[0].json"));
+
+    assert.deepEqual(
+      fallbacksOf(dir).map((entry) => entry.slot),
+      ["claude[0]"]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a fault in the fallback record never fails the voice or the report", async (t) => {
   const f = sessionFixture({ memory: true });
 

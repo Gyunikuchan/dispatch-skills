@@ -14,7 +14,7 @@ import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { git, gitFault, gitOk, gitRaw } from "./git.ts";
+import { gitOk, gitRaw, isIgnored, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 
@@ -37,15 +37,9 @@ const resolveCommit = async (deps: GitDeps, root: string, ref: string) => {
     throw unresolved;
   }
 
-  const args = ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`];
-  const found = await git(deps, root, args);
-  const commit = found.stdout.trim();
+  const commit = await refCommit(deps, root, `${ref}^{commit}`);
 
-  if (found.exit > 1) {
-    throw gitFault(args, root, found);
-  }
-
-  if (found.exit === 1 || !isGitObjectId(commit)) {
+  if (commit === undefined || !isGitObjectId(commit)) {
     throw unresolved;
   }
 
@@ -112,15 +106,9 @@ const ignoredActiveConfig = async (deps: GitDeps, root: string) => {
 
   const file = config.path;
   const name = path.basename(file);
-  const args = ["check-ignore", "-q", "--", `${SKILL_TREE}/${name}`];
-  const checked = await git(deps, root, args);
 
-  if (checked.exit === 1) {
+  if (!(await isIgnored(deps, root, `${SKILL_TREE}/${name}`))) {
     return null;
-  }
-
-  if (checked.exit !== 0) {
-    throw gitFault(args, root, checked);
   }
 
   const fault = (detail: string) =>

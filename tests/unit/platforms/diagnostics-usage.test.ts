@@ -561,7 +561,7 @@ const agyAttributed = (
     cwd: "/work",
     env: () => "/other/host/dir",
     resumed: false,
-    appDataDir: "/home/.gemini/antigravity-cli",
+    storeDir: "/home/.gemini/antigravity-cli",
     fs: {
       ...usageFs({
         [`/home/.gemini/antigravity-cli/conversations/${id}.db`]: "sqlite",

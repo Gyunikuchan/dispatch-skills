@@ -46,7 +46,6 @@ interface VerifiedScope {
   warning?: string;
 }
 
-/** The rows that derive the outcome and the REQ gaps. */
 interface ScopedRows {
   rows: readonly ClaimRow[];
   reqs: VerifiedScope["reqs"];
@@ -374,9 +373,7 @@ const carryAndMerge = (
 
   const source = carries ? verificationCarrySource(fold, data) : undefined;
 
-  const carried = source
-    ? storedTable(source.data)
-    : { rows: [], limits: [], concerns: [], retired: [] };
+  const carried = storedTable(source?.data ?? {});
 
   const assembled = assembleTable(
     carried,

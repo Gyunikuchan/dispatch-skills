@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { REVIEW_PROMPT_INPUTS } from "../../../../scripts/fixtures/review-prompt-inputs.ts";
+import { escapeRegExp } from "../../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   assembleTemplate,
   delegatePrompt,
@@ -852,10 +853,9 @@ const lineWithAll = (criteria: string, tokens: readonly string[]) =>
     .split("\n")
     .some((line) =>
       tokens.every((token) =>
-        new RegExp(
-          `(?<![\\w-])${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}(?![\\w-])`,
-          "u"
-        ).test(line)
+        new RegExp(`(?<![\\w-])${escapeRegExp(token)}(?![\\w-])`, "u").test(
+          line
+        )
       )
     );
 

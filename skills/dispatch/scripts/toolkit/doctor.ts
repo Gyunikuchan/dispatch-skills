@@ -13,7 +13,7 @@ import {
 import { errorMessage } from "../lib/fs-ext.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
 import { DEFAULT_LEVEL, isLevel, LEVELS } from "../lib/level.ts";
-import type { LevelMap } from "../lib/level.ts";
+import type { Level, LevelMap } from "../lib/level.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { pricingProblems } from "../lib/pricing.ts";
@@ -21,11 +21,11 @@ import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import { resolveLevel, resolveRoster } from "../policy/roster.ts";
 import { readingBudget } from "./brief-shared.ts";
+import { recordedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { orchestratorFor, withLaunch } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
-import { latest } from "./records.ts";
 
 /** Every reason of an `ok: false` report, by rank: the first that applies wins. */
 export const DOCTOR_REASONS = [
@@ -40,22 +40,22 @@ export const DOCTOR_REASONS = [
 type DoctorReason = (typeof DOCTOR_REASONS)[number];
 
 // The ledger only supplies the recorded level, so a fold failure falls back to `medium` instead of failing the doctor.
-const readLedgerLevel = (session: string, requested: unknown) => {
+const readLedgerLevel = (session: string, requested: Level | undefined) => {
   if (requested !== undefined) {
-    return { recorded: requested, ledger: { status: "skipped" } } as const;
+    return { level: requested, ledger: { status: "skipped" } } as const;
   }
 
   try {
     const fold = foldLedger(session);
 
     return {
-      recorded: latest(fold, "level")?.data.level,
+      level: recordedLevel(fold),
       ledger: { status: "ok" },
       fold,
     } as const;
   } catch (error) {
     return {
-      recorded: undefined,
+      level: DEFAULT_LEVEL,
       ledger: { status: "fault", error: errorMessage(error) },
       reason:
         error instanceof ToolError &&
@@ -138,10 +138,7 @@ const readDoctor = ({
   }
 
   const ledgerLevel = readLedgerLevel(session, requested);
-
-  const level = isLevel(ledgerLevel.recorded)
-    ? ledgerLevel.recorded
-    : DEFAULT_LEVEL;
+  const { level } = ledgerLevel;
 
   const integrity = readIntegrity(skillRoot);
 
@@ -210,8 +207,6 @@ const readDoctor = ({
     ({ reason } = ledgerLevel);
   } else if (problems.length > 0) {
     reason = "config-invalid";
-  } else {
-    reason = undefined;
   }
 
   const report = {
@@ -285,22 +280,12 @@ const withProbe = async (
   };
 };
 
-export const doctorReportWithProbe = async (
-  options: DoctorOptions,
-  probeDeps?: ProbeDeps
-) => await withProbe(readDoctor(options), probeDeps);
-
 export const doctorRun = async ({
   session,
   manifest,
   values,
-  args,
   deps,
 }: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(1, "invalid-input", "doctor takes only options");
-  }
-
   const read = readDoctor({
     session,
     skillRoot: deps.skillRoot,
