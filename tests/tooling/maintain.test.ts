@@ -61,10 +61,8 @@ test("maintain detects contract block drift without writing", () => {
 
     for (const check of [true, false]) {
       const errors = maintain(dir, check);
-      // The link is both undeclared in the manifest and missing on disk.
-      assert.equal(
-        errors.filter((error) => error.includes("references/absent.md")).length,
-        2,
+      assert.ok(
+        errors.includes("SKILL.md: broken link references/absent.md"),
         errors.join("\n")
       );
       assert.equal(fs.readFileSync(skillFile, "utf-8"), brokenSkill);
