@@ -1,7 +1,5 @@
-// Spec parse + lint (governing spec, KD-8). Pure: callers supply the source text.
-
 import { defined } from "./defined.ts";
-import { documentTitle, linter, lintDocumentShell } from "./document-lint.ts";
+import { linter, lintDocumentShell } from "./document-lint.ts";
 import type { LintDefect, Linter } from "./document-lint.ts";
 import {
   CRITERION_ID_SOURCE,
@@ -243,7 +241,7 @@ export const parseSpec = (source: string) => {
   }
 
   const reqs = lintIds(lines, SPEC_HEADINGS.requirements, "REQ", defects);
-  const decs = lintIds(lines, SPEC_HEADINGS.decisions, "DEC", defects);
+  lintIds(lines, SPEC_HEADINGS.decisions, "DEC", defects);
 
   if (sectionRanges(lines, SPEC_HEADINGS.requirements).length && !reqs.length) {
     defects.push(
@@ -297,18 +295,9 @@ export const parseSpec = (source: string) => {
     return { ok: false as const, defects: blocking, warnings };
   }
 
-  const sections = lines
-    .map((entry) => entry.text.trimEnd())
-    .filter((text) => /^##\s+\S/u.test(text) && !text.startsWith("###"));
-
   return {
     ok: true as const,
     warnings,
-    spec: {
-      title: documentTitle(source),
-      reqIds: reqs.map((block) => `REQ-${block.id}`),
-      decIds: decs.map((block) => `DEC-${block.id}`),
-      sections,
-    },
+    spec: { reqIds: reqs.map((block) => `REQ-${block.id}`) },
   };
 };
