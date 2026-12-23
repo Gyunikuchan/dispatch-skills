@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { PATH_NAMES, stepReadTarget } from "../../scripts/path-bytes.ts";
 import { PLATFORMS } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { renderDispatchRules } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import type { DispatchRulesRole } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import {
@@ -82,11 +83,11 @@ test("toolkit stays within the structural size budgets", () => {
   );
 });
 
-// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes.
-const STEP_BUDGET = 33_303;
+// NOTE: the figure equals the largest measured step read: `SKILL.md`, the guide and the section or help text one Step reads cell loads; the implement guide holds the plan-constraint worktree setup and the approval-as-commit-instruction sentence. The writer reply-as-completion rule, the bounded delta read and the utility-worker production of `inspect` artifacts then raise it, as do the overlapped verification and review order and the named-commit lite rule. The utility escalation rule in step 4 then raises it. The bind lint in step 1, the same-turn creates in step 3, the untouched-writer recovery and the carry rule by named path in the `worktree deliver` help then raise it. The routing table's Work cells then raise it by 84 bytes. The leaner `help` sections then lower it, and the help-rule replacements in `SKILL.md` lower it by 10 bytes; the withdrawn-write clause in the `worktree deliver` help adds 50.
+const STEP_BUDGET = 31_040;
 
-// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes.
-const PLAN_AUTHORING_BUDGET = 24_787;
+// NOTE: the figure equals the largest measured plan authoring step read; the utility-task rule, the aggregate-check rule and the batch locus-read note raise it. The routing table's Work cells then raise it by 26 bytes, and the help-rule replacements lower it by 10 bytes to the measured 24,777.
+const PLAN_AUTHORING_BUDGET = 24_777;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {
@@ -227,6 +228,31 @@ type FieldValue =
 interface Fields {
   [field: string]: FieldValue;
 }
+
+// NOTE: the prose rule alone let the file double, so one ceiling holds every section that `help` serves; a `##` group prints all its sections and is exempt.
+const HELP_SECTION_CEILING = 8192;
+
+test("every help section stays within the section ceiling", () => {
+  const lines = stripGeneratedMarkers(readToolkit()).split(/\r?\n/u);
+
+  const over = lines
+    .filter((line) => line.startsWith("### "))
+    .flatMap((line) => {
+      const heading = line.slice("### ".length);
+
+      const bytes = Buffer.byteLength(
+        defined(helpSection(lines, heading)).text
+      );
+
+      return bytes > HELP_SECTION_CEILING ? [`### ${heading}: ${bytes} B`] : [];
+    });
+
+  assert.deepEqual(
+    over,
+    [],
+    `help sections exceed ${HELP_SECTION_CEILING} B: ${over.join(", ")}; keep only what a caller needs to choose the call, supply a value, read a result or act on a refusal, and ask the user for a ceiling decision when the kept details still do not fit`
+  );
+});
 
 test("ledger authority is limited to approval, exceptions and user-selected levels", () => {
   const hash = `sha256:${"a".repeat(64)}`;

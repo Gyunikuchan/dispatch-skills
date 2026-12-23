@@ -165,8 +165,9 @@ test("SKILL.md or a verb guide routes to every reference that host runs read", (
     }
   }
 
+  // NOTE: `SKILL.md` reaches toolkit through `help <heading>`, not a link.
   for (const file of refs.filter(
-    (v) => !["glossary", "diagnostics", "self-build"].includes(v)
+    (v) => !["glossary", "diagnostics", "self-build", "toolkit"].includes(v)
   )) {
     assert.ok(routed.has(`references/${file}.md`), file);
   }
@@ -1374,8 +1375,9 @@ test("SKILL.md keeps help on demand and after a refusal", () => {
     // NOTE: gate: SKILL.md must keep help on refusal once the call-table read is gone.
     lineWith(loop, [
       "`help <action|kind>`",
-      "after each `ok:false`",
+      "after an `ok:false`",
       "`help` field",
+      "unless its section is in context",
     ]),
     "help after a refusal that carries a help field"
   );
@@ -1658,20 +1660,10 @@ test("every resume route except the terminal ones has an action, the recovery se
     defined(cells[1]).replaceAll("`", "")
   );
 
-  // Each reason that the design resume can return has its row: the review rows name the open review work before approval.
+  // Each design reason whose action an agent cannot run as printed has its row.
   for (const reason of [
     "spec-confirm-pending",
-    "state-unreadable",
-    "fix-review-lite-pending",
-    "review-required",
-    "gate-blocked",
-    "target-moved",
-    "native-pending",
-    "round-pending",
-    "findings-pending",
     "design-approval-pending",
-    "increment-missing",
-    "increment-ready",
     "increment-active",
     "increment-blocked",
     "final-integration-pending",
