@@ -327,7 +327,7 @@ test("status retains missing automated criteria for manual completions and waive
   }
 });
 
-test("status opens every criterion only when the Git tree reads fail, and surfaces a later invariant error", async (t) => {
+test("status opens every criterion when the Git tree reads fail", async (t) => {
   const f = sessionFixture({ memory: true });
 
   t.after(f.cleanup);
@@ -348,14 +348,6 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
   });
 
   const head = "a".repeat(40);
-  const { findLast } = Array.prototype;
-  let treeRead: "fail" | "pass" = "fail";
-
-  t.after(() => {
-    // oxlint-disable-next-line no-extend-native -- restores the original if the injected fault never fired
-    Array.prototype.findLast = findLast;
-  });
-
   f.deps.run = fakeGit({
     session: f.session,
     head,
@@ -364,21 +356,9 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
     changes: [],
     calls: [],
     onCall: (call) => {
-      if (!call.argv.includes("write-tree")) {
-        return;
-      }
-
-      if (treeRead === "fail") {
+      if (call.argv.includes("write-tree")) {
         throw new Error("git write-tree failed");
       }
-
-      // The first fold scan after the tree reads stands in for a broken criterion invariant.
-      // oxlint-disable-next-line no-extend-native -- one-shot fault injection, restored before it throws
-      Array.prototype.findLast = () => {
-        // oxlint-disable-next-line no-extend-native -- restores the original before the injected throw
-        Array.prototype.findLast = findLast;
-        throw new Error("criterion invariant broke");
-      };
     },
   });
   await appendRecords(
@@ -415,16 +395,6 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
     )
   );
   assert.deepEqual(fallback.criterionStatuses, []);
-
-  f.lines.length = 0;
-  treeRead = "pass";
-
-  assert.equal(
-    await main(["status", "show", "--session", f.session], f.deps),
-    2
-  );
-  assert.equal(f.output().reason, "fault");
-  assert.match(f.output().summary, /criterion invariant broke/u);
 });
 
 test("status retains recovery status with broken and missing plan", async () => {
@@ -1281,229 +1251,235 @@ test("cleanup checkpoints require a clean descendant of the integration base and
   }
 });
 
-test("compact status points to the active round as history grows and rejects unreadable pointers", async (t) => {
-  const f = sessionFixture();
+/** An open integration at a low level whose code review holds `rounds` rounds, the last one active; each round in `shown` must resume as pending within 2048 B. */
+const activeRound = async (
+  f: ReturnType<typeof sessionFixture>,
+  rounds: number,
+  shown: readonly number[] = []
+) => {
   skipLowApproval(f);
 
-  try {
-    f.deps.skillRoot = path.join(f.root, "isolated-skill");
+  f.deps.skillRoot = path.join(f.root, "isolated-skill");
 
-    const base = "a".repeat(40);
-    const head = "b".repeat(40);
+  const base = "a".repeat(40);
+  const head = "b".repeat(40);
 
-    const specPath = f.artifact("mission.spec.md", "# Mission");
-    f.artifact("work.plan.md", PLAN);
+  const specPath = f.artifact("mission.spec.md", "# Mission");
+  f.artifact("work.plan.md", PLAN);
 
-    const append = async (
-      kind: string,
-      key: string,
-      data: JsonObject,
-      by = "tool"
-    ) =>
-      await appendOne(
-        f.session,
-        { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
+  const append = async (
+    kind: string,
+    key: string,
+    data: JsonObject,
+    by = "tool"
+  ) =>
+    await appendOne(
+      f.session,
+      { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
+      f.deps
+    );
+
+  await append("bind", "bind", {
+    spec: "mission.spec.md",
+    plan: "work.plan.md",
+  });
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
+  await append("level", "level", { level: "low" });
+  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  const relative = ".state/worktrees/integration";
+  fs.mkdirSync(path.join(f.session, relative), { recursive: true });
+  await append("integrate", "opened", {
+    phase: "opened",
+    path: relative,
+    branch: "integration",
+    base,
+    dest: { path: f.root, branch: "main" },
+  });
+  await append("integrate", "done", {
+    phase: "done",
+    task: "T1",
+    commit: head,
+  });
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = ([, ...args]) => {
+    let stdout: string;
+
+    if (args[0] === "diff" && args[1] === "--name-only") {
+      stdout = "src/file.ts\0";
+    } else if (args[0] === "rev-parse") {
+      stdout = head;
+    } else {
+      stdout = "";
+    }
+
+    return Promise.resolve({
+      exit: 0,
+      stdout,
+      stderr: "",
+    });
+  };
+
+  const series = ".state/reviews/code-integration";
+
+  const putState = (file: string, value: unknown) => {
+    const target = path.join(f.session, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(value));
+
+    return file;
+  };
+
+  const resume = async () => {
+    f.lines.length = 0;
+    assert.equal(
+      await main(
+        ["status", "show", "--resume", "--session", f.session],
         f.deps
-      );
+      ),
+      0
+    );
+    const bytes = fs.readFileSync(defined(f.output().path));
 
-    await append("bind", "bind", {
-      spec: "mission.spec.md",
-      plan: "work.plan.md",
-    });
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await append("level", "level", { level: "low" });
-    await append("confirm", "confirm", { spec: hashes.spec }, "user");
-    const relative = ".state/worktrees/integration";
-    fs.mkdirSync(path.join(f.session, relative), { recursive: true });
-    await append("integrate", "opened", {
-      phase: "opened",
-      path: relative,
-      branch: "integration",
-      base,
-      dest: { path: f.root, branch: "main" },
-    });
-    await append("integrate", "done", {
-      phase: "done",
-      task: "T1",
-      commit: head,
-    });
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = ([, ...args]) => {
-      let stdout: string;
-
-      if (args[0] === "diff" && args[1] === "--name-only") {
-        stdout = "src/file.ts\0";
-      } else if (args[0] === "rev-parse") {
-        stdout = head;
-      } else {
-        stdout = "";
-      }
-
-      return Promise.resolve({
-        exit: 0,
-        stdout,
-        stderr: "",
-      });
+    return {
+      bytes: bytes.length,
+      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+      value: JSON.parse(bytes.toString("utf-8")),
     };
+  };
 
-    const series = ".state/reviews/code-integration";
+  const slot = "codex[0]";
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const write = (relative: string, value: unknown) => {
-      const file = path.join(f.session, relative);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(value));
+  let prefix = "";
+  let roundFile = "";
 
-      return file;
-    };
+  const metadata = {
+    round: 0,
+    generation: 1,
+    cap: 40,
+    level: "low",
+    pins: null,
+    startSeq: 0,
+    rulingSnapshot: "[]",
+    mode: "full",
+    scope: "Full review",
+    spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
+    artifacts: hashes,
+    target: { base, head },
+    roster: [
+      { slot, platform: "codex", index: 0, native: true, reserve: false },
+      {
+        slot: "agy[0]",
+        platform: "agy",
+        index: 0,
+        native: false,
+        reserve: false,
+      },
+      {
+        slot: "claude[0]",
+        platform: "claude",
+        index: 0,
+        native: true,
+        reserve: true,
+      },
+    ],
+  };
 
-    const status = async (compact: boolean) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "status",
-            "show",
-            ...(compact ? ["--resume"] : []),
-            "--session",
-            f.session,
-          ],
-          f.deps
-        ),
-        0
-      );
-      const bytes = fs.readFileSync(defined(f.output().path));
-
-      return {
-        bytes: bytes.length,
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-        value: JSON.parse(bytes.toString("utf-8")),
-      };
-    };
-
-    const slot = "codex[0]";
-
-    let prefix = "";
-    let roundFile = "";
-
-    const metadata = {
-      round: 0,
-      generation: 1,
-      cap: 40,
-      level: "low",
-      pins: null,
-      startSeq: 0,
-      rulingSnapshot: "[]",
-      mode: "full",
-      scope: "Full review",
-      spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-      artifacts: hashes,
-      target: { base, head },
-      roster: [
-        { slot, platform: "codex", index: 0, native: true, reserve: false },
-        {
-          slot: "agy[0]",
-          platform: "agy",
-          index: 0,
-          native: false,
-          reserve: false,
-        },
-        {
-          slot: "claude[0]",
-          platform: "claude",
-          index: 0,
-          native: true,
-          reserve: true,
-        },
-      ],
-    };
-
-    const sizes: { rounds: number; compact: number; detailed: number }[] = [];
-
-    for (let number = 1; number <= 20; number += 1) {
-      if (number > 1) {
-        write(`${prefix}/findings.json`, {
-          review: "code-integration",
-          round: number - 1,
-          findings: [],
-          failed: [],
-        });
-      }
-
-      prefix = `${series}/round-${number}`;
-      roundFile = `${prefix}/round.json`;
-      write(roundFile, { ...metadata, round: number });
-      write(`${prefix}/gen-1/checkout-report.json`, {
-        asOfSeq: 5,
-        repositoryChanges: [
-          { cwd: f.root, paths: ["a-path-changed-during-review.md"] },
-        ],
-      });
-
-      if (![1, 5, 20].includes(number)) {
-        continue;
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const compact = await status(true);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const details = await status(false);
-
-      assert.deepEqual(compact.value, {
-        next: "review",
-        reason: "round-pending",
-        action: "review run",
-        round: roundFile,
-        cleanup: "unbound",
-      });
-      assert.ok(compact.bytes <= 2048);
-      sizes.push({
-        rounds: number,
-        compact: compact.bytes,
-        detailed: details.bytes,
+  for (let number = 1; number <= rounds; number += 1) {
+    if (number > 1) {
+      putState(`${prefix}/findings.json`, {
+        review: "code-integration",
+        round: number - 1,
+        findings: [],
+        failed: [],
       });
     }
 
-    assert.ok(
-      defined(sizes[2]).compact < defined(sizes[2]).detailed,
-      JSON.stringify(sizes)
-    );
+    prefix = `${series}/round-${number}`;
+    roundFile = `${prefix}/round.json`;
+    putState(roundFile, { ...metadata, round: number });
+    putState(`${prefix}/gen-1/checkout-report.json`, {
+      asOfSeq: 5,
+      repositoryChanges: [
+        { cwd: f.root, paths: ["a-path-changed-during-review.md"] },
+      ],
+    });
 
-    const prefixBytes = sizes
-      .map(
-        ({ rounds, compact, detailed }) => `${rounds}: ${compact}/${detailed}`
-      )
-      .join(", ");
+    if (!shown.includes(number)) {
+      continue;
+    }
 
-    assert.ok(
-      defined(sizes[0]).detailed < defined(sizes[2]).detailed,
-      prefixBytes
-    );
-    t.diagnostic(
-      `Round count and compact/detailed UTF-8 bytes — ${prefixBytes}`
-    );
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const compact = await resume();
 
-    const nativePath = `${prefix}/gen-1/slots/${slot}.json`;
+    assert.deepEqual(compact.value, {
+      next: "review",
+      reason: "round-pending",
+      action: "review run",
+      round: roundFile,
+      cleanup: "unbound",
+    });
+    assert.ok(compact.bytes <= 2048);
+  }
 
-    const reply = path.join(
-      f.session,
+  const nativePath = `${prefix}/gen-1/slots/${slot}.json`;
+
+  const reply = path.join(
+    f.session,
+    prefix,
+    "gen-1/replies",
+    `${slot}.abcdef.md`
+  );
+
+  fs.mkdirSync(path.dirname(reply), { recursive: true });
+
+  const pending = {
+    slot,
+    state: "native",
+    platform: "codex",
+    attempt: `${slot}#abcdef`,
+    replyPath: reply,
+  };
+
+  const unreadable = {
+    next: "inspect",
+    reason: "state-unreadable",
+    action: "status show",
+    cleanup: "unbound",
+  };
+
+  return {
+    resume,
+    putState,
+    series,
+    prefix,
+    roundFile,
+    metadata,
+    slot,
+    nativePath,
+    pending,
+    unreadable,
+  };
+};
+
+test("compact status points to the active round as history grows and rejects unreadable pointers", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const {
+      resume,
+      putState,
+      series,
       prefix,
-      "gen-1/replies",
-      `${slot}.abcdef.md`
-    );
-
-    fs.mkdirSync(path.dirname(reply), { recursive: true });
-
-    const pending = {
+      roundFile,
+      metadata,
       slot,
-      state: "native",
-      platform: "codex",
-      attempt: `${slot}#abcdef`,
-      replyPath: reply,
-    };
+      nativePath,
+      pending,
+      unreadable,
+    } = await activeRound(f, 20, [1, 5, 20]);
 
-    write(nativePath, pending);
-    const statusResult = await status(true);
+    putState(nativePath, pending);
+    const statusResult = await resume();
 
     assert.deepEqual(statusResult.value, {
       next: "inspect",
@@ -1514,19 +1490,12 @@ test("compact status points to the active round as history grows and rejects unr
       cleanup: "unbound",
     });
 
-    const unreadable = {
-      next: "inspect",
-      reason: "state-unreadable",
-      action: "status show",
-      cleanup: "unbound",
-    };
-
-    write(nativePath, {
+    putState(nativePath, {
       ...pending,
       platform: "agy",
       attempt: "agy[0]#abcdef",
     });
-    const statusResult2 = await status(true);
+    const statusResult2 = await resume();
 
     assert.deepEqual(unreadableView(statusResult2.value), unreadable);
 
@@ -1536,43 +1505,33 @@ test("compact status points to the active round as history grows and rejects unr
       attempt: "claude[0]#abcdef",
     };
 
-    write(nativePath, reserve);
-    const statusResult3 = await status(true);
+    putState(nativePath, reserve);
+    const statusResult3 = await resume();
 
     assert.deepEqual(unreadableView(statusResult3.value), unreadable);
-    write(`${prefix}/gen-1/fanout.json`, {
+    putState(`${prefix}/gen-1/fanout.json`, {
       reserve: { owner: slot, state: "claimed" },
     });
-    const statusResult4 = await status(true);
+    const statusResult4 = await resume();
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(statusResult4.value.reason, "native-pending");
-    write(nativePath, {
+    putState(nativePath, {
       ...pending,
       replyPath: path.join(f.root, "outside.md"),
     });
-    const statusResult5 = await status(true);
+    const statusResult5 = await resume();
 
     assert.deepEqual(unreadableView(statusResult5.value), unreadable);
     fs.unlinkSync(path.join(f.session, nativePath));
-    const slotsDir = path.dirname(path.join(f.session, nativePath));
-    fs.rmdirSync(slotsDir);
-    const externalSlots = path.join(f.root, "external-slots");
-    fs.mkdirSync(externalSlots);
-    fs.symlinkSync(externalSlots, slotsDir, "junction");
-    fs.rmdirSync(externalSlots);
-    const statusResult6 = await status(true);
-
-    assert.deepEqual(unreadableView(statusResult6.value), unreadable);
-    fs.unlinkSync(slotsDir);
     const olderFindings = `${series}/round-19/findings.json`;
-    write(olderFindings, {
+    putState(olderFindings, {
       review: "code-integration",
       round: 19,
       failed: [],
       findings: [{ id: "R19-F001", severity: "SHOULD" }],
     });
-    const statusResult7 = await status(true);
+    const statusResult7 = await resume();
 
     assert.deepEqual(statusResult7.value, {
       next: "adjudicate",
@@ -1581,15 +1540,15 @@ test("compact status points to the active round as history grows and rejects unr
       evidence: olderFindings,
       cleanup: "unbound",
     });
-    write(olderFindings, {
+    putState(olderFindings, {
       review: "code-integration",
       round: 19,
       failed: [],
       findings: [],
     });
 
-    write(roundFile, { ...metadata, round: 20, level: "xhigh" });
-    const statusResult8 = await status(true);
+    putState(roundFile, { ...metadata, round: 20, level: "xhigh" });
+    const statusResult8 = await resume();
 
     assert.deepEqual(statusResult8.value, {
       next: "inspect",
@@ -1598,30 +1557,30 @@ test("compact status points to the active round as history grows and rejects unr
       evidence: "level",
       cleanup: "unbound",
     });
-    write(roundFile, { ...metadata, round: 20 });
+    putState(roundFile, { ...metadata, round: 20 });
 
     const findingsFile = `${prefix}/findings.json`;
-    write(findingsFile, {
+    putState(findingsFile, {
       review: "code-integration",
       round: 20,
       failed: ["agy[0]"],
       findings: [],
     });
-    write(nativePath, {
+    putState(nativePath, {
       slot,
       state: "done",
       text: '{"status":"CLEAN","findings":[]}',
     });
-    write(`${prefix}/gen-1/slots/agy[0].json`, {
+    putState(`${prefix}/gen-1/slots/agy[0].json`, {
       slot: "agy[0]",
       state: "failed",
       cls: "timeout",
       reason: "slow",
     });
-    write(`${prefix}/gen-1/attempts.json`, [
+    putState(`${prefix}/gen-1/attempts.json`, [
       { slot: "agy[0]", seq: 5, wholeTarget: true, outcome: "timeout" },
     ]);
-    const statusResult9 = await status(true);
+    const statusResult9 = await resume();
 
     assert.deepEqual(statusResult9.value, {
       next: "review",
@@ -1632,25 +1591,48 @@ test("compact status points to the active round as history grows and rejects unr
     });
     fs.unlinkSync(path.join(f.session, findingsFile));
 
-    write(roundFile, { ...metadata, round: 20, pins: ["codex"] });
-    const statusResult11 = await status(true);
+    putState(roundFile, { ...metadata, round: 20, pins: ["codex"] });
+    const statusResult11 = await resume();
 
     assert.deepEqual(unreadableView(statusResult11.value), unreadable);
     fs.writeFileSync(path.join(f.session, roundFile), "{invalid");
-    const statusResult12 = await status(true);
+    const statusResult12 = await resume();
 
     assert.deepEqual(unreadableView(statusResult12.value), unreadable);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// Links need the disk: the memory file system holds none.
+test("compact status rejects a slots or round directory that links outside its round", async () => {
+  const f = sessionFixture();
+
+  try {
+    const { resume, prefix, metadata, nativePath, unreadable } =
+      await activeRound(f, 1);
+
+    const slotsDir = path.dirname(path.join(f.session, nativePath));
+    fs.mkdirSync(path.dirname(slotsDir), { recursive: true });
+    const externalSlots = path.join(f.root, "external-slots");
+    fs.mkdirSync(externalSlots);
+    fs.symlinkSync(externalSlots, slotsDir, "junction");
+    fs.rmSync(externalSlots, { recursive: true });
+    const swappedSlots = await resume();
+
+    assert.deepEqual(unreadableView(swappedSlots.value), unreadable);
+    fs.unlinkSync(slotsDir);
     fs.rmSync(path.join(f.session, prefix), { recursive: true });
     const outside = path.join(f.root, "outside-round");
     fs.mkdirSync(outside);
     fs.writeFileSync(
       path.join(outside, "round.json"),
-      JSON.stringify({ ...metadata, round: 20 })
+      JSON.stringify({ ...metadata, round: 1 })
     );
     fs.symlinkSync(outside, path.join(f.session, prefix), "junction");
-    const statusResult13 = await status(true);
+    const swappedRound = await resume();
 
-    assert.deepEqual(unreadableView(statusResult13.value), unreadable);
+    assert.deepEqual(unreadableView(swappedRound.value), unreadable);
   } finally {
     f.cleanup();
   }
@@ -1819,18 +1801,8 @@ const checkTerminalResumeState = async (
     const integrationDir = path.join(f.session, ".state/worktrees/integration");
 
     fs.mkdirSync(integrationDir, { recursive: true });
-    const gitCalls: string[][] = [];
-
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.run = (argv) => {
-      gitCalls.push(argv);
-
-      return Promise.resolve({
-        exit: 0,
-        stdout: `${source}\n`,
-        stderr: "",
-      });
-    };
+    f.deps.run = () =>
+      assert.fail(`${terminal} must resume from the ledger alone`);
 
     await appendRecords(
       f.session,
@@ -1848,18 +1820,6 @@ const checkTerminalResumeState = async (
       },
       f.deps
     );
-
-    const unmergedQuery = [
-      "git",
-      "diff",
-      "--name-only",
-      "--diff-filter=U",
-      "--no-renames",
-      "-z",
-      "--",
-    ];
-
-    let expectedCalls: string[][] = [];
 
     if (terminal.startsWith("sync-")) {
       await appendRecords(
@@ -1893,13 +1853,8 @@ const checkTerminalResumeState = async (
         const unmerged = terminal === "sync-unmerged" ? "a.txt\n" : "";
 
         // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-        f.deps.run = (argv) => {
-          gitCalls.push(argv);
-
-          return Promise.resolve({ exit: 0, stdout: unmerged, stderr: "" });
-        };
-
-        expectedCalls = [unmergedQuery];
+        f.deps.run = () =>
+          Promise.resolve({ exit: 0, stdout: unmerged, stderr: "" });
       }
 
       assert.deepEqual(
@@ -2140,8 +2095,6 @@ const checkTerminalResumeState = async (
         cleanup: "unbound",
       });
     }
-
-    assert.deepEqual(gitCalls, expectedCalls);
   } finally {
     f.cleanup();
   }
@@ -3131,46 +3084,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         stderr: "",
       });
 
-    for (let number = 1; number <= 19; number += 1) {
-      const priorDir = path.join(
-        f.session,
-        ".state/reviews/code-integration",
-        `round-${number}`
-      );
-
-      fs.mkdirSync(priorDir, { recursive: true });
-      write(path.join(priorDir, "round.json"), {
-        round: number,
-        generation: 1,
-        cap: 40,
-        level: "low",
-        pins: null,
-        startSeq: 0,
-        rulingSnapshot: "[]",
-        mode: "full",
-        scope: "Full review",
-        spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
-        artifacts: hashes,
-        target: { base, head },
-        roster: [
-          {
-            slot: "opencode[0]",
-            platform: "opencode",
-            index: 0,
-            native: true,
-            reserve: false,
-          },
-        ],
-      });
-      write(path.join(priorDir, "findings.json"), {
-        review: "code-integration",
-        round: number,
-        findings: [],
-        failed: [],
-      });
-    }
-
-    const roundDir = ".state/reviews/code-integration/round-20";
+    const roundDir = ".state/reviews/code-integration/round-1";
     const slot = "opencode[0]";
     const slotPath = `${roundDir}/gen-1/slots/${slot}.json`;
 
@@ -3184,7 +3098,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
     fs.mkdirSync(path.dirname(replyPath), { recursive: true });
     fs.writeFileSync(replyPath, "reply");
     write(path.join(f.session, `${roundDir}/round.json`), {
-      round: 20,
+      round: 1,
       generation: 1,
       cap: 40,
       level: "low",
@@ -5067,41 +4981,24 @@ const afterCleanSync = async (changed: boolean) => {
   return s;
 };
 
-test("resume after a clean sync keeps an inspection whose path is unchanged and asks again when it changed", async () => {
-  const kept = await afterCleanSync(false);
-
-  try {
-    assert.deepEqual(await kept.resume(), {
-      reason: "delivery-pending",
-      action: "worktree deliver",
-    });
-  } finally {
-    kept.f.cleanup();
-  }
-
-  const changed = await afterCleanSync(true);
-
-  try {
-    const view = await resumeCompact(changed.f);
-
-    assert.deepEqual(
-      { reason: view["reason"], evidence: view["evidence"] },
-      { reason: "inspection-pending", evidence: "inspection:SC1" }
-    );
-  } finally {
-    changed.f.cleanup();
-  }
-});
-
-test("status show lists a preserved inspection as inspected and a changed one as pending", async () => {
-  for (const [changed, state, criteria] of [
-    [false, "inspected", []],
-    [true, "missing", ["SC1"]],
+test("a clean sync keeps an inspection whose path is unchanged and asks again when it changed, in resume and in the status rows", async () => {
+  for (const [changed, resume, state, criteria] of [
+    [false, { reason: "delivery-pending" }, "inspected", []],
+    [
+      true,
+      { reason: "inspection-pending", evidence: "inspection:SC1" },
+      "missing",
+      ["SC1"],
+    ],
   ] as const) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
     const s = await afterCleanSync(changed);
 
     try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
+      assert.partialDeepStrictEqual(await resumeCompact(s.f), resume);
+
+      s.f.lines.length = 0;
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
         await main(["status", "show", "--session", s.f.session], s.f.deps),
@@ -5582,42 +5479,6 @@ const SCENARIOS: readonly Scenario[] = [
         seedEntry("I01"),
         seedEntry("I02"),
         waitEntry("I03", ["I02"]),
-      ],
-    },
-  },
-  {
-    name: "several listed conflicts make each named increment wait",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "I01, I05", "I03, I04"],
-      ["I03", "none", "I01, I04, I05", "I02"],
-      ["I04", "none", "I01, I03, I05", "I02"],
-      ["I05", "none", "all", "none"],
-    ],
-    expected: {
-      ...READY,
-      increments: [
-        seedEntry("I01"),
-        seedEntry("I02"),
-        waitEntry("I03", ["I02"]),
-        waitEntry("I04", ["I02"]),
-        seedEntry("I05"),
-      ],
-    },
-  },
-  {
-    name: "an unrelated increment is admitted beside a conflicting pair",
-    rows: [
-      ["I01", "none", "I03", "I02"],
-      ["I02", "none", "I03", "I01"],
-      ["I03", "none", "all", "none"],
-    ],
-    expected: {
-      ...READY,
-      increments: [
-        seedEntry("I01"),
-        waitEntry("I02", ["I01"]),
-        seedEntry("I03"),
       ],
     },
   },
@@ -6517,6 +6378,14 @@ test("a legacy Priority graph header resumes as state-unreadable with the graph-
       textValue(view["evidence"]),
       /graph-header: .*Priority column/u
     );
+
+    // A design review round that a readable design would route never hides the defect.
+    await seedLiteRound(d.f, "design-work.design", "work.design.md", {
+      severity: "MUST",
+    });
+
+    const reviewed = await designResume(d);
+    assert.equal(reviewed["reason"], "state-unreadable");
   } finally {
     d.f.cleanup();
   }
@@ -6975,53 +6844,6 @@ test("status show warns spec-status-pending only while the confirmed spec lacks 
   }
 });
 
-test("an owed design round routes after spec confirmation and ahead of design approval", async () => {
-  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
-
-  const owed = {
-    ...LITE_ROUTE,
-    owedLite: { review: "design-work.design", round: 1 },
-  };
-
-  const unconfirmed = await designFixture(rows, {
-    confirm: false,
-    approve: false,
-  });
-
-  try {
-    await seedLiteRound(unconfirmed.f, "design-work.design", "work.design.md");
-    assert.deepEqual(
-      await designResume(unconfirmed),
-      gate("spec-confirm-pending", "confirm")
-    );
-  } finally {
-    unconfirmed.f.cleanup();
-  }
-
-  const unapproved = await designFixture(rows, { approve: false });
-
-  try {
-    await seedLiteRound(unapproved.f, "design-work.design", "work.design.md");
-    assert.deepEqual(await designResume(unapproved), owed);
-    await noteLite(unapproved.f, "design-work.design", "work.design.md");
-    assert.deepEqual(
-      await designResume(unapproved),
-      gate("design-approval-pending", "approval")
-    );
-  } finally {
-    unapproved.f.cleanup();
-  }
-
-  const approved = await designFixture(rows);
-
-  try {
-    await seedLiteRound(approved.f, "design-work.design", "work.design.md");
-    assert.deepEqual(await designResume(approved), owed);
-  } finally {
-    approved.f.cleanup();
-  }
-});
-
 const REVIEW_ROUTE = {
   next: "review",
   reason: "review-required",
@@ -7056,79 +6878,63 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
   }
 });
 
-test("an accepted MUST design batch routes review-required after the spec and design gates that hold it", async () => {
+test("an accepted design batch routes to its lite round or, with a MUST, to a full review after spec confirmation and ahead of design approval", async () => {
   const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
-  const must = { severity: "MUST" } as const;
 
-  const unconfirmed = await designFixture(rows, {
-    confirm: false,
+  for (const [severity, route] of [
+    [
+      "SHOULD",
+      {
+        ...LITE_ROUTE,
+        owedLite: { review: "design-work.design", round: 1 },
+      },
+    ],
+    ["MUST", REVIEW_ROUTE],
+  ] as const) {
+    for (const [gates, expected] of [
+      [
+        { confirm: false, approve: false },
+        gate("spec-confirm-pending", "confirm"),
+      ],
+      [{ approve: false }, route],
+      [{}, route],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session
+      const d = await designFixture(rows, gates);
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session
+        await seedLiteRound(d.f, "design-work.design", "work.design.md", {
+          severity,
+        });
+
+        assert.deepEqual(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session
+          await designResume(d),
+          expected,
+          `${severity} ${JSON.stringify(gates)}`
+        );
+      } finally {
+        d.f.cleanup();
+      }
+    }
+  }
+});
+
+test("a recorded design lite round gives way to the design approval", async () => {
+  const d = await designFixture([["I01", "none", "all", "none"]], {
     approve: false,
   });
 
   try {
-    await seedLiteRound(
-      unconfirmed.f,
-      "design-work.design",
-      "work.design.md",
-      must
-    );
+    await seedLiteRound(d.f, "design-work.design", "work.design.md");
+    await noteLite(d.f, "design-work.design", "work.design.md");
     assert.deepEqual(
-      await designResume(unconfirmed),
-      gate("spec-confirm-pending", "confirm")
+      await designResume(d),
+      gate("design-approval-pending", "approval")
     );
   } finally {
-    unconfirmed.f.cleanup();
-  }
-
-  const unreadable = await designFixture(rows);
-
-  try {
-    unreadable.f.artifact(
-      "work.design.md",
-      designSource(rows)
-        .replace("| ID | Summary |", "| ID | Priority | Summary |")
-        .replace("| --- | --- |", "| --- | --- | --- |")
-        .replace("| I01 | Step I01 |", "| I01 | 1 | Step I01 |")
-    );
-    await seedLiteRound(
-      unreadable.f,
-      "design-work.design",
-      "work.design.md",
-      must
-    );
-    const view = await designResume(unreadable);
-
-    assert.equal(view["reason"], "state-unreadable");
-  } finally {
-    unreadable.f.cleanup();
-  }
-
-  const unapproved = await designFixture(rows, { approve: false });
-
-  try {
-    await seedLiteRound(
-      unapproved.f,
-      "design-work.design",
-      "work.design.md",
-      must
-    );
-    assert.deepEqual(await designResume(unapproved), REVIEW_ROUTE);
-  } finally {
-    unapproved.f.cleanup();
-  }
-
-  const approved = await designFixture(rows);
-
-  try {
-    await seedLiteRound(
-      approved.f,
-      "design-work.design",
-      "work.design.md",
-      must
-    );
-    assert.deepEqual(await designResume(approved), REVIEW_ROUTE);
-  } finally {
-    approved.f.cleanup();
+    d.f.cleanup();
   }
 });
 

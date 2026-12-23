@@ -27,7 +27,7 @@ const encode = (
     ? Buffer.from(data, encoding ?? "utf-8")
     : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
-/** Routes every synchronous `node:fs` call on a path inside `root` to memory until the returned restore runs. Windows keys are lowercased, as on a case-insensitive FS; listings keep the created case, but real paths read back lowercased there. */
+/** Routes every synchronous `node:fs` call on a path inside `root` to memory until the returned restore runs. Windows keys are lowercased, as on a case-insensitive FS; listings and real paths read back the created case. */
 export const memoryFs = (root: string) => {
   const keys = new Map<string, string>();
   // Read once: a test that fakes `process.platform` later must still find the paths it stored.
@@ -82,6 +82,14 @@ export const memoryFs = (root: string) => {
       names.set(key(current), path.basename(current));
     }
   };
+
+  const createdPath = (target: string): string =>
+    target === base
+      ? path.resolve(root)
+      : path.join(
+          createdPath(path.dirname(target)),
+          names.get(target) ?? path.basename(target)
+        );
 
   const children = (dir: string) =>
     [...entries.keys()].filter((child) => path.dirname(child) === dir);
@@ -282,7 +290,7 @@ export const memoryFs = (root: string) => {
     // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
     inside(file)
       ? entries.has(key(file))
-        ? key(file)
+        ? createdPath(key(file))
         : fail("ENOENT", file)
       : real(file);
 

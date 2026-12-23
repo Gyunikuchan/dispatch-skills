@@ -13,7 +13,7 @@ import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { listOf, narrow, text, withFields } from "../../helpers/guards.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { twoTasks } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
@@ -23,14 +23,21 @@ const rows = (r: CheckRepo, phase: string) =>
     (record) => record.kind === "integrate" && record.data.phase === phase
   );
 
-const candidate = async (r: CheckRepo, task = "T1", content = "writer\n") => {
+const candidate = async (
+  r: CheckRepo,
+  task = "T1",
+  content = "writer\n",
+  files = ["src/file.ts"]
+) => {
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0);
 
   const { path: wtPath } = narrow(made.value, withFields({ path: text }));
 
-  fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
+  for (const file of files) {
+    fs.writeFileSync(path.join(r.session, wtPath, file), content);
+  }
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
   const submitted = await r.run(["worktree", "land", task], undefined, {
@@ -259,6 +266,101 @@ describe("integrate steps on the Git model", () => {
       assert.equal(
         await r.gitOut(["rev-parse", "HEAD"], path.join(r.session, wtPath)),
         await r.gitOut(["rev-parse", "HEAD"], r.integration)
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("records a new conflict when a relaunched task conflicts on the same paths", async () => {
+    const r = await checkRepo();
+
+    try {
+      skipLowApproval(r);
+      await r.level();
+
+      // The relaunched writer starts from the integration HEAD, so each later integration commit makes its candidate conflict.
+      for (const attempt of [1, 2]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the second attempt follows the abort of the first
+        await candidate(r, "T1", `writer ${attempt}\n`);
+        r.commitInIntegration("src/file.ts", `integration ${attempt}\n`);
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+        const conflicted = await integrateStep(r, "T1");
+
+        assert.equal(conflicted.output.reason, "conflict");
+        assert.equal(rows(r, "conflict").length, attempt);
+
+        if (attempt === 1) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- as above
+          const aborted = await r.run([
+            "worktree",
+            "abort",
+            "T1",
+            "--reason",
+            "reject",
+          ]);
+
+          assert.equal(aborted.exit, 0);
+        }
+      }
+
+      const status = await r.run(["status", "show"]);
+
+      const { pendingConflict } = narrow(
+        status.value,
+        withFields({
+          integration: withFields({
+            pendingConflict: withFields({ task: text, paths: listOf(text) }),
+          }),
+        })
+      ).integration;
+
+      assert.equal(pendingConflict.task, "T1");
+      assert.deepEqual(pendingConflict.paths, ["src/file.ts"]);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("records the paths that still conflict when a rerun follows a partial resolution", async () => {
+    const r = await checkRepo(
+      planSource
+        .replace(
+          "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n",
+          "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n\n#### [MODIFY] src/other.ts\n- Purpose: implements behavior.\n"
+        )
+        .replace(
+          "  - Changes: src/file.ts\n",
+          "  - Changes: src/file.ts, src/other.ts\n"
+        ),
+      { "src/other.ts": "initial\n" }
+    );
+
+    try {
+      skipLowApproval(r);
+      await r.level();
+      await candidate(r, "T1", "writer\n", ["src/file.ts", "src/other.ts"]);
+
+      for (const file of ["src/file.ts", "src/other.ts"]) {
+        r.commitInIntegration(file, "integration\n");
+      }
+
+      const first = await integrateStep(r, "T1");
+
+      assert.equal(first.output.reason, "conflict");
+
+      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
+      await r.gitOut(["add", "src/file.ts"], r.integration);
+
+      const rerun = await integrateStep(r, "T1");
+
+      assert.equal(rerun.output.reason, "conflict");
+      assert.deepEqual(
+        rowsOf(r, "integrate").flatMap(({ data }) =>
+          data.phase === "conflict" ? [data.paths] : []
+        ),
+        [["src/file.ts", "src/other.ts"], ["src/other.ts"]]
       );
     } finally {
       r.cleanup();

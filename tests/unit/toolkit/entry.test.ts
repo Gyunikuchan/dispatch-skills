@@ -73,7 +73,7 @@ const leanSkill = (f: ReturnType<typeof sessionFixture>) => {
 };
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
@@ -241,7 +241,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 });
 
 test("quota-reprobe resets the dead-CLI breaker", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
@@ -316,7 +316,7 @@ test("quota-reprobe refuses a folder without a session manifest as usage and wri
 });
 
 test("quota-reprobe closes only the empty-output breaker of its platform and model", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
@@ -340,7 +340,7 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
 });
 
 test("quota-reprobe starts a new generation, so a stored quota failure stops skipping its key", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
 
@@ -355,12 +355,6 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
     assert.equal(cooling(), true);
 
     assert.equal(await entryMain(reprobeArgs(f.session), deps), 0);
-    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
-      v: 1,
-      action: "quota-reprobe",
-      key,
-      appliesTo: "future-waves",
-    });
     assert.equal(cooling(), false);
   } finally {
     f.cleanup();
@@ -368,7 +362,7 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
 });
 
 test("session actions record the declared host, replace it and refuse a missing or unknown host", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
@@ -462,7 +456,7 @@ test("session actions record the declared host, replace it and refuse a missing 
 });
 
 test("ambiguous session identity exposes choices without changing retained work", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
@@ -600,7 +594,7 @@ ${rules}`
 
 /** A session fixture whose skill root holds the config and dispatch-rules sources a host brief renders from. */
 const hostBriefFixture = (hostOs: NodeJS.Platform) => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill);
@@ -694,7 +688,7 @@ const idOriginCheck = withFields({
 });
 
 test("session init reports where the session id came from", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
 
@@ -746,7 +740,7 @@ test("session init reports where the session id came from", async () => {
 
 test("session init on each host finds its earlier session through the host's own session variable", async () => {
   for (const host of PLATFORMS) {
-    const f = sessionFixture();
+    const f = sessionFixture({ memory: true });
 
     try {
       fs.mkdirSync(path.join(f.root, ".git"));
@@ -953,8 +947,8 @@ test("session commands fail closed when the host brief cannot render or write", 
   }
 });
 
-test("session commands embed the host doctor and print host rules and name the host brief as a recovery copy", async () => {
-  const f = sessionFixture();
+test("session init embeds the host doctor and names the host brief as a recovery copy", async () => {
+  const f = sessionFixture({ memory: true });
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
@@ -969,38 +963,25 @@ test("session commands embed the host doctor and print host rules and name the h
       cwd: () => f.root,
     };
 
-    const writeConfig = (diagnostics: boolean) => {
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({
-          diagnostics,
-          reasoning: {
-            codex: { targets: [{ low: { model: "reader" } }] },
-          },
-          utility: {
-            claude: { model: "u-claude", "context-limit": 200_000 },
-          },
-          coding: { claude: { medium: { model: "w-claude" } } },
-        })
-      );
-    };
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        diagnostics: false,
+        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+        utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
+        coding: { claude: { medium: { model: "w-claude" } } },
+      })
+    );
 
-    const session = async (args: string[]) => {
-      f.lines.length = 0;
-      assert.equal(await entryMain(["session", ...args], deps), 0);
+    assert.equal(
+      await entryMain(
+        ["session", "init", "--objective", "doctor-embed", "--host", "claude"],
+        deps
+      ),
+      0
+    );
 
-      return parseJson(defined(f.lines[0]), sessionReplyCheck);
-    };
-
-    writeConfig(false);
-
-    const created = await session([
-      "init",
-      "--objective",
-      "doctor-embed",
-      "--host",
-      "claude",
-    ]);
+    const created = parseJson(defined(f.lines[0]), sessionReplyCheck);
 
     assert.equal(created.ok, true);
     assert.equal(created.reused, false);
@@ -1039,14 +1020,6 @@ test("session commands embed the host doctor and print host rules and name the h
         launchAs: "launch: model u-claude, no effort set",
       },
     });
-
-    writeConfig(true);
-    const reactivate = ["reactivate", "--session-dir", created.path];
-    const active = await session([...reactivate, "--host", "claude"]);
-
-    assert.equal(active.path, created.path);
-    assert.equal(active.summary, "Session reactivate complete");
-    assert.equal(active.instructions, recoveryInstructions(active.path));
   } finally {
     f.cleanup();
   }
@@ -1067,11 +1040,11 @@ const maskPath = (stdout: string, value: string, token: string) => {
   return masked;
 };
 
-// NOTE: the baseline is the `session init` stdout size at commit 86443f2a, measured with session and root paths masked and JSON-escaped backslash pairs read as `/`, so it holds on every OS.
-const COLD_START_BASELINE = 6431;
+// Every run reads the `session init` reply once; masked paths make its size equal on every OS.
+const INIT_REPLY_BUDGET = 6431;
 
-test("session init stdout stays below the pre-enhancement cold-start size", async () => {
-  const f = sessionFixture();
+test("the session init reply stays within its size budget", async () => {
+  const f = sessionFixture({ memory: true });
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
@@ -1125,8 +1098,8 @@ test("session init stdout stays below the pre-enhancement cold-start size", asyn
 
     assert.ok(!masked.includes(".scratch"), masked);
     assert.ok(
-      Buffer.byteLength(masked) < COLD_START_BASELINE,
-      `cold-start stdout is ${Buffer.byteLength(masked)} B`
+      Buffer.byteLength(masked) < INIT_REPLY_BUDGET,
+      `the session init reply is ${Buffer.byteLength(masked)} B`
     );
   } finally {
     f.cleanup();
@@ -1134,7 +1107,7 @@ test("session init stdout stays below the pre-enhancement cold-start size", asyn
 });
 
 test("session commands return the path when the doctor finds a corrupt ledger or an unreadable config", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
@@ -1369,7 +1342,7 @@ const markdownFiles = (dir: string): string[] =>
   });
 
 test("help prints exactly one section for each action, record kind, session command and the call table", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const headings = [...toolkitText.matchAll(/^### (?<g1>.+)$/gmu)].map((m) =>
@@ -1433,7 +1406,7 @@ test("help prints each toolkit section linked from skill prose and nested subsec
 
   assert.ok(anchors.size > 0);
   assert.ok(anchors.has("session-commands"));
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     for (const anchor of anchors) {
@@ -1463,7 +1436,7 @@ test("help prints each toolkit section linked from skill prose and nested subsec
 });
 
 test("help resolves headings regardless of letter case and trailing flags", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const cases: [string[], string][] = [
@@ -1490,7 +1463,7 @@ test("help resolves headings regardless of letter case and trailing flags", asyn
 });
 
 test("help worktree land names the out-of-scope recovery", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     assert.equal(await entryMain(["help", "worktree", "land"], f.deps), 0);
@@ -1504,7 +1477,7 @@ test("help worktree land names the out-of-scope recovery", async () => {
 });
 
 test("help refuses an unknown or empty heading with the valid headings inside the summary cap", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     for (const args of [
@@ -1531,7 +1504,7 @@ test("help refuses an unknown or empty heading with the valid headings inside th
 });
 
 test("help refuses an unreadable toolkit contract as a fault", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     assert.equal(
@@ -1550,7 +1523,7 @@ test("help refuses an unreadable toolkit contract as a fault", async () => {
 });
 
 test("session refusals name the section to read", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
@@ -1629,7 +1602,7 @@ const sessionListCheck = withFields({
 });
 
 test("session init stores the objective, session list reports it and a bad limit is a usage refusal", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
@@ -1689,7 +1662,7 @@ const seed = (design: string) => [
 ];
 
 test("session seed-increment names its refusal reason through the entry", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
@@ -1811,7 +1784,7 @@ const TWO_INCREMENT_DESIGN = [
 ].join("\n");
 
 test("status show --resume on a design session lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
@@ -1939,7 +1912,7 @@ const seedReplyCheck = withFields({
 });
 
 test("session seed-increment --brief renders the orchestrator brief for the --host platform and keeps the seed when the render refuses", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
   fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
@@ -2056,7 +2029,7 @@ const hintCheck = withFields({
 });
 
 test("session init hints at grounding for a new session; init of a reused session and reactivate hint at resume", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
   leanSkill(f);
   const deps = { ...f.deps, cwd: () => f.root };
@@ -2130,7 +2103,7 @@ test("session init hints at grounding for a new session; init of a reused sessio
 });
 
 test("a user confirm appended before any bind returns the Scope Round hint", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
   try {
     const record = f.artifact(

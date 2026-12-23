@@ -92,13 +92,12 @@ const seedRepo = async (
   rows: readonly IncrementRow[] = SAFE_ROWS,
   { approve = true, level = "medium", designInSession }: RepoOptions = {}
 ) => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
-  const root = fs.realpathSync.native(
-    fs.mkdtempSync(path.join(os.tmpdir(), "seed-"))
-  );
+  // Its own folder, so the fixture's session is not one of the repository's.
+  const root = path.join(f.root, "repo");
 
-  fs.mkdirSync(path.join(root, ".git"));
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
   fs.writeFileSync(path.join(root, "mission.spec.md"), "mission");
 
   const design = initSession({
@@ -216,10 +215,7 @@ const seedRepo = async (
     mark,
     records,
     append,
-    cleanup: () => {
-      f.cleanup();
-      fs.rmSync(root, { recursive: true, force: true });
-    },
+    cleanup: f.cleanup,
   };
 };
 
@@ -474,8 +470,8 @@ test("an unrecorded spec change or an intent edit refuses the seed and writes no
     await assert.rejects(intent.seed("I01"), refusal("usage"));
     assert.deepEqual(snapshot(intent), before);
   } finally {
-    unrecorded.cleanup();
     intent.cleanup();
+    unrecorded.cleanup();
   }
 });
 
@@ -728,8 +724,8 @@ test("a rerun on a seeded increment reuses it although its own field excludes ev
     assert.equal(covered.reused, false);
     assert.equal(seededRecords(covering).length, 1);
   } finally {
-    blanket.cleanup();
     covering.cleanup();
+    blanket.cleanup();
   }
 });
 
@@ -816,13 +812,12 @@ test("an existing session that differs from the design refuses with session-mism
 // SECTION: session list
 
 const listRepo = () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
 
-  const root = fs.realpathSync.native(
-    fs.mkdtempSync(path.join(os.tmpdir(), "list-"))
-  );
+  // Its own folder, so the fixture's session is not one of the repository's.
+  const root = path.join(f.root, "repo");
 
-  fs.mkdirSync(path.join(root, ".git"));
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
   const sessionRoot = path.join(root, ".scratch", "dispatch-skills");
 
   const create = async (id: string, now: Date, ledgerAt?: number) => {
@@ -889,7 +884,6 @@ test("session list orders by the last ledger time then the manifest time and app
     );
   } finally {
     l.f.cleanup();
-    fs.rmSync(l.root, { recursive: true, force: true });
   }
 });
 
@@ -945,7 +939,6 @@ test("session list reports an unreadable ledger or manifest as a row and keeps l
     });
   } finally {
     l.f.cleanup();
-    fs.rmSync(l.root, { recursive: true, force: true });
   }
 });
 
@@ -985,7 +978,6 @@ test("session list with an invalid config keeps its rows and adds a top-level wa
     );
   } finally {
     l.f.cleanup();
-    fs.rmSync(l.root, { recursive: true, force: true });
   }
 });
 
@@ -1052,7 +1044,6 @@ test("session list marks legacy folders without opening them and keeps listing t
     assert.deepEqual(fs.readdirSync(dir(ledgerOnly)), ["ledger.jsonl"]);
   } finally {
     l.f.cleanup();
-    fs.rmSync(l.root, { recursive: true, force: true });
   }
 });
 
@@ -1063,11 +1054,18 @@ const useDiagnostics = (r: SeedRepo, on: boolean) => {
   if (!fs.existsSync(skill)) {
     const shipped = path.resolve("skills/dispatch");
 
-    // The renders read the config and references only; copying the scripts too slows every run.
-    for (const name of ["SKILL.md", "references"]) {
-      fs.cpSync(path.join(shipped, name), path.join(skill, name), {
+    const references = fs
+      .readdirSync(path.join(shipped, "references"), {
         recursive: true,
-      });
+        encoding: "utf-8",
+      })
+      .map((name) => path.join("references", name))
+      .filter((name) => path.extname(name) !== "");
+
+    // The renders read the config and references only; copying the scripts too slows every run.
+    for (const name of ["SKILL.md", ...references]) {
+      fs.mkdirSync(path.dirname(path.join(skill, name)), { recursive: true });
+      fs.copyFileSync(path.join(shipped, name), path.join(skill, name));
     }
   }
 

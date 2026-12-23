@@ -43,7 +43,11 @@ import {
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import {
+  listCaptures,
+  patchManifest,
+  sessionFixture,
+} from "./helpers/session.ts";
 import { planSource as cleanPlanSource, specSource } from "./helpers/spec.ts";
 
 const inlineNote = (key: string) => ({
@@ -309,60 +313,67 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
-  test("--review-fix is refused outside worktree commit as --review-fix-json is", async () => {
-    const f = sessionFixture({ memory: true });
 
-    const refuse = async (option: string, message: RegExp) => {
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["status", "show", option, "{}", "--session", f.session],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.match(f.output().summary, message);
-    };
+  test("an option is refused outside its actions", async () => {
+    const f = sessionFixture({ memory: true });
+    const show = ["status", "show"];
+    const commit = "worktree commit";
+    const review = "review run";
 
     try {
-      await refuse("--review-fix", /--review-fix is only for worktree commit/u);
-      await refuse(
-        "--review-fix-json",
-        /--review-fix-json is only for worktree commit/u
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("--test-cleanup and --helper-cleanup are refused outside worktree commit with invalid-input", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      for (const [args, message] of [
+      for (const [action, option, value, scope] of [
+        [show, "--review-fix", "{}", commit],
+        [show, "--review-fix-json", "{}", commit],
+        [show, "--test-cleanup", "{}", commit],
+        [show, "--test-cleanup-json", "{}", commit],
+        [show, "--helper-cleanup", undefined, commit],
+        [show, "--native-failed", "a#1=lost", "delegate run"],
+        [show, "--lane-failed", "L1@1=lost", "brief test-cleanup"],
+        [show, "--pins", "(all)", "delegate run"],
+        [show, "--model", "m", "delegate run"],
+        [show, "--effort", "high", "delegate run"],
+        [show, "--resume-ref", "ref", review],
+        [show, "--note", "-", review],
+        [show, "--fix-review-lite", undefined, "lint run"],
+        [show, "--no-reuse", undefined, "check run"],
+        [show, "--probe", undefined, "doctor run"],
+        [show, "--cleanup", "skip", "ledger append"],
+        [show, "--json", "{}", "ledger append"],
+        [show, "--message", "deliver", "worktree deliver"],
+        [["ledger", "append", "-"], "--resume", undefined, "status show"],
+        [["worktree", "cleanup"], "--commit", "m.txt", "worktree deliver"],
+        [["check", "run"], "--brief", undefined, "worktree create"],
+        [["worktree", "land", "T1"], "--brief", undefined, "worktree create"],
         [
-          ["--test-cleanup", "{}"],
-          /--test-cleanup is only for worktree commit/u,
+          ["worktree", "create", "T1"],
+          "--no-check",
+          undefined,
+          "worktree land",
         ],
-        [
-          ["--test-cleanup-json", "{}"],
-          /--test-cleanup-json is only for worktree commit/u,
-        ],
-        [["--helper-cleanup"], /--helper-cleanup is only for worktree commit/u],
       ] as const) {
         f.lines.length = 0;
 
+        const argv = value === undefined ? [option] : [option, value];
+
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
         const exit = await main(
-          ["status", "show", ...args, "--session", f.session],
+          [...action, ...argv, "--session", f.session],
           f.deps
         );
 
-        assert.equal(exit, 1, args.join(" "));
-        assert.equal(f.output().reason, "invalid-input", args.join(" "));
-        assert.match(f.output().summary, message);
+        const { reason, summary } = f.output();
+        const label = [...action, option].join(" ");
+
+        assert.equal(exit, 1, label);
+        assert.equal(reason, "invalid-input", label);
+        assert.ok(
+          summary.startsWith(`${option} is only for `) &&
+            summary.includes(scope),
+          `${label}: ${summary}`
+        );
       }
+
+      assert.deepEqual(foldLedger(f.session).records, []);
     } finally {
       f.cleanup();
     }
@@ -631,15 +642,6 @@ describe("toolkit CLI contract", () => {
           ["ledger", "query", "--session", f.session, "--since"],
           "Option '--since",
         ],
-        // The removed flag is no longer grammar: reuse is the default.
-        [
-          ["check", "run", "--reuse", "--session", f.session],
-          "Unknown option '--reuse'",
-        ],
-        [
-          ["worktree", "land", "T1", "--reuse", "--session", f.session],
-          "Unknown option '--reuse'",
-        ],
       ];
 
       for (const [args, detail] of cases) {
@@ -766,7 +768,7 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
-  test("native-failed refuses malformed input and non-review tools", async () => {
+  test("native-failed refuses a pair without a lane or a reason", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -812,28 +814,11 @@ describe("toolkit CLI contract", () => {
         assert.equal(await main(args, f.deps), 1);
         assert.equal(f.output().reason, "invalid-input");
       }
-
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "status",
-            "show",
-            "--session",
-            f.session,
-            "--native-failed",
-            "a#1=nope",
-          ],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
     } finally {
       f.cleanup();
     }
   });
-  test("lane-failed takes repeatable lane keys, splits at the first equals sign and refuses a malformed, repeated or reasonless key and other actions", async () => {
+  test("lane-failed takes repeatable lane keys, splits at the first equals sign and refuses a malformed, repeated or reasonless key", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -906,150 +891,6 @@ describe("toolkit CLI contract", () => {
       assert.match(
         f.output().summary,
         /--lane-failed names a lane attempt twice/u
-      );
-
-      f.lines.length = 0;
-      assert.equal(
-        await mainWith(
-          [
-            "status",
-            "show",
-            "--session",
-            f.session,
-            "--lane-failed",
-            "L1@1=reason",
-          ],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-    } finally {
-      f.cleanup();
-    }
-  });
-  test("pins flag is accepted on delegate run and review run and rejected on other actions", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const q = f.artifact("q.md", "why");
-
-      for (const action of [
-        ["delegate", "run", q],
-        ["review", "run", "worktree"],
-      ]) {
-        f.lines.length = 0;
-        let seenPins: unknown;
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const exit = await mainWith(
-          [
-            ...action,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-            "--pins",
-            "(all)",
-          ],
-          {
-            ...f.deps,
-            // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-            handler: async (ctx) => {
-              seenPins = ctx.values["pins"];
-
-              return {
-                ok: true,
-                summary: "ok",
-                value: {},
-                exit: 0,
-              };
-            },
-          }
-        );
-
-        assert.equal(exit, 0, action.join(" "));
-        assert.equal(seenPins, "(all)", action.join(" "));
-      }
-
-      f.lines.length = 0;
-      assert.equal(
-        await mainWith(
-          [
-            "doctor",
-            "run",
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-            "--pins",
-            "(all)",
-          ],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-    } finally {
-      f.cleanup();
-    }
-  });
-  test("model and effort overrides are refused outside delegate run and review run", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      for (const option of ["--model", "--effort"]) {
-        f.lines.length = 0;
-        assert.equal(
-          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await main(
-            [
-              "status",
-              "show",
-              "--session",
-              f.session,
-              "--host",
-              "codex",
-              option,
-              "m",
-            ],
-            f.deps
-          ),
-          1,
-          option
-        );
-        assert.deepEqual(
-          { reason: f.output().reason, summary: f.output().summary },
-          {
-            reason: "invalid-input",
-            summary: `${option} is only for delegate run and review run`,
-          },
-          option
-        );
-      }
-    } finally {
-      f.cleanup();
-    }
-  });
-  test("ledger append accepts bom record", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const file = f.artifact(
-        "bom-record.json",
-        `\uFEFF${JSON.stringify({ kind: "note", key: "bom-note", by: "orchestrator", data: { text: "bom record" } })}`
-      );
-
-      assert.equal(
-        await main(["ledger", "append", "--session", f.session, file], f.deps),
-        0
-      );
-      assert.equal(f.output().ok, true);
-      assert.deepEqual(
-        foldLedger(f.session)
-          .records.filter((row) => row.key === "bom-note")
-          .map((row) => row.kind),
-        ["note"]
       );
     } finally {
       f.cleanup();
@@ -1851,63 +1692,6 @@ test("cli ledger append formats array summary and refreshes findings for new and
 });
 
 // SECTION: refusal pointer
-test("retired worktree actions refuse with the worktree action list", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const worktreeActions =
-    "continue, commit, abort, deliver, close, cleanup, create, land, abandon";
-
-  const briefActions =
-    "render, explorer, fix-review-lite, orchestrator, test-cleanup, verifier";
-
-  const retired = ["submit", "integrate"];
-
-  const cases: [string[], string][] = [
-    ...retired.map((action): [string[], string] => [
-      ["worktree", action, "T1"],
-      `Unknown action worktree ${action}; worktree actions: ${worktreeActions}`,
-    ]),
-    [
-      ["brief", ["fix", "check"].join("-"), "work.plan.md"],
-      `Unknown action brief fix-check; brief actions: ${briefActions}`,
-    ],
-    [["bogus", "action"], "Unknown tool or action"],
-    [["worktree"], "Unknown tool or action"],
-  ];
-
-  let dispatched = false;
-
-  const deps = {
-    ...f.deps,
-    // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    handler: async () => {
-      dispatched = true;
-
-      return { ok: true, summary: "dispatched", value: {}, exit: 0 };
-    },
-  };
-
-  try {
-    for (const [argv, summary] of cases) {
-      f.lines.length = 0;
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-      const exit = await mainWith([...argv, "--session", f.session], deps);
-
-      assert.equal(exit, 1, argv.join(" "));
-      assert.equal(f.output().reason, "usage");
-      assert.equal(f.output().summary, summary);
-      assert.equal(
-        narrow(f.output(), withFields({ help: optional(text) })).help,
-        "call table"
-      );
-    }
-
-    assert.equal(dispatched, false);
-  } finally {
-    f.cleanup();
-  }
-});
 
 test("refusal names the section for a resolved action and the call table otherwise", async () => {
   const f = sessionFixture({ memory: true });
@@ -1930,6 +1714,16 @@ test("refusal names the section for a resolved action and the call table otherwi
     // Unresolved action and parse failure on a valid action.
     assert.equal(await run(["bogus", "action", "--session", f.session]), 1);
     assert.equal(help(), "call table");
+    assert.equal(f.output().summary, "Unknown tool or action");
+    assert.equal(
+      await run(["worktree", "submit", "T1", "--session", f.session]),
+      1
+    );
+    assert.equal(help(), "call table");
+    assert.match(
+      f.output().summary,
+      /^Unknown action worktree submit; worktree actions: .*\bland\b/u
+    );
     assert.equal(await run(["--session", f.session]), 1);
     assert.equal(help(), "call table");
     assert.equal(
@@ -1994,79 +1788,7 @@ test("refusal names the section for a resolved action and the call table otherwi
   }
 });
 
-test("check run is registered, accepts --no-reuse and no other option, and verify run is unknown", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    let seenReuse: unknown;
-
-    const exit = await mainWith(
-      ["check", "run", "--session", f.session, "--no-reuse"],
-      {
-        ...f.deps,
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        handler: async (ctx) => {
-          seenReuse = ctx.values["no-reuse"];
-
-          return {
-            ok: true,
-            summary: "ok",
-            value: {},
-            exit: 0,
-          };
-        },
-      }
-    );
-
-    assert.equal(exit, 0);
-    assert.equal(seenReuse, true);
-    f.lines.length = 0;
-    assert.equal(
-      await mainWith(
-        ["check", "run", "--session", f.session, "--unknown-option"],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(f.output().reason, "usage");
-    f.lines.length = 0;
-    assert.equal(
-      await mainWith(["verify", "run", "--session", f.session], f.deps),
-      1
-    );
-    assert.equal(f.output().reason, "usage");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("rejects --no-reuse outside check run and worktree land", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    for (const argv of [
-      ["status", "show", "--no-reuse", "--session", f.session],
-      [
-        "doctor",
-        "run",
-        "--no-reuse",
-        "--host",
-        "opencode",
-        "--session",
-        f.session,
-      ],
-    ]) {
-      f.lines.length = 0;
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      assert.equal(await main(argv, f.deps), 1, argv.join(" "));
-      assert.equal(f.output().reason, "invalid-input", argv.join(" "));
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("rejects --probe outside doctor run and surfaces probe-failed on doctor run --probe", async () => {
+test("doctor run --probe reports probe-failed without the subprocess text", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2105,20 +1827,6 @@ test("rejects --probe outside doctor run and surfaces probe-failed on doctor run
 
     assert.equal(
       await main(
-        ["status", "show", "--session", f.session, "--probe"],
-        // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-        //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-        deps as unknown as CliDeps
-      ),
-      1
-    );
-    assert.equal(f.output().reason, "invalid-input");
-    assert.match(f.output().summary, /--probe is only for doctor run/u);
-    assert.deepEqual(calls, []);
-
-    f.lines.length = 0;
-    assert.equal(
-      await main(
         [
           "doctor",
           "run",
@@ -2155,50 +1863,25 @@ test("rejects --probe outside doctor run and surfaces probe-failed on doctor run
   }
 });
 
-test("cleanup checkpoint flags are scoped to ledger append", async () => {
+test("only the cleanup command may write a cleanup checkpoint", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    assert.equal(
-      await main(
-        ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
+    const checkpoint = async (mode: string) => {
+      f.lines.length = 0;
+
+      return await main(
+        ["ledger", "append", "-", "--cleanup", mode, "--session", f.session],
         {
           ...f.deps,
-          readStdin: () =>
-            '{"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}',
+          readStdin: () => JSON.stringify({ head: "a".repeat(40) }),
         }
-      ),
-      4
-    );
-    assert.equal(
-      await main(
-        ["status", "show", "--cleanup", "skip", "--session", f.session],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(
-      await main(
-        ["ledger", "append", "-", "--resume", "--session", f.session],
-        f.deps
-      ),
-      1
-    );
-    assert.equal(
-      await main(
-        [
-          "ledger",
-          "append",
-          "receipt.json",
-          "--cleanup",
-          "skip",
-          "--session",
-          f.session,
-        ],
-        f.deps
-      ),
-      1
-    );
+      );
+    };
+
+    assert.equal(await checkpoint("skip"), 4);
+    assert.equal(await checkpoint("zero"), 1);
+    assert.match(f.output().summary, /^Cleanup requires --cleanup skip/u);
 
     const note = {
       kind: "note",
@@ -2220,86 +1903,6 @@ test("cleanup checkpoint flags are scoped to ledger append", async () => {
   }
 });
 
-test("ledger append refuses the retired zero cleanup mode and appends nothing", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const head = "a".repeat(40);
-    const before = foldLedger(f.session).lastSeq;
-
-    // The bare {head} payload is valid for skip, so only the mode refuses it.
-    for (const value of [
-      { head, report: { deleted: 0, merged: 0 } },
-      { head },
-    ]) {
-      f.lines.length = 0;
-      assert.equal(
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-        await main(
-          [
-            "ledger",
-            "append",
-            "-",
-            "--cleanup",
-            "zero",
-            "--session",
-            f.session,
-          ],
-          { ...f.deps, readStdin: () => JSON.stringify(value) }
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.equal(foldLedger(f.session).lastSeq, before);
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("accepts optional correlation on review runs only", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const ref = "01234567-89ab-4def-8123-0123456789ab";
-    assert.equal(
-      await mainWith(
-        ["status", "show", "--resume-ref", ref, "--session", f.session],
-        f.deps
-      ),
-      1
-    );
-    assert.match(f.output().summary, /--resume-ref is only for review run/u);
-    const seen: unknown[] = [];
-
-    const deps = {
-      ...f.deps,
-      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      handler: async (ctx: HandlerContext) => {
-        seen.push(ctx.values["resume-ref"]);
-
-        return { ok: true, exit: 0, summary: "ok", value: {} };
-      },
-    };
-
-    const review = [
-      "review",
-      "run",
-      "integration",
-      "--host",
-      "codex",
-      "--session",
-      f.session,
-    ];
-
-    assert.equal(await mainWith(review, deps), 0);
-    assert.equal(await mainWith([...review, "--resume-ref", ref], deps), 0);
-    assert.deepEqual(seen, [undefined, ref]);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("worktree deliver refuses a missing, blank or unreadable commit message before any record", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2308,8 +1911,9 @@ test("worktree deliver refuses a missing, blank or unreadable commit message bef
     const records = foldLedger(f.session).records.length;
 
     for (const args of [
-      ["worktree", "cleanup", "--commit", message("deliver\n")],
       ["worktree", "deliver"],
+      ["worktree", "deliver", "--commit", "m.txt", "--message", "deliver"],
+      ["worktree", "deliver", "--commit", "-"],
       ["worktree", "deliver", "--commit", message("")],
       ["worktree", "deliver", "--commit", message(" \n")],
       ["worktree", "deliver", "--message", " "],
@@ -2318,7 +1922,10 @@ test("worktree deliver refuses a missing, blank or unreadable commit message bef
       f.lines.length = 0;
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal must leave the ledger as it was.
-      const exit = await main([...args, "--session", f.session], f.deps);
+      const exit = await main([...args, "--session", f.session], {
+        ...f.deps,
+        readStdin: () => " \n",
+      });
 
       assert.equal(exit, 1, JSON.stringify(args));
       assert.equal(f.output().reason, "invalid-input", JSON.stringify(args));
@@ -2371,34 +1978,6 @@ describe("stepped outcomes", () => {
 
     return { exit, out: narrow(f.output(), stepped) };
   };
-
-  test("worktree land is a registered action that takes --ack-stale", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      let called = false;
-
-      const { exit, out } = await run(
-        f,
-        ["worktree", "land", "T1", "--ack-stale", "reviewed"],
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        async (ctx) => {
-          called = true;
-          assert.deepEqual(ctx.args, ["T1"]);
-          assert.equal(ctx.values["ack-stale"], "reviewed");
-
-          return { ok: true, summary: "landed", value: {}, exit: 0 };
-        }
-      );
-
-      assert.equal(exit, 0);
-      assert.equal(out.summary, "landed");
-      assert.equal(called, true);
-      assert.equal("step" in out, false);
-    } finally {
-      f.cleanup();
-    }
-  });
 
   test("a step prefixes the summary and sets the help heading of that step", async () => {
     const f = sessionFixture({ memory: true });
@@ -2714,37 +2293,6 @@ describe("bookkeeping flags", () => {
     return { exit, out: narrow(f.output(), stepped) };
   };
 
-  test("--fix-review-lite and --note are scoped to lint run and review run", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      assert.equal(
-        await main(
-          ["status", "show", "--fix-review-lite", "--session", f.session],
-          f.deps
-        ),
-        1
-      );
-      assert.equal(f.output().reason, "invalid-input");
-      assert.match(
-        f.output().summary,
-        /--fix-review-lite is only for lint run/u
-      );
-
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          ["status", "show", "--note", "-", "--session", f.session],
-          f.deps
-        ),
-        1
-      );
-      assert.match(f.output().summary, /--note is only for review run/u);
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("a bare --fix-review-lite parses as a boolean and leaves the next flag alone", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -3014,7 +2562,7 @@ describe("refusals before any Git write", () => {
     }
   });
 
-  test("worktree create --brief needs --host and misplaced writer flags are refused without a record", async () => {
+  test("worktree create needs --host with --brief and refuses it without", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -3035,27 +2583,6 @@ describe("refusals before any Git write", () => {
       assert.equal(hostOnly.exit, 1);
       assert.equal(hostOnly.output.reason, "usage");
       assert.match(hostOnly.output.summary, /worktree create --brief/u);
-
-      for (const [args, message] of [
-        [["check", "run", "--brief"], /^--brief is only for /u],
-        [
-          ["worktree", "create", "T1", "--no-check"],
-          /^--no-check is only for /u,
-        ],
-        [["worktree", "land", "T1", "--brief"], /^--brief is only for /u],
-        [
-          ["worktree", "abandon", "T1", "--reason", "x", "--no-check"],
-          /^--no-check is only for /u,
-        ],
-      ] as const) {
-        const label = args.join(" ");
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-        const refused = await call(f, [...args]);
-
-        assert.equal(refused.exit, 1, label);
-        assert.equal(refused.output.reason, "invalid-input", label);
-        assert.match(refused.output.summary, message, label);
-      }
 
       assert.deepEqual(kinds(f), []);
     } finally {
@@ -3101,6 +2628,18 @@ const framed = async (
   });
 
   return { exit, out: f.output() };
+};
+
+/** A skill root whose config turns diagnostics on. */
+const diagnosticsSkill = (f: ReturnType<typeof sessionFixture>) => {
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({ diagnostics: true })
+  );
+
+  return skill;
 };
 
 describe("structured summary framing", () => {
@@ -3217,16 +2756,66 @@ describe("structured summary framing", () => {
     }
   });
 
+  test("diagnostics capture an action but not the ones that read the captures", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const skillRoot = diagnosticsSkill(f);
+      const captures = () => listCaptures(f.session).length;
+
+      for (const args of [
+        ["report", "render"],
+        ["report", "complete"],
+        ["diagnostics", "render"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each action is captured on its own
+        await framed(f, args, respond({}), { skillRoot });
+        assert.equal(captures(), 0, args.join(" "));
+      }
+
+      await framed(f, resume, respond({}), { skillRoot });
+      assert.equal(captures(), 1);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("review run hands --resume-ref to its handler", async () => {
+    const f = sessionFixture({ memory: true });
+    const ref = "01234567-89ab-4def-8123-0123456789ab";
+    const seen: unknown[] = [];
+
+    try {
+      const { exit } = await framed(
+        f,
+        [
+          "review",
+          "run",
+          "integration",
+          "--host",
+          "codex",
+          "--resume-ref",
+          ref,
+        ],
+        async (ctx) => {
+          seen.push(ctx.values["resume-ref"]);
+
+          return await respond({})(ctx);
+        }
+      );
+
+      assert.equal(exit, 0);
+      assert.deepEqual(seen, [ref]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("with diagnostics on, the resume reference joins the value whatever the summary size", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill, { recursive: true });
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: true })
-      );
+      const skill = diagnosticsSkill(f);
 
       const small = await framed(f, resume, respond(valueOfBytes(100)), {
         skillRoot: skill,

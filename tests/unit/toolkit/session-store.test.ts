@@ -50,8 +50,8 @@ const dumpDb = (db: DatabaseSync) => [
 ];
 
 /** A repository whose session root holds legacy folders: one per file combination and one database of an older version, each with the identity `legacy-id`. */
-const legacyRepo = (memory: boolean) => {
-  const f = sessionFixture({ memory });
+const legacyRepo = () => {
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
   const sessions = path.join(f.root, ".scratch", "dispatch-skills");
   const deps = { ...f.deps, cwd: () => f.root };
@@ -126,7 +126,7 @@ const legacyRepo = (memory: boolean) => {
 };
 
 test("status, ledger append and session reactivate refuse a legacy folder or an older database and change nothing", async () => {
-  const r = legacyRepo(true);
+  const r = legacyRepo();
 
   try {
     const record = r.f.artifact(
@@ -183,7 +183,7 @@ for (const [kind, make] of [
   ],
 ] as const) {
   test(`session init refuses a same-identity legacy ${kind} and skips legacy folders of other identities`, async () => {
-    const r = legacyRepo(false);
+    const r = legacyRepo();
 
     try {
       make(r, "20260929T1754Z-legacy");
@@ -230,7 +230,7 @@ for (const [kind, make] of [
 }
 
 test("session list marks every legacy folder and older database and keeps listing the current one", async () => {
-  const r = legacyRepo(false);
+  const r = legacyRepo();
 
   try {
     const created = await r.invoke([
@@ -288,7 +288,7 @@ test("session list marks every legacy folder and older database and keeps listin
 });
 
 test("a child seeded from a design session resumes from its own session database", async () => {
-  const f = sessionFixture();
+  const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
   f.artifact(
     "mission.spec.md",
