@@ -11,6 +11,7 @@ import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { validSessionId } from "../lib/session.ts";
 import type { Underfill, RosterSlot } from "../policy/roster.ts";
+import type { FindingUnit } from "./domain/finding-units.ts";
 import {
   INTEGRATION_REVIEW,
   isGitObjectId,
@@ -188,18 +189,6 @@ export interface RepositoryChange {
 export interface RepositoryCheckState {
   state: "unavailable";
   reason: string;
-}
-
-export interface FindingUnit {
-  unit: string;
-  findings: string[];
-  hot: boolean;
-  hotStreak: number;
-  // An accepted MUST on the unit in the prior round drew a MUST again.
-  mustRecurrence?: true;
-  bytes?: number;
-  delta?: number;
-  growthStreak?: number;
 }
 
 export interface FindingsValue {

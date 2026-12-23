@@ -28,6 +28,7 @@ import {
 } from "./domain/fix-review-lite.ts";
 import type { LiteReviewKind } from "./domain/fix-review-lite.ts";
 import {
+  findingRound,
   INTEGRATION_REVIEW,
   isArtifactReviewKind,
   liteNoteKey,
@@ -35,9 +36,11 @@ import {
   reviewId,
   syncReviewKeyPrefix,
   VERIFICATION_SUBJECT,
+  worktreeSeries,
 } from "./domain/ids.ts";
+import { sectionBodies } from "./domain/markdown-structure.ts";
 import { admission } from "./findings.ts";
-import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
+import { diffPaths, gitRaw, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   currentVerificationCycle,
@@ -54,12 +57,13 @@ import {
 import { foldLedger, withLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { artifactSections } from "./prompts.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { latest, rowsOf } from "./records.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
+  CONTENT_DIFF_FLAGS,
+  displayPath,
   inputDiff,
   listFiles,
   packetScope,
@@ -562,13 +566,6 @@ const planDesignCollector = async (
 
 // SECTION: shared Git collector reads
 
-// A path in a Markdown line or section title stays on one line and holds no backtick.
-const displayPath = (rel: string) =>
-  rel
-    .replaceAll("\r", String.raw`\r`)
-    .replaceAll("\n", String.raw`\n`)
-    .replaceAll("`", "%60");
-
 /** The integration checkout, where integrated work lives before delivery; the caller root when no checkout is open. */
 const integrationRoot = (ctx: HandlerContext, fold: Fold) =>
   canonical(
@@ -584,12 +581,7 @@ const gitReads = (ctx: HandlerContext) => {
     read: async (args: string[]) => await gitRaw(ctx.deps, root, args, env),
     // The paths that a range changes, so a deleted or renamed path counts on both sides.
     changedBetween: async (from: string, to: string) =>
-      await gitPaths(
-        ctx.deps,
-        root,
-        ["diff", "--name-only", "--no-renames", "-z", from, to],
-        env
-      ),
+      await diffPaths(ctx.deps, root, { from, to }),
   };
 };
 
@@ -640,10 +632,7 @@ const diffSections = async (
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
     const diff = await read([
       "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
+      ...CONTENT_DIFF_FLAGS,
       from,
       to,
       "--",
@@ -700,10 +689,7 @@ const acceptedIssues = (fold: Fold, cycle: number) => {
 const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
   const named = new Set(fixes.flatMap((fix) => fix.findings));
 
-  // A finding ID `R<n>-F<nnn>` names the round that holds it.
-  const rounds = new Set(
-    [...named].map((id) => Number(id.slice(1, id.indexOf("-"))))
-  );
+  const rounds = new Set([...named].map(findingRound));
 
   const findings = acceptedFixes(
     fold,
@@ -1086,7 +1072,7 @@ const codeCollector = (
 
 /** The quality-bar lines and grounding rules every lite brief carries, as template slots; a plan or design brief adds the line that sets its altitude, which a code or sync brief has no use for. */
 const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
-  const grounding = artifactSections(
+  const grounding = sectionBodies(
     fs.readFileSync(
       path.join(templatesDir(ctx.deps.skillRoot), "review-severity.md"),
       "utf-8"
@@ -1313,7 +1299,8 @@ const selectCodeReview = (
   // NOTE: a worktree round records HEAD at review as the base of its ID series; matching the whole ID keeps a revision review of a branch named `worktree-*` out.
   if (
     review !== INTEGRATION_REVIEW &&
-    (base === undefined || reviewId("code", "worktree", `@${base}`) !== review)
+    (base === undefined ||
+      reviewId("code", "worktree", worktreeSeries(base)) !== review)
   ) {
     throw new ToolError(
       1,

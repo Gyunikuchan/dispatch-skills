@@ -1,10 +1,11 @@
 import fs from "node:fs";
 
+import { escalationReview } from "./domain/ids.ts";
 import type { StepBack } from "./domain/types.ts";
 import type { BlockedAttempt, SlotOutcome } from "./fanout.ts";
 import { slotFile } from "./fanout/state.ts";
-import { present } from "./narrow.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
+import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import {
   readRound,
@@ -207,26 +208,22 @@ export const hotUnitsNotice = (
   );
 };
 
-// Ids are `<kind>:<review>:<tail>`; only a later open record of the same id reopens a decision, so tool resolutions neither list nor remove one.
+// Only a later open record of the same id reopens a decision, so tool resolutions neither list nor remove one.
 export const userDecisions = (
   records: readonly LedgerRecord<"escalation">[],
   review: string,
   startSeq: number
 ) => {
   const ofReview = records.filter(
-    (row) => row.seq <= startSeq && row.data.id.split(":")[1] === review
+    (row) => row.seq <= startSeq && escalationReview(row.data.id) === review
   );
 
   return [...new Set(ofReview.map((row) => row.data.id))].flatMap((id) => {
     const rows = ofReview.filter((row) => row.data.id === id);
 
-    const decision = rows.findLast(
-      (row) =>
-        row.by === "user" &&
-        row.data.state === "resolved" &&
-        row.quote?.trim() !== undefined &&
-        row.quote.trim() !== ""
-    );
+    const decision = rows
+      .filter(isQuotedByUser)
+      .findLast((row) => row.data.state === "resolved");
 
     if (
       !decision ||
@@ -239,7 +236,7 @@ export const userDecisions = (
       {
         id,
         summary: decision.data.summary,
-        quote: present(decision.quote, "the user quote"),
+        quote: decision.quote,
       },
     ];
   });

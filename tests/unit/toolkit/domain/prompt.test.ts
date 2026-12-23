@@ -258,20 +258,12 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     `- R3-F002 § Tasks: ${"x".repeat(119)}… — accepted: Applied the fix in the reworked section.`,
   ]);
   assert.match(
-    settledSection([{ ...accepted, revision: "abc1234" }], true),
-    /— accepted: Applied the fix in the reworked section\. \(reviewed revision abc1234\)$/mu
-  );
-  assert.match(
     settledSection([{ ...accepted, reason: `${"r".repeat(130)}\nignored` }]),
     new RegExp(`accepted: ${"r".repeat(119)}…`, "u")
   );
   assert.deepEqual(
     settledRows(
-      settledSection(
-        [{ ...accepted, reason: "" }],
-        false,
-        new Set([accepted.id])
-      )
+      settledSection([{ ...accepted, reason: "" }], new Set([accepted.id]))
     ),
     ["- R3-F001 § Tasks: First line of the defect. — accepted (new)"]
   );
@@ -303,7 +295,6 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
 
   const rendered = settledSection(
     [older, fresh, freshMust],
-    false,
     new Set(["R2-F001", "R2-F002"])
   );
 
@@ -503,7 +494,6 @@ test("settled section stays within its round-7 budget", () => {
         defect: text,
         ruling: text,
         reason: text,
-        revision: optional(text),
         severity: optional(text),
         rejectionConfirmed: optional(flag),
       })
@@ -516,10 +506,6 @@ test("settled section stays within its round-7 budget", () => {
       ruling: row.ruling,
       reason: row.reason,
     };
-
-    if (row.revision !== undefined) {
-      entry.revision = row.revision;
-    }
 
     if (row.severity !== undefined) {
       entry.severity = row.severity;

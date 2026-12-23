@@ -2,33 +2,30 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import {
-  loadRejections,
-  rejectionState,
-  requestAliases,
-} from "./confirmations.ts";
+import { loadRejections, rejectionState } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import type { CoverageDecision, CoverageState } from "./coverage.ts";
 import {
   ceilingIdPrefix,
   parseRepositoryNoteKey,
-  reviewSubject,
+  rejectionId,
   INTEGRATION_REVIEW,
 } from "./domain/ids.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   collectFindings,
   identityKey,
-  isUnresolvedLocus,
   matchFinding,
+  parseCodeLocus,
   parseReport,
+  requestAliases,
+  slotRequests,
 } from "./domain/report.ts";
 import {
-  findingRulings,
+  acceptedFindings,
   gatingSeverity,
   isOmittedRating,
+  latestRuling,
 } from "./domain/severity.ts";
 import type {
   Finding,
@@ -39,7 +36,12 @@ import type {
 import type { SlotOutcome } from "./fanout.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { CEILING_GRANTS, latestEscalations, rowsOf } from "./records.ts";
+import {
+  CEILING_GRANTS,
+  isQuotedByUser,
+  latestEscalations,
+  rowsOf,
+} from "./records.ts";
 import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
 import {
   checkoutReportAttempt,
@@ -53,7 +55,6 @@ import {
   reviewRoundEntries,
 } from "./review-state.ts";
 import type {
-  FindingUnit,
   FindingsValue,
   RejectionReply,
   RejectionRequest,
@@ -102,9 +103,7 @@ export const finalizeRound = (input: {
       return [];
     }
 
-    const requests = (input.requests ?? []).filter((request) =>
-      request.sourceSlots.includes(reply.slot)
-    );
+    const requests = slotRequests(input.requests, reply.slot);
 
     const parsed = parseReport({
       kind: input.kind,
@@ -204,7 +203,7 @@ export const finalizeRound = (input: {
                 reply.decision === "disagree"
             )))
       ) {
-        const id = `rejection:${input.review}:${state.request.finding}`;
+        const id = rejectionId(input.review, state.request.finding);
         escalations.push({
           kind: "escalation",
           by: "tool",
@@ -240,10 +239,11 @@ export const finalizeRound = (input: {
       continue;
     }
 
-    const ruling = input.rulings.findLast(
-      (row) =>
-        row.seq <= input.startSeq &&
-        row.data.subject === reviewSubject(input.review, previous.value.id)
+    const ruling = latestRuling(
+      input.rulings,
+      input.review,
+      previous.value.id,
+      input.startSeq
     );
 
     const priorTarget = input.priorTargets[previous.round];
@@ -255,7 +255,7 @@ export const finalizeRound = (input: {
           input.target.head !== priorTarget?.head;
 
     if (input.kind === "code" && input.artifact === "integration") {
-      const file = finding.locus.replace(/:L\d+$/u, "");
+      const file = parseCodeLocus(finding.locus)?.file ?? finding.locus;
 
       const owned = Object.values(input.owners ?? {}).find((paths) =>
         paths.includes(file)
@@ -278,7 +278,7 @@ export const finalizeRound = (input: {
   for (const finding of findings) {
     const file =
       input.kind === "code"
-        ? finding.locus.replace(/:L\d+$/u, "")
+        ? (parseCodeLocus(finding.locus)?.file ?? finding.locus)
         : input.artifact;
 
     clusters.set(file, [...(clusters.get(file) ?? []), finding.id]);
@@ -399,249 +399,6 @@ export const stepBackMark = (input: {
     : undefined;
 };
 
-interface UnitFinding {
-  id: string;
-  locus: string;
-  symbol?: string;
-  // Gating severity is MUST at the next round's start.
-  must: boolean;
-}
-
-interface UnitRound {
-  findings: readonly UnitFinding[];
-  text?: string;
-  startSeq: number;
-}
-
-const normalizeHeading = (s: string) =>
-  s.toLowerCase().replaceAll(/[–—]/gu, "-").replaceAll(/\s+/gu, " ").trim();
-
-const markdownSections = (text: string | undefined) => {
-  if (text === undefined) {
-    return [];
-  }
-
-  const lines = text.split(/(?<=\n)/u);
-
-  const headings = structuralLines(text).flatMap((line) => {
-    const m = /^(?<cap1>#{2,3})\s+(?<cap2>.+?)\s*#*\s*$/u.exec(line.text);
-
-    if (!m) {
-      return [];
-    }
-
-    // Both groups are mandatory in the pattern.
-    const [, marks = "", title = ""] = m;
-
-    const id =
-      marks === "###"
-        ? /^(?<cap1>T\d+|AD-\d+|I\d+)\b/iu.exec(title)?.[1]?.toUpperCase()
-        : undefined;
-
-    return [{ level: marks.length, title, id, line: line.line - 1 }];
-  });
-
-  return headings.map((h, i) => ({
-    ...h,
-    unit: h.id ?? `§ ${h.title}`,
-    bytes: Buffer.byteLength(
-      lines
-        .slice(
-          h.line,
-          headings.slice(i + 1).find((next) => next.level <= h.level)?.line ??
-            lines.length
-        )
-        .join("")
-    ),
-  }));
-};
-
-export const findingUnits = (input: {
-  kind: ReviewKind;
-  round: number;
-  rounds: readonly UnitRound[];
-  ruling: (id: string, seq: number) => string | undefined;
-}) => {
-  const allSections = input.rounds.map((r) => markdownSections(r.text));
-
-  const classify = (finding: UnitFinding, index: number) => {
-    if (input.kind === "code") {
-      const file = /^(?<cap1>.+):L\d+$/u.exec(finding.locus)?.[1];
-
-      if (file === undefined || isUnresolvedLocus(finding.locus)) {
-        return "unresolved";
-      }
-
-      const key = toPosixPath(file);
-
-      return finding.symbol === undefined ? key : `${key}::${finding.symbol}`;
-    }
-
-    const locus = finding.locus
-      .replace(/^unresolved-locus:\s*/iu, "")
-      .replace(/^§\s*/u, "");
-
-    const spec = /\b(?<cap1>REQ-\d+|DEC-\d+)\b/iu.exec(locus);
-
-    if (spec) {
-      return `spec:${String(spec[1]).toUpperCase()}`;
-    }
-
-    const namedSpec = /\bSpec:\s*(?<cap1>.+)/iu.exec(locus);
-
-    if (namedSpec) {
-      return `spec:${String(namedSpec[1]).trim()}`;
-    }
-
-    const headings = allSections[index] ?? [];
-
-    for (const match of locus.matchAll(/\b(?<cap1>T\d+|AD-\d+|I\d+)\b/giu)) {
-      const heading = headings.find(
-        (h) => h.id === String(match[1]).toUpperCase()
-      );
-
-      if (heading) {
-        return heading.unit;
-      }
-    }
-
-    if (/\bSC\d+\b/iu.test(locus)) {
-      return "§ Success Criteria";
-    }
-
-    const folded = normalizeHeading(locus.replace(/^#{2,3}\s+/u, ""));
-
-    const heading = headings.find((h) => {
-      const title = normalizeHeading(h.title);
-
-      const short =
-        h.id !== undefined && h.id !== ""
-          ? title.replace(/^(?:t\d+|ad-\d+|i\d+)\s*-\s*/u, "")
-          : title;
-
-      return !!folded && (folded === title || (!!short && folded === short));
-    });
-
-    return heading?.unit ?? "artifact";
-  };
-
-  const classified = input.rounds.map((r, i) =>
-    r.findings.map((finding) => ({ finding, unit: classify(finding, i) }))
-  );
-
-  const grouped = classified.map((round) => {
-    const units = new Map<string, string[]>();
-
-    for (const { finding, unit } of round) {
-      units.set(unit, [...(units.get(unit) ?? []), finding.id]);
-    }
-
-    return units;
-  });
-
-  const anyAccepted = (ids: readonly string[], index: number) =>
-    ids.some(
-      (id) =>
-        input.ruling(
-          id,
-          present(input.rounds[index], "review round").startSeq
-        ) === "accepted"
-    );
-
-  const hot = (unit: string, index: number) =>
-    index > 0 &&
-    unit !== "artifact" &&
-    unit !== "unresolved" &&
-    grouped[index]?.has(unit) === true &&
-    anyAccepted(grouped[index - 1]?.get(unit) ?? [], index);
-
-  // Plan and design classification folds an unresolved locus into a heading or `artifact`, so it never counts as a recurring MUST.
-  const mustOn = (unit: string, index: number) =>
-    (classified[index] ?? []).filter(
-      (entry) =>
-        entry.unit === unit &&
-        entry.finding.must &&
-        !isUnresolvedLocus(entry.finding.locus)
-    );
-
-  const mustRecurs = (unit: string, index: number) =>
-    index > 0 &&
-    unit !== "unresolved" &&
-    mustOn(unit, index).length > 0 &&
-    anyAccepted(
-      mustOn(unit, index - 1).map(({ finding }) => finding.id),
-      index
-    );
-
-  const size = (unit: string, index: number) => {
-    const text = input.rounds[index]?.text;
-
-    if (text === undefined) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-text and sized branches.
-      return undefined;
-    }
-
-    return unit === "artifact"
-      ? Buffer.byteLength(text)
-      : (allSections[index]?.find(
-          (h) => h.unit.toLowerCase() === unit.toLowerCase()
-        )?.bytes ?? 0);
-  };
-
-  const index = input.round - 1;
-
-  return [...(grouped[index] ?? new Map<string, string[]>())].map(
-    ([unit, findings]) => {
-      let hotStreak = 0;
-
-      for (let i = index; i >= 0 && hot(unit, i); i -= 1) {
-        hotStreak += 1;
-      }
-
-      const result: FindingUnit = {
-        unit,
-        findings,
-        hot: hotStreak > 0,
-        hotStreak,
-      };
-
-      if (mustRecurs(unit, index)) {
-        result.mustRecurrence = true;
-      }
-
-      if (input.kind !== "code" && !unit.startsWith("spec:")) {
-        const bytes = size(unit, index);
-
-        if (bytes !== undefined) {
-          result.bytes = bytes;
-          const previous = index > 0 ? size(unit, index - 1) : undefined;
-
-          if (previous !== undefined) {
-            result.delta = bytes - previous;
-          }
-
-          let growth = 0;
-
-          for (let i = index; i > 0; i -= 1) {
-            const a = size(unit, i);
-            const b = size(unit, i - 1);
-
-            if (a === undefined || b === undefined || a <= b) {
-              break;
-            }
-
-            growth += 1;
-          }
-
-          result.growthStreak = growth;
-        }
-      }
-
-      return result;
-    }
-  );
-};
-
 // SECTION: Review budget
 const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
 
@@ -672,10 +429,8 @@ const ceilingState = (
     }
 
     if (
-      row.by !== "user" ||
+      !isQuotedByUser(row) ||
       row.data.state !== "resolved" ||
-      row.quote?.trim() === undefined ||
-      row.quote.trim() === "" ||
       row.seq <= (opened.get(id) ?? Infinity)
     ) {
       continue;
@@ -838,8 +593,8 @@ const repositoryNotes = (
 
 /** A rerun counts only as a quoted decision by the user. */
 const userRerunNotes = (fold: Fold, review: string) =>
-  repositoryNotes(fold, "rerun", review).filter(
-    ({ row }) => row.by === "user" && (row.quote?.trim() ?? "") !== ""
+  repositoryNotes(fold, "rerun", review).filter(({ row }) =>
+    isQuotedByUser(row)
   );
 
 const roundNotes = (notes: ReturnType<typeof repositoryNotes>, round: number) =>
@@ -1005,21 +760,16 @@ export const admission = (
   const rejections = loaded ?? loadRejections(session, fold, [review]);
   const pending = rejections.some((state) => state.state === "pending");
 
-  const fixed = numbers.some(
-    (number) =>
-      readStoredJson<FindingsValue>(
-        reviewFindingsFile(roundDir(number))
-      )?.findings.some((finding) => {
-        const history = findingRulings(rulings, review, finding.id);
-
-        const ruling = history.at(-1);
-
-        return (
-          gatingSeverity(finding, history) === "MUST" &&
-          ruling?.data.ruling === "accepted" &&
-          (number === n - 1 || ruling.seq > startSeq)
-        );
-      }) === true
+  const fixed = numbers.some((number) =>
+    acceptedFindings(
+      rulings,
+      review,
+      readStoredJson<FindingsValue>(reviewFindingsFile(roundDir(number)))
+        ?.findings ?? [],
+      number === n - 1 ? undefined : startSeq
+    ).some(
+      ({ finding, history }) => gatingSeverity(finding, history) === "MUST"
+    )
   );
 
   const past = completed && n > ceiling.ceiling;

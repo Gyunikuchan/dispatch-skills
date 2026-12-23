@@ -81,7 +81,7 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { isOmittedRating } from "./domain/severity.ts";
+import { isOmittedRating, latestRuling } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
@@ -220,9 +220,7 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   const rulings = rowsOf(fold, "ruling");
 
   const rulingOf = (id: string) =>
-    rulings.findLast(
-      (record) => record.data.subject === reviewSubject(round.review, id)
-    )?.data.ruling;
+    latestRuling(rulings, round.review, id)?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);

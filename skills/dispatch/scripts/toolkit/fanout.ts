@@ -15,6 +15,7 @@ import {
 } from "../policy/roster.ts";
 import type { Pins, Roster, Underfill, RosterSlot } from "../policy/roster.ts";
 import { parseBlockedReply } from "./domain/blocker.ts";
+import { reviewPhase } from "./domain/ids.ts";
 import {
   attemptOf,
   blockedEntryOf,
@@ -123,7 +124,7 @@ export const resolveSlots = (
         policy: present(
           isPhaseTable(phases) ? phases : undefined,
           "config phases"
-        )[kind === "code" ? "code-review" : "plan-review"],
+        )[reviewPhase(kind)],
       }),
     });
   } catch (error) {

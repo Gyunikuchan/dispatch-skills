@@ -13,34 +13,43 @@ import type { Manifest } from "../lib/session.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
-import {
-  loadRejections,
-  rejectionRequest,
-  requestAliases,
-} from "./confirmations.ts";
+import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
 import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
+import { governedText } from "./domain/document-lint.ts";
+import { findingUnits } from "./domain/finding-units.ts";
 import {
   ceilingId,
   isArtifactReviewKind,
-  reviewSubject,
   INTEGRATION_REVIEW,
+  REJECTION_ID,
+  reviewPhase,
+  worktreeSeries,
 } from "./domain/ids.ts";
+import { changedHeadings } from "./domain/markdown-structure.ts";
 import type { Settled } from "./domain/prompt.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { isUnresolvedLocus, parseReport } from "./domain/report.ts";
 import {
+  isUnresolvedLocus,
+  parseCodeLocus,
+  parseReport,
+  requestAliases,
+  slotRequests,
+} from "./domain/report.ts";
+import {
+  acceptedFindings,
   effectiveSeverity,
   findingRulings,
   gatingSeverity,
+  latestRuling,
   refutedRating,
   reviewRulings,
   SEVERITIES,
 } from "./domain/severity.ts";
-import type { Finding, ReviewKind } from "./domain/types.ts";
+import type { ReviewKind } from "./domain/types.ts";
 import {
   cliWaveState,
   fanOutComplete,
@@ -57,7 +66,6 @@ import type { PriorSession } from "./fanout/state.ts";
 import {
   admission,
   finalizeRound,
-  findingUnits,
   isReportsClosed,
   renderBudget,
   reportSeqs,
@@ -68,7 +76,7 @@ import {
   stepBackMark,
 } from "./findings.ts";
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
-import { git, gitPaths, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
@@ -83,7 +91,6 @@ import {
 } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import {
-  changedHeadings,
   confirmationPrompt,
   designContextSection,
   reviewPrompt,
@@ -116,7 +123,6 @@ import {
 } from "./review-notices.ts";
 import type { BlockedState } from "./review-notices.ts";
 import {
-  acceptedFindings,
   diffPacket,
   inputDiff,
   plannedNewPaths,
@@ -145,7 +151,6 @@ import {
 } from "./review-state.ts";
 import type {
   FindingsValue,
-  RejectionRequest,
   ReviewTarget,
   Round,
   RoundFinding,
@@ -332,13 +337,6 @@ const rulingRows = ({ cache, review }: ReviewRoundEnv) =>
 
 const rulingSnapshot = (view: RoundView) =>
   reviewRulingSnapshot(view.env.review, view.prior, rulingRows(view.env));
-
-// The corrected severity of a finding, from every ruling recorded for it.
-const effective = (
-  review: string,
-  finding: Finding,
-  rows: readonly LedgerRecord<"ruling">[]
-) => effectiveSeverity(finding, findingRulings(rows, review, finding.id));
 
 const publicBlocked = (state: BlockedState) =>
   state.blocked.map(({ slot, platform, model, reason }) => ({
@@ -582,12 +580,8 @@ const acceptedSeverities = (
   const { review } = view.env;
   const rulings = rulingRows(view.env);
 
-  return (value?.findings.findings ?? []).flatMap((finding) =>
-    rulings.findLast(
-      (row) => row.data.subject === reviewSubject(review, finding.id)
-    )?.data.ruling === "accepted"
-      ? [effective(review, finding, rulings)]
-      : []
+  return acceptedFindings(rulings, review, value?.findings.findings ?? []).map(
+    ({ finding, history }) => effectiveSeverity(finding, history)
   );
 };
 
@@ -911,7 +905,10 @@ const startGeneration = async (
 
     const headings =
       captured.source !== undefined && fs.existsSync(snapshot)
-        ? changedHeadings(fs.readFileSync(snapshot, "utf-8"), captured.source)
+        ? changedHeadings(
+            governedText(fs.readFileSync(snapshot, "utf-8")),
+            governedText(captured.source)
+          )
         : [];
 
     return headings.length ? `changed: ${headings.join(", ")}` : "";
@@ -933,13 +930,12 @@ const startGeneration = async (
   } else if (n > 1) {
     const changed = changedSincePrevious(
       kind === "code"
-        ? await gitPaths(deps, manifest.repositoryRoot, [
-            "diff",
-            "--name-only",
-            "-z",
-            label(present(priorTargets[n - 1], "the previous round target")),
-            label(captured.target),
-          ])
+        ? await diffPaths(deps, manifest.repositoryRoot, {
+            from: label(
+              present(priorTargets[n - 1], "the previous round target")
+            ),
+            to: label(captured.target),
+          })
         : []
     );
 
@@ -1177,7 +1173,7 @@ const supersede = async (
   if (pending) {
     await withLedger(session, deps, async (tx) => {
       for (const escalation of pending.escalations) {
-        if (escalation.data.id.startsWith("rejection:")) {
+        if (REJECTION_ID.has(escalation.data.id)) {
           continue;
         }
 
@@ -1296,12 +1292,13 @@ const captureSymbols = async (
   }
 
   for (const finding of findings) {
-    const [, file, line] =
-      /^(?<cap1>.+):L(?<cap2>\d+)$/u.exec(finding.locus) ?? [];
+    const location = parseCodeLocus(finding.locus);
 
-    if (file === undefined || line === undefined) {
+    if (location === null) {
       continue;
     }
+
+    const { file, line } = location;
 
     if (!sources.has(file)) {
       try {
@@ -1323,9 +1320,7 @@ const captureSymbols = async (
     const source = sources.get(file);
 
     const symbol =
-      source === undefined
-        ? undefined
-        : enclosingSymbol(file, source, Number(line));
+      source === undefined ? undefined : enclosingSymbol(file, source, line);
 
     if (symbol !== undefined) {
       finding.symbol = symbol;
@@ -1391,12 +1386,7 @@ const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
         })),
       };
     }),
-    ruling: (id, seq) =>
-      rows.findLast(
-        (candidate) =>
-          candidate.seq <= seq &&
-          candidate.data.subject === reviewSubject(review, id)
-      )?.data.ruling,
+    ruling: (id, seq) => latestRuling(rows, review, id, seq)?.data.ruling,
   });
 };
 
@@ -1466,14 +1456,6 @@ const fanOutRound = async (
   const nativeFailures = ctx.nativeFailures ?? [];
 
   const bind = latest(cache.fold(), "bind");
-  const requestsBySlot = new Map<string, RejectionRequest[]>();
-
-  for (const request of round.requests ?? []) {
-    for (const slot of request.sourceSlots) {
-      requestsBySlot.set(slot, [...(requestsBySlot.get(slot) ?? []), request]);
-    }
-  }
-
   const targets = round.roster.filter((entry) => !entry.reserve);
   const confirmationRound = round.confirmationOnly === true;
 
@@ -1524,7 +1506,7 @@ const fanOutRound = async (
         scope: round.scope,
         taskSummary: current.taskSummary,
         ...(planPath !== undefined && { planPath }),
-        requests: requestsBySlot.get(slot.slot) ?? [],
+        requests: slotRequests(round.requests, slot.slot),
         settled: decisions,
       });
     }
@@ -1546,7 +1528,7 @@ const fanOutRound = async (
       readTemplate: cache.template,
       settled: [...settled, ...decisions],
       ...interRound,
-      requests: requestsBySlot.get(slot.slot) ?? [],
+      requests: slotRequests(round.requests, slot.slot),
       rotation: position === -1 ? 0 : position,
       round: round.round,
       native: slot.native,
@@ -1558,7 +1540,9 @@ const fanOutRound = async (
       kind,
       source: logicalSlot,
       text,
-      expectedRequests: requestAliases(requestsBySlot.get(logicalSlot) ?? []),
+      expectedRequests: requestAliases(
+        slotRequests(round.requests, logicalSlot)
+      ),
     });
 
     if (parsed.ok) {
@@ -1612,10 +1596,7 @@ const fanOutRound = async (
   // the pre-fan-out capture: nothing ran that could move the target.
   const fingerprintBefore = fanoutFingerprint(fanoutDir);
 
-  const wrapUp = resolveWrapUp(
-    ctx.phases[kind === "code" ? "code-review" : "plan-review"],
-    round.level
-  );
+  const wrapUp = resolveWrapUp(ctx.phases[reviewPhase(kind)], round.level);
 
   // A confirmation-only voice continues the session that round n-1 left in its source slot.
   const previousDir = reviewRoundDirectory(directory, n - 1);
@@ -1627,7 +1608,9 @@ const fanOutRound = async (
   const priorSessions: Record<string, PriorSession> = {};
 
   if (previousGeneration !== undefined) {
-    for (const slot of requestsBySlot.keys()) {
+    for (const slot of new Set(
+      (round.requests ?? []).flatMap((request) => request.sourceSlots)
+    )) {
       const prior = priorSlotSession(previousDir, previousGeneration, slot);
 
       if (prior) {
@@ -1839,10 +1822,10 @@ const settleRound = async (
   if (target === "integration") {
     for (const [number, priorTarget] of Object.entries(priorTargets)) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      changedSince[Number(number)] = await gitPaths(
+      changedSince[Number(number)] = await diffPaths(
         deps,
         manifest.repositoryRoot,
-        ["diff", "--name-only", "-z", label(priorTarget), label(round.target)]
+        { from: label(priorTarget), to: label(round.target) }
       );
     }
 
@@ -2175,7 +2158,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     lintWarnings: [],
   };
 
-  if (series && `@${baseOf(current.target)}` !== series) {
+  if (series && worktreeSeries(String(baseOf(current.target))) !== series) {
     throw new ToolError(
       4,
       "target-moved",

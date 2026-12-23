@@ -470,9 +470,11 @@ const rangeGit = (
     }
 
     if (argv[1] === "diff") {
+      const [from, to] = argv.slice(2).filter((arg) => !arg.startsWith("-"));
+
       return Promise.resolve({
         exit: 0,
-        stdout: (diffs[`${argv[4]}..${argv[5]}`] ?? [])
+        stdout: (diffs[`${from}..${to}`] ?? [])
           .map((file) => `${file}\0`)
           .join(""),
         stderr: "",
@@ -1969,6 +1971,46 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
   }
 });
 
+test("a code round names both paths of a renamed file", async () => {
+  const f = await fixture();
+
+  try {
+    roomy(f);
+    const state = { feature: "feature-1" };
+
+    rangeGit(f, state, {
+      "main-id..feature-1": ["src/new.ts", "src/old.ts"],
+      "main-id..feature-2": ["src/new.ts", "src/old.ts"],
+      "feature-1..feature-2": ["src/new.ts", "src/old.ts"],
+    });
+
+    const { run } = f.deps;
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv, options) =>
+      argv.includes("--name-only") && !argv.includes("--no-renames")
+        ? Promise.resolve({ exit: 0, stdout: "src/new.ts\0", stderr: "" })
+        : run(argv, options);
+
+    script(f, () => report("src/new.ts:L3", "Retries never stop", "SHOULD"));
+
+    for (const feature of ["feature-1", "feature-2"]) {
+      state.feature = feature;
+      const launched = f.launches.length;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the second round needs the first
+      const result = await f.call("code", "main..feature", "low");
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      for (const prompt of promptsOf(f).slice(launched)) {
+        assert.match(prompt, /changed paths: src\/new\.ts, src\/old\.ts/u);
+      }
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("packet: a code round 2 lists no files and no entry for a proposed fix choice", async () => {
   const f = await fixture();
 
@@ -3240,78 +3282,6 @@ test("spec snapshot: a failed snapshot write does not refuse the round", async (
     assert.equal(readRound(f, 1).round, 1);
   } finally {
     snapshotWrite.mock.restore();
-    f.cleanup();
-  }
-});
-
-// SECTION: Saved findings from an earlier version
-
-test("stale findings: one old finding among current ones refuses the review", async () => {
-  const f = await fixture();
-
-  try {
-    const first = await f.call();
-
-    assert.equal(first.exit, 0);
-    const file = path.join(f.directory, "round-1", "findings.json");
-
-    const payload = readJson(
-      file,
-      withFields({ findings: listOf(jsonObject) })
-    );
-
-    const [current] = payload.findings;
-
-    fs.writeFileSync(
-      file,
-      JSON.stringify({
-        ...payload,
-        findings: [
-          current,
-          { ...current, id: "R1-F099", proposedFix: undefined },
-        ],
-      })
-    );
-
-    const refused = await f.call();
-
-    assert.equal(refused.output.reason, "stale-findings");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: current saved findings and another review's old findings do not refuse", async () => {
-  const f = await fixture();
-
-  try {
-    const first = await f.call();
-
-    assert.equal(first.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-
-    // An older review of another artifact holds old findings; it is a different review.
-    const other = path.join(
-      f.session,
-      ".state/reviews/plan-other.plan/round-1"
-    );
-
-    fs.mkdirSync(other, { recursive: true });
-    fs.writeFileSync(
-      path.join(other, "findings.json"),
-      JSON.stringify({ findings: [{ id: "R1-F001" }] })
-    );
-
-    const next = await f.call();
-
-    assert.equal(next.exit, 0, JSON.stringify(next.output));
-    assert.equal(readRound(f, 2).round, 2);
-  } finally {
     f.cleanup();
   }
 });

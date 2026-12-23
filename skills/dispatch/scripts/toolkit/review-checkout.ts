@@ -11,6 +11,7 @@ import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
 import {
+  canonical,
   checkoutReportFile,
   reviewGenerationDirectory,
 } from "./review-state.ts";
@@ -168,21 +169,12 @@ const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   return { exec, fingerprint };
 };
 
-// Real paths first: a symlinked checkout or session root would otherwise
-// yield a "../" relation and exclude nothing.
-const realOrResolved = (target: string) => {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return path.resolve(target);
-  }
-};
-
 // The prefix covers the whole session root, so a sibling session's files never
 // count as repository changes.
 const sessionPrefix = (cwd: string, sessionRoot: string) => {
-  const from = realOrResolved(cwd);
-  const to = realOrResolved(sessionRoot);
+  // NOTE: a symlinked checkout or session root would otherwise yield a "../" relation and exclude nothing.
+  const from = canonical(cwd);
+  const to = canonical(sessionRoot);
 
   if (!strictlyWithin(from, to)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the outside-session and prefix branches.

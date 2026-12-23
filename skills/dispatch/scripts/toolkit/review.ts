@@ -10,6 +10,7 @@ import {
   parseLiteNoteKey,
   REVIEW_KINDS,
   reviewId,
+  worktreeSeries,
 } from "./domain/ids.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import {
@@ -19,7 +20,6 @@ import {
 } from "./fanout.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRoundResult } from "./fix-review-lite.ts";
-import { git } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -38,45 +38,16 @@ import {
   CODE_TARGETS,
   classifyCodeTarget,
   isGitTarget,
+  resolveRevision,
   resolveSpec,
 } from "./review-capture.ts";
 import { createReviewCache, runReviewRound } from "./review-round.ts";
 import {
   latestArtifactRound,
-  listRounds,
-  readStoredJson,
   reviewDirectory,
-  reviewFindingsFile,
-  reviewPendingFile,
   reviewRoundDirectory,
   roundRecordsArtifact,
 } from "./review-state.ts";
-
-// SECTION: stale saved findings
-const lacksProposedFix = (file: string) =>
-  (readStoredJson<{ findings?: unknown[] }>(file)?.findings ?? []).some(
-    (finding) =>
-      !isRecord(finding) || typeof finding["proposedFix"] !== "string"
-  );
-
-/** Read-only preflight over every completed and pending payload, so the refusal precedes each write of the handler. */
-const refuseStaleFindings = (directory: string) => {
-  for (const { name } of listRounds(directory)) {
-    const round = path.join(directory, name);
-
-    if (
-      [reviewFindingsFile(round), reviewPendingFile(round)].some(
-        lacksProposedFix
-      )
-    ) {
-      throw new ToolError(
-        4,
-        "stale-findings",
-        `Saved findings in ${path.basename(directory)} come from an earlier Dispatch version; finish that review on the version that started it`
-      );
-    }
-  }
-};
 
 // SECTION: fix-review-lite note
 
@@ -284,27 +255,12 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const target =
     kind === "code" ? classifyCodeTarget(requested, isBoundTask) : undefined;
 
-  // Worktree rounds count per HEAD, so a commit starts a new series instead of inheriting an older change's cap.
-  let series = "";
-
-  if (target === "worktree") {
-    const head = await git(deps, manifest.repositoryRoot, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      "HEAD^{commit}",
-    ]);
-
-    if (head.exit) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Cannot resolve revision HEAD; ${CODE_TARGETS}`
-      );
-    }
-
-    series = `@${head.stdout.trim()}`;
-  }
+  const series =
+    target === "worktree"
+      ? worktreeSeries(
+          await resolveRevision(deps, manifest.repositoryRoot, "HEAD")
+        )
+      : "";
 
   const review = reviewId(
     kind,
@@ -314,7 +270,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const directory = reviewDirectory(session, review);
   const cache = createReviewCache(session, review);
-  refuseStaleFindings(directory);
 
   // SECTION: --note append
   // The note lands after pure argument validation and before every gate, so a later refusal leaves it durable.

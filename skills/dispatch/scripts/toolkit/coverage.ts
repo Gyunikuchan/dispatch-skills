@@ -8,9 +8,8 @@ import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
 import type { SlotOutcome } from "./fanout.ts";
 import { atomic, slotFile } from "./fanout/state.ts";
-import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { coverageDecision, rowsOf } from "./records.ts";
+import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   isWholeTargetRound,
@@ -63,16 +62,16 @@ interface Tracked {
   last: number;
 }
 
-/**
- * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
- * completions come from the current generation of a finalized round. It writes nothing; unreadable files fail closed.
- */
 /** Appends one failed attempt; call it before the failed slot file, since coverage state reads a failed slot file without an entry as unreadable. */
 export const appendAttempt = (generationDir: string, attempt: Attempt) => {
   const file = reviewAttemptsFile(generationDir);
   atomic(file, [...(readStoredJson<Attempt[]>(file) ?? []), attempt]);
 };
 
+/**
+ * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
+ * completions come from the current generation of a finalized round. It writes nothing; unreadable files fail closed.
+ */
 export const coverageState = (session: string, fold: Fold, review: string) => {
   const applies = roundApplies(session, fold, review);
   const root = reviewDirectory(session, review);
@@ -226,12 +225,10 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
   }
 
   const decisions = rowsOf(fold, "escalation")
+    .filter(isQuotedByUser)
     .filter(
       (row) =>
-        row.by === "user" &&
         row.data.state === "resolved" &&
-        row.quote !== undefined &&
-        row.quote.trim() !== "" &&
         row.data.id.startsWith(coverageIdPrefix(review))
     )
     .map((row) => ({ row, decision: coverageDecision(row.data.summary) }));
@@ -257,7 +254,7 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
     if (cover) {
       overridden.push({
         slot,
-        quote: present(cover.row.quote, "override quote"),
+        quote: cover.row.quote,
         seq: cover.row.seq,
       });
     } else {

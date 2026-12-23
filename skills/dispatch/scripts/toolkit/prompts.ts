@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { requestAliases } from "./confirmations.ts";
 import { detailField, parseDesign } from "./domain/design.ts";
-import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
 import { parentPin } from "./domain/plan.ts";
 import {
   assembleTemplate,
@@ -21,66 +18,19 @@ import type {
   SettledEntry,
   UserDecision,
 } from "./domain/prompt.ts";
-import { REVIEW_TAGS_BY_KIND } from "./domain/report.ts";
+import {
+  requestAliases,
+  REVIEW_TAGS_BY_KIND,
+  TAGS_WITHOUT_FAMILY,
+} from "./domain/report.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
 
-const managedSections = new Set([RESOLUTION_TITLE]);
-
 interface PromptValues {
   [placeholder: string]: string;
 }
-
-const sections = (source: string, subsections: boolean) => {
-  const byHeading = new Map<string, string>();
-
-  let heading = "";
-  let body: string[] = [];
-  let ignored = false;
-
-  const save = () => {
-    if (heading) {
-      byHeading.set(heading, body.join("\n").trim());
-    }
-  };
-
-  for (const line of structuralLines(source)) {
-    const match = line.fenced
-      ? null
-      : /^(?<cap1>#{2,3})\s+(?<cap2>.+?)\s*$/u.exec(line.text);
-
-    if (subsections && match?.[1] === "##") {
-      ignored = managedSections.has(present(match[2], "the heading text"));
-    }
-
-    if (match && (subsections || match[1] === "##")) {
-      save();
-      heading = ignored ? "" : present(match[2], "the heading text");
-      body = [];
-    } else if (!ignored) {
-      body.push(line.original);
-    }
-  }
-
-  save();
-
-  return byHeading;
-};
-
-export const artifactSections = (source: string) => sections(source, false);
-
-export const changedHeadings = (before: string, after: string) => {
-  const previous = sections(before, true);
-  const current = sections(after, true);
-
-  return [...new Set([...current.keys(), ...previous.keys()])].filter(
-    (heading) =>
-      !managedSections.has(heading) &&
-      previous.get(heading) !== current.get(heading)
-  );
-};
 
 // NOTE: contract fields clip wide because reviewers judge the plan against the design's own contract text.
 const DESIGN_CONTEXT_FIELDS = [
@@ -237,6 +187,7 @@ export const reviewPrompt = (
     artifact: string;
     planPath?: string;
     designContext?: string;
+    /** Code reviews only. */
     taskSummary?: string;
     scope: string;
     contextMapPath?: string;
@@ -259,7 +210,6 @@ export const reviewPrompt = (
 
   const settled = settledSection(
     settledEntries,
-    false,
     new Set(context.interRound?.accepted.map((entry) => entry.id))
   );
 
@@ -292,8 +242,7 @@ export const reviewPrompt = (
   // The quality bar checks its own slice; this check also catches a family bullet that another review template adds.
   const renderedTags = new Set([
     ...familiesIn(template.template),
-    "standards",
-    "adjacent",
+    ...TAGS_WITHOUT_FAMILY,
   ]);
 
   if (
@@ -323,7 +272,7 @@ export const reviewPrompt = (
   } else {
     kindSection = {
       "Plan Path": context.planPath ?? "None",
-      "Task Summary": context.taskSummary ?? "Review the selected changes.",
+      "Task Summary": present(context.taskSummary, "task summary"),
     };
   }
 
@@ -331,7 +280,6 @@ export const reviewPrompt = (
     "Spec Path": context.spec.path,
     "Spec Hash": context.spec.hash,
     "Review Scope": context.scope,
-    "User Focus Areas": "General review",
     "Diff Packet":
       context.diffPacket !== undefined && context.diffPacket !== ""
         ? `\n${context.diffPacket}`
@@ -369,6 +317,7 @@ export const confirmationPrompt = (
     target: ReviewTarget;
     cwd?: string;
     planPath?: string;
+    /** Code reviews only. */
     taskSummary?: string;
     scope: string;
     interRound?: InterRound;
@@ -396,7 +345,7 @@ export const confirmationPrompt = (
   } else {
     kindContext = [
       `- Plan: ${context.planPath ?? "None"}`,
-      `- Task: ${context.taskSummary ?? "Review the selected changes."}`,
+      `- Task: ${present(context.taskSummary, "task summary")}`,
     ];
   }
 

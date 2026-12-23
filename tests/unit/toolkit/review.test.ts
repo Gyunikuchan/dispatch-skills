@@ -34,7 +34,6 @@ import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
 import {
   CLEAN,
   designSource,
-  dropProposedFix,
   fixture,
   planSource,
   report,
@@ -4820,15 +4819,6 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
   }
 });
 
-// SECTION: Saved findings from an earlier version
-
-const staleFinding = (id: string, severity: "MUST" | "SHOULD") =>
-  Object.fromEntries(
-    Object.entries(seededFinding(id, severity)).filter(
-      ([name]) => name !== "proposedFix"
-    )
-  );
-
 const runPlan = async (
   f: ReviewFixture,
   level: string,
@@ -4883,87 +4873,6 @@ const noteFile = (
 
 const hashOfPlan = (f: ReviewFixture) =>
   artifactHash("plan", fs.readFileSync(f.plan, "utf-8"));
-
-test("stale findings: --note is not appended when the saved round lacks proposedFix", async () => {
-  // Control: the same note on current findings appends.
-  {
-    const f = await fixture();
-
-    try {
-      seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
-      const result = await runPlan(f, "medium", ["--note", noteFile(f)]);
-
-      assert.equal(result.exit, 0);
-      assert.ok(
-        foldLedger(f.session).records.some(
-          (row) => row.key === `fix-review-lite:${PLAN_REVIEW}:1:1`
-        )
-      );
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  const f = await fixture();
-
-  try {
-    seedCompletedRound(f, 1, [staleFinding("R1-F001", "SHOULD")]);
-    const before = durableState(f);
-    const result = await runPlan(f, "medium", ["--note", noteFile(f)]);
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(f.launches.length, 0);
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: the refusal beats the ceiling and opens no escalation", async () => {
-  const f = await fixture();
-
-  try {
-    await seedAcceptedCeiling(f);
-    dropProposedFix(path.join(f.directory, "round-4", "findings.json"));
-    const before = durableState(f);
-    const result = await runPlan(f, "medium");
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(openCeilingRows(f).length, 0);
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: a resumed round whose pending payload lacks proposedFix is not finalized", async () => {
-  const f = await fixture();
-
-  try {
-    seedCompletedRound(f, 1, [seededFinding("R1-F001", "SHOULD")]);
-    seedRound(f, 2);
-
-    fs.writeFileSync(
-      path.join(f.directory, "round-2", "pending.json"),
-      JSON.stringify({
-        findings: [staleFinding("R2-F001", "SHOULD")],
-        failed: [],
-        escalations: [],
-      })
-    );
-    const before = durableState(f);
-    const result = await runPlan(f, "medium");
-
-    assert.deepEqual(result, { exit: 4, reason: "stale-findings" });
-    assert.equal(f.launches.length, 0);
-    assert.ok(
-      !fs.existsSync(path.join(f.directory, "round-2", "findings.json"))
-    );
-    assert.deepEqual(durableState(f), before);
-  } finally {
-    f.cleanup();
-  }
-});
 
 test("review run --note at the ceiling appends the note and still returns the ceiling skeleton", async () => {
   const f = await fixture();

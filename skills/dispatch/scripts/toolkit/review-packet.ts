@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage, strictlyWithin, within } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import {
@@ -14,17 +13,32 @@ import type { Citation } from "./domain/fix-review-lite.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
-import { currentSeverity, findingRulings } from "./domain/severity.ts";
-import { git, gitPaths, readOnlyEnv } from "./git.ts";
+import { acceptedFindings, currentSeverity } from "./domain/severity.ts";
+import { diffPaths, git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { isAlternativeFix, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import type { Fold } from "./records.ts";
 
 // Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
 export const safeText = (value: string) =>
   value.replaceAll("{{", "{ {").replaceAll("}}", "} }").replaceAll("](", "] (");
+
+/** A path in a Markdown line or section title stays on one line and holds no backtick. */
+export const displayPath = (rel: string) =>
+  rel
+    .replaceAll("\r", String.raw`\r`)
+    .replaceAll("\n", String.raw`\n`)
+    .replaceAll("`", "%60");
+
+/** The flags of a diff whose content a reviewer reads: they keep the user's Git config out of the text. */
+export const CONTENT_DIFF_FLAGS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+] as const;
 
 const realpathOrNull = (file: string) => {
   try {
@@ -245,12 +259,9 @@ export const resolveCitations = ({
     } else if (reason === "no match" || reason === "not a file") {
       unresolved.push(`- \`${normalized.path}\`: ${reason}`);
     } else {
-      const display = normalized.path
-        .replaceAll("\r", String.raw`\r`)
-        .replaceAll("\n", String.raw`\n`)
-        .replaceAll("`", "%60");
-
-      withheld.push(safeText(`- \`${display}\`: ${reason}`));
+      withheld.push(
+        safeText(`- \`${displayPath(normalized.path)}\`: ${reason}`)
+      );
 
       if (reason === "unrenderable name") {
         unrenderable.add(normalized.path);
@@ -294,29 +305,6 @@ export const sensitiveScan = (
 
   return { excludes, withheld };
 };
-
-/** The findings whose latest ruling accepts them, with that ruling and its history; `since` keeps only rulings recorded after that ledger seq. */
-export const acceptedFindings = <Finding extends object>(
-  rulings: readonly LedgerRecord<"ruling">[],
-  review: string,
-  findings: readonly Finding[],
-  since?: number
-) =>
-  findings.flatMap((finding) => {
-    if (!isRecord(finding) || typeof finding["id"] !== "string") {
-      return [];
-    }
-
-    const { id } = finding;
-
-    const history = findingRulings(rulings, review, id);
-    const ruling = history.at(-1);
-
-    return ruling?.data.ruling === "accepted" &&
-      (since === undefined || ruling.seq > since)
-      ? [{ finding, id, history, ruling }]
-      : [];
-  });
 
 /** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. `lean` serves a reader whose settled list already shows each accepted finding: it lists only a finding that differs from the proposal, with its alternative choice, that choice's defect and the alternates. */
 export const acceptedFixes = (
@@ -676,10 +664,7 @@ const codePacket = async (
   const content = async (format: string[]) =>
     await read([
       ...format,
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--no-renames",
+      ...CONTENT_DIFF_FLAGS,
       base,
       head,
       "--",
@@ -706,14 +691,7 @@ const codePacket = async (
   const recent = new Set(
     since === undefined
       ? []
-      : await gitPaths(deps, cwd, [
-          "diff",
-          "--name-only",
-          "-z",
-          "--no-renames",
-          since,
-          head,
-        ])
+      : await diffPaths(deps, cwd, { from: since, to: head })
   );
 
   return renderPacket(
