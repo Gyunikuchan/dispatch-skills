@@ -203,7 +203,7 @@ const planFindings = (
   ];
 };
 
-/** A caller-named file (absolute, or relative to the working directory); null when missing, unreadable or not a regular file. */
+/** A caller-named file; null when missing, unreadable or not a regular file. */
 const readCallerFile = (file: string) => {
   try {
     return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
@@ -386,10 +386,8 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
     refuse("--fix applies to a .plan.md artifact");
   }
 
-  const source = readArtifact(file);
-  const parts = source.split(/(?<=\n)/u);
-  const fixed = syncTaskMapTitles(parts);
-  const parsed = parsePlan(parts.join(""));
+  const { source, fixed } = syncTaskMapTitles(readArtifact(file));
+  const parsed = parsePlan(source);
 
   if (!parsed.ok) {
     return refuse(
@@ -409,7 +407,7 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
       );
     }
 
-    writeAtomic(fs.realpathSync(file), parts.join(""));
+    writeAtomic(fs.realpathSync(file), source);
   }
 
   return fixed;
