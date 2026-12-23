@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   anything,
   defined,

@@ -6,10 +6,8 @@ import { describe, it } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   isPhase,
   rowsOf,

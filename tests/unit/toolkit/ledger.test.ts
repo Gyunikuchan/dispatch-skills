@@ -9,19 +9,22 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { ledgerAppend } from "../../../skills/dispatch/scripts/toolkit/ledger-command.ts";
 import {
   appendRecords,
+  assertHandWritten,
+  withLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { ledgerAppend } from "../../../skills/dispatch/scripts/toolkit/ledger-command.ts";
+import {
   currentHashes,
   foldLedger,
-  withLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   rowsOf,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   isError,
@@ -252,7 +255,7 @@ test("ledger append processes record arrays atomically", async () => {
       data: { spec: "mission.spec.md", plan: "work.plan.md" },
     };
 
-    const hashes = currentHashes(f.root, bind);
+    const hashes = currentHashes(f.root, bind.data);
 
     const records = [
       {
@@ -278,37 +281,17 @@ test("ledger append processes record arrays atomically", async () => {
       },
     ];
 
-    const commits: Fold[] = [];
+    const appended = await appendRecords(f.session, records, f.deps);
 
-    const result = await appendRecords(f.session, records, f.deps, {
-      onCommit: (fold) => {
-        commits.push(fold);
-        assert.deepEqual(
-          fold.records.map((row) => row.seq),
-          [1, 2, 3, 4]
-        );
-        assert.deepEqual(leaseNames(f.session), ["session"]);
-      },
-    });
-
-    assert.deepEqual(result, {
-      seq: 4,
-      deduped: false,
-      count: 4,
-      results: [
-        { seq: 1, deduped: false },
-        { seq: 2, deduped: false },
-        { seq: 3, deduped: false },
-        { seq: 4, deduped: false },
-      ],
-    });
-    assert.equal(commits.length, 1);
+    assert.deepEqual(appended.warnings, []);
+    assert.deepEqual(appended.results, [
+      { seq: 1, deduped: false },
+      { seq: 2, deduped: false },
+      { seq: 3, deduped: false },
+      { seq: 4, deduped: false },
+    ]);
     assert.deepEqual(leaseNames(f.session), []);
-    const fold = foldLedger(f.session);
-    assert.deepEqual(
-      fold.records.map((row) => row.seq),
-      [1, 2, 3, 4]
-    );
+    assert.deepEqual(foldLedger(f.session), appended.fold);
   } finally {
     f.cleanup();
   }
@@ -419,63 +402,47 @@ test("ledger append processes record arrays atomically", async () => {
       },
     ];
 
-    const committed: number[] = [];
+    const append = async (records: readonly unknown[]) => {
+      const { results, fold } = await appendRecords(r.session, records, r.deps);
 
-    const result = await appendRecords(r.session, rulings, r.deps, {
-      onCommit: (fold) => {
-        committed.push(fold.lastSeq);
-        assert.deepEqual(leaseNames(r.session), ["session"]);
-      },
-    });
+      return { results, lastSeq: fold.lastSeq };
+    };
+
+    const result = await append(rulings);
 
     assert.deepEqual(result, {
-      seq: 2,
-      deduped: false,
-      count: 2,
+      lastSeq: 2,
       results: [
         { seq: 1, deduped: false },
         { seq: 2, deduped: false },
       ],
     });
 
-    const retried = await appendRecords(r.session, rulings, r.deps, {
-      onCommit: (fold) => {
-        committed.push(fold.lastSeq);
-      },
-    });
+    const retried = await append(rulings);
 
     assert.deepEqual(retried, {
-      seq: 2,
-      deduped: true,
-      count: 2,
+      lastSeq: 2,
       results: [
         { seq: 1, deduped: true },
         { seq: 2, deduped: true },
       ],
     });
-    assert.deepEqual(committed, [2, 2]);
 
-    const mixed = await appendRecords(
-      r.session,
-      [rulings[0], note("mixed-note")],
-      r.deps
-    );
+    const mixed = await append([rulings[0], note("mixed-note")]);
 
     assert.deepEqual(mixed, {
-      seq: 3,
-      deduped: false,
-      count: 2,
+      lastSeq: 3,
       results: [
         { seq: 1, deduped: true },
         { seq: 3, deduped: false },
       ],
     });
-    const single = await appendRecords(r.session, note("single-note"), r.deps);
+    const single = await appendOne(r.session, note("single-note"), r.deps);
     assert.deepEqual(single, { seq: 4, deduped: false });
-    assert.deepEqual(
-      await appendRecords(r.session, note("single-note"), r.deps),
-      { seq: 4, deduped: true }
-    );
+    assert.deepEqual(await appendOne(r.session, note("single-note"), r.deps), {
+      seq: 4,
+      deduped: true,
+    });
 
     // SECTION: failed batches leave the ledger unchanged
     const before = foldLedger(r.session).records;
@@ -523,14 +490,14 @@ test("ledger append processes record arrays atomically", async () => {
       tx.exec("DROP TRIGGER abort_second");
     });
 
-    // SECTION: onCommit runs after COMMIT, so a throwing hook keeps the batch
+    // SECTION: work after the append runs inside the lease, and its failure keeps the batch
     await assert.rejects(
-      appendRecords(r.session, [note("kept-a"), note("kept-b")], r.deps, {
-        onCommit: () => {
-          throw new Error("hook failed");
-        },
+      withLedger(r.session, r.deps, async ({ appendBatch }) => {
+        await appendBatch([note("kept-a"), note("kept-b")]);
+        assert.deepEqual(leaseNames(r.session), ["session"]);
+        throw new Error("later step failed");
       }),
-      /hook failed/u
+      /later step failed/u
     );
     assert.deepEqual(
       foldLedger(r.session)
@@ -562,12 +529,15 @@ test("ledger append processes record arrays atomically", async () => {
   const e = sessionFixture({ memory: true });
 
   try {
-    await assert.rejects(
-      appendRecords(e.session, [], e.deps),
-      (error) =>
-        reasonOf(error) === "invalid-record" &&
-        narrow(error, isError).message.includes("non-empty array")
+    assert.equal(
+      await main(
+        ["ledger", "append", "--json", "[]", "--session", e.session],
+        e.deps
+      ),
+      1
     );
+    assert.equal(e.output().reason, "invalid-record");
+    assert.match(e.output().summary, /non-empty array/u);
 
     for (const input of [[null], [1], ["note"]]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -589,9 +559,7 @@ test("severity correction and missing-bind approval rejections include current s
   try {
     f.artifact("mission.spec.md", "# Mission\n");
 
-    const specHash = currentHashes(f.root, {
-      data: { spec: "mission.spec.md" },
-    }).spec;
+    const specHash = currentHashes(f.root, { spec: "mission.spec.md" }).spec;
 
     await assert.rejects(
       appendRecords(
@@ -734,6 +702,17 @@ const lite = (n: number, by: string, text: string) => ({
   by,
 });
 
+/** Appends as `ledger append` does: each new record must be one that a hand may write. */
+const appendHandWritten = async (
+  f: ReturnType<typeof sessionFixture>,
+  records: readonly unknown[]
+) =>
+  await withLedger(
+    f.session,
+    f.deps,
+    async ({ appendBatch }) => await appendBatch(records, assertHandWritten)
+  );
+
 test("external append refuses a mode=skipped lite note whoever the author and keeps reviewed and internal appends", async () => {
   const f = sessionFixture({ memory: true });
   const hash = `sha256:${"a".repeat(64)}`;
@@ -746,7 +725,7 @@ test("external append refuses a mode=skipped lite note whoever the author and ke
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
       await assert.rejects(
-        appendRecords(f.session, lite(n, by, skipped), f.deps),
+        appendHandWritten(f, [lite(n, by, skipped)]),
         (error) => {
           const failure = narrow(error, refusal);
           assert.equal(failure.reason, "invalid-input");
@@ -759,24 +738,18 @@ test("external append refuses a mode=skipped lite note whoever the author and ke
     }
 
     await assert.rejects(
-      appendRecords(
-        f.session,
-        [lite(3, "orchestrator", "MODE=Skipped; x")],
-        f.deps
-      ),
+      appendHandWritten(f, [lite(3, "orchestrator", "MODE=Skipped; x")]),
       (error) => narrow(error, refusal).reason === "invalid-input"
     );
     assert.deepEqual(foldLedger(f.session).records, []);
 
-    await appendRecords(
-      f.session,
+    await appendHandWritten(f, [
       lite(
         1,
         "orchestrator",
         `mode=reviewed; hash=${hash}; kind plan; raised 1`
       ),
-      f.deps
-    );
+    ]);
     await withLedger(f.session, f.deps, async ({ append }) => {
       await append(lite(2, "tool", skipped));
     });
@@ -808,7 +781,7 @@ test("external append refuses a lite note with an unfilled placeholder and keeps
     for (const [key, unfilled, filled] of PLACEHOLDER_NOTES) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
       await assert.rejects(
-        appendRecords(f.session, note(key, unfilled), f.deps),
+        appendHandWritten(f, [note(key, unfilled)]),
         (error) => {
           const failure = narrow(error, refusal);
           assert.equal(failure.reason, "invalid-record");
@@ -824,7 +797,7 @@ test("external append refuses a lite note with an unfilled placeholder and keeps
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- the filled note follows its refusal
-      await appendRecords(f.session, note(key, filled), f.deps);
+      await appendHandWritten(f, [note(key, filled)]);
     }
 
     assert.deepEqual(
@@ -833,7 +806,7 @@ test("external append refuses a lite note with an unfilled placeholder and keeps
     );
 
     // A note under another key may hold any text.
-    await appendRecords(f.session, note("other-note", "raised <n>"), f.deps);
+    await appendHandWritten(f, [note("other-note", "raised <n>")]);
 
     // The toolkit mints its own notes through the internal append, which no placeholder rule covers.
     await withLedger(f.session, f.deps, async ({ append }) => {
@@ -859,7 +832,7 @@ test("external append refuses a lite note by tool and keeps the same note by orc
     for (const [key, , filled] of PLACEHOLDER_NOTES) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal runs against the one session
       await assert.rejects(
-        appendRecords(f.session, { ...note(key, filled), by: "tool" }, f.deps),
+        appendHandWritten(f, [{ ...note(key, filled), by: "tool" }]),
         (error) => {
           const failure = narrow(error, refusal);
           assert.equal(failure.reason, "invalid-input");
@@ -873,11 +846,9 @@ test("external append refuses a lite note by tool and keeps the same note by orc
 
     assert.deepEqual(foldLedger(f.session).records, []);
 
-    await appendRecords(
-      f.session,
+    await appendHandWritten(f, [
       note(defined(PLACEHOLDER_NOTES[0])[0], defined(PLACEHOLDER_NOTES[0])[2]),
-      f.deps
-    );
+    ]);
     assert.equal(foldLedger(f.session).records.length, 1);
   } finally {
     f.cleanup();

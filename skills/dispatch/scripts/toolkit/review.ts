@@ -18,24 +18,19 @@ import {
   parsePinsFlag,
   resolveLaunch,
 } from "./fanout.ts";
+import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
-import {
-  appendRecords,
-  confirmGate,
-  foldLedger,
-  levelGate,
-  selectedLevel,
-} from "./ledger.ts";
+import { readJsonPayload, readNativeFailures } from "./input.ts";
+import { assertHandWritten, withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
 import type { OwedRoundResult } from "./lite-debt.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import {
-  CODE_TARGETS,
   classifyCodeTarget,
   isGitTarget,
   resolveRevision,
@@ -88,6 +83,16 @@ const appendNote = async (
     );
   }
 
+  const append = async () => {
+    const { results } = await withLedger(
+      ctx.session,
+      ctx.deps,
+      async ({ appendBatch }) => await appendBatch([note], assertHandWritten)
+    );
+
+    return present(results[0], "an append result");
+  };
+
   const reviewDir = reviewDirectory(ctx.session, review);
 
   // An existing record for the key dedupes or conflicts in the append, so a retry after the next round completed still succeeds; the key's own round must still record this artifact.
@@ -100,7 +105,7 @@ const appendNote = async (
       );
     }
 
-    return await appendRecords(ctx.session, note, ctx.deps);
+    return await append();
   }
 
   const round = latestArtifactRound(reviewDir, artifact)?.number;
@@ -113,7 +118,7 @@ const appendNote = async (
     );
   }
 
-  return await appendRecords(ctx.session, note, ctx.deps);
+  return await append();
 };
 
 // NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).
@@ -184,16 +189,7 @@ export const requestedReviewKind = (
 const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const { session, manifest, deps } = ctx;
 
-  if (ctx.args.length !== 1) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `One review target is required: ${
-        CODE_TARGETS
-      }; plan and design targets are artifact paths`
-    );
-  }
-
+  const nativeFailures = readNativeFailures(ctx);
   const requested = present(ctx.args[0], "the review target");
 
   const requestedKind = requestedReviewKind(ctx.values, ctx.args);
@@ -225,7 +221,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       ? requested
       : path.resolve(manifest.repositoryRoot, requested);
 
-  const bound = latest(fold, "bind");
+  const bound = binding(fold);
 
   const isBoundTask = (id: string) => {
     if (!bound) {
@@ -301,7 +297,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     // Refuse before the zero-round skip so plan/design review never bypasses confirmation.
     const confirmation = confirmGate(
       fold,
-      resolveSpec(ctx.values, fold, manifest.repositoryRoot).hash
+      resolveSpec(ctx.values["spec"], fold, manifest.repositoryRoot).hash
     );
 
     if (!confirmation.allowed) {
@@ -319,7 +315,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const cap = roster.rounds;
 
-  const nativeFailures = ctx.nativeFailures ?? [];
   assertHostNotSandboxed(deps, roster, nativeFailures.length > 0);
 
   if (cache.rejections().some((state) => state.state === "escalated")) {
@@ -349,6 +344,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         review,
         cap,
         roster,
+        nativeFailures,
         pins,
         overrides,
         modelPlatform,

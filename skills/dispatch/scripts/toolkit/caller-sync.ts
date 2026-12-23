@@ -14,7 +14,7 @@ import {
 import type { GitDeps } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import { pendingSync } from "./integration-state.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
 import { rowsOf } from "./records.ts";

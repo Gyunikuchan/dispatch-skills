@@ -37,10 +37,10 @@ import {
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
 import { refuseIntegrationPending } from "./integration.ts";
-import { withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { withLockFile } from "./lock.ts";
-import { ToolError, capSummary, result, refuse } from "./output.ts";
+import { capSummary, result, refuse } from "./output.ts";
 import { deliveredSourceRef } from "./refs.ts";
 
 /** How long `worktree deliver` waits for the repository delivery lock. */
@@ -641,10 +641,6 @@ const deliverOnce = async (
 };
 
 export const deliver = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "deliver takes no task");
-  }
-
   const message = readTextPayload(ctx, {
     fileFlag: "commit",
     inlineFlag: "message",
@@ -660,10 +656,6 @@ export const deliver = async (ctx: HandlerContext) => {
 
 export const close = async (ctx: HandlerContext) => {
   const why = readRequiredReason(ctx);
-
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "close takes no task");
-  }
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     await tx.append({

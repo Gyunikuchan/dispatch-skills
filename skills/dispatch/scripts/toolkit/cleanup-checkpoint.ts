@@ -35,12 +35,13 @@ import {
   integrationClosedOrDelivered,
   integrationRecord,
 } from "./integration-state.ts";
-import { addedLateFixWarnings, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
 import type { LockDeps } from "./lock.ts";
 import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
+import { addedLateFixWarnings } from "./verification-state.ts";
 
 const cleanupPaths = async (
   deps: GitDeps,

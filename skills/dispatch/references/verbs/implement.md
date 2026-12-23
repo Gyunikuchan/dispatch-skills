@@ -50,7 +50,7 @@ Use `worktree abandon` for a stopped writer, a step 4 escalation included, and `
 
 ## Interruption recovery
 
-On re-entry, call `status show --resume` before any implementation step; read only the session-relative evidence its result indicates and run `action` at its procedure step. Single-word actions: `plan` and `approval` run step 1; `writer` (`writer-open`) reconciles the host writer handle and never lands an active writer; `test-cleanup` runs step 7; `adjudicate` reads `evidence` and applies the step 8 ruling and fix rules; `re-check` continues at step 9 after refreshing current checks when required; `brief verifier` belongs to step 9 once a review round exists, else to step 7, after reconciling a retained lead handle; `arguments` (`arguments-unavailable`) recovers the legacy invocation from host context or asks the user to confirm arguments. Handling the result cannot state:
+On re-entry, call `status show --resume` before any implementation step; read only the session-relative evidence its result indicates and run `action` at its procedure step. Single-word actions: `plan` and `approval` run step 1; `writer` (`writer-open`) reconciles the host writer handle and never lands an active writer; `test-cleanup` runs step 7; `adjudicate` reads `evidence` and applies the step 8 ruling and fix rules; `re-check` continues at step 9 after refreshing current checks when required; `brief verifier` belongs to step 9 once a review round exists, else to step 7, after reconciling a retained lead handle. Handling the result cannot state:
 
 - `integration-conflict`: resolve per step 5, run `action`, then rerun `worktree land` with the same tasks.
 - `writer-open` with `untouched: true` (clean at base, no report): a live writer looks the same, so reconcile the host handle first. Only with no live handle for that launch, rerun its step 3 call and launch on the returned brief without `--relaunch`, as no old writer needs a stop. With a live or unknown handle, launch nothing.
@@ -60,7 +60,7 @@ On re-entry, call `status show --resume` before any implementation step; read on
 - `native-pending`: reconcile the host handle or saved reply before consume/failure handling.
 - `complete`: run `worktree cleanup` if not yet run, then end the run; never rerun `report complete`.
 
-For review and native continuation, read `round` for the recorded level and pins. Pass pins text as one `--pins` argument, omit the flag for null, and follow the legacy arguments procedure when the field is absent. Pass any status `resumeRef` as `--resume-ref` on the resumed review call. Cleanup proof is independent of review progress and current checks.
+For review and native continuation, read `round` for the recorded level and pins. Pass pins text as one `--pins` argument, and omit the flag for null. Pass any status `resumeRef` as `--resume-ref` on the resumed review call. Cleanup proof is independent of review progress and current checks.
 
 Reconcile live handles against recorded launches before relaunching; a relaunch acknowledges the old writer as stopped, and the [two-writer rule](../templates/dispatch-rules.md#two-writers) applies. Proof or an `unaffected` ruling must cover the last relevant edit. Report completion only when criterion evidence is current, reviews are resolved, and delivery and cleanup are accounted for.
 

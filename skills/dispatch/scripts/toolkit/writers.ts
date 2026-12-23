@@ -14,11 +14,12 @@ import {
   parentsOf,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { oneTaskId, readRequiredReason } from "./input.ts";
+import { readRequiredReason } from "./input.ts";
 import { taskIntegrated } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
-import { foldLedger, withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
@@ -459,7 +460,7 @@ export const create = async (
   ctx: HandlerContext,
   preflight?: (fold: Fold, task: string) => void
 ) => {
-  const id = oneTaskId(ctx);
+  const id = present(ctx.args[0], "the task ID argument");
   const { section, prerequisites, tier: planTier } = plannedTask(ctx, id);
   const withBrief = ctx.values["brief"] === true;
   const flag = ctx.values["tier"];
@@ -623,7 +624,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 };
 
 export const abandon = async (ctx: HandlerContext) => {
-  const id = oneTaskId(ctx);
+  const id = present(ctx.args[0], "the task ID argument");
   plannedTask(ctx, id);
   const reason = readRequiredReason(ctx);
 

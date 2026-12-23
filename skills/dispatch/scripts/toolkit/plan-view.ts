@@ -10,7 +10,7 @@ import { stableValue } from "./domain/stable-value.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 
 type CheckEvidenceClass =
@@ -32,14 +32,11 @@ export interface InspectPaths {
   others: readonly string[];
 }
 
-/** The plan path of the latest `bind` record; undefined when it names none. */
-export const boundPlanPath = (fold: Fold) => latest(fold, "bind")?.data.plan;
-
 const UNBOUND = "No bound plan";
 
 /** The bound plan path; refuses when the latest `bind` record names none, and reads no file. */
 export const requireBoundPlan = (fold: Fold, reason = UNBOUND) => {
-  const plan = boundPlanPath(fold);
+  const plan = binding(fold)?.plan;
 
   if (plan === undefined) {
     throw new ToolError(4, "lint-errors", reason);
@@ -56,7 +53,7 @@ type BoundPlan =
 
 /** Reads and parses the bound plan without throwing; `reason` words a failure for display, and callers may word their own. */
 export const boundPlan = (fold: Fold, repositoryRoot: string): BoundPlan => {
-  const relative = boundPlanPath(fold);
+  const relative = binding(fold)?.plan;
 
   if (relative === undefined) {
     return { state: "unbound", reason: UNBOUND };

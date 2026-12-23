@@ -11,8 +11,8 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -20,7 +20,7 @@ import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   anything,
   defined,
@@ -414,8 +414,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
   const f = await fixture();
 
   try {
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     const edit = async (
       artifact: "spec" | "plan",
@@ -964,10 +963,6 @@ test("a landed delivery renders its caller commit from source with its retained 
   try {
     await completeFixture(f);
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const { appendRecords } =
-      await import("../../../skills/dispatch/scripts/toolkit/ledger.ts");
-
     await appendRecords(
       f.session,
       {
@@ -1303,7 +1298,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     ];
 
     const fold = foldLedger(f.session);
-    const artifacts = currentHashes(f.root, latest(fold, "bind"));
+    const artifacts = currentHashes(f.root, binding(fold));
 
     const reviewFix = {
       review: "code-integration",
@@ -1518,7 +1513,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     assert.match(visuals, /\[design visuals\]\(/u);
     assert.doesNotMatch(visuals, /\| Component \| Boundary \|/u);
-    const bind = defined(latest(foldLedger(f.session), "bind"));
+    const bind = defined(binding(foldLedger(f.session)));
 
     const hashes = currentHashes(f.root, bind);
     const appendix = text.slice(text.indexOf("## Appendix"));

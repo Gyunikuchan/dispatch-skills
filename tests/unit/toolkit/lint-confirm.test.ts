@@ -9,10 +9,9 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   flag,
@@ -376,7 +375,7 @@ test("before any bind --confirm takes a spec and refuses another kind; a bind wi
     data: { spec: "s.spec.md", plan: "p.plan.md" },
   };
 
-  const replay = await appendRecords(f.session, bind, f.deps);
+  const replay = await appendOne(f.session, bind, f.deps);
   assert.equal(replay.deduped, true);
   const replayed = await confirm(file);
   assert.equal(replayed.reason, "invalid-input", replayed.summary);

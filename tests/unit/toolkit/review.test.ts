@@ -9,12 +9,11 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { atomic } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   both,
   defined,
@@ -873,7 +872,7 @@ const PLAN_CEILING_OPTIONS =
 const CODE_CEILING_OPTIONS = "re-author|upgrade-review|extend|relax-split";
 
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
-  await appendRecords(f.session, record, f.deps);
+  await appendOne(f.session, record, f.deps);
 
 const openCeiling = async (f: ReviewFixture, review: string, ceiling: number) =>
   await addRecord(f, {

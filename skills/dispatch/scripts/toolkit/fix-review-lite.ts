@@ -7,7 +7,8 @@ import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
   briefSummary,
-  prepareBriefDirectory,
+  nextBriefPath,
+  renderBriefTemplate,
   resolveHost,
   templatesDir,
   warningCount,
@@ -47,7 +48,8 @@ import {
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
-import { foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import {
   briefSources,
   codeFixes,
@@ -62,7 +64,7 @@ import type { Fix } from "./lite-debt.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import { boundReviews, roundApplies } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
@@ -91,7 +93,6 @@ import {
   savedRound,
   specSnapshotFile,
 } from "./review-state.ts";
-import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { currentVerificationCycle } from "./verification-state.ts";
 
@@ -798,19 +799,13 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
   // An invalid config refuses before the first write, so no brief directory, governed text, diff or launch exists.
   const { host, utility: entry, launch, warnings } = resolveHost(ctx);
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const briefFile = nextBriefPath(directory, "fix-review-lite");
+  const briefFile = nextBriefPath(ctx.session, "fix-review-lite");
   const base = briefFile.slice(0, -".md".length);
   const diffFile = `${base}.diff`;
   const written: string[] = [];
 
   try {
     const collected = await collector.collect({ base, diffFile, written });
-
-    const template = fs.readFileSync(
-      path.join(templatesDir(ctx.deps.skillRoot), "fix-review-lite-brief.md"),
-      "utf-8"
-    );
 
     const slots = {
       ...barSlots(ctx, collector.kind),
@@ -828,7 +823,10 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
       replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     };
 
-    const text = renderTemplate("fix-review-lite", template, { slots });
+    const text = renderBriefTemplate(ctx.deps.skillRoot, "fix-review-lite", {
+      slots,
+    });
+
     writeBrief(ctx, briefFile, "utility", text);
 
     const noteSkeleton = liteNoteSkeleton(
@@ -876,19 +874,10 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
 };
 
 /** Renders the brief of one plan or design artifact. */
-export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
-  const [target] = ctx.args;
-
-  if (ctx.args.length !== 1 || target === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "One plan or design artifact path is required"
-    );
-  }
-
-  return await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
-};
+export const renderFixReviewLiteBrief = async (
+  ctx: HandlerContext,
+  target: string
+) => await renderLiteBrief(ctx, await planDesignCollector(ctx, target));
 
 /** The oldest owed lite review: a sync review, else the code, plan or design review that `owedLite` names. Reads files only, so a refusal writes nothing. */
 const owedReview = (ctx: HandlerContext, fold: Fold) => {
@@ -1017,7 +1006,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   }
 
   return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {
-    const [bound] = boundReviews(fold, ctx.manifest);
+    const [bound] = boundReviews(binding(fold), ctx.manifest.repositoryRoot);
 
     if (
       target !== undefined &&
@@ -1091,14 +1080,6 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 };
 
 export const renderLiteReview = async (ctx: HandlerContext) => {
-  if (ctx.args.length > 1) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "At most one plan or design artifact path or code review ID is accepted"
-    );
-  }
-
   const [target] = ctx.args;
 
   if (ctx.values["skip"] === true) {
@@ -1142,5 +1123,5 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
     );
   }
 
-  return await renderFixReviewLiteBrief(ctx);
+  return await renderFixReviewLiteBrief(ctx, target);
 };

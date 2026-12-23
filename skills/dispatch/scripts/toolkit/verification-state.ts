@@ -254,6 +254,24 @@ export const lateFixes = (fold: Fold): LateFixes => {
   };
 };
 
+const lateFixWarnings = (fold: Fold) => {
+  const { integration, other } = lateFixes(fold).warnings;
+
+  return [...integration, ...other];
+};
+
+/** Late-fix warnings that the record with this seq adds: those of the fold that the fold without it lacks. */
+export const addedLateFixWarnings = (after: Fold, seq: number) => {
+  const known = new Set(
+    lateFixWarnings({
+      ...after,
+      records: after.records.filter((row) => row.seq !== seq),
+    })
+  );
+
+  return lateFixWarnings(after).filter((warning) => !known.has(warning));
+};
+
 /** The late fixes that no re-check and no ruling has addressed. */
 export const unaddressedFixes = (fold: Fold) =>
   lateFixes(fold).fixes.filter((fix) => fix.state === "unaddressed");

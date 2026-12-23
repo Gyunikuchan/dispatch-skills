@@ -8,12 +8,12 @@ import { test } from "node:test";
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { consumerSearchArgs } from "../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -139,10 +139,7 @@ const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
 
 // Edits the plan and writes the edit fields from the bound hash.
 const fixPlan = (f: Repo, g: Second) => {
-  const before = currentHashes(
-    f.root,
-    latest(foldLedger(g.session), "bind")
-  ).plan;
+  const before = currentHashes(f.root, binding(foldLedger(g.session))).plan;
 
   fs.writeFileSync(
     planFile(f),

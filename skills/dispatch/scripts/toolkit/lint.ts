@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { parseClaimDocument } from "./claim-table.ts";
@@ -45,21 +44,14 @@ import type { LintDefect, ParsedPlan } from "./domain/types.ts";
 import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
+import type { BoundPaths } from "./records.ts";
 import { reportRel } from "./verification-layout.ts";
 import { evidenceGaps } from "./verification-record.ts";
 
-interface BindRecord {
-  readonly data: JsonObject;
-}
-
 interface LintArtifactOptions {
   repositoryRoot?: string;
-  /** `foldLedger(session)`; supplies the latest `bind` record when `bind` is omitted. */
-  fold?: {
-    readonly records: readonly (BindRecord & { readonly kind: string })[];
-  };
-  /** The latest `bind` record: governing paths it names resolve first and block when unreadable. */
-  bind?: BindRecord;
+  /** The bound governing paths resolve first and block when unreadable. */
+  binding?: BoundPaths | undefined;
   /** A context map's path statuses, or null when `Commit:` is unresolved; absent classifies no path, so every citation fails. */
   contextPathStatus?: ReadonlyMap<string, ContextPathStatus> | null;
 }
@@ -110,7 +102,7 @@ type GoverningKind = "spec" | "design";
 interface Governing {
   path: string | undefined;
   text: string | null;
-  /** Named by the ledger `bind` record: unusable means a defect. A `Parent:` pin only warns. */
+  /** Named by the binding: unusable means a defect. A `Parent:` pin only warns. */
   bound: boolean;
 }
 
@@ -121,7 +113,7 @@ interface Findings {
 
 interface GoverningContext {
   read: (relativePath: string) => string | null;
-  bind: BindRecord | undefined;
+  binding: BoundPaths | undefined;
   pin: ReturnType<typeof parentPin>;
   found: Findings;
 }
@@ -144,11 +136,11 @@ const unusable = (
 
 const resolveGoverning = (
   artifact: GoverningKind,
-  { read, bind, pin, found }: GoverningContext
+  { read, binding, pin, found }: GoverningContext
 ): Governing => {
-  const bound = bind?.data[artifact];
+  const bound = binding?.[artifact];
 
-  if (typeof bound === "string" && bound !== "") {
+  if (bound !== undefined) {
     const governing = { path: bound, text: read(bound), bound: true };
 
     if (governing.text === null) {
@@ -306,7 +298,7 @@ const governingFindings = (
   source: string,
   result: ParseResult,
   repositoryRoot: string,
-  bind: BindRecord | undefined
+  binding: BoundPaths | undefined
 ): Findings => {
   const found: Findings = { errors: [], warnings: [] };
 
@@ -316,7 +308,7 @@ const governingFindings = (
 
   const context: GoverningContext = {
     read: repositoryReader(repositoryRoot),
-    bind,
+    binding,
     pin: parentPin(source),
     found,
   };
@@ -400,12 +392,8 @@ export const lintArtifact = (
       ? lintCitations(source, repositoryReader(repositoryRoot))
       : [];
 
-  const bind =
-    options.bind ??
-    options.fold?.records.findLast((row) => row.kind === "bind");
-
   const governing = hasRoot
-    ? governingFindings(source, result, repositoryRoot, bind)
+    ? governingFindings(source, result, repositoryRoot, options.binding)
     : { errors: [], warnings: [] };
 
   const errors = [

@@ -5,10 +5,8 @@ import { describe, it } from "node:test";
 
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { storedTable } from "../../skills/dispatch/scripts/toolkit/claim-table.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,

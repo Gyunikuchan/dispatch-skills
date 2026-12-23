@@ -1,6 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-
 import { ToolError } from "./output.ts";
 
 /** `{{slot}}` substitution without the assert; an unknown slot name refuses instead of emitting raw braces. Prefer `renderTemplate`. */
@@ -36,17 +33,6 @@ const assertFilled = (label: string, text: string) => {
       `Rendered ${label} brief contains a relative link`
     );
   }
-};
-
-/** The first free `<base>-<n>.md` path in `directory`. */
-export const nextBriefPath = (directory: string, base: string) => {
-  let index = 1;
-
-  while (fs.existsSync(path.join(directory, `${base}-${index}.md`))) {
-    index += 1;
-  }
-
-  return path.join(directory, `${base}-${index}.md`);
 };
 
 /** Keeps a marked block's text and drops its markers, or drops the whole block; markers sit on their own lines. */

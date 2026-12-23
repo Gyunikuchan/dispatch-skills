@@ -26,3 +26,6 @@ export const isNonBlank = (value: unknown): value is string =>
 /** A present, non-empty string. */
 export const hasText = (value: string | null | undefined): value is string =>
   value !== undefined && value !== null && value !== "";
+
+export const isPositiveInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
