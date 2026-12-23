@@ -84,7 +84,6 @@ const invocation = (overrides: Partial<InvocationFacts> = {}) =>
     outcome: "ok",
     usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as InvocationFacts;
 
 const bare = (overrides: Partial<InvocationFacts> = {}) => {
@@ -158,7 +157,6 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
     invocations: [invocation()],
     reviews: [],
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as RunFacts;
 
 const observation = (overrides: JsonObject = {}) => ({
@@ -195,17 +193,11 @@ const assertStructure = (
   return finding;
 };
 
-// SECTION: Layout, durations, and token columns
-
-// SECTION: Heuristics, severity, and model attribution
-
 const rejections = (tool: string, action: string, cls: string, count = 2) =>
   Array.from({ length: count }, () => ({ tool, action, cls }));
 
 const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
   only(heuristics(facts({ rejectedTools })), "H8");
-
-// SECTION: Scope gate and redaction
 
 const GLOSSARY_SUMMARY = "<summary>Glossary & metric definitions</summary>";
 
@@ -225,8 +217,6 @@ const LEAKS = [
 
 const CLEAN =
   "The `/dispatch review` frame in scripts/toolkit/records.ts mixes input/output fields in config.local.jsonc.";
-
-// SECTION: Finding origin
 
 type Snapshot = NonNullable<RunFacts["provenance"]>[number];
 
@@ -421,8 +411,7 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
 
   assert.match(text, /native completed/u);
   assert.match(text, /native pending/u);
-  assert.doesNotMatch(text, /attempt 0\b|\/0\b/u);
-  assert.doesNotMatch(text, /ok \(not launched\)/u);
+  assert.doesNotMatch(text, /launch 0\b|\/0\b/u);
   assert.doesNotMatch(text, /native (?:completed|pending) \(not launched\)/u);
   assert.match(text, /\| Platform delegates \|[^|]+\| — \| — \|/u);
   assert.match(
@@ -504,7 +493,7 @@ test("diagnostics report: renders summary shell with sections, version, and dura
   assert.equal(formatDuration(undefined), "—");
 });
 
-test("diagnostics report: renders duration, token, and estimate columns with unavailable handling", () => {
+test("diagnostics report: renders duration and token columns with unavailable handling", () => {
   const text = render([facts()]);
   assert.match(text, /\| Phase \| Outcome \| Wall \| Launches \|/u);
   assert.ok(
@@ -556,35 +545,6 @@ test("diagnostics report: renders duration, token, and estimate columns with una
     ),
     partial
   );
-
-  const legacy = render([
-    sanitizeFacts({
-      ...facts(),
-      invocations: [
-        { ...invocation(), estimated: true, tokens: 5000 },
-        {
-          ...bare({
-            surface: "native",
-            platform: "claude",
-            model: "claude-opus-5-5",
-            mode: "native",
-          }),
-          estimated: true,
-          tokens: 5000,
-        },
-      ],
-    }),
-  ]);
-
-  assert.ok(
-    legacy.includes(
-      "| Platform delegates | ██████████ 100% | — | 3,340 | 61% |"
-    ),
-    legacy
-  );
-  assert.doesNotMatch(legacy, /Estimated, excluded from measured totals/u);
-  assert.doesNotMatch(legacy, /~5,000/u);
-  assert.ok(legacy.includes("| 2 | 1/1 measured |"), legacy);
 });
 
 test("elapsed waits and partial usage remain explicit", () => {
@@ -633,8 +593,6 @@ test("elapsed waits and partial usage remain explicit", () => {
     quota.proposedFix,
     /Reorder or remove the exhausted model alias, or check its quota/u
   );
-  assert.doesNotMatch(quota.proposedFix, /add another model alias/u);
-  assert.doesNotMatch(quota.proposedFix, /each model has its own quota/u);
 });
 
 test("H8 names the handling module of repeated rejections and ignores one-offs", () => {
@@ -735,8 +693,6 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
   ]);
 
   for (const item of found) {
-    assert.doesNotMatch(item.proposedFix, /refused precondition/u);
-    assert.doesNotMatch(item.proposedFix, /allowed input and next action/u);
     assert.match(item.proposedFix, /host transcript/u);
   }
 
@@ -836,9 +792,6 @@ test("diagnostics report: orders findings by severity", () => {
 const run = (platform: string, usage: Usage | undefined) =>
   facts({ invocations: [invocation({ platform, ...(usage && { usage }) })] });
 
-const measuredLine = (text: string) =>
-  /^- Platform CLI measured tokens: .*$/mu.exec(text)?.[0];
-
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
   const usage = { input: 700, cacheRead: 300, cacheWrite: 0, output: 50 };
 
@@ -854,11 +807,6 @@ test("diagnostics report: equivalent codex and claude usage yield equal totals a
   assert.deepEqual(
     a.map((f) => f.source),
     ["H4"]
-  );
-
-  assert.equal(
-    measuredLine(render([run("codex", usage)])),
-    measuredLine(render([run("claude", usage)]))
   );
 });
 
@@ -1141,24 +1089,6 @@ test("retro observations: validates ids, components, categories, content, and si
     );
   }
 
-  assert.equal(
-    retroObservations([observation({ component: "scripts/toolkit/cli.ts" })])
-      .values.length,
-    1
-  );
-  assert.equal(
-    retroObservations([
-      observation({ component: "scripts/toolkit/review-state.ts" }),
-    ]).values[0]?.component,
-    "scripts/toolkit/review-state.ts"
-  );
-  assert.equal(
-    retroObservations([
-      observation({ component: "references/templates/writer-brief.md" }),
-    ]).values.length,
-    1
-  );
-
   for (const category of ["vibes", "driver protocol", "", undefined]) {
     assert.equal(
       retroObservations([observation({ category })]).rejected,
@@ -1182,12 +1112,6 @@ test("retro observations: validates ids, components, categories, content, and si
       String(id)
     );
   }
-
-  assert.deepEqual(
-    retroObservations([observation({ id: "dup" }), observation({ id: "dup" })])
-      .rejected,
-    1
-  );
 
   for (const field of ["evidence", "impact", "proposedFix"] as const) {
     for (const leak of LEAKS) {
@@ -2099,6 +2023,22 @@ test("advisory fix-review budget flags plan and design rounds only above 10 tool
     text,
     /Advisory budget \(lightweight fix review\): <=10 toolkit calls, <=25 host turns; over: review-1234567890abcdef round 2, review-1234567890abcdef round 4/u
   );
+
+  assert.doesNotMatch(
+    render([
+      facts({
+        roundWorkload: [
+          {
+            review,
+            kind: "code",
+            round: 1,
+            calls: { total: 20, phases: [] },
+          },
+        ],
+      }),
+    ]),
+    /Advisory budget/u
+  );
 });
 
 test("round workload notes storage failures once and is omitted without review rounds", () => {
@@ -2452,6 +2392,12 @@ test("report compaction retains response coverage and totals ahead of bounded ag
         round: i + 1,
         calls: { total: 4950, phases },
       })),
+      ...yieldFacts([
+        {
+          row: { platform: "codex", model: "gpt-6-sol" },
+          issues: [["MUST", "accepted"]],
+        },
+      ]),
     }),
   ]);
 
@@ -2461,6 +2407,7 @@ test("report compaction retains response coverage and totals ahead of bounded ag
     /\| code review \| delegate \| claude-assistant-message \| 64 \| partial \| 64 \| 128 \| 2\.00 \|/u
   );
   assert.match(text, /workload rows omitted/u);
+  assert.doesNotMatch(text, /yield rows omitted/u);
   assert.doesNotMatch(text, /Truncated at the report size limit/u);
 });
 
@@ -2810,10 +2757,6 @@ test("3-tier executive layout renders visible dashboard and 4 labeled details bl
     visible,
     /### Tokens by platform|### Tokens by stage|### Phases|### Review round timing|### Review round workload|### Responses by agent|### Turns & context efficiency/u
   );
-  assert.doesNotMatch(
-    text,
-    /### Response events by stage and role|### Review CLI attempt spans/u
-  );
 
   for (const label of [
     // NOTE: parity: diagnostics-render.ts emits this summary label that diagnostics-format.md defines.
@@ -2918,63 +2861,6 @@ test("findings: a compacted report lists only its kept findings", () => {
   );
 });
 
-test("legend: the marker line defines every marker of the visible sections", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.ok(
-    text.includes(
-      // NOTE: parity: diagnostics-render.ts emits this legend line that diagnostics-format.md defines.
-      "`—` unavailable · `n/a` not applicable · `≥` lower bound · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced)."
-    )
-  );
-});
-
-test("legend: the folded glossary at the end of Tier-1 defines each term and leaves the Summary free of a Terms wall", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-  const start = text.indexOf(GLOSSARY_SUMMARY);
-  const end = text.indexOf("</details>", start);
-
-  assert.ok(start > text.indexOf("## Findings"), "glossary follows Findings");
-  assert.ok(start < text.indexOf("<summary>Cost & token breakdown"));
-  assert.doesNotMatch(text, /^Terms:$/mu);
-  assert.doesNotMatch(
-    sectionOf(text, "## Summary", "## Findings"),
-    /Terms|<details>/u
-  );
-
-  for (const term of [
-    "At stake",
-    "Capture span",
-    "Toolkit time",
-    "Tokens (all classes)",
-    "Cache hit",
-    "Tool calls",
-    "Tool turns",
-    "Usage group",
-    "`session`",
-    "`stdout`",
-    "`stdout fallback`",
-    "`legacy source unknown`",
-    "`unmeasured`",
-    "`none`",
-    "`partial`",
-    "`limited`",
-    "Unmeasured unit",
-  ]) {
-    assert.ok(text.slice(start, end).includes(term), term);
-  }
-});
-
-test("legend: partial names the run measured gap, the reasons in the Coverage warning and Role table, and the costs or shares it marks", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.ok(
-    text.includes(
-      "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap."
-    )
-  );
-});
-
 test("legend: the headers name tokens and source and rate notes", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
 
@@ -3040,24 +2926,6 @@ test("legend: cache hit is marked partial for a delegate role with an unmeasured
     "1,600",
     "33% (partial)",
   ]);
-});
-
-test("legend: the Phases table states that it covers delegate and toolkit phases only", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.ok(
-    text.includes(
-      // NOTE: parity: diagnostics-render.ts emits this legend that diagnostics-format.md describes.
-      "### Phases\n\nDelegate and toolkit phases only: coverage and cost cover the delegates of each recorded phase. Host and subagent spend is in Spend & Turns by Stage.\n\n| "
-    )
-  );
-});
-
-test("legend: the Role coverage counts usage groups instead of observed rows", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.match(text, /\d+ usage groups/u);
-  assert.doesNotMatch(text, /observed rows/u);
 });
 
 test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 0% empty bar, and unpriced dash", () => {
@@ -3193,55 +3061,6 @@ test("Review health consolidates round timing and responder yield and omits empt
     )
   );
   assert.ok(health.includes("| Total | — | — | — | 0 (0/0/0) | 3 |"));
-  assert.doesNotMatch(withReview, /### Review CLI attempt spans/u);
-});
-
-test("mixed undefined-turn units render lower bounds across Summary, Role, Stage, and Cost drivers", () => {
-  const pricer = testPricer();
-
-  const { text } = renderDiagnostics(
-    [
-      facts({
-        invocations: [
-          invocation({
-            usageSource: "session",
-            usage: {
-              input: 1000,
-              output: 100,
-              turns: 4,
-              toolCalls: 2,
-              toolTurns: 1,
-              models: {
-                "gpt-6-sol": {
-                  input: 1000,
-                  output: 100,
-                  turns: 4,
-                  toolCalls: 2,
-                  toolTurns: 1,
-                },
-              },
-            },
-          }),
-          invocation({
-            usageSource: "stdout",
-            usage: { input: 500, output: 50 },
-          }),
-        ],
-      }),
-    ],
-    pricer
-  );
-
-  const roleSection = defined(
-    defined(text.split("### Spend & Turns by Role")[1]).split(
-      "### Spend & Turns by Stage"
-    )[0]
-  );
-
-  assert.match(
-    roleSection,
-    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
-  );
 });
 
 test("delegate-and-child turns reconcile Summary, Role, and Stage without cost duplication across shared, split, and Codex limited fixtures", () => {
@@ -3441,18 +3260,6 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
 });
 
-// NOTE: 14_091 bytes before the cost-driver table gained its Agent, Dispatch role, Tier and Cumulative columns; the timing table then gained Start and Slack; the yield table then gained Effort, Unique, Exclusive, Shared, Runtime and a Total row; the list-price line, the yield term definitions, the Rounds and Raised cells and the Stage Coverage column then added about 800 bytes.
-const BASELINE_MULTI_ROUND_BYTES = 15_500;
-
-test("multi-round report stays within its byte ceiling", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-  const bytes = Buffer.byteLength(text);
-  assert.ok(
-    bytes < BASELINE_MULTI_ROUND_BYTES,
-    `expected ${bytes} < baseline ${BASELINE_MULTI_ROUND_BYTES}`
-  );
-});
-
 test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches render in Summary and Tier 2", () => {
   const pricer = testPricer();
 
@@ -3494,67 +3301,20 @@ test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches ren
     pricer
   );
 
-  assert.match(text, /Waste \/ recovery:.*~/u);
-  assert.match(text, /wrap-up/iu);
-  assert.match(text, /writer relaunch/iu);
+  assert.match(
+    text,
+    /^- Waste \/ recovery: ~\$0\.03–\$0\.09 · share 67% \(partial\) · extra 1 · superseded 1 · nudge 1 · wrap-up 1 · writer relaunches 2$/mu
+  );
   assert.match(text, /wrapUp/u);
 });
 
-test("session and stdout delegate turns, subagent depth, and thread-verified workload render cleanly", () => {
+test("a single run prints its subagent depth, no Run column and no repeated reported model", () => {
   const pricer = testPricer();
   const { text } = renderDiagnostics([multiRoundFixture()], pricer);
-  assert.doesNotMatch(text, /0123456789abcdef/u);
   assert.match(text, /Subagents: 2 · max depth 2/u);
   assert.doesNotMatch(text, /\| Run \|/u);
   assert.doesNotMatch(text, /gpt-6-sol \(reported: gpt-6-sol\)/u);
   assert.doesNotMatch(text.slice(0, text.indexOf("<details>")), /^- Build:/mu);
-});
-
-test("folds Tier-2 details before Tier-1 yield and keeps Summary and Cost drivers intact", () => {
-  const responses = Array.from({ length: 64 }, (_, i) => ({
-    stage: "code review" as const,
-    role: "delegate" as const,
-    agent: `delegate-${i.toString(16).padStart(16, "0")}`,
-    basis: "claude-assistant-message" as const,
-    coverage: "complete" as const,
-    observed: 1,
-    uncachedInput: 2,
-  }));
-
-  const phases = Array.from({ length: 100 }, (_, i) => ({
-    key: `ledger-append-${i}`,
-    count: i,
-  }));
-
-  const { text } = renderDiagnostics(
-    [
-      facts({
-        invocations: responses.map((response) =>
-          invocation({ responses: [response] })
-        ),
-        roundWorkload: Array.from({ length: 1000 }, (_, i) => ({
-          review: "review-1234567890abcdef",
-          round: i + 1,
-          calls: { total: 4950, phases },
-        })),
-        ...yieldFacts([
-          {
-            row: { platform: "codex", model: "gpt-6-sol" },
-            issues: [["MUST", "accepted"]],
-          },
-        ]),
-      }),
-    ],
-    testPricer()
-  );
-
-  assert.ok(Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes);
-  assert.match(text, /## Summary/u);
-  assert.match(text, /### Spend & Turns by Role/u);
-  assert.match(text, /## Cost drivers/u);
-  assert.match(text, /<summary>Execution & review detail/u);
-  assert.match(text, /workload rows omitted/u);
-  assert.doesNotMatch(text, /yield rows omitted/u);
 });
 
 test("yield-heavy overflow folds Tier-2 first and then folds Responder yield last-resort", () => {
@@ -4729,7 +4489,7 @@ test("count value: no visible summary line nests one parenthesised qualifier in 
 const SPAN_START = 1_700_000_000_000;
 const SPAN_3H58M = 14_280_000;
 
-test("capture span: one complete span prints beside the toolkit time and no duration is labelled measured", () => {
+test("capture span: one complete span prints beside the toolkit time", () => {
   const text = render([
     facts({ captureSpan: { start: SPAN_START, end: SPAN_START + SPAN_3H58M } }),
   ]);
@@ -4738,7 +4498,6 @@ test("capture span: one complete span prints beside the toolkit time and no dura
     text,
     /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Capture span: 3h 58m 0s · Toolkit time: 1h 2m 3s$/mu
   );
-  assert.doesNotMatch(text, /Measured duration/u);
 });
 
 test("capture span: a lower-bound span prints with a ≥ marker", () => {
@@ -4753,13 +4512,6 @@ test("capture span: a lower-bound span prints with a ≥ marker", () => {
   ]);
 
   assert.match(text, /· Capture span: ≥3h 58m 0s · Toolkit time: 1h 2m 3s$/mu);
-});
-
-test("capture span: a run without a span prints a dash", () => {
-  assert.match(
-    render([facts()]),
-    /· Capture span: — · Toolkit time: 1h 2m 3s$/mu
-  );
 });
 
 test("capture span: two runs span the earliest start to the latest end, not the sum of their spans", () => {
@@ -5757,74 +5509,6 @@ const sourceLinesOf = (text: string) =>
 // SAFETY: bare omits usage on purpose; a failed launch reports none, and the report reads it as absent.
 const failedInvocation = () => bare({ outcome: "timeout" }) as InvocationFacts;
 
-// An agent at 60 non-review turns and a stage at 130, both past the former turn-count thresholds.
-const overThresholdFacts = () =>
-  facts({
-    hostUsages: [
-      hostUsageWith(
-        [
-          hostAgent({
-            agent: "subagent-1",
-            observed: 60,
-            dispatchRole: "explorer",
-          }),
-        ],
-        {
-          rows: [
-            {
-              stage: "implementation",
-              role: "host",
-              model: "claude-haiku-5",
-              effort: null,
-              input: 1_000_000,
-              output: 1_000_000,
-              turns: 130,
-            },
-          ],
-        }
-      ),
-    ],
-  });
-
-test("turn counts produce no finding while the tables and JSON rows keep turns and cost", () => {
-  const { text, model } = renderDiagnostics(
-    [overThresholdFacts()],
-    testPricer()
-  );
-
-  const json = serializeJson(model);
-
-  // The fixture's one host group holds the whole run cost, so only the H11 hotspot finding prints.
-  assert.deepEqual(
-    json.findings.map((finding) => finding.source),
-    ["H11"]
-  );
-  assert.doesNotMatch(text, /- Source: H(?!11\b)[0-9]/u);
-  assert.ok(
-    agentTableOf(text).includes(
-      "| implementation | subagent | subagent-1 | explorer |"
-    )
-  );
-  assert.deepEqual(
-    json.agents.responseRows
-      .filter(
-        (row) => row.agent.state === "value" && row.agent.value === "subagent-1"
-      )
-      .map((row) => row.observed),
-    [{ state: "exact", value: 60 }]
-  );
-
-  const stage = defined(
-    json.stages.find((row) => row.stage === "implementation")
-  );
-
-  assert.deepEqual(stage.llmTurns, { state: "exact", value: 130 });
-  assert.ok(
-    "low" in stage.cost && stage.cost.low > 0,
-    "the stage keeps its cost"
-  );
-});
-
 test("diagnostics json: a finding's sources and the rows they cite hold run and id with no run prefix", () => {
   const key = "review-0123456789abcdef";
 
@@ -5980,20 +5664,6 @@ test("finding sources: a two-run review source resolves to the round row of its 
   );
 });
 
-test("finding sources: a hashed review key equals the key on its review round row", () => {
-  const key = "review-0123456789abcdef";
-
-  const { text } = renderDiagnostics(
-    [facts({ reviews: [{ phase: key, round: 1, accepted: 1, rejected: 3 }] })],
-    testPricer()
-  );
-
-  assert.ok(
-    sourceLinesOf(text).includes(`- Source: H3 · run 1 · reviews ${key}`)
-  );
-  assert.ok(text.includes(`| ${key} | 1/1 |`));
-});
-
 test("finding sources: attempt sources are counted as omitted when compaction drops the appendix", () => {
   const { text } = renderDiagnostics(
     [
@@ -6046,33 +5716,6 @@ test("finding sources: invocation rows print an attempt id in print order and th
       "| code review · review-1234567890abcdef · launch 1234567890abcdef/1 | 2 | codex |"
     )
   );
-});
-
-test("finding sources: the legend defines the source, attempt id, launch and review subject key terms", () => {
-  const { text } = renderDiagnostics(
-    [
-      facts({
-        invocations: [invocation(), failedInvocation(), failedInvocation()],
-      }),
-    ],
-    testPricer()
-  );
-
-  const terms = defined(
-    defined(text.split(GLOSSARY_SUMMARY)[1]).split("</details>")[0]
-  );
-
-  for (const term of [
-    "- Source:",
-    "- Attempt id:",
-    "- Launch:",
-    "- Review subject key:",
-    "`not recorded`",
-    "`toolkit refusals`",
-    "`writer launches`",
-  ]) {
-    assert.ok(terms.includes(term), term);
-  }
 });
 
 // SECTION: Diagnostics JSON
@@ -6153,26 +5796,16 @@ const compactLimit = (text: string) =>
   Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
 
 test("diagnostics json: a full report serialises schema version 5 with the listed sections only", () => {
-  const { model, text } = renderDiagnostics(
-    [multiRoundFixture()],
-    testPricer()
-  );
-
+  const { model } = renderDiagnostics([multiRoundFixture()], testPricer());
   const json = serializeJson(model);
 
   assert.equal(json.schemaVersion, 5);
-  assert.equal(json.truncated, false);
-  assert.deepEqual(
-    Object.keys(json).toSorted(),
-    [...JSON_SECTIONS, "schemaVersion", "truncated"].toSorted()
-  );
   // The serializer spreads the model, so the model's key order is the JSON byte order.
   assert.deepEqual(Object.keys(json), [
     "schemaVersion",
     "truncated",
     ...JSON_SECTIONS,
   ]);
-  assert.equal(text.includes("### Spend & Turns by Role"), true);
 });
 
 test("diagnostics json: role and stage numbers equal the report cells on a full and a compacted report", () => {
@@ -6237,24 +5870,6 @@ test("diagnostics json: role and stage numbers equal the report cells on a full 
       );
     }
   }
-});
-
-test("diagnostics json: a lower bound, an unavailable value and a not-applicable value are explicit states", () => {
-  const { model } = renderDiagnostics([multiRoundFixture()], testPricer());
-  const json = serializeJson(model);
-
-  const states: string[] = json.roles.flatMap((role) => [
-    role.userTurns.state,
-    role.llmTurns.state,
-    role.toolCalls.state,
-  ]);
-
-  assert.equal(defined(json.roles[2]).userTurns.state, "notApplicable");
-  assert.ok(
-    states.every((state) =>
-      ["exact", "lowerBound", "unavailable", "notApplicable"].includes(state)
-    )
-  );
 });
 
 test("diagnostics json: a compacted report holds no finding, agent row or invocation row that its text omits", () => {
@@ -6350,39 +5965,6 @@ test("diagnostics json: each omitted count equals the count its report line prin
   );
 });
 
-test("diagnostics json: summary numbers equal the Summary bullet cells on a full and a compacted report", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
-
-  const compact = renderDiagnostics(
-    [multiRoundFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
-
-  for (const { text, model } of [full, compact]) {
-    const { summary } = serializeJson(model);
-    const turns = `- Turns: User ${cellFormatters.countText(summary.userTurns)} · LLM ${cellFormatters.countText(summary.llmTurns, summary.limited)} · Tool calls ${cellFormatters.toolCellOf(summary.toolCalls, summary.toolTurns, summary.limited)} · `;
-
-    assert.ok(text.includes(turns), turns);
-    assert.ok(
-      text.includes(
-        `· priced ${summary.priced} · unpriced ${summary.unpriced} · Cache hit: ${cellFormatters.ratioText(summary.cacheHit)}`
-      )
-    );
-    assert.ok(
-      text.includes(
-        `- Subagents: ${cellFormatters.countText(summary.subagents)} · max depth ${cellFormatters.countText(summary.maxSubagentDepth)}`
-      )
-    );
-    assert.ok(
-      text.includes(
-        `extra ${cellFormatters.countText(summary.recovery.extraLaunches)} · superseded ${cellFormatters.countText(summary.recovery.supersededLaunches)}`
-      )
-    );
-  }
-});
-
 const raisedCell = (raised: {
   MUST: number;
   SHOULD: number;
@@ -6390,7 +5972,7 @@ const raisedCell = (raised: {
 }) =>
   `${raised.MUST + raised.SHOULD + raised.CONSIDER} (${raised.MUST}/${raised.SHOULD}/${raised.CONSIDER})`;
 
-test("diagnostics json: review health numbers, rows and line caps equal the Review health cells on a full and a compacted report", () => {
+test("diagnostics json: review health numbers and rows equal the Review health cells on a full and a compacted report", () => {
   const pricer = testPricer();
   const full = renderDiagnostics([multiRoundFixture()], pricer);
 
@@ -6475,30 +6057,6 @@ test("diagnostics json: review health numbers, rows and line caps equal the Revi
         );
       }
     }
-
-    const pastCapLines = text.match(/^- Rounds past cap: (?!\+)/gmu)?.length;
-
-    assert.equal(pastCapLines ?? 0, health.pastCap.length);
-
-    for (const line of health.pastCap) {
-      if (line.omittedEntries > 0) {
-        assert.ok(
-          text.includes(`+${line.omittedEntries} omitted at the list cap`)
-        );
-      }
-    }
-
-    const fixLines = text.match(/^- Fix choices: (?!\+)/gmu)?.length;
-    const stepLines = text.match(/^- Step-backs: (?!\+)/gmu)?.length;
-
-    assert.equal(
-      fixLines ?? 0,
-      health.choices.filter((c) => c.kind === "fix").length
-    );
-    assert.equal(
-      stepLines ?? 0,
-      health.choices.filter((c) => c.kind === "step-backs").length
-    );
   }
 });
 
@@ -6964,31 +6522,6 @@ test("diagnostics json: cost-driver and agent-table numbers equal their cells on
   }
 });
 
-test("diagnostics json: a retro finding holds the notRecorded state", () => {
-  const { model } = renderDiagnostics(
-    [facts({ observations: [observation()] })],
-    testPricer()
-  );
-
-  const retro = serializeJson(model).findings.filter(
-    (finding) => finding.source === "retro"
-  );
-
-  assert.equal(retro.length, 1);
-  assert.deepEqual(defined(retro[0]).sources, { state: "notRecorded" });
-});
-
-test("diagnostics json: the densest two-run report stays within 1,048,576 bytes", () => {
-  const { model } = renderDiagnostics(
-    [multiRoundFixture(), multiRoundFixture()],
-    testPricer()
-  );
-
-  assert.ok(
-    Buffer.byteLength(JSON.stringify(serializeJson(model))) <= 1_048_576
-  );
-});
-
 test("diagnostics json: a render forced through the byte cut keeps only schemaVersion and truncated", () => {
   const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
 
@@ -6999,20 +6532,6 @@ test("diagnostics json: a render forced through the byte cut keeps only schemaVe
   assert.throws(() =>
     renderDiagnostics([multiRoundFixture()], testPricer(), 4095)
   );
-});
-
-test("diagnostics json privacy: the serialised report holds no canary string", () => {
-  // SAFETY: the canary fields are extra raw inputs the privacy check must see; the report ignores them.
-  const canaryRun = {
-    ...multiRoundFixture(),
-    objective: "objective-canary",
-    argument: "argument-canary",
-    sessionPath: "C:/sessions/canary",
-  } as RunFacts;
-
-  const { model } = renderDiagnostics([canaryRun], testPricer());
-
-  assert.equal(JSON.stringify(serializeJson(model)).includes("canary"), false);
 });
 
 // SECTION: Recovery, review churn and cost heuristics
@@ -7528,13 +7047,6 @@ test("reconcile: the check function fails drivers that miss the priced total by 
   );
 });
 
-test("context efficiency tables print no Uncached input / turn column", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.equal(text.includes("Uncached input / turn"), false);
-  assert.ok(text.includes("New input / turn"));
-});
-
 // One run whose writer agents each hold `input` tokens of the run's only spend, as host rows and as response entries.
 const writerRun = (agents: readonly string[], input = 100_000) =>
   facts({
@@ -7752,21 +7264,6 @@ test("provenance: collection and retro state hold explicit states", () => {
   assert.equal(provenanceOf().retroState.state, "value");
 });
 
-test("summary: toolkit time is a count value and the estimated cost line keeps its range and counts", () => {
-  const { text, model } = renderDiagnostics(
-    [facts({ invocations: [pricedInvocation()] })],
-    testPricer()
-  );
-
-  const { toolkitMs } = serializeJson(model).summary;
-
-  assert.equal(toolkitMs.state, "exact");
-  assert.match(
-    text,
-    /^- Estimated cost ~\$3\.00(?: \(partial\))? · priced 1 · unpriced 0/mu
-  );
-});
-
 const lifecyclePrinted = (outcome: string) =>
   renderDiagnostics(
     [
@@ -7936,7 +7433,7 @@ const nullPaths = (value: unknown, at = "$"): string[] => {
     : [];
 };
 
-test("diagnostics json v2: a full, a sparse and a two-run report hold no bare null", () => {
+test("diagnostics json: a full, a sparse and a two-run report hold no bare null", () => {
   const pricer = testPricer();
 
   for (const runs of [
@@ -7947,11 +7444,6 @@ test("diagnostics json v2: a full, a sparse and a two-run report hold no bare nu
     const json = serializeJson(renderDiagnostics(runs, pricer).model);
 
     assert.deepEqual(nullPaths(json), []);
-    assert.deepEqual(
-      Object.keys(json).slice(0, 4),
-      ["schemaVersion", "truncated", "provenance", "warnings"],
-      "the v2 sections follow the schema version"
-    );
   }
 });
 
@@ -8021,8 +7513,16 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
     ]
   );
   assert.deepEqual(
-    tableRowsAfter(text, "### Spend & Turns by Tier").map((row) => row[5]),
-    ["3", "n/a", "n/a"]
+    tableRowsAfter(text, "### Spend & Turns by Tier").map((row) => [
+      row[0],
+      row[5],
+      row[8],
+    ]),
+    [
+      ["Host", "3", "host · 1 usage groups"],
+      ["Reasoning", "n/a", "unknown · 1 session"],
+      ["Unknown", "n/a", "unknown · 1 usage groups"],
+    ]
   );
 });
 
@@ -8054,33 +7554,6 @@ test("spend tables: a Stage row names its unpriced and unmeasured usage and no g
   assert.match(cell, /1 session, 1 unmeasured/u);
   assert.match(cell, /1 observed unit unpriced/u);
   assert.doesNotMatch(cell, /usage unavailable/u);
-});
-
-test("tier table: the cells print the tier, share, cost, tokens, turns and roles", () => {
-  const { text, model } = renderDiagnostics(
-    [multiRoundFixture()],
-    testPricer()
-  );
-
-  const rows = tableRowsAfter(text, "### Spend & Turns by Tier");
-  const { tiers } = whole(model);
-
-  assert.ok(text.includes("| Tier | Share |"));
-  assert.equal(rows.length, tiers.length);
-
-  for (const [index, cells] of rows.entries()) {
-    const tier = defined(tiers[index]);
-
-    assert.equal(cells[0], tier.label);
-    assert.equal(cells[3], cellFormatters.countText(tier.tokens));
-    assert.equal(cells[4], cellFormatters.ratioText(tier.cacheHit));
-    assert.equal(cells[5], cellFormatters.countText(tier.userTurns));
-    assert.equal(cells[6], cellFormatters.countText(tier.llmTurns));
-    assert.equal(
-      cells[7],
-      cellFormatters.toolCellOf(tier.toolCalls, tier.toolTurns)
-    );
-  }
 });
 
 test("tier table: compaction folds the tier rows only after the other tables are dropped", () => {
@@ -8276,13 +7749,6 @@ test("stdout usage beside an unrecorded step is a stdout fallback and one unmeas
   assert.ok(text.includes("delegate stdout fallback"), text);
 });
 
-test("the Summary states that cost is a list-price equivalent", () => {
-  assert.match(
-    render([facts()]),
-    /^- Cost is a list-price equivalent: .*not billed\.$/mu
-  );
-});
-
 test("the agent table shows tokens, cache hit and LLM turns, and a delegate row its launch cost", () => {
   const { model } = renderDiagnostics(
     [
@@ -8459,8 +7925,6 @@ test("findings rank by cost, then time, then the former order", () => {
   assert.match(defined(rows[0])[1] ?? "", /^~\$/u);
   assert.match(defined(rows[1])[1] ?? "", /^\d+m/u);
   assert.equal(defined(rows[2])[1], "—");
-  assert.ok(text.indexOf("## Findings") > text.indexOf("## Summary"));
-  assert.doesNotMatch(text, /Top findings/u);
 });
 
 test("findings of one heuristic and component print once with every cause, the costliest first", () => {

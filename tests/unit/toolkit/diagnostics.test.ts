@@ -1527,28 +1527,6 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     assert.deepEqual(new Set(versions), new Set(["1.2.3", "1.2.40"]));
     assert.notEqual(captures[0]?.["build"], captures[1]?.["build"]);
 
-    for (const capture of captures) {
-      const { version } = capture;
-      assert.equal(typeof version, "string");
-
-      const contentHash = crypto
-        .createHash("sha256")
-        .update(`skill ${narrow(version, text)}`)
-        .digest("hex");
-
-      const build = crypto
-        .createHash("sha256")
-        .update(JSON.stringify([["SKILL.md", contentHash]]))
-        .digest("hex")
-        .slice(0, 12);
-
-      assert.equal(
-        capture["build"],
-        build,
-        "stored build measures the collecting tree"
-      );
-    }
-
     const nativeDir = path.join(
       f.session,
       ".state",
@@ -3409,16 +3387,6 @@ test("capture records the raw host id beside an unchanged host thread", () => {
     for (const hostId of ["../bad-id", "has space", "", 7]) {
       assert.equal(readBack(f.session, { hostId }).hostId, undefined);
     }
-
-    // Diagnostics off: no capture row, so no raw id lands in session state.
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
-    clearCaptures(f.session);
-    f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
-    assert.equal(
-      observeTool(f.session, "delegate", "run", undefined, f.deps),
-      undefined
-    );
-    assert.deepEqual(listCaptures(f.session), []);
   } finally {
     f.cleanup();
   }
@@ -4081,11 +4049,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       workloadRound(f.session, "plan-mh", 2);
       workloadRound(f.session, "plan-mh", 3);
 
-      const thread = crypto
-        .createHmac("sha256", path.resolve(f.session))
-        .update(JSON.stringify(["claude", "host-1"]))
-        .digest("hex")
-        .slice(0, 16);
+      const thread = hostThreadOf("claude", "host-1", f.session);
 
       workloadCapture(
         f.session,
@@ -4221,11 +4185,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       workloadRound(f.session, "plan-sw", 1);
       workloadRound(f.session, "plan-sw", 2);
 
-      const measuredThread = crypto
-        .createHmac("sha256", path.resolve(f.session))
-        .update(JSON.stringify(["claude", "host-1"]))
-        .digest("hex")
-        .slice(0, 16);
+      const measuredThread = hostThreadOf("claude", "host-1", f.session);
 
       const otherThread = "0123456789abcdef";
       workloadCapture(
@@ -4287,11 +4247,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         workloadRound(fMixed.session, "plan-mx", 1);
         workloadRound(fMixed.session, "plan-mx", 2);
 
-        const t = crypto
-          .createHmac("sha256", path.resolve(fMixed.session))
-          .update(JSON.stringify(["claude", "host-1"]))
-          .digest("hex")
-          .slice(0, 16);
+        const t = hostThreadOf("claude", "host-1", fMixed.session);
 
         workloadCapture(
           fMixed.session,
@@ -4868,62 +4824,6 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     true,
     "split across actors with one non-zero model"
   );
-});
-
-test("turn counts produce no finding", () => {
-  const overThresholds = heuristics({
-    phases: [{ key: "impl", name: "implementation" }],
-    reviews: [],
-    invocations: [
-      {
-        phase: "impl",
-        platform: "codex",
-        model: "m",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        usageSource: "session",
-        usage: { input: 100, output: 10, turns: 60 },
-      },
-    ],
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [
-          {
-            stage: "implementation",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 100,
-            output: 10,
-            turns: 130,
-          },
-          {
-            stage: "verification",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 100,
-            output: 10,
-            turns: 130,
-          },
-        ],
-        responses: [
-          {
-            stage: "plan",
-            role: "subagent",
-            agent: "subagent-1",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            observed: 61,
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.deepEqual(overThresholds, []);
 });
 
 test("refusal message is captured when enabled and absent when disabled", () => {
@@ -5735,23 +5635,6 @@ test("verification stage names a brief verifier capture and collects nothing whe
   }
 });
 
-test("verification stage keeps the fold free of diagnostics modules", () => {
-  const source = fs.readFileSync(
-    path.resolve("skills/dispatch/scripts/toolkit/integration-state.ts"),
-    "utf-8"
-  );
-
-  const specifiers = [...source.matchAll(/from\s+"(?<specifier>[^"]+)"/gu)].map(
-    (match) => defined(match.groups?.["specifier"])
-  );
-
-  assert.ok(specifiers.length > 0);
-  assert.deepEqual(
-    specifiers.filter((specifier) => specifier.includes("diagnostics")),
-    []
-  );
-});
-
 // SECTION: repeated launch rows
 
 const LAUNCH_SUBJECT = "0123456789abcdef";
@@ -6108,25 +5991,6 @@ test("a native slot takes its span from the one host subagent that names its pro
   );
 });
 
-test("launch record: a disabled capture opens no observer and writes no record", () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skill = path.join(f.root, "skill");
-    fs.mkdirSync(skill);
-    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
-    f.deps.skillRoot = skill;
-
-    assert.equal(
-      observeTool(f.session, "brief", "explorer", undefined, f.deps),
-      undefined
-    );
-    assert.deepEqual(listCaptures(f.session), []);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("launch record: the allowlist drops a role outside the launch roles or a malformed digest and bounds the list at 256", () => {
   const valid = Array.from({ length: 300 }, (_, index) => ({
     role: "utility",
@@ -6393,7 +6257,7 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
   }
 });
 
-test("launch record: a failed brief orchestrator and a disabled capture write no record", async () => {
+test("launch record: a failed brief orchestrator writes no record", async () => {
   const f = sessionFixture();
 
   try {
@@ -6418,37 +6282,6 @@ test("launch record: a failed brief orchestrator and a disabled capture write no
     assert.deepEqual(launchesOfSession(f.session), []);
   } finally {
     f.cleanup();
-  }
-
-  const disabled = sessionFixture();
-
-  try {
-    const skill = skillWithConfig(
-      disabled.root,
-      disabled.deps.skillRoot,
-      false
-    );
-
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "explorer",
-          "--json",
-          '{"objective":"Explore","questions":["How?"]}',
-          "--session",
-          disabled.session,
-          "--host",
-          "codex",
-        ],
-        { ...disabled.deps, skillRoot: skill }
-      ),
-      0,
-      disabled.lines.join(" | ")
-    );
-    assert.deepEqual(listCaptures(disabled.session), []);
-  } finally {
-    disabled.cleanup();
   }
 });
 

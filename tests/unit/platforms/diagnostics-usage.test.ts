@@ -195,44 +195,15 @@ test("Claude modelUsage keeps per-model counters beside the aggregate; Codex rep
     },
     "claude-opus-4-1": { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
   });
-  assert.equal(result?.input, 2769);
-  assert.equal(usageOf(codex, fixture("codex").stdout)?.models, undefined);
-});
-
-test("claude usage keeps per-model counters and aggregate totals", () => {
-  const usage = usageOf(
-    claude,
-    JSON.stringify({
-      type: "result",
-      modelUsage: {
-        "claude-sonnet-4-5": {
-          inputTokens: 100,
-          outputTokens: 20,
-          cacheReadInputTokens: 300,
-          cacheCreationInputTokens: 40,
-        },
-        "claude-haiku-4-5": { inputTokens: 5, outputTokens: 1 },
-      },
-    })
-  );
-
-  assert.deepEqual(usage?.models, {
-    "claude-sonnet-4-5": {
-      input: 100,
-      output: 20,
-      cacheRead: 300,
-      cacheWrite: 40,
-    },
-    "claude-haiku-4-5": { input: 5, output: 1 },
-  });
   assert.deepEqual(
-    [usage?.input, usage?.output, usage?.cacheRead, usage?.cacheWrite],
-    [105, 21, 300, 40]
+    [result?.input, result?.output, result?.cacheRead, result?.cacheWrite],
+    [2769, 36, 30, 40]
   );
-  assert.deepEqual(usage?.actualModels, [
-    "claude-sonnet-4-5",
-    "claude-haiku-4-5",
+  assert.deepEqual(result?.actualModels, [
+    "claude-haiku-4-5-20251001",
+    "claude-opus-4-1",
   ]);
+  assert.equal(usageOf(codex, fixture("codex").stdout)?.models, undefined);
 });
 
 test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus other", () => {
@@ -295,28 +266,6 @@ test("Claude's aggregate usage keeps its per-TTL cache-write split", () => {
     cacheWrite: 25,
     cacheWrite5m: 5,
     cacheWrite1h: 20,
-  });
-});
-
-test("codex stdout usage subtracts cached tokens into uncached input", () => {
-  const raw = [
-    JSON.stringify({ type: "turn.started" }),
-    JSON.stringify({
-      type: "turn.completed",
-      usage: {
-        input_tokens: 100,
-        cached_input_tokens: 40,
-        output_tokens: 10,
-        reasoning_output_tokens: 3,
-      },
-    }),
-  ].join("\n");
-
-  assert.deepEqual(usageOf(codex, raw), {
-    input: 60,
-    output: 10,
-    cacheRead: 40,
-    reasoning: 3,
   });
 });
 

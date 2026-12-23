@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   resolvePricing,
@@ -32,12 +29,6 @@ import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/doma
 import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
 
-// SECTION: Diagnostics reports
-
-const SKILL_ROOT = fileURLToPath(
-  new URL("../../../../skills/dispatch/", import.meta.url)
-);
-
 // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
 const invocation = (overrides: Partial<InvocationFacts> = {}) =>
   ({
@@ -52,7 +43,6 @@ const invocation = (overrides: Partial<InvocationFacts> = {}) =>
     outcome: "ok",
     usage: { input: 1000, cacheRead: 2000, cacheWrite: 300, output: 40 },
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as InvocationFacts;
 
 const bare = (overrides: Partial<InvocationFacts> = {}) => {
@@ -81,18 +71,7 @@ const facts = (overrides: Partial<RunFacts> = {}) =>
     invocations: [invocation()],
     reviews: [],
     ...overrides,
-    // SAFETY: fixture defaults and overrides describe a complete shape; undefined overrides are omitted at runtime.
   }) as RunFacts;
-
-// SECTION: Layout, durations, and token columns
-
-// SECTION: Heuristics, severity, and model attribution
-
-// SECTION: Scope gate and redaction
-
-// SECTION: Finding origin
-
-// SECTION: Estimated cost rendering
 
 const PRICES = {
   asOf: "2026-11-14",
@@ -303,8 +282,6 @@ const assertFolded = (
   return rest;
 };
 
-const roleLine = (t: string) => /^\| Platform delegates \|.*$/mu.exec(t)?.[0];
-
 const host = (
   phase: string | undefined,
   role: "host" | "subagent",
@@ -379,10 +356,6 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
       ),
       plain
     );
-
-    assert.ok(
-      (roleLine(text) ?? "").length > 0 && (roleLine(plain) ?? "").length > 0
-    );
   }
 
   // cost cells keep unpriced units out of the sum
@@ -420,10 +393,10 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         {
           platform: "claude",
           rows: [
-            defined(host)("p1", "host", "alpha", M),
-            defined(host)("p2", "subagent", "beta", M),
-            defined(host)(undefined, "host", "alpha", M / 2),
-            defined(host)("ghost", "host", "beta", M / 2),
+            host("p1", "host", "alpha", M),
+            host("p2", "subagent", "beta", M),
+            host(undefined, "host", "alpha", M / 2),
+            host("ghost", "host", "beta", M / 2),
           ],
         },
       ],
@@ -462,7 +435,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         hostUsages: [
           {
             platform: "claude",
-            rows: [defined(host)("review", "host", "alpha", M)],
+            rows: [host("review", "host", "alpha", M)],
           },
         ],
         invocations: [],
@@ -965,13 +938,35 @@ const phase = (key: string, name: string) => ({
 });
 
 test("cost end to end: mixed-platform facts price in all four locations and survive an oversized report", () => {
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-  const shipped = JSON.parse(
-    fs.readFileSync(path.join(SKILL_ROOT, "references/pricing.json"), "utf-8")
-  );
+  const table = {
+    asOf: "2026-12-16",
+    source: ["https://example.test/pricing"],
+    models: {
+      "claude-haiku-5-5": {
+        rates: { input: 0.1, output: 0.5 },
+        tiers: [
+          { abovePromptTokens: 100_000, rates: { input: 0.5, output: 2.5 } },
+        ],
+      },
+      "claude-sonnet-5-5": { rates: { input: 2, output: 10 } },
+      "gpt-6.1-terra": {
+        rates: { input: 1, output: 5 },
+        tiers: [
+          { abovePromptTokens: 272_000, rates: { input: 2, output: 7.5 } },
+        ],
+      },
+      "gpt-6-luna": {
+        rates: { input: 0.1, output: 0.5 },
+        tiers: [
+          { abovePromptTokens: 272_000, rates: { input: 0.2, output: 0.75 } },
+        ],
+      },
+      "gemini-4-hydrogen": { rates: { input: 1.5, output: 7.5 } },
+    },
+  };
 
   const endPricer = defined(
-    resolvePricing(shipped, {
+    resolvePricing(table, {
       "lmstudio/*": { rates: { input: 0, output: 0 } },
     })
   );
@@ -1747,7 +1742,7 @@ test("phases: a toolkit-only phase shows no cost, and all phases equals the dele
     hostUsages: [
       {
         platform: "claude",
-        rows: [{ ...defined(host)("worktree", "host", "alpha", M) }],
+        rows: [{ ...host("worktree", "host", "alpha", M) }],
       },
     ],
     invocations: [mega("beta", "low", M, { phase: "review" })],
@@ -1865,13 +1860,13 @@ const tierRun = (overrides: Partial<RunFacts> = {}) =>
         platform: "claude",
         rows: [
           {
-            ...defined(host)("plan", "host", "alpha", M),
+            ...host("plan", "host", "alpha", M),
             turns: 4,
             toolCalls: 6,
             toolTurns: 3,
           },
           {
-            ...defined(host)("plan", "subagent", "beta", M),
+            ...host("plan", "subagent", "beta", M),
             turns: 2,
             dispatchRole: "explorer" as const,
           },
@@ -2008,7 +2003,7 @@ test("tier table: the table prints beside the Role table and is left out when on
         hostUsages: [
           {
             platform: "claude",
-            rows: [defined(host)("plan", "host", "alpha", M)],
+            rows: [host("plan", "host", "alpha", M)],
           },
         ],
       }),

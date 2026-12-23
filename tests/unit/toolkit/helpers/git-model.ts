@@ -1836,9 +1836,12 @@ export const gitModel = (ignored: readonly string[] = []) => {
     "--cached",
     "--ita-visible-in-index",
     "--name-only",
+    "--name-status",
     "--raw",
     "--diff-filter=D",
   ]);
+
+  const DIFF_FORMATS = ["--name-only", "--name-status", "--raw"];
 
   // A tree-ish (a commit or a tree) as its path-to-blob map.
   const treeIshOf = (checkout: Checkout, spec: string) => {
@@ -1914,15 +1917,17 @@ export const gitModel = (ignored: readonly string[] = []) => {
     const operands = options.filter((arg) => !arg.startsWith("-"));
     const cached = flags.includes("--cached");
     const raw = flags.includes("--raw");
+    const nameKind = flags.includes("--name-status");
     const deleted = flags.includes("--diff-filter=D");
     const index = indexFile(cwd, env);
 
     if (
       (stop !== -1 && stop !== args.length - 1) ||
       (operands.length < 2 && checkout.unmerged !== undefined) ||
-      (deleted && (raw || !flags.includes("--no-renames"))) ||
+      (deleted && (raw || nameKind || !flags.includes("--no-renames"))) ||
       flags.some((flag) => !DIFF_FLAGS.has(flag)) ||
-      raw === flags.includes("--name-only") ||
+      DIFF_FORMATS.filter((format) => flags.includes(format)).length !== 1 ||
+      (nameKind && !flags.includes("--no-renames")) ||
       (raw && !flags.includes("--no-abbrev")) ||
       (flags.includes("--ita-visible-in-index") && !cached) ||
       operands.length > (cached ? 1 : 2) ||
@@ -1975,6 +1980,24 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
 
     const end = zero ? "\0" : "\n";
+
+    if (nameKind) {
+      const kindOfChange = (name: string) => {
+        if (!before.has(name)) {
+          return "A";
+        }
+
+        return after.has(name) ? "M" : "D";
+      };
+
+      return ok(
+        changed(before, after)
+          .map(
+            (name) => `${kindOfChange(name)}${zero ? "\0" : "\t"}${name}${end}`
+          )
+          .join("")
+      );
+    }
 
     return ok(
       changed(before, after)
