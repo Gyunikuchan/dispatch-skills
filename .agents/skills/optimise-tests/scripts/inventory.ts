@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
 import { FILE_BUDGET_MS } from "../../../../scripts/test-reporter.ts";
+import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type { EventLine, TestLine } from "./timing-reporter.ts";
 
 const COVERAGE_INCLUDE = [
@@ -768,9 +769,6 @@ export const main = (argv: string[]) => {
   return 0;
 };
 
-if (
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === import.meta.filename
-) {
+if (isEntry(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }

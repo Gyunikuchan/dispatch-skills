@@ -9,6 +9,7 @@ import {
   within,
 } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   isPlatformId,
   sessionEnv,
@@ -56,7 +57,6 @@ import {
   reviewRoot,
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
-import { isMain } from "./cli-args.ts";
 import { runEvidenceOf } from "./measure-evidence.ts";
 import type { RunEvidence } from "./measure-evidence.ts";
 
@@ -1848,7 +1848,7 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
   }
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   process.exitCode = runMeasureRuns(process.argv.slice(2), {
     cwd: process.cwd(),
     home: os.homedir(),

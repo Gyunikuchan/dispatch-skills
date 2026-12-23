@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { generateSkillHashes } from "../skills/dispatch/scripts/lib/integrity.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   ACTION_CONTRACTS,
   GENERATED_MARKER,
@@ -11,7 +12,6 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { isMain } from "./cli-args.ts";
 import { pointerErrors } from "./doc-links.ts";
 import { VERBS } from "./reading-size.ts";
 
@@ -484,6 +484,6 @@ const main = async (args: readonly string[]) => {
   }
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

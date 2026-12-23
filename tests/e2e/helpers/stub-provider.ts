@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
+import { isEntry } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { errorCode } from "../../helpers/guards.ts";
 
 export interface Scenario {
@@ -248,11 +248,6 @@ export const stub = async (file: string, args: readonly string[]) => {
   );
 };
 
-if (
-  process.argv[1] !== undefined &&
-  process.argv[1] !== null &&
-  process.argv[1] !== "" &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isEntry(import.meta.url)) {
   await stub(process.argv[2] ?? "", process.argv.slice(3));
 }

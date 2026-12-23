@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import {
   isSharingCode,
@@ -12,6 +13,7 @@ import {
   within,
 } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
+  isEntry,
   renameRetrying,
   writeAtomic,
 } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
@@ -19,6 +21,26 @@ import {
 const coded = (code: string) => Object.assign(new Error(code), { code });
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "fs-ext-"));
+
+test("isEntry matches a launch path through a directory link, and no other file", () => {
+  const root = fs.realpathSync(dir());
+  const real = path.join(root, "real");
+  fs.mkdirSync(real);
+
+  for (const name of ["entry.ts", "other.ts"]) {
+    fs.writeFileSync(path.join(real, name), "");
+  }
+
+  const link = path.join(root, "link");
+  fs.symlinkSync(real, link, "junction");
+
+  const moduleUrl = pathToFileURL(path.join(real, "entry.ts")).href;
+
+  assert.equal(isEntry(moduleUrl, path.join(real, "entry.ts")), true);
+  assert.equal(isEntry(moduleUrl, path.join(link, "entry.ts")), true);
+  assert.equal(isEntry(moduleUrl, path.join(link, "other.ts")), false);
+  assert.equal(isEntry(moduleUrl, ""), false);
+});
 
 test("isSharingRefusal retries Windows sharing codes only on win32; extra codes widen the set", () => {
   for (const code of ["EPERM", "EACCES", "EBUSY"]) {

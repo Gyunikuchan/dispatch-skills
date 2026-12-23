@@ -1,8 +1,16 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { isSharingRefusal, nodeErrorCode } from "./fs-ext.ts";
+
+/** Whether Node started this module as the script, not through an import. */
+// NOTE: Node resolves symlinks for import.meta.url but not argv[1]; compare real paths so symlinked skill installs run.
+export const isEntry = (moduleUrl: string, argvPath = process.argv[1]) =>
+  argvPath !== undefined &&
+  argvPath !== "" &&
+  pathToFileURL(fs.realpathSync(path.resolve(argvPath))).href === moduleUrl;
 
 /** The file's text, or `null` when it is missing; any other read error is rethrown. */
 export const readTextIfPresent = (file: string) => {

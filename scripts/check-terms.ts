@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   CODE_SPAN,
   structuralLines,
 } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import { isMain, toolingRoot } from "./cli-args.ts";
+import { toolingRoot } from "./cli-args.ts";
 
 interface BannedTerm {
   word: string;
@@ -247,7 +248,7 @@ export const checkGlossaryMeanings = (root: string) => {
   return errors;
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   const root = toolingRoot(process.argv.slice(2));
   const errors = [...checkTerms(root), ...checkGlossaryMeanings(root)];
 
