@@ -15,7 +15,6 @@ import { resolveLevel } from "../policy/roster.ts";
 import type { CliDeps } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
-/** The orchestrator for a recorded host, or null when the value is not a PlatformId. */
 export const orchestratorFor = (host: unknown) =>
   typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
 
@@ -67,7 +66,6 @@ export const writeConcurrency = (skillRoot: string) => {
     : DEFAULT_WRITE_CONCURRENCY;
 };
 
-/** A tier entry with the launch line that the host follows. */
 export const withLaunch = <T extends LaunchEntry>(entry: T) => ({
   ...entry,
   launchAs: launchLine(entry.models, entry.effort),

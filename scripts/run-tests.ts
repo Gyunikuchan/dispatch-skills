@@ -52,15 +52,22 @@ export const USAGE =
   "Usage: node scripts/run-tests.ts [--e2e | --file <node --test argument>...]\n";
 
 /** The suite files, largest first: size predicts duration, and the CLI's path order would start the slowest files last and leave them running alone. */
-export const suiteFiles = (patterns: readonly string[]) =>
+const suiteFiles = (patterns: readonly string[]) =>
   fs
     .globSync([...patterns])
     .map((file) => ({ file: path.resolve(file), size: fs.statSync(file).size }))
     .toSorted((a, b) => b.size - a.size)
     .map(({ file }) => file);
 
-/** Puts the direct `git.exe` first in the `PATH` that e2e test processes inherit. */
-const preferDirectGit = () => {
+/** Sets the environment that the test processes inherit: the direct `git.exe` first in `PATH` for e2e, else the compile cache. */
+const prepareEnv = (e2e: boolean) => {
+  // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
+  if (!e2e) {
+    process.env["NODE_COMPILE_CACHE"] ??= path.resolve(COMPILE_CACHE_DIR);
+
+    return;
+  }
+
   const folder = directGitFolder();
 
   if (folder !== undefined) {
@@ -72,13 +79,7 @@ const preferDirectGit = () => {
 /** Runs one suite in-process through `run()`, which keeps the file order that `node --test` would sort. */
 const runSuite = (mode: keyof typeof SUITES) => {
   const { concurrency, patterns } = SUITES[mode];
-
-  // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
-  if (mode === "default") {
-    process.env["NODE_COMPILE_CACHE"] ??= path.resolve(COMPILE_CACHE_DIR);
-  } else {
-    preferDirectGit();
-  }
+  prepareEnv(mode === "--e2e");
 
   const stream = run({
     files: suiteFiles(patterns),
@@ -92,14 +93,6 @@ const runSuite = (mode: keyof typeof SUITES) => {
   Readable.from(reporter(stream)).pipe(process.stdout);
 };
 
-/** The `node` argv of a `--file` run: its arguments as given. */
-export const fileArgv = (rest: readonly string[]) => [
-  "--test",
-  ...TEST_IMPORTS,
-  REPORTER,
-  ...rest,
-];
-
 if (isMain(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
 
@@ -108,23 +101,13 @@ if (isMain(import.meta.url)) {
     await import("../tests/helpers/isolated-temp.ts");
     runSuite(mode ?? "default");
   } else if (mode === "--file") {
-    const e2e = rest.some(isE2eFile);
+    prepareEnv(rest.some(isE2eFile));
 
-    if (e2e) {
-      preferDirectGit();
-    }
-
-    const child = spawnSync(process.execPath, fileArgv(rest), {
-      env: e2e
-        ? process.env
-        : {
-            ...process.env,
-            NODE_COMPILE_CACHE:
-              process.env["NODE_COMPILE_CACHE"] ??
-              path.resolve(COMPILE_CACHE_DIR),
-          },
-      stdio: "inherit",
-    });
+    const child = spawnSync(
+      process.execPath,
+      ["--test", ...TEST_IMPORTS, REPORTER, ...rest],
+      { stdio: "inherit" }
+    );
 
     if (child.error !== undefined) {
       process.stderr.write(`${child.error.message}\n`);

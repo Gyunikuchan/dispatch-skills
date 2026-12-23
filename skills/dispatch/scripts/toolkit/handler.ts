@@ -73,7 +73,13 @@ export interface CliDeps {
   orchestrator: Orchestrator | null;
   liveness: Readonly<Record<string, boolean>>;
   sandboxSupported?: Readonly<Record<string, boolean>>;
-  run: GitDeps["run"];
+  run: (
+    argv: string[],
+    options: Parameters<GitDeps["run"]>[1] & {
+      /** Node's spawn option of this name: `cmd.exe` parses the command line itself. */
+      windowsVerbatimArguments?: true;
+    }
+  ) => ReturnType<GitDeps["run"]>;
   hook?: (point: string) => Promise<void> | void;
   stdout: (line: string) => void;
   env: NodeJS.ProcessEnv;

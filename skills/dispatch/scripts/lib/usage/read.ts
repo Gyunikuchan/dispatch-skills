@@ -102,7 +102,6 @@ export const cacheSplit = (
   }
 };
 
-/** One JSON document, or undefined when it is malformed. */
 const tryJson = (raw: string): JsonValue | undefined => {
   try {
     return parseJson(raw);

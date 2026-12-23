@@ -267,7 +267,6 @@ const rejectionEscalations = (
     }
   );
 
-/** What moved under an integration review since each earlier round. */
 export interface IntegrationMoves {
   /** The paths changed since each earlier round, by round number. */
   changedSince: Readonly<Record<number, readonly string[]>>;

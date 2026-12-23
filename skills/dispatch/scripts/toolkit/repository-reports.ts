@@ -163,7 +163,7 @@ const ranRerun = (saved: SavedRound, next: SavedRound, seq: number) => {
   );
 };
 
-export interface OpenRepositoryReport extends RepositoryComparison {
+interface OpenRepositoryReport extends RepositoryComparison {
   review: string;
   round: number;
   reportSeq: number;

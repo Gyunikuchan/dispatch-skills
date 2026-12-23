@@ -91,7 +91,6 @@ type GateResult =
   | { allowed: true; reason?: never; artifact?: never }
   | { allowed: false; reason: string; artifact?: string };
 
-/** The run level that the ledger holds: the latest `level` record, else the default. */
 export const recordedLevel = (fold: Fold): Level =>
   latest(fold, "level")?.data.level ?? DEFAULT_LEVEL;
 
@@ -204,7 +203,6 @@ export const gate = (
   return { allowed: true };
 };
 
-/** The latest approval that holds a design. */
 export const latestDesignApproval = (fold: Fold) =>
   rowsOf(fold, "approval").findLast((row) => Object.hasOwn(row.data, "design"));
 

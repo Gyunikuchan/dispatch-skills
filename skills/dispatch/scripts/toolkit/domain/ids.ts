@@ -48,7 +48,6 @@ export const incrementId = (ordinal: number) =>
 export const findingId = (round: number, ordinal: number) =>
   `R${round}-F${String(ordinal).padStart(3, "0")}`;
 
-/** The round a finding ID names. */
 export const findingRound = (id: string) =>
   Number(id.slice(1, id.indexOf("-")));
 
@@ -144,7 +143,6 @@ export const isArtifactReviewKind = (
   kind: unknown
 ): kind is "plan" | "design" => kind === "plan" || kind === "design";
 
-/** A plan or design review ID. */
 export const isArtifactReview = (review: string) =>
   isArtifactReviewKind(reviewKindOf(review));
 
@@ -152,7 +150,6 @@ const POSITIVE = "[1-9][0-9]*";
 const PART = "[^:\\s]+";
 const GIT_OBJECT_ID = "[a-f0-9]{40}|[a-f0-9]{64}";
 
-/** A full 40- or 64-hex Git object ID. */
 export const isGitObjectId = whole(GIT_OBJECT_ID);
 
 /** The subject of a ruling on a review finding. The review charset excludes path separators, so a parsed review names a directory inside the session reviews. */
@@ -165,7 +162,6 @@ export const REVIEW_SUBJECT = prefixed(
 export const reviewSubject = (review: string, finding: string) =>
   `${REVIEW_SUBJECT.prefix}${review}:${finding}`;
 
-/** The prefix every ruling subject of one review starts with. */
 export const reviewSubjectPrefix = (review: string) =>
   `${REVIEW_SUBJECT.prefix}${review}:`;
 
@@ -316,7 +312,6 @@ export const INCREMENT_KEY = prefixed(
   `(?<id>${INCREMENT_ID_SOURCE}):(?<phase>seeded|launched|completed|blocked):${POSITIVE}`
 );
 
-/** The prefix of every ledger key about one increment. */
 export const incrementKeyPrefix = (id: string) =>
   `${INCREMENT_KEY.prefix}${id}:`;
 
@@ -348,7 +343,6 @@ const LITE_NOTE_KEY = prefixed(
 export const liteNoteKey = (review: string, round: number, ordinal: number) =>
   `${LITE_NOTE_KEY.prefix}${review}:${round}:${ordinal}`;
 
-/** The prefix of the lite note keys of one review, or of one of its rounds. */
 export const liteNoteKeyPrefix = (review: string, round?: number) =>
   `${LITE_NOTE_KEY.prefix}${review}:${round === undefined ? "" : `${round}:`}`;
 

@@ -1,7 +1,4 @@
-// Prompt template extraction, frame assembly, and fill. Pure: callers
-// pass Markdown they read. Declared variables are the backtick-quoted `<Name>` bullets between the section
-// heading and its first fence; substitution is single-pass over declared names, so undeclared grammar
-// placeholders (`<file>:L<line>`, `<tag>`) pass through and a value's own text is never re-scanned.
+// A template declares its variables as backtick-quoted `<Name>` bullets between the section heading and its first fence. Only declared names are replaced, in one pass, so grammar such as `<file>:L<line>` and the text of a value stay as they are.
 
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
@@ -167,7 +164,6 @@ const VARIABLE_BULLET = /^-\s+`<(?<cap1>[^>]+)>`/u;
 
 // SECTION: Extraction
 
-/** Declared variables and fenced body of one `#… <section>` block. */
 export const extractTemplate = (
   markdown: string,
   section = DEFAULT_SECTION
@@ -295,10 +291,8 @@ const SHARED_FAMILIES = [
   "usability",
 ] as const;
 
-/** One quality-family bullet, `- **family** —`. */
 const FAMILY_LINE = /^- \*\*(?<family>[^*]+)\*\* —/u;
 
-/** The family name of every quality-family bullet in `text`, in order. */
 export const familiesIn = (text: string) =>
   text
     .split("\n")
@@ -392,7 +386,6 @@ const rotateLines = (
   return lines.join("\n");
 };
 
-/** Joined bodies of the consumer's selected quality sections. */
 export const qualityCriteria = (
   markdown: string,
   consumer: QualityConsumer,
@@ -552,7 +545,6 @@ const filterSection = (
   return out.join("\n");
 };
 
-/** Selects the consumer's criteria as the frame's single `quality` slot section. */
 export const qualityBar = (
   markdown: string,
   consumer: QualityConsumer,
@@ -561,11 +553,7 @@ export const qualityBar = (
 ) =>
   `## quality\n\n${qualityCriteria(markdown, consumer, rotation, specStageMarkdown)}`;
 
-/**
- * Fills every `<<slot:NAME>>` of the frame's template with the `## NAME` body of the kind block or a shared
- * kind block; variables are the union of all declarations. A slot without a section, a section without a
- * slot, or a section declared by more than one input throws.
- */
+/** Fills every `<<slot:NAME>>` of the frame with the `## NAME` body of the kind block or a shared block; each slot needs exactly one such section. */
 export const assembleTemplate = (
   frameMarkdown: string,
   kindMarkdown: string,

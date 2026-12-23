@@ -106,7 +106,6 @@ type OptionalKey<F> = {
   [K in keyof F]: F[K] extends OptionalRule<unknown> ? K : never;
 }[keyof F];
 
-/** The data that `fields` accept. */
 type FieldData<F> = {
   [K in Exclude<keyof F, OptionalKey<F>>]: Parsed<F[K]>;
 } & { [K in OptionalKey<F>]?: Parsed<F[K]> };
@@ -631,7 +630,7 @@ const checkRuling = (data: JsonObject, stored: boolean) => {
 };
 
 /** The summary grammar of a user ceiling resolution or coverage decision; the user-only gate runs first. */
-const checkEscalation = (data: JsonObject) => {
+const checkEscalation = ({ data }: Authored) => {
   const { id } = data;
 
   if (data["state"] === "resolved" && CEILING_ID.has(id)) {
@@ -833,9 +832,7 @@ const LEDGER_KINDS = {
 
       return COVERAGE_ID.has(data["id"]) ? "coverage decision" : undefined;
     },
-    after: ({ data }) => {
-      checkEscalation(data);
-    },
+    after: checkEscalation,
     key: "required",
   },
   ruling: {
@@ -848,9 +845,7 @@ const LEDGER_KINDS = {
       fix: optional(string),
       tree: optional(text),
     },
-    check: (data, stored) => {
-      checkRuling(data, stored);
-    },
+    check: checkRuling,
     key: "required",
   },
   note: {
@@ -910,7 +905,6 @@ const LEDGER_KINDS = {
       },
       verification: {
         movesTree: false,
-
         fields: {
           cycle: positive,
           outcome: optional(choice("proved", "partial", "no-op")),
@@ -937,7 +931,6 @@ const LEDGER_KINDS = {
       },
       "verification-brief": {
         movesTree: false,
-
         fields: {
           cycle: positive,
           briefs: listOf(text, "an array of brief paths"),
@@ -945,13 +938,11 @@ const LEDGER_KINDS = {
       },
       "verification-recheck": {
         movesTree: false,
-
         fields: { cycle: positive, head: git, reason: text },
         author: "agent",
       },
       "final-integration": {
         movesTree: false,
-
         fields: {
           head: git,
           checks: commandList,
@@ -962,14 +953,12 @@ const LEDGER_KINDS = {
       "helper-cleanup": {
         movesTree: true,
         head: "commit",
-
         fields: { commit: git, reason: text },
         author: "tool-only",
       },
       "test-cleanup": {
         movesTree: true,
         head: "to",
-
         fields: {
           from: git,
           fromTree: git,
@@ -999,7 +988,6 @@ const LEDGER_KINDS = {
       fix: {
         movesTree: true,
         head: "commit",
-
         fields: { commit: git, reason: text, reviewFix: optional(reviewFix) },
       },
       "sync-started": {
@@ -1013,7 +1001,6 @@ const LEDGER_KINDS = {
       synced: {
         movesTree: true,
         head: "merge",
-
         fields: {
           from: git,
           to: git,
@@ -1028,7 +1015,6 @@ const LEDGER_KINDS = {
       },
       delivered: {
         movesTree: true,
-
         fields: { dest, from: git, source: git, noop: optional(bool) },
       },
       withdrawn: {
@@ -1037,7 +1023,6 @@ const LEDGER_KINDS = {
       },
       committed: {
         movesTree: true,
-
         fields: { commit: git, source: git, differing: optional(array) },
         author: "tool-only",
       },
@@ -1108,7 +1093,6 @@ type StoredPhaseData<K extends PhasedKind, P extends PhaseOf<K>> = PhaseData<
 > &
   (PhaseEntry<K, P> extends { appended: infer A } ? FieldData<A> : unknown);
 
-/** Narrows a record to kind `K`. */
 export const isKind = <R extends { kind: Kind }, K extends Kind>(
   row: R,
   kind: K
@@ -1165,7 +1149,6 @@ export function rowsOf(
   );
 }
 
-/** The newest record of kind `K` in the fold. */
 export const latest = <K extends Kind>(fold: Fold, kind: K) =>
   fold.records.findLast((record) => isKind(record, kind));
 
@@ -1196,7 +1179,6 @@ export const latestEscalations = (records: readonly LedgerRecord[]) => {
   return byId;
 };
 
-/** Escalations whose newest record is `open`. */
 export const openEscalations = (fold: Fold) =>
   [...latestEscalations(fold.records).values()].filter(
     (record) => record.data.state === "open"
@@ -1252,7 +1234,6 @@ const splitFields = ({ fields }: DataContract) => {
   return { required: named(false), optional: named(true) };
 };
 
-/** Returns the data fields, authorship and key rule of every ledger record kind and phase. */
 export const recordSchemas = (): readonly RecordSchema[] =>
   KINDS.map((kind): RecordSchema => {
     const contract = CONTRACTS[kind];

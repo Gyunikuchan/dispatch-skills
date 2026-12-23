@@ -15,7 +15,7 @@ import {
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readRequiredReason } from "./input.ts";
-import { taskIntegrated } from "./integration-state.ts";
+import { integratedTasks } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
@@ -27,7 +27,6 @@ import { isKind, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
 
-/** A stored `writer` record in phase `P`. */
 type WriterRow<P extends PhaseOf<"writer">> = Extract<
   LedgerRecord,
   { kind: "writer"; data: { phase: P } }
@@ -85,7 +84,6 @@ const advance = (launch: Launch, row: LedgerRecord): Launch => {
   return launch;
 };
 
-/** The launches of `task`, oldest first. */
 export const launches = (fold: Fold, task: string) => {
   let rows: Launch[] = [];
 
@@ -146,7 +144,6 @@ interface Observation {
   exists: boolean;
   dirty: boolean;
   head: string;
-  /** Whether the launch left a report file. */
   reported: boolean;
 }
 
@@ -249,7 +246,6 @@ const plannedTask = (ctx: HandlerContext, id: string) => {
   };
 };
 
-/** One writer launch's report file, which `brief render` names for the writer. */
 export const writerReportFile = (
   session: string,
   task: string,
@@ -275,7 +271,6 @@ interface CreateInput {
   id: string;
   section: string;
   rows: Launch[];
-  previous: Launch | undefined;
   withBrief: boolean;
   /** The tier that a new launch record stores; none leaves the plan in charge. */
   tier: Launch["record"]["data"]["tier"];
@@ -486,7 +481,6 @@ export const create = async (
         id,
         section,
         rows,
-        previous,
         withBrief,
         tier: flag ?? previous?.record.data.tier,
         escalates:
@@ -509,8 +503,10 @@ export const create = async (
       }
 
       if (!open) {
+        const integrated = integratedTasks(tx.fold);
+
         const pending = prerequisites.filter(
-          (task) => taskIntegrated(tx.fold, task) === undefined
+          (task) => !integrated.includes(task)
         );
 
         if (pending.length) {
@@ -523,7 +519,7 @@ export const create = async (
         }
       }
 
-      const integration = await ensureIntegration(tx, ctx);
+      const integrationPath = await ensureIntegration(tx, ctx);
 
       if (previous?.state === "submitted") {
         refuse("candidate-pending");
@@ -531,7 +527,7 @@ export const create = async (
 
       return open
         ? await reopen(input, open)
-        : await launchFresh(input, prerequisites, integration.path);
+        : await launchFresh(input, prerequisites, integrationPath);
     }
   );
 

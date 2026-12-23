@@ -3,7 +3,13 @@ import path from "node:path";
 
 import { samePath } from "../lib/fs-ext.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import { gitOk, headBranch, headCommit, listWorktrees } from "./git.ts";
+import {
+  gitOk,
+  headBranch,
+  headCommit,
+  listWorktrees,
+  refCommit,
+} from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   integrationRecord,
@@ -11,7 +17,6 @@ import {
   pendingSync,
 } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
-import { present, textValue } from "./narrow.ts";
 import { refuse, ToolError } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
@@ -36,6 +41,7 @@ export const refuseSyncPending = (fold: Fold) => {
   }
 };
 
+/** The absolute path of the integration checkout; the first call creates the checkout and records it, and a later one restores a missing directory. */
 export const ensureIntegration = async (
   tx: LedgerTransaction,
   ctx: HandlerContext
@@ -46,16 +52,12 @@ export const ensureIntegration = async (
 
   const record = integrationRecord(tx.fold);
 
-  const relative = textValue(
-    record?.data.path ?? `${SESSION_WORKTREES}/integration`
-  );
+  const { path: relative, branch } = record?.data ?? {
+    path: `${SESSION_WORKTREES}/integration`,
+    branch: integrationBranch(manifest.safeSessionId),
+  };
 
   const cwd = path.resolve(session, relative);
-
-  const branch = textValue(
-    record?.data.branch ?? integrationBranch(manifest.safeSessionId)
-  );
-
   const root = manifest.repositoryRoot;
 
   if (record) {
@@ -64,7 +66,7 @@ export const ensureIntegration = async (
       await gitOk(deps, root, ["worktree", "add", cwd, branch]);
     }
 
-    return { path: cwd, branch, record };
+    return cwd;
   }
 
   const caller = await headBranch(deps, root);
@@ -79,23 +81,29 @@ export const ensureIntegration = async (
     (worktree) => worktree.branch === `refs/heads/${branch}`
   );
 
-  let base: string;
-
-  if (adopted) {
-    if (!samePath(adopted.path, cwd)) {
-      throw new ToolError(
-        2,
-        "fault",
-        "Integration branch is registered at another path"
-      );
-    }
-
-    base = await headCommit(deps, cwd);
-  } else {
-    base = await headCommit(deps, root);
-    fs.mkdirSync(path.dirname(cwd), { recursive: true });
-    await gitOk(deps, root, ["worktree", "add", "-b", branch, cwd, base]);
+  if (adopted && !samePath(adopted.path, cwd)) {
+    throw new ToolError(
+      2,
+      "fault",
+      "Integration branch is registered at another path"
+    );
   }
+
+  if (!adopted) {
+    // NOTE: Git keeps the branch of a `worktree add -b` whose checkout failed, and `-b` refuses an existing branch.
+    const kept = await refCommit(deps, root, `refs/heads/${branch}`);
+
+    fs.mkdirSync(path.dirname(cwd), { recursive: true });
+    await gitOk(deps, root, [
+      "worktree",
+      "add",
+      ...(kept === undefined
+        ? ["-b", branch, cwd, await headCommit(deps, root)]
+        : [cwd, branch]),
+    ]);
+  }
+
+  const base = await headCommit(deps, cwd);
 
   await tx.append({
     kind: "integrate",
@@ -109,12 +117,5 @@ export const ensureIntegration = async (
     },
   });
 
-  return {
-    path: cwd,
-    branch,
-    record: present(
-      integrationRecord(tx.fold),
-      "the opened integration record"
-    ),
-  };
+  return cwd;
 };

@@ -33,9 +33,6 @@ const UNCONFIGURED =
 const ROLE_BLOCK =
   /<!--[ \t]*role:[ \t]*(?<roles>[^\r\n]*?)[ \t]*-->\r?\n(?<body>[\s\S]*?)<!--[ \t]*\/role:[ \t]*\k<roles>[ \t]*-->\r?\n?/gu;
 
-const isRole = (value: string): value is DispatchRulesRole =>
-  DISPATCH_RULES_ROLES.some((role) => role === value);
-
 const listsRole = (roles: string, role: DispatchRulesRole) =>
   roles.split(",").some((listed) => listed.trim() === role);
 
@@ -107,14 +104,6 @@ const sourceSection = (
 /** The role- and platform-filtered dispatch rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
 export const renderDispatchRules = (input: DispatchRulesInput) => {
   const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
-
-  if (!isRole(role)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `Unknown dispatch-rules role ${String(role)}; expected one of ${DISPATCH_RULES_ROLES.join(", ")}`
-    );
-  }
 
   const references = path.join(skillRoot, "references");
   const templates = path.join(references, "templates");

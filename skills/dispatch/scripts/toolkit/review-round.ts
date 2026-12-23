@@ -111,12 +111,10 @@ import {
   rulingsTemplate,
 } from "./review-findings.ts";
 import {
-  blockedNotice,
-  blockedStateFor,
+  blockedReport,
   hotUnitsNotice,
   userDecisions,
 } from "./review-notices.ts";
-import type { BlockedState } from "./review-notices.ts";
 import {
   diffPacket,
   inputDiff,
@@ -211,7 +209,7 @@ const reviewWarning = async (
 type Rejections = ReturnType<typeof loadRejections>;
 
 /** One `review run` call's reads. The ledger fold and the rejection states reload once `MAX(seq)` moves; templates never change during a call. A cached fold is read-only: no caller mutates it or hands it to a ledger write, which folds its own copy. */
-export interface ReviewCache {
+interface ReviewCache {
   template: (file: string) => string;
   fold: () => Fold;
   rejections: () => Rejections;
@@ -346,14 +344,6 @@ const isPending = (value: unknown): value is Finalized =>
 const readPending = ({ pendingFile }: RoundView) =>
   valueOrRefuse(readStoredAs(pendingFile, isPending));
 
-const publicBlocked = (state: BlockedState) =>
-  state.blocked.map(({ slot, platform, model, reason }) => ({
-    slot,
-    platform,
-    model,
-    reason,
-  }));
-
 // SECTION: Admission
 
 // The empty quote fails validation until the user's own words fill it.
@@ -397,7 +387,6 @@ const admit = async (env: ReviewRoundEnv) => {
     } as const;
   }
 
-  // An incomplete round is reused before the ceiling checks; the round-cap predicate still applies.
   // An open ceiling keeps its resolution skeleton on every later refusal.
   if (admitted.state === "escalation-open") {
     refuse(
@@ -613,9 +602,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
 
   const previous = latestSubstantive(view);
 
-  // A rerun note admits its named round + 1 at whole-target scope with every
-  // logical target of the named round on its current route. Earlier findings stay
-  // in `earlier`; the next round uses normal targets.
+  // A rerun decision repeats every logical slot of the round that it names, once.
   if (isRerunRound(view)) {
     const logical =
       previous?.metadata.roster.filter((slot) => !slot.reserve) ?? [];
@@ -624,10 +611,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
       return { targets: logical, narrowed: false };
     }
 
-    // An all-failed named round has no findings and no confirmation
-    // round: its saved round.json keeps the roster for the same
-    // whole-target rerun, and its failed report stays open until that
-    // rerun finalizes.
+    // An all-failed round has no findings, so only its round.json names the roster to rerun.
     const failedRound = readRound(reviewRoundDirectory(directory, n - 1));
 
     const failedLogical =
@@ -799,7 +783,6 @@ const REREVIEW_LABELS = {
   confirmation: "confirmation-only",
 } as const satisfies Record<Exclude<RoundMode, "full">, string>;
 
-/** What changed since round n - 1: code names the given paths, a document its changed headings; "" when no heading changed. */
 const changedSincePrevious = (
   { env: { kind, directory }, n }: RoundView,
   captured: Capture,
@@ -822,7 +805,6 @@ const changedSincePrevious = (
   return headings.length ? `changed: ${headings.join(", ")}` : "";
 };
 
-/** The scope line of a round: its mode, then what it compares. */
 const scopeText = async (
   view: RoundView,
   mode: RoundMode,
@@ -841,7 +823,6 @@ const scopeText = async (
       ? "Full review"
       : `Re-review round ${n} (${REREVIEW_LABELS[mode]})`;
 
-  // The first round of a document has nothing to compare with.
   if (n === 1 && kind !== "code") {
     return head;
   }
@@ -962,7 +943,6 @@ const startGeneration = async (
     return saved;
   };
 
-  // A confirmation round staffs only the source slots of its requests.
   const staffed = mode === "confirmation" ? [] : [...targets];
 
   for (const source of requests.flatMap((request) => request.sourceSlots)) {
@@ -1050,7 +1030,6 @@ const startGeneration = async (
     value.interRound = {
       diff: since.text,
       accepted: acceptedSince.map(({ id, locus }) => ({ id, locus })),
-      // A confirmation prompt shows no lookups.
       ...(mode !== "confirmation" &&
         (await reviewerLookups({
           ...(kind === "plan" &&
@@ -1155,6 +1134,7 @@ const supersede = async (
     fs.rmSync(pendingFile, { force: true });
   }
 
+  // The carried baseline also lists the target's own change, which the orchestrator explains.
   carryCheckoutBaseline(dir, previousGeneration);
   roundState.round = await startGeneration(
     view,
@@ -1162,8 +1142,6 @@ const supersede = async (
     previousGeneration + 1,
     captured
   );
-  // A change made before target movement reaches a later compare: a carried
-  // baseline also lists the target's own change, which the orchestrator explains.
 };
 
 /** Supersedes the round and refuses when the target or a ruling moved since it started; returns the capture that still matches. */
@@ -1334,7 +1312,6 @@ const roundInputs = (
 
 // SECTION: Fan-out
 
-/** The chosen round and what every later phase reports with it. */
 interface RoundLaunch {
   round: Round;
   current: Capture;
@@ -1505,8 +1482,7 @@ const fanOutRound = async (
     // The runner falls back to `${logPath}.spill.md`.
   }
 
-  // A call that launches no voice, runs no CLI and consumes no reply reuses
-  // the pre-fan-out capture: nothing ran that could move the target.
+  // When no voice ran, nothing could move the target, so the earlier capture still holds.
   const fingerprintBefore = fanoutFingerprint(fanoutDir);
 
   const wrapUp = resolveWrapUp(ctx.phases[reviewPhase(kind)], round.level);
@@ -1557,10 +1533,7 @@ const fanOutRound = async (
   const native = replies.filter((reply) => reply.state === "native");
 
   if (native.length) {
-    // A round that returns a native descriptor saves a baseline of each
-    // compared directory before native launch, keeping any existing file.
-    // Every native descriptor triggers the change check, including
-    // native-only voices, which run under the same role write scope.
+    // A native voice can write to the checkout, so its baseline must exist before the host launches it.
     const { dirs: baselineDirs } = comparedDirsFor(
       session,
       manifest.repositoryRoot,
@@ -1577,9 +1550,7 @@ const fanOutRound = async (
       deps
     );
 
-    const state = blockedStateFor(directory, n);
-    const notice = blockedNotice(state.blocked, state.blockers);
-
+    const blocked = blockedReport(directory, n);
     const wave = cliWaveState(fanoutDir);
     const fallbacks = fallbacksOf(fanoutDir);
 
@@ -1596,15 +1567,14 @@ const fanOutRound = async (
           ...(wave !== undefined && { cliWave: wave }),
           ...(fallbacks.length && { fallbacks }),
           ...(ignoredFailureReports.length && { ignoredFailureReports }),
-          ...(state.blocked.length && { blocked: publicBlocked(state) }),
-          ...(state.blockers.length && { blockers: state.blockers }),
+          ...blocked.fields,
           ...(round.underfill && { underfill: round.underfill }),
         },
         summary: summaryWithItems(
           `${warningPrefix}review ${review}: ${nativePendingNote(
             native.length,
             wave
-          )}${notice ? `; ${notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
+          )}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
           nativeSummaryItems(native)
         ),
       },
@@ -1639,9 +1609,7 @@ const settleRound = async (
 
   const { round, ignoredFailureReports } = launch;
 
-  // A capture or compare failure never blocks finalization: it keeps all
-  // replies and reports repositoryCheck. Runs after the existing same check,
-  // so target-moved wins.
+  // A failed compare never blocks finalization, because that would lose the replies.
   const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
     session,
     manifest.repositoryRoot,
@@ -1668,8 +1636,7 @@ const settleRound = async (
     round.coverage !== "open" &&
     !(review === INTEGRATION_REVIEW && round.mode === "narrowed")
   ) {
-    const state = blockedStateFor(directory, n);
-    const notice = blockedNotice(state.blocked, state.blockers);
+    const { notice } = blockedReport(directory, n);
 
     const ignoredSuffix = ignoredFailureReports.length
       ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
@@ -1844,8 +1811,7 @@ const roundResult = (
       })
     : null;
 
-  const state = blockedStateFor(directory, n);
-  const blockedSummary = blockedNotice(state.blocked, state.blockers);
+  const blocked = blockedReport(directory, n);
 
   const fallbacks = fallbacksOf(
     reviewGenerationDirectory(dir, round.generation)
@@ -1878,7 +1844,7 @@ const roundResult = (
 
   const countsHead = `${warningPrefix}review ${summaryReview}${
     countsAndFiles
-  }${blockedSummary ? `; ${blockedSummary}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
+  }${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
     replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
   }`;
 
@@ -1920,8 +1886,7 @@ const roundResult = (
           ...(typeof findingsSectionReason === "string" &&
             findingsSectionReason !== "" && { findingsSectionReason }),
         }),
-      ...(state.blocked.length && { blocked: publicBlocked(state) }),
-      ...(state.blockers.length && { blockers: state.blockers }),
+      ...blocked.fields,
       ...(fallbacks.length && { fallbacks }),
       ...(round.underfill && { underfill: round.underfill }),
       // The summary is bounded, so only this list names every marked finding.

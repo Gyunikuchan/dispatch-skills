@@ -551,10 +551,10 @@ test("opencode delegate drops the usage of an unrecorded step read with any othe
   }
 });
 
-test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_at as incomplete on resume and complete when fresh", () => {
-  const appDataDir = "/home/.gemini/antigravity-cli";
-  const transcript = `${appDataDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`;
-  const dbFile = `${appDataDir}/conversations/sess-1.db`;
+test("agy delegate reads mode-profile storeDir and treats wholeSecond created_at as incomplete on resume and complete when fresh", () => {
+  const storeDir = "/home/.gemini/antigravity-cli";
+  const transcript = `${storeDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`;
+  const dbFile = `${storeDir}/conversations/sess-1.db`;
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
   const endMs = Date.parse("2026-11-14T08:00:20.000Z");
 
@@ -586,7 +586,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
   const resumedWhole = readDelegateSession(
     baseQuery({
       platform: "agy",
-      appDataDir,
+      storeDir,
       startMs,
       endMs,
       resumed: true,
@@ -599,7 +599,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
   const freshWhole = readDelegateSession(
     baseQuery({
       platform: "agy",
-      appDataDir,
+      storeDir,
       startMs,
       endMs,
       resumed: false,
@@ -633,7 +633,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
     readDelegateSession(
       baseQuery({
         platform: "agy",
-        appDataDir,
+        storeDir,
         startMs,
         endMs,
         resumed: false,
@@ -1021,11 +1021,11 @@ test("readDelegateSession counts a Claude advisor call as its own model without 
 });
 
 test("agy delegate usage bills thinking tokens as part of output", () => {
-  const appDataDir = "/home/.gemini/antigravity-cli";
+  const storeDir = "/home/.gemini/antigravity-cli";
 
   const fs = {
     ...usageFs({
-      [`${appDataDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`]:
+      [`${storeDir}/brain/sess-1/.system_generated/logs/transcript.jsonl`]:
         lines({
           step_index: 1,
           type: "PLANNER_RESPONSE",
@@ -1033,7 +1033,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
           input_tokens: 0,
           output_tokens: 310,
         }),
-      [`${appDataDir}/conversations/sess-1.db`]: Buffer.from("sqlite"),
+      [`${storeDir}/conversations/sess-1.db`]: Buffer.from("sqlite"),
     }),
     readDb: agyDb(() => [
       buildGenMetadataBlob({
@@ -1048,7 +1048,7 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
   };
 
   const usage = defined(
-    usageOf(readDelegateSession(baseQuery({ platform: "agy", appDataDir, fs })))
+    usageOf(readDelegateSession(baseQuery({ platform: "agy", storeDir, fs })))
   );
 
   const pricer = defined(

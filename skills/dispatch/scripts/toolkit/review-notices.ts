@@ -22,11 +22,6 @@ interface BlockerEntry {
   rounds: [number, number];
 }
 
-export interface BlockedState {
-  blocked: BlockedEntry[];
-  blockers: BlockerEntry[];
-}
-
 // Leaves the summary room for counts and at least one finding.
 const BLOCKED_NOTICE_BYTES = 400;
 
@@ -96,7 +91,7 @@ const blockersFor = (
 };
 
 /** Blockers first, then blocked attempts, within the summary budget; the result keeps every entry. */
-export const blockedNotice = (
+const blockedNotice = (
   blocked: readonly BlockedEntry[],
   blockers: readonly BlockerEntry[]
 ) => {
@@ -136,7 +131,6 @@ const listed = (all: readonly string[], shown: number, pointer: string) =>
     ? ""
     : `${shown ? ", " : ""}+${all.length - shown} more in findings.json ${pointer}`);
 
-// Drops names until the text fits `room`; the text at zero names stays.
 const fitNames = (
   count: number,
   text: (shown: number) => string,
@@ -237,8 +231,23 @@ export const userDecisions = (
   });
 };
 
-export const blockedStateFor = (directory: string, number: number) => {
+/** The round's blocked attempts as summary text and as reply fields. */
+export const blockedReport = (directory: string, number: number) => {
   const blocked = blockedEntries(directory, number);
+  const blockers = blockersFor(directory, number, blocked);
 
-  return { blocked, blockers: blockersFor(directory, number, blocked) };
+  return {
+    notice: blockedNotice(blocked, blockers),
+    fields: {
+      ...(blocked.length && {
+        blocked: blocked.map(({ slot, platform, model, reason }) => ({
+          slot,
+          platform,
+          model,
+          reason,
+        })),
+      }),
+      ...(blockers.length && { blockers }),
+    },
+  };
 };

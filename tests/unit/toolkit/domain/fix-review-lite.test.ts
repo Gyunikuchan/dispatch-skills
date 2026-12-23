@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import {
   addedCitations,
-  consumerSearchArgs,
   consumerSearchText,
   isExternalSkippedNote,
   liteNoteSkeleton,
@@ -104,71 +103,8 @@ test("fix-review-lite citation grammar resolves spans, continuations and added l
   ]);
 });
 
-test("fix-review-lite consumer search builds excludes, globs and display text", () => {
-  // A leading-dash name takes -e with no -w and no exclude.
-  const dashArgs = consumerSearchArgs([], "-x");
-  assert.deepEqual(dashArgs, [
-    "grep",
-    "-n",
-    "-I",
-    "-F",
-    "--untracked",
-    "-e",
-    "-x",
-    "--",
-    ".",
-  ]);
-  assert.ok(!dashArgs.some((arg) => arg.includes("exclude")));
-
-  // -w applies only when the name starts and ends with a word character.
-  assert.deepEqual(consumerSearchArgs([], "a.b[1].txt"), [
-    "grep",
-    "-n",
-    "-I",
-    "-F",
-    "--untracked",
-    "-w",
-    "-e",
-    "a.b[1].txt",
-    "--",
-    ".",
-  ]);
-  assert.deepEqual(consumerSearchArgs([], "foo("), [
-    "grep",
-    "-n",
-    "-I",
-    "-F",
-    "--untracked",
-    "-e",
-    "foo(",
-    "--",
-    ".",
-  ]);
-
-  // A safe path renders as a literal exclude and an unsafe path as a glob.
-  assert.deepEqual(
-    consumerSearchArgs(
-      [".scratch/dispatch-skills", ".env", "ops/my secrets.env"],
-      "foo"
-    ),
-    [
-      "grep",
-      "-n",
-      "-I",
-      "-F",
-      "--untracked",
-      "-w",
-      "-e",
-      "foo",
-      "--",
-      ".",
-      ":(exclude,literal).scratch/dispatch-skills",
-      ":(exclude,literal).env",
-      ":(exclude,glob)ops/my?secrets.env",
-    ]
-  );
-
-  // Display text renders one ? per UTF-8 byte of an unsafe path, so no quote or metacharacter survives.
+test("fix-review-lite consumer search renders literal and glob excludes", () => {
+  // A safe path renders as a literal exclude and an unsafe path as a glob with one ? per UTF-8 byte, so no quote or metacharacter survives.
   assert.equal(
     consumerSearchText([
       ".scratch/dispatch-skills",

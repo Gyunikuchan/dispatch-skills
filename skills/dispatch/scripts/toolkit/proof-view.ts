@@ -81,7 +81,6 @@ export const storedConcernSubjects = (fold: Fold) =>
 
 const RULING_CHOICES = `${RULINGS.slice(0, -1).join(", ")} or ${RULINGS.at(-1)}`;
 
-/** The warning for a `concern:` ruling whose subject is outside `stored`. */
 export const danglingConcernWarning = (
   stored: ReadonlySet<string>,
   subject: string
@@ -96,7 +95,6 @@ const invalidConcernRulingWarning = (subject: string, ruling: string) =>
     ? null
     : `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`;
 
-/** The warning for a readable spec that lists no REQ. */
 export const noReqListWarning = (spec: string) =>
   `spec ${spec} has no readable REQ list; REQ gaps not computed`;
 
@@ -200,7 +198,6 @@ export const proofWarnings = (fold: Fold, target: VerificationTarget) => {
 
 // SECTION: View
 
-/** The proof of one target; undefined without a verification record. */
 export const proofView = (
   fold: Fold,
   target: VerificationTarget

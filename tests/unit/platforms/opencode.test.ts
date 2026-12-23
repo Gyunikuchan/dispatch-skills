@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { effectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import {
+  acquireGpuLock,
+  effectiveOpencodeLaunch,
+} from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import {
   opencode,
   prepareOpencode,
@@ -965,4 +970,36 @@ test("step event classification recognizes only top-level step events", () => {
   assert.equal(opencode.stepEvent?.('{"type":"step_finish"}'), "step-end");
   assert.equal(opencode.stepEvent?.('{"type":"text"}'), null);
   assert.equal(opencode.stepEvent?.("invalid"), null);
+});
+
+const gpuLockOf = (pid: number, host = os.hostname()) =>
+  JSON.stringify({ host, pid, token: "held" });
+
+test("the GPU lock replaces the lock of a dead process, waits for a live one and refuses an owner that it cannot check", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-lock-"));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const file = path.join(dir, "gpu.lock");
+
+  fs.writeFileSync(file, gpuLockOf(2_147_483_646));
+  const release = await acquireGpuLock(0, file);
+  assert.match(
+    fs.readFileSync(file, "utf-8"),
+    new RegExp(`"pid":${process.pid},`, "u")
+  );
+  await assert.rejects(acquireGpuLock(0, file), {
+    message: "gpu-lock-timeout",
+  });
+  await release();
+  assert.deepEqual(fs.readdirSync(dir), []);
+
+  for (const saved of [gpuLockOf(process.pid, "another-host"), "{}", "null"]) {
+    fs.writeFileSync(file, saved);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the cases share one lock file.
+    await assert.rejects(acquireGpuLock(0, file), {
+      message: "gpu-lock-foreign-or-unverifiable",
+    });
+    assert.equal(fs.readFileSync(file, "utf-8"), saved);
+  }
 });

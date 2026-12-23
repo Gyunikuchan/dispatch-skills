@@ -6,7 +6,7 @@ import {
   parseBlockedReply,
 } from "../domain/blocker.ts";
 import type { CliDeps, NativeFailure } from "../handler.ts";
-import { attemptSlot } from "./store.ts";
+import { attemptSlot, firstModelOf } from "./store.ts";
 import type {
   BlockedAttempt,
   FailedOutcome,
@@ -55,12 +55,6 @@ export type Step =
   | { do: "run" }
   /** A failure from an earlier call gets one more voice, once no native voice is open. */
   | { do: "retry"; failed: FailedOutcome };
-
-export const firstModelOf = ({
-  model,
-}: {
-  model?: string | readonly string[] | undefined;
-}) => (typeof model === "string" ? model : (model?.[0] ?? null));
 
 const reportEnd = (native: NativeOutcome, report: NativeFailure) => {
   // Only the exact marker is the protocol; any other casing is a refusal in the reporter's own words.

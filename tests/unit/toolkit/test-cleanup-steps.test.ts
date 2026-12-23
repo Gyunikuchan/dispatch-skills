@@ -181,3 +181,25 @@ for (const { title, payload, args, edit, recorded, header } of [
     }
   });
 }
+
+test("a cleanup of a commit that Git no longer holds is no checkpoint, and a Git fault is no answer", async () => {
+  const r = await integrated();
+
+  try {
+    await commit(r, zeroCounts);
+    assert.equal(await hasCheckpoint(r), true);
+
+    r.git.fail((args) => args[0] === "merge-base", {
+      exit: 128,
+      stderr: "fatal: from merge-base",
+    });
+    await assert.rejects(hasCheckpoint(r), /fatal: from merge-base/u);
+
+    r.git.fail((args) => args.some((arg) => arg.endsWith("^{commit}")), {
+      exit: 1,
+    });
+    assert.equal(await hasCheckpoint(r), false);
+  } finally {
+    r.cleanup();
+  }
+});

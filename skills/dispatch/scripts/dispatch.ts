@@ -65,11 +65,9 @@ const printHelp = (heading: string, deps: CliDeps) => {
   return 0;
 };
 
-// The ambiguity refusal lists at most this many candidates within this many JSON bytes.
 const CANDIDATE_LIMIT = 5;
 const CANDIDATE_MAX_BYTES = 1024;
 
-/** The reply and exit code of a failed `session` command. */
 const sessionFailure = (error: unknown, argv: readonly string[]) => {
   if (error instanceof AmbiguousSessionIdentityError) {
     const candidates: string[] = [];

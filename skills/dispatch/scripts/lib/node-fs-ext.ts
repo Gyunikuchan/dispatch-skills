@@ -76,7 +76,6 @@ export const writeAtomic = (file: string, text: string) => {
   }
 };
 
-/** Writes `value` as one JSON line, whole or not at all. */
 export const writeJsonAtomic = (file: string, value: unknown) => {
   writeAtomic(file, `${JSON.stringify(value)}\n`);
 };

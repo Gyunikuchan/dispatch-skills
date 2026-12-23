@@ -8,11 +8,11 @@ import type { ReadFile } from "./config.ts";
 import { isRecord } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
-import { BAND_EDGES, OTHER_KEY } from "./usage/bands.ts";
+import { BAND_EDGES, OTHER_KEY, promptOf } from "./usage/bands.ts";
 import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
 import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
 
-// SECTION: Types
+// SECTION: Price of one usage
 
 /** The tier options that give the low and the high total; the parts come from them, so they add up to the totals. Null when an option has no rate. */
 const extremes = <T extends { low: number; high: number }>(
@@ -33,7 +33,6 @@ const extremes = <T extends { low: number; high: number }>(
   return cheapest && dearest ? { cheapest, dearest } : null;
 };
 
-/** USD per 1M tokens. */
 const priceUsage = (
   matched: MatchedRate | undefined,
   usage: Counters & { bands?: Bands },
@@ -53,7 +52,7 @@ const priceUsage = (
   const spans: { c: Counters; first: number; last: number }[] = [];
 
   for (const [i, band] of BANDS.entries()) {
-    const c = usage?.bands?.[band];
+    const c = usage.bands?.[band];
 
     if (c) {
       const lower = BAND_EDGES[i - 1];
@@ -67,9 +66,9 @@ const priceUsage = (
 
   if (!spans.length) {
     spans.push({
-      c: usage ?? NONE,
+      c: usage,
       first: 0,
-      last: tierAt(active, promptOf(usage ?? NONE)),
+      last: tierAt(active, promptOf(usage)),
     });
   }
 
@@ -122,6 +121,9 @@ const priceUsage = (
     : unpriced();
 };
 
+// SECTION: Types
+
+/** USD per 1M tokens. */
 interface Rates {
   input: number;
   output: number;
@@ -153,7 +155,7 @@ export type CostReason =
   | "tier unknown"
   | "cache TTL unknown";
 
-export interface AppliedRateBasis {
+interface AppliedRateBasis {
   origin: "shipped" | "override";
   match: "qualified" | "wildcard" | "generic";
   effectiveDay: string | null;
@@ -354,7 +356,6 @@ const periodsProblem = (periods: unknown): string | undefined => {
   return undefined;
 };
 
-/** The first reason an entry is invalid, or undefined when it is valid. */
 const entryProblem = (entry: unknown) => {
   if (!isRecord(entry)) {
     return "not an object";
@@ -378,7 +379,6 @@ const entryProblem = (entry: unknown) => {
 const isPriceEntry = (entry: unknown): entry is PriceEntry =>
   entryProblem(entry) === undefined;
 
-/** One message per malformed override entry, naming the key and the reason. */
 export const pricingProblems = (override: unknown) => {
   if (override === undefined) {
     return [];
@@ -550,7 +550,6 @@ export const loadPricing = (
 // SECTION: Pricing
 
 const MTOK = 1_000_000;
-const NONE: Counters = { input: 0, output: 0 };
 
 const unpriced = () => ({
   low: 0,
@@ -561,9 +560,6 @@ const unpriced = () => ({
 
 const tokens = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
-
-const promptOf = (c: Counters) =>
-  tokens(c.input) + tokens(c.cacheRead) + tokens(c.cacheWrite);
 
 interface RateSet {
   rates: Rates;

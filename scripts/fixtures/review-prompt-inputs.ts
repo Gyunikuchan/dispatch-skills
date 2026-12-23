@@ -1,6 +1,6 @@
 // Fixed review-prompt inputs per review kind: the brief fixture renders take scope and task summary; the prompt unit tests take every field.
 
-export type ReviewPromptKind = "code" | "design" | "plan";
+type ReviewPromptKind = "code" | "design" | "plan";
 
 const shared = {
   "Review Scope": "Full review",

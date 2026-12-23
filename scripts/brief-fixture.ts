@@ -103,7 +103,7 @@ const loadToolkit = async () => {
   return { cli, session, ids, state, prompt, prompts, ledger };
 };
 
-export type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
+type Toolkit = Awaited<ReturnType<typeof loadToolkit>>;
 
 /** Git answers for the test-cleanup, fix-review-lite and verifier renders: a HEAD past the opening base, a clean working tree, one changed test path and the fixed plan diff. */
 const fixtureGit: GitDeps["run"] = async (argv) => {
@@ -169,7 +169,7 @@ export const toolkitValues = (value: unknown) => [
 
 // SECTION: Portable text
 
-export interface PathRoot {
+interface PathRoot {
   root: string;
   placeholder: string;
 }
@@ -215,7 +215,7 @@ const tag = (root: string, placeholder: string): PathRoot[] =>
 
 // SECTION: Sessions
 
-export interface Layout {
+interface Layout {
   skillRoot: string;
   repo: string;
   session: string;
@@ -378,7 +378,7 @@ const seedDesignSession = (layout: Layout, kit: Toolkit) => {
 
 // SECTION: Renders
 
-export type BriefRunner = (
+type BriefRunner = (
   argv: readonly string[],
   key: "path" | "briefPath",
   session?: string

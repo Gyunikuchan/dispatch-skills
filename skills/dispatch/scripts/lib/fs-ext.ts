@@ -24,7 +24,6 @@ export const within = (root: string, candidate: string) => {
   );
 };
 
-/** Whether `candidate` sits under `root` and is not `root` itself. */
 export const strictlyWithin = (root: string, candidate: string) =>
   path.relative(root, candidate) !== "" && within(root, candidate);
 
