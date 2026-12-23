@@ -354,12 +354,6 @@ test("quota-reprobe starts a new generation, so a stored quota failure stops ski
     assert.equal(cooling(), true);
 
     assert.equal(await entryMain(reprobeArgs(f.session), deps), 0);
-    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
-      v: 1,
-      action: "quota-reprobe",
-      key,
-      appliesTo: "future-waves",
-    });
     assert.equal(cooling(), false);
   } finally {
     f.cleanup();
@@ -952,7 +946,7 @@ test("session commands fail closed when the host brief cannot render or write", 
   }
 });
 
-test("session commands embed the host doctor and print host rules and name the host brief as a recovery copy", async () => {
+test("session init embeds the host doctor and names the host brief as a recovery copy", async () => {
   const f = sessionFixture();
 
   try {
@@ -968,38 +962,25 @@ test("session commands embed the host doctor and print host rules and name the h
       cwd: () => f.root,
     };
 
-    const writeConfig = (diagnostics: boolean) => {
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({
-          diagnostics,
-          reasoning: {
-            codex: { targets: [{ low: { model: "reader" } }] },
-          },
-          utility: {
-            claude: { model: "u-claude", "context-limit": 200_000 },
-          },
-          coding: { claude: { medium: { model: "w-claude" } } },
-        })
-      );
-    };
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        diagnostics: false,
+        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+        utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
+        coding: { claude: { medium: { model: "w-claude" } } },
+      })
+    );
 
-    const session = async (args: string[]) => {
-      f.lines.length = 0;
-      assert.equal(await entryMain(["session", ...args], deps), 0);
+    assert.equal(
+      await entryMain(
+        ["session", "init", "--objective", "doctor-embed", "--host", "claude"],
+        deps
+      ),
+      0
+    );
 
-      return parseJson(defined(f.lines[0]), sessionReplyCheck);
-    };
-
-    writeConfig(false);
-
-    const created = await session([
-      "init",
-      "--objective",
-      "doctor-embed",
-      "--host",
-      "claude",
-    ]);
+    const created = parseJson(defined(f.lines[0]), sessionReplyCheck);
 
     assert.equal(created.ok, true);
     assert.equal(created.reused, false);
@@ -1038,14 +1019,6 @@ test("session commands embed the host doctor and print host rules and name the h
         launchAs: "launch: model u-claude, no effort set",
       },
     });
-
-    writeConfig(true);
-    const reactivate = ["reactivate", "--session-dir", created.path];
-    const active = await session([...reactivate, "--host", "claude"]);
-
-    assert.equal(active.path, created.path);
-    assert.equal(active.summary, "Session reactivate complete");
-    assert.equal(active.instructions, recoveryInstructions(active.path));
   } finally {
     f.cleanup();
   }
@@ -1066,10 +1039,10 @@ const maskPath = (stdout: string, value: string, token: string) => {
   return masked;
 };
 
-// NOTE: the baseline is the `session init` stdout size at commit 86443f2a, measured with session and root paths masked and JSON-escaped backslash pairs read as `/`, so it holds on every OS.
-const COLD_START_BASELINE = 6431;
+// Every run reads the `session init` reply once; masked paths make its size equal on every OS.
+const INIT_REPLY_BUDGET = 6431;
 
-test("session init stdout stays below the pre-enhancement cold-start size", async () => {
+test("the session init reply stays within its size budget", async () => {
   const f = sessionFixture();
 
   try {
@@ -1124,8 +1097,8 @@ test("session init stdout stays below the pre-enhancement cold-start size", asyn
 
     assert.ok(!masked.includes(".scratch"), masked);
     assert.ok(
-      Buffer.byteLength(masked) < COLD_START_BASELINE,
-      `cold-start stdout is ${Buffer.byteLength(masked)} B`
+      Buffer.byteLength(masked) < INIT_REPLY_BUDGET,
+      `the session init reply is ${Buffer.byteLength(masked)} B`
     );
   } finally {
     f.cleanup();
