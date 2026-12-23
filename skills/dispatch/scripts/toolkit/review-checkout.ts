@@ -589,7 +589,7 @@ const generationLaunchedNative = (dir: string, generation: number) => {
 
 const taskWorktreeOf = (session: string, task: string) => {
   const launch = launches(foldLedger(session), task).findLast(
-    (entry) => entry.finished
+    (entry) => "finished" in entry
   );
 
   return launch?.record.data.path;

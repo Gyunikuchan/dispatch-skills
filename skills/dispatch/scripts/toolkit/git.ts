@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,7 +9,6 @@ import {
 } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { hostOsOf } from "../lib/platform.ts";
-import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "./output.ts";
 
 export interface GitResult {
@@ -380,8 +378,8 @@ export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
       "diff-tree",
       "--no-commit-id",
       "--name-only",
-      "-r",
       "--no-renames",
+      "-r",
       "-z",
       commit,
     ],
@@ -436,21 +434,6 @@ export const isClean = async (deps: GitDeps, cwd: string) => {
   );
 
   return status === "";
-};
-
-export const testedTree = async (
-  deps: GitDeps,
-  session: string,
-  cwd: string
-) => {
-  const index = statePath(session, "tmp", `${randomUUID()}.index`);
-
-  return await withTempIndex(index, async (env) => {
-    await gitOk(deps, cwd, ["read-tree", "HEAD"], env);
-    await gitOk(deps, cwd, ["add", "-A"], env);
-
-    return await gitOk(deps, cwd, ["write-tree"], env);
-  });
 };
 
 export const changedPaths = async (

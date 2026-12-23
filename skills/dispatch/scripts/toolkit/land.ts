@@ -1,70 +1,30 @@
-import { isRecord } from "../lib/json.ts";
-import { checkRun } from "./check.ts";
+import { runChecks } from "./check.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
-import { present, strings } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
-import { completion, launches, submit } from "./writers.ts";
+import { launches, submit } from "./writers.ts";
 
-const checkRows = (value: unknown) => {
-  const rows: unknown = isRecord(value) ? value["checks"] : undefined;
-
-  return Array.isArray(rows) ? rows.filter(isRecord) : [];
-};
-
-/** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. A multi-task call also names the failing task; a failed check run names every failed command with its evidence path. */
+/** The reply for a step that stopped the call: the reason and the counts, then the items to read; the full value stays in the result file. */
 const landFailure = (
   step: "integrate" | "check",
-  outcome: HandlerResult,
-  task?: string
-): HandlerResult => {
-  const reason = present(outcome.reason, "the primitive reason");
-  const { value } = outcome;
-  let counts: string;
-  let items: string[];
-
-  if (step === "integrate") {
-    items = strings(value, "paths");
-    counts = `${items.length} paths`;
-  } else {
-    const failed = strings(value, "failed");
-    const mutated = strings(value, "mutated");
-    const dirty = strings(value, "dirty");
-    const rows = checkRows(value);
-    const evidence = new Map<string, string>();
-
-    for (const row of rows) {
-      if (
-        typeof row["command"] === "string" &&
-        typeof row["path"] === "string"
-      ) {
-        evidence.set(row["command"], row["path"]);
-      }
-    }
-
-    items = [...new Set([...failed, ...mutated, ...dirty])].map((command) => {
-      const file = evidence.get(command);
-
-      return file === undefined ? command : `${command} (${file})`;
-    });
-    counts = `${rows.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`;
-  }
-
-  return {
-    ok: false,
-    exit: outcome.exit,
-    reason,
-    step,
-    value,
-    summary: summaryWithItems(
-      `${reason}; ${task === undefined ? "" : `task ${task}; `}${counts}`,
-      items,
-      Buffer.byteLength(stepPrefix(step))
-    ),
-  };
-};
+  outcome: { exit: number; reason: string; value: unknown },
+  counts: string,
+  items: readonly string[]
+): HandlerResult => ({
+  ok: false,
+  exit: outcome.exit,
+  reason: outcome.reason,
+  step,
+  value: outcome.value,
+  summary: summaryWithItems(
+    `${outcome.reason}; ${counts}`,
+    items,
+    Buffer.byteLength(stepPrefix(step))
+  ),
+});
 
 // The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step; `task` names the task of a multi-task call.
 const runInStep = async <T>(
@@ -92,25 +52,18 @@ const landTask = async (
   id: string,
   label: string | undefined
 ): Promise<{ failure: HandlerResult } | { landed: LandedTask }> => {
-  const latest = (fold: ReturnType<typeof foldLedger>) =>
-    launches(fold, id).at(-1);
-
-  const needsSubmit = latest(foldLedger(ctx.session))?.finished === undefined;
+  const latest = () => launches(foldLedger(ctx.session), id).at(-1);
+  const before = latest();
+  const needsSubmit = before === undefined || !("finished" in before);
 
   if (needsSubmit) {
-    await runInStep(
-      "submit",
-      async () => await submit({ ...ctx, args: [id], values: {} }),
-      label
-    );
+    await runInStep("submit", async () => await submit(ctx, id), label);
   }
 
-  let fold = foldLedger(ctx.session);
-  const launch = present(latest(fold), "the submitted launch");
-  const ended = completion(fold, launch);
+  const launch = present(latest(), "the submitted launch");
 
-  if (ended?.data.phase === "abandoned") {
-    const { candidate } = ended.data;
+  if (launch.state === "integration-abandoned") {
+    const { candidate } = launch.finished.data;
 
     return {
       failure: {
@@ -124,41 +77,44 @@ const landTask = async (
     };
   }
 
-  if (ended === undefined) {
-    const outcome: HandlerResult = await runInStep(
-      "integrate",
-      async () =>
-        await integrate({
-          ...ctx,
-          args: [id],
-          values: { "ack-stale": ctx.values["ack-stale"] },
-        }),
-      label
-    );
+  const steps = { submit: needsSubmit ? "done" : "skipped" };
 
-    if (!outcome.ok) {
-      return {
-        failure: landFailure("integrate", outcome, label),
-      };
-    }
-
-    fold = foldLedger(ctx.session);
+  if (launch.state === "integrated") {
+    return {
+      landed: {
+        task: id,
+        launch: launch.launch,
+        steps: { ...steps, integrate: "skipped" },
+        commit: launch.commit,
+      },
+    };
   }
 
-  const done = completion(fold, launch)?.data;
+  const outcome = await runInStep(
+    "integrate",
+    async () => await integrate(ctx, id),
+    label
+  );
+
+  if (!outcome.ok) {
+    const { paths } = outcome.value;
+
+    return {
+      failure: landFailure(
+        "integrate",
+        outcome,
+        `${label === undefined ? "" : `task ${label}; `}${paths.length} paths`,
+        paths
+      ),
+    };
+  }
 
   return {
     landed: {
       task: id,
       launch: launch.launch,
-      steps: {
-        submit: needsSubmit ? "done" : "skipped",
-        integrate: ended === undefined ? "done" : "skipped",
-      },
-      commit: present(
-        done?.phase === "done" ? done.commit : undefined,
-        "the integrate done record"
-      ),
+      steps: { ...steps, integrate: "done" },
+      commit: outcome.value.commit,
     },
   };
 };
@@ -189,9 +145,8 @@ const taskList = (ctx: HandlerContext) => {
 /** Lands the tasks in the given order, then runs one `check run` over the plan checks. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
 export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const skipChecks = ctx.values["no-check"] === true;
-  const noReuse = ctx.values["no-reuse"] === true;
 
-  if (skipChecks && noReuse) {
+  if (skipChecks && ctx.values["no-reuse"] === true) {
     throw new ToolError(
       1,
       "invalid-input",
@@ -224,18 +179,20 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   const checked =
     skipChecks || plan.checks.length === 0
       ? null
-      : await runInStep(
-          "check",
-          async () =>
-            await checkRun({
-              ...ctx,
-              args: [],
-              values: noReuse ? { "no-reuse": true } : {},
-            })
-        );
+      : await runInStep("check", async () => await runChecks(ctx));
 
-  if (checked && !checked.ok) {
-    return landFailure("check", checked);
+  if (checked && checked.reason !== undefined) {
+    const { checks, failed, mutated, dirty } = checked.value;
+    const evidence = new Map(checks.map((row) => [row.command, row.path]));
+
+    return landFailure(
+      "check",
+      { ...checked, reason: checked.reason },
+      `${checks.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`,
+      [...new Set([...failed, ...mutated, ...dirty])].map(
+        (command) => `${command} (${evidence.get(command)})`
+      )
+    );
   }
 
   let checkLabel = "skipped";

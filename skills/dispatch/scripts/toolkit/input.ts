@@ -13,6 +13,16 @@ export interface PayloadInput {
   readonly deps: Pick<CliDeps, "readStdin">;
 }
 
+export const oneTaskId = ({ args }: Pick<PayloadInput, "args">) => {
+  const [id] = args;
+
+  if (args.length !== 1 || id === undefined) {
+    throw new ToolError(1, "invalid-input", "One task ID is required");
+  }
+
+  return id;
+};
+
 export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   const value = ctx.values["reason"];
 

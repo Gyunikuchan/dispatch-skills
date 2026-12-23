@@ -11,19 +11,19 @@ import { isArtifactReviewKind } from "./domain/ids.ts";
 import { parsePlan, selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import { git, gitOk, gitPaths, withTempIndex } from "./git.ts";
+import { latestCleanup } from "./evidence.ts";
+import { diffPaths, git, gitOk, headCommit, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import {
   currentBase,
   integratedTasks,
   integrationRecord,
-  openingSeq,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { artifactSections } from "./prompts.ts";
-import { latest, rowsOf } from "./records.ts";
+import { latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   reviewerInputPath,
@@ -288,13 +288,11 @@ export const captureReviewTarget = async (
 
     cwd = path.resolve(session, integration.data.path);
     base = currentBase(current);
-    head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
+    head = await headCommit(deps, cwd);
     summary = `Integrated tasks: ${tasks.join(", ")}`;
 
     // NOTE: reviewers judge each test the current cleanup removed, so the summary names its commit; a zero-count cleanup made none.
-    const cleanup = rowsOf(current, "integrate", "test-cleanup").findLast(
-      (row) => row.seq > openingSeq(current)
-    );
+    const cleanup = latestCleanup(current);
 
     if (cleanup && cleanup.data.to !== cleanup.data.from) {
       const short = cleanup.data.to.slice(0, 12);
@@ -310,10 +308,10 @@ export const captureReviewTarget = async (
     }
 
     const launch = launches(current, requested).findLast(
-      (entry) => entry.finished
+      (entry) => "finished" in entry
     );
 
-    if (!launch?.finished) {
+    if (!launch) {
       throw new ToolError(
         1,
         "invalid-input",
@@ -385,13 +383,10 @@ export const captureReviewTarget = async (
     summary = `Changes ${base.slice(0, 12)}..${head.slice(0, 12)}`;
   }
 
-  const changed = await gitPaths(deps, manifest.repositoryRoot, [
-    "diff",
-    "--name-only",
-    "-z",
-    base,
-    head,
-  ]);
+  const changed = await diffPaths(deps, manifest.repositoryRoot, {
+    from: base,
+    to: head,
+  });
 
   if (!changed.length) {
     throw new ToolError(

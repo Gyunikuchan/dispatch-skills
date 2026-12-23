@@ -14,7 +14,6 @@ import {
   pendingSync,
 } from "./integration-state.ts";
 import { confirmGate, gate, levelGate } from "./ledger.ts";
-import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
 import { isPhase, latest, openEscalations, rowsOf } from "./records.ts";
@@ -465,8 +464,7 @@ export const stepHint = ({
         )
         .toSorted(
           (left, right) =>
-            present(left.launch.finished, "finished record").seq -
-              present(right.launch.finished, "finished record").seq ||
+            left.launch.finished.seq - right.launch.finished.seq ||
             left.task.localeCompare(right.task)
         );
 

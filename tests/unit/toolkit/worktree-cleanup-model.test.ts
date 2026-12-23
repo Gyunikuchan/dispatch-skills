@@ -7,7 +7,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   abandonedRef,
   candidateRef,
-} from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+} from "../../../skills/dispatch/scripts/toolkit/refs.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   BRANCH,
@@ -237,9 +237,11 @@ describe("worktree cleanup on the Git model", () => {
 
     try {
       const first = await w.launch();
-      const second = await w.launch();
 
       await w.integrate(first, await w.finish(first));
+
+      const second = await w.launch();
+
       await w.integrate(second, await w.finish(second));
       await w.deliver();
 

@@ -4351,8 +4351,7 @@ const recordCleanupSkip = async (f: ReviewFixture) => {
   try {
     await appendCleanupCheckpoint(
       f.session,
-      "skip",
-      { head: INTEGRATION_HEAD },
+      INTEGRATION_HEAD,
       readManifest(f.session),
       f.deps
     );
@@ -4615,14 +4614,6 @@ const cleanupSummaryCases: {
     name: "a zero-count cleanup record",
     arrange: async (f) => {
       await recordToolCleanup(f, INTEGRATION_HEAD);
-    },
-    head: INTEGRATION_HEAD,
-  },
-  {
-    name: "a cleanup record from an earlier opening",
-    arrange: async (f) => {
-      await recordToolCleanup(f, CLEANUP_HEAD);
-      await openReviewIntegration(f);
     },
     head: INTEGRATION_HEAD,
   },

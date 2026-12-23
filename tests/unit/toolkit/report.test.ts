@@ -10,6 +10,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import {
   appendRecords,
   currentHashes,
@@ -20,7 +21,6 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { reviewFixTrailers } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   anything,
   defined,
@@ -1378,13 +1378,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     await passPlanChecks(f, tree);
 
-    const message = [
-      `fix(dispatch): ${reason}`,
-      "",
-      `Dispatch-Fix: ${readManifest(f.session).safeSessionId}`,
-      reviewFixTrailers(reviewFix),
-      "",
-    ].join("\n");
+    const message = formatFixCommit({
+      session: readManifest(f.session).safeSessionId,
+      why: reason,
+      reviewFix,
+    }).join("\n\n");
 
     const git = fakeGit(state);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await

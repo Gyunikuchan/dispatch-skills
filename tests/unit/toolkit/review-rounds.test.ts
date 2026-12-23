@@ -470,9 +470,11 @@ const rangeGit = (
     }
 
     if (argv[1] === "diff") {
+      const range = argv.slice(2).filter((arg) => !arg.startsWith("-"));
+
       return Promise.resolve({
         exit: 0,
-        stdout: (diffs[`${argv[4]}..${argv[5]}`] ?? [])
+        stdout: (diffs[range.join("..")] ?? [])
           .map((file) => `${file}\0`)
           .join(""),
         stderr: "",

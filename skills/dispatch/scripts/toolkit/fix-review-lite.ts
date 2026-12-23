@@ -40,13 +40,13 @@ import { admission } from "./findings.ts";
 import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
-  currentVerificationCycle,
   generatedPaths,
   integrationCheckout,
   integrationClosed,
   integrationRecord,
   isSyncRepair,
   liteCoveredCommits,
+  openingRows,
   openingSeq,
   owedSyncReview,
   syncedRecords,
@@ -88,6 +88,7 @@ import {
 } from "./review-state.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
+import { currentVerificationCycle } from "./verification-state.ts";
 
 type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
 
@@ -278,11 +279,10 @@ type Fix = ReturnType<typeof fixOf>;
 const codeFixes = (fold: Fold, reviewedSeq: number) => {
   const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
 
-  return rowsOf(fold, "integrate", "fix")
+  return openingRows(fold, "fix")
     .filter(
       (row) =>
-        row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
-        !(row.seq > firstSync && isSyncRepair(row))
+        row.seq > reviewedSeq && !(row.seq > firstSync && isSyncRepair(row))
     )
     .map((row) => fixOf(row));
 };

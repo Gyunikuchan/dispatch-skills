@@ -12,31 +12,81 @@ import { isNonBlank } from "../lib/json.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
+import { testedTree } from "./evidence.ts";
 import {
   git,
   gitCommonDir,
   gitFault,
-  listWorktrees,
   gitOk,
   gitPaths,
-  testedTree,
+  listWorktrees,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
 import {
+  integrationClosed,
   integrationRecord,
   landedDelivery,
-  taskIntegrated,
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger.ts";
 import { ToolError, capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
-import {
-  integrationTerminal,
-  terminalWorktrees,
-  writerLaunches,
-  candidateRef,
-  abandonedRef,
-} from "./writers.ts";
+import type { Fold } from "./records.ts";
+import { abandonedRef, candidateRef } from "./refs.ts";
+import { writerLaunches } from "./writers.ts";
+import type { Launch } from "./writers.ts";
+
+/**
+ * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open or waits for integration, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
+ * An abandoned candidate counts as settled because `worktree submit` keeps it at `candidateRef` and `integrate abandon` at `abandonedRef`; cleanup releases neither ref for it, so removing the checkout loses no candidate.
+ */
+export const integrationTerminal = (
+  fold: Fold,
+  all: readonly Launch[]
+): { closed: true } | { source: string } | undefined => {
+  if (integrationClosed(fold)) {
+    return { closed: true };
+  }
+
+  const delivered = landedDelivery(fold)?.record;
+
+  return !delivered ||
+    all.some(({ state }) => state === "open" || state === "submitted")
+    ? undefined
+    : { source: delivered.data.source };
+};
+
+export const terminalWorktrees = (
+  fold: Fold,
+  observed: Record<string, { head: string }>
+) => {
+  const all = writerLaunches(fold);
+  const byPath = new Map(all.map((row) => [row.record.data.path, row]));
+
+  const terminal = [...byPath].flatMap(([file, { state }]) =>
+    state === "abandoned" ||
+    state === "integrated" ||
+    state === "integration-abandoned"
+      ? [file]
+      : []
+  );
+
+  const integration = integrationRecord(fold);
+
+  if (integration) {
+    const integrationPath = integration.data.path;
+    const settled = integrationTerminal(fold, all);
+
+    if (
+      settled !== undefined &&
+      ("closed" in settled ||
+        observed[integrationPath]?.head === settled.source)
+    ) {
+      terminal.push(integrationPath);
+    }
+  }
+
+  return terminal;
+};
 
 const isRegistered = (paths: string[], cwd: string) =>
   paths.some((p) => samePath(p, cwd));
@@ -484,9 +534,6 @@ export const cleanup = async (ctx: HandlerContext) => {
 
       const observed: Record<string, { head: string }> = {};
 
-      const integrated = ({ finished, record }: (typeof writers)[number]) =>
-        !!finished && !!taskIntegrated(tx.fold, record.data.task, finished.seq);
-
       const delivered = landedDelivery(tx.fold)?.record;
 
       const finishGone = async (relative: string, cwd: string) => {
@@ -750,7 +797,7 @@ export const cleanup = async (ctx: HandlerContext) => {
         const writer = writers.findLast((w) => w.record.data.path === relative);
 
         const merged = writer
-          ? integrated(writer)
+          ? writer.state === "integrated"
           : !!delivered &&
             !rowsOf(tx.fold, "integrate").some(
               (r) =>
@@ -818,7 +865,7 @@ export const cleanup = async (ctx: HandlerContext) => {
         // Merged work already lives in the integration branch or the caller, so its worktree needs no restoration.
         if (
           writer
-            ? integrated(writer)
+            ? writer.state === "integrated"
             : !!delivered && observed[relative].head === delivered.data.source
         ) {
           ready.push(relative);
@@ -846,7 +893,7 @@ export const cleanup = async (ctx: HandlerContext) => {
             // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
             const preserved = await git(ctx.deps, root, preservedArgs);
 
-            if (writer.finished) {
+            if ("finished" in writer) {
               snapshot = writer.finished.data.candidate;
             } else if (preserved.exit === 0) {
               snapshot = preserved.stdout.trim();
@@ -941,7 +988,7 @@ export const cleanup = async (ctx: HandlerContext) => {
 
         const writer = writers.findLast((w) => w.record.data.path === relative);
 
-        const preservedWriter = !!writer && !integrated(writer);
+        const preservedWriter = !!writer && writer.state !== "integrated";
 
         if (preservedWriter) {
           // Keep Git's recovery metadata registered until the preserved directory is gone.
@@ -1087,7 +1134,10 @@ export const cleanup = async (ctx: HandlerContext) => {
       for (const writer of writers) {
         const relative = writer.record.data.path;
 
-        if (integrated(writer) && !kept.some((row) => row.path === relative)) {
+        if (
+          writer.state === "integrated" &&
+          !kept.some((row) => row.path === relative)
+        ) {
           try {
             // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
             await gitOk(ctx.deps, root, [

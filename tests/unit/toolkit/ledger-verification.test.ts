@@ -23,10 +23,6 @@ import type {
   ClaimTable,
 } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import {
-  currentRuntimeVerification,
-  lateFixes,
-} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
-import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -35,6 +31,10 @@ import {
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  currentRuntimeVerification,
+  lateFixes,
+} from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
@@ -2480,12 +2480,11 @@ test("covers moves an earlier late-fix ruling to unmatched and a later append re
 
 test("late-fix ruling warns for an unknown commit or a value other than unaffected and moves no proof", async () => {
   await withFixture(async (f) => {
-    const opened = await appendOpened(f);
+    await appendOpened(f);
     await appendCycle(f, 1, "proved");
     await appendFix(f, FIX_A);
 
-    const proof = () =>
-      currentRuntimeVerification(foldLedger(f.session), opened.seq)?.seq;
+    const proof = () => currentRuntimeVerification(foldLedger(f.session))?.seq;
 
     const before = proof();
     assert.notEqual(before, undefined);

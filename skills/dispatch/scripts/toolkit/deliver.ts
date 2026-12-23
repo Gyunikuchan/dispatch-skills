@@ -35,7 +35,7 @@ import type { LedgerTransaction } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { ToolError, capSummary, result, refuse } from "./output.ts";
-import { deliveredSourceRef } from "./writers.ts";
+import { deliveredSourceRef } from "./refs.ts";
 
 /** How long `worktree deliver` waits for the repository delivery lock. */
 export const DELIVER_LOCK_WAIT_MS = 10_000;
@@ -335,7 +335,7 @@ const deliverOnce = async (
   await checkSource();
 
   if (!resuming) {
-    await deliveryGates(ctx, tx, cwd, opened.seq);
+    await deliveryGates(ctx, tx, cwd);
   }
 
   const retained = await git(

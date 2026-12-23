@@ -13,7 +13,7 @@ import {
   pendingRejectionWarnings,
 } from "./confirmations.ts";
 import { containedSessionPath } from "./contained-path.ts";
-import { deliveryReadiness } from "./delivery-gates.ts";
+import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
@@ -36,6 +36,7 @@ import type {
   RecoverySelection,
 } from "./domain/types.ts";
 import {
+  currentTree,
   latestCleanup,
   criterionStatuses,
   skipsCheckEvidence,
@@ -58,25 +59,21 @@ import {
 import type { ReviewBudget } from "./findings.ts";
 import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRound } from "./fix-review-lite.ts";
-import { gitOk, treeOf, testedTree } from "./git.ts";
+import { gitOk, unmergedPaths } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
-  currentRuntimeVerification,
+  integrationCheckout,
   integrationClosed,
   integrationRecord,
   landedDelivery,
-  lateFixes,
-  openingSeq,
   pendingIntegration,
   pendingSync,
   syncedRecords,
   unlandedWrite,
-  verifierOut,
-  testedHeadSeq,
 } from "./integration-state.ts";
 import {
   approvalChain,
@@ -94,14 +91,10 @@ import {
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
-import {
-  completionNote,
-  focusRefusal,
-  pendingBriefWarnings,
-  proofView,
-} from "./proof-view.ts";
+import { proofWarnings } from "./proof-view.ts";
 import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { completionNote } from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   entriesOrEmpty,
@@ -125,7 +118,14 @@ import {
   reviewRoundEntries,
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
+import {
+  currentRuntimeVerification,
+  lateFixes,
+  testedHeadSeq,
+  verifierOut,
+} from "./verification-state.ts";
 import { writerReportFile, writerStates } from "./writers.ts";
+import type { WriterState, WriterStatus } from "./writers.ts";
 
 interface Unavailable {
   state: string;
@@ -148,7 +148,7 @@ interface IntegrationView {
 }
 
 interface StatusSections {
-  writers: ReturnType<typeof writerStates> | Unavailable;
+  writers: WriterStatus[] | Unavailable;
   integration: IntegrationView | Unavailable | null;
   criteria: string[] | Unavailable;
   criterionStatuses: CriterionStatus[];
@@ -341,7 +341,7 @@ const deriveStatusSections = async (
     }
   }
 
-  let writers: ReturnType<typeof writerStates> | Unavailable;
+  let writers: WriterStatus[] | Unavailable;
 
   if (rejectedWriterReason !== undefined) {
     writers = { state: "unavailable", reason: rejectedWriterReason };
@@ -406,10 +406,7 @@ const deriveStatusSections = async (
           let tree: CurrentTree;
 
           try {
-            tree = {
-              headTree: await treeOf(deps, cwd),
-              testedTree: await testedTree(deps, session, cwd),
-            };
+            tree = await currentTree(deps, session, cwd);
           } catch {
             return {
               criteria: all.map((c) => c.criterion),
@@ -464,10 +461,10 @@ const deriveStatusSections = async (
 const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
 
 /** Counts of fix commits after the head that the current proof tested and of unaddressed ones; the list stays out of the compact view. */
-const lateFixView = (fold: Fold, opening: number) => {
+const lateFixView = (fold: Fold) => {
   const { fixes } = lateFixes(fold);
-  const proof = currentRuntimeVerification(fold, opening);
-  const tested = proof && testedHeadSeq(fold, opening, proof);
+  const proof = currentRuntimeVerification(fold);
+  const tested = proof && testedHeadSeq(fold, proof);
   const unaddressed = fixes.filter((fix) => fix.state === "unaddressed").length;
 
   return {
@@ -485,25 +482,9 @@ const lateFixView = (fold: Fold, opening: number) => {
 
 /** The compact view carries the counts only, and only when a late fix exists. */
 const compactLateFixes = (fold: Fold) => {
-  const opening = integrationRecord(fold);
-  const view = opening && lateFixView(fold, opening.seq);
+  const { counts, fixes } = lateFixView(fold);
 
-  return view && view.fixes.length > 0 ? { lateFixes: view.counts } : {};
-};
-
-/** The warnings of the latest record of each target kind, with the late-fix warnings that need no proof record. */
-const verificationWarnings = (fold: Fold, opening: number) => {
-  const { warnings } = lateFixes(fold);
-
-  const ofKind = (kind: "integration" | "other") => [
-    ...new Set([
-      ...(proofView(fold, kind, opening)?.warnings ?? []),
-      ...pendingBriefWarnings(fold, kind, opening),
-      ...warnings[kind],
-    ]),
-  ];
-
-  return { integration: ofKind("integration"), other: ofKind("other") };
+  return fixes.length > 0 ? { lateFixes: counts } : {};
 };
 
 // oxlint-disable-next-line eslint/complexity -- status assembly branches per ledger-record kind, review directory entry, and admission outcome.
@@ -518,8 +499,7 @@ export const statusReport = async (
   const bind = latest(fold, "bind");
   const bound = bindPaths(bind?.data ?? {});
   const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
-  const opening = integrationRecord(fold);
-  const late = opening && lateFixView(fold, opening.seq);
+  const late = integrationRecord(fold) && lateFixView(fold);
 
   // Advisory and recomputed from the latest ledger by the launch admission policy; it opens and grants nothing.
   const root = reviewRoot(session);
@@ -739,7 +719,10 @@ export const statusReport = async (
         }
       : null,
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
-    verificationWarnings: verificationWarnings(fold, openingSeq(fold)),
+    verificationWarnings: {
+      integration: proofWarnings(fold, "integration"),
+      other: proofWarnings(fold, "other"),
+    },
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...(lite.owed && { owedLite: lite.owed }),
     ...(warnings.length > 0 && { warnings }),
@@ -1321,13 +1304,13 @@ const isRoundRecord = (value: unknown): value is Round =>
 const taskPhaseReason = (
   fold: Fold,
   plan: ParsedPlan,
-  writers: ReturnType<typeof writerStates>,
+  writers: WriterStatus[],
   integration: IntegrationView
 ):
   | { reason: ResumeReason; task: string; untouched?: true }
   | "state-unreadable"
   | undefined => {
-  const latestByTask = new Map<string, (typeof writers)[number]>();
+  const latestByTask = new Map<string, WriterStatus>();
 
   for (const row of writers) {
     latestByTask.set(row.task, row);
@@ -1349,7 +1332,7 @@ const taskPhaseReason = (
     }
   }
 
-  const firstIn = (reason: ResumeReason, ...states: string[]) => {
+  const firstIn = (reason: ResumeReason, ...states: WriterState[]) => {
     const task = plan.tasks.find((candidate) =>
       states.some((state) => state === latestByTask.get(candidate.id)?.state)
     );
@@ -1373,7 +1356,7 @@ const taskPhaseReason = (
 
     return {
       ...open,
-      ...(row && "untouched" in row && { untouched: true as const }),
+      ...(row?.untouched && { untouched: row.untouched }),
     };
   }
 
@@ -1397,8 +1380,7 @@ const taskPhaseReason = (
 const syncHasConflict = async (
   ctx: SessionScope,
   fold: Fold,
-  started: LedgerRecord,
-  opened: NonNullable<ReturnType<typeof integrationRecord>>
+  started: LedgerRecord
 ) => {
   if (
     rowsOf(fold, "integrate", "sync-conflict").some(
@@ -1408,17 +1390,9 @@ const syncHasConflict = async (
     return true;
   }
 
-  const cwd = path.resolve(ctx.session, opened.data.path);
+  const cwd = integrationCheckout(ctx.session, fold);
 
-  if (!fs.existsSync(cwd)) {
-    return false;
-  }
-
-  const unmerged = await gitOk(ctx.deps, cwd, [
-    "diff",
-    "--name-only",
-    "--diff-filter=U",
-  ]);
+  const unmerged = cwd === null ? [] : await unmergedPaths(ctx.deps, cwd);
 
   return unmerged.length > 0;
 };
@@ -1564,7 +1538,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     if (syncing) {
       return result(
-        (await syncHasConflict(ctx, fold, syncing, opened))
+        (await syncHasConflict(ctx, fold, syncing))
           ? "sync-conflict"
           : "delivery-pending"
       );
@@ -1613,13 +1587,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     const { head } = integrationView;
-    const base: unknown = currentBase(fold);
+    const base = currentBase(fold);
+    const cwd = integrationCheckout(session, fold);
 
-    if (!isGitObjectId(head) || !isGitObjectId(base)) {
+    if (cwd === null || !isGitObjectId(head) || !isGitObjectId(base)) {
       return result("state-unreadable");
     }
-
-    const cwd = path.resolve(session, opened.data.path);
 
     if (await hasCleanupCheckpoint(fold, deps, cwd, head)) {
       cleanup = "checkpoint";
@@ -1707,10 +1680,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       }
 
       // A verifier that is out runs beside the review, so only a missing one comes first.
-      if (
-        !currentRuntimeVerification(fold, opened.seq) &&
-        !verifierOut(fold, opened.seq)
-      ) {
+      if (!currentRuntimeVerification(fold) && !verifierOut(fold)) {
         return result("verification-pending");
       }
 
@@ -1719,7 +1689,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("review-pending");
       }
 
-      const block = await deliveryReadiness(ctx, fold, cwd, opened.seq);
+      const block = await deliveryReadiness(ctx, fold, cwd);
 
       return block ? routed(block) : deliverable(fold, derived.plan);
     }
@@ -1896,7 +1866,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     // After the findings are adjudicated, the delivery predicate names the first gate that `worktree deliver` would refuse. Only a `review` route depends on the round state.
-    const block = await deliveryReadiness(ctx, fold, cwd, opened.seq);
+    const block = await deliveryReadiness(ctx, fold, cwd);
 
     if (!block) {
       return deliverable(fold, derived.plan);

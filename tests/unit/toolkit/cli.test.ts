@@ -10,6 +10,10 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
+  formatFixCommit,
+  parseFixCommit,
+} from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import type {
   CliDeps,
   HandlerContext,
@@ -26,10 +30,6 @@ import {
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  reviewFixFromCommit,
-  reviewFixTrailers,
-} from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   defined,
   flag,
@@ -133,13 +133,9 @@ describe("toolkit CLI contract", () => {
         let stdout = "";
 
         if (args[0] === "rev-parse") {
-          if (args[1] === "HEAD") {
-            stdout = head;
-          } else if (args[1] === "HEAD^") {
-            stdout = from;
-          } else {
-            stdout = tree;
-          }
+          stdout = args[1] === "HEAD" ? head : tree;
+        } else if (args[0] === "rev-list") {
+          stdout = `${head} ${from}`;
         } else if (args[0] === "diff") {
           if (head === from || args.includes(from)) {
             stdout = "tests/step.ts\0";
@@ -231,13 +227,19 @@ describe("toolkit CLI contract", () => {
       );
       const prefix = `fix(dispatch): ${reason}\n\nDispatch-Fix: ${readManifest(f.session).safeSessionId}\n`;
 
-      const [digestLine = "", ...dataLines] = reviewFixTrailers({
-        review: "code-integration",
-        round: 3,
-        generation: 1,
-        findings: ["R3-F001"],
-        from: "b".repeat(40),
-      }).split("\n");
+      const trailers = formatFixCommit({
+        session: readManifest(f.session).safeSessionId,
+        why: reason,
+        reviewFix: {
+          review: "code-integration",
+          round: 3,
+          generation: 1,
+          findings: ["R3-F001"],
+          from: "b".repeat(40),
+        },
+      }).at(-1);
+
+      const [digestLine = "", ...dataLines] = (trailers ?? "").split("\n");
 
       const data = dataLines.join("\n");
 
@@ -261,12 +263,12 @@ describe("toolkit CLI contract", () => {
         throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
       };
 
-      for (const trailers of [
+      for (const damaged of [
         `${digestLine}\nDispatch-Review-Fix-Data: broken`,
         `Dispatch-Review-Fix: sha256:${"0".repeat(64)}\n${data}`,
         `${digestLine}\n${digestLine}\n${data}`,
       ]) {
-        message = prefix + trailers;
+        message = prefix + damaged;
         f.lines.length = 0;
         assert.equal(
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -574,7 +576,7 @@ describe("toolkit CLI contract", () => {
         lines.filter((line) => line.startsWith("Dispatch-Review-Fix-Data: "))
           .length > 1
       );
-      assert.deepEqual(reviewFixFromCommit(message), reviewFix);
+      assert.deepEqual(parseFixCommit(message)?.reviewFix, reviewFix);
       assert.deepEqual(
         rowsOf(foldLedger(f.session), "integrate", "fix")[0]?.data.reviewFix,
         reviewFix
