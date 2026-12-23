@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   rows,
@@ -20,10 +21,9 @@ import {
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
 import type { Repo } from "./helpers/sync-fixture.ts";
-import { planSource } from "./helpers/toolkit-repo.ts";
 
 // Plan variants: generated outputs that nobody edits by hand, and criteria that only a person settles.
-const generatedSource = planSource.replace(
+const generatedSource = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",
   [
     "- Purpose: implements behavior.",
@@ -55,12 +55,10 @@ const INSPECT_FIELDS =
   "(REQ-1 · inspect)\n  - Review: artifact: other.txt; scenario: read the file; pass: it holds the agreed text";
 
 const inspectSource = (owned = "") =>
-  planSource
-    .replace("(REQ-1 · check)", INSPECT_FIELDS)
-    .replace(
-      "- Purpose: implements behavior.\n",
-      `- Purpose: implements behavior.\n${owned}`
-    );
+  FILE_PLAN.replace("(REQ-1 · check)", INSPECT_FIELDS).replace(
+    "- Purpose: implements behavior.\n",
+    `- Purpose: implements behavior.\n${owned}`
+  );
 
 const inspected = async (r: Repo, key: string) =>
   await appendRecords(

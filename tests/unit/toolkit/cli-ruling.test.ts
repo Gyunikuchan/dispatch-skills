@@ -7,6 +7,13 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { criterionStatuses } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
+  cleanDesign,
+  cleanPlan,
+  cleanSpec,
+  minimalSpec,
+  planOf,
+} from "../../helpers/artifacts.ts";
+import {
   defined,
   flag,
   jsonObject,
@@ -19,18 +26,17 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
-import { designSource, planSource, specSource } from "./helpers/spec.ts";
 
 describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const spec = f.artifact("mission.spec.md", specSource());
+      const spec = f.artifact("mission.spec.md", cleanSpec());
 
       const plan = f.artifact(
         "work.plan.md",
-        planSource(
+        cleanPlan(
           "## Review Findings & Resolutions\nPlan driver note.\n\n## Next\nPlan stays intact.\n"
         )
       );
@@ -162,11 +168,11 @@ describe("toolkit CLI rulings contract", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const spec = f.artifact("mission.spec.md", specSource());
+      const spec = f.artifact("mission.spec.md", cleanSpec());
 
       const plan = f.artifact(
         "work.plan.md",
-        planSource("## Review Findings & Resolutions\nDriver note.\n")
+        cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
       );
 
       const append = async (record: JsonObject) => {
@@ -250,7 +256,7 @@ describe("toolkit CLI rulings contract", () => {
 
       fs.writeFileSync(
         plan,
-        planSource("## Review Findings & Resolutions\nDriver note.\n")
+        cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
       );
       const retried = await append(ruling);
       assert.equal(retried.exit, 0);
@@ -271,11 +277,11 @@ describe("toolkit CLI rulings contract", () => {
       const f = sessionFixture({ memory: true });
 
       try {
-        f.artifact("mission.spec.md", specSource());
+        f.artifact("mission.spec.md", cleanSpec());
 
         const plan = f.artifact(
           "work.plan.md",
-          planSource(
+          cleanPlan(
             "## Review Findings & Resolutions\n*No reviews conducted yet.*\n"
           )
         );
@@ -344,8 +350,8 @@ describe("toolkit CLI rulings contract", () => {
       const f = sessionFixture({ memory: true });
 
       try {
-        f.artifact("mission.spec.md", specSource());
-        const source = planSource("No findings section yet.\n");
+        f.artifact("mission.spec.md", cleanSpec());
+        const source = cleanPlan("No findings section yet.\n");
         const plan = f.artifact("work.plan.md", source);
         const file = path.join(f.root, "bind.json");
         fs.writeFileSync(
@@ -374,42 +380,40 @@ describe("toolkit CLI rulings contract", () => {
   });
 });
 
-const REQ_SPEC =
-  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
+const REQ_SPEC = minimalSpec();
 
-const INSPECT_PLAN = [
-  "# Inspect fixture",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | Change a file | The file has the requested behavior. | none | SC1, SC2, SC3 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — Change a file",
-  "#### [NEW] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] Figures match (REQ-1 · inspect)",
-  "  - Review: artifact: report.md; scenario: compare figures; pass: totals match",
-  "- [SC2] Judgement reads well (REQ-1 · review)",
-  "  - Review: artifact: report.md; scenario: read the tone; pass: it reads clearly",
-  "- [SC3] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node --test tests/file.test.ts`",
-  "- `npm run lint`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const INSPECT_PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "Change a file",
+      criteria: ["SC1", "SC2", "SC3"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  {
+    checks: ["node --test tests/file.test.ts", "npm run lint"],
+    criteria: [
+      {
+        id: "SC1",
+        title: "Figures match",
+        evidence: "inspect",
+        reviews: [
+          "artifact: report.md; scenario: compare figures; pass: totals match",
+        ],
+      },
+      {
+        id: "SC2",
+        title: "Judgement reads well",
+        evidence: "review",
+        reviews: [
+          "artifact: report.md; scenario: read the tone; pass: it reads clearly",
+        ],
+      },
+      { id: "SC3", title: "File works", evidence: "check" },
+    ],
+  }
+);
 
 const TREE = "c".repeat(40);
 
@@ -417,7 +421,7 @@ const rulingFixture = () => {
   const f = sessionFixture({ memory: true });
   const spec = f.artifact("s.spec.md", REQ_SPEC);
   const plan = f.artifact("p.plan.md", INSPECT_PLAN);
-  f.artifact("d.design.md", designSource());
+  f.artifact("d.design.md", cleanDesign());
   let sequence = 0;
 
   const append = async (record: JsonObject) => {

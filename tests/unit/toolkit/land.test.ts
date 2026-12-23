@@ -17,6 +17,7 @@ import {
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -26,7 +27,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
   doneRows,
@@ -44,18 +45,16 @@ const CONTRACT = "- `node -e \"process.stdout.write('contract')\"`";
 
 const PLAN_COMMANDS = [PASS, "node -e \"process.stdout.write('contract')\""];
 
-const failingPlan = planSource.replace(`- \`${PASS}\``, `- \`${FAIL}\``);
+const failingPlan = FILE_PLAN.replace(`- \`${PASS}\``, `- \`${FAIL}\``);
 
-const reviewOnly = planSource
-  .replace(
-    "(REQ-1 · check)",
-    "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
-  )
-  .replace(`- \`${PASS}\`\n${CONTRACT}`, "- None: the criterion is reviewed.");
+const reviewOnly = FILE_PLAN.replace(
+  "(REQ-1 · check)",
+  "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
+).replace(`- \`${PASS}\`\n${CONTRACT}`, "- None: the criterion is reviewed.");
 
 for (const [derived, base] of [
-  [failingPlan, planSource],
-  [reviewOnly, planSource],
+  [failingPlan, FILE_PLAN],
+  [reviewOnly, FILE_PLAN],
 ] as const) {
   assert.notEqual(derived, base, "each replacement matched the plan");
 }

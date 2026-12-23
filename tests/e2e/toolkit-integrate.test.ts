@@ -7,9 +7,10 @@ import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../helpers/guards.ts";
 import { taskStep } from "../helpers/task-step.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const SPECIAL = "src/fïle.ts";
 
@@ -141,7 +142,7 @@ describe("toolkit integrate step", () => {
 
   // NOTE: both callers test the -z unmerged-path read only for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
   it("reports and resolves a conflict on a path that Git quotes without -z", async () => {
-    const r = await toolkitRepo(planSource.replaceAll("src/file.ts", SPECIAL), {
+    const r = await toolkitRepo(FILE_PLAN.replaceAll("src/file.ts", SPECIAL), {
       [SPECIAL]: "base\n",
     });
 

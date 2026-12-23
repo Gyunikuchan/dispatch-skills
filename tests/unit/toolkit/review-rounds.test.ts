@@ -21,6 +21,7 @@ import {
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
   dictionaryOf,
@@ -47,10 +48,6 @@ import {
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import { patchManifest } from "./helpers/session.ts";
-import {
-  planSource as cleanPlanSource,
-  warnedPlanSource,
-} from "./helpers/spec.ts";
 
 // SECTION: Later-round roster policy
 
@@ -4442,13 +4439,13 @@ test("review run returns every lint warning with the round that it starts or sup
         } as typeof f.deps.orchestrator;
       }
 
-      fs.writeFileSync(f.plan, cleanPlanSource());
+      fs.writeFileSync(f.plan, cleanPlan());
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const clean = await f.call("plan", f.plan);
 
       assert.equal(lintValue(clean).lintWarnings, undefined);
 
-      fs.writeFileSync(f.plan, warnedPlanSource());
+      fs.writeFileSync(f.plan, warnedPlan());
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const moved = await f.call("plan", f.plan);
       const lines = defined(lintValue(moved).lintWarnings);

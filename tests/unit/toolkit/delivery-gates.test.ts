@@ -20,8 +20,13 @@ import {
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import {
+  addCriterion,
+  planOf,
+  fileEntries,
+  withHeader,
+} from "../../helpers/artifacts.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -34,34 +39,23 @@ const CALLER = "e".repeat(40);
 const MERGE = "f".repeat(40);
 const STRAY = "9".repeat(40);
 
-const PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1, SC2 |",
-  "## Proposed Changes",
-  "### T1 \u2014 File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Works (REQ-1 · check)",
-  "- [SC2] Also works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node check`",
-  "- `node check2`",
-  "- `node contract`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1", "SC2"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  {
+    checks: ["node check", "node check2", "node contract"],
+    criteria: [
+      { id: "SC1", title: "Works", evidence: "check" },
+      { id: "SC2", title: "Also works", evidence: "check" },
+    ],
+  }
+);
 
 const INSPECT_PLAN = PLAN.replace(
   "- [SC1] Works (REQ-1 · check)",
@@ -72,15 +66,10 @@ const INSPECT_PLAN = PLAN.replace(
 );
 
 // The inspect task also owns a file to add and a file to delete beyond the one its Review line names.
-const OWNED_PLAN = INSPECT_PLAN.replace(
-  "#### [NEW] src/file.ts\n- Purpose: behavior.",
+const OWNED_PLAN = INSPECT_PLAN.replace("#### [NEW] src/file.ts", () =>
   [
+    ...fileEntries(["[NEW] src/extra.ts", "[DELETE] src/old.ts"]),
     "#### [NEW] src/file.ts",
-    "- Purpose: behavior.",
-    "#### [NEW] src/extra.ts",
-    "- Purpose: added.",
-    "#### [DELETE] src/old.ts",
-    "- Purpose: retired.",
   ].join("\n")
 );
 
@@ -2282,18 +2271,7 @@ test("delivery passes on a manual-complete of the current tree and asks again af
 // SECTION: focus
 
 const riskPlan = (risk: string) =>
-  PLAN.replace(
-    "# Work\n",
-    [
-      "# Work",
-      "",
-      `> **Parent:** \`s.spec.md\` \u00B7 sha256:${"a".repeat(64)}`,
-      "> **Decide:** none",
-      `> **Risk:** ${risk} \u2014 gate fixture`,
-      "> **Scope:** src/file.ts",
-      "",
-    ].join("\n")
-  );
+  withHeader(PLAN, { risk: `${risk} — gate fixture` });
 
 // The deliver gates: the readiness predicate, then the focus rule.
 const gates = async (s: Gates) => {

@@ -13,6 +13,7 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { planOf } from "../../helpers/artifacts.ts";
 import {
   both,
   defined,
@@ -2874,32 +2875,17 @@ test("review budget matches admission after rulings and ceiling resolutions", as
 
 // SECTION: Confirmation-only fast path
 
-const VALID_TASK_PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node check`",
-  "- `node contract`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const VALID_TASK_PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  { checks: ["node check", "node contract"] }
+);
 
 const delegateSlots = (f: ReviewFixture) =>
   f.launches.map((launch) => launch.platform);

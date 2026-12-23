@@ -9,6 +9,7 @@ import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { addCriterion, contextMap, FILE_PLAN } from "../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -20,12 +21,7 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import { fixture, CLEAN } from "./helpers/e2e.ts";
-import {
-  DELIVER,
-  addCriterion,
-  contextMapSource,
-  planSource,
-} from "./helpers/toolkit-repo.ts";
+import { DELIVER } from "./helpers/toolkit-repo.ts";
 
 // The fields this run reads from toolkit result files.
 const replyGuard = withFields({
@@ -57,8 +53,7 @@ test("one caller commit through public entry preserves standalone review", async
 
   try {
     const plan = addCriterion(
-      planSource
-        .replaceAll("src/file.ts", "src/a.ts")
+      FILE_PLAN.replaceAll("src/file.ts", "src/a.ts")
         .replace(
           'node -e "process.exit(0)"',
           `node -e "require('assert').match(require('fs').readFileSync('src/a.ts','utf-8'),/value = 2/)"`
@@ -82,10 +77,7 @@ test("one caller commit through public entry preserves standalone review", async
     );
 
     fs.writeFileSync(path.join(f.repo, "work.plan.md"), plan);
-    fs.writeFileSync(
-      path.join(f.repo, "work.plan.context.md"),
-      contextMapSource
-    );
+    fs.writeFileSync(path.join(f.repo, "work.plan.context.md"), contextMap());
     f.git("add", "work.plan.md", "work.plan.context.md");
     f.git("commit", "-qm", "plan");
 

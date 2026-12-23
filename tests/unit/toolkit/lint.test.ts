@@ -12,6 +12,16 @@ import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { reportRel } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
 import {
+  planOf,
+  minimalSpec,
+  planHeader,
+  taskMap,
+  fileEntries,
+  successCriteria,
+  agentDetails,
+  traceability,
+} from "../../helpers/artifacts.ts";
+import {
   defined,
   listOf,
   numeric,
@@ -28,38 +38,19 @@ after(() => {
   scoped.cleanup();
 });
 
-const PLAN = [
-  "# Change a file",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | Change a file | The file has the requested behavior. | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — Change a file",
-  "#### [NEW] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node --test tests/file.test.ts`",
-  "- `npm run lint`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "Change a file",
+      criteria: ["SC1"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  { checks: ["node --test tests/file.test.ts", "npm run lint"] }
+);
 
-const SPEC =
-  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n## Decisions\n### DEC-1 — Use it\n";
+const SPEC = `${minimalSpec()}## Decisions\n### DEC-1 — Use it\n`;
 
 const lint = async (name: string, source: string) => {
   scoped.lines.length = 0;
@@ -348,7 +339,7 @@ interface PlanOptions {
   traced?: boolean;
 }
 
-const planOf = ({
+const incrementPlan = ({
   increment = "I01",
   satisfies,
   changes = ["src/file.ts"],
@@ -359,48 +350,28 @@ const planOf = ({
   [
     "# Increment plan",
     "",
-    `> **Parent:** \`${parent}\` · ${increment}`,
-    "> **Decide:** none",
-    "> **Risk:** low — isolated",
-    "> **Scope:** src/file.ts",
-    "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Change files | The files have the requested behavior. | none | SC1 |",
-    "",
+    ...planHeader({
+      parent: `\`${parent}\` · ${increment}`,
+      risk: "low — isolated",
+      scope: "src/file.ts",
+    }),
+    ...taskMap([{ id: "T1", title: "Change files", criteria: ["SC1"] }]),
     "## Proposed Changes",
     "### T1 — Change files",
-    ...changes.flatMap((file) => [
-      `#### [MODIFY] ${file}`,
-      "- Changes: implements behavior.",
+    ...fileEntries(changes.map((file) => `[MODIFY] ${file}`)),
+    "",
+    ...successCriteria([
+      {
+        id: "SC1",
+        title: "Files work",
+        evidence: "check",
+        satisfies: satisfies.join(", "),
+      },
     ]),
-    "",
-    "## Success Criteria",
-    "",
-    `- [SC1] Files work (${satisfies.join(", ")} · check)`,
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node --test tests/file.test.ts`",
-    "- `npm run lint`",
-    "",
-    ...(traced
-      ? [
-          "### Technical-Design Traceability",
-          `- Approved revision: \`${artifactHash("design", design)}\``,
-          `- Increment ID and inherited contract: ${increment} — Fails closed; reverting restores the landed commit.`,
-          "- Prerequisite evidence: none",
-          "- Acceptance mapping: src/file.ts → SC1",
-          "",
-        ]
-      : []),
-    "</details>",
-    "",
+    ...agentDetails(
+      ["node --test tests/file.test.ts", "npm run lint"],
+      traced ? traceability(increment, design) : []
+    ),
   ].join("\n");
 
 const traceFixture = (
@@ -428,7 +399,7 @@ describe("governing traceability", () => {
 
     const file = f.artifact(
       "i01.plan.md",
-      planOf({ satisfies: SCOPED, design })
+      incrementPlan({ satisfies: SCOPED, design })
     );
 
     const result = lintArtifact(file, {
@@ -450,7 +421,7 @@ describe("governing traceability", () => {
 
     const file = f.artifact(
       "bare.plan.md",
-      planOf({
+      incrementPlan({
         satisfies: Array.from({ length: 13 }, (_, n) => reqId(n + 1)),
         design,
         parent: "s.spec.md",
@@ -478,7 +449,7 @@ describe("governing traceability", () => {
     f.artifact("x.design.md", design);
 
     const lintCiting = (name: string, satisfies: string[]) =>
-      lintArtifact(f.artifact(name, planOf({ satisfies, design })), {
+      lintArtifact(f.artifact(name, incrementPlan({ satisfies, design })), {
         repositoryRoot: f.root,
         binding: BOUND,
       });
@@ -511,7 +482,7 @@ describe("governing traceability", () => {
     const paths = lintArtifact(
       f.artifact(
         "paths.plan.md",
-        planOf({
+        incrementPlan({
           satisfies: SCOPED,
           design,
           changes: [
@@ -543,7 +514,10 @@ describe("governing traceability", () => {
     const stale = lintArtifact(
       f.artifact(
         "stale.plan.md",
-        planOf({ satisfies: SCOPED, design: `${design}\n- Edited later.\n` })
+        incrementPlan({
+          satisfies: SCOPED,
+          design: `${design}\n- Edited later.\n`,
+        })
       ),
       bound
     );
@@ -559,7 +533,7 @@ describe("governing traceability", () => {
     const missing = lintArtifact(
       f.artifact(
         "bare.plan.md",
-        planOf({ satisfies: SCOPED, design, traced: false })
+        incrementPlan({ satisfies: SCOPED, design, traced: false })
       ),
       bound
     );
@@ -579,7 +553,7 @@ describe("governing traceability", () => {
     const result = lintArtifact(
       f.artifact(
         "i02.plan.md",
-        planOf({ increment: "I02", satisfies: [reqId(1)], design })
+        incrementPlan({ increment: "I02", satisfies: [reqId(1)], design })
       ),
       { repositoryRoot: f.root, binding: BOUND }
     );
@@ -600,7 +574,11 @@ describe("governing traceability", () => {
     const scopedResult = lintArtifact(
       f.artifact(
         "i02b.plan.md",
-        planOf({ increment: "I02", satisfies: [reqId(1)], design: withScope })
+        incrementPlan({
+          increment: "I02",
+          satisfies: [reqId(1)],
+          design: withScope,
+        })
       ),
       { repositoryRoot: f.root, binding: BOUND }
     );
@@ -615,7 +593,7 @@ describe("governing traceability", () => {
 
     const plan = f.artifact(
       "i01.plan.md",
-      planOf({ satisfies: SCOPED, design })
+      incrementPlan({ satisfies: SCOPED, design })
     );
 
     const noSpec = lintArtifact(plan, {
@@ -646,7 +624,7 @@ describe("governing traceability", () => {
     const result = lintArtifact(
       f.artifact(
         "pinned.plan.md",
-        planOf({
+        incrementPlan({
           satisfies: [reqId(1)],
           design,
           changes: ["src/file.ts", "docs/stray.md"],
@@ -675,7 +653,7 @@ describe("governing traceability", () => {
 
     const plan = f.artifact(
       "spec-pinned.plan.md",
-      planOf({ satisfies: [reqId(1)], design: "" }).replace(
+      incrementPlan({ satisfies: [reqId(1)], design: "" }).replace(
         /> \*\*Parent:\*\*.*\n/u,
         `> **Parent:** \`gone.spec.md\` · ${SPEC_PIN}\n`
       )
@@ -704,7 +682,7 @@ describe("governing traceability", () => {
 
     const plan = f.artifact(
       "spec-pinned.plan.md",
-      planOf({ satisfies: [reqId(1)], design: "" }).replace(
+      incrementPlan({ satisfies: [reqId(1)], design: "" }).replace(
         /> \*\*Parent:\*\*.*\n/u,
         `> **Parent:** \`s.spec.md\` · ${SPEC_PIN}\n`
       )
@@ -747,7 +725,7 @@ describe("governing traceability", () => {
     const result = lintArtifact(
       f.artifact(
         "broken-pin.plan.md",
-        planOf({ satisfies: SCOPED, design: broken })
+        incrementPlan({ satisfies: SCOPED, design: broken })
       ),
       { repositoryRoot: f.root }
     );
@@ -837,7 +815,7 @@ describe("governing traceability", () => {
     const result = lintArtifact(
       f.artifact(
         "absent.plan.md",
-        planOf({ increment: "I09", satisfies: SCOPED, design })
+        incrementPlan({ increment: "I09", satisfies: SCOPED, design })
       ),
       { repositoryRoot: f.root }
     );
@@ -857,7 +835,7 @@ describe("governing traceability", () => {
     const result = lintArtifact(
       f.artifact(
         "gone.plan.md",
-        planOf({
+        incrementPlan({
           satisfies: SCOPED,
           design: "",
           parent: "gone.design.md",
@@ -1453,8 +1431,8 @@ describe("lint run --fix", () => {
     const heading = "Change a | file";
 
     const piped = PLAN.replace(
-      "| T1 | Change a file | The file has the requested behavior. |",
-      "| T1 | Old title | The file has the requested behavior. |"
+      "| T1 | Change a file | Works |",
+      "| T1 | Old title | Works |"
     ).replace("### T1 — Change a file", `### T1 — ${heading}`);
 
     f.artifact("fix.plan.md", piped);
@@ -1465,9 +1443,7 @@ describe("lint run --fix", () => {
     assert.ok(
       fs
         .readFileSync(path.join(f.root, "fix.plan.md"), "utf-8")
-        .includes(
-          String.raw`| T1 | Change a \| file | The file has the requested behavior. | none | SC1 |`
-        )
+        .includes(String.raw`| T1 | Change a \| file | Works | none | SC1 |`)
     );
   });
 

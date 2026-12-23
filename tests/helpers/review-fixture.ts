@@ -12,6 +12,14 @@ import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendOne } from "./append-one.ts";
+import {
+  taskMap,
+  fileEntries,
+  successCriteria,
+  agentDetails,
+  cleanDesign,
+  contextMap,
+} from "./artifacts.ts";
 import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson, text } from "./guards.ts";
 import { memoryFs } from "./memory-fs.ts";
@@ -76,39 +84,29 @@ export const treeSnapshot = (directory: string) => {
   return entries;
 };
 
+/** The confirmed spec of the fixture session. */
+export const MISSION_SPEC =
+  "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
+
+const CHECKS = ["node --test tests/work.test.ts", "npm run lint"];
+
 /** A plan that lints clean against the fixture spec; `work` fills the `## Work` section tests edit. */
 export const planSource = (work = "Original body.") =>
   [
     "# Work",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Work | Captured work is recoverable. | none | SC1 |",
-    "",
+    ...taskMap([{ id: "T1", title: "Work", criteria: ["SC1"] }]),
     "## Proposed Changes",
     "### T1 — Work",
-    "#### [NEW] src/work.ts",
-    "- Purpose: keeps captured work recoverable.",
+    ...fileEntries(["[NEW] src/work.ts"]),
     "",
     "## Work",
     work,
     "",
-    "## Success Criteria",
-    "",
-    "- [SC1] Work is recoverable (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "</details>",
-    "",
+    ...successCriteria([
+      { id: "SC1", title: "Work is recoverable", evidence: "check" },
+    ]),
+    ...agentDetails(CHECKS),
     "## Review Findings & Resolutions",
     "Driver log.",
     "",
@@ -121,95 +119,40 @@ export const taskPlan = (
   [
     "# Work",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...tasks.map(
-      ([id, title], index) =>
-        `| ${id} | ${title} | ${title} is recoverable. | none | SC${index + 1} |`
+    ...taskMap(
+      tasks.map(([id, title], index) => ({
+        id,
+        title,
+        criteria: [`SC${index + 1}`],
+      }))
     ),
-    "",
     "## Proposed Changes",
     ...tasks.flatMap(([id, title, constraint]) => [
       `### ${id} — ${title}`,
       `- Constraints: ${constraint}`,
-      `#### [NEW] src/${id.toLowerCase()}.ts`,
-      "- Purpose: keeps work recoverable.",
+      ...fileEntries([`[NEW] src/${id.toLowerCase()}.ts`]),
       "",
     ]),
-    "## Success Criteria",
-    "",
-    ...tasks.map(
-      ([, title], index) => `- [SC${index + 1}] ${title} works (REQ-1 · check)`
+    ...successCriteria(
+      tasks.map(([, title], index) => ({
+        id: `SC${index + 1}`,
+        title: `${title} works`,
+        evidence: "check",
+      }))
     ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "</details>",
-    "",
+    ...agentDetails(CHECKS),
     "## Review Findings & Resolutions",
     "",
   ].join("\n");
 
-/** A design that lints clean against the fixture spec; `body` fills `## Architecture & Boundaries`. */
+/** A design that lints clean against the fixture spec; `body` fills `## Architecture & Boundaries`. It ends in governed text, so a test appends a line to edit it. */
 export const designSource = (body = "Single writer.", title = "Gate design") =>
-  [
-    `# ${title}`,
-    "",
-    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** low — fixture",
-    "> **Increments:** 1",
-    "",
-    "## At a Glance",
-    "- Captured work stays recoverable.",
-    "",
-    "## Approach",
-    "- REQ-1 → Keep captured work recoverable in `I01`.",
-    "",
-    "## Architecture & Boundaries",
-    body,
-    "",
-    "## Alternatives & Decisions",
-    "- Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "- Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    "| I01 | Step | none | `src/work.ts` |",
-    "",
-    "## Increment Details",
-    "### I01",
-    "- I01 keeps work recoverable.",
-    "<details>",
-    "<summary>Increment contract</summary>",
-    "",
-    "- Scope: `REQ-1`",
-    "- Non-scope: none",
-    "- Affected contracts: none",
-    "- Validation: node --test",
-    "- Rollback boundary: Revert the `commit`",
-    "- Parallel with: none",
-    "- Conflicts with: none",
-    "</details>",
-    "",
-    "## Final Integration",
-    "- Run everything.",
-    "",
-  ].join("\n");
+  cleanDesign()
+    .replace("# Importer design", () => `# ${title}`)
+    .replace("\nHow.\n", () => `\n${body}\n`)
+    .replace(/## Review Findings & Resolutions\n[\s\S]*$/u, "");
 
-export const CONTEXT_MAP =
-  "# Context map: work\n\n> **Commit:** abc123\n>\n> **Tool:** text\n\n## Map\n- Work — `work.plan.md:1`\n";
+export const CONTEXT_MAP = contextMap("- Work — `work.plan.md:1`");
 
 const templates = [
   "review-prompt.md",
@@ -395,10 +338,7 @@ export const fixture = async (bound = true, confirmed = true) => {
 
   config();
 
-  const spec = f.artifact(
-    "mission.spec.md",
-    "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n"
-  );
+  const spec = f.artifact("mission.spec.md", MISSION_SPEC);
 
   const plan = f.artifact("work.plan.md", planSource());
 

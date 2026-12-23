@@ -1517,10 +1517,10 @@ test("design context lists the pinned increment's contract and is empty without 
 
   assert.match(section, /### Approved technical-design context/u);
   assert.match(section, /Increment I01 of `strategy\.design\.md`/u);
-  assert.match(section, /- Behaviour: I01 keeps work recoverable\.\n/u);
-  assert.match(section, /- Validation: node --test\n/u);
-  assert.match(section, /- Affected contracts: none\n/u);
-  assert.match(section, /- Rollback boundary: Revert the `commit`/u);
+  assert.match(section, /- Behaviour: I01 behaviour is implemented\.\n/u);
+  assert.match(section, /- Validation: node --test I01\n/u);
+  assert.match(section, /- Affected contracts: `I01 contract`\n/u);
+  assert.match(section, /- Rollback boundary: revert `I01 contract`/u);
   assert.doesNotMatch(section, /- Outcome:|Observable behavior/u);
 
   // Contract fields clip at 2,400 bytes; the other rows clip at 600.
@@ -1532,14 +1532,17 @@ test("design context lists the pinned increment's contract and is empty without 
           relativePath === "strategy.design.md"
             ? designSource()
                 .replace(
-                  "- Affected contracts: none",
+                  "- Affected contracts: `I01 contract`",
                   `- Affected contracts: \`${value}\``
                 )
                 .replace(
-                  "- Rollback boundary: Revert the `commit`",
+                  "- Rollback boundary: revert `I01 contract`",
                   `- Rollback boundary: \`${value}\``
                 )
-                .replace("- Validation: node --test", `- Validation: ${value}`)
+                .replace(
+                  "- Validation: node --test I01",
+                  `- Validation: ${value}`
+                )
             : null,
         undefined
       )
@@ -1569,8 +1572,8 @@ test("design context lists the pinned increment's contract and is empty without 
     (relativePath) =>
       relativePath === "strategy.design.md"
         ? designSource().replace(
-            "- I01 keeps work recoverable.\n",
-            "- I01 keeps work recoverable.\n- Restarts resume it.\n"
+            "- I01 behaviour is implemented.\n",
+            "- I01 behaviour is implemented.\n- Restarts resume it.\n"
           )
         : null,
     undefined
@@ -1578,7 +1581,7 @@ test("design context lists the pinned increment's contract and is empty without 
 
   assert.match(
     several,
-    /- Behaviour: I01 keeps work recoverable\. Restarts resume it\.\n/u
+    /- Behaviour: I01 behaviour is implemented\. Restarts resume it\.\n/u
   );
 
   // The ledger-bound design wins over the path the plan pins.

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import {
   base,
@@ -18,9 +19,9 @@ import {
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
 import type { Repo } from "./helpers/sync-fixture.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const parallelPlan = planSource.replace(
+const parallelPlan = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",
   [
     "- Purpose: implements behavior.",

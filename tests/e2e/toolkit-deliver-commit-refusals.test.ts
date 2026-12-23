@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   base,
@@ -16,11 +17,7 @@ import {
   refused,
   rows,
 } from "./helpers/deliver-fixture.ts";
-import {
-  planSource,
-  ruleFixesUnaffected,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { ruleFixesUnaffected, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver landing recovery, refusals", () => {
   it("refuses caller-dirty and keeps a caller edit on a delivered path when the source changed", async () => {
@@ -60,7 +57,7 @@ describe("worktree deliver landing recovery, refusals", () => {
   });
 
   it("holds a second session out while the first holds the repository delivery lock", async () => {
-    const r = await toolkitRepo(planSource, base);
+    const r = await toolkitRepo(FILE_PLAN, base);
 
     try {
       const other = await r.second("other-session");

@@ -9,7 +9,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
-import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
+import { addCriterion, FILE_PLAN, planOf } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -21,7 +21,7 @@ import {
 } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
+import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { shape, write } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
@@ -54,7 +54,7 @@ const isStatuses = listOf(
   })
 );
 
-/** The two plan commands of `planSource`: the criterion check, then the contract command. */
+/** The two plan commands of `FILE_PLAN`: the criterion check, then the contract command. */
 const PASS = 'node -e "process.exit(0)"';
 const CONTRACT = "node -e \"process.stdout.write('contract')\"";
 
@@ -64,9 +64,10 @@ const append = (target: string, token: string) =>
 // SC1 and SC2 name one command, so one run executes it once.
 const sharedPlan = (target: string) =>
   addCriterion(
-    planSource
-      .replace("| SC1 |", "| SC1, SC2 |")
-      .replace('`node -e "process.exit(0)"`', `\`${append(target, "x")}\``),
+    FILE_PLAN.replace("| SC1 |", "| SC1, SC2 |").replace(
+      '`node -e "process.exit(0)"`',
+      `\`${append(target, "x")}\``
+    ),
     {
       id: "SC2",
       title: "File still works",
@@ -378,7 +379,7 @@ describe("check run on the Git model", () => {
   test("keeps going after a failing command and records every command with its own exit", async () => {
     const failing = 'node -e "process.exit(7)"';
 
-    const r = await checkRepo(planSource.replace(PASS, failing));
+    const r = await checkRepo(FILE_PLAN.replace(PASS, failing));
 
     try {
       const run = await r.run(["check", "run"]);
@@ -408,7 +409,7 @@ describe("check run on the Git model", () => {
   test("records a command that changes the tree as mutated, which proves no pass", async () => {
     const mutating = `node -e "require('fs').writeFileSync('src/file.ts','changed')"`;
 
-    const r = await checkRepo(planSource.replace(PASS, mutating));
+    const r = await checkRepo(FILE_PLAN.replace(PASS, mutating));
 
     try {
       const run = await r.run(["check", "run"]);
@@ -509,35 +510,27 @@ describe("check run on the Git model", () => {
   });
 
   test("runs nothing and opens no integration worktree when the plan lists no command", async () => {
-    const reviewOnlyPlan = [
-      "# Work",
-      "",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | File | Works | none | SC1 |",
-      "",
-      "## Proposed Changes",
-      "### T1 — File",
-      "#### [MODIFY] src/file.ts",
-      "- Purpose: implements behavior.",
-      "",
-      "## Success Criteria",
-      "",
-      "- [SC1] File works (REQ-1 · review)",
-      "  - Review: artifact: src/file.ts; scenario: inspect; pass: ok",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      "- None: manual review only.",
-      "",
-      "</details>",
-      "",
-    ].join("\n");
+    const reviewOnlyPlan = planOf(
+      [
+        {
+          id: "T1",
+          title: "File",
+          criteria: ["SC1"],
+          files: ["[MODIFY] src/file.ts"],
+        },
+      ],
+      {
+        checks: [],
+        criteria: [
+          {
+            id: "SC1",
+            title: "File works",
+            evidence: "review",
+            reviews: ["artifact: src/file.ts; scenario: inspect; pass: ok"],
+          },
+        ],
+      }
+    );
 
     const r = await checkRepo(reviewOnlyPlan);
 
@@ -559,7 +552,7 @@ describe("check run on the Git model", () => {
     test("completes the rows, and the next failing command that no waiver names holds them", async () => {
       const failing = 'node -e "process.exit(7)"';
 
-      const r = await checkRepo(planSource.replace(PASS, failing));
+      const r = await checkRepo(FILE_PLAN.replace(PASS, failing));
 
       try {
         const run = await r.run(["check", "run"]);

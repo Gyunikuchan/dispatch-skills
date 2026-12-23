@@ -37,6 +37,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
   defined,
   dictionaryOf,
@@ -165,34 +166,23 @@ test("status report exposes bindings approval gate open escalations without a le
   }
 });
 
-const PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1, SC2 |",
-  "## Proposed Changes",
-  "### T1 \u2014 File",
-  "#### [NEW] src/file.ts",
-  "- Purpose: behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] Works (REQ-1 · check)",
-  "- [SC2] Also works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node check`",
-  "- `node check2`",
-  "- `node contract`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1", "SC2"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  {
+    checks: ["node check", "node check2", "node contract"],
+    criteria: [
+      { id: "SC1", title: "Works", evidence: "check" },
+      { id: "SC2", title: "Also works", evidence: "check" },
+    ],
+  }
+);
 
 test("status retains missing automated criteria for manual completions and waivers", async () => {
   const f = sessionFixture({ memory: true });
@@ -2199,34 +2189,28 @@ const resumeWithVerification = async (
       );
     }
 
-    const planWithReview = [
-      "# Work",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | File | Works | none | SC1, SC2 |",
-      "## Proposed Changes",
-      "### T1 \u2014 File",
-      "#### [NEW] src/file.ts",
-      "- Purpose: behavior.",
-      "## Success Criteria",
-      "",
-      "- [SC1] Automated check (REQ-1 · check)",
-      "- [SC2] Review only criterion (REQ-1 · review)",
-      "  - Review: check design intent",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      "- `node check`",
-      "- `node contract`",
-      "",
-      "</details>",
-      "",
-    ].join("\n");
+    const planWithReview = planOf(
+      [
+        {
+          id: "T1",
+          title: "File",
+          criteria: ["SC1", "SC2"],
+          files: ["[NEW] src/file.ts"],
+        },
+      ],
+      {
+        checks: ["node check", "node contract"],
+        criteria: [
+          { id: "SC1", title: "Automated check", evidence: "check" },
+          {
+            id: "SC2",
+            title: "Review only criterion",
+            evidence: "review",
+            reviews: ["check design intent"],
+          },
+        ],
+      }
+    );
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", planWithReview);
@@ -3615,9 +3599,9 @@ const SYNC = {
 };
 
 const GENERATED_PLAN = PLAN.replace(
-  "- Purpose: behavior.",
+  "- Purpose: implements behavior.",
   [
-    "- Purpose: behavior.",
+    "- Purpose: implements behavior.",
     "#### [GENERATED] src/gen.txt",
     "- Command: `node gen`",
     "- Inputs: src/file.ts",
@@ -4262,9 +4246,7 @@ test("resume with a settled review and no sync returns delivery-pending only onc
 });
 
 test("resume with a settled review and proof but no focus record returns focus-required", async () => {
-  const s = await syncFixture(
-    PLAN.replace("# Work", "# Work\n\n> **Risk:** high \u2014 gates\n")
-  );
+  const s = await syncFixture(withHeader(PLAN, { risk: "high — gates" }));
 
   try {
     s.completeRound();

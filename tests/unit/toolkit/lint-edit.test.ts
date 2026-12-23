@@ -12,6 +12,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { minimalSpec, planOf, cleanDesign } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -26,87 +27,22 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
-const PLAN = [
-  "# Change a file",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | Change a file | The file has the requested behavior. | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — Change a file",
-  "#### [NEW] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  "- `node --test tests/file.test.ts`",
-  "- `npm run lint`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "Change a file",
+      criteria: ["SC1"],
+      files: ["[NEW] src/file.ts"],
+    },
+  ],
+  { checks: ["node --test tests/file.test.ts", "npm run lint"] }
+);
 
-const SPEC =
-  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
+const SPEC = minimalSpec();
 
 // A structurally valid design that no `bind` record names.
-const DESIGN = [
-  "# Change a file design",
-  "",
-  `> **Parent:** \`s.spec.md\` · sha256:${"a".repeat(64)}`,
-  "> **Decide:** none",
-  "> **Risk:** med — gates",
-  "> **Increments:** 1",
-  "",
-  "## At a Glance",
-  "- The file changes.",
-  "",
-  "## Approach",
-  "- REQ-1 → The file works in `I01`.",
-  "",
-  "## Architecture & Boundaries",
-  "- How.",
-  "",
-  "## Alternatives & Decisions",
-  "- Chosen.",
-  "",
-  "## Risks, Security & Operations",
-  "- Risks.",
-  "",
-  "## Increment Dependency Graph",
-  "| ID | Summary | Prerequisites | Paths |",
-  "| --- | --- | --- | --- |",
-  "| I01 | Step | none | `src/file.ts` |",
-  "",
-  "## Increment Details",
-  "### I01",
-  "- I01 behaviour is enforced.",
-  "<details>",
-  "<summary>Increment contract</summary>",
-  "",
-  "- Scope: none",
-  "- Non-scope: other modules",
-  "- Affected contracts: `file output`",
-  "- Validation: node --test",
-  "- Rollback boundary: Revert the `landed commit`",
-  "- Parallel with: none",
-  "- Conflicts with: none",
-  "</details>",
-  "",
-  "## Final Integration",
-  "- Run everything.",
-  "",
-].join("\n");
+const DESIGN = cleanDesign();
 
 const FIELDS = {
   class: "non-intent",

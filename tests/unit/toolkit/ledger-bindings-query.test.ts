@@ -19,10 +19,10 @@ import {
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
-import { planSource, specSource } from "./helpers/spec.ts";
 
 test("ledger bindings preserve rulings queries and input validation", async () => {
   const f = sessionFixture({ memory: true });
@@ -67,8 +67,8 @@ test("ledger bindings preserve rulings queries and input validation", async () =
     const hash = `sha256:${"a".repeat(64)}`;
     const git = "a".repeat(40);
 
-    f.artifact("s.spec.md", specSource());
-    f.artifact("p.plan.md", planSource());
+    f.artifact("s.spec.md", cleanSpec());
+    f.artifact("p.plan.md", cleanPlan());
 
     const binding = {
       kind: "bind",

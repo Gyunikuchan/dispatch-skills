@@ -15,6 +15,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -29,70 +30,12 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
+import { reportPlan } from "./helpers/report-fixture.ts";
 import {
   leaseNames,
   sessionFixture,
   skipLowApproval,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
-
-const planSource = (count = 4, risk?: string) => {
-  const ids = Array.from({ length: count }, (_, index) => `SC${index + 1}`);
-
-  const lines = [
-    "# Report fixture",
-    "",
-    ...(risk === undefined
-      ? []
-      : [
-          `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-          "> **Decide:** none",
-          `> **Risk:** ${risk} — completion gate fixture`,
-          "> **Scope:** report tests",
-          "",
-        ]),
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...ids.map(
-      (id, index) =>
-        `| T${index + 1} | Task ${index + 1} | Works | none | ${id} |`
-    ),
-    "",
-    "## Proposed Changes",
-  ];
-
-  for (const index of ids.keys()) {
-    lines.push(
-      `### T${index + 1} - Task ${index + 1}`,
-      `#### [NEW] src/task-${index + 1}.ts`,
-      "- Purpose: implements the fixture behavior.",
-      ""
-    );
-  }
-
-  lines.push(
-    "## Success Criteria",
-    "",
-    ...ids.map(
-      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
-    ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
-    "- `node contract-check.js`",
-    "",
-    "</details>",
-    ""
-  );
-
-  return lines.join("\n");
-};
 
 let eventNumber = 0;
 
@@ -143,7 +86,11 @@ async function append(
 const fixture = async (
   count = 4,
   risk?: string,
-  source = planSource(count, risk)
+  source = risk === undefined
+    ? reportPlan(count)
+    : withHeader(reportPlan(count), {
+        risk: `${risk} — completion gate fixture`,
+      })
 ) => {
   const f = sessionFixture({ memory: true });
   const skillRoot = path.join(f.root, "isolated-skill");
@@ -153,7 +100,7 @@ const fixture = async (
     '{"diagnostics": false}\n'
   );
   f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", specSource());
+  f.artifact("brief.spec.md", cleanSpec());
   f.artifact("report.plan.md", source);
   await append(f, {
     kind: "bind",
@@ -259,7 +206,7 @@ const deliver = async (f: ReturnType<typeof sessionFixture>, head: string) => {
 };
 
 test("review tool rows do not complete a report, while manual evidence does", async () => {
-  const source = planSource(1).replace(
+  const source = reportPlan(1).replace(
     "(REQ-1 · check)",
     "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the delivered source; pass: the user records review evidence"
   );
@@ -294,7 +241,7 @@ test("review tool rows do not complete a report, while manual evidence does", as
 });
 
 const inspectSource = () =>
-  planSource(1).replace(
+  reportPlan(1).replace(
     "(REQ-1 · check)",
     [
       "(REQ-1 · inspect)",
@@ -933,7 +880,7 @@ for (const item of nextActionCases) {
     const reviewLine =
       "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome";
 
-    const source = planSource(1).replace(
+    const source = reportPlan(1).replace(
       "(REQ-1 · check)",
       item.evidence === "check"
         ? "(REQ-1 · check)"
@@ -1023,7 +970,7 @@ test("report complete delivery binds evidence and delivery to the locked tree an
     assert.equal(result.output.reason, "no-integration");
 
     repo.git.worktree(repo.checkout, next.head);
-    const expanded = f.artifact("expanded.plan.md", planSource(2));
+    const expanded = f.artifact("expanded.plan.md", reportPlan(2));
     await append(f, {
       kind: "bind",
       by: "tool",

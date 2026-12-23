@@ -17,9 +17,10 @@ import {
   candidateRef,
 } from "../../../../skills/dispatch/scripts/toolkit/refs.ts";
 import {
-  contextMapSource,
-  planSource,
-} from "../../../e2e/helpers/toolkit-repo.ts";
+  contextMap,
+  FILE_PLAN,
+  minimalSpec,
+} from "../../../helpers/artifacts.ts";
 import {
   defined,
   parseJson,
@@ -71,12 +72,9 @@ export const world = async (options: { bound?: boolean } = {}) => {
   fs.writeFileSync(path.join(root, "src/file.ts"), "initial\n");
 
   if (options.bound === true) {
-    fs.writeFileSync(path.join(root, "work.plan.md"), planSource);
-    fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMapSource);
-    fs.writeFileSync(
-      path.join(root, "work.spec.md"),
-      "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n"
-    );
+    fs.writeFileSync(path.join(root, "work.plan.md"), FILE_PLAN);
+    fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMap());
+    fs.writeFileSync(path.join(root, "work.spec.md"), minimalSpec());
   }
 
   const base = model.commit(root, "base");

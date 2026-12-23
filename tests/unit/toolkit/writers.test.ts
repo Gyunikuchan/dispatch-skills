@@ -21,6 +21,7 @@ import {
   writerLaunches,
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined, flag, narrow, withFields } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -282,41 +283,24 @@ describe("writer records", () => {
   });
 });
 
-const PLAN = [
-  "# Work",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [
+    {
+      id: "T1",
+      title: "File",
+      criteria: ["SC1"],
+      files: ["[MODIFY] src/file.ts"],
+    },
+  ],
+  { checks: ['node -e "process.exit(0)"'] }
+);
 
 describe("worktree create --brief gates", () => {
   it("refuses a failing launch-independent gate before any worktree or launch record", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact(
-        "work.spec.md",
-        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
-      );
+      f.artifact("work.spec.md", minimalSpec());
       f.artifact("work.plan.md", PLAN);
       await appendRecords(
         f.session,
@@ -399,10 +383,7 @@ describe("worktree create --brief gates", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact(
-        "work.spec.md",
-        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
-      );
+      f.artifact("work.spec.md", minimalSpec());
       f.artifact("work.plan.md", PLAN);
 
       for (const [kind, by, data] of [
@@ -516,10 +497,7 @@ describe("worktree create --relaunch", () => {
       const f = sessionFixture({ memory: true });
 
       try {
-        f.artifact(
-          "work.spec.md",
-          "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
-        );
+        f.artifact("work.spec.md", minimalSpec());
         f.artifact("work.plan.md", PLAN);
 
         const appends = [
@@ -568,10 +546,7 @@ describe("writer commands without an open launch", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact(
-        "work.spec.md",
-        "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n"
-      );
+      f.artifact("work.spec.md", minimalSpec());
       f.artifact("work.plan.md", PLAN);
       await appendRecords(
         f.session,

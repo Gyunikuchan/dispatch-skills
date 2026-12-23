@@ -25,6 +25,7 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { cleanPlan, cleanSpec, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
   isError,
@@ -34,7 +35,6 @@ import {
   refusal,
 } from "../../helpers/guards.ts";
 import { leaseNames, sessionFixture } from "./helpers/session.ts";
-import { planSource, specSource, warnedPlanSource } from "./helpers/spec.ts";
 
 const note = (key: string, text = key) => ({
   kind: "note",
@@ -861,7 +861,7 @@ const PLAN_BIND = bindOf({ spec: "mission.spec.md", plan: "work.plan.md" });
 
 test("a bind of a plan with a lint error stores nothing of its batch and the key binds the repaired plan", async () => {
   const f = lintFixture({
-    "mission.spec.md": specSource(),
+    "mission.spec.md": cleanSpec(),
     "work.plan.md": "# Not a plan\n",
   });
 
@@ -882,7 +882,7 @@ test("a bind of a plan with a lint error stores nothing of its batch and the key
     assert.equal(refused.output.reason, "lint-errors");
     assert.deepEqual(foldLedger(f.session).records, []);
 
-    f.artifact("work.plan.md", planSource());
+    f.artifact("work.plan.md", cleanPlan());
     const bound = await f.append(batch);
 
     assert.equal(bound.exit, 0, bound.output.summary);
@@ -901,8 +901,8 @@ test("a bind of a plan with a lint error stores nothing of its batch and the key
 
 test("a bind lints its design only when it names no plan", async () => {
   const f = lintFixture({
-    "mission.spec.md": specSource(),
-    "work.plan.md": planSource(),
+    "mission.spec.md": cleanSpec(),
+    "work.plan.md": cleanPlan(),
     "work.design.md": "# Not a design\n",
   });
 
@@ -927,11 +927,11 @@ test("a bind lints its design only when it names no plan", async () => {
 
 test("a bind returns every lint warning, and no key for a clean plan", async () => {
   for (const [source, codes] of [
-    [warnedPlanSource(), ["missing-seams", "missing-section"]],
-    [planSource(), []],
+    [warnedPlan(), ["missing-seams", "missing-section"]],
+    [cleanPlan(), []],
   ] as const) {
     const f = lintFixture({
-      "mission.spec.md": specSource(),
+      "mission.spec.md": cleanSpec(),
       "work.plan.md": source,
     });
 

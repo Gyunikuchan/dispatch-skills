@@ -14,46 +14,27 @@ import {
   taskSection,
 } from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { planOf } from "../../../helpers/artifacts.ts";
 import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { gitModel } from "./git-model.ts";
 import { sessionFixture, skipLowApproval } from "./session.ts";
 
-export const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "| T2 | Other | Works | T1 | SC2 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements file.",
-  "",
-  "### T2 — Other",
-  "#### [MODIFY] src/other.ts",
-  "- Purpose: implements other.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "- [SC2] Other works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+export const PLAN = planOf([
+  {
+    id: "T1",
+    title: "File",
+    criteria: ["SC1"],
+    files: ["[MODIFY] src/file.ts"],
+  },
+  {
+    id: "T2",
+    title: "Other",
+    prerequisites: "T1",
+    criteria: ["SC2"],
+    files: ["[MODIFY] src/other.ts"],
+  },
+]);
 
 // The ledger kinds that need a caller-chosen key.
 const KEYED = new Set(["bind", "level", "confirm"]);

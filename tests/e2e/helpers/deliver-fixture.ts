@@ -6,6 +6,7 @@ import path from "node:path";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   flag,
   listOf,
@@ -16,7 +17,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { snapshot } from "./repo-snapshot.ts";
-import { planSource, toolkitRepo } from "./toolkit-repo.ts";
+import { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -115,7 +116,7 @@ export const landTask = async (
 
 /** A landed T1 increment; each call gets its own copy of one build. */
 export const prepared = snapshot("deliver-prepared", async () => {
-  const r = await toolkitRepo(planSource, base);
+  const r = await toolkitRepo(FILE_PLAN, base);
 
   const writer = await landTask(r);
 

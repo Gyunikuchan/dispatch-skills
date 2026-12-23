@@ -17,6 +17,7 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
@@ -29,37 +30,6 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
-
-const MINIMAL_PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
 
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,
@@ -106,7 +76,7 @@ const kindOf = (rendered: { value?: unknown }) =>
 
 const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
-  f.artifact("work.plan.md", MINIMAL_PLAN);
+  f.artifact("work.plan.md", FILE_PLAN);
   await appendRecords(
     f.session,
     {
@@ -167,31 +137,17 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact(
     "work.plan.md",
-    [
-      "# Work",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | Tests | Tests pass | none | SC1 |",
-      "## Proposed Changes",
-      "### T1 — Tests",
-      "#### [MODIFY] tests/step.ts",
-      "- Purpose: Tests behavior.",
-      "## Success Criteria",
-      "",
-      "- [SC1] Tests pass (REQ-1 · check)",
-      "",
-      "## Agent Details",
-      "",
-      "<details>",
-      "<summary>Worker constraints, automated tests & design traceability</summary>",
-      "",
-      "### Checks & Seams",
-      "- `node --version`",
-      "",
-      "</details>",
-      "",
-    ].join("\n")
+    planOf(
+      [
+        {
+          id: "T1",
+          title: "Tests",
+          criteria: ["SC1"],
+          files: ["[MODIFY] tests/step.ts"],
+        },
+      ],
+      { checks: ["node --version"] }
+    )
   );
   await appendRecords(
     f.session,
@@ -679,7 +635,7 @@ describe("unified payload input reader and handlers", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      f.artifact("verifier.spec.md", specSource());
+      f.artifact("verifier.spec.md", cleanSpec());
       f.deps.orchestrator = { platform: "codex" };
 
       const render = async (cycle: string) =>
@@ -955,7 +911,7 @@ describe("CLI payload forms", () => {
 
     try {
       await openBriefSession(f);
-      f.artifact("verifier.spec.md", specSource());
+      f.artifact("verifier.spec.md", cleanSpec());
 
       const host = ["--host", "codex"];
       const base = "a".repeat(40);

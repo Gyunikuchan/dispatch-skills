@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import { SESSION_DB } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
@@ -23,9 +22,17 @@ import {
 import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { seedIncrement } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import {
+  planHeader,
+  taskMap,
+  fileEntries,
+  successCriteria,
+  agentDetails,
+  traceability,
+} from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { designSource } from "../../helpers/review-fixture.ts";
+import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import {
   confirmRejection,
   corruptRejectionRound,
@@ -927,9 +934,6 @@ test("a delegated approval refuses every record that is not the orchestrator car
   });
 });
 
-const DELEGATION_SPEC =
-  "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n";
-
 const DELEGATION_QUOTE = "Approve the design and every increment";
 const DELEGATION_REVIEW = "plan-work.plan";
 const DELEGATION_FINDING = "R1-F001";
@@ -938,19 +942,15 @@ const delegatedPlan = (design: string) =>
   [
     "# Work increment plan",
     "",
-    "> **Parent:** `work.design.md` · I01",
-    "> **Decide:** none",
-    "> **Risk:** low — isolated",
-    "> **Scope:** src/work.ts",
-    "",
+    ...planHeader({
+      parent: "`work.design.md` · I01",
+      risk: "low — isolated",
+      scope: "src/i01.ts",
+    }),
     "## At a Glance",
     "- Keeps captured work recoverable.",
     "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Work | Captured work is recoverable. | none | SC1 |",
-    "",
+    ...taskMap([{ id: "T1", title: "Work", criteria: ["SC1"] }]),
     "## Proposed Changes",
     "### T1 — Work",
     "- Captured work stays recoverable after a crash.",
@@ -958,33 +958,17 @@ const delegatedPlan = (design: string) =>
     "<details>",
     "<summary>Worker spec & file changes</summary>",
     "",
-    "#### [NEW] src/work.ts",
-    "- Purpose: keeps captured work recoverable.",
+    ...fileEntries(["[NEW] src/i01.ts"]),
     "",
     "</details>",
     "",
-    "## Success Criteria",
-    "",
-    "- [SC1] Work is recoverable (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- Seams: none",
-    "- `node --test tests/work.test.ts`",
-    "- `npm run lint`",
-    "",
-    "### Technical-Design Traceability",
-    `- Approved revision: \`${artifactHash("design", design)}\``,
-    "- Increment ID and inherited contract: I01 — keeps work recoverable; reverting restores the commit.",
-    "- Prerequisite evidence: none",
-    "- Acceptance mapping: src/work.ts → SC1",
-    "",
-    "</details>",
-    "",
+    ...successCriteria([
+      { id: "SC1", title: "Work is recoverable", evidence: "check" },
+    ]),
+    ...agentDetails(
+      ["node --test tests/work.test.ts", "npm run lint"],
+      ["- Seams: none", "", ...traceability("I01", design, "src/i01.ts")]
+    ),
   ].join("\n");
 
 interface DelegationOptions {
@@ -1002,7 +986,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
 
   const design = designSource();
   fs.mkdirSync(path.join(root, ".git"));
-  fs.writeFileSync(path.join(root, "mission.spec.md"), DELEGATION_SPEC);
+  fs.writeFileSync(path.join(root, "mission.spec.md"), MISSION_SPEC);
   fs.writeFileSync(path.join(root, "work.design.md"), design);
   fs.writeFileSync(path.join(root, "work.plan.md"), delegatedPlan(design));
 

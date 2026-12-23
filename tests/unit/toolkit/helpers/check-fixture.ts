@@ -19,9 +19,10 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
-  contextMapSource,
-  planSource,
-} from "../../../e2e/helpers/toolkit-repo.ts";
+  contextMap,
+  FILE_PLAN,
+  minimalSpec,
+} from "../../../helpers/artifacts.ts";
 import {
   flag,
   narrow,
@@ -34,8 +35,6 @@ import type { StubDeps } from "../../../helpers/main-with.ts";
 import { mainWith } from "../../../helpers/main-with.ts";
 import { gitModel } from "./git-model.ts";
 import { sessionFixture } from "./session.ts";
-
-export { planSource } from "../../../e2e/helpers/toolkit-repo.ts";
 
 const envelope = withFields({
   ok: flag,
@@ -144,7 +143,7 @@ const runSnippet = (command: string, cwd: string): ShellResult | undefined => {
  * with no process spawned.
  */
 export const checkRepo = async (
-  source = planSource,
+  source = FILE_PLAN,
   files: Record<string, string> = {}
 ) => {
   const f = sessionFixture({ memory: true });
@@ -180,9 +179,8 @@ export const checkRepo = async (
   const base = {
     "src/file.ts": "initial\n",
     "work.plan.md": source,
-    "work.plan.context.md": contextMapSource,
-    "work.spec.md":
-      "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+    "work.plan.context.md": contextMap(),
+    "work.spec.md": minimalSpec(),
     ...files,
   };
 

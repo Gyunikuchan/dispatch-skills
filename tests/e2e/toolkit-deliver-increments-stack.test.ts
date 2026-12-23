@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { narrow, text, withFields } from "../helpers/guards.ts";
 import { deliverCommit, head, rows } from "./helpers/deliver-fixture.ts";
 import type { Session } from "./helpers/deliver-fixture.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const open = async (s: Session, render: (current: string) => string) => {
   await s.level();
@@ -26,7 +27,7 @@ const open = async (s: Session, render: (current: string) => string) => {
 
 describe("worktree deliver increments and cleanup, stacked increments", () => {
   it("lands two increments of one design from two session folders, the second on top of the first", async () => {
-    const plan = planSource.replace(
+    const plan = FILE_PLAN.replace(
       'node -e "process.exit(0)"',
       `node -e "require('assert').match(require('fs').readFileSync('src/file.ts','utf8'),/first[^]*second/)"`
     );

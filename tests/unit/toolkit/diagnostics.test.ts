@@ -64,6 +64,7 @@ import type {
   FindingsValue,
   RoundMode,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -91,7 +92,6 @@ import {
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 /** The capture bodies of `session` in name order. */
 const captureBodies = (session: string) =>
@@ -5588,7 +5588,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
         JSON.stringify({
           checkoutPath: "checkout",
           base: "base",
-          specPath: f.artifact("spec.md", specSource()),
+          specPath: f.artifact("spec.md", cleanSpec()),
           cycle: "1",
           constraints: "Cycle 1. Re-check the proof.",
         })
@@ -6223,7 +6223,7 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
 
   try {
     const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
-    f.artifact("mission.spec.md", specSource());
+    f.artifact("mission.spec.md", cleanSpec());
 
     const exit = await main(
       [

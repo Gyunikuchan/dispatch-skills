@@ -13,7 +13,7 @@ import {
   reportName,
   reportRel,
 } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
-import { withCriteria } from "../../e2e/helpers/toolkit-repo.ts";
+import { withCriteria } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,

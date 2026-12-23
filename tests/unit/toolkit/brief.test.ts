@@ -38,6 +38,13 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { isRelativeLinkTarget } from "../../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import {
+  cleanSpec,
+  minimalSpec,
+  planHeader,
+  taskMap,
+  successCriteria,
+} from "../../helpers/artifacts.ts";
+import {
   anything,
   defined,
   flag,
@@ -61,25 +68,24 @@ import {
   skipLowApproval,
   writePhasesConfig,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 const PLAN = `# Scoped work
 
-> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}
-> **Decide:** none
-> **Risk:** low — brief fixture
-> **Scope:** brief tests
-
+${planHeader().join("\n")}
 ## At a Glance
 Shared gated context 日本語.
 ## Background
 Private background detail.
-## Task Map
-| ID | Title | Outcome | Prerequisites | Criteria |
-| --- | --- | --- | --- | --- |
-| T1 | First | First works | none | SC1 |
-| T2 | Second | Second works | T1 | SC2 |
-## Key Interfaces & Data
+${taskMap([
+  { id: "T1", title: "First", outcome: "First works", criteria: ["SC1"] },
+  {
+    id: "T2",
+    title: "Second",
+    outcome: "Second works",
+    prerequisites: "T1",
+    criteria: ["SC2"],
+  },
+]).join("\n")}## Key Interfaces & Data
 Shared interface detail.
 ## Proposed Changes
 ### T1 — First
@@ -103,11 +109,10 @@ Shared interface detail.
 Private open question.
 ## Out of Scope
 Private out-of-scope detail.
-## Success Criteria
-
-- [SC1] First works (REQ-1 · check)
-- [SC2] Second works (REQ-1 · check)
-
+${successCriteria([
+  { id: "SC1", title: "First works", evidence: "check" },
+  { id: "SC2", title: "Second works", evidence: "check" },
+]).join("\n")}
 ## Agent Details
 <details>
 <summary>Worker constraints, automated tests & design traceability</summary>
@@ -131,7 +136,7 @@ const bindings = new Map<boolean, SeedRow[]>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
 
-sharedFixture.artifact("mission.spec.md", specSource());
+sharedFixture.artifact("mission.spec.md", cleanSpec());
 
 let cachedQuality: string | null = null;
 
@@ -729,7 +734,7 @@ describe("writer brief", () => {
 });
 
 // Every REQ and DEC is sequential and clean, as a governing spec must be; REQ-11 sits only inside a fence.
-const CITED_SPEC = specSource(10)
+const CITED_SPEC = cleanSpec(10)
   .replace(
     "### REQ-1 — Title 1\n",
     "### REQ-1 — Works\nOne body.\n\n```md\n### REQ-11 — Fenced\nFenced body.\n```\n"
@@ -2231,9 +2236,6 @@ describe("test-cleanup brief", () => {
 const PINNED_PLAN = PLAN.replace(
   "#### [NEW] src/second.ts\n- Purpose: Private second detail.",
   "#### [NEW] src/second.ts\n- Purpose: Private second detail.\n#### [NEW] docs/pinned.md\n- Purpose: Pinned doc."
-).replace(
-  "  - Changes: src/second.ts\n",
-  "  - Changes: src/second.ts, docs/pinned.md\n"
 );
 
 const RECORDED_BASE = "a".repeat(40);
@@ -4699,10 +4701,7 @@ const designFixture = async (
   options: DesignSessionOptions = {}
 ) => {
   const f = sessionFixture({ memory: true });
-  f.artifact(
-    "mission.spec.md",
-    "# Mission\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Works\n"
-  );
+  f.artifact("mission.spec.md", minimalSpec());
   const design = await seedDesignSession(f, f.session, rows, options);
 
   for (const [id, phase] of marks) {

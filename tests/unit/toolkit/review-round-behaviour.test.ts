@@ -11,6 +11,7 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round.ts";
+import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
@@ -491,29 +492,17 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
   try {
     fs.writeFileSync(
       f.plan,
-      `# Work
-## Task Map
-| ID | Title | Outcome | Prerequisites | Criteria |
-| --- | --- | --- | --- | --- |
-| T1 | First | Works | none | SC1 |
-## Proposed Changes
-### T1 — First
-#### [NEW] src/first.ts
-- Purpose: Keep captured work recoverable.
-## Success Criteria
-
-- [SC1] Works (REQ-1 · check)
-
-## Agent Details
-
-<details>
-<summary>Worker constraints, automated tests & design traceability</summary>
-
-### Checks & Seams
-- \`node check\`
-
-</details>
-`
+      planOf(
+        [
+          {
+            id: "T1",
+            title: "First",
+            criteria: ["SC1"],
+            files: ["[NEW] src/first.ts"],
+          },
+        ],
+        { checks: ["node check"] }
+      )
     );
     await f.add("writer", {
       phase: "launched",
@@ -568,7 +557,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     assert.match(prompt, /selected diff and tests/u);
     assert.equal(
       summary,
-      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works (REQ-1 · check)"
+      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: implements behavior.\n\n- [SC1] First works (REQ-1 · check)"
     );
     assert.doesNotMatch(summary, /sha256:/u);
     const resultPath = narrow(result.value, withFields({ path: text })).path;
@@ -642,29 +631,17 @@ test("review voices receive prompts rotated by roster position", async () => {
   try {
     fs.writeFileSync(
       f.plan,
-      `# Work
-## Task Map
-| ID | Title | Outcome | Prerequisites | Criteria |
-| --- | --- | --- | --- | --- |
-| T1 | First | Works | none | SC1 |
-## Proposed Changes
-### T1 — First
-#### [NEW] src/first.ts
-- Purpose: Keep captured work recoverable.
-## Success Criteria
-
-- [SC1] Works (REQ-1 · check)
-
-## Agent Details
-
-<details>
-<summary>Worker constraints, automated tests & design traceability</summary>
-
-### Checks & Seams
-- \`node check\`
-
-</details>
-`
+      planOf(
+        [
+          {
+            id: "T1",
+            title: "First",
+            criteria: ["SC1"],
+            files: ["[NEW] src/first.ts"],
+          },
+        ],
+        { checks: ["node check"] }
+      )
     );
     await f.add("writer", {
       phase: "launched",
@@ -1581,12 +1558,7 @@ const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
 
     fs.writeFileSync(
       f.plan,
-      pinned
-        ? body.replace(
-            "# Work\n",
-            "# Work\n\n> **Parent:** `strategy.design.md` · I01\n> **Decide:** none\n> **Risk:** low — fixture\n"
-          )
-        : body
+      pinned ? withHeader(body, { parent: "`strategy.design.md` · I01" }) : body
     );
     await f.add("bind", {
       spec: "mission.spec.md",
@@ -1635,7 +1607,7 @@ test("review prompts attach the pinned design increment and omit it when the pla
   const bound = await designContextOf(true, true);
   assert.match(bound, /### Approved technical-design context/u);
   assert.match(bound, /Increment I01 of `strategy\.design\.md`/u);
-  assert.match(bound, /- Behaviour: I01 keeps work recoverable\./u);
+  assert.match(bound, /- Behaviour: I01 behaviour is implemented\./u);
 
   // The plan's own pin locates the design when the ledger binds none.
   assert.match(

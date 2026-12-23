@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { planOf } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -18,35 +19,15 @@ import { resumeSession } from "./helpers/resume-session.ts";
 const IDS = Array.from({ length: 5 }, (_, i) => `SC${i + 1}`);
 const OUTPUT_BYTES = 200_000;
 
-const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  `| T1 | File | Works | none | ${IDS.join(", ")} |`,
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements file.",
-  "",
-  "## Success Criteria",
-  "",
-  ...IDS.map((id) => `- [${id}] Works (REQ-1 · check)`),
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  `- \`node -e "process.stdout.write('x'.repeat(${OUTPUT_BYTES}))"\``,
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN = planOf(
+  [{ id: "T1", title: "File", criteria: IDS, files: ["[MODIFY] src/file.ts"] }],
+  {
+    checks: [
+      `node -e "process.stdout.write('x'.repeat(${OUTPUT_BYTES}))"`,
+      "node -e \"process.stdout.write('contract')\"",
+    ],
+  }
+);
 
 test("a check run keeps the full 200 KB output of each check in its log file while the result stays small", async () => {
   const s = await resumeSession(PLAN);

@@ -11,9 +11,10 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../../helpers/guards.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource, rowsOf } from "./helpers/check-fixture.ts";
+import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { twoTasks } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
@@ -66,7 +67,7 @@ const integrateStep = async (
     { handler: taskStep(integrate) }
   );
 
-const helperPlan = planSource.replace(
+const helperPlan = FILE_PLAN.replace(
   "### Checks & Seams\n",
   "### Checks & Seams\n- Test paths: tests/old.test.ts, scripts/old-helper.mjs\n"
 );
@@ -325,15 +326,10 @@ describe("integrate steps on the Git model", () => {
 
   it("records the paths that still conflict when a rerun follows a partial resolution", async () => {
     const r = await checkRepo(
-      planSource
-        .replace(
-          "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n",
-          "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n\n#### [MODIFY] src/other.ts\n- Purpose: implements behavior.\n"
-        )
-        .replace(
-          "  - Changes: src/file.ts\n",
-          "  - Changes: src/file.ts, src/other.ts\n"
-        ),
+      FILE_PLAN.replace(
+        "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n",
+        "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n\n#### [MODIFY] src/other.ts\n- Purpose: implements behavior.\n"
+      ),
       { "src/other.ts": "initial\n" }
     );
 

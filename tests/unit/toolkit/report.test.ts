@@ -21,6 +21,7 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
@@ -38,6 +39,7 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
+import { reportPlan } from "./helpers/report-fixture.ts";
 import { sessionFixture, writeCapture } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
@@ -49,56 +51,7 @@ const writeJson = (file: string, value: unknown) => {
   fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
 };
 
-const planSource = (count = 4) => {
-  const ids = Array.from({ length: count }, (_, index) => `SC${index + 1}`);
-
-  const lines = [
-    "# Report fixture",
-    "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    ...ids.map(
-      (id, index) =>
-        `| T${index + 1} | Task ${index + 1} | Works | none | ${id} |`
-    ),
-    "",
-    "## Proposed Changes",
-  ];
-
-  for (const index of ids.keys()) {
-    lines.push(
-      `### T${index + 1} - Task ${index + 1}`,
-      `#### [NEW] src/task-${index + 1}.ts`,
-      "- Purpose: implements the fixture behavior.",
-      ""
-    );
-  }
-
-  lines.push(
-    "## Success Criteria",
-    "",
-    ...ids.map(
-      (id, index) => `- [${id}] Criterion ${index + 1} works (REQ-1 · check)`
-    ),
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    ...ids.map((_id, index) => `- \`node verify-${index + 1}.js\``),
-    "- `node contract-check.js`",
-    "",
-    "</details>",
-    ""
-  );
-
-  return lines.join("\n");
-};
-
-const fixture = async (count = 4, source = planSource(count)) => {
+const fixture = async (count = 4, source = reportPlan(count)) => {
   const f = sessionFixture({ memory: true });
   const skillRoot = path.join(f.root, "isolated-skill");
   fs.mkdirSync(skillRoot);
@@ -430,7 +383,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
 
     const initial = hashes();
 
-    const editedPlan = planSource().replace(
+    const editedPlan = reportPlan().replace(
       "# Report fixture",
       "# First plan edited"
     );
@@ -501,7 +454,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
 });
 
 test("report render keeps tool evidence for review criteria in the missing section", async () => {
-  const source = planSource(1).replace(
+  const source = reportPlan(1).replace(
     "(REQ-1 · check)",
     "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the change; pass: the user records review evidence"
   );
@@ -987,17 +940,7 @@ test("report render states the plan risk tier alone when its Risk field has no e
     try {
       fs.writeFileSync(
         path.join(f.root, "report.plan.md"),
-        planSource(1).replace(
-          "# Report fixture",
-          [
-            "# Report fixture",
-            "",
-            `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-            "> **Decide:** none",
-            `> **Risk:** ${risk}`,
-            "> **Scope:** src",
-          ].join("\n")
-        )
+        withHeader(reportPlan(1), { risk })
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -1018,20 +961,16 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   const f = await fixture(1);
 
   try {
-    const source = planSource(1).replace(
-      "# Report fixture",
+    const source = withHeader(reportPlan(1), {
+      risk: "med — inspect the delivered behavior",
+    }).replace(
+      "## Task Map",
       [
-        "# Report fixture",
-        "",
-        `> **Parent:** \`brief.spec.md\` · sha256:${"a".repeat(64)}`,
-        "> **Decide:** none",
-        "> **Risk:** med — inspect the delivered behavior",
-        "> **Scope:** src",
-        "",
         "## At a Glance",
         "- **What:** Plan output is delivered without a legacy summary.",
         "- **How it works:** The renderer joins the bound plan with ledger facts.",
         "",
+        "## Task Map",
       ].join("\n")
     );
 
@@ -1815,7 +1754,7 @@ const putRoot = (f: { root: string }, relative: string, body: string) => {
 const summaryAfterCleanSync = async (changed: boolean) => {
   const f = await fixture(
     1,
-    planSource(1).replace(
+    reportPlan(1).replace(
       "(REQ-1 · check)",
       "(REQ-1 · inspect)\n  - Review: artifact: src/task-1.ts; scenario: read it; pass: it matches"
     )

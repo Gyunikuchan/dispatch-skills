@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
@@ -1704,59 +1705,10 @@ test("session seed-increment names its refusal reason through the entry", async 
 });
 
 // A design with I01 ready and I02 waiting on it.
-const TWO_INCREMENT_DESIGN = [
-  "# Importer design",
-  "",
-  `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
-  "> **Decide:** none",
-  "> **Risk:** med — touches ingestion",
-  "> **Increments:** 2",
-  "",
-  "## At a Glance",
-  "- Stage the importer.",
-  "",
-  "## Approach",
-  "REQ-1 strategy",
-  "",
-  "## Architecture & Boundaries",
-  "How.",
-  "",
-  "## Alternatives & Decisions",
-  "Chosen.",
-  "",
-  "## Risks, Security & Operations",
-  "Risks.",
-  "",
-  "## Increment Dependency Graph",
-  "| ID | Summary | Prerequisites | Paths |",
-  "| --- | --- | --- | --- |",
-  "| I01 | Step I01 | none | src/i01.ts |",
-  "| I02 | Step I02 | I01 | src/i02.ts |",
-  "",
-  "## Increment Details",
-  ...["I01", "I02"].flatMap((id) => [
-    `### ${id} Step`,
-    `- ${id} behaviour is implemented.`,
-    "<details>",
-    "<summary>Increment contract</summary>",
-    "",
-    `- Scope: src/${id.toLowerCase()}.ts`,
-    "- Non-scope: other modules",
-    `- Affected contracts: \`${id} contract\``,
-    `- Validation: node --test ${id}`,
-    `- Rollback boundary: revert \`${id} contract\``,
-    "- Parallel with: all",
-    "- Conflicts with: none",
-    "</details>",
-    "",
-  ]),
-  "## Final Integration",
-  "Run everything.",
-  "",
-  "## Review Findings & Resolutions",
-  "*No reviews conducted yet.*",
-  "",
-].join("\n");
+const TWO_INCREMENT_DESIGN = incrementDesignSource([
+  ["I01", "none", "all", "none"],
+  ["I02", "I01", "all", "none"],
+]);
 
 test("status show --resume on a design session lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
   const f = sessionFixture({ memory: true });

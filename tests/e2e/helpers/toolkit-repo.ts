@@ -34,6 +34,7 @@ import {
   binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   flag,
@@ -70,98 +71,6 @@ export const DELIVER = [
   "--message",
   "deliver the increment",
 ];
-
-export const planSource = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements behavior.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
-
-/** One plan criterion line, `- [<id>] <title> (<satisfies> · <evidence>)`, with the `Review:` lines that an `inspect` or `review` criterion takes. */
-export interface PlanCriterion {
-  id: string;
-  title: string;
-  evidence: "check" | "inspect" | "review";
-  /** The requirement IDs of the line; `REQ-1` when absent. */
-  satisfies?: string;
-  reviews?: readonly string[];
-}
-
-const criterionLines = ({
-  id,
-  title,
-  evidence,
-  satisfies = "REQ-1",
-  reviews = [],
-}: PlanCriterion) => [
-  `- [${id}] ${title} (${satisfies} · ${evidence})`,
-  ...reviews.map((review) => `  - Review: ${review}`),
-];
-
-const AFTER_CRITERIA = "\n\n## Agent Details";
-
-/** Appends `criterion` after the last criterion of a plan whose criteria end at `## Agent Details`. */
-export const addCriterion = (plan: string, criterion: PlanCriterion) => {
-  assert.ok(plan.includes(AFTER_CRITERIA), "plan has no Agent Details anchor");
-
-  return plan.replace(
-    AFTER_CRITERIA,
-    () => `\n${criterionLines(criterion).join("\n")}${AFTER_CRITERIA}`
-  );
-};
-
-/** Replaces the criteria of a plan whose `## Success Criteria` section ends at `## Agent Details` with `criteria`. */
-export const withCriteria = (
-  plan: string,
-  criteria: readonly PlanCriterion[]
-) => {
-  const section = /## Success Criteria\n[\s\S]*?## Agent Details/u;
-  assert.ok(section.test(plan), "plan has no Success Criteria section");
-
-  return plan.replace(
-    section,
-    () =>
-      `## Success Criteria\n\n${criteria.flatMap(criterionLines).join("\n")}\n\n## Agent Details`
-  );
-};
-
-// Plan and design lint require a sibling context map; Coverage stays empty so plan lint adds no coverage warnings.
-export const contextMapSource = [
-  "# Context map: work",
-  "",
-  "> **Commit:** 0000000",
-  ">",
-  "> **Tool:** text",
-  "",
-  "## Map",
-  "",
-  "## Coverage",
-  "",
-].join("\n");
 
 /** Initializes a Git repository on branch main with a fixed identity and no line-ending conversion; a `message` commits `files`. */
 export const initRepo = (
@@ -250,10 +159,9 @@ const getBaseTemplate = () => {
       {
         "src/file.ts": "initial\n",
         ".gitignore": "20261023T0000Z-test/\nignored\n",
-        "work.plan.md": planSource,
-        "work.plan.context.md": contextMapSource,
-        "work.spec.md":
-          "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+        "work.plan.md": FILE_PLAN,
+        "work.plan.context.md": contextMap(),
+        "work.spec.md": minimalSpec(),
       },
       "base"
     );
@@ -632,7 +540,7 @@ const repoAt = async (root: string, bind: boolean) => {
 };
 
 export const toolkitRepo = async (
-  source = planSource,
+  source = FILE_PLAN,
   files: Record<string, string> = {}
 ) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
@@ -641,8 +549,8 @@ export const toolkitRepo = async (
 
   fs.cpSync(getBaseTemplate(), root, { recursive: true });
 
-  if (source !== planSource || Object.keys(files).length > 0) {
-    if (source !== planSource) {
+  if (source !== FILE_PLAN || Object.keys(files).length > 0) {
+    if (source !== FILE_PLAN) {
       fs.writeFileSync(path.join(root, "work.plan.md"), source);
     }
 

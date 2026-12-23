@@ -12,6 +12,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { minimalSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -24,16 +25,7 @@ import {
 } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
-const SPEC = [
-  "# Spec",
-  "",
-  "> **Status:** draft",
-  "",
-  "## Requirements",
-  "### REQ-1 — Works",
-  "- Acceptance: works",
-  "",
-].join("\n");
+const SPEC = minimalSpec();
 
 const QUOTE = "I confirm the spec";
 const STAMP = `> **Status:** approved by user — "${QUOTE}" (1970-01-01)`;

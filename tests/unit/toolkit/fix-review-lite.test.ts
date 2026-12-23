@@ -4727,7 +4727,7 @@ test("brief fix-review-lite --skip mints a tool note for allowlisted edits, also
     // The glance section and the ruling log are skippable; the log is outside the governed text.
     fs.writeFileSync(
       f.plan,
-      `${fs.readFileSync(f.plan, "utf-8").replace("Driver log.", "Driver log. Ruled.")}\n## At a Glance\n- Summary.\n`
+      `${fs.readFileSync(f.plan, "utf-8").replace("## Review Findings & Resolutions\n", "$&Ruled.\n")}\n## At a Glance\n- Summary.\n`
     );
 
     // The reason is the user's own text: a bracketed word in it passes the tool's own note where an agent's append would refuse it.

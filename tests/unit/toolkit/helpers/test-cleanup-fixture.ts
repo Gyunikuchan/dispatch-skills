@@ -6,20 +6,21 @@ import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts
 import { hasCleanupCheckpoint } from "../../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../../../helpers/artifacts.ts";
 import { narrow, text, withFields } from "../../../helpers/guards.ts";
-import { checkRepo, planSource } from "./check-fixture.ts";
+import { checkRepo } from "./check-fixture.ts";
 import type { CheckRepo } from "./check-fixture.ts";
 import { skipLowApproval } from "./session.ts";
 
 // Shared fixtures of the test-cleanup files: an integration at the checked, landed state and the cleanup payload helpers.
 export const target = "tests/step.test.ts";
 
-const source = planSource.replace(
+const source = FILE_PLAN.replace(
   "#### [MODIFY] src/file.ts",
   `#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] ${target}`
 );
 
-assert.notEqual(source, planSource, "the changed file heading is in the plan");
+assert.notEqual(source, FILE_PLAN, "the changed file heading is in the plan");
 
 export const integrated = async () => {
   const r = await checkRepo(source);

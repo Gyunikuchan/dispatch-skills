@@ -5,9 +5,10 @@ import { test } from "node:test";
 
 import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { snapshot } from "./helpers/repo-snapshot.ts";
-import { DELIVER, planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -21,7 +22,7 @@ const SYNC_FILES = {
 const integratedState = snapshot(
   "fix-review-lite-sync-increment",
   async (files: Record<string, string>) => {
-    const r = await toolkitRepo(planSource, files);
+    const r = await toolkitRepo(FILE_PLAN, files);
 
     await r.level();
 

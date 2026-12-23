@@ -47,6 +47,7 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -63,6 +64,7 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { integrationGit } from "./helpers/integration-git.ts";
+import { reportPlan } from "./helpers/report-fixture.ts";
 import {
   captureRuns,
   dropDocs,
@@ -73,7 +75,6 @@ import {
   writeJson,
   captureBody,
 } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 const copilotCalls = (model: string) => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -467,38 +468,6 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-const hostTest_planSource = () =>
-  [
-    "# Report fixture",
-    "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | Task 1 | Works | none | SC1 |",
-    "",
-    "## Proposed Changes",
-    "",
-    "### T1 — Task 1",
-    "#### [NEW] src/task-1.ts",
-    "- Purpose: implements the fixture behavior.",
-    "",
-    "## Success Criteria",
-    "",
-    "- [SC1] Criterion works (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    "- `node verify-1.js`",
-    "- `node contract-check.js`",
-    "",
-    "</details>",
-    "",
-  ].join("\n");
-
 let hostTest_eventNumber = 0;
 
 async function hostTest_append(
@@ -525,8 +494,8 @@ const hostTest_fixture = async () => {
     '{"diagnostics": false}\n'
   );
   f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", specSource());
-  f.artifact("report.plan.md", hostTest_planSource());
+  f.artifact("brief.spec.md", cleanSpec());
+  f.artifact("report.plan.md", reportPlan(1));
   await hostTest_append(f, {
     kind: "bind",
     by: "tool",

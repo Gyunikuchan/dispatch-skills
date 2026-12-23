@@ -12,6 +12,7 @@ import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatc
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   defined,
   listOf,
@@ -31,40 +32,10 @@ import {
   captureBody,
 } from "./helpers/session.ts";
 
-const PLAN = [
-  "# Work",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | File | Works | none | SC1 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — File",
-  "#### [MODIFY] src/file.ts",
-  "- Purpose: implements file.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] File works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "- `node -e \"process.stdout.write('contract')\"`",
-  "",
-  "</details>",
-  "",
-].join("\n");
-
 // A one-task session that delivered its source: the integrated task, its evidence on the delivered tree and the landed delivery.
 const deliveredSession = async () => {
   // NOTE: the run measure resolves the session folder with `realpath.native`, which the memory FS does not model, so this session lives on disk.
-  const s = await resumeSession(PLAN, {}, false);
+  const s = await resumeSession(FILE_PLAN, {}, false);
 
   await s.open();
   await s.launch("T1");

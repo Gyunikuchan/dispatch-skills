@@ -6,6 +6,7 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { PhaseOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
   flag,
   listOf,
@@ -15,7 +16,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { snapshot } from "./repo-snapshot.ts";
-import { DELIVER, planSource, toolkitRepo } from "./toolkit-repo.ts";
+import { DELIVER, toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -84,7 +85,7 @@ const integratedIncrement = snapshot(
 
 export const prepared = async (
   files: Record<string, string> = base,
-  source = planSource
+  source = FILE_PLAN
 ) => {
   const { r } = await integratedIncrement(files, source);
 

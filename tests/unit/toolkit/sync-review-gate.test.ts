@@ -12,12 +12,13 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
-import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 
 // Two outputs that nobody edits by hand.
-const generatedPlan = planSource.replace(
+const generatedPlan = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",
   [
     "- Purpose: implements behavior.",

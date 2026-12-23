@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type {
   JsonObject,
   JsonValue,
@@ -2548,61 +2549,14 @@ const DESIGN_PATH = "docs/verified.design.md";
 
 // I01 owns REQ-3, I02 owns REQ-1 and REQ-2, and I03 owns no REQ.
 const incrementDesign = () =>
-  [
-    "# Importer design",
-    "",
-    `> **Parent:** \`verified.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** med — touches ingestion",
-    "> **Increments:** 3",
-    "",
-    "## At a Glance",
-    "- Stage the importer.",
-    "",
-    "## Approach",
-    "- REQ-3 → Persist rows in `I01`.",
-    "- REQ-1, REQ-2 → Load rows in `I02`.",
-    "",
-    "## Architecture & Boundaries",
-    "How.",
-    "",
-    "## Alternatives & Decisions",
-    "Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    ...["I01", "I02", "I03"].map(
-      (id) => `| ${id} | Step ${id} | none | src/${id.toLowerCase()}.ts |`
-    ),
-    "",
-    "## Increment Details",
-    ...["I01", "I02", "I03"].flatMap((id) => [
-      `### ${id} Step`,
-      `- ${id} behaviour is implemented.`,
-      "<details>",
-      "<summary>Increment contract</summary>",
-      "",
-      `- Scope: src/${id.toLowerCase()}.ts`,
-      "- Non-scope: other modules",
-      `- Affected contracts: \`${id} contract\``,
-      `- Validation: node --test ${id}`,
-      `- Rollback boundary: revert \`${id} contract\``,
-      "- Parallel with: all",
-      "- Conflicts with: none",
-      "</details>",
-      "",
-    ]),
-    "## Final Integration",
-    "Run everything.",
-    "",
-    "## Review Findings & Resolutions",
-    "*No reviews conducted yet.*",
-    "",
-  ].join("\n");
+  incrementDesignSource([
+    ["I01", "none", "all", "none"],
+    ["I02", "none", "all", "none"],
+    ["I03", "none", "all", "none"],
+  ]).replace(
+    "REQ-1 strategy\nWhat.",
+    "- REQ-3 → Persist rows in `I01`.\n- REQ-1, REQ-2 → Load rows in `I02`."
+  );
 
 // Turns the fixture session into the session of one increment of a bound design.
 const bindIncrement = async (f: Fixture, increment: string) => {

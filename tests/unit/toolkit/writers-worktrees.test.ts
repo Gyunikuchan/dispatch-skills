@@ -13,7 +13,12 @@ import {
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
-import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
+import {
+  cleanPlan,
+  warnedPlan,
+  addCriterion,
+  FILE_PLAN,
+} from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -26,14 +31,10 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { taskStep } from "../../helpers/task-step.ts";
-import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { write } from "./helpers/land-fixture.ts";
 import { skipLowApproval } from "./helpers/session.ts";
-import {
-  planSource as cleanPlanSource,
-  warnedPlanSource,
-} from "./helpers/spec.ts";
 
 const blobId = (content: string) =>
   crypto
@@ -65,15 +66,13 @@ const crash = (point: string) => (at: string) => {
 
 const twoTaskPlan = (prerequisite: string) =>
   addCriterion(
-    planSource
-      .replace(
-        "| T1 | File | Works | none | SC1 |",
-        `| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | ${prerequisite} | SC2 |`
-      )
-      .replace(
-        "## Success Criteria",
-        "### T2 — Other\n#### [MODIFY] other\n- Purpose: other.\n\n## Success Criteria"
-      ),
+    FILE_PLAN.replace(
+      "| T1 | File | Works | none | SC1 |",
+      `| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | ${prerequisite} | SC2 |`
+    ).replace(
+      "## Success Criteria",
+      "### T2 — Other\n#### [MODIFY] other\n- Purpose: other.\n\n## Success Criteria"
+    ),
     {
       id: "SC2",
       title: "Other works",
@@ -616,7 +615,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 });
 
-const utilityPlan = planSource.replace(
+const utilityPlan = FILE_PLAN.replace(
   "### T1 — File\n",
   "### T1 — File\n- Tier: utility\n"
 );
@@ -863,7 +862,7 @@ describe("writer brief lint gate", () => {
   it("refuses a briefed create on a plan with lint errors and leaves no worktree, record or brief", async (t) => {
     const r = await briefReady(
       t,
-      planSource.replace("implements behavior.", "see `src/file.ts:9`.")
+      FILE_PLAN.replace("implements behavior.", "see `src/file.ts:9`.")
     );
 
     const refused = await r.run(briefedCreate("T1"));
@@ -881,8 +880,8 @@ describe("writer brief lint gate", () => {
 
   it("returns every lint warning from a briefed create and brief render, and no key for a clean plan", async (t) => {
     for (const [source, codes] of [
-      [warnedPlanSource(), ["missing-seams", "missing-section"]],
-      [cleanPlanSource(), []],
+      [warnedPlan(), ["missing-seams", "missing-section"]],
+      [cleanPlan(), []],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const r = await briefReady(t, source);

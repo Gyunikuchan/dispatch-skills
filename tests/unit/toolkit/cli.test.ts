@@ -30,6 +30,7 @@ import {
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { cleanPlan, cleanSpec, planOf } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -42,13 +43,16 @@ import {
 } from "../../helpers/guards.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
-import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
+import {
+  CONTEXT_MAP,
+  planSource,
+  MISSION_SPEC,
+} from "../../helpers/review-fixture.ts";
 import {
   listCaptures,
   patchManifest,
   sessionFixture,
 } from "./helpers/session.ts";
-import { planSource as cleanPlanSource, specSource } from "./helpers/spec.ts";
 
 const inlineNote = (key: string) => ({
   kind: "note",
@@ -75,31 +79,17 @@ describe("toolkit CLI contract", () => {
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact(
         "work.plan.md",
-        [
-          "# Work",
-          "## Task Map",
-          "| ID | Title | Outcome | Prerequisites | Criteria |",
-          "| --- | --- | --- | --- | --- |",
-          `| T1 | Tests | Tests pass | none | ${criterion} |`,
-          "## Proposed Changes",
-          "### T1 — Tests",
-          "#### [MODIFY] tests/step.ts",
-          "- Purpose: Tests behavior.",
-          "## Success Criteria",
-          "",
-          `- [${criterion}] Tests pass (REQ-1 · check)`,
-          "",
-          "## Agent Details",
-          "",
-          "<details>",
-          "<summary>Worker constraints, automated tests & design traceability</summary>",
-          "",
-          "### Checks & Seams",
-          "- `node --version`",
-          "",
-          "</details>",
-          "",
-        ].join("\n")
+        planOf(
+          [
+            {
+              id: "T1",
+              title: "Tests",
+              criteria: [criterion],
+              files: ["[MODIFY] tests/step.ts"],
+            },
+          ],
+          { checks: ["node --version"] }
+        )
       );
       await appendRecords(
         f.session,
@@ -1034,7 +1024,7 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
   try {
     f.artifact(
       "mission.spec.md",
-      "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n### REQ-2 — Survives\n- Acceptance: work survives restarts.\n"
+      `${MISSION_SPEC}### REQ-2 — Survives\n- Acceptance: work survives restarts.\n`
     );
 
     const plan = f.artifact("work.plan.md", planSource());
@@ -1402,11 +1392,11 @@ test("cli ledger append formats array summary and refreshes findings for new and
   const f = sessionFixture({ memory: true });
 
   try {
-    const spec = f.artifact("mission.spec.md", specSource());
+    const spec = f.artifact("mission.spec.md", cleanSpec());
 
     const plan = f.artifact(
       "work.plan.md",
-      cleanPlanSource("## Review Findings & Resolutions\nDriver note.\n")
+      cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
     );
 
     const relative = (file: string) =>
@@ -2438,40 +2428,20 @@ const kinds = (f: ReturnType<typeof sessionFixture>) =>
   foldLedger(f.session).records.map((row) => row.kind);
 
 describe("refusals before any Git write", () => {
-  const TWO_TASK_PLAN = [
-    "# Work",
-    "",
-    "## Task Map",
-    "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| --- | --- | --- | --- | --- |",
-    "| T1 | First | First works | none | SC1 |",
-    "| T2 | Second | Second works | none | SC2 |",
-    "",
-    "## Proposed Changes",
-    "### T1 — First",
-    "#### [MODIFY] src/file.ts",
-    "- Purpose: updates first.",
-    "### T2 — Second",
-    "#### [NEW] src/other.ts",
-    "- Purpose: adds second.",
-    "",
-    "## Success Criteria",
-    "",
-    "- [SC1] First works (REQ-1 · check)",
-    "- [SC2] Second works (REQ-1 · check)",
-    "",
-    "## Agent Details",
-    "",
-    "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
-    "",
-    "### Checks & Seams",
-    '- `node -e "process.exit(0)"`',
-    "- `node -e \"process.stdout.write('contract')\"`",
-    "",
-    "</details>",
-    "",
-  ].join("\n");
+  const TWO_TASK_PLAN = planOf([
+    {
+      id: "T1",
+      title: "First",
+      criteria: ["SC1"],
+      files: ["[MODIFY] src/file.ts"],
+    },
+    {
+      id: "T2",
+      title: "Second",
+      criteria: ["SC2"],
+      files: ["[NEW] src/other.ts"],
+    },
+  ]);
 
   // A bound plan and no integration record: a check run that passes its refusals opens the integration worktree.
   const bound = async () => {

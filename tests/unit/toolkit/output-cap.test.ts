@@ -26,6 +26,7 @@ import {
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
@@ -40,11 +41,10 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
-import { planSource } from "../../helpers/review-fixture.ts";
+import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
 import { copyDispatchRulesSources } from "./helpers/session.ts";
-import { specSource } from "./helpers/spec.ts";
 
 const sessionFixture = () => {
   // Quota ancestor checks stay inside this shallow virtual root.
@@ -236,10 +236,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
         f.artifact("work.plan.md", "# Work\n");
       }
 
-      f.artifact(
-        "mission.spec.md",
-        "# Mission\n\n> **Status:** draft\n\n## Intent & Problem\nPreserve results.\n## Requirements\n### REQ-1 — Works\n- Acceptance: results are preserved.\n"
-      );
+      f.artifact("mission.spec.md", MISSION_SPEC);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await appendRecords(
         f.session,
@@ -411,18 +408,32 @@ test("printReply clips a summary at the plain cap unless the caller sets the str
   }
 });
 
+/** One task that owns every criterion of `ids`, with multibyte text in each section. */
+const multibytePlan = (ids: readonly string[]) =>
+  planOf(
+    [{ id: "T1", title: "Work", criteria: ids, files: ["[NEW] src/file.ts"] }],
+    {
+      checks: ["node check-1.ts", "node check-2.ts", "node check-3.ts"],
+      criteria: ids.map((id) => ({
+        id,
+        title: "日本語 works",
+        evidence: "check",
+      })),
+    }
+  )
+    .replace("# Work\n", "# Work\n日本語の共有文\n")
+    .replace("implements behavior.", "日本語.");
+
 test("summary byte cap keeps the full gated multibyte brief for two hundred criteria", async () => {
   const f = sessionFixture();
 
   try {
     const ids = Array.from({ length: 200 }, (_, i) => `SC${i + 1}`);
 
-    const source = `# Work\n日本語の共有文\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n| T1 | Work | Works | none | ${ids.join(
-      ", "
-    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n\n${ids.map((id) => `- [${id}] 日本語 works (REQ-1 · check)`).join("\n")}\n\n## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Checks & Seams\n- \`node check-1.ts\`\n- \`node check-2.ts\`\n- \`node check-3.ts\`\n\n</details>\n`;
+    const source = multibytePlan(ids);
 
     const plan = f.artifact("large-multibyte.plan.md", source);
-    f.artifact("mission.spec.md", specSource());
+    f.artifact("mission.spec.md", cleanSpec());
     const skill = path.join(f.root, "skill");
     const templates = path.join(skill, "references/templates");
     fs.mkdirSync(templates, { recursive: true });
@@ -632,9 +643,7 @@ test("summary byte cap keeps all report rows in its result file", async () => {
   try {
     const ids = Array.from({ length: 300 }, (_, i) => `SC${i + 1}`);
 
-    const source = `# Work\n日本語の共有文\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n| T1 | Work | Works | none | ${ids.join(
-      ", "
-    )} |\n## Proposed Changes\n### T1 — Work\n#### [NEW] src/file.ts\n- Purpose: 日本語.\n## Success Criteria\n\n${ids.map((id) => `- [${id}] 日本語 works (REQ-1 · check)`).join("\n")}\n\n## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Checks & Seams\n- \`node check-1.ts\`\n- \`node check-2.ts\`\n- \`node check-3.ts\`\n\n</details>\n`;
+    const source = multibytePlan(ids);
 
     f.artifact("report.spec.md", "# Mission\n");
     f.artifact("report.plan.md", source);

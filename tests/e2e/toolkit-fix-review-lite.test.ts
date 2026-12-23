@@ -13,6 +13,7 @@ import {
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { FILE_PLAN } from "../helpers/artifacts.ts";
 import {
   defined,
   flag,
@@ -24,7 +25,6 @@ import {
 import {
   DELIVER,
   captureIntegrationReview,
-  planSource,
   setupTestSkill,
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
@@ -177,7 +177,7 @@ const SYNC_FILES = {
 
 // One integrated increment: the writer changes src/file.ts and the integration holds it.
 const integratedRepo = async (files: Record<string, string> = SYNC_FILES) => {
-  const r = await toolkitRepo(planSource, files);
+  const r = await toolkitRepo(FILE_PLAN, files);
 
   await r.level();
 
@@ -344,7 +344,7 @@ const noteLite = async (r: Repo, key: string, commits: string) => {
 
 // A repository that reviews with one scripted CLI reviewer, so `review run` finishes a round in one call.
 const reviewingRepo = async () => {
-  const r = await toolkitRepo(planSource, {
+  const r = await toolkitRepo(FILE_PLAN, {
     "edited.txt": "base\n",
     "reviewed.txt": "base\n",
   });

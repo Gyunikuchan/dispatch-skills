@@ -23,8 +23,8 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -2668,7 +2668,7 @@ test("a manual-complete stores no tree and warns when no integration checkout is
 
 const WAIVER_PLAN = addCriterion(
   addCriterion(
-    planSource.replace(
+    FILE_PLAN.replace(
       "| T1 | File | Works | none | SC1 |",
       "| T1 | File | Works | none | SC1, SC2, SC3 |"
     ),

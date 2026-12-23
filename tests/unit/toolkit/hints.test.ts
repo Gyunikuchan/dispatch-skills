@@ -33,47 +33,31 @@ import type {
   Hashes,
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
-const SPEC_SOURCE =
-  "# Spec\n\n> **Status:** draft\n\n## Requirements\n### REQ-1 — Behavior\n- Acceptance: works\n";
+const SPEC_SOURCE = minimalSpec();
 
-const PLAN_SOURCE = [
-  "# Plan",
-  "",
-  "## Task Map",
-  "| ID | Title | Outcome | Prerequisites | Criteria |",
-  "| --- | --- | --- | --- | --- |",
-  "| T1 | Task one | Works | none | SC1 |",
-  "| T2 | Task two | Works | T1 | SC2 |",
-  "",
-  "## Proposed Changes",
-  "### T1 — Task one",
-  "#### [MODIFY] src/a.ts",
-  "- Purpose: implement A.",
-  "",
-  "### T2 — Task two",
-  "#### [MODIFY] src/b.ts",
-  "- Purpose: implement B.",
-  "",
-  "## Success Criteria",
-  "",
-  "- [SC1] A works (REQ-1 · check)",
-  "- [SC2] B works (REQ-1 · check)",
-  "",
-  "## Agent Details",
-  "",
-  "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
-  "",
-  "### Checks & Seams",
-  '- `node -e "process.exit(0)"`',
-  "",
-  "</details>",
-  "",
-].join("\n");
+const PLAN_SOURCE = planOf(
+  [
+    {
+      id: "T1",
+      title: "Task one",
+      criteria: ["SC1"],
+      files: ["[MODIFY] src/a.ts"],
+    },
+    {
+      id: "T2",
+      title: "Task two",
+      prerequisites: "T1",
+      criteria: ["SC2"],
+      files: ["[MODIFY] src/b.ts"],
+    },
+  ],
+  { checks: ['node -e "process.exit(0)"'] }
+);
 
 // SAFETY: quote is only present when non-empty; all other fields are required.
 const rec = (
@@ -1051,7 +1035,13 @@ describe("stepHint state machine and router hint envelope", () => {
     {
       name: "a re-approved plan that changed one task makes its candidate stale",
       change: async (l) => {
-        l.artifact("p.plan.md", PLAN_SOURCE.replace("implement B", "redo B"));
+        l.artifact(
+          "p.plan.md",
+          PLAN_SOURCE.replace(
+            "src/b.ts\n- Purpose: implements behavior.",
+            "src/b.ts\n- Purpose: redoes B."
+          )
+        );
         await l.append(["approval", { ...l.hashes() }, "user"]);
       },
       hint: LAND("T1"),
