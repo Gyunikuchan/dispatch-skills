@@ -70,7 +70,7 @@ export interface ActionContract {
   readonly handler: Handler;
   /** The boolean flag that alone makes `--host` required; without it the action refuses `--host`. */
   readonly hostWith?: string;
-  /** How many positionals the action takes, for a handler that reads none through a payload reader. */
+  /** How many positionals the action takes; without it, none when the grammar names none, else the handler's payload reader counts them. */
   readonly positionals?: {
     readonly min: number;
     readonly max: number;
@@ -163,21 +163,11 @@ export const ACTION_CONTRACTS = {
   "report render": {
     arguments: "report render --session <session>",
     handler: reportRender,
-    positionals: {
-      min: 0,
-      max: 0,
-      refusal: "report render takes no positional arguments",
-    },
     observe: false,
   },
   "report complete": {
     arguments: "report complete --session <session>",
     handler: reportComplete,
-    positionals: {
-      min: 0,
-      max: 0,
-      refusal: "report complete takes no positional arguments",
-    },
     hint: reportCompleteHint,
     observe: false,
   },
@@ -208,12 +198,6 @@ export const ACTION_CONTRACTS = {
     arguments:
       "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session> --host <platform>",
     handler: renderOrchestratorBrief,
-    positionals: {
-      min: 0,
-      max: 0,
-      refusal:
-        "brief orchestrator takes no values; pass --increment, and --parent-model-effort where the host does not inherit it",
-    },
   },
   "brief test-cleanup": {
     arguments:
@@ -229,7 +213,6 @@ export const ACTION_CONTRACTS = {
     arguments:
       "worktree commit --session <session> [--reason <reason>] [--review-fix <json-file|-> | --review-fix-json <json|-> | --test-cleanup <json-file|-> | --test-cleanup-json <json|-> | --helper-cleanup]",
     handler: commit,
-    positionals: { min: 0, max: 0, refusal: "commit takes no task" },
   },
   "worktree abort": {
     arguments: "worktree abort <task> --session <session> --reason <reason>",
@@ -240,18 +223,15 @@ export const ACTION_CONTRACTS = {
     arguments:
       "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)",
     handler: deliver,
-    positionals: { min: 0, max: 0, refusal: "deliver takes no task" },
     hint: worktreeDeliverHint,
   },
   "worktree close": {
     arguments: "worktree close --session <session> --reason <reason>",
     handler: close,
-    positionals: { min: 0, max: 0, refusal: "close takes no task" },
   },
   "worktree cleanup": {
     arguments: "worktree cleanup --session <session>",
     handler: cleanup,
-    positionals: { min: 0, max: 0, refusal: "cleanup takes no task" },
     hint: false,
   },
   "worktree create": {
@@ -278,7 +258,6 @@ export const ACTION_CONTRACTS = {
   "check run": {
     arguments: "check run --session <session> [--no-reuse]",
     handler: checkRun,
-    positionals: { min: 0, max: 0, refusal: "check run takes only options" },
     hint: checkRunHint,
     step: "check",
   },
@@ -298,14 +277,12 @@ export const ACTION_CONTRACTS = {
     arguments:
       "ledger query --session <session> [--kind <kind>] [--key <key>] [--since <seq>]",
     handler: ledgerQuery,
-    positionals: { min: 0, max: 0, refusal: "query takes only filters" },
     hint: false,
   },
   "doctor run": {
     arguments:
       "doctor run --session <session> --host <platform> [--level <level>] [--probe]",
     handler: doctorRun,
-    positionals: { min: 0, max: 0, refusal: "doctor takes only options" },
     hint: false,
     config: false,
     structured: true,
@@ -313,7 +290,6 @@ export const ACTION_CONTRACTS = {
   "status show": {
     arguments: "status show --session <session> [--resume]",
     handler: statusShow,
-    positionals: { min: 0, max: 0, refusal: "status takes no arguments" },
     resumeRef: "resume",
     structured: "resume",
   },
@@ -331,11 +307,6 @@ export const ACTION_CONTRACTS = {
   "diagnostics render": {
     arguments: "diagnostics render --session <session>",
     handler: diagnosticsRender,
-    positionals: {
-      min: 0,
-      max: 0,
-      refusal: "diagnostics render takes no positional arguments",
-    },
     hint: false,
     observe: false,
   },
@@ -428,6 +399,25 @@ export const checkFlagScope = (
         `--${flag} is only for ${alternatives(actions, "and")}`
       );
     }
+  }
+};
+
+/** Refuses a positional count that the action does not take. */
+export const checkPositionals = (
+  { positionals, arguments: grammar }: ActionContract,
+  args: readonly string[]
+) => {
+  const refused = positionals
+    ? args.length < positionals.min || args.length > positionals.max
+    : args.length > 0 && !/^\S+ \S+ \[?</u.test(grammar);
+
+  if (refused) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      positionals?.refusal ??
+        `The action takes no positional argument. Usage: ${grammar}`
+    );
   }
 };
 

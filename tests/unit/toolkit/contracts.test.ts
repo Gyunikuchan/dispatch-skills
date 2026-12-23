@@ -4,7 +4,9 @@ import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
+  actionContract,
   CALL_TABLE_MAX_BYTES,
+  checkPositionals,
   FLAG_GRAMMAR,
   renderCallTable,
   SESSION_ACTIONS,
@@ -15,6 +17,7 @@ import {
   recordSchemas,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defined } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -641,4 +644,31 @@ describe("contracts and help call table", () => {
       f.cleanup();
     }
   });
+});
+
+test("an action whose grammar names no positional refuses one, and the others take theirs", () => {
+  const refusing = TOOL_ACTIONS.filter((action) => {
+    try {
+      checkPositionals(defined(actionContract(action)), ["T1"]);
+
+      return false;
+    } catch {
+      return true;
+    }
+  });
+
+  assert.deepEqual(refusing, [
+    "report render",
+    "report complete",
+    "brief orchestrator",
+    "worktree commit",
+    "worktree deliver",
+    "worktree close",
+    "worktree cleanup",
+    "check run",
+    "ledger query",
+    "doctor run",
+    "status show",
+    "diagnostics render",
+  ]);
 });
