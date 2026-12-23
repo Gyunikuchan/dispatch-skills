@@ -44,6 +44,7 @@ import {
   reviewPointer,
   readReviews,
   reviewRoundDirectory,
+  slotRecord,
 } from "./review-state.ts";
 import type { ReviewRound } from "./review-state.ts";
 
@@ -72,42 +73,29 @@ export interface RoundLink {
 }
 
 // Only captured responder metadata identifies the model; roster effort needs a matching CLI slot.
-// oxlint-disable-next-line eslint/complexity -- label branches per responder nativeness, physical-slot match, and effort presence.
 const slotLabel = (round: ReviewRound, id: string) => {
-  const sourceSlot = round.roster.find((slot) => slot.slot === id);
-  const outcome = round.slots.find((slot) => slot.slot === id);
-  const responder = outcome?.state === "done" ? outcome.responder : undefined;
-
-  const physicalSlot =
-    responder && round.roster.find((slot) => slot.slot === responder.slot);
+  const { target, responder } = slotRecord(round, id);
 
   const platform =
-    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty platform strings fall through to the next source.
-    responder?.platform || sourceSlot?.platform || "platform unavailable";
+    [responder?.platform, target?.platform].find(Boolean) ??
+    "platform unavailable";
 
   const model =
     typeof responder?.model === "string" && responder.model.trim()
       ? responder.model
       : `unknown (${platform}/${responder?.slot ?? id})`;
 
-  let effort: string | undefined;
+  const physical =
+    responder?.native === false
+      ? round.roster.find(
+          (slot) =>
+            slot.slot === responder.slot &&
+            slot.platform === responder.platform &&
+            slot.native !== true
+        )
+      : responder;
 
-  if (responder?.native === true) {
-    effort =
-      typeof responder.effort === "string" ? responder.effort : undefined;
-  } else if (
-    responder?.native === false &&
-    physicalSlot?.platform === responder.platform &&
-    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional native flag.
-    (physicalSlot as { native?: boolean }).native !== true
-  ) {
-    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional effort field.
-    ({ effort } = physicalSlot as { effort?: string });
-  } else {
-    effort = undefined;
-  }
-
-  return typeof effort === "string" ? `${model}/${effort}` : model;
+  return physical?.effort === undefined ? model : `${model}/${physical.effort}`;
 };
 
 const clip = (value: string, limit: number) => {

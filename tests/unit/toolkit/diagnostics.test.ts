@@ -31,11 +31,11 @@ import {
   hostThreadOf,
   observeTool,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
+import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
+import { stageMilestones } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
 import {
-  newHostReadLog,
-  rowsInSeveralRuns,
   sessionFacts,
-  stageMilestones,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
@@ -7404,23 +7404,33 @@ test("uncached tokens add reasoning only where the platform counts it apart from
   assert.equal(uncached(usage, undefined), 17);
 });
 
-const readLogOf = (...fingerprints: string[]) => ({
-  ...newHostReadLog(),
-  fingerprints: new Set(fingerprints),
-});
+const readLogOf = (...times: number[]): HostReadLog => [
+  {
+    window: { platform: "claude", hostId: "host", startMs: 0, endMs: 9 },
+    rows: times.map((atMs) => ({
+      role: "host",
+      model: "opus",
+      effort: null,
+      atMs,
+      input: 1,
+      output: 1,
+      reasoningInOutput: false,
+    })),
+  },
+];
+
+const countedOnce = (...logs: HostReadLog[]) =>
+  reconcileChecks({
+    usageCountedOnce: rowsInSeveralRuns(logs).reduce((n, c) => n + c, 0),
+    driverCents: [0, 0],
+    yieldIssues: [0, 0],
+    yieldUnresolved: 0,
+    roundsWithoutCritical: 0,
+  }).filter((c) => !c.passed);
 
 test("reconcile: a usage row found in two runs' sets fails usage-counted-once and a disjoint pair passes", () => {
-  const counted = (...logs: ReturnType<typeof readLogOf>[]) =>
-    reconcileChecks({
-      usageCountedOnce: rowsInSeveralRuns(logs).reduce((n, c) => n + c, 0),
-      driverCents: [0, 0],
-      yieldIssues: [0, 0],
-      yieldUnresolved: 0,
-      roundsWithoutCritical: 0,
-    }).filter((c) => !c.passed);
-
-  assert.deepEqual(counted(readLogOf("a", "b"), readLogOf("b", "c")), [
+  assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(2, 3)), [
     { check: "usage-counted-once", passed: false, values: [2, 0] },
   ]);
-  assert.deepEqual(counted(readLogOf("a", "b"), readLogOf("c")), []);
+  assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(3)), []);
 });
