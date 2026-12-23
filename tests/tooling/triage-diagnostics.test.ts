@@ -18,6 +18,8 @@ import {
   renderMarkdown,
 } from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
+import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
+import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 
 const SKILL_DIR = new URL(
   "../../.agents/skills/triage-diagnostics/",
@@ -661,6 +663,21 @@ test("triage --view runs prints one row per session, newest first, and names ano
       "- c-old-schema: schema version 4, not 5; render it again to read it"
     )
   );
+});
+
+test("triage --view runs reads the coverage gap of a rendered report", () => {
+  const { model } = renderDiagnostics([
+    { phases: [], invocations: [], reviews: [], rejectedTools: [] },
+  ]);
+
+  const { ports, out } = fakePorts({
+    files: {
+      "root/a/diagnostics.json": JSON.stringify(serializeDiagnostics(model)),
+    },
+  });
+
+  assert.equal(main(["--dir", "root", "--view", "runs"], ports), 0);
+  assert.match(out.join(""), /\| partial \|$/mu);
 });
 
 test("triage --view runs --session --json keeps unmeasured values null and a measured zero rebuild at 0", () => {

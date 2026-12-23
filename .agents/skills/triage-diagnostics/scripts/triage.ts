@@ -4,14 +4,29 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type {
+  JsonObject,
+  JsonValue,
+} from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
 import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import {
+  hasPartialCoverage,
+  parseDiagnostics,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import type { RetroRejection } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   DASH,
   formatDuration,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
+import {
+  TIER_LABELS,
+  TIERS,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
+import type { DispatchTier } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 
 export interface TriageFinding {
   code: string;
@@ -54,15 +69,6 @@ export interface Triage {
   groups: Group[];
 }
 
-const TIERS = [
-  "host",
-  "utility",
-  "coding",
-  "reasoning",
-  "orchestrator",
-  "unknown",
-] as const;
-
 interface CostRange {
   low: number;
   high: number;
@@ -76,7 +82,7 @@ export interface RunRow {
   verb: string | null;
   level: string | null;
   cost: CostRange | null;
-  tiers: Record<(typeof TIERS)[number], CostRange | null>;
+  tiers: Partial<Record<DispatchTier, CostRange | null>>;
   cacheRebuilds: CostRange | null;
   cacheRebuildsPartial: boolean;
   elapsed: { ms: number; lowerBound: boolean } | null;
@@ -99,10 +105,9 @@ const DEFAULT_DIR = ".scratch/dispatch-skills";
 const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
-const SCHEMA_VERSION = 5;
 
 /** Section keys that name more than one stored value; any other key names the top-level `reportData` key of the same name. */
-const SECTION_MAP = new Map<string, (report: JsonRecord) => JsonValue>([
+const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
   [
     "yield",
     (report) => {
@@ -125,15 +130,6 @@ const FOLDER_TIME_RE =
   /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
 
 const SPACES_RE = /\s+/gu;
-
-type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined;
-}
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  Object.prototype.toString.call(value) === "[object Object]";
 
 const isText = (value: unknown): value is string =>
   Object.prototype.toString.call(value) === "[object String]";
@@ -227,38 +223,12 @@ interface Skipped {
   skipped: string;
 }
 
-type ReportEntry = { folder: string; report: JsonRecord } | Skipped;
+type ReportEntry = { folder: string; report: JsonObject } | Skipped;
 
-/** Parses a stored report that this script can read: an object of the current schema that is not truncated. */
-const parseReport = (folder: string, text: string): ReportEntry => {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    return {
-      folder,
-      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-
-  if (!isRecord(parsed)) {
-    return { folder, skipped: "malformed: not an object" };
-  }
-
-  if (parsed["schemaVersion"] !== SCHEMA_VERSION) {
-    return {
-      folder,
-      skipped: `schema version ${JSON.stringify(parsed["schemaVersion"])}, not ${SCHEMA_VERSION}; render it again to read it`,
-    };
-  }
-
-  if (parsed["truncated"] === true) {
-    return { folder, skipped: "truncated" };
-  }
-
-  return { folder, report: parsed };
-};
+const parseReport = (folder: string, text: string): ReportEntry => ({
+  folder,
+  ...parseDiagnostics(text),
+});
 
 const parseSession = (folder: string, text: string): Session => {
   const entry = parseReport(folder, text);
@@ -284,7 +254,7 @@ const parseSession = (folder: string, text: string): Session => {
   } catch (error) {
     return {
       folder,
-      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
+      skipped: `malformed: ${errorMessage(error)}`,
     };
   }
 };
@@ -302,7 +272,7 @@ const readEach = <T extends Skipped | object>(
     } catch (error) {
       return {
         folder,
-        skipped: `unreadable: ${error instanceof Error ? error.message : String(error)}`,
+        skipped: `unreadable: ${errorMessage(error)}`,
       };
     }
 
@@ -358,7 +328,7 @@ export const loadReports = (
   );
 
 /** The section of one stored report, or `null` when that report lacks it. */
-export const sectionOf = (report: JsonRecord, key: string): JsonValue =>
+export const sectionOf = (report: JsonObject, key: string): JsonValue =>
   SECTION_MAP.get(key)?.(report) ?? report[key] ?? null;
 
 /** Rejects a section key that no map entry or loaded report names; returns the error text. */
@@ -391,7 +361,7 @@ interface FailedCheck {
   values: JsonValue[];
 }
 
-const failedChecks = (report: JsonRecord): FailedCheck[] => {
+const failedChecks = (report: JsonObject): FailedCheck[] => {
   const { reconcile } = report;
 
   return Array.isArray(reconcile)
@@ -425,8 +395,6 @@ export const renderReconcile = (entries: ReportEntry[]) => {
     ? "No failed reconciliation checks.\n"
     : `${lines.join("\n")}\n`;
 };
-
-const PARTIAL_COVERAGE = "- Coverage warning: partial";
 
 const field = (value: unknown, key: string) =>
   isRecord(value) ? value[key] : undefined;
@@ -462,9 +430,9 @@ const elapsedOf = (span: unknown) => {
 
 const parseRunRow = (
   folder: string,
-  report: JsonRecord
+  report: JsonObject
 ): { row: RunRow; startMs: number | null } | Skipped => {
-  const { tiers, warnings, reviewHealth } = report;
+  const { tiers, reviewHealth } = report;
   const totals = report["summary"];
 
   if (!isRecord(totals)) {
@@ -478,14 +446,14 @@ const parseRunRow = (
   } catch (error) {
     return {
       folder,
-      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
+      skipped: `malformed: ${errorMessage(error)}`,
     };
   }
 
   const rebuilds = totals["cacheRebuilds"];
   const tierRows = Array.isArray(tiers) ? tiers : [];
 
-  const tierCost = (tier: (typeof TIERS)[number]) =>
+  const tierCost = (tier: DispatchTier) =>
     costOf(
       field(
         tierRows.find((entry) => field(entry, "tier") === tier),
@@ -502,26 +470,13 @@ const parseRunRow = (
       verb: textOf(totals["verb"]),
       level: textOf(totals["level"]),
       cost: costOf(totals["cost"]),
-      tiers: {
-        host: tierCost("host"),
-        utility: tierCost("utility"),
-        coding: tierCost("coding"),
-        reasoning: tierCost("reasoning"),
-        orchestrator: tierCost("orchestrator"),
-        unknown: tierCost("unknown"),
-      },
+      tiers: Object.fromEntries(TIERS.map((tier) => [tier, tierCost(tier)])),
       cacheRebuilds: rebuildCostOf(rebuilds),
       cacheRebuildsPartial: field(rebuilds, "partial") === true,
       elapsed: elapsedOf(totals["captureSpanMs"]),
       reviewRounds: numberOf(field(reviewHealth, "rounds")),
       accepted: numberOf(field(field(reviewHealth, "yieldTotal"), "accepted")),
-      coverage:
-        Array.isArray(warnings) &&
-        warnings.some(
-          (line) => isText(line) && line.startsWith(PARTIAL_COVERAGE)
-        )
-          ? "partial"
-          : "complete",
+      coverage: hasPartialCoverage(report) ? "partial" : "complete",
     },
   };
 };
@@ -699,7 +654,7 @@ const runCells = (run: RunRow) => [
   cell(run.verb ?? DASH),
   cell(run.level ?? DASH),
   costCell(run.cost),
-  ...TIERS.map((tier) => costCell(run.tiers[tier])),
+  ...TIERS.map((tier) => costCell(run.tiers[tier] ?? null)),
   `${costCell(run.cacheRebuilds)}${run.cacheRebuilds !== null && run.cacheRebuildsPartial ? " (partial)" : ""}`,
   elapsedCell(run.elapsed),
   run.reviewRounds ?? DASH,
@@ -714,12 +669,7 @@ const RUN_COLUMNS = [
   "Verb",
   "Level",
   "Cost",
-  "Host",
-  "Utility",
-  "Coding",
-  "Reasoning",
-  "Orchestrator",
-  "Unknown",
+  ...TIERS.map((tier) => TIER_LABELS[tier]),
   "Cache rebuilds",
   "Elapsed",
   "Review rounds",
@@ -902,7 +852,7 @@ const parseRetro = (
   } catch (error) {
     return {
       folder,
-      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
+      skipped: `malformed: ${errorMessage(error)}`,
     };
   }
 
@@ -1139,9 +1089,7 @@ const renderRetro = (retro: Retro) => {
 };
 
 const reportUnreadableDir = (ports: Ports, error: unknown) => {
-  ports.stderr(
-    `Cannot read sessions directory: ${error instanceof Error ? error.message : String(error)}\n`
-  );
+  ports.stderr(`Cannot read sessions directory: ${errorMessage(error)}\n`);
 
   return 1;
 };
@@ -1321,9 +1269,7 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
       throw new Error("--session needs --section or --view");
     }
   } catch (error) {
-    ports.stderr(
-      `${USAGE}; ${error instanceof Error ? error.message : String(error)}\n`
-    );
+    ports.stderr(`${USAGE}; ${errorMessage(error)}\n`);
 
     return 2;
   }

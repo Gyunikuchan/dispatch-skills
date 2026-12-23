@@ -20,6 +20,7 @@ import type { RunFacts } from "./diagnostics-facts.ts";
 import { retroObservations } from "./diagnostics-gates.ts";
 import { heuristics } from "./diagnostics-heuristics.ts";
 import type { CostContext } from "./diagnostics-heuristics.ts";
+import { partialCoverageWarning } from "./diagnostics-json.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
@@ -667,9 +668,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           `- Rate warning: ${plural(rateBasis.originCounts.override, "override rate")} applied`,
         ]
       : []),
-    ...(scope.partial
-      ? [`- Coverage warning: partial (${scope.reasons.join(", ")})`]
-      : []),
+    ...(scope.partial ? [partialCoverageWarning(scope.reasons)] : []),
     ...reconcile.flatMap((r) =>
       r.passed
         ? []
