@@ -17,7 +17,7 @@ import {
   plural,
   stripControls,
 } from "./domain/sanitize.ts";
-import { criterionStatusCounts } from "./evidence.ts";
+import { criterionStatusCounts, isProved } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import type { ProofView } from "./proof-view.ts";
 import type { ReviewFix } from "./records.ts";
@@ -686,7 +686,7 @@ const reviewFocus = (view: WalkthroughView) => {
   }
 
   for (const edit of view.edits) {
-    if (!["intent", "dependency", "discard"].includes(edit.class)) {
+    if (edit.class === "non-intent") {
       continue;
     }
 
@@ -789,9 +789,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   }
 
   const exceptionCount =
-    statuses.filter(
-      (row) => row.state !== "verified" && row.state !== "inspected"
-    ).length +
+    statuses.filter((row) => !isProved(row)).length +
     Number(
       view.runtimeProof !== undefined &&
         openProofItems(view.runtimeProof).length > 0
