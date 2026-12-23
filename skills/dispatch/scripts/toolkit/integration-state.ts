@@ -206,7 +206,7 @@ export const pendingSync = (fold: Fold) => {
   return ended ? undefined : started;
 };
 
-export const integrationEnded = (fold: Fold, task: string, after: number) =>
+const integrationEnded = (fold: Fold, task: string, after: number) =>
   fold.records.some(
     (row) =>
       row.seq > after &&
