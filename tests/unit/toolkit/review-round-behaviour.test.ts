@@ -177,10 +177,14 @@ test("review rounds gate skip native pending and all failed slots", async () => 
     const result = await failed.call();
     assert.equal(result.exit, 2);
     assert.equal(result.output.reason, "review-failed");
-    assert.equal(
-      fs.existsSync(path.join(failed.directory, "round-1/findings.json")),
-      false
-    );
+
+    for (const file of ["findings.json", "findings.md", "rulings.json"]) {
+      assert.equal(
+        fs.existsSync(path.join(failed.directory, "round-1", file)),
+        false,
+        file
+      );
+    }
   } finally {
     failed.cleanup();
   }
@@ -1280,31 +1284,6 @@ test("findings file: completed review writes raw Markdown and a JSON template be
         },
       },
     ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("findings file: an all-failed round publishes neither file", async () => {
-  const f = await fixture();
-
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: { status: "fail", cls: "config", detail: "Invalid launch" },
-        invocations: [],
-      });
-    const result = await f.call();
-    assert.equal(result.output.reason, "review-failed");
-
-    for (const file of ["findings.md", "rulings.json"]) {
-      assert.equal(
-        fs.existsSync(path.join(f.directory, "round-1", file)),
-        false,
-        file
-      );
-    }
   } finally {
     f.cleanup();
   }

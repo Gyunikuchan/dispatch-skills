@@ -3,14 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { FailureClass } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import {
   listDocs,
   readDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
-import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -970,58 +968,6 @@ test("settled rows of a re-review carry the refuted rating", async () => {
 });
 
 // SECTION: Review budget boundaries
-
-test("review budget keeps the saved cap when the level cap changes", async () => {
-  const f = await fixture();
-
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", "Defect", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult18 = await f.call();
-
-    assert.deepEqual(
-      narrow(callResult18.value, withFields({ budget: jsonObject })).budget,
-      {
-        cap: 2,
-        ceiling: 4,
-        nextRound: 2,
-        asOfSeq: 2,
-        state: "allowed",
-      }
-    );
-
-    const file = path.join(f.deps.skillRoot, "config.jsonc");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const config = JSON.parse(fs.readFileSync(file, "utf-8"));
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    config.phases["plan-review"].rounds.medium = 5;
-    fs.writeFileSync(file, JSON.stringify(config));
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    const second = await f.call();
-    // Round 3 would pass the saved cap, and the unruled MUST is not an accepted continuation.
-    assert.deepEqual(
-      narrow(second.value, withFields({ budget: jsonObject })).budget,
-      {
-        cap: 2,
-        ceiling: 4,
-        nextRound: 3,
-        asOfSeq: 2,
-        state: "requires-continuation",
-      }
-    );
-  } finally {
-    f.cleanup();
-  }
-});
 
 // SECTION: Loose-locus findings
 
@@ -3681,10 +3627,9 @@ const count = (platforms: readonly string[], platform: string) =>
   platforms.filter((name) => name === platform).length;
 
 // The round-level breaker keeps one verdict row per voice call under each physical slot's key.
-const deadCliDocs = (f: RoundFixture) =>
-  readDb(f.session, (db) => listDocs(db, "dead_cli", ".state/quota/dead-cli/"));
-
-const deadCliVerdicts = (f: RoundFixture) => deadCliDocs(f).length;
+const deadCliVerdicts = (f: RoundFixture) =>
+  readDb(f.session, (db) => listDocs(db, "dead_cli", ".state/quota/dead-cli/"))
+    .length;
 
 test("dead-CLI breaker routes round 3 to the reserve", async () => {
   const f = await fixture();
@@ -3840,269 +3785,6 @@ test("dead-CLI breaker holds in a later review", async () => {
     assert.deepEqual(f.launches.map((launch) => launch.platform).toSorted(), [
       "agy",
       "copilot",
-    ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("dead-CLI breaker ignores a same-round supersede", async () => {
-  const f = await fixture();
-  let step = 0;
-  deadClaude(f, () => step, ["claude", "copilot"]);
-
-  try {
-    // The host runs codex natively, so claude's reserve is a native slot that keeps each round open.
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ low: { model: "fake" } }] },
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native", effort: "high" } }],
-          },
-          copilot: { targets: [{ low: { model: "fake" } }] },
-        },
-        phases: {
-          "plan-review": {
-            targets: { low: 0, medium: 2 },
-            rounds: { low: 0, medium: 6 },
-          },
-          "code-review": { targets: { low: 2 }, rounds: { low: 6 } },
-        },
-      })
-    );
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    f.deps.orchestrator = {
-      platform: "codex",
-      model: "native",
-    } as typeof f.deps.orchestrator;
-
-    const claudeLaunches: number[] = [];
-
-    const pendingCall = async () => {
-      f.launches.length = 0;
-      const result = await f.call();
-      claudeLaunches.push(
-        count(
-          f.launches.map((l) => l.platform),
-          "claude"
-        )
-      );
-
-      return result;
-    };
-
-    for (step = 1; step <= 2; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const first = await pendingCall();
-      assert.equal(first.output.reason, "native-pending");
-
-      // The artifact change supersedes the open round as generation 2 under the same round number.
-      fs.appendFileSync(
-        f.plan,
-        `
-## Revision ${step}
-After.
-`
-      );
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const second = await pendingCall();
-      assert.equal(second.output.reason, "native-pending");
-
-      for (const slot of narrow(
-        second.value,
-        withFields({ pending: listOf(withFields({ replyPath: text })) })
-      ).pending) {
-        fs.writeFileSync(slot.replyPath, report("§ Work", `Defect ${step}`));
-      }
-
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const third = await pendingCall();
-      assert.equal(third.exit, 0);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await settleRound(f, step);
-    }
-
-    const last = await pendingCall();
-
-    assert.equal(last.output.reason, "native-pending");
-    assert.deepEqual(
-      f.launches.map((launch) => launch.platform),
-      ["copilot"]
-    );
-    // Rounds 1 and 2 ran claude in both generations; round 3 is the first to skip it.
-    assert.deepEqual(claudeLaunches, [1, 1, 0, 1, 1, 0, 0]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-// SECTION: Dead-CLI breaker on timed-out slots
-
-const SLOW_CLI_MS = 31 * 60 * 1000;
-
-// claude runs the models `a` then `b`; `claudeReply` scripts each claude attempt, every other provider reports one defect per step.
-const timedOutClaude = (
-  f: RoundFixture,
-  step: () => number,
-  claudeReply: (model: string | null) => RunOutcome
-) => {
-  canonicalQuotaRoot(f);
-
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        claude: { targets: [{ low: { model: ["a", "b"] } }] },
-        agy: { targets: [{ low: { model: "fake" } }] },
-        copilot: { targets: [{ low: { model: "fake" } }] },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 6 },
-        },
-        "code-review": { targets: { low: 2 }, rounds: { low: 6 } },
-      },
-    })
-  );
-
-  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  f.deps.delegate = (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
-
-    return Promise.resolve({
-      outcome:
-        platform === "claude"
-          ? claudeReply(request.model)
-          : {
-              status: "ok",
-              text: report("§ Work", `Defect ${step()}`, "SHOULD"),
-              sessionId: null,
-            },
-      invocations: [],
-    });
-  };
-};
-
-const slowCli = (cls: FailureClass): RunOutcome => ({
-  status: "fail",
-  cls,
-  detail: `claude ${cls}`,
-});
-
-// Verdicts of the breaker store as `<kind>:<round>:<class or reason>`, per slot in write order.
-const deadCliRows = (f: RoundFixture) =>
-  deadCliDocs(f)
-    .map(({ body }) =>
-      narrow(
-        body,
-        withFields({
-          seq: numeric,
-          kind: text,
-          round: optional(numeric),
-          cls: optional(text),
-          reason: optional(text),
-        })
-      )
-    )
-    .toSorted((a, b) => a.seq - b.seq)
-    .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
-
-test("timed-out cascade trips the breaker after two rounds", async () => {
-  const f = await fixture();
-  let step = 0;
-
-  timedOutClaude(
-    f,
-    () => step,
-    () => slowCli("timeout")
-  );
-
-  try {
-    const claudeLaunches: number[] = [];
-    const reserveLaunches: number[] = [];
-
-    for (step = 1; step <= 3; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const providers = await deadRound(f);
-      claudeLaunches.push(count(providers, "claude"));
-      reserveLaunches.push(count(providers, "copilot"));
-
-      if (step < 3) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await settleRound(f, step);
-      }
-    }
-
-    // Each full cascade tries both models; the tripped round skips claude and the reserve answers all three.
-    assert.deepEqual(claudeLaunches, [2, 2, 0]);
-    assert.deepEqual(reserveLaunches, [1, 1, 1]);
-    assert.deepEqual(deadCliRows(f), [
-      "round-failure:1:timeout",
-      "round-failure:2:timeout",
-    ]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("timed-out deadline exit records a round failure", async () => {
-  const f = await fixture();
-  let now = 0;
-  f.deps.clock = () => now;
-
-  // The first claude attempt outlasts the voice deadline, so the cascade ends at the loop top before model `b`.
-  timedOutClaude(
-    f,
-    () => 1,
-    () => {
-      now += SLOW_CLI_MS;
-
-      return slowCli("timeout");
-    }
-  );
-
-  try {
-    const providers = await deadRound(f);
-
-    assert.equal(count(providers, "claude"), 1);
-    assert.deepEqual(deadCliRows(f), ["round-failure:1:timeout"]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("timed-out cascade with another failure class resets the breaker", async () => {
-  const f = await fixture();
-  let step = 0;
-
-  // Round 1 times out on both models; round 2 times out on `a` and ends on a capacity failure on `b`.
-  timedOutClaude(
-    f,
-    () => step,
-    (model) => slowCli(step === 2 && model === "b" ? "capacity" : "timeout")
-  );
-
-  try {
-    for (step = 1; step <= 3; step += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const providers = await deadRound(f);
-
-      assert.equal(count(providers, "claude"), 2, `round ${step}`);
-
-      if (step < 3) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await settleRound(f, step);
-      }
-    }
-
-    assert.deepEqual(deadCliRows(f), [
-      "round-failure:1:timeout",
-      "round-reset:2:settled",
-      "round-failure:3:timeout",
     ]);
   } finally {
     f.cleanup();

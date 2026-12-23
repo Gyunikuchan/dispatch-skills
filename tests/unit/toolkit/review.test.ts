@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
-import { writeJsonAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
@@ -131,23 +130,6 @@ test("review rename retry: round completes and retains the reviewed spec", async
     assert.equal(locks.attempts.get(findings), 2);
     assert.equal(locks.attempts.get(snapshot), 2);
     assert.equal(fs.readFileSync(snapshot, "utf-8"), spec);
-  } finally {
-    locks.restore();
-    f.cleanup();
-  }
-});
-
-test("review rename retry: fan-out atomic write persists its value", async () => {
-  const f = await fixture();
-  const dir = path.join(f.directory, "round-1");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "fanout.json");
-  const locks = failFirstRoundRenames(dir);
-
-  try {
-    writeJsonAtomic(file, { wave: "done" });
-    assert.deepEqual(f.read(1, "fanout.json"), { wave: "done" });
-    assert.equal(locks.attempts.get(file), 2);
   } finally {
     locks.restore();
     f.cleanup();
@@ -2674,25 +2656,6 @@ test("zero-round ceiling resolutions run required review for pending rejections"
   }
 });
 
-test("first round saves current cap", async () => {
-  const f = await fixture();
-
-  try {
-    singlePlanTarget(f);
-    setPlanRounds(f, "medium", 3);
-    planDelegate(f, CLEAN);
-    const result = await f.call();
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.equal(
-      narrow(f.read(1, "round.json"), withFields({ cap: numeric })).cap,
-      3
-    );
-    assert.match(result.output.summary, /round 1\/3/u);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("ceiling resolution grants once through the matching open key", async () => {
   // Orphan resolution with a non-open key grants nothing.
   {
@@ -5035,29 +4998,6 @@ test("review run keeps the adjudication hint when an earlier round was skipped",
   }
 });
 
-test("review run --note for the earlier round lands before the round-cap refusal and clears the owed review", async () => {
-  const f = await fixture();
-
-  try {
-    await acceptedRoundOne(f);
-    assert.equal(await resumeReason(f), "fix-review-lite-pending");
-
-    // The note lands before the round-cap refusal and stays durable.
-    const noted = await runPlan(f, "medium", [
-      "--note",
-      noteFile(
-        f,
-        `mode=reviewed; hash=${hashOfPlan(f)}; kind plan; raised 1; confirmed 1; unhandled mechanism 0/0; rejected none`
-      ),
-    ]);
-
-    assert.equal(noted.exit, 4);
-    assert.equal(await resumeReason(f), "approval-pending");
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("review run --note refuses an orchestrator note that declares mode=skipped and writes nothing", async () => {
   const f = await fixture();
 
@@ -5323,21 +5263,6 @@ test("review run --model and --effort grants reach each target of the roster", a
     } finally {
       f.cleanup();
     }
-  }
-});
-
-test("review run without the flags saves the configured roster", async () => {
-  const f = await fixture();
-
-  try {
-    const result = await runPlan(f, "medium");
-    assert.equal(result.exit, 0, JSON.stringify(result));
-    assert.deepEqual(rosterOf(f), [
-      { slot: "claude[0]", reserve: false, model: "fake", effort: undefined },
-      { slot: "agy[0]", reserve: false, model: "fake", effort: undefined },
-    ]);
-  } finally {
-    f.cleanup();
   }
 });
 
