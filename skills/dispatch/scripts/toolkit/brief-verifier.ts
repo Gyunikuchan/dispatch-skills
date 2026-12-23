@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isPositiveInteger } from "../lib/json.ts";
 import {
   briefQuality,
@@ -19,7 +19,6 @@ import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
 import { cleanupScope, testTouchedPaths } from "./cleanup-scope.ts";
 import { containedSessionPath } from "./contained-path.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   currentTree,
   eligibleEvidence,

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 import { readConfig } from "../lib/config.ts";
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import {
   generateSkillHashes,
@@ -30,7 +31,6 @@ import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
 import { recoveryRef, refusalMessage } from "./domain/diagnostics-gates.ts";
 import { normalizeUsage } from "./domain/diagnostics-usage.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import type { CliDeps, HandlerResult, SlotRequest } from "./handler.ts";
 import { ToolError } from "./output.ts";
 import { recoveryTargetHash } from "./review-state.ts";

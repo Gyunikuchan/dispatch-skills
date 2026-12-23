@@ -45,7 +45,9 @@ export interface PhasePolicy {
   wrapUp?: LevelMap<WrapUpEntry | false> | false;
 }
 
-export type PhaseName = "plan-review" | "code-review";
+export const PHASES = ["plan-review", "code-review"] as const;
+
+export type PhaseName = (typeof PHASES)[number];
 
 export type Phases = Readonly<Partial<Record<PhaseName, PhasePolicy>>>;
 

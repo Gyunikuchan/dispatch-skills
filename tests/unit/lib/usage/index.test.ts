@@ -1367,6 +1367,42 @@ test("readHostUsage reads a named host session and stops labelling at the combin
   assert.equal(result.subagentCount, 5);
 });
 
+test("usage rows and response records give one agent the same label", () => {
+  const { turns: _turns, ...repeated } = namedRow("subagent", "a", 2600, 7);
+
+  const { adapters } = namedAdapter([
+    { ...repeated, skipResponse: true },
+    namedRow("subagent", "b", 2700, 20),
+    namedRow("subagent", "a", 2800, 7),
+  ]);
+
+  const result = readHostUsage(
+    "claude",
+    { ...input, env: () => "env" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(
+    result.rows.map((row) => [row.agent, row.input]),
+    [
+      ["subagent-1", 14],
+      ["subagent-2", 20],
+    ]
+  );
+
+  // The repeated record is no response, so its tokens count in the usage row alone.
+  assert.deepEqual(
+    result.responses
+      ?.filter((response) => response.agent !== undefined)
+      .map(({ agent, models }) => [agent, models?.["m#"]?.input]),
+    [
+      ["subagent-2", 20],
+      ["subagent-1", 7],
+    ]
+  );
+});
+
 test("readHostUsage reads a named host session once and folds host rows by round phase", () => {
   const rows = [
     namedRow("host", "h", 1000, 10),

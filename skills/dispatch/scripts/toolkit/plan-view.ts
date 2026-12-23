@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { selectTaskBrief } from "./domain/plan-views.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";

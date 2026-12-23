@@ -5,12 +5,12 @@ import {
   isSharingCode,
   samePath,
   strictlyWithin,
+  toPosixPath,
   within,
 } from "../lib/fs-ext.ts";
 import { isNonBlank } from "../lib/json.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { testedTree } from "./evidence.ts";
 import {
   diffPaths,

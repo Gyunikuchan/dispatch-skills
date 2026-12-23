@@ -6,6 +6,10 @@ import path from "node:path";
 
 import { CONFIG_CANDIDATES } from "../skills/dispatch/scripts/lib/config.ts";
 import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
+import {
+  errorMessage,
+  toPosixPath,
+} from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
 import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
@@ -200,7 +204,7 @@ export const portableText = (text: string, roots: readonly PathRoot[]) => {
     normalized = normalized.replaceAll(
       pattern,
       (_match: string, rest: string | undefined) =>
-        placeholder + (rest ?? "").replaceAll("\\", "/")
+        placeholder + toPosixPath(rest ?? "")
     );
   }
 
@@ -590,10 +594,7 @@ export const renderAll = async (
       // oxlint-disable-next-line eslint/no-await-in-loop -- renders run in order: they share one session ledger and briefs folder.
       text = await render();
     } catch (error) {
-      throw new Error(
-        `${name}: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
+      throw new Error(`${name}: ${errorMessage(error)}`, { cause: error });
     }
 
     const roots = [

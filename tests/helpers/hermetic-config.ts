@@ -7,8 +7,8 @@ import path from "node:path";
 
 import { inHermeticWorker } from "../../scripts/test-tiers.ts";
 
-export const HIDDEN_CONFIGS = ["config.local.jsonc", "config.jsonc"].map(
-  (name) => path.resolve("skills/dispatch", name)
+const HIDDEN_CONFIGS = ["config.local.jsonc", "config.jsonc"].map((name) =>
+  path.resolve("skills/dispatch", name)
 );
 
 if (inHermeticWorker()) {

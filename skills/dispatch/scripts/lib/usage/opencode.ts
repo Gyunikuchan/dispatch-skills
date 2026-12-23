@@ -1,3 +1,4 @@
+import { responseBasis } from "../platform-registry.ts";
 import {
   opencodeDataDir,
   opencodeDbPath,
@@ -65,7 +66,7 @@ export const opencode: HostUsageAdapter = {
   storeRoot: opencodeDataDir,
   treeStore: true,
   read(query, fs) {
-    const response = { basis: "opencode-assistant-message" as const };
+    const response = { basis: responseBasis("opencode") };
 
     if (query.budget.remaining <= 0) {
       return {

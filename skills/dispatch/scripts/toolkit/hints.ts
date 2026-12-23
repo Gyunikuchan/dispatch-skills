@@ -1,11 +1,10 @@
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
-import { strictlyWithin } from "../lib/fs-ext.ts";
+import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
 import {

@@ -1,8 +1,8 @@
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
+import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
 import type { LintDefect } from "./document-lint.ts";
 import { lint } from "./plan-schema.ts";
-import { toPosixPath } from "./relative-path.ts";
 import type { ParsedPlan, PlanChange } from "./types.ts";
 
 const normalizeScopePath = (value: string) =>

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage } from "../lib/fs-ext.ts";
+import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { boundRejections, loadRejections } from "./confirmations.ts";
 import { containedSessionPath, storedPath } from "./contained-path.ts";
@@ -10,7 +10,6 @@ import {
   isSlotLabel,
   INTEGRATION_REVIEW as REVIEW,
 } from "./domain/ids.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import { parsePinsFlag } from "./fanout/launch.ts";

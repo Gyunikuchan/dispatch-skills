@@ -5,6 +5,7 @@
 
 import path from "node:path";
 
+import { toPosixPath } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isE2eFile } from "./test-tiers.ts";
 
 export const FILE_BUDGET_MS = 1000;
@@ -60,7 +61,7 @@ const formatDuration = (ms = 0) =>
   ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
 
 const rel = (file: string, root: string) =>
-  path.relative(root, file).replaceAll("\\", "/");
+  toPosixPath(path.relative(root, file));
 
 const isData = (value: unknown): value is Data =>
   typeof value === "object" && value !== null;

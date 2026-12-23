@@ -1,11 +1,11 @@
 // The single delegate-report parse path for every source.
 // Parse failures are named so the wave can fall back; findings dedup with `dupOf`.
 
+import { toPosixPath } from "../../lib/fs-ext.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { isNonBlank, isRecord, parseJson } from "../../lib/json.ts";
 import { documentIds, findingId } from "./ids.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
-import { toPosixPath } from "./relative-path.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
 import type {

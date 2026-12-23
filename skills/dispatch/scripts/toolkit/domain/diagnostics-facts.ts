@@ -6,7 +6,7 @@ import { pricingProblems } from "../../lib/pricing.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
 import { hasUsageTokens } from "../../lib/usage/read.ts";
-import { COVERAGE_REASONS } from "../../lib/usage/rows.ts";
+import { COVERAGE_REASONS, MAX_ACTUAL_MODELS } from "../../lib/usage/rows.ts";
 import type { CoverageReason } from "../../lib/usage/rows.ts";
 import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
@@ -193,12 +193,10 @@ const USAGE = {
   endMs: optional(millis),
 };
 
-const MAX_REPORTED_MODELS = 8;
-
 const reportedModelsOf = (raw: JsonObject, clean: Usage | undefined) => {
   const saved = raw["reportedModels"];
   const given = Array.isArray(saved) ? saved.length : 0;
-  const names = listOf(modelName, MAX_REPORTED_MODELS)(saved);
+  const names = listOf(modelName, MAX_ACTUAL_MODELS)(saved);
   const reported = [...new Set(names)];
 
   const models = isRecord(raw["usage"]) ? raw["usage"]["models"] : undefined;

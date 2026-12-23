@@ -5,6 +5,7 @@ import {
   addCounters,
   COUNTER_KEYS,
   emptyModelMap,
+  MAX_ACTUAL_MODELS,
   soleModelUsage,
 } from "../lib/usage/rows.ts";
 import type {
@@ -83,7 +84,7 @@ const addUsage = (
   if (launch.actualModels) {
     total.actualModels = [
       ...new Set([...(counted.actualModels ?? []), ...launch.actualModels]),
-    ].slice(0, 8);
+    ].slice(0, MAX_ACTUAL_MODELS);
   }
 
   if (launch.actualEffort !== undefined) {
@@ -218,7 +219,9 @@ const withGenerations = (
     covers: usage.covers,
     counters: {
       ...counters,
-      ...(names.length > 0 && { actualModels: names.slice(0, 8) }),
+      ...(names.length > 0 && {
+        actualModels: names.slice(0, MAX_ACTUAL_MODELS),
+      }),
       ...(models && { models }),
       ...(last.effort !== undefined && { actualEffort: last.effort }),
     },

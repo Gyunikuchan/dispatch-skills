@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
+import { responseBasis } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
 import {
   note,
@@ -492,7 +493,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       id,
       launchPrompt: launchPrompts.get(id),
     })),
-    response: { basis: "copilot-usage-record" },
+    response: { basis: responseBasis("copilot") },
     ...(Object.keys(notes).length && { notes }),
   };
 };

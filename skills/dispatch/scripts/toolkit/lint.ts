@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { repositoryFile, repositoryReader } from "./contained-path.ts";
@@ -27,7 +28,6 @@ import {
   validateDesignTraceability,
   validateSpecTraceability,
 } from "./domain/plan-trace.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { diffPaths, gitPaths, readOnlyEnv, refCommit } from "./git.ts";

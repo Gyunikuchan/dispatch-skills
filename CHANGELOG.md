@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fixes in delivery: a Git process that was killed no longer reads as an answer, a second run after a failed worktree creation reuses its branch, and `report render` works after Git has pruned a reviewed commit.
 - Fixes in plans and designs: a code fence that opens on a list bullet no longer hides the sections after it, a changed code fence in a change note marks the writer launch as out of date, and an edit to a `Review:` line updates the task.
 - Fixes on OpenCode, Copilot and nested hosts: `session init` takes the host's own session ID.
-- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, and a model name that holds a local path no longer reaches a report.
+- Fixes in cost data: token counts are right for resumed, retried and wrapped-up delegates, a model name that holds a local path no longer reaches a report, and an agent has the same label in every table.
 
 ## [0.9.2] - 2026-12-22
 

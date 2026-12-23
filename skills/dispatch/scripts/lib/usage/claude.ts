@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { hasText, isCount } from "../json.ts";
-import { storeEnv } from "../platform-registry.ts";
+import { responseBasis, storeEnv } from "../platform-registry.ts";
 import {
   cacheSplit,
   counter,
@@ -293,7 +293,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const result: StoreRead = {
     calls,
     agents,
-    response: { basis: "claude-assistant-message" },
+    response: { basis: responseBasis("claude") },
     notes,
   };
 

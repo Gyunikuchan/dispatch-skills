@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../skills/dispatch/scripts/lib/fs-ext.ts";
-import { isMain } from "./cli-args.ts";
+import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type { Read } from "./doc-links.ts";
 import {
   fixtureIdentity,
@@ -128,6 +128,6 @@ export const cli = async (args: string[], options: CliOptions = {}) => {
   }
 };
 
-if (isMain(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await cli(process.argv.slice(2));
 }

@@ -17,10 +17,10 @@ import { defined } from "../helpers/guards.ts";
 import { lineAt, OVERLAY_ROOT, tokensOf } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
-export const SENTENCE_FLOOR = 3;
+const SENTENCE_FLOOR = 3;
 
 /** Consecutive words of one doc sentence that make a pin even when the literal holds only part of it. */
-export const FRAGMENT_WORDS = 8;
+const FRAGMENT_WORDS = 8;
 
 // A regex alternation, character class, interpolation or any-match breaks word contiguity.
 const WILDCARD = "\u0000";
@@ -31,7 +31,7 @@ export interface Literal {
   text: string;
 }
 
-export interface SourceFile {
+interface SourceFile {
   path: string;
   text: string;
 }
@@ -105,7 +105,7 @@ const proseBlocks = (markdown: string) => {
 };
 
 /** Word arrays of the doc sentences that count as pins: any unit of `FRAGMENT_WORDS` words or more; below that a table cell or a capitalised unit ending in a full stop, so labels and enum lists are not sentences. */
-export const docSentences = (markdown: string) =>
+const docSentences = (markdown: string) =>
   proseBlocks(markdown)
     .flatMap(({ text, cell }) =>
       stripMarkup(text)
@@ -179,7 +179,7 @@ const unescaped = (text: string) =>
   );
 
 /** String, template and regex-source literals of a TypeScript file, comments and test titles skipped; interpolations become wildcards. */
-export const extractLiterals = (source: string) => {
+const extractLiterals = (source: string) => {
   const tokens = tokensOf(source);
   const literals: Literal[] = [];
   const templates: Literal[] = [];
@@ -297,7 +297,7 @@ const hasNote = (lines: readonly string[], line: number) => {
 };
 
 /** One message per test literal that repeats doc prose with no tagged `// NOTE:` on its line or the line before. */
-export const findProsePins = (
+const findProsePins = (
   docs: readonly SourceFile[],
   sources: readonly SourceFile[]
 ) => {
@@ -333,7 +333,7 @@ export const findProsePins = (
 const DUPLICATE_EXEMPT = /\/(?:templates|readme|hosts)\/|README\.md$/u;
 
 /** Count of `FRAGMENT_WORDS`-word windows each set of orchestrator docs shares, keyed by the sorted paths joined with ` + `. */
-export const docDuplicates = (docs: readonly SourceFile[]) => {
+const docDuplicates = (docs: readonly SourceFile[]) => {
   const owners = new Map<string, Set<string>>();
 
   for (const doc of docs.filter(
@@ -360,7 +360,7 @@ export const docDuplicates = (docs: readonly SourceFile[]) => {
 };
 
 /** Messages for file sets whose shared windows exceed the baseline; a drop below it passes. */
-export const duplicateGrowth = (
+const duplicateGrowth = (
   counts: Readonly<Record<string, number>>,
   baseline: Readonly<Record<string, number>>
 ) =>

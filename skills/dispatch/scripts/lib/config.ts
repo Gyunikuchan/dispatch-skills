@@ -4,6 +4,7 @@
 
 import path from "node:path";
 
+import { PHASES } from "./config-types.ts";
 import type {
   DispatchConfig,
   LaunchEntry,
@@ -605,8 +606,6 @@ const parsePhase = (
 
   return parsed;
 };
-
-const PHASES: readonly PhaseName[] = ["plan-review", "code-review"];
 
 const parsePhases = (
   value: unknown,

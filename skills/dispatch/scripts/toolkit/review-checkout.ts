@@ -2,10 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
+import {
+  errorMessage,
+  nodeErrorCode,
+  strictlyWithin,
+  toPosixPath,
+} from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { readFanoutState } from "./fanout/store.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";

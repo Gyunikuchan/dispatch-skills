@@ -2,12 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { pathToFileURL } from "node:url";
 
-import {
-  isEntry,
-  main as entryMain,
-} from "../../../skills/dispatch/scripts/dispatch.ts";
+import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   PLATFORMS,
@@ -534,27 +530,6 @@ test("ambiguous session identity exposes choices without changing retained work"
   } finally {
     f.cleanup();
   }
-});
-
-test("dispatch entry recognizes symlinked launch paths", () => {
-  assert.equal(
-    isEntry(
-      "/linked/dispatch.ts",
-      () => path.resolve("actual/dispatch.ts"),
-      pathToFileURL(path.resolve("actual/dispatch.ts")).href
-    ),
-    true
-  );
-  assert.equal(
-    isEntry("/other.ts", () => "/other.ts", "file:///actual/dispatch.ts"),
-    false
-  );
-  assert.equal(
-    isEntry(undefined, () => {
-      throw new Error("unused");
-    }),
-    false
-  );
 });
 
 const sessionReplyCheck = withFields({

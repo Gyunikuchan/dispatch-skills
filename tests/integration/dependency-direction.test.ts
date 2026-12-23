@@ -21,7 +21,7 @@ type Layer = "dispatch" | "policy" | "platforms" | "lib" | "toolkit";
 // Design § Layers: anything not listed is forbidden (which also rules out cycles).
 type LayerRules = { readonly [K in Layer]: readonly Layer[] };
 
-export const ALLOWED: LayerRules = {
+const ALLOWED: LayerRules = {
   dispatch: ["lib", "platforms", "policy", "toolkit"],
   policy: [],
   platforms: ["lib"],
@@ -76,7 +76,7 @@ const layerOf = (file: string) => {
 };
 
 // eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
-export const checkDependencies = (files: FileTable) => {
+const checkDependencies = (files: FileTable) => {
   const errors: string[] = [];
 
   for (const { path: file, text } of files) {
@@ -289,17 +289,17 @@ describe("toolkit import boundary", () => {
 const INLINE_SLASH_CONVERSION =
   /\.split\(\s*[\w.]+\.sep\s*\)\s*\.join\(\s*["']\/["']\s*\)|\.replaceAll\(\s*(?:[\w.]+\.sep|"\\\\"|'\\\\')\s*,\s*["']\/["']\s*\)/u;
 
-test("toolkit code converts paths to forward slashes only through toPosixPath", () => {
-  const scriptsRoot = path.join(OVERLAY_ROOT, "skills/dispatch/scripts");
-
-  const offenders = scanOverlay(scriptsRoot)
-    .filter(
-      (entry) =>
-        entry.path.startsWith("toolkit/") &&
-        entry.path !== "toolkit/domain/relative-path.ts" &&
-        INLINE_SLASH_CONVERSION.test(entry.text)
-    )
-    .map((entry) => entry.path);
+test("shipped and maintainer scripts convert paths to forward slashes only through toPosixPath", () => {
+  const offenders = [SCRIPTS, "scripts/"].flatMap((root) =>
+    scanOverlay(path.join(OVERLAY_ROOT, root))
+      .map((entry) => ({ ...entry, path: `${root}${entry.path}` }))
+      .filter(
+        (entry) =>
+          entry.path !== `${SCRIPTS}lib/fs-ext.ts` &&
+          INLINE_SLASH_CONVERSION.test(entry.text)
+      )
+      .map((entry) => entry.path)
+  );
 
   assert.deepEqual(offenders, []);
 });

@@ -1,5 +1,5 @@
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-paths.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion, PlanTask } from "./domain/types.ts";
 

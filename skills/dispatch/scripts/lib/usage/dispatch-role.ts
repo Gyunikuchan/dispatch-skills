@@ -1,4 +1,5 @@
 import { escapeRegExp } from "../escape-regexp.ts";
+import { toPosixPath } from "../fs-ext.ts";
 import { sha256 } from "../hash.ts";
 
 // SECTION: Launch roles
@@ -49,7 +50,7 @@ export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
     "giu"
   );
 
-  return [...prompt.replaceAll("\\", "/").matchAll(pattern)].flatMap(
+  return [...toPosixPath(prompt).matchAll(pattern)].flatMap(
     (match) => known.get(launchDigest(match[1] ?? "")) ?? []
   );
 };

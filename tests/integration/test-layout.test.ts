@@ -5,7 +5,7 @@ import { TIERS } from "../../scripts/test-tiers.ts";
 import { scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
-export const checkTestLayout = (files: FileTable) =>
+const checkTestLayout = (files: FileTable) =>
   files
     .filter(
       ({ path }) =>

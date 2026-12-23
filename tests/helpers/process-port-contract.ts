@@ -18,7 +18,7 @@ export interface ProcessProgram {
   missing?: true;
 }
 
-export interface ProcessObservation {
+interface ProcessObservation {
   exit: number | null;
   stdout: string;
   log: string;
@@ -41,7 +41,7 @@ const OBSERVATION_FIELDS: readonly (keyof ProcessObservation)[] = [
   "failed",
 ];
 
-export interface ProcessScenario {
+interface ProcessScenario {
   name: string;
   program: ProcessProgram;
   capBytes: number;
@@ -53,7 +53,7 @@ export interface ProcessScenario {
   expect: Partial<ProcessObservation>;
 }
 
-export const PROCESS_SCENARIOS: readonly ProcessScenario[] = [
+const PROCESS_SCENARIOS: readonly ProcessScenario[] = [
   {
     name: "reports the exit code, stdout, log, stderr tail and one line per newline",
     program: { out: [{ text: "hello\n" }], err: "boom", exit: 3 },
