@@ -1,7 +1,6 @@
 import fs from "node:fs";
 
 import { isRecord } from "../lib/json.ts";
-import type { Manifest } from "../lib/session.ts";
 import { appendCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -42,24 +41,6 @@ const refreshedReviews = (
     record.kind === "ruling" ? rulingReview(record.data.subject) : null;
 
   return review === null ? [] : [review];
-};
-
-const refreshReview = (session: string, manifest: Manifest, review: string) => {
-  let reason = "";
-
-  const findingsSection = refreshFindingsSection(
-    session,
-    manifest,
-    review,
-    (why) => {
-      reason = why;
-    }
-  );
-
-  return {
-    findingsSection,
-    ...(reason !== "" && { findingsSectionReason: reason }),
-  };
 };
 
 /** The head of a `--cleanup skip` payload, which holds nothing else. */
@@ -176,7 +157,7 @@ export const ledgerAppend = async ({
         ...batch,
         // Refreshed inside the lease, so two appends cannot write the section out of order.
         refreshed: [...reviews]
-          .map((review) => refreshReview(session, manifest, review))
+          .map((review) => refreshFindingsSection(session, manifest, review))
           .at(-1),
         stored: present(records.at(-1), "an appended record"),
       };

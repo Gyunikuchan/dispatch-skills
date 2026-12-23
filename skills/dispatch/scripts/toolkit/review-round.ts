@@ -1736,13 +1736,10 @@ const roundResult = (
   const replyWarnings = pending.warnings ?? [];
 
   const file = reviewFindingsFile(dir);
-  let findingsSectionReason: string | undefined;
 
-  const findings = isArtifactReviewKind(kind)
-    ? refreshFindingsSection(session, manifest, review, (reason) => {
-        findingsSectionReason = reason;
-      })
-    : null;
+  const refreshed = isArtifactReviewKind(kind)
+    ? refreshFindingsSection(session, manifest, review)
+    : undefined;
 
   const blocked = blockedReport(directory, n);
 
@@ -1813,12 +1810,7 @@ const roundResult = (
       ...(pending.repositoryCheck && {
         repositoryCheck: pending.repositoryCheck,
       }),
-      ...(typeof findings === "string" &&
-        findings !== "" && {
-          findingsSection: findings,
-          ...(typeof findingsSectionReason === "string" &&
-            findingsSectionReason !== "" && { findingsSectionReason }),
-        }),
+      ...refreshed,
       ...blocked.fields,
       ...(fallbacks.length && { fallbacks }),
       ...(round.underfill && { underfill: round.underfill }),

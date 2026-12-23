@@ -503,7 +503,7 @@ test("plan and design refresh only the findings section and preserve governed ha
       const hash = artifactHash(kind, original);
       const suffix = original.slice(original.indexOf("## Next"));
       const first = refreshFindingsSection(f.session, f.manifest, review);
-      assert.equal(first, "updated");
+      assert.deepEqual(first, { findingsSection: "updated" });
       const updated = fs.readFileSync(file, "utf-8");
       assert.equal(
         updated.slice(0, updated.indexOf("## Review Findings & Resolutions")),
@@ -520,10 +520,9 @@ test("plan and design refresh only the findings section and preserve governed ha
         );
       }
 
-      assert.equal(
-        refreshFindingsSection(f.session, f.manifest, review),
-        "unchanged"
-      );
+      assert.deepEqual(refreshFindingsSection(f.session, f.manifest, review), {
+        findingsSection: "unchanged",
+      });
     }
   } finally {
     f.cleanup();
@@ -541,19 +540,17 @@ test("refresh appends a missing findings section and skips unmatched reviews", (
       { id: "R1-F001", severity: "SHOULD" },
     ]);
 
-    let reason = "";
-
     const unmatched = refreshFindingsSection(
       f.session,
       f.manifest,
-      "plan-other.plan",
-      (detail) => {
-        reason = detail;
-      }
+      "plan-other.plan"
     );
 
-    assert.equal(unmatched, "skipped");
-    assert.match(reason, /bound/iu);
+    assert.deepEqual(unmatched, {
+      findingsSection: "skipped",
+      findingsSectionReason:
+        "No bound plan or design matches review plan-other.plan.",
+    });
     assert.equal(
       fs.readFileSync(plan, "utf-8"),
       "# Work\n\n## Next\nKeep this plan.\n"
@@ -565,7 +562,7 @@ test("refresh appends a missing findings section and skips unmatched reviews", (
       "plan-work.plan"
     );
 
-    assert.equal(appended, "updated");
+    assert.deepEqual(appended, { findingsSection: "updated" });
     const source = fs.readFileSync(plan, "utf-8");
     assert.match(source, /## Review Findings & Resolutions/u);
     assert.match(source, /\*\*Round 1\*\*: 1 finding/u);
@@ -818,9 +815,9 @@ test("review summary refreshes budget from current ledger", () => {
     addRound(f.session, "plan-work.plan", 2, [
       { id: "R2-F001", severity: "MUST" },
     ]);
-    assert.equal(
+    assert.deepEqual(
       refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
-      "updated"
+      { findingsSection: "updated" }
     );
     assert.match(
       fs.readFileSync(plan, "utf-8"),
@@ -842,9 +839,9 @@ test("review summary refreshes budget from current ledger", () => {
         },
       },
     ]);
-    assert.equal(
+    assert.deepEqual(
       refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
-      "updated"
+      { findingsSection: "updated" }
     );
     assert.match(
       fs.readFileSync(plan, "utf-8"),
