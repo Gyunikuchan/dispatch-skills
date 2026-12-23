@@ -113,16 +113,9 @@ const runAttempts = async (
     briefFile: string | null,
     steps?: LifecycleStep[]
   ) => {
-    const attribution = invocationAttribution(
-      spec,
-      track.model,
-      track.effort,
-      req.effort
-    );
-
     recordInvocation(invocations, req, {
       platform: spec.id,
-      ...attribution,
+      ...invocationAttribution(spec, req.model, track.effort, req.effort),
       mode,
       launched: false,
       outcome: outcome.cls,
@@ -264,8 +257,8 @@ const runAttempts = async (
   let attempts = 0;
   let current = preparePrompt(base, guarded, req.stableBriefPath);
   let resumesUsed = req.resumesUsed ?? 0;
-  let stalledOutcome: Extract<RunOutcome, { status: "fail" }> | null = null;
-  let stalled: Ended | null = null;
+  /** The stall that the current resume continues. */
+  let stalled: { outcome: RunOutcome; ended: Ended } | null = null;
   // NOTE: codex reports a session before an empty exit, so a session id alone does not prove the stall is recoverable.
   const MAX_EMPTY_OUTPUT_RESUMES = 1;
   let emptyOutputStreak = 0;
@@ -273,8 +266,7 @@ const runAttempts = async (
   const CAPACITY_WAIT_CAP_MS = 120_000;
   let lastSessionId = validSessionId(req.resume);
 
-  let wrapUpUsed = false;
-  let pendingWrapUp = false;
+  /** The launch that the wrap-up launch continues; once set, the next launch is the last. */
   let wrapUpPrev: Ended | null = null;
   let softState: "triggered" | "skipped" | null = null;
 
@@ -326,14 +318,12 @@ const runAttempts = async (
     );
 
   // A launch that cannot start ends a wrap-up as its timeout and a stall resume as the stall; null leaves the fault to the caller.
-  const bail = (wrapUpLaunch: boolean, resumed: boolean) => {
-    if (wrapUpLaunch) {
-      return wrapUpPrev ? wrapUpTimeout(wrapUpPrev) : null;
+  const bail = () => {
+    if (wrapUpPrev) {
+      return wrapUpTimeout(wrapUpPrev);
     }
 
-    return resumed && stalledOutcome && stalled
-      ? finish(stalledOutcome, stalled)
-      : null;
+    return stalled && finish(stalled.outcome, stalled.ended);
   };
 
   // The capacity wait reuses the runner clock so every test harness keeps its existing ports.
@@ -399,7 +389,7 @@ const runAttempts = async (
         platform: spec.id,
         ...invocationAttribution(
           spec,
-          track.model,
+          req.model,
           track.effort,
           req.effort,
           usage
@@ -426,56 +416,33 @@ const runAttempts = async (
         : undefined;
 
     const isResume = current.resume !== null;
-    const isWrapUpLaunch = pendingWrapUp;
+    const isWrapUpLaunch = wrapUpPrev !== null;
 
     const launchMarks = {
       ...(isResume && { nudge: true as const }),
       ...(isWrapUpLaunch && { wrapUp: true as const }),
     };
 
-    pendingWrapUp = false;
-
     if (!isResume) {
       baseline = NEW_SESSION;
     }
 
-    if (!isResume && spec.presetsSession) {
-      current = patchLaunch(current, { sessionPreset: ports.nonce() });
-    } else if (isResume && hasText(current.sessionPreset)) {
-      current = patchLaunch(current, { sessionPreset: null });
+    if (spec.presetsSession) {
+      current = patchLaunch(current, {
+        sessionPreset: isResume ? null : ports.nonce(),
+      });
     }
 
     const prepareStart = ports.clock.now();
-    let pre: Prelaunch | null;
+    let pre: Prelaunch | undefined;
 
     try {
-      pre = null;
-
       if (spec.prepare !== undefined) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- preparation must finish before this attempt launches.
         pre = await spec.prepare(current, deadline);
       }
-
-      if (pre) {
-        let prepareOutcome: "ok" | "timeout" | "failed";
-
-        if (pre.kind === "launch") {
-          prepareOutcome = "ok";
-        } else if (pre.outcome.cls === "timeout") {
-          prepareOutcome = "timeout";
-        } else {
-          prepareOutcome = "failed";
-        }
-
-        steps?.push({
-          step: "prepare",
-          elapsedMs: Math.round(ports.clock.now() - prepareStart),
-          budgetMs: Math.max(0, deadline - prepareStart),
-          outcome: prepareOutcome,
-        });
-      }
     } catch (error) {
-      const ended = bail(isWrapUpLaunch, isResume);
+      const ended = bail();
 
       if (ended) {
         return ended;
@@ -484,10 +451,28 @@ const runAttempts = async (
       throw error;
     }
 
+    if (pre) {
+      let prepareOutcome: "ok" | "timeout" | "failed";
+
+      if (pre.kind === "launch") {
+        prepareOutcome = "ok";
+      } else if (pre.outcome.cls === "timeout") {
+        prepareOutcome = "timeout";
+      } else {
+        prepareOutcome = "failed";
+      }
+
+      steps?.push({
+        step: "prepare",
+        elapsedMs: Math.round(ports.clock.now() - prepareStart),
+        budgetMs: Math.max(0, deadline - prepareStart),
+        outcome: prepareOutcome,
+      });
+    }
+
     if (pre?.kind === "fail") {
       return (
-        bail(isWrapUpLaunch, isResume) ??
-        unlaunched(pre.outcome, attempts, current.briefFile, steps)
+        bail() ?? unlaunched(pre.outcome, attempts, current.briefFile, steps)
       );
     }
 
@@ -519,7 +504,7 @@ const runAttempts = async (
       }
 
       return (
-        bail(isWrapUpLaunch, isResume) ??
+        bail() ??
         unlaunched(
           failOutcome("timeout", "preparation exhausted delegate deadline"),
           attempts,
@@ -536,9 +521,6 @@ const runAttempts = async (
 
     // Wrap-up nameability: read the attempt log at deadline - lead, name the session, fall back to the resume id.
     let wrapUpSessionForResume: string | null = null;
-
-    const wrapUpEnabled =
-      !wrapUpUsed && !isWrapUpLaunch && runBudget >= WRAP_UP_FLOOR_MS;
 
     // oxlint-disable-next-line eslint/no-loop-func -- the callback intentionally observes the latest `current` launch inside this sequential loop.
     const nameSession = () => {
@@ -601,12 +583,17 @@ const runAttempts = async (
         ports,
         spec,
         steps,
-        { runDeadline: deadline, enabled: wrapUpEnabled, nameSession, soft }
+        {
+          runDeadline: deadline,
+          enabled: wrapUpPossible && !isWrapUpLaunch,
+          nameSession,
+          soft,
+        }
       );
       previousEndMs = ports.clock.now();
       launchEndMs = previousEndMs;
     } catch (error) {
-      const ended = bail(isWrapUpLaunch, isResume);
+      const ended = bail();
 
       if (ended) {
         return ended;
@@ -743,7 +730,7 @@ const runAttempts = async (
         const wrapUpId =
           wrapUpSessionForResume ?? wrapUpSession(report, result);
 
-        if (wrapUpUsed || !hasText(wrapUpId)) {
+        if (!hasText(wrapUpId)) {
           return finish(outcome, ended);
         }
 
@@ -771,9 +758,7 @@ const runAttempts = async (
           return wrapUpTimeout(ended);
         }
 
-        wrapUpUsed = true;
         wrapUpPrev = ended;
-        pendingWrapUp = true;
         continue;
       }
 
@@ -817,14 +802,11 @@ const runAttempts = async (
           const remainingNudge = deadline - ports.clock.now();
 
           if (lastSessionId !== null && remainingNudge > 0) {
-            stalledOutcome = outcome;
-            stalled = ended;
+            stalled = { outcome, ended };
 
             try {
               const wrapUpAt =
-                !wrapUpUsed &&
-                wrapUpPossible &&
-                deadline - WRAP_UP_LEAD_MS > ports.clock.now()
+                wrapUpPossible && deadline - WRAP_UP_LEAD_MS > ports.clock.now()
                   ? deadline - WRAP_UP_LEAD_MS
                   : undefined;
 
@@ -837,7 +819,7 @@ const runAttempts = async (
               );
             } catch {
               // An unbuildable resume (spill write, argv) ends the run as the stall it would continue.
-              return finish(stalledOutcome, stalled);
+              return finish(outcome, ended);
             }
 
             resumesUsed += 1;
@@ -924,7 +906,7 @@ const WRAP_UP_LEAD_MS = 5 * 60_000;
 const WRAP_UP_FLOOR_MS = 10 * 60_000;
 
 /** Prompt for the one-time wrap-up resume; the run deadline line is prepended by the runner. */
-export const WRAP_UP_PROMPT =
+const WRAP_UP_PROMPT =
   "The delegate run is about to reach its deadline. Make no further tool calls. Wrap up now and return your final answer in the format the original prompt requires, based on the work done so far.";
 
 const GUARDRAIL_REMINDER =
@@ -987,8 +969,8 @@ const launchOnce = async (
   req: DelegateRequest,
   ports: RunnerPorts,
   spec: PlatformSpec,
-  steps?: LifecycleStep[],
-  wrapUp?: WrapUpPort
+  steps: LifecycleStep[] | undefined,
+  wrapUp: WrapUpPort
 ): Promise<ProcessResult> => {
   const { stepEvent } = spec;
   let lastActivity = ports.clock.now();
@@ -1038,101 +1020,97 @@ const launchOnce = async (
         });
 
   // Run-level wrap-up: at run deadline - lead or an earlier armed time, stop a nameable launch once so it can resume with WRAP_UP_PROMPT.
-  let stopWrapUp: () => void = noop;
+  const { soft } = wrapUp;
+  let closed = false;
+  let stopDeadlineTimer: () => void = noop;
+  let stopArmedTimer: () => void = noop;
+  let unsubscribe: () => void = noop;
 
-  if (wrapUp !== undefined) {
-    const { soft } = wrapUp;
-    let closed = false;
-    let stopDeadlineTimer: () => void = noop;
-    let stopArmedTimer: () => void = noop;
-    let unsubscribe: () => void = noop;
-
-    const fire = () => {
-      if (owned.isOver()) {
-        return null;
-      }
-
-      let id: string | null;
-
-      try {
-        id = wrapUp.nameSession();
-      } catch {
-        id = null;
-      }
-
-      if (!hasText(id)) {
-        return "skipped" as const;
-      }
-
-      try {
-        owned.stop();
-      } catch {
-        /* a failed stop leaves today's deadline kill */
-        return null;
-      }
-
-      cause.wrapUpStop = true;
-
-      return "triggered" as const;
-    };
-
-    if (wrapUp.enabled) {
-      const fireIn = wrapUp.runDeadline - WRAP_UP_LEAD_MS - ports.clock.now();
-
-      if (fireIn > 0) {
-        stopDeadlineTimer = ports.clock.after(fireIn, () => {
-          fire();
-        });
-      }
+  const fire = () => {
+    if (owned.isOver()) {
+      return null;
     }
 
-    if (soft !== undefined) {
-      let fired = false;
+    let id: string | null;
 
-      const fireArmed = () => {
-        fired = true;
-        const state = fire();
+    try {
+      id = wrapUp.nameSession();
+    } catch {
+      id = null;
+    }
 
-        if (state === "triggered") {
-          soft.onOutcome({ state });
-        } else if (state === "skipped") {
-          soft.onOutcome({ state, reason: "session-not-nameable" });
-        }
-      };
+    if (!hasText(id)) {
+      return "skipped" as const;
+    }
 
-      const arm = (atMs: number | null) => {
-        stopArmedTimer();
-        stopArmedTimer = noop;
+    try {
+      owned.stop();
+    } catch {
+      /* a failed stop leaves today's deadline kill */
+      return null;
+    }
 
-        if (closed || fired || atMs === null || atMs >= soft.cutoffMs) {
-          return;
-        }
+    cause.wrapUpStop = true;
 
-        const wait = atMs - ports.clock.now();
+    return "triggered" as const;
+  };
 
-        if (wait <= 0) {
-          fireArmed();
-        } else {
-          stopArmedTimer = ports.clock.after(wait, fireArmed);
-        }
-      };
+  if (wrapUp.enabled) {
+    const fireIn = wrapUp.runDeadline - WRAP_UP_LEAD_MS - ports.clock.now();
 
-      notifyObserver(() => {
-        unsubscribe = soft.subscribe(arm);
+    if (fireIn > 0) {
+      stopDeadlineTimer = ports.clock.after(fireIn, () => {
+        fire();
       });
     }
+  }
 
-    stopWrapUp = () => {
-      if (closed) {
+  if (soft !== undefined) {
+    let fired = false;
+
+    const fireArmed = () => {
+      fired = true;
+      const state = fire();
+
+      if (state === "triggered") {
+        soft.onOutcome({ state });
+      } else if (state === "skipped") {
+        soft.onOutcome({ state, reason: "session-not-nameable" });
+      }
+    };
+
+    const arm = (atMs: number | null) => {
+      stopArmedTimer();
+      stopArmedTimer = noop;
+
+      if (closed || fired || atMs === null || atMs >= soft.cutoffMs) {
         return;
       }
 
-      closed = true;
-      stopDeadlineTimer();
-      stopArmedTimer();
-      notifyObserver(unsubscribe);
+      const wait = atMs - ports.clock.now();
+
+      if (wait <= 0) {
+        fireArmed();
+      } else {
+        stopArmedTimer = ports.clock.after(wait, fireArmed);
+      }
     };
+
+    notifyObserver(() => {
+      unsubscribe = soft.subscribe(arm);
+    });
   }
+
+  const stopWrapUp = () => {
+    if (closed) {
+      return;
+    }
+
+    closed = true;
+    stopDeadlineTimer();
+    stopArmedTimer();
+    notifyObserver(unsubscribe);
+  };
 
   try {
     const { result, teardown } = await owned.settled;
@@ -1175,7 +1153,6 @@ export const runDelegate = async (
   const track: Attempts = {
     invocations: [],
     preflight,
-    model: req.model,
     effort: req.effort,
   };
 
@@ -1183,16 +1160,9 @@ export const runDelegate = async (
     return await runAttempts(spec, req, mode, ports, track);
   } catch (error) {
     // NOTE: the original error object is rethrown unchanged; it only gains the attempts so far for the slot row.
-    const attribution = invocationAttribution(
-      spec,
-      track.model,
-      track.effort,
-      req.effort
-    );
-
     recordInvocation(track.invocations, req, {
       platform: spec.id,
-      ...attribution,
+      ...invocationAttribution(spec, req.model, track.effort, req.effort),
       mode,
       launched: false,
       outcome: "launch-failed",
@@ -1200,10 +1170,7 @@ export const runDelegate = async (
     });
 
     if (error !== null && typeof error === "object") {
-      // SAFETY: object errors are mutable records; attaching the invocation trace is diagnostic-only.
-      (error as { invocations?: Invocation[] }).invocations = [
-        ...track.invocations,
-      ];
+      Object.assign(error, { invocations: [...track.invocations] });
     }
 
     throw error;
@@ -1215,7 +1182,7 @@ interface Attempts {
   invocations: Invocation[];
   /** Steps that ran before the first launch and that no row holds yet. */
   preflight: LifecycleStep[];
-  model: string | null;
+  /** The effort of the next launch; null once the CLI rejected the requested one. */
   effort: string | null;
 }
 
@@ -1226,7 +1193,7 @@ export const sandboxBlocked = (
   osEnv: OsEnv
 ) => sandbox && spec.sandbox !== undefined && !spec.sandbox.supported(osEnv);
 
-/** A copy of the launch request with the given fields replaced. */
+// NOTE: a spread inside the attempt loop would trip the accumulating-spread lint, which cannot tell a fresh copy from a growing one.
 const patchLaunch = (
   launch: LaunchRequest,
   fields: Partial<LaunchRequest>
