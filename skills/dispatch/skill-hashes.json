@@ -85,7 +85,7 @@
   "scripts/lib/usage/copilot.ts": "31065f4742eda2cf5624b2c4f80e78b3c634debe8741609bfb0604e47a543722",
   "scripts/lib/usage/delegate.ts": "e1f0985da5636500e878fb7a0447bcf392342d17369a76e509cf9cf3d45e15c9",
   "scripts/lib/usage/dispatch-role.ts": "2d70fea99f51bac31f9bd827f7ca90fa95a7ec51c69c29636f7d27b91628de1f",
-  "scripts/lib/usage/index.ts": "26eaa726a98130034bb6b4ef801248e224fc24263914dcbbeeec3492e6c1d00b",
+  "scripts/lib/usage/index.ts": "fa659d53fd7eb8b9467ec9f8d34aefeea80d52afc0b25ea7dd7616072bbb2d7e",
   "scripts/lib/usage/opencode-db.ts": "6af492ee65d3bad1369bb26939a33547ffee97fb7dde046b323599e08232ee69",
   "scripts/lib/usage/opencode.ts": "12fdd45bca454eaa0e701afb33092530770d6a357ed8d3bff0f0b71b602fc428",
   "scripts/lib/usage/read.ts": "cda36fd473bc3b7e4ab6fbdd2f9d9da29a1dbe82a625297edf2c1714be8cf630",

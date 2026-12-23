@@ -62,9 +62,25 @@ export interface AliasSerials {
   subagent: number;
 }
 
-/** Labels one read may still assign: earlier sessions' labels count against the same cap, so every label passes the gate. */
-const aliasRoom = (start: AliasSerials) =>
-  MAX_RESPONSE_AGENTS - start.host - start.subagent;
+/** The label of each agent of one read, numbered after `start`; earlier sessions' labels count against the same cap, so every label passes the gate. */
+const aliasesOf = (rows: readonly UsageRow[], start: AliasSerials) => {
+  const aliases = new Map<string, string>();
+  const serial = { ...start };
+  const room = MAX_RESPONSE_AGENTS - start.host - start.subagent;
+
+  for (const { responseActor, role } of rows) {
+    if (
+      hasText(responseActor) &&
+      !aliases.has(responseActor) &&
+      aliases.size < room
+    ) {
+      serial[role] += 1;
+      aliases.set(responseActor, `${role}-${serial[role]}`);
+    }
+  }
+
+  return { aliases, serial };
+};
 
 // One role across the members gives that role; mixed or missing roles, or an agent with no label, give `unknown`.
 const commonDispatchRole = (
@@ -106,23 +122,8 @@ const foldHostRows = (
   phases: readonly PhaseMilestone[],
   hostComplete: boolean,
   subagentComplete: boolean,
-  aliasStart: AliasSerials
-) => {
-  const aliases = new Map<string, string>();
-  const serial = { ...aliasStart };
-  const room = aliasRoom(aliasStart);
-
-  for (const r of rows) {
-    if (
-      hasText(r.responseActor) &&
-      !aliases.has(r.responseActor) &&
-      aliases.size < room
-    ) {
-      serial[r.role] += 1;
-      aliases.set(r.responseActor, `${r.role}-${serial[r.role]}`);
-    }
-  }
-
+  aliases: ReadonlyMap<string, string>
+): HostUsageRow[] => {
   const groups = new Map<
     string,
     {
@@ -299,27 +300,24 @@ const foldHostRows = (
     }
   }
 
-  const sorted = out.toSorted(
+  return out.toSorted(
     (a, b) =>
       STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) ||
       (a.phase ?? "").localeCompare(b.phase ?? "") ||
       HOST_ROLES.indexOf(a.role) - HOST_ROLES.indexOf(b.role) ||
       usageKey(a.model, a.effort).localeCompare(usageKey(b.model, b.effort))
   );
-
-  return { rows: sorted, serial };
 };
 
 // oxlint-disable-next-line eslint/complexity -- response grouping enumerates every agent/tool-coverage combination; refactor deferred.
 const foldHostResponses = (
   result: HostUsageResult,
   stages: readonly Milestone[],
-  aliasStart: AliasSerials
+  aliases: ReadonlyMap<string, string>
 ):
   | {
       responses: HostResponseAggregate[];
       agentsDropped: boolean;
-      serial: AliasSerials;
     }
   | undefined => {
   const source = result.response;
@@ -334,9 +332,6 @@ const foldHostResponses = (
     firstMilestone = Math.min(firstMilestone, stage.atMs);
   }
 
-  const aliases = new Map<string, string>();
-  const serial = { ...aliasStart };
-  const room = aliasRoom(aliasStart);
   const hasHostNotes = Object.keys(result.notes?.host ?? {}).length > 0;
   let agentsDropped = false;
 
@@ -360,19 +355,12 @@ const foldHostResponses = (
     const stage =
       row.atMs >= firstMilestone ? effectiveStageOf(row) : "unattributed";
 
-    const actor =
-      row.responseActor === undefined
-        ? undefined
-        : `${role}\0${row.responseActor}`;
+    const agent = aliases.get(row.responseActor ?? "");
 
-    if (actor !== undefined && !aliases.has(actor) && aliases.size < room) {
-      serial[role] += 1;
-      aliases.set(actor, `${role}-${serial[role]}`);
-    } else if (actor !== undefined && !aliases.has(actor)) {
+    if (agent === undefined && hasText(row.responseActor)) {
       agentsDropped = true;
     }
 
-    const agent = actor === undefined ? undefined : aliases.get(actor);
     const key = `${stage}\0${role}\0${agent ?? ""}`;
 
     const coverage =
@@ -445,7 +433,7 @@ const foldHostResponses = (
     }
   }
 
-  return { responses: aggregates, agentsDropped, serial };
+  return { responses: aggregates, agentsDropped };
 };
 
 interface HostUsageInput {
@@ -664,23 +652,16 @@ export const foldHostUsage = (
       }
     }
 
-    const responseFold = foldHostResponses(res, input.stages, aliasStart);
+    const { aliases, serial: aliasNext } = aliasesOf(res.rows, aliasStart);
+    const responseFold = foldHostResponses(res, input.stages, aliases);
 
-    const folded = foldHostRows(
+    const rows = foldHostRows(
       res.rows,
       input.phases ?? [],
       hostComplete,
       subagentComplete,
-      aliasStart
+      aliases
     );
-
-    // Both folds label from the same start; the larger count keeps the next session's labels clear of either.
-    const serials = [folded.serial, responseFold?.serial ?? aliasStart];
-
-    const aliasNext = {
-      host: Math.max(...serials.map((serial) => serial.host)),
-      subagent: Math.max(...serials.map((serial) => serial.subagent)),
-    };
 
     const roundRows = roundPhases
       ? foldHostRows(
@@ -688,13 +669,13 @@ export const foldHostUsage = (
           roundPhases,
           hostComplete,
           subagentComplete,
-          aliasStart
-        ).rows
+          aliases
+        )
       : undefined;
 
     return {
       platform,
-      rows: folded.rows,
+      rows,
       ...(roundRows !== undefined && { roundRows }),
       aliasNext,
       ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
