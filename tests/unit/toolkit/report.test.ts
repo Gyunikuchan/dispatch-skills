@@ -585,6 +585,56 @@ test("report complete returns the refused-note warning of the render", async () 
   }
 });
 
+test("report render leaves the retro warning to report complete", async () => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    await completeFixture(f);
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+    assert.equal(warningOf(rendered.output), undefined);
+    assert.doesNotMatch(rendered.output.summary, /retro/iu);
+
+    const completed = await invoke(f, "report", "complete");
+    assert.match(
+      defined(warningOf(completed.output)),
+      /^Host retro missing: /u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render names each integration change as a new, edited or deleted file", async () => {
+  const f = await fixture(1);
+
+  try {
+    f.artifact("edited.txt", "before\n");
+    f.artifact("removed.txt", "before\n");
+    const repo = await openIntegration(f);
+    fs.rmSync(path.join(repo.checkout, "removed.txt"));
+    await repo.commit({ "edited.txt": "after\n" });
+
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+
+    const { changes } = readJson(
+      defined(rendered.output.path),
+      withFields({
+        changes: listOf(withFields({ action: jsonText, path: jsonText })),
+      })
+    );
+
+    assert.deepEqual(
+      changes.map(({ action, path: file }) => `${action} ${file}`),
+      ["MODIFY edited.txt", "DELETE removed.txt", "NEW src/task-1.ts"]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("report render maps invalid or unreadable config to config-invalid", async () => {
   const f = await fixture();
   f.deps.configRoot = f.skillRoot;
