@@ -253,17 +253,9 @@ const costText = (cost: Cost | undefined) => costValueText(costValueOf(cost));
 const unitsCostText = (units: readonly { cost?: Cost | undefined }[]) =>
   costText(sumCost(costsOf(units)));
 
-const USAGE_SOURCES = [
-  "session",
-  "stdout",
-  "stdout fallback",
-  "legacy source unknown",
-  "unmeasured",
-] as const;
-
 const sourceCountsText = (counts: Readonly<Record<string, number>>) =>
-  USAGE_SOURCES.flatMap((source) =>
-    (counts[source] ?? 0) > 0 ? [`${num(counts[source])} ${source}`] : []
+  Object.entries(counts).flatMap(([source, n]) =>
+    n > 0 ? [`${num(n)} ${source}`] : []
   );
 
 // The Coverage cell's counts come from the row's `counts` field; notes text stays beside them.

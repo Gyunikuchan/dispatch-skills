@@ -7,15 +7,14 @@ import type {
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
 import {
-  hasRowOf,
   hostReasoningInOutput,
   hostRecordsOf,
-  subagentGap,
+  hostCoverageOf,
 } from "./cost-coverage.ts";
 import type { HostRecord } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
-import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
+import type { RunFacts } from "./diagnostics-facts.ts";
 import type {
   AgentResponseRowValues,
   AgentRow,
@@ -116,55 +115,19 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     rows.push({ role, stage, basis: "unavailable", coverage: "unknown" });
   };
 
-  const addHostGaps = (
-    record: HostRecord,
-    host: readonly { role: string }[],
-    markUnknown: (
-      role: ResponseEvidence["role"],
-      stage?: ResponseEvidence["stage"]
-    ) => void
-  ) => {
-    if (
-      !host.some((entry) => entry.role === "host") ||
-      Object.keys(record?.notes?.host ?? {}).length
-    ) {
-      markUnknown("host");
+  const addHostGaps = (record: HostRecord) => {
+    const { host, subagent } = hostCoverageOf(record);
+
+    const responded = (role: string) =>
+      record?.responses?.some((entry) => entry.role === role) === true;
+
+    if (!responded("host") || host.notes.length > 0) {
+      unknown("host");
     }
 
     // NOTE: A record whose host read succeeded with no subagent usage has no subagent gap, so it gets no unknown row.
-    if (
-      subagentGap(record) ||
-      (hasRowOf(record, "subagent") &&
-        !host.some((entry) => entry.role === "subagent"))
-    ) {
-      markUnknown("subagent");
-    }
-  };
-
-  const addInvocationResponses = (
-    invocation: InvocationFacts,
-    phaseNames: Map<string, string | undefined>,
-    register: (entry: ResponseEvidence) => ResponseEvidence,
-    markUnknown: (
-      role: ResponseEvidence["role"],
-      stage?: ResponseEvidence["stage"]
-    ) => void,
-    targetRows: ResponseEvidence[]
-  ) => {
-    if (!isLaunchedCli(invocation)) {
-      return;
-    }
-
-    const phase = phaseNames.get(invocation.phase);
-
-    const stage = hostStageOfPhase(phase) ?? "unattributed";
-
-    const responses = invocation.responses ?? [];
-
-    if (responses.length > 0) {
-      targetRows.push(...responses.map(register));
-    } else {
-      markUnknown("delegate", stage);
+    if (subagent.gap || (subagent.measured && !responded("subagent"))) {
+      unknown("subagent");
     }
   };
 
@@ -193,7 +156,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     }
 
     for (const record of hostRecordsOf(run)) {
-      addHostGaps(record, record?.responses ?? [], unknown);
+      addHostGaps(record);
     }
 
     const phaseNames = new Map(
@@ -203,14 +166,17 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     const registerDelegate = (entry: ResponseEvidence) =>
       register({ ...entry, ...opt("reasoningInOutput", delegateReasoning) });
 
-    for (const invocation of run.invocations) {
-      addInvocationResponses(
-        invocation,
-        phaseNames,
-        registerDelegate,
-        unknown,
-        rows
-      );
+    for (const { phase, responses = [] } of run.invocations.filter(
+      isLaunchedCli
+    )) {
+      if (responses.length > 0) {
+        rows.push(...responses.map(registerDelegate));
+      } else {
+        unknown(
+          "delegate",
+          hostStageOfPhase(phaseNames.get(phase)) ?? "unattributed"
+        );
+      }
     }
 
     if ((run.collection?.partial ?? 0) > 0) {

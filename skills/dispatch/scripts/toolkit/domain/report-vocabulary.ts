@@ -1,8 +1,8 @@
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import type { CoverageReason } from "../../lib/usage/rows.ts";
+import { keysOf } from "./defined.ts";
 import type { InvocationFacts } from "./diagnostics-facts.ts";
-import type { DispatchTier } from "./diagnostics-types.ts";
 import type { ModelUsage } from "./diagnostics-usage.ts";
 
 export const ROLE_LABELS = {
@@ -11,22 +11,11 @@ export const ROLE_LABELS = {
   delegate: "Platform delegates",
 } as const;
 
-const isRole = (key: string): key is keyof typeof ROLE_LABELS =>
-  Object.hasOwn(ROLE_LABELS, key);
-
-export const ROLE_KEYS = Object.keys(ROLE_LABELS).filter(isRole);
+export const ROLE_KEYS = keysOf(ROLE_LABELS);
 
 export const ROLE_NAMES: readonly string[] = ROLE_KEYS;
 
-export const TIERS: readonly DispatchTier[] = [
-  "host",
-  "utility",
-  "coding",
-  "reasoning",
-  "orchestrator",
-  "unknown",
-];
-
+/** The routing tiers in report order; `unknown` holds subagents and delegates no tier names. */
 export const TIER_LABELS = {
   host: "Host",
   utility: "Utility",
@@ -34,7 +23,11 @@ export const TIER_LABELS = {
   reasoning: "Reasoning",
   orchestrator: "Orchestrator",
   unknown: "Unknown",
-} as const satisfies Record<DispatchTier, string>;
+} as const;
+
+export type DispatchTier = keyof typeof TIER_LABELS;
+
+export const TIERS = keysOf(TIER_LABELS);
 
 // NOTE: distinct from `REVIEW_STAGES` of the toolkit, which also holds `delegate`; a delegate outside a review stage has no tier.
 const TIER_REASONING_STAGES: ReadonlySet<string> = new Set([
@@ -114,6 +107,7 @@ export const sourceOfUsage = (item: UsageEvidence) => {
   return item.usageSource ?? "legacy source unknown";
 };
 
+/** Launches by usage source, in the order the report prints them. */
 export const sourcesOf = (items: readonly UsageEvidence[]) => {
   const counts = {
     session: 0,

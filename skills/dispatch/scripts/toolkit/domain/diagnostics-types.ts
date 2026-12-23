@@ -1,6 +1,7 @@
 import type { CostParts, CostRange, PricedCost } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { SeverityCounts } from "./diagnostics-facts.ts";
+import type { DispatchTier } from "./report-vocabulary.ts";
 
 /** Key order is severity order. Hosts send the keys; the report renders the labels. */
 export const CATEGORIES = {
@@ -398,15 +399,6 @@ export interface ReviewHealthValues {
   pastCap: PastCapRowValues[];
   choices: ReviewChoiceRowValues[];
 }
-
-/** The routing tier a role group rolls up to; `unknown` holds subagents and delegates no tier names. */
-export type DispatchTier =
-  | "host"
-  | "utility"
-  | "coding"
-  | "reasoning"
-  | "orchestrator"
-  | "unknown";
 
 /** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
 export interface TierRowValues extends TurnRowValues {

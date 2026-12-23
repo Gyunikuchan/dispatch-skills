@@ -38,34 +38,41 @@ export const hostRecordsOf = (run: RunFacts): readonly HostRecord[] =>
     ? run.hostUsages
     : [undefined];
 
-export const hasRowOf = (h: HostRecord, role: HostRole) =>
-  h?.rows.some((entry) => entry.role === role) === true;
+/** What a host usage record proves of each role. A `gap` is one unmeasured unit of the role: for the host, a read that failed, holds a note or found no host row; for subagents, a note, or a failed read without a subagent row. */
+export const hostCoverageOf = (record: HostRecord) => {
+  const unread = record === undefined || record.unavailable !== undefined;
 
-/** The host usage read succeeded and reported no host reader note. */
-const hostReadComplete = (h: HostRecord) =>
-  Boolean(h && !h.unavailable && !Object.keys(h.notes?.host ?? {}).length);
+  const roleOf = (role: HostRole) => ({
+    measured: record?.rows.some((entry) => entry.role === role) === true,
+    notes: Object.keys(record?.notes?.[role] ?? {}),
+  });
 
-/** The host usage read is absent or reported an unavailable reason. */
-const hostReadFailed = (h: HostRecord) => !h || h.unavailable !== undefined;
+  const host = roleOf("host");
+  const subagent = roleOf("subagent");
+  const complete = !unread && host.notes.length === 0;
 
-export const hasCompleteUser = (h: HostRecord) =>
-  hostReadComplete(h) && h?.userTurns !== undefined;
-
-/** A host gap: the host usage read is absent, failed, incomplete, or has no host row. */
-const hostGap = (h: HostRecord) =>
-  !(hostReadComplete(h) && hasRowOf(h, "host"));
-
-/** A subagent gap: a subagent reader note, or no subagent row while the host read did not succeed. */
-export const subagentGap = (h: HostRecord) =>
-  Object.keys(h?.notes?.subagent ?? {}).length > 0 ||
-  (!hasRowOf(h, "subagent") && (!h || Boolean(h.unavailable)));
+  return {
+    unread,
+    host: { ...host, gap: !complete || !host.measured },
+    subagent: {
+      ...subagent,
+      gap: subagent.notes.length > 0 || (unread && !subagent.measured),
+    },
+    // User turns count only from a complete host read.
+    userTurns: complete ? record.userTurns : undefined,
+  };
+};
 
 /** Roles whose usage of the run has a gap; each gap record is one extra unmeasured unit of its role. */
 export const gapRolesOf = (run: RunFacts) =>
-  hostRecordsOf(run).flatMap((h) => [
-    ...(hostGap(h) ? ["host"] : []),
-    ...(subagentGap(h) ? ["subagent"] : []),
-  ]);
+  hostRecordsOf(run).flatMap((record) => {
+    const { host, subagent } = hostCoverageOf(record);
+
+    return [
+      ...(host.gap ? ["host"] : []),
+      ...(subagent.gap ? ["subagent"] : []),
+    ];
+  });
 
 // Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
@@ -77,6 +84,8 @@ export const costCoverage = (
   const costs = costsOf(units);
 
   const total = sumCost(costs);
+
+  const hostCoverage = runs.flatMap(hostRecordsOf).map(hostCoverageOf);
 
   const delegates = runs.flatMap((run) =>
     run.invocations.filter(isLaunchedCli)
@@ -130,12 +139,8 @@ export const costCoverage = (
     } else {
       // NOTE: A missing subagent row is a gap only when the host read failed; a successful read that found no subagent is not.
       if (
-        runs.some((run) =>
-          hostRecordsOf(run).some((h) =>
-            role === "host"
-              ? hostReadFailed(h) || !hasRowOf(h, role)
-              : hostReadFailed(h) && !hasRowOf(h, role)
-          )
+        hostCoverage.some(({ unread, [role]: { measured: found } }) =>
+          role === "host" ? unread || !found : unread && !found
         )
       ) {
         gaps.add(
@@ -149,12 +154,8 @@ export const costCoverage = (
         gaps.add(`host sessions unread ${unreadHostSessions}`);
       }
 
-      for (const run of runs) {
-        for (const h of run.hostUsages ?? []) {
-          for (const note of Object.keys(h.notes?.[role] ?? {})) {
-            gaps.add(note);
-          }
-        }
+      for (const note of hostCoverage.flatMap((c) => c[role].notes)) {
+        gaps.add(note);
       }
     }
 

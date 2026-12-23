@@ -17,3 +17,7 @@ export const opt = <K extends string, V>(key: K, value: V | undefined) => {
 
   return entry;
 };
+
+/** The keys of a record literal, in order. */
+export const keysOf = <K extends string, V>(record: Readonly<Record<K, V>>) =>
+  Object.keys(record).filter((key): key is K => Object.hasOwn(record, key));

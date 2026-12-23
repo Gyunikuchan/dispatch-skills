@@ -5,8 +5,8 @@ import { MAX_RESPONSE_AGENTS, STAGE_ORDER } from "../../lib/usage/rows.ts";
 import {
   costCoverage,
   gapRolesOf,
-  hasCompleteUser,
   hostRecordsOf,
+  hostCoverageOf,
 } from "./cost-coverage.ts";
 import {
   costDriversOf,
@@ -280,46 +280,29 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   );
 
   // A role gap of a run is one extra unmeasured unit of its role; a stage takes it only where the run has a turn row of that role.
-  const summaryGapUnits = runs.reduce(
-    (n, run) => n + gapRolesOf(run).length,
-    0
+  const gapUnits = runs.flatMap((run, idx) =>
+    gapRolesOf(run).map((role) => ({ role, idx }))
   );
 
   const roleGapUnits = (role: string) =>
-    runs.reduce(
-      (n, run) => n + gapRolesOf(run).filter((gap) => gap === role).length,
-      0
-    );
+    gapUnits.filter((gap) => gap.role === role).length;
 
   const stageGapUnits = (stage: string) =>
-    runs.reduce(
-      (n, run, idx) =>
-        n +
-        gapRolesOf(run).filter((role) =>
-          defined(turnRowsByRun[idx]).some(
-            (turnRow) => turnRow.stage === stage && turnRow.role === role
-          )
-        ).length,
-      0
-    );
+    gapUnits.filter(({ role, idx }) =>
+      defined(turnRowsByRun[idx]).some(
+        (turnRow) => turnRow.stage === stage && turnRow.role === role
+      )
+    ).length;
 
   const { total, coverage: scope } = cover;
   const hosts = [...new Set(runs.flatMap(hostsOf))];
-  const anyHostGap = runs.some((run) => gapRolesOf(run).includes("host"));
-
-  const anySubagentGap = runs.some((run) =>
-    gapRolesOf(run).includes("subagent")
-  );
-
-  const hostTurnsComplete = !anyHostGap && !anySubagentGap;
-
-  const roleGap = (role: string) =>
-    (role === "host" && anyHostGap) || (role === "subagent" && anySubagentGap);
+  const hostTurnsComplete = gapUnits.length === 0;
+  const roleGap = (role: string) => roleGapUnits(role) > 0;
 
   const hostRecords = runs.flatMap(hostRecordsOf);
 
   const userTurnsTotal = countOf(
-    hostRecords.map((h) => (hasCompleteUser(h) ? h?.userTurns : undefined))
+    hostRecords.map((h) => hostCoverageOf(h).userTurns)
   );
 
   const allHaveCollection = runs.every(
@@ -442,9 +425,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         ? UNAVAILABLE_COUNT
         : countOf(
             hostRecords.map((h) =>
-              hasCompleteUser(h)
-                ? ((hostStage && h?.userTurnsByStage?.[hostStage]) ?? 0)
-                : undefined
+              hostCoverageOf(h).userTurns === undefined
+                ? undefined
+                : ((hostStage && h?.userTurnsByStage?.[hostStage]) ?? 0)
             )
           );
 
@@ -473,9 +456,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const tRows = allTurnRows.filter((r) => tierOf(r) === tier);
     const tUnits = allUnits.filter((u) => tierOf(u) === tier);
     const gapRole = TIER_GAP_ROLES[tier];
-    const gapUnits = gapRole === undefined ? 0 : roleGapUnits(gapRole);
+    const tierGaps = gapRole === undefined ? 0 : roleGapUnits(gapRole);
 
-    if (tRows.length === 0 && tUnits.length === 0 && gapUnits === 0) {
+    if (tRows.length === 0 && tUnits.length === 0 && tierGaps === 0) {
       return [];
     }
 
@@ -502,8 +485,8 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         cost: sumCost(costsOf(tUnits)),
         tokens,
         hasUsage: observed.length > 0,
-        cacheHit: cacheHitOf(tUnits, gapUnits > 0),
-        ...usageCountsOf(tRows, gapUnits),
+        cacheHit: cacheHitOf(tUnits, tierGaps > 0),
+        ...usageCountsOf(tRows, tierGaps),
         limited: tRows.some((r) => r.limited === true),
       },
     ];
@@ -521,7 +504,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const rebuildsPartial =
     rebuilt !== undefined &&
     (measuredUnits.length < ownUnits.length ||
-      summaryGapUnits > 0 ||
+      gapUnits.length > 0 ||
       ownUnits.some(
         (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
       ));
@@ -551,7 +534,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       partial: rebuildsPartial,
     },
     userTurns: userTurnsTotal,
-    ...usageCountsOf(allTurnRows, summaryGapUnits),
+    ...usageCountsOf(allTurnRows, gapUnits.length),
     toolkitCalls,
     subagents: countOf(hostRecords.map((h) => h?.subagentCount)),
     maxSubagentDepth: countOf([
