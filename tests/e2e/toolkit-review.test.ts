@@ -7,16 +7,7 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  currentHashes,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  binding,
-  rowsOf,
-} from "../../skills/dispatch/scripts/toolkit/records.ts";
-import {
   defined,
-  flag,
   listOf,
   narrow,
   nullable,
@@ -32,65 +23,11 @@ import {
   toolkitRepo as createToolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
-const PLATFORMS = ["claude", "codex", "opencode"];
-
-const SlotRosterGuard = withFields({
-  slot: text,
-  reserve: optional(flag),
-});
-
 const RoundFileGuard = withFields({
-  scope: text,
-  roster: listOf(SlotRosterGuard),
   target: withFields({ base: text, head: text }),
-  coverage: optional(text),
-  coverageUse: optional(text),
   generation: optional(numeric),
   pins: optional(nullable(text)),
   level: optional(text),
-});
-
-const FindingGuard = withFields({
-  id: text,
-  defect: text,
-  category: optional(text),
-  locus: optional(text),
-  severity: optional(text),
-  impact: optional(text),
-  trigger: optional(text),
-  unresolved: optional(withFields({ of: text })),
-  recurrence: optional(withFields({ of: text })),
-});
-
-const FailedSlotGuard = withFields({ slot: text, cls: optional(text) });
-
-const RoundCauseGuard = withFields({
-  primary: text,
-  counts: withFields({
-    fixInduced: numeric,
-    recurring: numeric,
-    unknownOrigin: numeric,
-    new: numeric,
-    failed: numeric,
-  }),
-});
-
-const FindingsFileGuard = withFields({
-  review: optional(text),
-  cause: optional(RoundCauseGuard),
-  stepBack: optional(withFields({ units: listOf(text) })),
-  asOfSeq: optional(numeric),
-  findings: listOf(FindingGuard),
-  failed: listOf(FailedSlotGuard),
-  escalations: optional(listOf(withFields({ key: text }))),
-  confirmations: optional(listOf(withFields({ sourceSlot: text }))),
-  units: optional(listOf(withFields({ unit: text, findings: listOf(text) }))),
-});
-
-const AttemptGuard = withFields({
-  slot: text,
-  seq: numeric,
-  wholeTarget: flag,
 });
 
 const CreatedGuard = withFields({ path: text });
@@ -98,13 +35,11 @@ const CreatedGuard = withFields({ path: text });
 const PendingSlotDetailGuard = withFields({
   slot: text,
   replyPath: text,
-  promptPath: optional(text),
   attempt: optional(text),
 });
 
 const PendingRunGuard = withFields({
   cliWave: optional(text),
-  review: optional(text),
   pending: listOf(PendingSlotDetailGuard),
 });
 
@@ -120,10 +55,6 @@ const readJson = <T>(filePath: string, guard: Check<T>) => {
   return narrow(parsed, guard);
 };
 
-const saveJson = (file: string, value: JsonValue) => {
-  fs.writeFileSync(file, JSON.stringify(value));
-};
-
 const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
   const fixture = await createToolkitRepo(...args);
 
@@ -135,122 +66,6 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
   deps.modes = (platform) => (deps.liveness[platform] === true ? ["cli"] : []);
 
   return fixture;
-};
-
-const coverageRepo = async (rounds: number) => {
-  const f = await toolkitRepo();
-
-  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-    reasoning: Object.fromEntries(
-      PLATFORMS.map((platform) => [
-        platform,
-        { targets: [{ low: { model: "fake" } }] },
-      ])
-    ),
-    phases: { "code-review": { targets: { low: 3 }, rounds: { low: rounds } } },
-  });
-  f.deps.liveness = Object.fromEntries(
-    PLATFORMS.map((platform) => [platform, true])
-  );
-  f.deps.orchestrator = null;
-
-  const failing = new Set<string>();
-
-  const replies = new Map<string, object>();
-
-  const calls: { platform: string; prompt: string }[] = [];
-
-  f.deps.delegate = async (platform, request) => {
-    await Promise.resolve();
-
-    calls.push({
-      platform,
-      prompt: fs.readFileSync(request.promptPath, "utf-8"),
-    });
-
-    if (failing.has(platform)) {
-      return {
-        outcome: { status: "fail", cls: "auth", detail: "denied" },
-        invocations: [],
-      };
-    }
-
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify(replies.get(platform) ?? CLEAN),
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
-
-  await f.level("low");
-  await f.approve();
-
-  const made = await f.run(["worktree", "create", "T1"]);
-
-  assert.equal(made.exit, 0, JSON.stringify(made.output));
-  fs.writeFileSync(
-    path.resolve(f.session, createdPath(made), "src/file.ts"),
-    "first\n"
-  );
-
-  const landed = await f.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-  const review = async () =>
-    await f.run(["review", "run", "integration", "--kind", "code"]);
-
-  const dir = (n: number) =>
-    path.join(f.session, ".state/reviews/code-integration", `round-${n}`);
-
-  const round = (n: number) =>
-    readJson(path.join(dir(n), "round.json"), RoundFileGuard);
-
-  const findings = (n: number) =>
-    readJson(path.join(dir(n), "findings.json"), FindingsFileGuard);
-
-  const attempts = (n: number) =>
-    readJson(path.join(dir(n), "gen-1/attempts.json"), listOf(AttemptGuard));
-
-  const targets = (n: number) =>
-    round(n)
-      .roster.filter((slot) => slot.reserve !== true)
-      .map((slot) => slot.slot)
-      .toSorted();
-
-  const accept = async (id: string) =>
-    await appendRecords(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: `accept-${id}`,
-        data: {
-          subject: `review:code-integration:${id}`,
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Fix accepted",
-        },
-      },
-      f.deps
-    );
-
-  return {
-    f,
-    failing,
-    replies,
-    calls,
-    review,
-    dir,
-    round,
-    findings,
-    attempts,
-    targets,
-    accept,
-  };
 };
 
 // A native-first voice beside one CLI voice: the CLI answers CLEAN and each native reply is written by the test.
@@ -351,8 +166,9 @@ test("a call whose fan-out did no work reuses its capture and a call after fan-o
   }
 });
 
-const stoppedIntegrationReview = async (historicalRounds = 0) => {
-  const { f } = await coverageRepo(2);
+// T1 is integrated and its integration review stops at the native reply, with the CLI voice already answered.
+const stoppedIntegrationReview = async () => {
+  const f = await toolkitRepo();
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "recovery-skill", {
@@ -363,7 +179,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
       phases: {
         "code-review": {
           targets: { low: 2 },
-          rounds: { low: historicalRounds + 2 },
+          rounds: { low: 2 },
         },
       },
     });
@@ -386,6 +202,22 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
         invocations: [],
       };
     };
+
+    await f.level("low");
+    await f.approve();
+
+    const made = await f.run(["worktree", "create", "T1"]);
+
+    assert.equal(made.exit, 0, JSON.stringify(made.output));
+
+    fs.writeFileSync(
+      path.resolve(f.session, createdPath(made), "src/file.ts"),
+      "first\n"
+    );
+
+    const landed = await f.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
     const head = () => f.git(["rev-parse", "HEAD"], f.integration);
 
@@ -435,80 +267,6 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
     const run = async () => await f.run(args);
 
     await checkpoint();
-
-    if (historicalRounds > 0) {
-      const fold = foldLedger(f.session);
-
-      const artifacts = currentHashes(f.root, binding(fold));
-
-      const spec = {
-        path: fs.realpathSync.native(path.join(f.root, "work.spec.md")),
-        hash: artifacts.spec,
-      };
-
-      const target = {
-        base: defined(rowsOf(fold, "integrate", "opened").at(-1), "opened").data
-          .base,
-        head: head(),
-      };
-
-      const roster = ["claude", "agy"].map((platform) => ({
-        slot: `${platform}[0]`,
-        platform,
-        index: 0,
-        native: platform === "claude",
-        reserve: false,
-      }));
-
-      // Seed history for the byte replay. The active round below uses the actual review workflow.
-      for (let round = 1; round <= historicalRounds; round += 1) {
-        const dir = path.join(
-          f.session,
-          ".state/reviews/code-integration",
-          `round-${round}`
-        );
-
-        const slots = path.join(dir, "gen-1/slots");
-
-        fs.mkdirSync(slots, { recursive: true });
-        saveJson(path.join(dir, "round.json"), {
-          round,
-          generation: 1,
-          cap: historicalRounds + 2,
-          level: "low",
-          pins: "(claude,agy)",
-          roster,
-          mode: "full",
-          scope: "Full review",
-          startSeq: fold.lastSeq,
-          spec,
-          target,
-          artifacts,
-          rulingSnapshot: "[]",
-        });
-        saveJson(path.join(dir, "findings.json"), {
-          review: "code-integration",
-          round,
-          failed: [],
-          findings: [],
-        });
-        saveJson(path.join(dir, "gen-1/checkout-report.json"), {
-          asOfSeq: fold.lastSeq,
-          repositoryChanges: [
-            { cwd: f.integration, paths: ["docs/review-observation.md"] },
-          ],
-        });
-
-        for (const { slot, platform, native } of roster) {
-          saveJson(path.join(slots, `${slot}.json`), {
-            slot,
-            state: "done",
-            text: JSON.stringify(CLEAN),
-            responder: { slot, platform, model: null, native },
-          });
-        }
-      }
-    }
 
     const launched = await run();
 

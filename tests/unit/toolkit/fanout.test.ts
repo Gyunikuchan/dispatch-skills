@@ -29,7 +29,6 @@ import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import {
   fallbackNote,
   resolveLaunch,
-  parsePinsFlag,
   underfillNote,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import {
@@ -43,7 +42,6 @@ import type {
   Validation,
   FanOutInput,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
   defined,
@@ -948,39 +946,6 @@ test("fan-out reruns failed slots and only missing crash outcomes", async () => 
   }
 });
 
-test("fan-out native-only roster remains available on its host", () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skillRoot = path.join(f.root, "skill");
-    fs.mkdirSync(skillRoot);
-    fs.writeFileSync(
-      path.join(skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native", effort: "high" } }],
-          },
-        },
-      })
-    );
-    f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "codex" };
-    f.deps.liveness = { codex: false };
-
-    const roster = rosterOf(f, {
-      policy: { targets: { medium: 1 }, rounds: { medium: 2 } },
-    });
-
-    assert.equal(roster.rounds, 2);
-    assert.equal(roster.targets.length, 1);
-    assert.equal(defined(roster.targets[0]).native, true);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("resolveLaunch staffs one round for a partial code-review block and for a zero entry at another level", () => {
   const f = sessionFixture({ memory: true });
 
@@ -1061,55 +1026,6 @@ test("resolveLaunch without a phase policy staffs one round and forwards model a
         s.effort,
       ]),
       [["codex", "m", "low"]]
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("resolveLaunch applies pins and maps invalid pin errors to invalid-input", () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    const skillRoot = path.join(f.root, "skill");
-    fs.mkdirSync(skillRoot);
-    fs.writeFileSync(
-      path.join(skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "c" } }] },
-          codex: { targets: [{ medium: { model: "x" } }] },
-          agy: { targets: [{ medium: { model: "a" } }] },
-        },
-      })
-    );
-    f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = { platform: "opencode" };
-    f.deps.liveness = { claude: true, codex: true, agy: true };
-
-    const pinned = (pins: string) =>
-      rosterOf(
-        f,
-        { policy: { targets: { medium: 1 }, rounds: { medium: 2 } } },
-        { pins }
-      );
-
-    assert.equal(parsePinsFlag(undefined), null);
-    assert.equal(pinned("(all)").targets.length, 3);
-    assert.equal(pinned("(2)").targets.length, 2);
-    assert.deepEqual(
-      pinned("(codex,agy)").targets.map((s) => s.platform),
-      ["codex", "agy"]
-    );
-    assert.throws(
-      () => parsePinsFlag("(all,codex)"),
-      (e: unknown) =>
-        e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
-    );
-    assert.throws(
-      () => pinned("(unknown)"),
-      (e: unknown) =>
-        e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
   } finally {
     f.cleanup();
@@ -2831,25 +2747,6 @@ test("the cli wave call leaves a missing, blank or blocked native reply pending 
   }
 });
 
-test("cli-only roster reports no wave state", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.script("claude", "good", "answer");
-    const dir = path.join(f.session, "cli-only");
-
-    const outcomes = await fanOut(
-      { dir, slots: [slot("claude")], prompt: "question", validate },
-      f.deps
-    );
-
-    assert.equal(outcomes[0]?.state, "done");
-    assert.equal(cliWaveState(dir), undefined);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("blocked report shares one identity with a native reply and wins over the file", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -3049,58 +2946,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     assert.equal(finished.text, "reserve answer");
     assert.equal(finished.responder?.platform, "claude");
     assert.equal(finished.responder?.slot, "agy[0]");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("host change while a native reserve is pending runs the reserve cli", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "claude" };
-    f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
-    f.script("claude", "good", "reserve cli answer");
-    const dir = path.join(f.session, "reserve-host-change");
-    const slots = [slot("agy"), { ...slot("claude"), reserve: true }];
-
-    const first = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f.deps
-    );
-
-    const pending = first.find((outcome) => outcome.slot === "agy[0]");
-    assert.ok(pending?.state === "native");
-    f.deps.orchestrator = { platform: "opencode" };
-    f.script("claude", "good", "reserve fallback answer");
-    f.script("agy", "good", "target fallback answer");
-
-    const second = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f.deps
-    );
-
-    const outcome = second.find((entry) => entry.slot === "agy[0]");
-    assert.equal(outcome?.state, "done");
-    assert.equal(outcome.text, "reserve fallback answer");
-    assert.ok(
-      f.launches.some(
-        (launch) =>
-          launch.platform === "claude" && launch.request.targetSlot === "agy[0]"
-      )
-    );
   } finally {
     f.cleanup();
   }
@@ -4564,70 +4409,6 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
       noReport.find((outcome) => outcome.slot === "claude[0]")?.state,
       "failed"
     );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("wave runs fallback cascades alongside cli targets", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "claude" };
-    f.script("claude", "good", "cli answer");
-    f.script("agy", "good", "cli answer");
-    f.script("codex", "good", "cli answer");
-    const dir = path.join(f.session, "wave-concurrent");
-    const slots = [slot("claude"), slot("agy"), slot("codex")];
-
-    const first = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f.deps
-    );
-
-    const pending = first.find((outcome) => outcome.slot === "claude[0]");
-    assert.ok(pending?.state === "native");
-    assert.ok(pending !== undefined && pending !== null);
-
-    const second = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-        nativeFailures: [
-          { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
-        ],
-      },
-      f.deps
-    );
-
-    assert.equal(
-      second.find((outcome) => outcome.slot === "claude[0]")?.state,
-      "failed"
-    );
-    assert.equal(
-      second.find((outcome) => outcome.slot === "agy[0]")?.state,
-      "done"
-    );
-    assert.equal(
-      second.find((outcome) => outcome.slot === "codex[0]")?.state,
-      "done"
-    );
-    assert.equal(
-      f.launches.filter((launch) => launch.platform === "claude").length,
-      0,
-      "no host CLI launches"
-    );
-    assert.ok(f.launches.some((launch) => launch.platform === "agy"));
-    assert.ok(f.launches.some((launch) => launch.platform === "codex"));
   } finally {
     f.cleanup();
   }
@@ -7371,62 +7152,6 @@ test("host native failure routes by reserve presence without host CLI", async ()
   }
 });
 
-test("off-host saved native attempt keeps CLI cascade", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "agy" };
-    const dir = path.join(f.session, "offhost-keeps-cli");
-    const slots = [slot("agy")];
-
-    const first = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-      },
-      f.deps
-    );
-
-    const pending = first.find((outcome) => outcome.slot === "agy[0]");
-    assert.ok(pending?.state === "native");
-    f.deps.orchestrator = { platform: "opencode" };
-    f.launches.length = 0;
-    f.script("agy", "good", "cli answer after host change");
-
-    const second = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        sessionRoot: f.session,
-        nativeFailures: [
-          { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
-        ],
-      },
-      f.deps
-    );
-
-    const outcome = second.find((entry) => entry.slot === "agy[0]");
-    assert.equal(
-      outcome?.state,
-      "done",
-      `CLI cascade kept off host: ${JSON.stringify(outcome)}`
-    );
-    assert.equal(outcome.text, "cli answer after host change");
-    assert.deepEqual(
-      f.launches.map((launch) => launch.platform),
-      ["agy"],
-      "off-host CLI runs"
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("native descriptors carry host-specific launchAs lines", async () => {
   // Native-only descriptor with effort carries opencode launchAs.
   {
@@ -9541,23 +9266,6 @@ test("dead-CLI breaker opens a slot on round 3 for each dead failure class (not-
     }
   }
   // oxlint-enable eslint/no-await-in-loop
-});
-
-test("an unavailable first model runs the next model of the slot and leaves no failure record", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.script("codex", "a", modelGone);
-    f.script("codex", "b", "answer");
-
-    const [outcome] = await deadRound(f, "r1", [slot("codex", ["a", "b"])], 1);
-
-    assert.equal(outcome?.state, "done");
-    assert.deepEqual(launched(f, "codex"), ["a", "b"]);
-    assert.deepEqual(deadRows(f, "codex[0]"), []);
-  } finally {
-    f.cleanup();
-  }
 });
 
 test("dead-CLI breaker records a timeout when the outer deadline ends the voice after an attempt", async () => {

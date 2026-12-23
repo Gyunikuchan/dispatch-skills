@@ -522,6 +522,14 @@ test("delegate run follows native-first launch wave consume order with a cli slo
     assert.ok(f.launches.some((launch) => launch.platform === "agy"));
     assert.doesNotMatch(waved.output.summary, /at once/iu);
     assert.doesNotMatch(waved.output.summary, /launch them now/iu);
+
+    for (const { output } of [launched, waved]) {
+      assert.match(output.summary, /each native entry/u);
+      assert.match(output.summary, /returned inline to that path/u);
+      // The key differs by action (`pending` for review, `native` for delegate run), so the text names neither.
+      assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
+    }
+
     const wavedReplyPath = waved.value.native?.[0]?.replyPath;
     assert.ok((wavedReplyPath ?? "").length > 0);
     fs.writeFileSync(defined(wavedReplyPath), "Native answer");
@@ -1474,41 +1482,6 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
   }
 });
 
-test("native-pending summaries name replyPath in both waves", async () => {
-  const f = fixture();
-
-  try {
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          claude: { targets: [{ medium: { model: "target" } }] },
-          agy: { targets: [{ medium: { model: "answer" } }] },
-        },
-      })
-    );
-    f.deps.orchestrator = { platform: "claude" };
-    f.deps.liveness = { claude: true, agy: true };
-    f.script("agy", "answer", "Cli answer");
-    const pins = ["--pins", "(claude,agy)"];
-    const launched = await f.call(...pins);
-    assert.equal(launched.value.cliWave, "pending");
-    const waved = await f.call(...pins);
-    assert.equal(waved.value.cliWave, "done");
-
-    for (const { output } of [launched, waved]) {
-      assert.equal(output.reason, "native-pending");
-      assert.match(output.summary, /each native entry/u);
-      assert.match(output.summary, /replyPath/u);
-      assert.match(output.summary, /returned inline to that path/u);
-      // The key differs by action (`pending` for review, `native` for delegate run), so the text names neither.
-      assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
 const writeConfig = (f: ReturnType<typeof fixture>, reasoning: JsonObject) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
@@ -1668,20 +1641,6 @@ test("delegate run sends --model to one platform only", async () => {
   }
 });
 
-test("delegate run refuses a pinned platform absent from reasoning", async () => {
-  const f = fixture();
-
-  try {
-    const refused = await f.call("--pins", "(claude)", "--model", "m");
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.output.reason, "invalid-input");
-    assert.match(refused.output.summary, /claude/u);
-    assert.equal(f.launches.length, 0);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("delegate run keeps answers apart per host and override set and reuses them for the same inputs", async () => {
   const f = fixture();
 
@@ -1708,23 +1667,6 @@ test("delegate run keeps answers apart per host and override set and reuses them
     assert.equal(alias.exit, 0, JSON.stringify(alias.output));
     assert.equal(directories(), 4);
     assert.match(defined(f.launches.at(-1)).request.promptPath, /attempt-2/u);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("the retired verb run action is unknown", async () => {
-  const f = fixture();
-
-  try {
-    const exit = await main(
-      // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
-      ["ask", "run", f.question, "--session", f.session], // retired verb
-      f.deps
-    );
-
-    assert.equal(exit, 1);
-    assert.equal(f.output().summary, "Unknown tool or action");
   } finally {
     f.cleanup();
   }

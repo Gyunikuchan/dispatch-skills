@@ -710,7 +710,10 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
   const r = await reviewedIntegration();
 
   try {
-    const fixed = await reviewFix(r, { "keep.txt": "fixed\n" });
+    const fixed = await reviewFix(r, {
+      ".env": "ADDED_SECRET\n",
+      "keep.txt": "fixed\n",
+    });
 
     fs.writeFileSync(path.join(r.integration, "plain.txt"), "plain\n");
 
@@ -760,6 +763,11 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
     assert.match(diff, /^\+plain$/mu);
     assert.doesNotMatch(diff, /^\+(?:changed|repaired|resolved)$/mu);
 
+    // The sensitive path that the review fix adds is listed without its content.
+    assert.doesNotMatch(diff, /ADDED_SECRET/u);
+    assert.equal(value["withheld"], 1);
+    assert.ok(defined(brief.split("Withheld paths.")[1]).includes("`.env`"));
+
     await noteLite(
       r,
       "fix-review-lite:code-integration:1:1",
@@ -778,23 +786,6 @@ test("brief fix-review-lite without a target renders owed code debt with the rev
       again.value["noteKey"],
       "fix-review-lite:code-integration:1:2"
     );
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("brief fix-review-lite omits the content of a sensitive path that a review fix adds and lists it as withheld", async () => {
-  const r = await reviewedIntegration();
-
-  try {
-    await reviewFix(r, { ".env": "ADDED_SECRET\n", "keep.txt": "fixed\n" });
-
-    const { value, brief, diff } = await syncBrief(r);
-
-    assert.match(diff, /^\+fixed$/mu);
-    assert.doesNotMatch(diff, /ADDED_SECRET/u);
-    assert.equal(value["withheld"], 1);
-    assert.ok(defined(brief.split("Withheld paths.")[1]).includes("`.env`"));
   } finally {
     r.cleanup();
   }

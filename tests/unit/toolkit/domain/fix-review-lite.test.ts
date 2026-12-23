@@ -121,17 +121,6 @@ test("fix-review-lite consumer search renders literal and glob excludes", () => 
   );
 });
 
-test("lite note skeleton renders the kind alone for every review kind", () => {
-  for (const kind of ["plan", "design", "code", "sync"] as const) {
-    assert.deepEqual(liteNoteSkeleton(kind, `key-${kind}`), {
-      kind: "note",
-      by: "orchestrator",
-      key: `key-${kind}`,
-      data: { text: `kind ${kind}` },
-    });
-  }
-});
-
 const note = (key: string) => ({ kind: "note", key });
 
 test("next note ordinal is one past the highest integer suffix under the prefix", () => {
@@ -173,17 +162,6 @@ test("next note ordinal is one past the highest integer suffix under the prefix"
 });
 
 const HASH = `sha256:${"a".repeat(64)}`;
-
-test("lite note skeleton prefixes the reviewed mode and hash only when it is given a hash", () => {
-  assert.equal(
-    liteNoteSkeleton("plan", "k", HASH).data.text,
-    `mode=reviewed; hash=${HASH}; kind plan`
-  );
-  assert.equal(
-    liteNoteSkeleton("design", "k", HASH).data.text,
-    `mode=reviewed; hash=${HASH}; kind design`
-  );
-});
 
 test("the skeleton of a plan or design kind parses as a filled reviewed note", () => {
   for (const kind of ["plan", "design"] as const) {

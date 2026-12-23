@@ -14,6 +14,51 @@ import {
   coverageReview,
 } from "./helpers/review-model-fixture.ts";
 
+test("open slot rerun selects whole-target scope and leaves narrowing unchanged once nothing is open", async () => {
+  const t = await coverageReview(4);
+
+  try {
+    t.failing.add("claude");
+
+    const first = await t.review();
+
+    assert.equal(first.exit, 0, JSON.stringify(first.output));
+    assert.deepEqual(
+      t.findings(1).failed.map((reply) => reply.slot),
+      ["claude[0]"]
+    );
+    t.failing.clear();
+    t.calls.length = 0;
+
+    const second = await t.review();
+
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+    const metadata = t.round(2);
+
+    assert.equal(metadata.coverage, "open");
+    assert.equal(metadata.coverageUse, undefined);
+    assert.deepEqual(t.targets(2), ["claude[0]"]);
+    assert.equal(
+      metadata.scope,
+      `Re-review round 2 (coverage) — changed paths: src/work.ts; comparison: ${metadata.target.base}..${metadata.target.head}`
+    );
+    assert.deepEqual(
+      t.calls.map((call) => call.platform),
+      ["claude"]
+    );
+    assert.ok(defined(t.calls[0], "call").prompt.includes(metadata.scope));
+
+    const third = await t.review();
+
+    assert.equal(third.exit, 0, JSON.stringify(third.output));
+    assert.match(t.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
+    assert.equal(t.round(3).coverage, undefined);
+  } finally {
+    t.close();
+  }
+});
+
 test("an open slot rerun selects whole-target scope with the full roster after a decisive finding", async () => {
   const t = await coverageReview(4);
 
