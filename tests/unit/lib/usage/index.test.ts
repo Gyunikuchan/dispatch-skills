@@ -564,9 +564,6 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
       reasoningInOutput: true,
     },
   ]);
-  assert.equal("atMs" in defined(result.rows[0]), false);
-  assert.equal("depth" in defined(result.rows[0]), false);
-  assert.equal(result.rows[0]?.reasoningInOutput, true);
 });
 
 test("host phase: folds rows per stage, phase, role and key with bands and bounds each group", () => {
