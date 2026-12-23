@@ -693,6 +693,200 @@ test("triage --view runs --session --json keeps unmeasured values null and a mea
   );
 });
 
+const retroNote = (
+  id: string,
+  component: string,
+  extra: {
+    component?: number;
+    category?: string;
+    impact?: number;
+    evidence?: string;
+  } = {}
+) => ({
+  id,
+  component,
+  category: "speed",
+  evidence: `${id} evidence`,
+  impact: `${id} impact`,
+  proposedFix: `${id} fix`,
+  ...extra,
+});
+
+const storedRun = (schemaVersion: number, startedAt: string) =>
+  JSON.stringify({
+    schemaVersion,
+    provenance: { startedAt: { state: "value", value: startedAt } },
+    summary: { captureSpanMs: { state: "exact", value: 60_000 } },
+  });
+
+interface JsonRetro {
+  sessions: number;
+  notes: number;
+  refused: number;
+  groups: {
+    component: string;
+    sessions: number;
+    changedSince: { state: string };
+    notes: object[];
+  }[];
+  rounds: {
+    phase: string;
+    session: string;
+    changed: number | null;
+    missed: number | null;
+    host: string | null;
+    explorer: string | null;
+    refused: string | null;
+  }[];
+  skipped: { folder: string; reason: string }[];
+}
+
+const retroJson = (files: Record<string, string>) => {
+  const since: string[] = [];
+
+  const { ports, out } = fakePorts({
+    files,
+    git: (args) => {
+      since.push(`${args.at(-1)} ${args[3]}`);
+
+      return args.at(-1) === "skills/dispatch/SKILL.md" ? "abc1234\n" : "";
+    },
+  });
+
+  assert.equal(main(["--dir", "root", "--view", "retro", "--json"], ports), 0);
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
+  const parsed: JsonRetro = JSON.parse(out.join(""));
+
+  return { parsed, since };
+};
+
+test("triage --view retro ranks component groups and reports a change after the newest stored end", () => {
+  const { parsed, since } = retroJson({
+    "root/a/.state/retro.json": JSON.stringify([
+      retroNote("first", "SKILL.md"),
+      retroNote("plain", "references/toolkit.md"),
+      retroNote("twice", "references/glossary.md"),
+      retroNote("again", "references/glossary.md"),
+      retroNote("unstored", "references/platforms.md"),
+      retroNote("foreign", "tests/x.ts"),
+      retroNote("blank", "SKILL.md", { component: 7 }),
+    ]),
+    "root/a/diagnostics.json": storedRun(3, "2026-12-01T10:00:00.000Z"),
+    "root/b/.state/retro.json": JSON.stringify([
+      retroNote("second", "skills/dispatch/SKILL.md"),
+      retroNote("foreign-too", "tests/x.ts"),
+    ]),
+    "root/b/diagnostics.json": storedRun(5, "2026-12-02T10:00:00.000Z"),
+    "root/c/.state/retro.json": JSON.stringify([
+      retroNote("third", "references/platforms.md"),
+    ]),
+  });
+
+  assert.deepEqual(
+    parsed.groups.map((group) => [
+      group.component,
+      group.sessions,
+      group.notes.length,
+      group.changedSince.state,
+    ]),
+    [
+      ["references/platforms.md", 2, 2, "n/a"],
+      ["SKILL.md", 2, 2, "yes"],
+      ["tests/x.ts", 2, 2, "n/a"],
+      ["references/glossary.md", 1, 2, "no"],
+      ["—", 1, 1, "n/a"],
+      ["references/toolkit.md", 1, 1, "no"],
+    ]
+  );
+  assert.ok(
+    since.includes("skills/dispatch/SKILL.md --since=2026-12-02T10:01:00.000Z")
+  );
+});
+
+test("triage --view retro prints refused notes, grounding rounds by phase and skipped sessions", () => {
+  const files = {
+    "root/20261201T0000Z-old/.state/retro.json": JSON.stringify([
+      retroNote("grounding-plan", "SKILL.md", { evidence: "map 1, nested 0" }),
+      retroNote("bad", "SKILL.md", { category: "other", impact: 4 }),
+      retroNote("No Id", "SKILL.md"),
+    ]),
+    "root/20261202T0000Z-new/.state/retro.json": JSON.stringify([
+      retroNote("grounding-plan", "nowhere", {
+        evidence: "changed 2, missed 1, host a/b-1, explorer c-2; a REQ moved",
+      }),
+    ]),
+    "root/20261203T0000Z-empty/.state/retro.json": "[]",
+    "root/20261204T0000Z-broken/.state/retro.json": "{",
+    "root/20261205T0000Z-object/.state/retro.json": "{}",
+    "root/20261206T0000Z-none/diagnostics.json": "{}",
+  };
+
+  const { parsed } = retroJson(files);
+
+  assert.deepEqual([parsed.sessions, parsed.notes, parsed.refused], [3, 4, 3]);
+  assert.deepEqual(
+    parsed.groups.map((group) => group.notes),
+    [
+      [
+        {
+          session: "20261201T0000Z-old",
+          id: "bad",
+          category: "other",
+          evidence: "bad evidence",
+          impact: "—",
+          proposedFix: "bad fix",
+          refused: "unknown category",
+        },
+        {
+          session: "20261201T0000Z-old",
+          id: "note 3",
+          category: "speed",
+          evidence: "No Id evidence",
+          impact: "No Id impact",
+          proposedFix: "No Id fix",
+          refused: "invalid id",
+        },
+      ],
+    ]
+  );
+  assert.deepEqual(
+    parsed.rounds.map((round) => [
+      round.phase,
+      round.session,
+      round.changed,
+      round.missed,
+      round.host,
+      round.explorer,
+      round.refused,
+    ]),
+    [
+      ["plan", "20261201T0000Z-old", null, null, null, null, null],
+      ["plan", "20261202T0000Z-new", 2, 1, "a/b-1", "c-2", "unknown component"],
+    ]
+  );
+  assert.deepEqual(
+    parsed.skipped.map((entry) => entry.folder),
+    ["20261204T0000Z-broken", "20261205T0000Z-object", "20261206T0000Z-none"]
+  );
+
+  const { ports, out } = fakePorts({ files });
+
+  assert.equal(main(["--dir", "root", "--view", "retro"], ports), 0);
+
+  const lines = out.join("").trimEnd().split("\n");
+
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("| 2026")),
+    [
+      "| 20261201T0000Z-old | — | — | — | — | map 1, nested 0 | grounding-plan impact | grounding-plan fix |  |",
+      "| 20261202T0000Z-new | 2 | 1 | a/b-1 | c-2 | changed 2, missed 1, host a/b-1, explorer c-2; a REQ moved | grounding-plan impact | grounding-plan fix | refused: unknown component |",
+    ]
+  );
+  assert.ok(lines.includes("  - refused: invalid id"));
+  assert.match(lines.at(-1) ?? "", /private/u);
+});
+
 test("triage skill maps to plan and is user-invoked only", () => {
   const skill = fs.readFileSync(new URL("SKILL.md", SKILL_DIR), "utf-8");
   const [, frontmatter = "", body = ""] = skill.split(/^---\r?\n/mu);

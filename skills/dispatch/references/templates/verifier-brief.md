@@ -85,4 +85,4 @@ Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observ
 
 Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, with `<k>` counting from {{idBase}}; a re-graded claim keeps its ID, `req` and `claim`. `evidence`: session-relative files or HTTPS links.
 
-Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`.
+Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`{{friction}}.

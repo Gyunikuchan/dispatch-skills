@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isNonBlank, isRecord } from "../lib/json.ts";
+import { isCount, isNonBlank, isRecord } from "../lib/json.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { readRepositoryFile } from "./contained-path.ts";
@@ -163,9 +163,6 @@ const manifestFile = (session: string) =>
 
 const attemptReport = (id: string, n: number) =>
   stateRel("cleanup", `${id}-${n}.report.md`);
-
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 const isPathList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(isNonBlank);

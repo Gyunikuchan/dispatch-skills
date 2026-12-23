@@ -2,6 +2,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import type { ParseArgsConfig } from "node:util";
 
+import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
@@ -18,7 +19,7 @@ import {
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
 import { observeTool } from "./diagnostics-capture.ts";
-import type { CliDeps, HandlerResult, Phases } from "./handler.ts";
+import type { CliDeps, HandlerResult } from "./handler.ts";
 import { stepHint } from "./hints.ts";
 import {
   codingLaunchAt,

@@ -141,3 +141,14 @@ test("diagnostic actor aliases accept exactly the serials the usage collector mi
     [true, true, false, false, false, false]
   );
 });
+
+test("review-sanitization: a line that opens with inline triple-backtick code is no fence, and an indented fence is one", () => {
+  assert.equal(
+    sanitizeText("```npm test``` fails\nkeep this"),
+    "npm test fails keep this"
+  );
+  assert.equal(
+    sanitizeText("- step\n      ```js\n      drop()\n      ```\nkeep"),
+    "- step keep"
+  );
+});

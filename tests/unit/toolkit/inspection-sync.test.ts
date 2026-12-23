@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { parsePlan } from "../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import { preservedInspections } from "../../../skills/dispatch/scripts/toolkit/inspection-sync.ts";
 import { checks } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { gitModel } from "./helpers/git-model.ts";

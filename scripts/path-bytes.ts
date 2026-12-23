@@ -370,12 +370,12 @@ export const BASELINE: Record<PathName, Figures> = {
     editableDistinct: 49_811,
     editableWorkload: 49_811,
   },
-  // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here. The scratch-folder permission in `writer-brief.md` then adds 45 bytes.
+  // NOTE: the implement reading drops with the same gated grounding and native-slot text, and the guide states one verification model; the rendered quality slice sits in the writer pack ceiling, not here. The scratch-folder permission in `writer-brief.md` then adds 45 bytes. The friction slot of both writer reply lists then adds 24 bytes.
   implement: {
-    distinct: 63_041,
-    workload: 63_041,
-    editableDistinct: 50_753,
-    editableWorkload: 50_753,
+    distinct: 63_065,
+    workload: 63_065,
+    editableDistinct: 50_777,
+    editableWorkload: 50_777,
   },
 };
 

@@ -1,93 +1,75 @@
-import { defined } from "./defined.ts";
 import { hasBehaviour, isFillerNote } from "./document-lint.ts";
-import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
-import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
-import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
-import { lint } from "./plan-schema.ts";
-import { toPosixPath } from "./relative-path.ts";
+import { planPathKey } from "./plan-paths.ts";
+import { lint, PROSE_PLACEHOLDER } from "./plan-schema.ts";
+import type { AuthoredTaskRow } from "./plan-task-map.ts";
+import { prerequisiteGraph } from "./prerequisite-graph.ts";
 import type {
   LintDefect,
-  ParsedPlan,
   PlanChange,
-  PlanWarning,
+  PlanCriterion,
+  PlanTask,
+  TaskSection,
 } from "./types.ts";
 
-// SECTION: Task graph
-
+/** The tasks in Task Map order: each row completes the section that carries its ID. */
 export const joinTaskMap = (
-  sections: readonly DraftTask[],
+  sections: readonly TaskSection[],
   rows: readonly AuthoredTaskRow[],
   out: LintDefect[]
 ) => {
-  const byId = new Map<string, DraftTask[]>();
+  const tasks: PlanTask[] = [];
 
-  for (const section of sections) {
-    byId.set(section.id, [...(byId.get(section.id) ?? []), section]);
-  }
+  for (const { id, title, line, source, ...row } of rows) {
+    const matches = sections.filter((section) => section.id === id);
+    const [section] = matches;
 
-  const rowIds = new Set(rows.map((row) => row.id));
-  const joined = new Map<string, DraftTask>();
-
-  for (const row of rows) {
-    const matches = byId.get(row.id) ?? [];
-
-    if (!matches.length) {
-      out.push(
-        lint(
-          "task-map",
-          row.line,
-          `Task Map row ${row.id} has no matching Proposed Changes task.`
-        )
-      );
-      continue;
-    }
-
-    for (const task of matches) {
-      if (task.title !== row.title) {
+    for (const match of matches) {
+      if (match.title !== title) {
         out.push(
           lint(
             "task-map-title",
-            row.line,
-            `Task Map title for ${row.id} differs from its Proposed Changes heading "${task.title}"; lint run --fix syncs it.`
+            line,
+            `Task Map title for ${id} differs from its Proposed Changes heading "${match.title}"; lint run --fix syncs it.`
           )
         );
       }
-
-      task.summary = row.outcome;
-      task.prerequisites = row.prerequisites;
-      task.criteria = row.criteria;
-      task.draft.prerequisitesLine = row.line;
-      task.draft.criteriaLine = row.line;
-      task.draft.summaryLine = row.line;
     }
 
-    if (!joined.has(row.id)) {
-      joined.set(row.id, defined(matches[0]));
-    }
-  }
-
-  for (const task of sections) {
-    if (!rowIds.has(task.id)) {
+    if (section) {
+      tasks.push({
+        ...section,
+        summary: row.outcome,
+        prerequisites: row.prerequisites,
+        criteria: row.criteria,
+        row: { line, source },
+      });
+    } else {
       out.push(
-        lint("task-map", task.line, `Task ${task.id} has no Task Map row.`)
+        lint(
+          "task-map",
+          line,
+          `Task Map row ${id} has no matching Proposed Changes task.`
+        )
       );
     }
   }
 
-  return rows.flatMap((row) => {
-    const task = joined.get(row.id);
+  for (const { id, line } of sections) {
+    if (!rows.some((row) => row.id === id)) {
+      out.push(lint("task-map", line, `Task ${id} has no Task Map row.`));
+    }
+  }
 
-    return task ? [task] : [];
-  });
+  return tasks;
 };
 
 export const lintTaskSections = (
-  tasks: readonly DraftTask[],
+  sections: readonly TaskSection[],
   out: LintDefect[]
 ) => {
   const seen = new Set<string>();
 
-  for (const task of tasks) {
+  for (const task of sections) {
     if (seen.has(task.id)) {
       out.push(lint("duplicate-id", task.line, `Duplicate task ${task.id}.`));
     } else {
@@ -107,15 +89,14 @@ export const lintTaskSections = (
 };
 
 export const lintTasks = (
-  tasks: readonly DraftTask[],
+  tasks: readonly PlanTask[],
   changes: readonly PlanChange[],
-  criteria: readonly Criterion[],
+  criteria: readonly PlanCriterion[],
   out: LintDefect[]
 ) => {
-  const byId = new Map<string, DraftTask>();
+  const byId = new Map(tasks.map((task) => [task.id, task]));
 
   for (const task of tasks) {
-    byId.set(task.id, task);
     const prose = task.summary.replaceAll(/`[^`]*`/gu, "");
 
     if (
@@ -126,7 +107,7 @@ export const lintTasks = (
       out.push(
         lint(
           "task-summary",
-          task.draft.summaryLine,
+          task.row.line,
           `Task ${task.id} requires a meaningful plain-language Outcome in its Task Map row.`
         )
       );
@@ -142,22 +123,12 @@ export const lintTasks = (
       );
     }
 
-    if (task.draft.prerequisitesLine === null) {
-      out.push(
-        lint(
-          "missing-prerequisite",
-          task.line,
-          `Task ${task.id} requires Prerequisites: none or task IDs in its Task Map row.`
-        )
-      );
-    }
-
     for (const id of task.prerequisites) {
-      if (id === task.id || !tasks.some((other) => other.id === id)) {
+      if (id === task.id || !byId.has(id)) {
         out.push(
           lint(
             "missing-prerequisite",
-            task.draft.prerequisitesLine,
+            task.row.line,
             `Task ${task.id} lists ${id === task.id ? "itself" : `unknown task ${id}`} in its Task Map Prerequisites cell.`
           )
         );
@@ -165,67 +136,85 @@ export const lintTasks = (
     }
   }
 
-  const ancestors = taskAncestors(byId, out);
+  const { ancestors, cycles } = prerequisiteGraph(
+    new Map(
+      [...byId].map(([id, task]) => [
+        id,
+        task.prerequisites.filter((prerequisite) => prerequisite !== id),
+      ])
+    )
+  );
+
+  for (const id of cycles) {
+    out.push(
+      lint(
+        "cycle",
+        byId.get(id)?.line ?? null,
+        `Task ${id} is part of a prerequisite cycle in the Task Map.`
+      )
+    );
+  }
+
   lintTaskCriteria(tasks, criteria, out);
+  lintGeneratedInputs(byId, changes, ancestors, out);
 
-  for (const task of tasks) {
-    for (const { path, inputs } of task.generated) {
-      for (const input of inputs) {
-        if (
-          changes.some(
-            (change) =>
-              change.action === "DELETE" &&
-              planPathKey(change.path) === planPathKey(input)
+  lintOverlaps(tasks, ancestors, out);
+};
+
+const lintGeneratedInputs = (
+  byId: ReadonlyMap<string, PlanTask>,
+  changes: readonly PlanChange[],
+  ancestors: ReadonlyMap<string, ReadonlySet<string>>,
+  out: LintDefect[]
+) => {
+  for (const { path, inputs, task } of changes) {
+    for (const input of inputs) {
+      // An input no task writes is a pre-existing file; a self-written input needs no ordering.
+      const writers = changes.filter(
+        (change) => planPathKey(change.path) === planPathKey(input)
+      );
+
+      const [producer] = writers;
+      const line = byId.get(task)?.line ?? null;
+
+      if (writers.some(({ action }) => action === "DELETE")) {
+        out.push(
+          lint(
+            "generated-inputs",
+            line,
+            `Task ${task} generates ${path} from ${input}, which the plan deletes.`
           )
-        ) {
-          out.push(
-            lint(
-              "generated-inputs",
-              task.line,
-              `Task ${task.id} generates ${path} from ${input}, which the plan deletes.`
-            )
-          );
-          continue;
-        }
-
-        // An input no task owns is a pre-existing file; a self-owned input needs no ordering.
-        const producer = tasks.find((other) =>
-          other.paths.some((owned) => planPathKey(owned) === planPathKey(input))
         );
-
-        if (
-          producer &&
-          producer.id !== task.id &&
-          ancestors.get(task.id)?.has(producer.id) !== true
-        ) {
-          out.push(
-            lint(
-              "generated-inputs",
-              task.line,
-              `Task ${task.id} generates ${path} from ${input}, produced by ${producer.id}; add ${producer.id} to its Task Map Prerequisites cell as a direct or transitive prerequisite.`
-            )
-          );
-        }
+      } else if (
+        producer &&
+        producer.task !== task &&
+        ancestors.get(task)?.has(producer.task) !== true
+      ) {
+        out.push(
+          lint(
+            "generated-inputs",
+            line,
+            `Task ${task} generates ${path} from ${input}, produced by ${producer.task}; add ${producer.task} to its Task Map Prerequisites cell as a direct or transitive prerequisite.`
+          )
+        );
       }
     }
   }
-
-  return lintOverlaps(tasks, ancestors, out);
 };
 
 /** Write paths shared by tasks with no transitive Task Map prerequisite path warn unless either task justifies them with Overlap:. */
 const lintUnjustifiedOverlaps = (
-  tasks: readonly DraftTask[],
+  tasks: readonly PlanTask[],
   owned: readonly ReadonlyMap<string, string>[],
   out: LintDefect[]
 ) => {
   for (const [index, task] of tasks.entries()) {
-    for (const [entry, { path }] of task.overlaps.entries()) {
+    for (const { path, line } of task.overlaps) {
       if (owned[index]?.has(planPathKey(path)) !== true) {
         out.push(
           lint(
             "task-overlap",
-            task.draft.overlapLines[entry] ?? task.line,
+            line,
             `Task ${task.id} justifies an overlap on "${path}", which it does not write.`
           )
         );
@@ -235,14 +224,12 @@ const lintUnjustifiedOverlaps = (
 };
 
 const lintSharedPaths = (
-  tasks: readonly DraftTask[],
+  tasks: readonly PlanTask[],
   ancestors: ReadonlyMap<string, ReadonlySet<string>>,
   owned: readonly ReadonlyMap<string, string>[],
   justified: readonly ReadonlySet<string>[],
   out: LintDefect[]
 ) => {
-  const warnings: PlanWarning[] = [];
-
   for (const [i, first] of tasks.entries()) {
     for (const [j, second] of tasks.entries()) {
       if (
@@ -264,7 +251,6 @@ const lintSharedPaths = (
           continue;
         }
 
-        warnings.push({ kind: "overlap", tasks: [first.id, second.id], path });
         const alias = other === path ? "" : ` (as "${other}" in ${second.id})`;
 
         out.push(
@@ -277,12 +263,10 @@ const lintSharedPaths = (
       }
     }
   }
-
-  return warnings;
 };
 
 const lintOverlaps = (
-  tasks: readonly DraftTask[],
+  tasks: readonly PlanTask[],
   ancestors: ReadonlyMap<string, ReadonlySet<string>>,
   out: LintDefect[]
 ) => {
@@ -297,76 +281,19 @@ const lintOverlaps = (
 
   lintUnjustifiedOverlaps(tasks, owned, out);
 
-  return lintSharedPaths(tasks, ancestors, owned, justified, out);
-};
-
-/** Transitive prerequisites per task; reports each cycle entry point once. */
-const taskAncestors = (
-  byId: ReadonlyMap<string, DraftTask>,
-  out: LintDefect[]
-) => {
-  const result = new Map<string, Set<string>>();
-  const visiting = new Set<string>();
-
-  const visit: (task: DraftTask) => Set<string> = (task) => {
-    const known = result.get(task.id);
-
-    if (known) {
-      return known;
-    }
-
-    if (visiting.has(task.id)) {
-      out.push(
-        lint(
-          "cycle",
-          task.line,
-          `Task ${task.id} is part of a prerequisite cycle in the Task Map.`
-        )
-      );
-
-      return new Set();
-    }
-
-    visiting.add(task.id);
-    const set = new Set<string>();
-
-    for (const id of task.prerequisites) {
-      const parent = byId.get(id);
-
-      if (!parent || parent === task) {
-        continue;
-      }
-
-      set.add(id);
-
-      for (const ancestor of visit(parent)) {
-        set.add(ancestor);
-      }
-    }
-
-    visiting.delete(task.id);
-    result.set(task.id, set);
-
-    return set;
-  };
-
-  for (const task of byId.values()) {
-    visit(task);
-  }
-
-  return result;
+  lintSharedPaths(tasks, ancestors, owned, justified, out);
 };
 
 const lintTaskCriteria = (
-  tasks: readonly DraftTask[],
-  criteria: readonly Criterion[],
+  tasks: readonly PlanTask[],
+  criteria: readonly PlanCriterion[],
   out: LintDefect[]
 ) => {
   const known = new Map(criteria.map((criterion) => [criterion.id, criterion]));
   const owner = new Map<string, string>();
 
   for (const task of tasks) {
-    const line = task.draft.criteriaLine ?? task.line;
+    const { line } = task.row;
 
     if (!task.criteria.length) {
       out.push(
@@ -379,19 +306,6 @@ const lintTaskCriteria = (
     }
 
     for (const id of task.criteria) {
-      const label = id;
-
-      if (!isCriterionId(id)) {
-        out.push(
-          lint(
-            "task-criteria",
-            line,
-            `Task ${task.id} names invalid criterion ${label}; use ${CRITERION_ID_SOURCE}.`
-          )
-        );
-        continue;
-      }
-
       const criterion = known.get(id);
 
       if (!criterion) {
@@ -407,7 +321,7 @@ const lintTaskCriteria = (
 
       const prior = owner.get(id);
 
-      if (prior !== undefined && prior !== "") {
+      if (prior !== undefined) {
         out.push(
           lint(
             "task-criteria",
@@ -420,7 +334,7 @@ const lintTaskCriteria = (
 
       owner.set(id, task.id);
 
-      if (criterion.draft.integration !== null) {
+      if (criterion.integration !== null) {
         out.push(
           lint(
             "task-criteria",
@@ -441,7 +355,7 @@ const lintTaskCriteria = (
       continue;
     }
 
-    if (criterion.draft.integration === null) {
+    if (criterion.integration === null) {
       out.push(
         lint(
           "task-criteria",
@@ -449,7 +363,7 @@ const lintTaskCriteria = (
           `Criterion ${criterion.id} maps to no Task Map row; add it to a task's Criteria cell or provide Integration: <reason>.`
         )
       );
-    } else if (!criterion.draft.integration.trim()) {
+    } else if (!criterion.integration.trim()) {
       out.push(
         lint(
           "task-criteria",
@@ -459,231 +373,4 @@ const lintTaskCriteria = (
       );
     }
   }
-};
-
-const normalizeScopePath = (value: string) =>
-  toPosixPath(value).replace(/^\.\//u, "");
-
-// SECTION: Increment and spec traceability
-
-const incrementPathMatches: (file: string, scope: string) => boolean = (
-  file,
-  scope
-) => {
-  const target = normalizeScopePath(file);
-  const pattern = normalizeScopePath(scope);
-
-  if (
-    target.split("/").some((part) => part === "." || part === "..") ||
-    target.startsWith("/") ||
-    /^[a-z]:/iu.test(target)
-  ) {
-    return false;
-  }
-
-  if (pattern.endsWith("/")) {
-    return target.startsWith(pattern);
-  }
-
-  const braces = /\{(?<cap1>[^{}]+)\}/u.exec(pattern);
-
-  if (braces) {
-    return defined(braces[1])
-      .split(",")
-      .some((part) =>
-        incrementPathMatches(target, pattern.replace(braces[0], part))
-      );
-  }
-
-  let expression = "";
-
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern.charAt(i);
-
-    if (ch === "*" && pattern[i + 1] === "*") {
-      i += 1;
-
-      if (pattern[i + 1] === "/") {
-        i += 1;
-        expression += "(?:.*/)?";
-      } else {
-        expression += ".*";
-      }
-    } else if (ch === "*") {
-      expression += "[^/]*";
-    } else if (ch === "?") {
-      expression += "[^/]";
-    } else {
-      expression += ch.replaceAll(/[\\^$.*+?()[\]{}|]/gu, String.raw`\$&`);
-    }
-  }
-
-  return new RegExp(`^${expression}$`, "u").test(target);
-};
-
-/** One warning per change path outside the increment's Paths, on that change's line. */
-export const outsideIncrementWarnings = (
-  changes: readonly PlanChange[],
-  paths: readonly string[],
-  increment: string
-) =>
-  changes.flatMap(({ path, line }) =>
-    paths.some((owned) => incrementPathMatches(path, owned))
-      ? []
-      : [
-          lint(
-            "outside-increment",
-            line,
-            `Plan path ${path} is outside increment ${increment} Paths.`
-          ),
-        ]
-  );
-
-export interface DesignBinding {
-  path: string;
-  revision: string;
-  increment: string;
-  paths?: readonly string[];
-}
-
-const traceDefect = (message: string, line: number | null = null) =>
-  lint("design-traceability", line, message);
-
-const approvedTraceDefects = (
-  plan: ParsedPlan,
-  binding: DesignBinding,
-  value: (name: string) => string | undefined
-) => {
-  const defects: LintDefect[] = [];
-  const parent = plan.box?.["Parent"]?.replaceAll("`", "").trim();
-
-  if (parent !== `${binding.path} · ${binding.increment}`) {
-    defects.push(
-      traceDefect(`Parent must equal ${binding.path} · ${binding.increment}.`)
-    );
-  }
-
-  if (value("Approved revision") !== binding.revision) {
-    defects.push(
-      traceDefect(`Approved revision must equal ${binding.revision}.`)
-    );
-  }
-
-  const inherited = value("Increment ID and inherited contract") ?? "";
-
-  if (!new RegExp(`^${binding.increment}(?:\\s|$)`, "u").test(inherited)) {
-    defects.push(
-      traceDefect(
-        `Increment ID and inherited contract must name ${binding.increment}.`
-      )
-    );
-  } else if (
-    inherited.slice(binding.increment.length).replace(/^[\s:—–-]+/u, "") === ""
-  ) {
-    defects.push(
-      traceDefect(
-        `Increment ID and inherited contract must summarize ${binding.increment} after its ID.`
-      )
-    );
-  }
-
-  for (const key of ["Prerequisite evidence", "Acceptance mapping"]) {
-    const entry = value(key);
-
-    if (entry === undefined || entry === "") {
-      defects.push(
-        traceDefect(`### Technical-Design Traceability requires ${key}.`)
-      );
-    }
-  }
-
-  return defects;
-};
-
-/** Admission uses the journal-owned design binding, never artifact metadata as approval. */
-export const validateDesignTraceability = (
-  plan: ParsedPlan,
-  binding: DesignBinding
-): LintDefect[] => {
-  const trace = plan.traceability;
-
-  if (!trace) {
-    return [
-      traceDefect(
-        "### Technical-Design Traceability under ## Agent Details is required for a design-bound plan."
-      ),
-    ];
-  }
-
-  const value = (name: string) =>
-    Object.entries(trace)
-      .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      ?.replaceAll("`", "")
-      .trim();
-
-  const defects: LintDefect[] = [];
-
-  for (const change of plan.changes ?? []) {
-    if (
-      binding.paths &&
-      !binding.paths.some((owned) => incrementPathMatches(change.path, owned))
-    ) {
-      defects.push(
-        traceDefect(
-          `Plan path ${change.path} is outside increment ${binding.increment} scope.`,
-          change.line
-        )
-      );
-    }
-  }
-
-  if (value("Approved revision") === undefined) {
-    return [
-      ...defects,
-      traceDefect(
-        "### Technical-Design Traceability requires Approved revision."
-      ),
-    ];
-  }
-
-  return [...defects, ...approvedTraceDefects(plan, binding, value)];
-};
-
-export const validateSpecTraceability = (
-  plan: ParsedPlan,
-  reqIds: readonly string[]
-) => {
-  const known = new Set(reqIds);
-  const cited = new Set<string>();
-  const defects: LintDefect[] = [];
-
-  for (const criterion of plan.criteria) {
-    for (const id of criterion.satisfies ?? []) {
-      cited.add(id);
-
-      if (!known.has(id)) {
-        defects.push(
-          lint(
-            "unknown-requirement",
-            criterion.line,
-            `Criterion ${criterion.id} cites unknown requirement ${id}.`
-          )
-        );
-      }
-    }
-  }
-
-  for (const id of known) {
-    if (!cited.has(id)) {
-      defects.push(
-        lint(
-          "unsatisfied-requirement",
-          null,
-          `Requirement ${id} is not cited by a criterion.`
-        )
-      );
-    }
-  }
-
-  return defects;
 };

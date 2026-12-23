@@ -1,12 +1,5 @@
 import { isRecord } from "../lib/json.ts";
-// Narrowing for values the toolkit reads from the open ledger, saved state and config shapes.
-import type {
-  PhasePolicy,
-  ReasoningEntry,
-  LevelMap,
-  SubagentEntry,
-  UtilityEntry,
-} from "../policy/roster.ts";
+// Narrowing for values the toolkit reads from the open ledger and saved state.
 
 /** A value its writer already validated as a string; a violation is a fault, never coerced. */
 export const textValue = (value: unknown) => {
@@ -25,26 +18,6 @@ export const present = <T>(value: T | null | undefined, what: string) => {
 
   return value;
 };
-
-// SECTION: Config sections
-// `validateConfig` owns the entry shapes; these guards only prove the section is a table.
-
-export const isPhaseTable = (
-  value: unknown
-): value is Readonly<Record<string, PhasePolicy>> => isRecord(value);
-
-export const isReasoningTable = (
-  value: unknown
-): value is Readonly<Record<string, ReasoningEntry>> => isRecord(value);
-
-export const isCodingTable = (
-  value: unknown
-): value is Readonly<Record<string, LevelMap<SubagentEntry>>> =>
-  isRecord(value);
-
-export const isUtilityTable = (
-  value: unknown
-): value is Record<string, UtilityEntry> => isRecord(value);
 
 /** The string items of an optional list field; a missing field or a non-string item drops out. */
 export const strings = (value: unknown, key: string) => {

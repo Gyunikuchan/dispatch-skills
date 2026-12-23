@@ -1,9 +1,8 @@
 import path from "node:path";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount } from "../json.ts";
 import { validSessionId } from "../session.ts";
 import {
-  count,
   note,
   readErrorReason,
   readTranscript,
@@ -191,7 +190,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
     const time = recordTime(event["timestamp"]);
 
-    if (!hasText(source) || !hasText(id) || !count(sequence) || !time) {
+    if (!hasText(source) || !hasText(id) || !isCount(sequence) || !time) {
       note(notes, "host", "unparsed lines");
       continue;
     }
@@ -361,11 +360,11 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     const reasoning = u["reasoningTokens"] ?? 0;
 
     if (
-      !count(input) ||
-      !count(output) ||
-      !count(read) ||
-      !count(write) ||
-      !count(reasoning) ||
+      !isCount(input) ||
+      !isCount(output) ||
+      !isCount(read) ||
+      !isCount(write) ||
+      !isCount(reasoning) ||
       !Number.isSafeInteger(read + write) ||
       read + write > input ||
       reasoning > output
@@ -429,7 +428,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       Number.isFinite(multiplier) &&
       multiplier >= 0;
 
-    const measured = count(nano);
+    const measured = isCount(nano);
 
     const billingCoverage = () => {
       if (measured && status === "complete" && validMultiplier) {

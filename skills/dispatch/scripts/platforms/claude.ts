@@ -1,7 +1,7 @@
 // Claude Code: headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
 // sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
 
-import { isRecord, parseJson } from "../lib/json.ts";
+import { isCount, isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import { boundModels } from "../lib/usage/bands.ts";
@@ -10,7 +10,7 @@ import {
   claudeCacheSplit,
   ownCacheSplit,
 } from "../lib/usage/claude.ts";
-import { cacheSplit, count, mapCounters, row } from "../lib/usage/read.ts";
+import { cacheSplit, mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { addCounters, soleModelUsage } from "../lib/usage/rows.ts";
 import type { MeasuredUsage } from "../lib/usage/rows.ts";
@@ -110,7 +110,7 @@ const sessionUsage = (
       );
     }
 
-    claudeCacheSplit(part, value, count);
+    claudeCacheSplit(part, value, isCount);
 
     return [{ name, part }];
   });
@@ -144,7 +144,7 @@ const sessionUsage = (
     )
   );
 
-  return Object.values(total).some((v) => typeof v === "number" && !count(v))
+  return Object.values(total).some((v) => typeof v === "number" && !isCount(v))
     ? undefined
     : total;
 };
@@ -164,7 +164,7 @@ const stdoutUsage = (result: JsonObject): StdoutUsage | undefined => {
     return undefined;
   }
 
-  claudeCacheSplit(counters, result["usage"], count);
+  claudeCacheSplit(counters, result["usage"], isCount);
 
   return { counters, covers: "launch" };
 };

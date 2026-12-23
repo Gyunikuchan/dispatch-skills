@@ -88,11 +88,9 @@ export interface Manifest {
   repositoryRoot: string;
   sessionTitle: string;
   createdAt: string;
-  lastUsedAt: string;
-  location: "workspace";
   // canonical PlatformId; absent before host declaration
   host?: string;
-  // verbatim `session init --objective`; absent in older manifests
+  // verbatim `session init --objective`; absent in a legacy manifest
   objective?: string;
   // the increment ID of a session that `session seed-increment` created
   increment?: string;
@@ -457,8 +455,6 @@ export const initSession: (options: InitOptions) => SessionLocation = (
             objective: options.objective,
           }),
           createdAt: instant,
-          lastUsedAt: instant,
-          location: "workspace",
         })
       );
 

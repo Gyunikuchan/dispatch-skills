@@ -4,10 +4,10 @@
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
 
 import type { JsonObject } from "../lib/json.ts";
-import { hasText } from "../lib/json.ts";
+import { hasText, isCount } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session.ts";
-import { count, row, transcriptRows } from "../lib/usage/read.ts";
+import { row, transcriptRows } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
 import {
@@ -87,7 +87,7 @@ const stepCounters = (event: JsonObject): Counters | undefined => {
   const input = tokens?.["input"];
   const output = tokens?.["output"];
 
-  if (!tokens || !count(input) || !count(output)) {
+  if (!tokens || !isCount(input) || !isCount(output)) {
     return undefined;
   }
 
@@ -103,7 +103,7 @@ const stepCounters = (event: JsonObject): Counters | undefined => {
       continue;
     }
 
-    if (!count(value)) {
+    if (!isCount(value)) {
       return undefined;
     }
 

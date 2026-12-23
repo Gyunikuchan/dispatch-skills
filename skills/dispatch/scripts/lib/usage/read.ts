@@ -1,6 +1,6 @@
 import { nodeErrorCode } from "../fs-ext.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
-import { isRecord, parseJson } from "../json.ts";
+import { isCount, isRecord, parseJson } from "../json.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   Counters,
@@ -48,7 +48,7 @@ type Valid = (value: unknown) => value is number;
 export const mapCounters = (
   value: unknown,
   names: FieldMap,
-  valid: Valid = count
+  valid: Valid = isCount
 ): Counters | undefined => {
   const r = row(value);
   const input = r?.[names.input];
@@ -83,7 +83,7 @@ export const cacheSplit = (
   target: Counters,
   short: unknown,
   long: unknown,
-  valid: Valid = count
+  valid: Valid = isCount
 ) => {
   if (
     (short !== undefined && !valid(short)) ||
@@ -340,9 +340,6 @@ export const counter = (value: unknown): value is number =>
 export type Row = JsonObject;
 
 export const row = (v: unknown) => (isRecord(v) ? v : null);
-
-export const count = (v: unknown): v is number =>
-  Number.isSafeInteger(v) && Number(v) >= 0;
 
 const COUNTER_FIELDS: FieldMap = {
   input: "input",

@@ -73,6 +73,8 @@ export interface DirectFieldSpec {
   readonly key: string;
   /** An optional field may stay absent when the required direct fields are given. */
   readonly optional?: true;
+  /** A comma-separated value reads as a list. */
+  readonly list?: true;
 }
 
 export interface TextPayloadSpec {
@@ -89,10 +91,18 @@ export type JsonPayloadSpec = TextPayloadSpec & {
   readonly unreadableHint?: string;
 };
 
+interface DirectValues {
+  [key: string]: string | string[];
+}
+
 type RawSource =
   | { readonly kind: "none" }
-  | { readonly kind: "direct"; readonly value: Record<string, string> }
-  | { readonly kind: "raw"; readonly text: string; readonly origin: string };
+  | { readonly kind: "direct"; readonly value: DirectValues }
+  | {
+      readonly kind: "inline" | "loaded";
+      readonly text: string;
+      readonly origin: string;
+    };
 
 const readFileOrStdin = (
   ctx: PayloadInput,
@@ -231,7 +241,7 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
       );
     }
 
-    const out: Record<string, string> = {};
+    const out: DirectValues = {};
 
     for (const entry of presentDirect) {
       const value = ctx.values[entry.flag];
@@ -244,7 +254,10 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
         );
       }
 
-      out[entry.key] = value;
+      out[entry.key] =
+        entry.list === true
+          ? value.split(",").map((item) => item.trim())
+          : value;
     }
 
     return { kind: "direct", value: out };
@@ -260,7 +273,7 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
     }
 
     return {
-      kind: "raw",
+      kind: "inline",
       text: stripBom(inlineVal),
       origin: `--${spec.inlineFlag}`,
     };
@@ -273,14 +286,14 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
     spec.unreadableHint
   );
 
-  return { kind: "raw", text: loaded.text, origin: loaded.origin };
+  return { kind: "loaded", ...loaded };
 };
 
 /** Reads a non-blank text payload from a positional/flag file path, stdin `-`, or an inline text flag. */
 export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   const resolved = resolveSource(ctx, spec);
 
-  if (resolved.kind !== "raw") {
+  if (resolved.kind === "none" || resolved.kind === "direct") {
     throw new ToolError(
       1,
       "invalid-input",
@@ -300,11 +313,8 @@ export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
   const sourced = resolveSource(ctx, spec);
 
   const resolved =
-    sourced.kind === "raw" &&
-    spec.inlineFlag !== undefined &&
-    sourced.origin === `--${spec.inlineFlag}` &&
-    sourced.text === "-"
-      ? { kind: "raw" as const, ...readFileOrStdin(ctx, "-", spec.label) }
+    sourced.kind === "inline" && sourced.text === "-"
+      ? { kind: "loaded" as const, ...readFileOrStdin(ctx, "-", spec.label) }
       : sourced;
 
   if (resolved.kind === "none") {

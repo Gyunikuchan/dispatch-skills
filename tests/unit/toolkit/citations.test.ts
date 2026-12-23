@@ -223,6 +223,19 @@ test("lintCitations validates governed line references", () => {
   );
 });
 
+test("an L before the line is the same reference", () => {
+  const read = repoReader({ "src/app.ts": "one\ntwo\n" });
+
+  assert.deepEqual(
+    lintCitations("See `src/app.ts:L1` and `src/app.ts:L1-L2`.", read),
+    []
+  );
+  assert.deepEqual(
+    lintCitations("See `src/app.ts:L2-L9`.", read).map((d) => d.message),
+    ["Citation line range 2-9 is out of bounds for src/app.ts (2 lines)"]
+  );
+});
+
 test("citation refusals name the accepted form", () => {
   const defects = lintCitations(
     ["Unsafe: `../secret.ts:1`.", "Missing: `src/missing.ts:1`."].join("\n"),

@@ -2,13 +2,12 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
 import {
   MAX_DESCENDANTS,
   MAX_FILE_BYTES,
-  count,
   counter,
   note,
   readErrorReason,
@@ -704,7 +703,7 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
               if (w4 === 0) {
                 const val = readVarint(s4, c4);
 
-                if (count(val)) {
+                if (isCount(val)) {
                   if (f4 === 2) {
                     input = val;
                   } else if (f4 === 3) {
@@ -757,7 +756,7 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
               // oxlint-disable-next-line unicorn/prefer-number-coercion -- vText is an untrusted protobuf string; parseInt reads its leading digits where Number() would reject the field.
               const num = Number.parseInt(vText, 10);
 
-              if (count(num)) {
+              if (isCount(num)) {
                 lastStepIndex = num;
               }
             }

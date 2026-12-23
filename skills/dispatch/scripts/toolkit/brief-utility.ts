@@ -1,19 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveWriteConcurrency } from "../lib/config.ts";
 import { isNonBlank } from "../lib/json.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   cliPathFor,
   dispatchRulesFor,
+  frictionRequest,
   nextBriefPath,
   publishBrief,
+  readingBudget,
   renderBriefTemplate,
   resolveHost,
   templatesDir,
   writeBrief,
+  RESEARCH_REPLY_LIMIT,
 } from "./brief-shared.ts";
 import { readBriefValues, readGivenBriefValues, TEXT } from "./brief-values.ts";
 import {
@@ -36,14 +38,10 @@ import {
   isDocPath,
   testTouchedPaths,
 } from "./cleanup-scope.ts";
-import {
-  DEFAULT_MAP_BUDGET,
-  DEFAULT_RESEARCH_REPLY_LIMIT,
-  MAP_HARD_LIMIT,
-  readingBudget,
-} from "./domain/context.ts";
+import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { writeConcurrency } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems } from "./output.ts";
@@ -115,6 +113,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     budget,
     dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
+    friction: frictionRequest(ctx, "\n- "),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {
@@ -129,7 +128,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
           ),
         }
       : {
-          replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+          replyLimit: RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
         }),
   };
 
@@ -326,7 +325,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const wave = launchWave(
     ctx.session,
     lanes.manifest,
-    resolveWriteConcurrency(ctx.deps.skillRoot),
+    writeConcurrency(ctx.deps.skillRoot),
     new Date(ctx.deps.clock()).toISOString()
   );
 

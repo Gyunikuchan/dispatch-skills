@@ -5366,29 +5366,33 @@ test("increments are compatible only when each side admits the other and neither
   assert.deepEqual(incompatible(everyone, "I01", ["I02"]), []);
 });
 
-const relations = (joins: string, conflicts: string) => ({
-  "Parallel with": joins,
-  "Conflicts with": conflicts,
-});
+const omitField = (source: string, id: string, field: string) =>
+  source.replace(
+    new RegExp(`(### ${id} [\\s\\S]*?)- ${field}: .*\\n`, "u"),
+    "$1"
+  );
 
-test("a Parallel with that is omitted or malformed makes the pair incompatible, and an omitted Conflicts with reads as none", () => {
-  const design = {
-    increments: [],
-    details: {
-      I01: relations("all", "none"),
-      I02: relations("all", "none"),
-      I03: { "Parallel with": "all" },
-      I04: relations("soon", "none"),
-      I05: relations("all", "all"),
-      I06: { "Parallel safety": "Safe" },
-      I07: relations("I01, I02", "none"),
-    },
-  };
+test("an omitted Parallel with admits no increment, an omitted Conflicts with reads as none, and an unknown increment admits none", () => {
+  const source = designSource([
+    ["I01", "none", "I03", "none"],
+    ["I02", "none", "none", "none"],
+    ["I03", "none", "I01", "none"],
+  ]);
 
+  const parsed = parseDesign(
+    omitField(
+      omitField(source, "I02", "Parallel with"),
+      "I03",
+      "Conflicts with"
+    )
+  );
+
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  const { design } = parsed;
   const incompatible = incompatibleIncrements;
-  const others = ["I02", "I03", "I04", "I05", "I06", "I07"];
 
-  assert.deepEqual(incompatible(design, "I01", others), ["I04", "I05", "I06"]);
+  assert.deepEqual(incompatible(design, "I02", ["I01"]), ["I01"]);
+  assert.deepEqual(incompatible(design, "I01", ["I02", "I03"]), ["I02"]);
   assert.deepEqual(incompatible(design, "I03", ["I01"]), []);
   assert.deepEqual(incompatible(design, "I09", ["I01"]), ["I01"]);
 });

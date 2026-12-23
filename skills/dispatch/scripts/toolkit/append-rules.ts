@@ -1,3 +1,4 @@
+import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
@@ -15,7 +16,6 @@ import {
   stepBackSubject,
 } from "./domain/ids.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
 import { currentTree, isCleanTree } from "./evidence.ts";
 import { approvalChain } from "./gates.ts";
@@ -466,8 +466,8 @@ const checkApproval = (
   const artifacts = artifactKinds(bound).toSorted();
 
   if (
-    stableValue(artifacts) !==
-      stableValue(artifactKinds(approval.data).toSorted()) ||
+    sortedJson(artifacts) !==
+      sortedJson(artifactKinds(approval.data).toSorted()) ||
     artifacts.some(
       (artifact) =>
         !approvalChain(

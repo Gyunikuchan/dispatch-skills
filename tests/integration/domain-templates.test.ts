@@ -6,10 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { lintContextMap } from "../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
-import {
-  parsePlan,
-  selectTaskBrief,
-} from "../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
+import { selectTaskBrief } from "../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   familiesIn,
   qualityBar,
@@ -271,21 +269,21 @@ test("templates: skeletons parse under layered lint", async (t) => {
       assert.deepEqual(defined(parsed.design.increments[0]).behaviour, [
         "Concrete behavior",
       ]);
-      assert.deepEqual(Object.keys(defined(parsed.design.details["I01"])), [
-        "Scope",
-        "Non-scope",
-        "Affected contracts",
-        "Validation",
-        "Rollback boundary",
-        "Parallel with",
-        "Conflicts with",
-        "Grounding leads",
-      ]);
+      assert.deepEqual(
+        Object.keys(defined(parsed.design.increments[0]).contract),
+        [
+          "Scope",
+          "Non-scope",
+          "Affected contracts",
+          "Validation",
+          "Rollback boundary",
+          "Parallel with",
+          "Conflicts with",
+          "Grounding leads",
+        ]
+      );
       assert.ok(!template.includes("Execution Status"));
       assert.ok(template.includes("### AD-<n> — <title>"));
-      assert.ok(
-        !parsed.design.governedText.includes("## Review Findings & Resolutions")
-      );
 
       // Structural damage to the skeleton blocks; presentation notices alone do not.
       const damaged = parseDesign(
@@ -598,9 +596,11 @@ test("templates: skeletons parse under layered lint", async (t) => {
         /Invariants:.*keep deprecated flag/u
       );
       assert.equal(brief.task.tier, "utility");
-      assert.deepEqual(brief.task.generated, [
-        { path: "src/generated.ts", inputs: ["src/edit.ts"] },
-      ]);
+      assert.deepEqual(
+        brief.changes.find((change) => change.path === "src/generated.ts")
+          ?.inputs,
+        ["src/edit.ts"]
+      );
     }
   );
 
@@ -1020,6 +1020,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
       questions: "- Which callers and tests cover the interface?",
       budget: "150 KB of file and command output",
       dispatchRules: "Dispatch-rules section for the explorer role.",
+      friction: "",
       replyLimit: "8,192",
       outputPath: ".scratch/session/work.spec.context.md",
       cliPath: "skills/dispatch/scripts/dispatch.ts",
@@ -1122,6 +1123,7 @@ test("templates: writer brief declares exactly the placeholders the toolkit fill
     "{{criteria}}",
     "{{design}}",
     "{{excerpts}}",
+    "{{friction}}",
     "{{planHash}}",
     "{{planPath}}",
     "{{quality}}",

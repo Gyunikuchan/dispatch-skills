@@ -1,56 +1,52 @@
-import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
-import type { loadConfig } from "../lib/config.ts";
-import { isLevel } from "../lib/level.ts";
-import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
+import type {
+  DispatchConfig,
+  LaunchEntry,
+  Phases,
+} from "../lib/config-types.ts";
 import {
-  resolveLevel,
-  resolveSubagent,
-  resolveUtility,
-} from "../policy/roster.ts";
-import type { CliDeps, Phases } from "./handler.ts";
-import { isCodingTable, isPhaseTable, isUtilityTable } from "./narrow.ts";
+  configProblems,
+  DEFAULT_WRITE_CONCURRENCY,
+  readConfig,
+} from "../lib/config.ts";
+import { isLevel } from "../lib/level.ts";
+import { isPlatformId } from "../lib/platform-registry.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
+import { resolveLevel } from "../policy/roster.ts";
+import type { CliDeps } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
 /** The orchestrator for a recorded host, or null when the value is not a PlatformId. */
 export const orchestratorFor = (host: unknown) =>
   typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
 
-type Config = ReturnType<typeof loadConfig>["config"];
-
 interface HostConfig {
-  config: Config | null;
+  config: DispatchConfig | null;
   warnings: string[];
 }
 
 /**
  * The validated config: an existing file that is unreadable, unparseable or invalid refuses `config-invalid`; no file at all gives a null config and a warning that names the tried paths.
  */
-const loadValidated = (configRoot: string) => {
-  const loaded = loadCandidateConfig(configRoot);
+const loadValidated = (configRoot: string): HostConfig => {
+  const file = readConfig(configRoot);
 
-  if (!loaded.ok) {
-    if (loaded.path !== null) {
-      throw new ToolError(2, "config-invalid", loaded.message);
-    }
-
-    return { config: null, warnings: [loaded.message] };
+  if (file.state === "ok") {
+    return { config: file.config, warnings: [] };
   }
 
-  const problems = validateConfig(loaded.config);
-
-  if (problems.length > 0) {
-    throw new ToolError(2, "config-invalid", problems.join(" "));
+  if (file.state === "absent") {
+    return { config: null, warnings: [file.message] };
   }
 
-  return { config: loaded.config, warnings: [] };
+  throw new ToolError(2, "config-invalid", configProblems(file).join(" "));
 };
 
 /** The validated config for a worker render, read once before the render's first side effect; no detected host gives a null config. */
 export const readHostConfig = (
   skillRoot: string,
-  host: string | undefined
+  host: PlatformId | undefined
 ): HostConfig =>
-  host === undefined || host === ""
+  host === undefined
     ? { config: null, warnings: [] }
     : loadValidated(skillRoot);
 
@@ -59,31 +55,23 @@ export const configRootOf = (deps: Pick<CliDeps, "configRoot" | "skillRoot">) =>
   deps.configRoot ?? deps.skillRoot;
 
 /** The review policies that gate plan approval and code review; an absent config gives none, so every gate stays required. */
-export const loadPhases = (configRoot: string): Phases => {
-  const phases: unknown = loadValidated(configRoot).config?.["phases"];
+export const loadPhases = (configRoot: string): Phases =>
+  loadValidated(configRoot).config?.phases ?? {};
 
-  return isPhaseTable(phases) ? phases : {};
+/** The config's `write-concurrency`; an unusable config gives the default, and `doctor` reports its fault. */
+export const writeConcurrency = (skillRoot: string) => {
+  const file = readConfig(skillRoot);
+
+  return file.state === "ok"
+    ? file.config.writeConcurrency
+    : DEFAULT_WRITE_CONCURRENCY;
 };
 
-/** Every resolvable utility entry, keyed by canonical platform. */
-export const utilityEntries = (config: Config) => {
-  const section = config["utility"];
-
-  return resolveUtility(isUtilityTable(section) ? section : {});
-};
-
-/** Explorer, test-cleanup and writer utility entry; undefined when the host or config does not resolve. */
-export const utilityEntry = (
-  config: Config | null,
-  host: string | undefined
-) => {
-  if (config === null || host === undefined || host === "") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and entry branches.
-    return undefined;
-  }
-
-  return utilityEntries(config)[normalizePlatform(host)];
-};
+/** A tier entry with the launch line that the host follows. */
+export const withLaunch = <T extends LaunchEntry>(entry: T) => ({
+  ...entry,
+  launchAs: launchLine(entry.models, entry.effort),
+});
 
 /** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
 export const launchLine = (
@@ -114,25 +102,12 @@ export const summaryLaunch = (
 /** The host's `coding` launch line at `level`; undefined when the config, host or level entry does not resolve. */
 export const codingLaunchAt = (
   configRoot: string,
-  host: string,
+  host: PlatformId,
   level: unknown
 ) => {
-  const section: unknown = loadValidated(configRoot).config?.["coding"];
-
-  const levels = isCodingTable(section)
-    ? Object.entries(section).find(
-        ([platform]) => normalizePlatform(platform) === normalizePlatform(host)
-      )?.[1]
+  const entry = isLevel(level)
+    ? resolveLevel(loadValidated(configRoot).config?.coding[host], level)
     : undefined;
 
-  const entry = isLevel(level) ? resolveLevel(levels, level) : undefined;
-
-  if (entry === undefined) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and launch branches.
-    return undefined;
-  }
-
-  const { models, effort } = resolveSubagent(entry);
-
-  return launchLine(models, effort);
+  return entry && withLaunch(entry).launchAs;
 };

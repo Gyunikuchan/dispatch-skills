@@ -801,6 +801,7 @@ test("each platform's stdout names the session whose store holds the launch", ()
     readDb: opencodeDb("o-sess-1", () => ({
       messages: [
         {
+          sessionId: "ses_0",
           depth: 0,
           createdMs: startMs + 1000,
           model: "opencode-go/m1",

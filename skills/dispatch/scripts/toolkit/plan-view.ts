@@ -4,9 +4,9 @@ import path from "node:path";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
-import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
+import { parsePlan } from "./domain/plan-parse.ts";
+import { selectTaskBrief } from "./domain/plan-views.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
@@ -109,46 +109,15 @@ const selection = (plan: ParsedPlan, id: string) => {
 };
 
 export const ownedPaths = (plan: ParsedPlan, id: string) =>
-  selection(plan, id).changes.map((c) => c.path);
+  selection(plan, id).task.paths;
 
-type PlanValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | PlanValue[]
-  | { [key: string]: PlanValue };
-
-// Plan data is JSON-shaped, so a leaf outside the JSON types is an absent field.
-const stripPositions = (value: unknown): PlanValue => {
-  if (Array.isArray(value)) {
-    return value.map(stripPositions);
-  }
-
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(
-          ([key]) =>
-            key !== "line" && key !== "reviews" && !/Lines?$/u.test(key)
-        )
-        .map(([key, item]) => [key, stripPositions(item)])
-    );
-  }
-
-  return value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-    ? value
-    : undefined;
-};
-
+/** The task's identity: its parsed content without the authored text and its place, so moved or reformatted lines keep it. */
 export const taskSection = (plan: ParsedPlan, id: string) => {
-  const { task, changes, criteria } = selection(plan, id);
+  const content = JSON.stringify(selection(plan, id), (key, value: unknown) =>
+    key === "line" || key === "source" ? undefined : value
+  );
 
-  return `sha256:${sha256(stableValue(stripPositions({ task, changes, criteria })))}`;
+  return `sha256:${sha256(content)}`;
 };
 
 // `*`, a `?` before the end of its token, a brace or square bracket with path text before its opening or after its closing, or a parenthesis next to a slash inside a path; a pair that only wraps a path is punctuation.

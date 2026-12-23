@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
-import { isRecord, parseJson } from "../../lib/json.ts";
+import { isCount, isRecord, parseJson } from "../../lib/json.ts";
 import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
@@ -64,9 +64,6 @@ type SavedSession = Omit<VoiceSession, "baseline"> & {
   baseline?: unknown;
   openLaunch?: unknown;
 };
-
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 0;
 
 const isSavedPlace = (value: unknown): value is SavedPlace =>
   isRecord(value) &&

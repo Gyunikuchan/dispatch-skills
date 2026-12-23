@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
-import { loadCandidateConfig } from "../lib/config.ts";
+import { readConfig } from "../lib/config.ts";
 import { sha256 } from "../lib/hash.ts";
 import {
   generateSkillHashes,
@@ -93,23 +93,17 @@ export const hostThreadOf = (
 
 // One config load yields the flag and the captured config; no config file means disabled with an empty config.
 const readDiagnosticsConfig = (skillRoot: string) => {
-  const loaded = loadCandidateConfig(skillRoot);
+  const file = readConfig(skillRoot);
 
-  if (!loaded.ok) {
-    if (loaded.path === null) {
-      return { enabled: false, config: {} };
-    }
-
-    throw new ToolError(2, "config-invalid", loaded.message);
+  if (file.state === "absent") {
+    return { enabled: false, source: {} };
   }
 
-  const value = loaded.config["diagnostics"];
-
-  if (value !== undefined && typeof value !== "boolean") {
-    throw new ToolError(2, "config-invalid", "diagnostics must be a boolean");
+  if (file.state === "unreadable") {
+    throw new ToolError(2, "config-invalid", file.message);
   }
 
-  return { enabled: value === true, config: loaded.config };
+  return { enabled: file.config.diagnostics, source: file.source };
 };
 
 export const diagnosticsEnabled = (skillRoot: string) =>
@@ -203,7 +197,7 @@ export const observeTool = (
   | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
   | undefined =>
   contained(() => {
-    const { enabled, config } = readDiagnosticsConfig(deps.skillRoot);
+    const { enabled, source: tables } = readDiagnosticsConfig(deps.skillRoot);
 
     if (!enabled) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.
@@ -238,7 +232,7 @@ export const observeTool = (
     const ref = crypto.randomUUID();
     const rowKey = captureKey(ref);
     facts.capture = { state: "opened", start: started };
-    facts.config = config;
+    facts.config = tables;
 
     contained(() => {
       const version = readVersion(deps.skillRoot);

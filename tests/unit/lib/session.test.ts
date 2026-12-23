@@ -77,8 +77,6 @@ const manifestFor = (name: string, sessionId: string): Manifest => ({
   repositoryRoot: "/repo",
   sessionTitle: "demo",
   createdAt: now.toISOString(),
-  lastUsedAt: now.toISOString(),
-  location: "workspace",
 });
 
 const refusalOf = (action: () => unknown) => {
@@ -128,7 +126,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
   assert.equal(created.reused, false);
   const dir = created.path;
   assert.equal(path.basename(dir), "20260929T1754Z-demo");
-  assert.equal(readManifest(dir).location, "workspace");
+  assert.equal(readManifest(dir).sessionTitle, "demo");
   assert.deepEqual(
     initSession({
       repositoryRoot: root,

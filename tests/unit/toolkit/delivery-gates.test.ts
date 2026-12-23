@@ -3,16 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { Phases } from "../../../skills/dispatch/scripts/lib/config-types.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import type { LevelMap } from "../../../skills/dispatch/scripts/lib/level.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import type { LevelMap } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
   deliveryGates,
   deliveryReadiness,
 } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import type { Phases } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   currentHashes,
   foldLedger,
@@ -206,6 +206,7 @@ const must = (
   proposedFix: "Bound the writes",
   sources: ["reviewer"],
   scope: "in",
+  origin: "original",
   ...extra,
 });
 

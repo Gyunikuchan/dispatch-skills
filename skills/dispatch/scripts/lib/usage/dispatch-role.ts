@@ -1,3 +1,4 @@
+import { escapeRegExp } from "../escape-regexp.ts";
 import { sha256 } from "../hash.ts";
 
 // SECTION: Launch roles
@@ -28,9 +29,6 @@ export const launchDigest = (relativePath: string) =>
 // A sentence mark (`.`, `:`, `;`, `!`, `?`) directly before a token end is not part of the path.
 const TOKEN_END = "\\s\"'`<>|,()";
 
-const escapePattern = (text: string) =>
-  text.replaceAll(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
-
 /** The launch records of one session and the folder name its briefs sit under. */
 export interface LaunchScope {
   sessionName: string;
@@ -47,7 +45,7 @@ export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
 
   // NOTE: A bound design path is canonical, so lower case on a case-insensitive OS; the flag matches the folder name either way, and the digest still reads the path as written.
   const pattern = new RegExp(
-    `(?<![\\w.-])${escapePattern(scope.sessionName)}/([^${TOKEN_END}]*?\\.md)(?![^${TOKEN_END}.:;!?]|[.:;!?][^${TOKEN_END}])`,
+    `(?<![\\w.-])${escapeRegExp(scope.sessionName)}/([^${TOKEN_END}]*?\\.md)(?![^${TOKEN_END}.:;!?]|[.:;!?][^${TOKEN_END}])`,
     "giu"
   );
 

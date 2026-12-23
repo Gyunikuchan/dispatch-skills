@@ -834,6 +834,29 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
   }
 });
 
+test("report complete returns the refused-note warning of the render", async () => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    await completeFixture(f);
+    fs.writeFileSync(
+      path.join(f.session, ".state", "retro.json"),
+      '[{"id":"readme","component":"README.md"}]\n'
+    );
+    const completed = await invoke(f, "report", "complete");
+    assert.equal(completed.exit, 0, completed.output.summary);
+    const warning = defined(warningOf(completed.output));
+
+    const rendered = await invoke(f, "diagnostics", "render");
+    assert.equal(rendered.exit, 0, rendered.output.summary);
+    assert.equal(warning, warningOf(rendered.output));
+    assert.ok(warning.includes("readme (unknown component)"), warning);
+  } finally {
+    f.cleanup();
+  }
+});
+
 /** `report complete` returns no diagnostics rules; the host and child-orchestrator briefs carry them. */
 const checkCompleteCarriesNoRules = async (diagnostics: boolean) => {
   const f = await fixture(1);
@@ -891,6 +914,7 @@ test("json write: diagnostics disabled leaves an existing diagnostics.json untou
 
 test("report render maps invalid or unreadable config to config-invalid", async () => {
   const f = await fixture();
+  f.deps.configRoot = f.skillRoot;
 
   try {
     // Malformed JSON and type errors

@@ -18,7 +18,7 @@ import {
   parseReviewSubject,
 } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
-import { parseGlance } from "./domain/plan.ts";
+import { parseGlance } from "./domain/plan-parse.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {

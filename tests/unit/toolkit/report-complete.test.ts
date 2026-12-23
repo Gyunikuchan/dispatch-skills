@@ -4,11 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { sortedJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import {
   currentHashes,
   foldLedger,
@@ -210,7 +210,7 @@ const evidence = async (
 
   const digest = crypto
     .createHash("sha256")
-    .update(stableValue(data))
+    .update(sortedJson(data))
     .digest("hex");
 
   const evidencePath = `.state/evidence/${digest}.json`;

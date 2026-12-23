@@ -20,9 +20,8 @@ export type FindingOrigin = "original" | "fix-induced" | "unknown";
 export interface Finding {
   id: string;
   severity: Severity;
-  /** Reviewer rating; absent on findings stored before the two-dimension format. */
-  impact?: Impact;
-  trigger?: Trigger;
+  impact: Impact;
+  trigger: Trigger;
   category: string;
   locus: string;
   defect: string;
@@ -32,8 +31,8 @@ export interface Finding {
   dupOf?: string;
   /** Sanitized reviewer tag kept when the category is `uncategorized`. */
   originalTag?: string;
-  /** Whether an earlier fix caused the defect; absent on findings stored before origin existed. */
-  origin?: FindingOrigin;
+  /** Whether an earlier fix caused the defect. */
+  origin: FindingOrigin;
   /** Other distinct proposed fixes from merged duplicates, in source order; absent when none. */
   alternateFixes?: readonly string[];
   /** Tags of merged duplicates (`originalTag`, else the known tag before `spec` folds into `intent`), distinct, in source order, never the survivor's own; absent when none. */
@@ -43,7 +42,10 @@ export interface Finding {
 }
 
 /** A parsed finding before the round assigns its id. */
-export type DraftFinding = Omit<Finding, "id" | "dupOf">;
+/** A finding of one reply; the round decides an origin that the reviewer left out. */
+export type DraftFinding = Omit<Finding, "id" | "dupOf" | "origin"> & {
+  origin?: FindingOrigin;
+};
 
 /** Why a round after round 1 ran; precedence order, highest first. */
 export const ROUND_CAUSES = [
@@ -96,60 +98,68 @@ export type EvidenceClass = "check" | "review" | "inspect";
 export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
   evidence === "review" || evidence === "inspect";
 
-export type ChangeAction = "NEW" | "MODIFY" | "DELETE" | "GENERATED";
+export const CHANGE_ACTIONS = ["NEW", "MODIFY", "DELETE", "GENERATED"] as const;
+
+export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
 
 export interface PlanCriterion {
-  satisfies?: readonly string[];
   id: string;
   title: string;
   line: number;
+  satisfies: readonly string[];
   evidence: EvidenceClass | null;
-  review: string | null;
-  /** Every `Review:` line in order; `review` keeps the last. */
-  reviews: string[];
+  /** Every `Review:` line in order. */
+  reviews: readonly string[];
   enforcementInfeasibility: string | null;
+  /** The reason no single task owns the criterion; null when a task does. */
+  integration: string | null;
+  /** The authored criterion line and the fields beneath it. */
+  source: string;
 }
 
 export interface PlanChange {
   action: ChangeAction;
   path: string;
+  /** The task whose section lists the change. */
+  task: string;
   note: string;
+  /** The generator and the paths it reads; only a [GENERATED] change has them. */
   command: string | null;
+  inputs: readonly string[];
   line: number;
 }
 
 /** Launch tier of a task's writer; an undeclared task runs on `coding`. */
 export type TaskTier = "coding" | "utility";
 
-/** One Task Map row joined to an H3 task; `line` remains the H3 source line. */
-export interface PlanTask {
+/** What a `### T<n>` section of `## Proposed Changes` states about its task. */
+export interface TaskSection {
   id: string;
   title: string;
-  summary: string;
+  /** The line of the section heading. */
+  line: number;
   behaviour: readonly string[];
-  /** Task-specific instructions for its writer; absent in older serialized plans. */
-  constraints?: readonly string[];
+  /** Task-specific instructions for its writer. */
+  constraints: readonly string[];
   /** Declared `Tier:`; omitted when the task declares none. */
   tier?: TaskTier;
-  line: number;
-  prerequisites: readonly string[];
-  criteria: readonly string[];
-  paths: readonly string[];
-  generated: readonly { path: string; inputs: readonly string[] }[];
   /** `Overlap: <path> — <reason>` justifications for paths shared with an unordered task. */
-  overlaps: readonly { path: string; reason: string }[];
+  overlaps: readonly { path: string; reason: string; line: number }[];
+  paths: readonly string[];
+  /** The authored section. */
+  source: string;
 }
 
-/** A write path shared by tasks with no transitive `Requires` path between them and no `Overlap:` justification. */
-export interface PlanWarning {
-  kind: "overlap";
-  tasks: readonly string[];
-  path: string;
+/** A task section joined to its Task Map row. */
+export interface PlanTask extends TaskSection {
+  summary: string;
+  prerequisites: readonly string[];
+  criteria: readonly string[];
+  row: { line: number; source: string };
 }
 
 export interface Glance {
   what: string;
-  how: string;
   visuals: string;
 }
 
@@ -157,26 +167,21 @@ export interface ParsedPlan {
   title: string | null;
   box: Readonly<Record<string, string>>;
   glance: Glance | null;
-  keyDecisions: readonly string[];
   criteria: readonly PlanCriterion[];
   /** Plan-ordered task graph; `changes` is its flattened aggregate. */
   tasks: readonly PlanTask[];
   changes: readonly PlanChange[];
-  verification: {
-    manual: readonly string[];
-  };
   /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */
   checks: readonly string[];
   /** Plan-level test entry points that criteria verify through. */
   seams: readonly string[];
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
-  warnings: readonly PlanWarning[];
   traceability: Readonly<Record<string, string>> | null;
-  /** Source with only `## Review Findings & Resolutions` excluded; the caller hashes it. */
-  governedText: string;
   /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
+  /** The authored header and delimiter rows of the Task Map. */
+  taskMapHead: string;
 }
 
 // SECTION: Design
@@ -187,16 +192,17 @@ export interface DesignIncrement {
   behaviour: readonly string[];
   prerequisites: readonly string[];
   paths: readonly string[];
+  /** The REQs of the Approach bullets that name the increment and of its Scope, in number order. */
+  requirements: readonly string[];
+  parallelWith: "all" | readonly string[];
+  conflictsWith: readonly string[];
+  /** Every authored contract field, in order; the design template's spelling names a known field. */
+  contract: Readonly<Record<string, string>>;
 }
 
 export interface ParsedDesign {
-  approachRequirements?: readonly string[];
-  title: string | null;
-  box: Readonly<Record<string, string>>;
+  approachRequirements: readonly string[];
   increments: readonly DesignIncrement[];
-  details: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  /** Source without `## Review Findings & Resolutions`; the caller hashes it. */
-  governedText: string;
 }
 
 // SECTION: Review recovery

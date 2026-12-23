@@ -588,6 +588,22 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
+  test("readJsonPayload splits a list flag at its commas", () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      assert.deepEqual(
+        readJsonPayload(makeContext(f, [], { affects: "T1, T2" }), {
+          direct: [{ flag: "affects", key: "affects", list: true }],
+          label: "fields",
+        }),
+        { affects: ["T1", "T2"] }
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("readJsonPayload leaves an optional direct field absent, reads it when given, and still requires the others", () => {
     const f = sessionFixture({ memory: true });
 

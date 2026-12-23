@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
+import type { PhasePolicy } from "../lib/config-types.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
-import type { PhasePolicy } from "../policy/roster.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { storedPath } from "./contained-path.ts";
@@ -10,7 +10,7 @@ import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { isGitObjectId } from "./domain/ids.ts";
-import { specApproval, specStatusLine } from "./domain/spec.ts";
+import { specApproval, splitSpecStatus } from "./domain/spec.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -380,7 +380,7 @@ export const statusReport = async (
     specPath !== undefined &&
       confirm?.quote !== undefined &&
       confirm.data.spec === current.spec &&
-      specStatusLine(bytes.spec ?? "")?.includes(
+      splitSpecStatus(bytes.spec ?? "")?.status.includes(
         specApproval(confirm.quote)
       ) !== true &&
       `spec-status-pending: ${specPath} Status line lacks the confirmed quote; rerun lint run ${specPath} --confirm "${confirm.quote}"`,

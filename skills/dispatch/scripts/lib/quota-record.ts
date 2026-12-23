@@ -2,7 +2,7 @@
 
 import { isSlotSkipClass } from "./failure-class.ts";
 import type { SlotSkipClass } from "./failure-class.ts";
-import { isRecord } from "./json.ts";
+import { isCount, isRecord } from "./json.ts";
 
 export interface QuotaKey {
   platform: string;
@@ -79,9 +79,6 @@ const isKeyShape = (value: unknown): value is QuotaKey =>
 const safeInt = (value: unknown): value is number =>
   Number.isSafeInteger(value);
 
-const isTime = (value: unknown): value is number =>
-  safeInt(value) && value >= 0;
-
 /** A schema-2 generation marker for exactly `key`. */
 export const isQuotaGeneration = (
   value: unknown,
@@ -105,7 +102,7 @@ export const isQuotaObservation = (
   "bucket" in value &&
   value.bucket === bucket &&
   "observedAt" in value &&
-  isTime(value.observedAt);
+  isCount(value.observedAt);
 
 export const isEmptyOutputRecord = (
   value: unknown,
@@ -119,7 +116,7 @@ export const isEmptyOutputRecord = (
   value["platform"] === key.platform &&
   value["model"] === key.model &&
   value["seq"] === seq &&
-  isTime(value["observedAt"]);
+  isCount(value["observedAt"]);
 
 export const isDeadCliRecord = (
   value: unknown,

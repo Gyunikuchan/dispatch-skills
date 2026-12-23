@@ -4,7 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  isRecord,
+  sortedJson,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
@@ -36,10 +39,10 @@ import type {
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   defined,
@@ -656,7 +659,7 @@ const hostTest_evidence = async (
 
   const digest = crypto
     .createHash("sha256")
-    .update(stableValue(data))
+    .update(sortedJson(data))
     .digest("hex");
 
   const evidencePath = `.state/evidence/${digest}.json`;
@@ -1279,6 +1282,8 @@ const retroWarningCases = [
     },
     kind: "map",
     warning: "grounding",
+    // The refused-note text and the missing-grounding text together.
+    maxBytes: 350,
   },
   {
     name: "map with accepted grounding",
@@ -1297,7 +1302,13 @@ const retroWarningCases = [
 ];
 
 test("retro warning handles malformed, missing-grounding and clean retros", async () => {
-  for (const { name, setup, kind, warning } of retroWarningCases) {
+  for (const {
+    name,
+    setup,
+    kind,
+    warning,
+    maxBytes = 240,
+  } of retroWarningCases) {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -1351,13 +1362,116 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
               : "grounding-<phase>"
           )
         );
-        assert.ok(Buffer.byteLength(defined(value.warning)) <= 240);
+        assert.ok(Buffer.byteLength(defined(value.warning)) <= maxBytes);
         assert.ok(output.summary.includes(defined(value.warning)));
       }
     } finally {
       f.cleanup();
     }
   }
+});
+
+/** `diagnostics render` on `notes`, after a map explorer brief. */
+const renderedRetroWarning = async (notes: readonly unknown[]) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.skillRoot = path.join(f.root, "skill");
+    writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
+      diagnostics: true,
+    });
+    writeJson(path.join(f.session, ".state", "retro.json"), notes);
+    writeJson(
+      path.join(
+        f.session,
+        ".state",
+        "results",
+        "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+      ),
+      { kind: "map" }
+    );
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    const output = f.output();
+    assert.equal(output.ok, true);
+
+    const { warning } = readJson(
+      defined(output.path),
+      withFields({ warning: optional(text) })
+    );
+
+    assert.ok(output.summary.includes(warning ?? ""));
+
+    return warning;
+  } finally {
+    f.cleanup();
+  }
+};
+
+const retroNote = (id: string, fields: Record<string, string> = {}) => ({
+  ...groundingItem,
+  id,
+  ...fields,
+});
+
+test("diagnostics render names each refused note with its reason and accepted form", async () => {
+  const accepted = Array.from({ length: 14 }, (_, i) => retroNote(`ok-${i}`));
+
+  const warning = defined(
+    await renderedRetroWarning([
+      groundingItem,
+      retroNote("ok-0"),
+      retroNote("ok-0"),
+      retroNote("bad id"),
+      retroNote("readme", { component: "README.md" }),
+      retroNote("vibes", { category: "vibes" }),
+      retroNote("blank", { evidence: "" }),
+      ...accepted,
+    ])
+  );
+
+  for (const part of [
+    "ok-0 (duplicate id)",
+    "duplicate id: each id used once",
+    "note 4 (invalid id)",
+    "invalid id: 1-48 letters, digits, _ or -, no UUID or long hex string",
+    "readme (unknown component)",
+    "unknown component: a shipped Dispatch file",
+    "vibes (unknown category)",
+    "unknown category: correctness, token-economy,",
+    "blank (invalid text)",
+    "invalid text: evidence, impact and proposedFix",
+    "ok-13 (over cap)",
+    "over cap: at most 20 notes",
+    "Fix .state/retro.json, then run diagnostics render.",
+  ]) {
+    assert.ok(warning.includes(part), `${part}: ${warning}`);
+  }
+
+  assert.ok(!warning.includes("grounding-<phase>"), warning);
+  assert.equal(await renderedRetroWarning([groundingItem]), undefined);
+});
+
+test("diagnostics render bounds the refused-note warning and repeats no refused value", async () => {
+  const warning = defined(
+    await renderedRetroWarning(
+      Array.from({ length: 20 }, (_, i) =>
+        retroNote(`${"x".repeat(46)}${i + 10}`, {
+          component: "src/private-component.ts",
+          category: "private-category",
+          evidence: "https://private.invalid/evidence",
+        })
+      )
+    )
+  );
+
+  assert.equal(warning.split("(unknown component)").length - 1, 8, warning);
+  assert.ok(warning.includes("+12 more"), warning);
+  assert.ok(warning.includes("grounding-<phase>"), warning);
+  assert.ok(Buffer.byteLength(warning) <= SUMMARY_MAX_BYTES, warning);
+  assert.doesNotMatch(warning, /private/u);
 });
 
 test("subagent-1 alias numbers the first subagent independently of the host alias", () => {

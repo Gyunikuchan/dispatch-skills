@@ -1,17 +1,13 @@
 import { TABLES } from "../../lib/config.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
-import { isNonBlank, isRecord as record } from "../../lib/json.ts";
+import { isNonBlank, isRecord as record, isCount } from "../../lib/json.ts";
 import { LEVELS } from "../../lib/level.ts";
 import { isIsoDate, pricingProblems } from "../../lib/pricing.ts";
 import { validSessionId } from "../../lib/session.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
-import {
-  baseCounters,
-  count as safeCount,
-  hasUsageTokens,
-} from "../../lib/usage/read.ts";
+import { baseCounters, hasUsageTokens } from "../../lib/usage/read.ts";
 import {
   addCounters,
   BANDS,
@@ -285,9 +281,9 @@ const evidenceOf = (value: unknown) =>
     ? evidenceDetails(value, value["billing"])
     : undefined;
 
-const count = (v: unknown) => (safeCount(v) ? v : undefined);
+const count = (v: unknown) => (isCount(v) ? v : undefined);
 
-const positiveCount = (v: unknown) => (safeCount(v) && v > 0 ? v : undefined);
+const positiveCount = (v: unknown) => (isCount(v) && v > 0 ? v : undefined);
 
 const millis = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0
@@ -603,35 +599,44 @@ export const measured = (i: InvocationFacts) =>
 export const retroObservations = (value: unknown) => {
   const rejectedBy: Partial<Record<RetroRejection, number>> = {};
 
+  /** One entry per refused note, in input order; `position` counts from 1. */
+  const rejections: {
+    position: number;
+    id?: string;
+    reason: RetroRejection;
+  }[] = [];
+
   if (!Array.isArray(value)) {
-    return { state: "invalid", values: [], rejected: 0, rejectedBy };
+    return {
+      state: "invalid",
+      values: [],
+      rejected: 0,
+      rejectedBy,
+      rejections,
+    };
   }
 
   const items = list(value);
   const values: RetroObservation[] = [];
-  let rejected = 0;
 
-  const reject = (reason: RetroRejection, n = 1) => {
-    rejected += n;
-    rejectedBy[reason] = (rejectedBy[reason] ?? 0) + n;
-  };
-
-  const overCap = items.length - DIAGNOSTIC_LIMITS.observations;
-
-  if (overCap > 0) {
-    reject("over cap", overCap);
-  }
-
-  for (const item of items.slice(0, DIAGNOSTIC_LIMITS.observations)) {
+  for (const [index, item] of items.entries()) {
     const row = record(item) ? item : {};
     const id = match(ID)(row["id"]);
+
+    const reject = (reason: RetroRejection) => {
+      rejections.push({ position: index + 1, ...opt("id", id), reason });
+      rejectedBy[reason] = (rejectedBy[reason] ?? 0) + 1;
+    };
+
     const component = componentOf(row["component"]);
     const category = categoryOf(row["category"]);
     const evidence = safeText(row["evidence"]);
     const impact = safeText(row["impact"]);
     const proposedFix = safeText(row["proposedFix"]);
 
-    if (id === undefined) {
+    if (index >= DIAGNOSTIC_LIMITS.observations) {
+      reject("over cap");
+    } else if (id === undefined) {
       reject("invalid id");
     } else if (values.some((v) => v.id === id)) {
       reject("duplicate id");
@@ -653,8 +658,9 @@ export const retroObservations = (value: unknown) => {
   return {
     state: items.length ? "collected" : "empty",
     values,
-    rejected,
+    rejected: rejections.length,
     rejectedBy,
+    rejections,
   };
 };
 
@@ -711,7 +717,7 @@ const configValue = (v: unknown, depth: number): JsonValue => {
 };
 
 const isLifecycleMs = (x: unknown): x is number =>
-  Number.isSafeInteger(x) && Number(x) >= 0 && Number(x) <= 2_147_483_647;
+  isCount(x) && x <= 2_147_483_647;
 
 /** Exact-shape rows only; invalid rows are dropped rather than clamped into success, and each step appears once. */
 const lifecycleOf = (v: unknown) => {
@@ -1289,9 +1295,9 @@ const recoverySelectionDetails = (value: JsonObject) => {
     review === "code-integration" &&
     typeof targetHash === "string" &&
     /^[0-9a-f]{64}$/u.test(targetHash) &&
-    safeCount(round) &&
+    isCount(round) &&
     round >= 1 &&
-    safeCount(generation) &&
+    isCount(generation) &&
     generation >= 1;
 
   return valid
@@ -1316,7 +1322,7 @@ const recoveryExecutionDetails = (
   for (const key of ["reused", "launched", "unresolved"] as const) {
     const n = value[key];
 
-    if (safeCount(n) && n <= 1_000_000) {
+    if (isCount(n) && n <= 1_000_000) {
       result[key] = n;
     }
   }

@@ -1,10 +1,9 @@
 import path from "node:path";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import {
   cacheSplit,
-  count,
   counter,
   mapCounters,
   note,
@@ -420,7 +419,7 @@ export const claudeCacheSplit = (
 /** Keeps a cache-write split that adds up to the entry's own total; a split of another total is not its own. */
 export const ownCacheSplit = (part: Counters, usage: unknown) => {
   const probe = { ...part };
-  claudeCacheSplit(probe, usage, count);
+  claudeCacheSplit(probe, usage, isCount);
 
   if (
     (probe.cacheWrite5m ?? 0) + (probe.cacheWrite1h ?? 0) ===

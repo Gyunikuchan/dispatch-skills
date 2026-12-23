@@ -1,3 +1,4 @@
+import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { insertLedgerRows, writeDb } from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
@@ -11,7 +12,6 @@ import {
   isLiteNoteKey,
 } from "./domain/fix-review-lite.ts";
 import { CLEANUP_KEY } from "./domain/ids.ts";
-import { stableValue } from "./domain/stable-value.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
@@ -117,7 +117,7 @@ const prepareRecord = (
 
   if (existing) {
     const content = ({ kind, by, quote, data }: RecordInput) =>
-      stableValue({
+      sortedJson({
         kind,
         by,
         ...(quote !== undefined && { quote }),

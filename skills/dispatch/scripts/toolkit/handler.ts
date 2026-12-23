@@ -1,12 +1,13 @@
-import type { PlatformId } from "../lib/platform-registry.ts";
 // Handler contract shared by `cli.ts` and every action module: a type-only leaf, so handlers depend on
 // the contract and not on the dispatch hub that imports them.
+import type { Phases } from "../lib/config-types.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import type { HostUsageFs } from "../lib/usage/rows.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import type { DelegateRequest, ModeId, RunResult } from "../platforms/types.ts";
-import type { Orchestrator, PhasePolicy } from "../policy/roster.ts";
+import type { Orchestrator } from "../policy/roster.ts";
 import type { DiagnosticEvent } from "./domain/diagnostics-types.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import type { GitDeps } from "./git.ts";
@@ -30,18 +31,13 @@ export interface HandlerResult {
   recoverySelection?: RecoverySelection;
 }
 
-/** The review policies of the validated config; an absent config or an omitted phase leaves its gates required. */
-export type Phases = Readonly<{
-  "plan-review"?: PhasePolicy;
-  "code-review"?: PhasePolicy;
-}>;
-
 export interface HandlerContext {
   session: string;
   manifest: Manifest;
   args: string[];
   values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   deps: CliDeps;
+  /** The review policies of the validated config; an absent config or an omitted phase leaves its gates required. */
   phases: Phases;
 }
 

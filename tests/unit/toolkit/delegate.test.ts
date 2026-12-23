@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
@@ -73,7 +73,7 @@ const fixture = (native = false) => {
       reasoning: {
         codex: {
           nativeSubagentsOnly: native,
-          targets: [{ medium: { model: "answer" } }],
+          targets: [{ medium: { model: "answer", effort: "high" } }],
         },
       },
     })
@@ -401,7 +401,7 @@ test("delegate run promotes native replies before publishing answers", async () 
     assert.equal(pending.exit, 4);
     assert.equal(pending.output.reason, "native-pending");
     assert.ok(
-      pending.output.summary.includes("launch: model answer, no effort set")
+      pending.output.summary.includes("launch: model answer, effort high")
     );
     const native = pending.value.native?.[0];
     assert.ok(native);
@@ -439,6 +439,7 @@ test("delegate run promotes native replies before publishing answers", async () 
       slot: "codex[0]",
       platform: "codex",
       model: "answer",
+      effort: "high",
       native: true,
     });
     assert.deepEqual(
@@ -619,7 +620,6 @@ test("delegate run attributes reserve and cross-platform native answers to their
             ...(native
               ? {
                   codex: {
-                    nativeSubagentsOnly: true,
                     targets: [{ medium: { model: "reserve" } }],
                   },
                 }
@@ -716,7 +716,7 @@ test("delegate run drops the deadline sentence from a native-only slot prompt an
           claude: { targets: [{ medium: { model: "cli" } }] },
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native" } }],
+            targets: [{ medium: { model: "native", effort: "high" } }],
           },
         },
       })
@@ -757,7 +757,7 @@ const nativeExclusionFixture = () => {
         codex: { targets: [{ medium: { model: "answer" } }] },
         copilot: {
           nativeSubagentsOnly: true,
-          targets: [{ medium: { model: "native" } }],
+          targets: [{ medium: { model: "native", effort: "high" } }],
         },
       },
     })
@@ -791,7 +791,7 @@ test("delegate summary reports underfill for native-only platforms excluded for 
         reasoning: {
           copilot: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: "native" } }],
+            targets: [{ medium: { model: "native", effort: "high" } }],
           },
         },
       })
@@ -944,7 +944,7 @@ test("host native failures persist reports in failed saves", async () => {
                 claude: { targets: [{ medium: { model: "target" } }] },
                 codex: {
                   nativeSubagentsOnly: true,
-                  targets: [{ medium: { model: "reserve" } }],
+                  targets: [{ medium: { model: "reserve", effort: "high" } }],
                 },
               },
             })
@@ -1179,7 +1179,14 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
           claude: { targets: [{ medium: { model: "target" } }] },
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ medium: { model: ["first-alias", "second-alias"] } }],
+            targets: [
+              {
+                medium: {
+                  model: ["first-alias", "second-alias"],
+                  effort: "high",
+                },
+              },
+            ],
           },
         },
       })
@@ -1502,10 +1509,7 @@ test("native-pending summaries name replyPath in both waves", async () => {
   }
 });
 
-const writeConfig = (
-  f: ReturnType<typeof fixture>,
-  reasoning: Record<string, ReasoningEntry>
-) => {
+const writeConfig = (f: ReturnType<typeof fixture>, reasoning: JsonObject) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({ reasoning })

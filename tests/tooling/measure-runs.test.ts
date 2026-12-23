@@ -150,8 +150,6 @@ const sessionBody = (fx: Fixture, name: string, sessionId: string) => ({
   repositoryRoot: fx.root,
   sessionTitle: "fixture",
   createdAt: CREATED,
-  lastUsedAt: CREATED,
-  location: "workspace",
 });
 
 const sessionFolder = (fx: Fixture, name: string) =>

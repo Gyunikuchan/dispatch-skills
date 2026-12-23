@@ -624,6 +624,7 @@ test("session window: incomplete read falls back to stdout with transcript unava
 });
 
 const recordedStep = {
+  sessionId: "ses_0",
   depth: 0,
   createdMs: 0,
   model: "p/m",
@@ -2076,6 +2077,7 @@ const OPENCODE_STDOUT = JSON.stringify({
 test("interrupted launch: an OpenCode recovered window and resume window each hold their own messages", async () => {
   const messages = [
     {
+      sessionId: "ses_0",
       depth: 0,
       createdMs: RECOVERED_RECORD_MS,
       model: "opencode-model",
@@ -2094,6 +2096,7 @@ test("interrupted launch: an OpenCode recovered window and resume window each ho
     stdout: OPENCODE_STDOUT,
     afterRecovered: () => {
       messages.push({
+        sessionId: "ses_0",
         depth: 0,
         createdMs: RESUME_RECORD_MS,
         model: "opencode-model",

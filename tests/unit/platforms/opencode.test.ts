@@ -778,6 +778,7 @@ test("opencode session read sums DB rows for the session and descendants with pe
     return {
       messages: [
         {
+          sessionId: "ses_0",
           depth: 0,
           createdMs: 150,
           model: "opencode-go/deepseek-v4.1-flash",
@@ -789,6 +790,7 @@ test("opencode session read sums DB rows for the session and descendants with pe
           cacheWrite: 0,
         },
         {
+          sessionId: "ses_1",
           depth: 1,
           createdMs: 160,
           model: "opencode-go/deepseek-v4.1-flash",
@@ -797,6 +799,7 @@ test("opencode session read sums DB rows for the session and descendants with pe
           output: 1,
         },
         {
+          sessionId: "ses_2",
           depth: 2,
           createdMs: 170,
           model: "lmstudio/qwen3.8-27b",
@@ -864,6 +867,7 @@ test("opencode session read sums DB rows for the session and descendants with pe
 
 test("opencode session read bounds a resumed session read to the launch window", () => {
   const step = {
+    sessionId: "ses_0",
     depth: 0,
     createdMs: 1500,
     model: "p/m",
@@ -908,6 +912,7 @@ test("opencode session read reports incomplete when DB attribution is unavailabl
 
   const partial = [
     {
+      sessionId: "ses_0",
       depth: 0,
       createdMs: 150,
       model: "p/m",

@@ -84,7 +84,6 @@ test("context lint reports bad refs quotes and size", () => {
     );
 
   const result = lint(invalid);
-  assert.equal(result.ok, false);
   assert.ok(
     result.defects.some((issue) => issue.code === "context-ref-missing")
   );
@@ -124,7 +123,6 @@ test("context lint reports bad refs quotes and size", () => {
 
 test("context lint checks conventions refs and treats the section as optional", () => {
   const withoutConventions = lint(MAP);
-  assert.equal(withoutConventions.ok, true);
   assert.deepEqual(withoutConventions.defects, []);
   assert.deepEqual(withoutConventions.warnings, []);
 
@@ -141,7 +139,6 @@ test("context lint checks conventions refs and treats the section as optional", 
   );
 
   const valid = lint(withConventions);
-  assert.equal(valid.ok, true, JSON.stringify(valid.defects));
   assert.deepEqual(valid.defects, []);
   assert.deepEqual(valid.warnings, []);
 
@@ -236,7 +233,6 @@ test("context lint reads a backslash citation as its POSIX path", () => {
   const backslash = MAP.replaceAll("`src/parser.ts", "`src\\parser.ts");
   const result = lint(backslash);
   assert.deepEqual(result.defects, []);
-  assert.equal(result.ok, true);
 });
 
 test("context lint fails closed on the Commit and each unclean citation", () => {

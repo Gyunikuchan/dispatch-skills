@@ -1,14 +1,19 @@
 // Pure repo-relative line-reference validation for plan and design documents.
 
 import { defined } from "./defined.ts";
-import { linter, RESOLUTION_HEADING } from "./document-lint.ts";
+import { linter, RESOLUTION_TITLE } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import {
   closesFence,
   openingFence,
   stripComments,
 } from "./markdown-structure.ts";
-import { lineCount, LINE_REF, safeRelativePath } from "./relative-path.ts";
+import {
+  lineCount,
+  lineRangeFits,
+  parseLineRef,
+  safeRelativePath,
+} from "./relative-path.ts";
 
 const lint = linter({ "broken-citation": "defect" });
 
@@ -35,9 +40,6 @@ const WELL_KNOWN_ROOT_FILES = new Set([
   "Rakefile",
   "Justfile",
 ]);
-
-const stripHeadingPrefix = (heading: string) =>
-  heading.replace(/^##\s+/u, "").trim();
 
 const peelContainers = (line: string, stack: readonly Container[]) => {
   let rest = line;
@@ -95,8 +97,6 @@ const openContainers = (line: string, stack: Container[]) => {
 };
 
 const governedCitationLines = (source: string) => {
-  const excludedHeadings = new Set([stripHeadingPrefix(RESOLUTION_HEADING)]);
-
   const out: { line: number; text: string }[] = [];
   const stack: Container[] = [];
 
@@ -148,7 +148,7 @@ const governedCitationLines = (source: string) => {
       const heading = /^## +(?<cap1>.+?)\s*$/u.exec(text);
 
       if (heading) {
-        inExcluded = excludedHeadings.has(defined(heading[1]).trim());
+        inExcluded = heading[1] === RESOLUTION_TITLE;
       }
     }
 
@@ -189,13 +189,6 @@ const skipUnreadableRef = (prefix: string) => {
   );
 };
 
-const outOfRange = (start: number, end: number, totalLines: number) =>
-  !Number.isSafeInteger(start) ||
-  !Number.isSafeInteger(end) ||
-  start < 1 ||
-  start > end ||
-  end > totalLines;
-
 /** Validates backticked exact repo-relative `path:line` and `path:start-end` citations in governed plan/design sections. */
 export const lintCitations = (
   source: string,
@@ -206,19 +199,13 @@ export const lintCitations = (
   for (const { line, text } of governedCitationLines(source)) {
     for (const match of text.matchAll(/`(?<cap1>[^`]+)`/gu)) {
       const token = defined(match[1]).trim();
-      const parsed = LINE_REF.exec(token);
+      const ref = parseLineRef(token);
 
-      if (!parsed) {
+      if (!ref || isNonRepoRef(token, ref.path)) {
         continue;
       }
 
-      const prefix = defined(parsed[1]);
-      const start = Number(parsed[2]);
-      const end = parsed[3] === undefined ? start : Number(parsed[3]);
-
-      if (isNonRepoRef(token, prefix)) {
-        continue;
-      }
+      const { path: prefix, start, end } = ref;
 
       const safe = safeRelativePath(prefix);
       const existing = safe ? readRepoFile(prefix) : null;
@@ -249,14 +236,12 @@ export const lintCitations = (
         continue;
       }
 
-      const totalLines = lineCount(existing);
-
-      if (outOfRange(start, end, totalLines)) {
+      if (!lineRangeFits(ref, existing)) {
         defects.push(
           lint(
             "broken-citation",
             line,
-            `Citation line range ${start}${end === start ? "" : `-${end}`} is out of bounds for ${prefix} (${totalLines} lines)`
+            `Citation line range ${start}${end === start ? "" : `-${end}`} is out of bounds for ${prefix} (${lineCount(existing)} lines)`
           )
         );
       }
