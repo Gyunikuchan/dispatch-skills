@@ -8,7 +8,7 @@ import {
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage, nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord } from "../../lib/json.ts";
-import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
+import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { SPECS } from "../../platforms/index.ts";
@@ -147,7 +147,7 @@ export const cliVoice = (
     | "pinsBypass"
     | "priorSessions"
   >,
-  deps: Pick<CliDeps, "clock" | "modes" | "delegate" | "env">,
+  deps: Pick<CliDeps, "clock" | "modes" | "delegate">,
   ports: {
     cwd: string;
     health: ReturnType<typeof cliHealth>;
@@ -793,11 +793,6 @@ export const cliVoice = (
                     recordUsage(row);
                   }
                 },
-                configSelectors: Object.fromEntries(
-                  configEnv("opencode").flatMap((key) =>
-                    deps.env[key] === undefined ? [] : [[key, deps.env[key]]]
-                  )
-                ),
                 ...(!(input.sessionRoot === undefined) && {
                   sessionRoot: input.sessionRoot,
                 }),

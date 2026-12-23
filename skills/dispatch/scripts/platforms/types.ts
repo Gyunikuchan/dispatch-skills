@@ -106,7 +106,6 @@ export interface DelegateRequest {
   stableBriefPath?: string;
   /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default model provider. */
   endpoint?: string | null;
-  configSelectors?: Readonly<Record<string, string>>;
 }
 
 /** What `argv` receives: the request plus the runner-prepared prompt and resolved binary. */
