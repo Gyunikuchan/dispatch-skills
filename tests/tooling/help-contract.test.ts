@@ -1550,7 +1550,7 @@ const DOC_CONTRACTS = {
   "diagnostics-format.md": contract({
     inputs: ["references/pricing.json", "pricing"],
     results: [
-      "schemaVersion: 4",
+      "schemaVersion: 5",
       "model#effort",
       "1,234",
       "≥1,234 (2 unmeasured)",
@@ -1560,7 +1560,9 @@ const DOC_CONTRACTS = {
       "(limited)",
       "Capture span",
       "Toolkit time",
-      "Top findings",
+      "At stake",
+      "(+N more causes)",
+      "Cache rebuilds",
       "Uncollected",
       "cacheRead",
       "Cumulative",
@@ -1630,6 +1632,7 @@ const DOC_CONTRACTS = {
       "startedAt",
       "H11",
       "H12",
+      "H13",
       '{"state":"value","value":"implement"}',
       "toolkit refusals",
       "writer launches",

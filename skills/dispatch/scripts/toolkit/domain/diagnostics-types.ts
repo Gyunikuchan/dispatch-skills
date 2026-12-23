@@ -1,5 +1,5 @@
 import type { JsonObject } from "../../lib/json.ts";
-import type { Cost } from "../../lib/pricing.ts";
+import type { Cost, CostParts } from "../../lib/pricing.ts";
 import type {
   DispatchRole,
   LaunchRecord,
@@ -510,6 +510,9 @@ export type FindingSources =
       omitted: CountValue;
     };
 
+/** What a finding has at stake: an estimated cost, else a time, else nothing. */
+export type Stake = CostValue | { ms: number };
+
 /** `source` is a heuristic id (`H1`…) or `retro`. */
 export interface Finding {
   source: string;
@@ -517,6 +520,7 @@ export interface Finding {
   id?: string;
   category: Category;
   component: string;
+  stake: Stake;
   evidence: string;
   impact: string;
   proposedFix: string;
@@ -694,8 +698,8 @@ export interface InvocationRowValues {
   outcome: string;
 }
 
-/** One cost driver; `share` and `cumulativeShare` are the printed integer percentages of the driver's basis, in rank order. `agent` is the run-qualified agent label, `—` for an unlabelled group. */
-export interface CostDriverValues {
+/** One agent, stage, platform, role, model and effort group of a cost driver; `share` and `cumulativeShare` rank it among the groups of all drivers. `agent` is the run-qualified agent label, `—` for an unlabelled group. */
+export interface CostDriverGroupValues {
   stage: string;
   platform: string;
   role: string;
@@ -712,6 +716,40 @@ export interface CostDriverValues {
   tokens: CountValue;
   cacheHit: RatioValue;
   llmTurns: CountValue;
+}
+
+/** Cache rebuilds; each value is unavailable where they are not measurable, and the wait of a measured count 0 is not applicable. */
+export interface RebuildValues {
+  cost: CostValue;
+  count: CountValue;
+  longestWaitMs: CountValue;
+}
+
+/** One cost driver: a host or subagent across its stages, or the delegates of one platform, model and effort. `share` and `cumulativeShare` are the printed integer percentages in rank order, as are the shares of `models` and `stages` within the driver. */
+export interface CostDriverValues {
+  agent: string;
+  role: string;
+  platform: string;
+  dispatchRoles: RoleLabel[];
+  tiers: DispatchTier[];
+  launches: CountValue;
+  cost: CostValue;
+  parts: Record<keyof CostParts, CostValue>;
+  share: CountValue;
+  cumulativeShare: CountValue;
+  tokens: CountValue;
+  cacheHit: RatioValue;
+  llmTurns: CountValue;
+  models: {
+    model: string;
+    effort: string;
+    share: CountValue;
+    configured: boolean;
+    advisor: boolean;
+  }[];
+  rebuilds: RebuildValues;
+  stages: { stage: string; share: CountValue }[];
+  groups: CostDriverGroupValues[];
 }
 
 /** An agent row with its values; `cost` is present only where every counted record is priced. */
@@ -738,6 +776,9 @@ export interface AgentResponseRowValues {
   newInputPerTurn: RatioValue;
   model: TextValue;
   cost: CostValue;
+  tokens: CountValue;
+  cacheHit: RatioValue;
+  llmTurns: CountValue;
   toolCalls: CountValue;
   toolTurns: CountValue;
 }
@@ -761,6 +802,8 @@ export interface SummaryValues {
   unpriced: number;
   cacheHit: RatioValue;
   limited: boolean;
+  /** Host and subagent cache rebuilds; `partial` when one of them is not measurable or a rebuild has no rate. */
+  cacheRebuilds: RebuildValues & { share: RatioValue; partial: boolean };
   userTurns: CountValue;
   llmTurns: CountValue;
   toolCalls: CountValue;

@@ -146,7 +146,7 @@ test("report complete, diagnostics render and the run measure agree on a deliver
       })
     );
 
-    assert.equal(machineReadable.schemaVersion, 4);
+    assert.equal(machineReadable.schemaVersion, 5);
     assert.deepEqual(machineReadable.provenance.verb, {
       state: "value",
       value: "implement",
@@ -453,7 +453,7 @@ test("a design report counts a host session once with its increment report and l
       assert.match(
         report,
         new RegExp(
-          `\\| spec \\| claude \\| subagent \\| ${run}subagent-2 \\| writer \\| coding \\| advisor-model \\(advisor\\) \\| — \\| — \\| [^|]+\\| [^|]+\\| 10 \\| 0% \\| 0 \\|`,
+          `\\| ${run}subagent-2 \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
           "u"
         )
       );

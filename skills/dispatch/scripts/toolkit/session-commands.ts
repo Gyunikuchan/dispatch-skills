@@ -39,7 +39,7 @@ import {
 import { H } from "../policy/quota.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { captureController } from "./controller-capture.ts";
-import { diagnosticsOn } from "./diagnostics-capture.ts";
+import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
@@ -59,7 +59,7 @@ import {
   stampRecords,
   withBindHashes,
 } from "./ledger.ts";
-import { ToolError } from "./output.ts";
+import { ToolError, toolFailure } from "./output.ts";
 import { isKind, isPhase, latest } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
@@ -767,8 +767,23 @@ export const seedCommand = async ({
     phases,
   };
 
+  // The increment report reads the launch from the design session; the CLI wrapper cannot observe a session this command creates.
+  const observation = observeTool(
+    seeded.designSession,
+    "brief",
+    "orchestrator",
+    undefined,
+    context.deps
+  );
+
   try {
-    const { value } = await renderOrchestratorBrief(context);
+    const rendered = await renderOrchestratorBrief({
+      ...context,
+      deps: observation?.deps ?? context.deps,
+    });
+
+    observation?.finish(rendered);
+    const { value } = rendered;
 
     return {
       ...reply,
@@ -778,6 +793,15 @@ export const seedCommand = async ({
       ...(value.warnings && { warnings: value.warnings }),
     };
   } catch (error) {
+    const { exit, reason, message } = toolFailure(error, 2, "fault");
+    observation?.finish({
+      ok: false,
+      exit,
+      reason,
+      summary: message,
+      value: null,
+    });
+
     if (!(error instanceof ToolError)) {
       throw error;
     }

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-22
+- **Updated**: 2026-12-23
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -33,13 +33,13 @@ The report does not read a cost that a CLI reports about itself. It would add a 
 
 ### Coverage notes and compaction-safe placement
 
-Session and comparison reports share coverage calculations and separate unpriced models from missing-telemetry gaps. Native slots rely on host-subagent transcript rows, not a synthetic estimate, to avoid double counting. A host session that a captured host session spawned as a subagent is read once: the render drops the child session and extends the parent's window to the child's end, because a platform that runs a subagent as its own host session otherwise counts its usage under both; Copilot stays a documented telemetry gap. Cost totals appear in visible executive sections (`Summary`, `Spend & Turns`, `Cost drivers`, `Review health`) ahead of the collapsed Tier-2 `<details>` breakdowns and the Tier-3 Appendix, so cost visibility survives report compaction.
+Session and comparison reports share coverage calculations and separate unpriced models from missing-telemetry gaps. Native slots rely on host-subagent transcript rows, not a synthetic estimate, to avoid double counting. A host session that a captured host session spawned as a subagent is read once: the render drops the child session and extends the parent's window to the child's end, because a platform that runs a subagent as its own host session otherwise counts its usage under both; Copilot stays a documented telemetry gap. Cost totals appear in visible executive sections (`Summary`, `Spend & Turns`, `Findings`, `Cost drivers`, `Review health`) ahead of the collapsed Tier-2 `<details>` breakdowns and the Tier-3 Appendix, so cost visibility survives report compaction.
 
 ### One compacted model, two formatters
 
 `renderDiagnostics` builds one compacted report model; `diagnostics.md` and `diagnostics.json` are two formatters of it. The JSON serialiser reads no run facts, so a JSON number is the model value that the table cell formats.
 
-- **Schema version 4:** holds the full model: provenance, warnings, reconciliation results, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. No compatibility promise holds across versions; a reader takes version 4 alone. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
+- **Schema version 5:** holds the full model: provenance, warnings, reconciliation results, Summary, review health, role, tier, stage, cost-driver, grounding, token, phase, recovery, round timing and workload, agent, finding and invocation sections. A text cell is a `TextValue` state object and no cell is a bare `null`, so an agent reads every cell without a Markdown parse. No compatibility promise holds across versions; a reader takes version 5 alone. The triage reader takes the run start from `provenance.startedAt`, which keeps same-day cutoff precision. A reader checks `schemaVersion` and `truncated` before any other key.
 - **Value states:** a lower bound, an unavailable value and a not-applicable value are separate explicit states, never a formatted string or a bare `0`.
 - **Write order and failure rule:** each render removes an earlier `diagnostics.json`, writes the report, then writes the JSON, each through a temporary file and a rename. A failed JSON write keeps the new report, leaves no JSON and returns the warning `diagnostics.json not written (<code>)`, which holds no path. A failed removal writes nothing, so the earlier pair remains. A report write that fails after the removal writes nothing more. No JSON from an earlier render stays beside a newer report.
 - **Byte cut:** the report keeps its byte cut as a guard. Lists that compaction cannot fold have caps that print an omitted count, so the cut does not fire for the measured fixtures. If it fires, the JSON holds only `schemaVersion` and `truncated: true`.
@@ -47,7 +47,7 @@ Session and comparison reports share coverage calculations and separate unpriced
 ### Attribution, yield and reconciliation
 
 - **Count once:** a design report holds the design run and each increment run. The design run's host read skips each completed increment's capture window, and the increment run reads its own window, so a host or subagent usage row counts in one run. Render also counts raw rows found in more than one run's set and keeps only that count.
-- **Agent, role and tier:** each unit carries a run-qualified agent label (`host-<n>`, `subagent-<n>`, or `delegate-<n>` for a CLI invocation), a Dispatch role (`host` for host rows) and a tier. An advisor call keeps its parent's agent, role and tier, adds `advisor`, and stays a separate group, so it shows its own model and no turns. `Cost drivers` ranks every agent, stage, model and effort group, prints up to 10 groups or the rows to 80% cumulative share (5 to 12), and names the remainder's cost per tier; the JSON keeps every group.
+- **Agent, role and tier:** each unit carries a run-qualified agent label (`host-<n>`, `subagent-<n>`, or `delegate-<n>` for a CLI invocation), a Dispatch role (`host` for host rows) and a tier. An advisor call keeps its parent's agent, role and tier, adds `advisor`, and stays a separate group, so it shows its own model and no turns. In `Cost drivers` an advisor call stays in its parent's row, marked.
 - **Reviewer yield:** one row per platform, model and effort counts distinct issues (`Unique`, `Exclusive`, `Shared`), rulings, runtime and cost. `Raised (M/S/C)` counts every finding in the row's own replies at that reviewer's severity, repeats and rejected findings included, so it measures thoroughness where `Accepted` and `Exclusive` measure usefulness. `Rounds` counts the review rounds the row answered, because a cumulative total compares fairly only beside the rounds behind it. An issue key is run-unique. A finding merged from several sources credits each source, and a finding ruled `duplicate` credits its raiser with the original issue, taken from the first finding id in the rationale; a duplicate that names no id counts as unresolved. The `Total` row counts each distinct issue once and sums `Raised`.
 - **Critical slot:** one function marks, per review round, the slot that ends last; a round with an unmeasured slot marks it a lower bound and names each unmeasured slot's reason.
 - **Reconciliation:** render checks five identities between independent sources (usage counted once, drivers plus remainder equal the priced total, yield Total equals the distinct issues in the findings files, no unresolved duplicate, a critical slot or reason per round). A failed check adds a Coverage warning with both values to both files and never blocks the render, because a telemetry gap must not lose the report; `diagnostics.json` records every result in `reconcile`.
@@ -56,6 +56,22 @@ Session and comparison reports share coverage calculations and separate unpriced
 ### Tier rollup and delegate-only phases
 
 `### Spend & Turns by Tier` folds host, subagent and delegate units into six Dispatch tiers (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) by Dispatch role and review stage, so a maintainer sees which tier tuning moves. The Role, Tier and Stage tables share one column set after the first cell, so a reader compares the same measure across them; a cache-read share column is left out because it nearly repeats `Cache hit`. A host gap joins `Host` and a subagent gap `Unknown`, so Tier rows reconcile with Role rows. `### Phases` covers delegates and toolkit calls only, because attributing host and subagent spend to a phase by time guessed at overlap; that spend stays in the Stage table. `Waste / recovery` splits retry waste from failed-attempt driver time and from review churn, which heuristics `H11` and `H12` price against run cost.
+
+### One driver per agent, with cost parts
+
+`Cost drivers` holds one row per host or subagent across its stages, and one per platform, model and effort of the delegates, because a row per agent and stage split one costly agent into rows that each looked small. A row splits its cost into uncached input, cache write, cache read and output, which shows what to change; pricing sets the parts, so no total changes. The table prints up to 10 rows or the rows to 80% cumulative share (5 to 12) and names the remainder's cost per tier. The JSON keeps the groups of each row, and the agent table keeps one row per agent and stage.
+
+### Findings ranked by stake
+
+`## Findings` follows the Summary. Each finding states what is at stake, an estimated cost, else driver time, else none, and ranks by it, because an order by category put seconds of lost time above most of a run's cost. Causes that share a heuristic and component print as one finding; the JSON keeps one entry per cause, so the triage script still recognises an increment's finding in a design report.
+
+### Cache rebuilds
+
+The report shows the cost of prompt content that an agent wrote to cache again, and `H13` flags a run where it is large.
+
+- **Computed at render from call order:** the rule compares each call with the previous one of the same agent, which the folded usage rows no longer hold. Render reads the transcripts again each time, so the tally needs no storage.
+- **Host and subagents only:** a delegate launch is one short CLI process, and most delegate platforms report no cache write. A record that cannot show a rebuild prints `—`, never 0.
+- **Any reason counts:** a rebuild for another reason than a wait counts too, because token counts do not show the cause.
 
 ### Roles from launch records
 
@@ -79,6 +95,7 @@ A message reaches `diagnostics.json` only through the repeated-refusal finding (
 - `diagnostics.json` is at most 1,048,576 bytes, eight times the report limit; no run-time cap is added.
 - Residual: a secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.
 - Limits of the cost report, each with its effect:
+  - A cache-rebuild cost is an estimate from token counts and leaves out platform delegates.
   - Work before the session starts and after the last toolkit call is outside the capture window, so the report omits its cost.
   - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
   - Fast mode, regional processing, web search fees and OpenAI cache writes are not priced, so a run that uses them reads low.

@@ -1904,7 +1904,7 @@ test("Overview lists each zero-invocation phase without folding", () => {
   }
 });
 
-test("legend defines symbols and units, and empty Grounding and Top findings are omitted", () => {
+test("legend defines symbols and units, and empty Grounding is omitted", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1938,14 +1938,8 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
     );
 
     const table = overviewSection.split("\n").filter((l) => l.startsWith("|"));
-    assert.equal(
-      table[0],
-      "| Phase | Outcome | Invocations | Input | Cache read | Cache write | Output | Coverage | Cost |"
-    );
-    assert.equal(
-      table[1],
-      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
-    );
+    assert.equal(table[0], "| Phase | Outcome | Launches | Coverage | Cost |");
+    assert.equal(table[1], "| --- | --- | ---: | ---: | ---: |");
   } finally {
     f.cleanup();
   }
@@ -2049,7 +2043,7 @@ test("round workload render reads each host session once and flags over-budget t
       assert.equal(reads, 1);
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\| — \\|`, "u")
+        new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\|`, "u")
       );
 
       writeRun();
@@ -2062,7 +2056,7 @@ test("round workload render reads each host session once and flags over-budget t
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         new RegExp(
-          `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\| 1 \\|`,
+          `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\|`,
           "u"
         )
       );
@@ -2110,9 +2104,9 @@ test("round workload render reads each host session once and flags over-budget t
       );
 
       for (const row of [
-        "| review-aaaaaaaaaaaaaaaa | 1 | 6 | — | 26 |",
-        "| review-bbbbbbbbbbbbbbbb | 2 | 6 | — | — |",
-        "| review-cccccccccccccccc | 3 | 7 | — | 30 |",
+        "| review-aaaaaaaaaaaaaaaa | 1 | 6 | — |",
+        "| review-bbbbbbbbbbbbbbbb | 2 | 6 | — |",
+        "| review-cccccccccccccccc | 3 | 7 | — |",
       ]) {
         assert.ok(text.includes(row), row);
       }
@@ -2155,7 +2149,7 @@ test("round workload render reads each host session once and flags over-budget t
         "utf-8"
       );
 
-      assert.match(text, /\| review-cccccccccccccccc \| 1 \| 7 \| — \| 30 \|/u);
+      assert.match(text, /\| review-cccccccccccccccc \| 1 \| 7 \| — \|/u);
       assert.doesNotMatch(text, /Advisory budget per round/u);
     } finally {
       f.cleanup();
@@ -2628,7 +2622,7 @@ test("json write: each render writes diagnostics.json beside diagnostics.md from
       withFields({ schemaVersion: numeric })
     );
 
-    assert.equal(json.schemaVersion, 4);
+    assert.equal(json.schemaVersion, 5);
     assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
   } finally {
     f.cleanup();
@@ -2769,7 +2763,7 @@ test("json write: a re-render after an interrupted write repairs the pair", asyn
         renderedJsonPath(f.session),
         withFields({ schemaVersion: numeric })
       ).schemaVersion,
-      4
+      5
     );
   } finally {
     f.cleanup();
@@ -2846,7 +2840,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     assert.equal(
       parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
-      4
+      5
     );
     assert.equal(written.includes("canary"), false);
   } finally {
@@ -3260,10 +3254,7 @@ test("diagnostics render reads every host session and marks a missing transcript
       const written = writeDiagnosticsPair(session, facts);
       const report = fs.readFileSync(written.path, "utf-8");
       assert.match(report, /host sessions unread 1/u);
-      assert.match(
-        report,
-        /\| review-[0-9a-f]{16} \| 1 \| [^|]+ \| — \| — \|/u
-      );
+      assert.match(report, /\| review-[0-9a-f]{16} \| 1 \| [^|]+ \| — \|/u);
     }
   );
 });

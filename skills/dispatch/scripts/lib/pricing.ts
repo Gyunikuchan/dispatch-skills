@@ -8,10 +8,29 @@ import type { ReadFile } from "./config.ts";
 import { isRecord } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 import { BAND_EDGES, OTHER_KEY } from "./usage/bands.ts";
-import { BANDS, splitUsageKey } from "./usage/rows.ts";
-import type { Bands, Counters } from "./usage/rows.ts";
+import { addCounters, BANDS, splitUsageKey } from "./usage/rows.ts";
+import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
 
 // SECTION: Types
+
+/** The tier options that give the low and the high total; the parts come from them, so they add up to the totals. Null when an option has no rate. */
+const extremes = <T extends { low: number; high: number }>(
+  options: readonly (T | undefined)[]
+) => {
+  let cheapest: T | undefined;
+  let dearest: T | undefined;
+
+  for (const option of options) {
+    if (!option) {
+      return null;
+    }
+
+    cheapest = cheapest && cheapest.low <= option.low ? cheapest : option;
+    dearest = dearest && dearest.high >= option.high ? dearest : option;
+  }
+
+  return cheapest && dearest ? { cheapest, dearest } : null;
+};
 
 /** USD per 1M tokens. */
 const priceUsage = (
@@ -56,6 +75,8 @@ const priceUsage = (
   let high = 0;
   let low = 0;
 
+  const parts = emptyParts();
+
   const reasons = new Set<CostReason>();
 
   for (const { c, first, last } of spans) {
@@ -63,20 +84,27 @@ const priceUsage = (
       rated(c, tierRates(active, first + i), apart)
     );
 
-    const quotes = options.flatMap((option) => (option ? [option] : []));
+    const found = extremes(options);
 
-    if (quotes.length !== options.length) {
+    if (!found) {
       return unpriced();
     }
 
-    low += Math.min(...quotes.map((o) => o.low)) / MTOK;
-    high += Math.max(...quotes.map((o) => o.high)) / MTOK;
+    const { cheapest, dearest } = found;
+
+    low += cheapest.low / MTOK;
+    high += dearest.high / MTOK;
+
+    for (const key of PART_KEYS) {
+      parts[key].low += cheapest.parts[key].low / MTOK;
+      parts[key].high += dearest.parts[key].high / MTOK;
+    }
 
     if (first < last) {
       reasons.add("tier unknown");
     }
 
-    if (quotes.some((o) => o.ttl)) {
+    if (options.some((o) => o?.ttl === true)) {
       reasons.add("cache TTL unknown");
     }
   }
@@ -89,7 +117,7 @@ const priceUsage = (
   };
 
   return Number.isFinite(high)
-    ? { low, high, priced: true, reasons, rateBasis }
+    ? { low, high, priced: true, reasons, rateBasis, parts }
     : unpriced();
 };
 
@@ -131,6 +159,21 @@ export interface AppliedRateBasis {
   periodFrom: string | null;
 }
 
+const PART_KEYS = ["input", "cacheWrite", "cacheRead", "output"] as const;
+
+/** A cost split by token class; the four sum to the cost's `low` and `high`. */
+export type CostParts = Record<
+  (typeof PART_KEYS)[number],
+  { low: number; high: number }
+>;
+
+const emptyParts = (): CostParts => ({
+  input: { low: 0, high: 0 },
+  cacheWrite: { low: 0, high: 0 },
+  cacheRead: { low: 0, high: 0 },
+  output: { low: 0, high: 0 },
+});
+
 /** USD; `low` equals `high` unless a tier or cache TTL is unknown. */
 export interface Cost {
   low: number;
@@ -138,6 +181,7 @@ export interface Cost {
   priced: boolean;
   reasons: Set<CostReason>;
   rateBasis?: AppliedRateBasis;
+  parts?: CostParts;
 }
 
 interface MatchedRate {
@@ -557,12 +601,16 @@ const activeRateSet = (entry: PriceEntry, onDate: string | null) => {
   return active;
 };
 
+const exact = (value: number) => ({ low: value, high: value });
+
 /** Cost of one counter set at one rate object in USD per 1M tokens; undefined when a nonzero counter has no rate. */
 const rated = (
   c: Counters,
   r: Rates,
   reasoningApart: boolean
-): { low: number; high: number; ttl: boolean } | undefined => {
+):
+  | { low: number; high: number; ttl: boolean; parts: CostParts }
+  | undefined => {
   const read = tokens(c.cacheRead);
   const w5m = tokens(c.cacheWrite5m);
   const w1h = tokens(c.cacheWrite1h);
@@ -577,42 +625,126 @@ const rated = (
     return undefined;
   }
 
-  const base =
-    tokens(c.input) * r.input +
-    (tokens(c.output) + (reasoningApart ? tokens(c.reasoning) : 0)) * r.output +
-    read * (r.cacheRead ?? 0) +
-    w5m * (r.cacheWrite5m ?? 0) +
-    w1h * (r.cacheWrite1h ?? 0);
-
-  if (!rest) {
-    return { low: base, high: base, ttl: false };
-  }
-
   // An unsplit write needs both TTL rates; they bound its cost.
-  if (r.cacheWrite5m === undefined || r.cacheWrite1h === undefined) {
+  if (rest && (r.cacheWrite5m === undefined || r.cacheWrite1h === undefined)) {
     return undefined;
   }
 
-  const [low, high] = [
-    Math.min(r.cacheWrite5m, r.cacheWrite1h),
-    Math.max(r.cacheWrite5m, r.cacheWrite1h),
-  ];
+  const input = tokens(c.input) * r.input;
+
+  const output =
+    (tokens(c.output) + (reasoningApart ? tokens(c.reasoning) : 0)) * r.output;
+
+  const cacheRead = read * (r.cacheRead ?? 0);
+  const split5m = w5m * (r.cacheWrite5m ?? 0);
+  const split1h = w1h * (r.cacheWrite1h ?? 0);
+  const base = input + output + cacheRead + split5m + split1h;
+
+  const [lowRate, highRate] = rest
+    ? [
+        Math.min(r.cacheWrite5m ?? 0, r.cacheWrite1h ?? 0),
+        Math.max(r.cacheWrite5m ?? 0, r.cacheWrite1h ?? 0),
+      ]
+    : [0, 0];
+
+  const parts: CostParts = {
+    input: exact(input),
+    cacheWrite: {
+      low: split5m + split1h + rest * lowRate,
+      high: split5m + split1h + rest * highRate,
+    },
+    cacheRead: exact(cacheRead),
+    output: exact(output),
+  };
 
   return {
-    low: base + rest * low,
-    high: base + rest * high,
-    ttl: low !== high,
+    low: base + rest * lowRate,
+    high: base + rest * highRate,
+    ttl: lowRate !== highRate,
+    parts,
   };
+};
+
+/** The cost of a rebuild tally: writing its tokens again minus reading them from the cache. */
+export const priceRebuilds = (
+  pricer: Pricer,
+  model: string,
+  rebuilds: CacheRebuilds,
+  onDate?: string
+): Cost => {
+  const written: Counters = { input: 0, output: 0 };
+  const read: Counters = { input: 0, output: 0 };
+  const writtenBands: Bands = {};
+  const readBands: Bands = {};
+
+  for (const band of BANDS) {
+    const c = rebuilds.bands[band];
+
+    if (c) {
+      const asRead = { input: 0, output: 0, cacheRead: c.cacheWrite ?? 0 };
+      writtenBands[band] = c;
+      readBands[band] = asRead;
+      addCounters(written, c);
+      addCounters(read, asRead);
+    }
+  }
+
+  const write = pricer.price(
+    model,
+    { ...written, bands: writtenBands },
+    undefined,
+    onDate
+  );
+
+  const hit = pricer.price(
+    model,
+    { ...read, bands: readBands },
+    undefined,
+    onDate
+  );
+
+  return write.priced && hit.priced
+    ? {
+        low: write.low - hit.high,
+        high: write.high - hit.low,
+        priced: true,
+        reasons: new Set([...write.reasons, ...hit.reasons]),
+      }
+    : unpriced();
 };
 
 // SECTION: Rendering helpers
 
-export const sumCost = (costs: readonly Cost[]) => ({
-  low: costs.reduce((total, c) => total + c.low, 0),
-  high: costs.reduce((total, c) => total + c.high, 0),
-  priced: costs.some((c) => c.priced),
-  reasons: new Set(costs.flatMap((c) => [...c.reasons])),
-});
+/** The parts of the priced costs; undefined without one, or when one of them has no parts. */
+const sumParts = (costs: readonly Cost[]): CostParts | undefined => {
+  const priced = costs.filter((c) => c.priced);
+  const total = emptyParts();
+
+  for (const { parts } of priced) {
+    if (!parts) {
+      return undefined;
+    }
+
+    for (const key of PART_KEYS) {
+      total[key].low += parts[key].low;
+      total[key].high += parts[key].high;
+    }
+  }
+
+  return priced.length > 0 ? total : undefined;
+};
+
+export const sumCost = (costs: readonly Cost[]): Cost => {
+  const parts = sumParts(costs);
+
+  return {
+    low: costs.reduce((total, c) => total + c.low, 0),
+    high: costs.reduce((total, c) => total + c.high, 0),
+    priced: costs.some((c) => c.priced),
+    reasons: new Set(costs.flatMap((c) => [...c.reasons])),
+    ...(parts && { parts }),
+  };
+};
 
 const usd = (v: number) => {
   if (v === 0) {

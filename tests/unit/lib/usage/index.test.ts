@@ -1702,3 +1702,96 @@ test("a host read with an advisor call keeps the agent's turns, tool counts and 
     ]
   );
 });
+
+// SECTION: Cache rebuilds
+
+const call = (
+  actor: string,
+  atMs: number,
+  counts: Partial<UsageRow>
+): UsageRow & { stage: "spec" } => ({
+  stage: "spec",
+  role: "subagent",
+  responseActor: actor,
+  model: "m",
+  effort: null,
+  input: 0,
+  output: 1,
+  atMs,
+  reasoningInOutput: true,
+  ...counts,
+});
+
+const rebuildRows = (rows: (UsageRow & { stage: "spec" })[]) =>
+  foldHostUsage("claude", input, { rows }).rows;
+
+test("a rewrite of cached content after a wait counts as one rebuild", () => {
+  const rows = rebuildRows([
+    // Out of time order: the rule compares calls by time.
+    call("a", 400_000, { input: 10, cacheWrite: 200_000 }),
+    call("a", 1000, { cacheWrite: 200_000 }),
+    call("a", 2000, { model: "adv", advisor: true, skipResponse: true }),
+    // A shrunk prompt (compaction) is no rebuild.
+    call("a", 401_000, { cacheWrite: 50_000 }),
+  ]);
+
+  assert.deepEqual(
+    rows.map((r) => [r.model, r.rebuilds]),
+    [
+      ["adv", { count: 0, longestWaitMs: 0, bands: {} }],
+      [
+        "m",
+        {
+          count: 1,
+          longestWaitMs: 399_000,
+          bands: {
+            le272k: { input: 0, output: 0, cacheWrite: 200_000 },
+          },
+        },
+      ],
+    ]
+  );
+});
+
+test("an agent without a reported cache write has no tally, and a measured one can count 0", () => {
+  const rows = rebuildRows([
+    call("zero", 1000, { input: 10, cacheWrite: 0 }),
+    call("zero", 2000, { input: 10, cacheRead: 5, cacheWrite: 0 }),
+    call("warm", 1000, { cacheWrite: 100 }),
+    call("warm", 2000, { cacheRead: 100, cacheWrite: 10 }),
+  ]);
+
+  assert.deepEqual(
+    rows.map((r) => r.rebuilds?.count),
+    [undefined, 0]
+  );
+});
+
+test("a rebuild of a call that wrote both classes survives the read-side gate", () => {
+  const rows = rebuildRows([
+    call("a", 1000, { cacheWrite: 1000 }),
+    call("a", 2000, {
+      cacheWrite: 1500,
+      cacheWrite5m: 1000,
+      cacheWrite1h: 500,
+    }),
+  ]);
+
+  const tally = {
+    count: 1,
+    longestWaitMs: 1000,
+    bands: {
+      le100k: {
+        input: 0,
+        output: 0,
+        cacheWrite: 1000,
+        cacheWrite5m: 667,
+        cacheWrite1h: 333,
+      },
+    },
+  };
+
+  assert.deepEqual(rows[0]?.rebuilds, tally);
+  const kept = sanitizeFacts({ hostUsages: [{ platform: "claude", rows }] });
+  assert.deepEqual(kept.hostUsages?.[0]?.rows[0]?.rebuilds, tally);
+});

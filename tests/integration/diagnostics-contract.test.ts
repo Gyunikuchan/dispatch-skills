@@ -60,6 +60,8 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
     "Rounds",
     "Raised (M/S/C)",
     "Dispatch role",
+    "At stake",
+    "Cache rebuilds",
     "Attempt id",
     "diagnostics.json",
   ]) {
@@ -82,7 +84,7 @@ test("diagnostics retain privacy and format labels the renderer emits", () => {
   for (const token of [
     "Glossary & metric definitions",
     "Finding details",
-    "| # | Category | Component | Impact |",
+    "| # | At stake | Component | Finding |",
     "spec-stage.md#readers-and-document-layers",
   ]) {
     // NOTE: parity: diagnostics-render.ts emits each Tier-1 fold and table the format document describes.
@@ -317,6 +319,9 @@ const NESTED_KEYS = {
     newInputPerTurn: true,
     model: true,
     cost: true,
+    tokens: true,
+    cacheHit: true,
+    llmTurns: true,
     toolCalls: true,
     toolTurns: true,
   } satisfies Record<

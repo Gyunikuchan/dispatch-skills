@@ -12,6 +12,7 @@ import {
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   appendRecords,
@@ -38,7 +39,8 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { usageFs } from "../../helpers/usage-fs.ts";
+import { listCaptures, sessionFixture } from "./helpers/session.ts";
 
 const NOW = new Date("2026-12-08T10:00:00.000Z");
 const LATER = new Date("2026-12-08T10:07:00.000Z");
@@ -77,12 +79,14 @@ const records = (session: string) =>
 interface RepoOptions {
   approve?: boolean;
   level?: string;
+  /** Keeps the design document in the design session folder, where the increment report looks for the launches. */
+  designInSession?: boolean;
 }
 
 /** A temporary repository with a bound, confirmed and approved design session. */
 const seedRepo = async (
   rows: readonly IncrementRow[] = SAFE_ROWS,
-  { approve = true, level = "medium" }: RepoOptions = {}
+  { approve = true, level = "medium", designInSession }: RepoOptions = {}
 ) => {
   const f = sessionFixture();
 
@@ -92,10 +96,6 @@ const seedRepo = async (
 
   fs.mkdirSync(path.join(root, ".git"));
   fs.writeFileSync(path.join(root, "mission.spec.md"), "mission");
-  fs.writeFileSync(
-    path.join(root, "work.design.md"),
-    incrementDesignSource(rows)
-  );
 
   const design = initSession({
     repositoryRoot: root,
@@ -103,6 +103,16 @@ const seedRepo = async (
     sessionTitle: "Importer design",
     now: NOW,
   }).path;
+
+  const designFile = path
+    .relative(
+      root,
+      path.join(designInSession === true ? design : root, "work.design.md")
+    )
+    .split(path.sep)
+    .join("/");
+
+  fs.writeFileSync(path.join(root, designFile), incrementDesignSource(rows));
 
   const append = async (record: {
     kind: string;
@@ -116,7 +126,7 @@ const seedRepo = async (
     kind: "bind",
     key: "bind",
     by: "tool",
-    data: { spec: "mission.spec.md", design: "work.design.md" },
+    data: { spec: "mission.spec.md", design: designFile },
   });
   await append({
     kind: "level",
@@ -1041,5 +1051,126 @@ test("session list marks legacy folders without opening them and keeps listing t
   } finally {
     l.f.cleanup();
     fs.rmSync(l.root, { recursive: true, force: true });
+  }
+});
+
+/** Points the fixture at a copy of the shipped skill whose diagnostics switch is `on`. */
+const useDiagnostics = (r: SeedRepo, on: boolean) => {
+  const skill = path.join(r.root, "skill");
+
+  if (!fs.existsSync(skill)) {
+    const shipped = path.resolve("skills/dispatch");
+
+    // The renders read the config and references only; copying the scripts too slows every run.
+    for (const name of ["SKILL.md", "references"]) {
+      fs.cpSync(path.join(shipped, name), path.join(skill, name), {
+        recursive: true,
+      });
+    }
+  }
+
+  fs.writeFileSync(
+    path.join(skill, "config.local.jsonc"),
+    JSON.stringify({
+      diagnostics: on,
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+    })
+  );
+  r.f.deps.skillRoot = skill;
+};
+
+test("a seeded increment's report shows its orchestrator as a child orchestrator", async () => {
+  const r = await seedRepo(SAFE_ROWS, { designInSession: true });
+
+  try {
+    useDiagnostics(r, true);
+    let now = 1000;
+    r.f.deps.clock = () => now;
+    r.f.deps.env = { CLAUDE_CODE_SESSION_ID: "shared-host" };
+
+    const seeded = await seedWith(r, "claude", "--brief");
+    const session = defined(seeded.path);
+
+    // The increment's own commands open and close the window that its report reads.
+    for (const at of [3000, 4000]) {
+      now = at;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- captures are ordered by the clock
+      await main(
+        ["status", "show", "--session", session, "--host", "claude"],
+        r.f.deps
+      );
+    }
+
+    const project = path.join(os.homedir(), ".claude", "projects", "p");
+
+    r.f.deps.hostUsageFs = usageFs({
+      [path.join(project, "shared-host.jsonl")]: "",
+      [path.join(project, "shared-host", "subagents", "agent-child.jsonl")]: [
+        JSON.stringify({
+          type: "user",
+          timestamp: new Date(0).toISOString(),
+          message: {
+            role: "user",
+            content: `Read ${path.basename(r.design)}/.state/briefs/${path.basename(defined(seeded.briefPath))}`,
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: new Date(3500).toISOString(),
+          message: {
+            id: "o1",
+            model: "m",
+            usage: { input_tokens: 60, output_tokens: 6 },
+          },
+        }),
+      ].join("\n"),
+    });
+    r.f.lines.length = 0;
+
+    assert.equal(
+      await main(["diagnostics", "render", "--session", session], r.f.deps),
+      0
+    );
+
+    const report = fs.readFileSync(
+      path.join(session, "diagnostics.md"),
+      "utf-8"
+    );
+
+    assert.match(report, /\| subagent \| subagent-1 \| child-orchestrator \|/u);
+    assert.match(report, /\| Orchestrator \|[^\n]*child-orchestrator/u);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("with diagnostics off the seed stores no capture and its reply matches the reply with diagnostics on, bar brief size", async () => {
+  const r = await seedRepo();
+
+  try {
+    const { path: session } = await r.seed("I01");
+
+    useDiagnostics(r, false);
+    const off = await seedWith(r, "claude", "--brief");
+
+    assert.deepEqual(listCaptures(r.design), []);
+    assert.deepEqual(listCaptures(session), []);
+
+    fs.rmSync(designBriefs(r), { recursive: true });
+    useDiagnostics(r, true);
+    const on = await seedWith(r, "claude", "--brief");
+
+    // NOTE: the diagnostics rules lengthen the brief, so only its size differs.
+    const unsized = (reply: typeof on) => ({
+      ...reply,
+      bytes: 0,
+      summary: reply.summary.replace(/\d+ bytes/u, "bytes"),
+    });
+
+    assert.deepEqual(unsized(on), unsized(off));
+    assert.equal(listCaptures(r.design).length, 1);
+    assert.deepEqual(listCaptures(session), []);
+  } finally {
+    r.cleanup();
   }
 });

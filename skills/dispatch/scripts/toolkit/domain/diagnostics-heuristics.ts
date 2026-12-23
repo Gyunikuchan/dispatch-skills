@@ -1,4 +1,4 @@
-import { formatCost } from "../../lib/pricing.ts";
+import { formatCost, sumCost } from "../../lib/pricing.ts";
 import type { Cost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
@@ -25,6 +25,7 @@ import type {
   ReviewFacts,
   RoleLabel,
   RunFacts,
+  Stake,
 } from "./diagnostics-types.ts";
 import { plural } from "./sanitize.ts";
 
@@ -39,6 +40,7 @@ export const DIAGNOSTIC_THRESHOLDS = {
   hotspotShare: 0.35,
   churnShare: 0.2,
   hotspotMinUsd: 1,
+  rebuildShare: 0.1,
 } as const;
 
 // NOTE: the total matches the report's `Cache hit` denominator: input, cache reads and cache writes.
@@ -82,7 +84,8 @@ interface DraftSources {
 
 const exactCount = (value: number): CountValue => ({ state: "exact", value });
 
-type FindingDraft = Omit<Finding, "run" | "sources"> & {
+type FindingDraft = Omit<Finding, "run" | "sources" | "stake"> & {
+  stake?: Stake;
   sources: DraftSources;
 };
 
@@ -95,6 +98,24 @@ type MeteredInvocation = InvocationFacts & {
 export type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
 type Escalation = NonNullable<ReviewFacts["escalation"]>;
+
+export const midOf = (cost: { low: number; high: number }) =>
+  (cost.low + cost.high) / 2;
+
+const NO_STAKE: Stake = { state: "unavailable" };
+
+const stakeOf = (cost: Cost | undefined): Stake =>
+  cost?.priced === true ? { low: cost.low, high: cost.high } : NO_STAKE;
+
+/** The summed cost of the cited invocations; `undefined` unless each is priced. */
+const citedCostOf = (
+  items: readonly InvocationFacts[],
+  costOf: InvocationCost | undefined
+) => {
+  const costs = items.map((i) => costOf?.(i));
+
+  return costs.every((c) => c !== undefined) ? sumCost(costs) : undefined;
+};
 
 export const pct = (share: number) => `${Math.round(share * 100)}%`;
 
@@ -354,7 +375,8 @@ const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
 const h1Failures = (
   run: RunFacts,
   cli: readonly InvocationFacts[],
-  add: AddFinding
+  add: AddFinding,
+  costOf: InvocationCost | undefined
 ) => {
   const cliIndex = new Map(cli.map((row, index) => [row, index] as const));
 
@@ -386,6 +408,8 @@ const h1Failures = (
     const [component, fix] = FAILURE_FIXES[cls] ?? DEFAULT_FIX;
     const spent = sum(items.map((i) => i.durationMs));
     const quota = cls === "quota";
+    const cost = citedCostOf(items, costOf);
+    const time = spent === undefined ? NO_STAKE : { ms: spent };
 
     const attempts = tally(items.map((i) => `${i.platform}/${i.model}`));
 
@@ -397,6 +421,7 @@ const h1Failures = (
       source: "H1",
       category: "correctness",
       component,
+      stake: cost?.priced === true && midOf(cost) > 0 ? stakeOf(cost) : time,
       evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
       impact:
         "Failed attempts delay the wave and trigger retries or cascade launches.",
@@ -550,6 +575,7 @@ const h4PlatformCache = (
       source: "H4",
       category: "token-economy",
       component: "scripts/toolkit/domain/prompt.ts",
+      stake: stakeOf(citedCostOf(reporting, costOf)),
       evidence: `${platform}: cache read ${pct(share)} of input and cache tokens (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
       impact: "Uncached input is billed and processed in full on every launch.",
       proposedFix:
@@ -559,13 +585,37 @@ const h4PlatformCache = (
   }
 };
 
-const h10HostCache = (run: RunFacts, add: AddFinding) => {
+const h10HostCache = (
+  run: RunFacts,
+  add: AddFinding,
+  costs: CostContext | undefined
+) => {
+  // NOTE: two sessions of one platform share its cost groups, so only the first cause of a role carries their cost.
+  const staked = new Set<string>();
+
   for (const record of run.hostUsages ?? []) {
-    h10RecordCache(record, add);
+    h10RecordCache(record, add, (role) => {
+      const platform = record.platform ?? DASH;
+      const key = `${platform}\0${role}`;
+
+      const own = staked.has(key)
+        ? []
+        : (costs?.groups ?? []).filter(
+            (g) => g.platform === platform && g.role === role
+          );
+
+      staked.add(key);
+
+      return stakeOf(sumCost(own.map((g) => g.cost)));
+    });
   }
 };
 
-const h10RecordCache = (record: HostUsageFacts, add: AddFinding) => {
+const h10RecordCache = (
+  record: HostUsageFacts,
+  add: AddFinding,
+  stakeOfRole: (role: string) => Stake
+) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
   for (const [role, rows] of groups(record.rows, (r) => r.role)) {
@@ -587,6 +637,7 @@ const h10RecordCache = (record: HostUsageFacts, add: AddFinding) => {
       source: "H10",
       category: "token-economy",
       component: "SKILL.md",
+      stake: stakeOfRole(role),
       evidence: `${platform} ${role}: cache-read share of input and cache tokens ${pct(share)} (${num(cacheRead)} of ${num(total)} tokens).`,
       impact:
         "Low prompt-cache reuse forces the host or subagents to reprocess stable context at full input rates.",
@@ -600,7 +651,8 @@ const h10RecordCache = (record: HostUsageFacts, add: AddFinding) => {
 const h5DominantInvocation = (
   run: RunFacts,
   metered: readonly MeteredInvocation[],
-  add: AddFinding
+  add: AddFinding,
+  costOf: InvocationCost | undefined
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
@@ -634,6 +686,7 @@ const h5DominantInvocation = (
     source: "H5",
     category: "token-economy",
     component: "scripts/toolkit/prompts.ts",
+    stake: stakeOf(citedCostOf([top], costOf)),
     evidence: `${top.platform} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
     impact:
       "One invocation dominates token spend; its own repository exploration likely drives most of it.",
@@ -741,11 +794,19 @@ export interface CostContext {
   total: Cost | undefined;
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
+  /** The priced cache rebuilds of the run, and the host or subagent that paid most of them. */
+  rebuild?: {
+    cost: Cost;
+    agent: {
+      id: string;
+      dispatchRole: RoleLabel;
+      cost: Cost;
+      count: number;
+      longestWaitMs: number;
+    };
+  };
   pastCap?: { reviews: readonly string[]; rounds: number; cost: CostValue };
 }
-
-const midOf = (cost: { low: number; high: number }) =>
-  (cost.low + cost.high) / 2;
 
 const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
   explorer: "references/grounding.md",
@@ -757,6 +818,10 @@ const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
 /** The Dispatch file that routes a role's work; host, utility and unmatched roles route through the skill itself. */
 const costComponentOf = (role: RoleLabel) =>
   role === "host" ? "SKILL.md" : (COST_COMPONENTS[role] ?? "SKILL.md");
+
+// NOTE: The group's agent label is run-qualified in a multi-run report; the agent row names its run beside its id.
+const isAgentOf = (g: CostGroup, a: AgentRow) =>
+  g.agent === a.id || g.agent === `run ${a.run} ${a.id}`;
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -787,18 +852,17 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       g.cost
     );
 
-    // NOTE: The group's agent label is run-qualified in a multi-run report; the agent row names its run beside its id.
-    const same = heavyAgents.find(
-      (a) =>
-        !merged.has(a) &&
-        (g.agent === a.id || g.agent === `run ${a.run} ${a.id}`)
-    );
+    const same = heavyAgents.find((a) => !merged.has(a) && isAgentOf(g, a));
 
     if (same?.cost === undefined) {
+      // NOTE: a group inside an agent that an earlier cause covers would count that spend twice.
+      const covered = [...merged].some((a) => isAgentOf(g, a));
+
       add({
         source: "H11",
         category: "token-economy",
         component: costComponentOf(g.dispatchRole),
+        stake: covered ? NO_STAKE : stakeOf(g.cost),
         evidence: groupEvidence,
         impact:
           "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
@@ -816,6 +880,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       source: "H11",
       category: "token-economy",
       component: costComponentOf(g.dispatchRole),
+      stake: stakeOf(same.cost),
       evidence: `${groupEvidence} ${evidenceOf(`${same.dispatchRole} agent ${same.id}`, same.cost)}`,
       impact:
         "One agent dominates the run's priced spend, in its group and across its stages; its brief, context or turn count likely drives most of it.",
@@ -834,6 +899,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       source: "H11",
       category: "token-economy",
       component: costComponentOf(a.dispatchRole),
+      stake: stakeOf(a.cost),
       evidence: evidenceOf(`${a.dispatchRole} agent ${a.id}`, a.cost),
       impact:
         "One agent dominates the run's priced spend across its stages; its brief or exploration scope likely drives most of it.",
@@ -870,6 +936,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     source: "H12",
     category: "review-convergence",
     component: "references/review-rules.md",
+    stake: { low: pastCap.cost.low, high: pastCap.cost.high },
     evidence: `${plural(pastCap.rounds, "review round")} past the cap: ${formatCost({ ...pastCap.cost, priced: true, reasons: new Set() })} of ${formatCost(total)} priced run cost (${pct(share)}).`,
     impact:
       "Rounds past the cap add reviewer launches and host ruling turns that the rounds before it did not settle.",
@@ -882,7 +949,36 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
   });
 };
 
-/** Deterministic findings (H1–H5, H8–H12) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced; `costs` is the run's own spend. */
+const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
+  const T = DIAGNOSTIC_THRESHOLDS;
+
+  if (total?.priced !== true || rebuild?.cost.priced !== true) {
+    return;
+  }
+
+  const share = midOf(rebuild.cost) / midOf(total);
+
+  if (midOf(rebuild.cost) <= T.hotspotMinUsd || share <= T.rebuildShare) {
+    return;
+  }
+
+  const { agent } = rebuild;
+
+  add({
+    source: "H13",
+    category: "token-economy",
+    component: "references/templates/dispatch-rules.md",
+    stake: stakeOf(rebuild.cost),
+    evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${agent.dispatchRole} agent ${agent.id}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
+    impact:
+      "Prompt content that was already cached is written again at the cache-write price.",
+    proposedFix:
+      "Keep that agent's waits inside the cache lifetime, or end it and hand the remaining work to a fresh agent on a compact brief.",
+    sources: { recordKind: "host usage" },
+  });
+};
+
+/** Deterministic findings (H1–H5, H8–H13) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced; `costs` is the run's own spend. */
 export const heuristics = (
   run: RunFacts,
   runNumber = 1,
@@ -891,9 +987,10 @@ export const heuristics = (
 ): Finding[] => {
   const out: Finding[] = [];
 
-  const add: AddFinding = ({ sources, ...finding }) => {
+  const add: AddFinding = ({ sources, stake = NO_STAKE, ...finding }) => {
     out.push({
       ...finding,
+      stake,
       run: runNumber,
       sources: listedSources(sources, runNumber),
     });
@@ -903,18 +1000,19 @@ export const heuristics = (
   const cli = run.invocations.filter((i) => i.surface === "cli" && i.launched);
   const metered = run.invocations.filter(isMetered);
 
-  h1Failures(run, cli, add);
+  h1Failures(run, cli, add, costOf);
   h2Reviews(run, add);
   h3Rejections(run, add);
   h4PlatformCache(run, metered, add, costOf);
-  h10HostCache(run, add);
-  h5DominantInvocation(run, metered, add);
+  h10HostCache(run, add, costs);
+  h5DominantInvocation(run, metered, add, costOf);
   h8RejectedTools(run, add);
   h9Relaunches(run, add);
 
   if (costs !== undefined) {
     h11CostHotspots(costs, add);
     h12ReviewChurn(costs, add);
+    h13CacheRebuilds(costs, add);
   }
 
   return bySeverity(out);

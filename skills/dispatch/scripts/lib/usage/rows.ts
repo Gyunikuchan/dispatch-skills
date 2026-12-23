@@ -99,6 +99,13 @@ export type Bands = Partial<Record<Band, Counters>>;
 
 export type BandedCounters = Counters & { bands?: Bands };
 
+/** Calls that wrote cached content again: their count, the longest wait before one, and the rewritten tokens by the call's prompt-size band (`input` and `output` stay 0). */
+export interface CacheRebuilds {
+  count: number;
+  longestWaitMs: number;
+  bands: Bands;
+}
+
 export const MAX_RESPONSE_AGENTS = 32;
 
 export const HOST_RESPONSE_BASES = [
@@ -242,6 +249,8 @@ export type HostUsageRow = {
     copilot?: CopilotEvidence;
     dispatchRole?: DispatchRole;
     advisor?: true;
+    /** Absent when the records cannot show rebuilds. */
+    rebuilds?: CacheRebuilds;
   };
 
 export type HostUnavailable = (typeof HOST_UNAVAILABLE)[number];

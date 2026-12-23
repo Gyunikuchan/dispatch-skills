@@ -1,4 +1,4 @@
-import { sumCost } from "../../lib/pricing.ts";
+import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
@@ -11,12 +11,14 @@ import {
   withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
+  CacheRebuilds,
   CopilotEvidence,
   Counters,
   CoverageReason,
   DiagnosticModelUsage,
   HostRole,
   HostUsageFacts,
+  HostUsageRow,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
 import { FAILURE_CLASSES } from "../types.ts";
@@ -32,6 +34,7 @@ import {
   DIAGNOSTIC_THRESHOLDS,
   phaseName,
   heuristics,
+  midOf,
   num,
   reviewSubjectKey,
   sum,
@@ -49,12 +52,15 @@ import {
 import type {
   AgentRow,
   AgentResponseRowValues,
+  Category,
   RoleLabel,
   CollectionHealthValues,
   ProvenanceValues,
   RecoveryValues,
   AgentRowValues,
+  CostDriverGroupValues,
   CostDriverValues,
+  RebuildValues,
   GroundingRowValues,
   InvocationRowValues,
   PhaseRowValues,
@@ -89,6 +95,7 @@ import type {
   ReportModel,
   RetroObservation,
   RunFacts,
+  Stake,
   TurnRowValues,
   Usage,
   YieldIssueFacts,
@@ -135,8 +142,6 @@ const capList = <T>(items: readonly T[], cap: number) => ({
   kept: items.slice(0, cap),
   omitted: Math.max(0, items.length - cap),
 });
-
-const midOf = (c: Cost) => (c.low + c.high) / 2;
 
 export const hasText = <T extends string>(value: T | undefined): value is T =>
   value !== undefined && value !== "";
@@ -336,6 +341,14 @@ export interface Unit {
   agent?: string;
   /** A call of the advisor model inside its parent agent's turn; the unit keeps its parent's role and tier. */
   advisor?: true;
+  /** One object per delegate launch, shared by its units; absent on a host or subagent unit. */
+  launch?: object;
+  /** The run prefix of a host or subagent unit, which keeps unlabelled agents of two runs apart. */
+  runPrefix?: string;
+  /** Absent when the records cannot show rebuilds. */
+  rebuilds?: CacheRebuilds;
+  /** Set on a unit that rebuilt, when a rate table is available. */
+  rebuildCost?: Cost;
 }
 
 /** The usage samples of the units that report usage; token columns and cost read the same units. */
@@ -467,6 +480,7 @@ const invocationUnits = (
   const { usage } = i;
   const effort = i.effort ?? DASH;
   const unrecorded = unrecordedMarkOf(i);
+  const launch = {};
 
   const unit = (
     model: string,
@@ -482,6 +496,7 @@ const invocationUnits = (
       ...opt("phase", phase),
       stage,
       role: "delegate",
+      launch,
       model,
       effort: effortName,
       configured,
@@ -562,6 +577,42 @@ const pricedCostOf = (run: RunFacts, i: InvocationFacts, pricer: Pricer) => {
 const runPrefixOf = (index: number, runCount: number) =>
   runCount > 1 ? `run ${index + 1} ` : "";
 
+const hostUnitOf = (
+  platform: string,
+  h: HostUsageRow,
+  pricer: Pricer | undefined,
+  run: RunFacts,
+  runPrefix: string
+): Unit => ({
+  platform,
+  ...opt("phase", h.phase),
+  stage: h.stage,
+  role: h.role,
+  model: h.model,
+  effort: h.effort ?? DASH,
+  configured: false,
+  usage: h,
+  runPrefix,
+  ...opt("rebuilds", h.rebuilds),
+  ...(pricer &&
+    (h.rebuilds?.count ?? 0) > 0 && {
+      rebuildCost: priceRebuilds(
+        pricer,
+        h.model,
+        defined(h.rebuilds),
+        run.startedAt
+      ),
+    }),
+  ...opt("dispatchRole", h.dispatchRole),
+  ...(hasText(h.agent) && { agent: `${runPrefix}${h.agent}` }),
+  ...(h.advisor === true && { advisor: true as const }),
+  ...(!(h.reasoningInOutput === undefined) && {
+    reasoningInOutput: h.reasoningInOutput,
+  }),
+  row: true,
+  cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
+});
+
 /** The units of one run; its agent labels carry the run prefix of a multi-run report. */
 export const unitsOf = (
   run: RunFacts,
@@ -574,26 +625,11 @@ export const unitsOf = (
   const ordinals = new Map<string, number>();
 
   for (const record of run.hostUsages ?? []) {
-    for (const h of record.rows) {
-      out.push({
-        platform: record.platform ?? DASH,
-        ...opt("phase", h.phase),
-        stage: h.stage,
-        role: h.role,
-        model: h.model,
-        effort: h.effort ?? DASH,
-        configured: false,
-        usage: h,
-        ...opt("dispatchRole", h.dispatchRole),
-        ...(hasText(h.agent) && { agent: `${runPrefix}${h.agent}` }),
-        ...(h.advisor === true && { advisor: true as const }),
-        ...(!(h.reasoningInOutput === undefined) && {
-          reasoningInOutput: h.reasoningInOutput,
-        }),
-        row: true,
-        cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
-      });
-    }
+    out.push(
+      ...record.rows.map((h) =>
+        hostUnitOf(record.platform ?? DASH, h, pricer, run, runPrefix)
+      )
+    );
   }
 
   for (const i of run.invocations) {
@@ -1578,25 +1614,114 @@ const midOrNone = (cost: Cost | undefined) =>
 const turnsOf = (count: CountValue) =>
   count.state === "exact" || count.state === "lowerBound" ? count.value : 0;
 
-/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model and cost from its own entries, and those groups sort by cost midpoint (unpriced last), then observed turns. */
+const tokensOf = (units: readonly Unit[]) =>
+  units.reduce(
+    (n, u) => n + (u.usage ? billedTokens(u.usage, u.reasoningInOutput) : 0),
+    0
+  );
+
+/** LLM turns of the units, one extra unmeasured unit per launch with an unrecorded step. */
+const unitTurnsOf = (units: readonly Unit[]) =>
+  countOf(
+    units.map((u) => u.usage?.turns),
+    unrecordedOf(units)
+  );
+
+/** The cost and usage values of a host or subagent agent row, from its own entries. */
+const entriesUsageOf = (
+  entries: readonly ResponseEvidence[],
+  pricer: Pricer | undefined
+) => {
+  const samples = entries.map((entry) =>
+    Object.values(entry.models ?? {}).map((usage) => ({
+      usage,
+      reasoningInOutput: entry.reasoningInOutput,
+    }))
+  );
+
+  const incomplete = entries.filter(
+    (entry, i) =>
+      entry.coverage !== "complete" && defined(samples[i]).length > 0
+  ).length;
+
+  return {
+    cost: entriesCostOf(entries, pricer),
+    tokens: countOf(
+      samples.map((own) =>
+        own.length > 0
+          ? own.reduce(
+              (n, s) => n + billedTokens(s.usage, s.reasoningInOutput),
+              0
+            )
+          : undefined
+      ),
+      incomplete
+    ),
+    cacheHit: cacheHitOf(
+      samples.flat(),
+      entries.some((entry) => entry.coverage !== "complete")
+    ),
+    llmTurns: countOf(entries.map((entry) => entry.observed)),
+  };
+};
+
+/** The cost and usage values of a delegate agent row, from the units of its launches; its cost needs every unit priced. */
+const launchUsageOf = (units: readonly Unit[]) => {
+  const costs = costsOf(units);
+
+  return {
+    cost:
+      units.length > 0 &&
+      costs.length === units.length &&
+      costs.every((c) => c.priced)
+        ? sumCost(costs)
+        : undefined,
+    tokens: countOf(
+      units.map((u) => (u.usage ? tokensOf([u]) : undefined)),
+      unrecordedOf(units)
+    ),
+    cacheHit: cacheHitOf(units),
+    llmTurns: unitTurnsOf(units),
+  };
+};
+
+/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model, cost and usage, and those groups sort by cost midpoint (unpriced last), then observed turns. */
 export const responseTableGroups = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean,
-  pricer?: Pricer
+  pricer?: Pricer,
+  units: readonly Unit[] = []
 ) => {
-  const groups = groupResponseRows(rows, agentDetail).map(
-    ({ entries, ...group }) => ({
-      ...group,
-      ...responseTotals(entries),
-      observed: countOf(entries.map((entry) => entry.observed)),
-      toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
-      toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
-      dispatchRole: groupDispatchRole(entries),
-      model: modelOfEntries(entries),
-      cost: entriesCostOf(entries, pricer),
-      entries,
-    })
-  );
+  const rowGroups = groupResponseRows(rows, agentDetail);
+
+  // A label with one delegate group takes all its units; a label with several splits them by stage.
+  const delegateUnitsOf = (agent: string | undefined, stage: string) => {
+    const split =
+      rowGroups.filter((g) => g.role === "delegate" && g.agent === agent)
+        .length > 1;
+
+    return units.filter(
+      (u) =>
+        u.launch !== undefined &&
+        u.agent !== undefined &&
+        u.agent === agent &&
+        (!split || (u.stage === DASH ? "unattributed" : u.stage) === stage)
+    );
+  };
+
+  const groups = rowGroups.map(({ entries, ...group }) => ({
+    ...group,
+    ...responseTotals(entries),
+    observed: countOf(entries.map((entry) => entry.observed)),
+    toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
+    toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
+    dispatchRole: groupDispatchRole(entries),
+    model: modelOfEntries(entries),
+    ...(group.role === "delegate"
+      ? launchUsageOf(delegateUnitsOf(group.agent, group.stage))
+      : entriesUsageOf(entries, pricer)),
+    entries,
+  }));
 
   return agentDetail
     ? groups.toSorted(
@@ -1764,7 +1889,7 @@ const sumCostValues = (values: readonly CostValue[]): CostValue => {
       };
 };
 
-const churnShareOf = (
+const costShareOf = (
   cost: CostValue,
   total: Cost,
   partial: boolean
@@ -1772,7 +1897,7 @@ const churnShareOf = (
   "low" in cost && total.priced && midOf(total) > 0
     ? {
         state: "exact",
-        value: (cost.low + cost.high) / 2 / midOf(total),
+        value: midOf(cost) / midOf(total),
         partial,
       }
     : UNAVAILABLE_RATIO;
@@ -1886,7 +2011,7 @@ const churnOfRun = (
     reviews: [...reviews],
     rounds,
     cost,
-    share: churnShareOf(
+    share: costShareOf(
       cost,
       total,
       partial || costCoverage([run], pricer, units).coverage.partial
@@ -2044,8 +2169,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
 
     const wasteShare =
       wasteCost && totalCost.priced && midOf(totalCost) > 0
-        ? midOf({ ...wasteCost, priced: true, reasons: new Set() }) /
-          midOf(totalCost)
+        ? midOf(wasteCost) / midOf(totalCost)
         : null;
 
     const byRun = runs.flatMap((run, idx) => {
@@ -2065,7 +2189,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     const reviewChurn: ReviewChurnValues = {
       rounds: churnRounds,
       cost: churnCost,
-      share: churnShareOf(churnCost, totalCost, churnPartial || denomPartial),
+      share: costShareOf(churnCost, totalCost, churnPartial || denomPartial),
       partial: churnPartial,
       unattributedReviewLaunches: byRun.reduce(
         (n, c) => n + c.unattributedReviewLaunches,
@@ -2260,6 +2384,9 @@ const agentResponseValuesOf = (
   newInputPerTurn: perTurnRatio(g.newInputPerResponse, g.coverage),
   model: g.model,
   cost: costValueOf(g.cost),
+  tokens: g.tokens,
+  cacheHit: g.cacheHit,
+  llmTurns: g.llmTurns,
   toolCalls: g.toolCalls,
   toolTurns: g.toolTurns,
 });
@@ -2476,49 +2603,171 @@ const sharesSumOf = (
   return shares.includes(NA) ? NA : null;
 };
 
-/** LLM turns of a cost-driver row, shared by its JSON value and its markdown cell. */
-export const driverTurnsOf = (units: readonly Unit[]) =>
-  countOf(
-    units.map((u) => u.usage?.turns),
-    unrecordedOf(units)
-  );
+const roleLabelOf = (u: Unit): RoleLabel =>
+  u.role === "host" ? "host" : (u.dispatchRole ?? "unknown");
 
-/** Every cost-driver group by agent, ranked by cost with unpriced groups last by tokens, plus the rows the table prints: all of up to `driversAll` groups, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
-export const costDriversOf = (units: readonly Unit[]) => {
-  const all = unitGroupsOf(units, true).map((g) => {
-    const cost = sumCost(costsOf(g.units));
-    const first = defined(g.units[0]);
+const unitsBy = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
+  const groups = new Map<string, Unit[]>();
 
-    const dispatchRole: RoleLabel =
-      first.role === "host" ? "host" : (first.dispatchRole ?? "unknown");
+  for (const u of units) {
+    const key = keyOf(u);
+    const own = groups.get(key);
 
-    return {
-      ...g,
-      cost,
-      mid: cost.priced ? midOf(cost) : 0,
-      hasUsage: g.units.some((u) => u.usage),
-      agent: first.agent ?? DASH,
-      dispatchRole,
-      tier: tierOf(first),
-    };
-  });
-
-  const hasPriced = all.some((g) => g.cost.priced);
-  const totalTokens = all.reduce((n, g) => n + g.tokens, 0);
-
-  if (!hasPriced && totalTokens === 0) {
-    return null;
+    if (own) {
+      own.push(u);
+    } else {
+      groups.set(key, [u]);
+    }
   }
 
-  const byTokens = (a: (typeof all)[number], b: (typeof all)[number]) =>
+  return groups;
+};
+
+const costBasisOf = (units: readonly Unit[]) => ({
+  cost: sumCost(costsOf(units)),
+  tokens: tokensOf(units),
+  hasUsage: units.some((u) => u.usage),
+});
+
+const shareRank = (share: number | string | null) =>
+  typeof share === "number" ? share : -1;
+
+/** Each value of `keyOf` with its share of the units' cost midpoint, or of their tokens when unpriced, largest first. */
+const breakdownOf = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
+  const groups = [...unitsBy(units, keyOf).values()];
+  const shares = computeShares(groups.map(costBasisOf));
+
+  return groups
+    .map((own, i) => ({ first: defined(own[0]), share: shares[i] ?? null }))
+    .toSorted((a, b) => shareRank(b.share) - shareRank(a.share));
+};
+
+// NOTE: Delegates group by platform, model and effort; a host or subagent by its label, else by run, platform, role and Dispatch role.
+const driverKeyOf = (u: Unit) => {
+  if (u.launch !== undefined) {
+    return ["delegate", u.platform, u.model, u.effort].join("\0");
+  }
+
+  return (
+    u.agent === undefined
+      ? ["unlabelled", u.runPrefix, u.platform, u.role, u.dispatchRole]
+      : ["agent", u.agent, u.platform, u.role]
+  ).join("\0");
+};
+
+/** The rebuilds of the units: `undefined` where none rebuilt and a unit cannot show it. */
+const rebuildTotalOf = (units: readonly Unit[]) => {
+  const tallies = units.flatMap((u) => u.rebuilds ?? []);
+  const count = tallies.reduce((n, t) => n + t.count, 0);
+
+  return count === 0 && (tallies.length === 0 || tallies.length < units.length)
+    ? undefined
+    : {
+        count,
+        longestWaitMs: Math.max(...tallies.map((t) => t.longestWaitMs)),
+        cost:
+          count === 0
+            ? {
+                low: 0,
+                high: 0,
+                priced: true,
+                reasons: new Set<CostReason>(),
+              }
+            : sumCost(units.flatMap((u) => u.rebuildCost ?? [])),
+      };
+};
+
+const rebuildValuesOf = (
+  total: ReturnType<typeof rebuildTotalOf>
+): RebuildValues => ({
+  cost: costValueOf(total?.cost),
+  count: countOf([total?.count]),
+  longestWaitMs:
+    total?.count === 0 ? NOT_APPLICABLE_COUNT : countOf([total?.longestWaitMs]),
+});
+
+/** A host or subagent row's name: its label, else its role after the run prefix. */
+const agentNameOf = (u: Unit) =>
+  u.agent ?? `${u.runPrefix ?? ""}${u.role} (no label)`;
+
+const driverOf = (key: string, units: Unit[]) => {
+  const first = defined(units[0]);
+  const launches = new Set(units.flatMap((u) => u.launch ?? [])).size;
+  const delegate = launches > 0;
+
+  return {
+    key,
+    agent: delegate ? `delegate ×${launches}` : agentNameOf(first),
+    role: delegate ? "delegate" : first.role,
+    platform: first.platform,
+    dispatchRoles: [...new Set(units.map(roleLabelOf))],
+    tiers: [...new Set(units.map(tierOf))],
+    launches: delegate
+      ? ({ state: "exact", value: launches } as const)
+      : NOT_APPLICABLE_COUNT,
+    models: breakdownOf(units, (u) =>
+      [u.model, u.effort, u.configured, u.advisor === true].join("\0")
+    ).map(({ first: u, share }) => ({
+      model: u.model,
+      effort: u.effort,
+      configured: u.configured,
+      advisor: u.advisor === true,
+      share,
+    })),
+    stages: breakdownOf(units, (u) => u.stage).map(({ first: u, share }) => ({
+      stage: u.stage,
+      share,
+    })),
+    units,
+    ...costBasisOf(units),
+  };
+};
+
+/** The rebuild cost of one run and the host or subagent that paid most of it; only host units hold a tally. */
+const rebuildContextOf = (units: readonly Unit[]) => {
+  const own = units.filter((u) => u.rebuilds !== undefined);
+  const cost = rebuildTotalOf(own)?.cost;
+
+  const [top] = [...unitsBy(own, driverKeyOf).values()]
+    .flatMap((agentUnits) => {
+      const total = rebuildTotalOf(agentUnits);
+      const first = defined(agentUnits[0]);
+
+      return total?.cost.priced === true ? [{ first, ...total }] : [];
+    })
+    .toSorted((a, b) => midOf(b.cost) - midOf(a.cost));
+
+  return cost === undefined || top === undefined
+    ? {}
+    : {
+        rebuild: {
+          cost,
+          agent: {
+            id: agentNameOf(top.first),
+            dispatchRole: roleLabelOf(top.first),
+            cost: top.cost,
+            count: top.count,
+            longestWaitMs: top.longestWaitMs,
+          },
+        },
+      };
+};
+
+/** Priced entries by cost midpoint, then unpriced ones by tokens, each with its share and cumulative share. */
+const rankByCost = <
+  T extends { key: string; cost: Cost; tokens: number; hasUsage: boolean },
+>(
+  entries: readonly T[]
+) => {
+  const byTokens = (a: T, b: T) =>
     b.tokens - a.tokens || a.key.localeCompare(b.key);
 
-  // NOTE: With no priced group, the priced half is empty and every group sorts by tokens.
+  // NOTE: With no priced entry, the priced half is empty and every entry sorts by tokens.
   const ordered = [
-    ...all
+    ...entries
       .filter((g) => g.cost.priced)
-      .toSorted((a, b) => b.mid - a.mid || byTokens(a, b)),
-    ...all.filter((g) => !g.cost.priced).toSorted(byTokens),
+      .toSorted((a, b) => midOf(b.cost) - midOf(a.cost) || byTokens(a, b)),
+    ...entries.filter((g) => !g.cost.priced).toSorted(byTokens),
   ];
 
   const shares = computeShares(ordered);
@@ -2527,6 +2776,71 @@ export const costDriversOf = (units: readonly Unit[]) => {
   const cumulative = shares.map((share) =>
     typeof share === "number" ? (running += share) : share
   );
+
+  return { ordered, shares, cumulative };
+};
+
+const tokenCountOf = (g: { hasUsage: boolean; tokens: number }): CountValue =>
+  g.hasUsage ? { state: "exact", value: g.tokens } : UNAVAILABLE_COUNT;
+
+/** The groups of all drivers, ranked together; each names the driver that holds it. */
+const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) => {
+  const { ordered, shares, cumulative } = rankByCost(
+    drivers.flatMap((driver) =>
+      unitGroupsOf(driver.units, true).map((g) => ({
+        ...g,
+        ...costBasisOf(g.units),
+        driver: driver.key,
+      }))
+    )
+  );
+
+  return ordered.map((g, idx) => {
+    const first = defined(g.units[0]);
+
+    const value: CostDriverGroupValues = {
+      stage: g.stage,
+      platform: g.platform,
+      role: g.role,
+      agent: first.agent ?? DASH,
+      dispatchRole: roleLabelOf(first),
+      tier: tierOf(first),
+      model: g.model,
+      effort: g.effort,
+      configured: g.configured,
+      advisor: g.advisor,
+      cost: costValueOf(g.cost),
+      share: shareValueOf(shares[idx] ?? null),
+      cumulativeShare: shareValueOf(cumulative[idx] ?? null),
+      tokens: tokenCountOf(g),
+      cacheHit: cacheHitOf(g.units),
+      llmTurns: unitTurnsOf(g.units),
+    };
+
+    return { driver: g.driver, value };
+  });
+};
+
+const costPartOf = (part: { low: number; high: number } | undefined) =>
+  part ?? ({ state: "unavailable" } as const);
+
+/** Every cost driver, ranked by cost with unpriced drivers last by tokens, plus the rows the table prints: all of up to `driversAll` drivers, else rows to the cumulative share within the row bounds, and one remainder. `null` with no priced cost or tokens. */
+export const costDriversOf = (units: readonly Unit[]) => {
+  const all = [
+    ...unitsBy(
+      units.filter((u) => u.row),
+      driverKeyOf
+    ),
+  ].map(([key, own]) => driverOf(key, own));
+
+  const hasPriced = all.some((g) => g.cost.priced);
+  const totalTokens = all.reduce((n, g) => n + g.tokens, 0);
+
+  if (!hasPriced && totalTokens === 0) {
+    return null;
+  }
+
+  const { ordered, shares, cumulative } = rankByCost(all);
 
   const reached = cumulative.findIndex(
     (c) => typeof c === "number" && c / 100 >= LIST_CAPS.driversShare
@@ -2548,58 +2862,70 @@ export const costDriversOf = (units: readonly Unit[]) => {
   const restShare = sharesSumOf(shares.slice(printed));
   const unpriced = rest.filter((g) => !g.cost.priced).length;
 
+  // The `N more` row has no identity cells; its numbers are over all the units it holds.
   const remainder =
     rest.length === 0
       ? []
       : [
           {
             group: {
-              stage: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
-              platform: NA,
+              key: "",
+              agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
               role: NA,
-              agent: NA,
-              dispatchRole: NA,
-              tier: NA,
-              model: NA,
-              effort: NA,
-              configured: false,
-              advisor: false,
+              platform: NA,
+              dispatchRoles: [],
+              tiers: [],
+              launches: NOT_APPLICABLE_COUNT,
+              models: [],
+              stages: [],
               units: restUnits,
-              tokens: rest.reduce((n, g) => n + g.tokens, 0),
-              cost: sumCost(costsOf(restUnits)),
-              hasUsage: rest.some((g) => g.hasUsage),
+              ...costBasisOf(restUnits),
             },
             share: restShare,
-            cumulative: typeof restShare === "number" ? running : restShare,
+            cumulative:
+              typeof restShare === "number" ? sharesSumOf(shares) : restShare,
           },
         ];
 
+  const display = [
+    ...ordered.slice(0, printed),
+    ...remainder.map((r) => r.group),
+  ].map((g) => ({ ...g, rebuilds: rebuildTotalOf(g.units) }));
+
+  const groups = driverGroupsOf(ordered);
+
   return {
-    display: [...ordered.slice(0, printed), ...remainder.map((r) => r.group)],
+    display,
     shares: [...shares.slice(0, printed), ...remainder.map((r) => r.share)],
     cumulative: [
       ...cumulative.slice(0, printed),
       ...remainder.map((r) => r.cumulative),
     ],
     drivers: ordered.map((g, idx): CostDriverValues => ({
-      stage: g.stage,
-      platform: g.platform,
-      role: g.role,
       agent: g.agent,
-      dispatchRole: g.dispatchRole,
-      tier: g.tier,
-      model: g.model,
-      effort: g.effort,
-      configured: g.configured,
-      advisor: g.advisor,
+      role: g.role,
+      platform: g.platform,
+      dispatchRoles: g.dispatchRoles,
+      tiers: g.tiers,
+      launches: g.launches,
       cost: costValueOf(g.cost),
+      parts: {
+        input: costPartOf(g.cost.parts?.input),
+        cacheWrite: costPartOf(g.cost.parts?.cacheWrite),
+        cacheRead: costPartOf(g.cost.parts?.cacheRead),
+        output: costPartOf(g.cost.parts?.output),
+      },
       share: shareValueOf(shares[idx] ?? null),
       cumulativeShare: shareValueOf(cumulative[idx] ?? null),
-      tokens: g.hasUsage
-        ? { state: "exact", value: g.tokens }
-        : { state: "unavailable" },
+      tokens: tokenCountOf(g),
       cacheHit: cacheHitOf(g.units),
-      llmTurns: driverTurnsOf(g.units),
+      llmTurns: unitTurnsOf(g.units),
+      models: g.models.map((m) => ({ ...m, share: shareValueOf(m.share) })),
+      rebuilds: rebuildValuesOf(rebuildTotalOf(g.units)),
+      stages: g.stages.map((s) => ({ ...s, share: shareValueOf(s.share) })),
+      groups: groups.flatMap((entry) =>
+        entry.driver === g.key ? [entry.value] : []
+      ),
     })),
     more:
       rest.length > 0
@@ -3388,7 +3714,8 @@ export const sectionsOf = (
   const responseAgentRows = responseTableGroups(
     efficiency.responses,
     true,
-    pricer
+    pricer,
+    runUnits.flat()
   );
 
   return {
@@ -3628,6 +3955,74 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
   checkOf("round-critical", [input.roundsWithoutCritical, 0]),
 ];
 
+/** One printed finding: the causes that share a heuristic and component, and their summed stake. */
+export interface PrintedFinding {
+  category: Category;
+  stake: Stake;
+  causes: [Finding, ...Finding[]];
+}
+
+/** The summed costs of the causes, else their summed times. */
+const stakeSumOf = (causes: readonly Finding[]): Stake => {
+  const costs = causes.flatMap((f) => ("low" in f.stake ? [f.stake] : []));
+
+  if (costs.length > 0) {
+    return {
+      low: costs.reduce((n, c) => n + c.low, 0),
+      high: costs.reduce((n, c) => n + c.high, 0),
+    };
+  }
+
+  const ms = sum(causes.map((f) => ("ms" in f.stake ? f.stake.ms : undefined)));
+
+  return ms === undefined ? { state: "unavailable" } : { ms };
+};
+
+// Costs rank above times, and times above findings with neither.
+const stakeRankOf = (stake: Stake): [number, number] => {
+  if ("low" in stake) {
+    return [2, midOf(stake)];
+  }
+
+  return "ms" in stake ? [1, stake.ms] : [0, 0];
+};
+
+const byStake = (a: { stake: Stake }, b: { stake: Stake }) => {
+  const [kindA, sizeA] = stakeRankOf(a.stake);
+  const [kindB, sizeB] = stakeRankOf(b.stake);
+
+  return kindB - kindA || sizeB - sizeA;
+};
+
+/** Merges the causes of one heuristic and component, the largest stake first and a retro finding standing alone, and ranks them by stake, then category, then the order raised. */
+const printedFindingsOf = (raised: readonly Finding[]): PrintedFinding[] => {
+  const groups = new Map<string, PrintedFinding["causes"]>();
+
+  for (const [index, f] of raised.toSorted(byStake).entries()) {
+    const key =
+      f.source === "retro" ? String(index) : `${f.source}\0${f.component}`;
+
+    const causes = groups.get(key);
+
+    if (causes) {
+      causes.push(f);
+    } else {
+      groups.set(key, [f]);
+    }
+  }
+
+  return bySeverity(
+    [...groups.values()].map((causes) => ({
+      category: causes[0].category,
+      stake: stakeSumOf(causes),
+      causes,
+    }))
+  ).toSorted(byStake);
+};
+
+const centsOf = (costs: readonly Cost[]) =>
+  Math.round(100 * costs.reduce((n, c) => n + (c.priced ? midOf(c) : 0), 0));
+
 /** Every value of the report before compaction, from each run's sanitized facts. */
 // oxlint-disable-next-line eslint/complexity -- the report values branch per role, stage, tier, coverage and provenance rule.
 export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
@@ -3676,6 +4071,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           cost: sumCost(costsOf(g.units)),
         })),
       agents: efficiency.agents.rows.filter((a) => a.run === idx + 1),
+      ...rebuildContextOf(units),
       ...(pastCap && {
         pastCap: {
           reviews: pastCap.pastCapReviews,
@@ -3686,7 +4082,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     };
   };
 
-  const findings = bySeverity(
+  const findings = printedFindingsOf(
     runs.flatMap((run, index) => [
       ...heuristics(
         run,
@@ -3702,6 +4098,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           id: o.id,
           category: o.category,
           component: o.component,
+          stake: { state: "unavailable" as const },
           evidence: o.evidence,
           impact: o.impact,
           proposedFix: o.proposedFix,
@@ -3968,6 +4365,18 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           partial: recovery.wastePartial,
         };
 
+  const ownUnits = allUnits.filter((u) => u.launch === undefined);
+  const measuredUnits = ownUnits.filter((u) => u.rebuilds !== undefined);
+  const rebuilt = rebuildTotalOf(measuredUnits);
+
+  const rebuildsPartial =
+    rebuilt !== undefined &&
+    (measuredUnits.length < ownUnits.length ||
+      summaryGapUnits > 0 ||
+      ownUnits.some(
+        (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
+      ));
+
   // The Summary numbers: each bullet prints from these values, and the JSON `summary` holds the same ones.
   const summaryValues: SummaryValues = {
     runs: runs.length,
@@ -3983,6 +4392,15 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     unpriced: cover.unpriced,
     cacheHit: cacheHitOf(allUnits, !hostTurnsComplete),
     limited: allTurnRows.some((r) => r.limited === true),
+    cacheRebuilds: {
+      ...rebuildValuesOf(rebuilt),
+      share: costShareOf(
+        costValueOf(rebuilt?.cost),
+        total,
+        rebuildsPartial || scope.partial
+      ),
+      partial: rebuildsPartial,
+    },
     userTurns: userTurnsTotal,
     ...usageCountsOf(allTurnRows, summaryGapUnits),
     toolkitCalls,
@@ -4071,9 +4489,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const retroStates = unique(
     runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
   );
-
-  const centsOf = (costs: readonly Cost[]) =>
-    Math.round(100 * costs.reduce((n, c) => n + (c.priced ? midOf(c) : 0), 0));
 
   const reconcile = reconcileChecks({
     usageCountedOnce: sum(runs.map((run) => run.usageCountedOnce)) ?? 0,
@@ -4239,6 +4654,8 @@ export const reportModel = (
     )
   );
 
+  const keptCauses = findings.slice(0, shown.keep).flatMap((f) => f.causes);
+
   const keptAgents = new Set(
     sections.responseAgentRows
       .slice(0, fold.responses)
@@ -4292,7 +4709,7 @@ export const reportModel = (
         .slice(0, fold.responses)
         .map(agentResponseValuesOf),
     },
-    findings: findings.slice(0, shown.keep).map((f) =>
+    findings: keptCauses.map((f) =>
       findingValuesOf({
         ...f,
         sources: printedSourcesOf(
@@ -4307,7 +4724,8 @@ export const reportModel = (
       ...sections.omitted,
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
-      findings: findings.length - shown.keep,
+      findings:
+        findings.reduce((n, f) => n + f.causes.length, 0) - keptCauses.length,
       costDrivers: drivers?.more?.count ?? 0,
       costDriversUnpriced: drivers?.more?.unpriced ?? 0,
       remainderByTier: (drivers?.more?.byTier ?? []).map(({ tier, cost }) => ({

@@ -31,6 +31,7 @@ import {
   withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
+  CacheRebuilds,
   Bands,
   CopilotActor,
   Counters,
@@ -1169,6 +1170,31 @@ const invocationOf = (v: unknown): InvocationFacts[] => {
   ];
 };
 
+// A malformed tally is dropped whole, so a partial one never reads as measured.
+const rebuildsOf = (v: unknown): CacheRebuilds | undefined => {
+  if (!record(v) || !record(v["bands"])) {
+    return undefined;
+  }
+
+  const rebuilds = count(v["count"]);
+  const longestWaitMs = millis(v["longestWaitMs"]);
+  const bands: Bands = {};
+
+  for (const [key, raw] of Object.entries(v["bands"])) {
+    const tokens = baseCounters(raw);
+
+    if (!isBand(key) || !tokens) {
+      return undefined;
+    }
+
+    bands[key] = tokens;
+  }
+
+  return rebuilds === undefined || longestWaitMs === undefined
+    ? undefined
+    : { count: rebuilds, longestWaitMs, bands };
+};
+
 const hostUsageDetails = (value: JsonObject) => {
   const rows: HostUsageRow[] = list(value["rows"]).flatMap((v) => {
     if (!record(v)) {
@@ -1206,6 +1232,7 @@ const hostUsageDetails = (value: JsonObject) => {
         ...(typeof v["reasoningInOutput"] === "boolean" && {
           reasoningInOutput: v["reasoningInOutput"],
         }),
+        ...opt("rebuilds", rebuildsOf(v["rebuilds"])),
       },
     ];
   });

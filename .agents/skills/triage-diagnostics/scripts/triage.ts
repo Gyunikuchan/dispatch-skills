@@ -4,6 +4,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import {
+  DASH,
+  formatDuration,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+
 export interface TriageFinding {
   code: string;
   component: string;
@@ -45,6 +51,37 @@ export interface Triage {
   groups: Group[];
 }
 
+const TIERS = [
+  "host",
+  "utility",
+  "coding",
+  "reasoning",
+  "orchestrator",
+  "unknown",
+] as const;
+
+interface CostRange {
+  low: number;
+  high: number;
+}
+
+/** One session of `--view runs`; `null` marks an unmeasured value. */
+export interface RunRow {
+  date: string | null;
+  session: string;
+  runs: number | null;
+  verb: string | null;
+  level: string | null;
+  cost: CostRange | null;
+  tiers: Record<(typeof TIERS)[number], CostRange | null>;
+  cacheRebuilds: CostRange | null;
+  cacheRebuildsPartial: boolean;
+  elapsed: { ms: number; lowerBound: boolean } | null;
+  reviewRounds: number | null;
+  accepted: number | null;
+  coverage: "partial" | "complete";
+}
+
 export interface Ports {
   listDirs: (dir: string) => string[];
   /** Returns `null` when the file is absent; throws when it is unreadable. */
@@ -59,7 +96,7 @@ const DEFAULT_DIR = ".scratch/dispatch-skills";
 const COMPONENT_ROOT = "skills/dispatch";
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** Section keys that name more than one stored value; any other key names the top-level `reportData` key of the same name. */
 const SECTION_MAP = new Map<string, (report: JsonRecord) => JsonValue>([
@@ -206,15 +243,15 @@ const parseReport = (folder: string, text: string): ReportEntry => {
     return { folder, skipped: "malformed: not an object" };
   }
 
-  if (parsed["truncated"] === true) {
-    return { folder, skipped: "truncated" };
-  }
-
   if (parsed["schemaVersion"] !== SCHEMA_VERSION) {
     return {
       folder,
-      skipped: `malformed: unsupported schemaVersion ${JSON.stringify(parsed["schemaVersion"])}`,
+      skipped: `schema version ${JSON.stringify(parsed["schemaVersion"])}, not ${SCHEMA_VERSION}; render it again to read it`,
     };
+  }
+
+  if (parsed["truncated"] === true) {
+    return { folder, skipped: "truncated" };
   }
 
   return { folder, report: parsed };
@@ -377,6 +414,129 @@ export const renderReconcile = (entries: ReportEntry[]) => {
     : `${lines.join("\n")}\n`;
 };
 
+const PARTIAL_COVERAGE = "- Coverage warning: partial";
+
+const field = (value: unknown, key: string) =>
+  isRecord(value) ? value[key] : undefined;
+
+const numberOf = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const textOf = (value: unknown) => {
+  const text = field(value, "value");
+
+  return isText(text) ? text : null;
+};
+
+const costOf = (value: unknown): CostRange | null => {
+  const low = numberOf(field(value, "low"));
+  const high = numberOf(field(value, "high"));
+
+  return low === null || high === null ? null : { low, high };
+};
+
+/** A measured rebuild count of 0 costs 0, also when no cost is stored for it. */
+const rebuildCostOf = (rebuilds: unknown) =>
+  costOf(field(rebuilds, "cost")) ??
+  (field(field(rebuilds, "count"), "value") === 0 ? { low: 0, high: 0 } : null);
+
+const elapsedOf = (span: unknown) => {
+  const ms = parseSpanMs({ captureSpanMs: span });
+
+  return ms === null
+    ? null
+    : { ms, lowerBound: field(span, "state") === "lowerBound" };
+};
+
+const parseRunRow = (
+  folder: string,
+  report: JsonRecord
+): { row: RunRow; startMs: number | null } | Skipped => {
+  const { tiers, warnings, reviewHealth } = report;
+  const totals = report["summary"];
+
+  if (!isRecord(totals)) {
+    return { folder, skipped: "malformed: summary is not an object" };
+  }
+
+  let startMs: number | null;
+
+  try {
+    startMs = parseStartMs(report["provenance"]) ?? folderStart(folder);
+  } catch (error) {
+    return {
+      folder,
+      skipped: `malformed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  const rebuilds = totals["cacheRebuilds"];
+  const tierRows = Array.isArray(tiers) ? tiers : [];
+
+  const tierCost = (tier: (typeof TIERS)[number]) =>
+    costOf(
+      field(
+        tierRows.find((entry) => field(entry, "tier") === tier),
+        "cost"
+      )
+    );
+
+  return {
+    startMs,
+    row: {
+      date: startMs === null ? null : new Date(startMs).toISOString(),
+      session: folder,
+      runs: numberOf(totals["runs"]),
+      verb: textOf(totals["verb"]),
+      level: textOf(totals["level"]),
+      cost: costOf(totals["cost"]),
+      tiers: {
+        host: tierCost("host"),
+        utility: tierCost("utility"),
+        coding: tierCost("coding"),
+        reasoning: tierCost("reasoning"),
+        orchestrator: tierCost("orchestrator"),
+        unknown: tierCost("unknown"),
+      },
+      cacheRebuilds: rebuildCostOf(rebuilds),
+      cacheRebuildsPartial: field(rebuilds, "partial") === true,
+      elapsed: elapsedOf(totals["captureSpanMs"]),
+      reviewRounds: numberOf(field(reviewHealth, "rounds")),
+      accepted: numberOf(field(field(reviewHealth, "yieldTotal"), "accepted")),
+      coverage:
+        Array.isArray(warnings) &&
+        warnings.some(
+          (line) => isText(line) && line.startsWith(PARTIAL_COVERAGE)
+        )
+          ? "partial"
+          : "complete",
+    },
+  };
+};
+
+/** One row per readable session, newest first; a session without a start sorts last. */
+export const runsOf = (entries: ReportEntry[]) => {
+  const parsed = entries.map((entry) =>
+    "skipped" in entry ? entry : parseRunRow(entry.folder, entry.report)
+  );
+
+  return {
+    sessions: parsed
+      .flatMap((entry) => ("row" in entry ? [entry] : []))
+      .toSorted(
+        (left, right) =>
+          (right.startMs ?? -Infinity) - (left.startMs ?? -Infinity) ||
+          right.row.session.localeCompare(left.row.session)
+      )
+      .map((entry) => entry.row),
+    skipped: parsed.flatMap((entry) =>
+      "skipped" in entry
+        ? [{ folder: entry.folder, reason: entry.skipped }]
+        : []
+    ),
+  };
+};
+
 const newestRunEnd = (ends: (Date | null)[]) => {
   if (ends.length === 0 || ends.includes(null)) {
     return null;
@@ -512,6 +672,82 @@ const sessionsLabel = (folders: string[]) => {
     : shown.join(", ");
 };
 
+const costCell = (cost: CostRange | null) =>
+  formatCost(
+    cost === null ? undefined : { ...cost, priced: true, reasons: new Set() }
+  );
+
+const elapsedCell = (elapsed: RunRow["elapsed"]) =>
+  elapsed === null
+    ? DASH
+    : `${elapsed.lowerBound ? "≥" : ""}${formatDuration(elapsed.ms)}`;
+
+const runCells = (run: RunRow) => [
+  run.date?.slice(0, 10) ?? DASH,
+  cell(run.session),
+  run.runs ?? DASH,
+  cell(run.verb ?? DASH),
+  cell(run.level ?? DASH),
+  costCell(run.cost),
+  ...TIERS.map((tier) => costCell(run.tiers[tier])),
+  `${costCell(run.cacheRebuilds)}${run.cacheRebuilds !== null && run.cacheRebuildsPartial ? " (partial)" : ""}`,
+  elapsedCell(run.elapsed),
+  run.reviewRounds ?? DASH,
+  run.accepted ?? DASH,
+  run.coverage,
+];
+
+const RUN_COLUMNS = [
+  "Date",
+  "Session",
+  "Runs",
+  "Verb",
+  "Level",
+  "Cost",
+  "Host",
+  "Utility",
+  "Coding",
+  "Reasoning",
+  "Orchestrator",
+  "Unknown",
+  "Cache rebuilds",
+  "Elapsed",
+  "Review rounds",
+  "Accepted",
+  "Coverage",
+];
+
+const tableRow = (cells: (string | number)[]) => `| ${cells.join(" | ")} |`;
+
+export const renderRuns = ({
+  sessions,
+  skipped,
+}: ReturnType<typeof runsOf>) => {
+  const lines = [
+    `# Diagnostics runs: ${sessions.length} sessions, ${skipped.length} skipped`,
+    tableRow(RUN_COLUMNS),
+    tableRow(RUN_COLUMNS.map(() => "---")),
+    ...sessions.map((run) => tableRow(runCells(run))),
+  ];
+
+  if (sessions.some((run) => (run.runs ?? 0) > 1)) {
+    lines.push(
+      "",
+      "A row with Runs above 1 is a design report that includes its increments, so its values overlap the increment rows."
+    );
+  }
+
+  if (skipped.length > 0) {
+    lines.push(
+      "",
+      "## Skipped",
+      ...skipped.map((entry) => `- ${entry.folder}: ${entry.reason}`)
+    );
+  }
+
+  return `${lines.join("\n")}\n`;
+};
+
 export const renderMarkdown = (triage: Triage) => {
   const lines = [
     `# Diagnostics triage: ${triage.sessions} sessions, ${triage.skipped.length} skipped`,
@@ -619,6 +855,7 @@ const printSlice = (
     json?: boolean;
     section?: string;
     session?: string;
+    view?: string;
   }
 ) => {
   let entries: ReportEntry[];
@@ -634,6 +871,18 @@ const printSlice = (
   }
 
   const key = values.section;
+
+  if (values.view === "runs") {
+    const runs = runsOf(entries);
+
+    ports.stdout(
+      values.json === true
+        ? `${JSON.stringify(runs, null, 2)}\n`
+        : renderRuns(runs)
+    );
+
+    return 0;
+  }
 
   if (key === undefined) {
     ports.stdout(renderReconcile(entries));
@@ -667,7 +916,7 @@ const printSlice = (
 };
 
 const USAGE =
-  "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile";
+  "Usage: node triage.ts [--dir <sessions>] [--json] | --section <key> [--session <dir>] | --view reconcile [--session <dir>] | --view runs [--session <dir>] [--json]";
 
 /** Prints the triage of every session diagnostics report under `--dir` as Markdown, or as JSON with `--json`; `--section` and `--view` print slices of the stored reports instead. */
 export const main = (argv: string[], ports: Ports = defaultPorts) => {
@@ -696,8 +945,12 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
       throw new Error("--section and --view exclude each other");
     }
 
-    if (values.view !== undefined && values.view !== "reconcile") {
-      throw new Error(`unknown view "${values.view}"; views: reconcile`);
+    if (
+      values.view !== undefined &&
+      values.view !== "reconcile" &&
+      values.view !== "runs"
+    ) {
+      throw new Error(`unknown view "${values.view}"; views: reconcile, runs`);
     }
 
     if (

@@ -8,7 +8,13 @@ import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { readAgySqliteGenMetadata } from "./agy.ts";
-import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
+import {
+  addRebuilds,
+  boundModels,
+  cacheRebuilds,
+  foldRows,
+  OTHER_KEY,
+} from "./bands.ts";
 import type {
   DispatchRole,
   LaunchRecord,
@@ -28,6 +34,7 @@ import {
 } from "./rows.ts";
 import type {
   BandedCounters,
+  CacheRebuilds,
   HostResponseAggregate,
   HostRole,
   HostStage,
@@ -76,6 +83,26 @@ const commonDispatchRole = (
   const [only] = roles;
 
   return labelled && roles.size === 1 && only !== undefined ? only : "unknown";
+};
+
+/** The sum of the rows' tallies; undefined when a row has none, so an unmeasured call never counts as 0. */
+const sumRebuilds = (
+  rows: readonly UsageRow[],
+  tallies: ReadonlyMap<UsageRow, CacheRebuilds>
+): CacheRebuilds | undefined => {
+  const total: CacheRebuilds = { count: 0, longestWaitMs: 0, bands: {} };
+
+  for (const row of rows) {
+    const tally = tallies.get(row);
+
+    if (!tally) {
+      return undefined;
+    }
+
+    addRebuilds(total, tally);
+  }
+
+  return total;
 };
 
 // oxlint-disable-next-line eslint/complexity -- host row folding mirrors every role/phase/coverage combination; refactor deferred.
@@ -136,6 +163,8 @@ const foldHostRows = (
     groups.set(gKey, group);
   }
 
+  // Rebuilds compare consecutive calls, so they are counted before grouping splits an agent's calls.
+  const tallies = cacheRebuilds(rows);
   const out: HostUsageRow[] = [];
 
   for (const group of groups.values()) {
@@ -246,7 +275,10 @@ const foldHostRows = (
 
       const parent = parents.size === 1 ? [...parents][0] : undefined;
 
+      const rebuilds = sumRebuilds(inputs, tallies);
+
       const row: HostUsageRow = {
+        ...(rebuilds !== undefined && { rebuilds }),
         ...(!(turns === undefined) && { turns }),
         ...(!(toolCalls === undefined) && { toolCalls }),
         ...(!(toolTurns === undefined) && { toolTurns }),

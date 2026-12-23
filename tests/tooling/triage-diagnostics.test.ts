@@ -17,6 +17,7 @@ import {
   main,
   renderMarkdown,
 } from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
+import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 
 const SKILL_DIR = new URL(
   "../../.agents/skills/triage-diagnostics/",
@@ -40,7 +41,7 @@ const ok = (
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
     truncated: false,
     summary: { captureSpanMs: { state: "exact", value: 60_000 } },
     findings,
@@ -186,7 +187,7 @@ test("triage counts a design report's copy of an increment finding once", () => 
 });
 
 test("triage reads a finding without a run number as run 1", () => {
-  const report = { schemaVersion: 4, truncated: false };
+  const report = { schemaVersion: 5, truncated: false };
   const base = { code: "H8", component: "a.ts", evidence: "refused once" };
 
   const { ports } = fakePorts({
@@ -237,7 +238,7 @@ test("triage ranks groups by runs then findings", () => {
 test("triage reads the run start from provenance and falls back to the folder time", () => {
   const withProvenance = (startedAt: unknown) =>
     JSON.stringify({
-      schemaVersion: 4,
+      schemaVersion: 5,
       truncated: false,
       provenance: { startedAt },
       summary: { captureSpanMs: { state: "exact", value: 60_000 } },
@@ -287,7 +288,7 @@ test("triage reads the run start from provenance and falls back to the folder ti
   );
   assert.match(
     versionOne && "skipped" in versionOne ? versionOne.skipped : "",
-    /unsupported schemaVersion 1/u
+    /^schema version 1, not 5; render it again to read it$/u
   );
 });
 
@@ -298,15 +299,19 @@ test("triage lists skipped sessions with reasons", () => {
         finding("H8", "scripts/toolkit/brief.ts"),
       ]),
       "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
-        schemaVersion: 4,
+        schemaVersion: 5,
         truncated: true,
       }),
       "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
       "root/20261201T0300Z-broken/diagnostics.json": "{not json",
       "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
-        schemaVersion: 4,
+        schemaVersion: 5,
         truncated: false,
         findings: [{ code: "H8" }],
+      }),
+      "root/20261201T0500Z-old-cut/diagnostics.json": JSON.stringify({
+        schemaVersion: 4,
+        truncated: true,
       }),
     },
   });
@@ -322,18 +327,23 @@ test("triage lists skipped sessions with reasons", () => {
       "20261201T0200Z-missing",
       "20261201T0300Z-broken",
       "20261201T0400Z-shape",
+      "20261201T0500Z-old-cut",
     ]
   );
   assert.equal(skipped[0]?.[1], "truncated");
   assert.equal(skipped[1]?.[1], "no diagnostics.json");
   assert.match(skipped[2]?.[1] ?? "", /^malformed: /u);
   assert.match(skipped[3]?.[1] ?? "", /^malformed: /u);
+  assert.equal(
+    skipped[4]?.[1],
+    "schema version 4, not 5; render it again to read it"
+  );
 
   assert.equal(main(["--dir", "root"], ports), 0);
 
   const text = out.join("");
 
-  assert.match(text, /^# Diagnostics triage: 1 sessions, 4 skipped$/mu);
+  assert.match(text, /^# Diagnostics triage: 1 sessions, 5 skipped$/mu);
   assert.match(text, /^## Skipped$/mu);
   assert.match(text, /^- 20261201T0100Z-cut: truncated$/mu);
   assert.match(text, /^- 20261201T0200Z-missing: no diagnostics\.json$/mu);
@@ -459,7 +469,7 @@ test("triage asks Git for the short sha of a commit after the run end", () => {
 
 const sectionReport = (reconcile: unknown[], total: number) =>
   JSON.stringify({
-    schemaVersion: 4,
+    schemaVersion: 5,
     truncated: false,
     findings: [],
     reviewHealth: {
@@ -510,7 +520,7 @@ test("triage --section reads every session and a top-level key by name", () => {
     files: {
       "root/20261201T0000Z-a/diagnostics.json": sectionReport([], 2),
       "root/20261201T0100Z-b/diagnostics.json": JSON.stringify({
-        schemaVersion: 3,
+        schemaVersion: 4,
         truncated: false,
         findings: [],
       }),
@@ -525,7 +535,7 @@ test("triage --section reads every session and a top-level key by name", () => {
     { folder: "20261201T0000Z-a", section: [{ cost: 1 }] },
     {
       folder: "20261201T0100Z-b",
-      skipped: "malformed: unsupported schemaVersion 3",
+      skipped: "schema version 4, not 5; render it again to read it",
     },
   ]);
 });
@@ -563,6 +573,123 @@ test("triage --view reconcile lists failed checks per session", () => {
   assert.equal(
     out.join(""),
     "20261201T0000Z-a: reconcile yield-total: 4 != 5\n"
+  );
+});
+
+const value = (text: string) => ({ state: "value", value: text });
+const dollars = (amount: number) => ({ low: amount, high: amount });
+
+const runReport = (
+  startedAt: string,
+  summary: JsonObject,
+  rest: JsonObject = {}
+) =>
+  JSON.stringify({
+    schemaVersion: 5,
+    truncated: false,
+    provenance: { startedAt: value(startedAt) },
+    summary,
+    findings: [],
+    ...rest,
+  });
+
+const measuredRun = runReport(
+  "2026-12-02T10:00:00.000Z",
+  {
+    runs: 2,
+    verb: value("implement"),
+    level: value("high"),
+    cost: dollars(24.3),
+    captureSpanMs: { state: "lowerBound", value: 90_000, unmeasured: 1 },
+    cacheRebuilds: {
+      cost: dollars(6.45),
+      count: { state: "exact", value: 6 },
+      partial: true,
+    },
+  },
+  {
+    tiers: [
+      { tier: "host", cost: dollars(9) },
+      { tier: "orchestrator", cost: { low: 1, high: 2 } },
+    ],
+    warnings: ["- Coverage warning: partial (host usage unavailable)"],
+    reviewHealth: { rounds: 3, yieldTotal: { accepted: 4 } },
+  }
+);
+
+const unmeasuredRun = runReport(
+  "2026-12-01T10:00:00.000Z",
+  {
+    runs: 1,
+    verb: { state: "unavailable" },
+    cost: { state: "unavailable" },
+    captureSpanMs: { state: "unavailable" },
+    cacheRebuilds: {
+      cost: { state: "unavailable" },
+      count: { state: "unavailable" },
+    },
+  },
+  { warnings: ["- Coverage warning: reconcile drivers-sum: 1 != 2"] }
+);
+
+test("triage --view runs prints one row per session, newest first, and names another schema version", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/a-older/diagnostics.json": unmeasuredRun,
+      "root/b-newer/diagnostics.json": measuredRun,
+      "root/c-old-schema/diagnostics.json": JSON.stringify({
+        schemaVersion: 4,
+        truncated: false,
+      }),
+    },
+  });
+
+  assert.equal(main(["--dir", "root", "--view", "runs"], ports), 0);
+
+  const lines = out.join("").split("\n");
+
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("| 2026")),
+    [
+      "| 2026-12-02 | b-newer | 2 | implement | high | ~$24.30 | ~$9.00 | — | — | — | ~$1.00–$2.00 | — | ~$6.45 (partial) | ≥1m 30s | 3 | 4 | partial |",
+      "| 2026-12-01 | a-older | 1 | — | — | — | — | — | — | — | — | — | — | — | — | — | complete |",
+    ]
+  );
+  assert.ok(lines.some((line) => line.includes("overlap")));
+  assert.ok(
+    lines.includes(
+      "- c-old-schema: schema version 4, not 5; render it again to read it"
+    )
+  );
+});
+
+test("triage --view runs --session --json keeps unmeasured values null and a measured zero rebuild at 0", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/a/diagnostics.json": runReport("2026-12-01T10:00:00.000Z", {
+        runs: 1,
+        cacheRebuilds: {
+          cost: { state: "unavailable" },
+          count: { state: "exact", value: 0 },
+        },
+      }),
+      "root/b/diagnostics.json": measuredRun,
+    },
+  });
+
+  assert.equal(
+    main(["--view", "runs", "--session", "root/a", "--json"], ports),
+    0
+  );
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
+  const parsed: {
+    sessions: { session: string; cost: unknown; cacheRebuilds: unknown }[];
+  } = JSON.parse(out.join(""));
+
+  assert.deepEqual(
+    parsed.sessions.map((run) => [run.session, run.cost, run.cacheRebuilds]),
+    [["a", null, { low: 0, high: 0 }]]
   );
 });
 

@@ -1,5 +1,11 @@
-import { addCounters, tokenTotal, usageKey } from "./rows.ts";
-import type { BandedCounters, Counters, ModelMap, UsageRow } from "./rows.ts";
+import { addCounters, BANDS, tokenTotal, usageKey } from "./rows.ts";
+import type {
+  BandedCounters,
+  CacheRebuilds,
+  Counters,
+  ModelMap,
+  UsageRow,
+} from "./rows.ts";
 
 const compareKeys = (a: string, b: string) => {
   if (a < b) {
@@ -34,6 +40,98 @@ export const bandOf = (row: Counters) => {
   }
 
   return "gt272k";
+};
+
+/** Adds one tally into `total`. */
+export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
+  total.count += part.count;
+  total.longestWaitMs = Math.max(total.longestWaitMs, part.longestWaitMs);
+
+  for (const band of BANDS) {
+    const tokens = part.bands[band];
+
+    if (tokens) {
+      total.bands[band] = addCounters(
+        total.bands[band] ?? { input: 0, output: 0 },
+        tokens
+      );
+    }
+  }
+
+  return total;
+};
+
+const promptOf = (row: Counters) =>
+  row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
+
+/** The rewritten tokens of one call, in the write class of the call; a call that wrote both classes splits them by share. */
+const rewritten = (row: Counters, tokens: number): Counters => {
+  const w5m = row.cacheWrite5m ?? 0;
+  const w1h = row.cacheWrite1h ?? 0;
+  const out: Counters = { input: 0, output: 0, cacheWrite: tokens };
+
+  if (w5m + w1h > 0) {
+    out.cacheWrite1h = Math.round((tokens * w1h) / (w5m + w1h));
+    out.cacheWrite5m = tokens - out.cacheWrite1h;
+  }
+
+  return out;
+};
+
+/** The tally of each row of a measurable agent, one that reports a cache write; a row of another agent has no entry. */
+export const cacheRebuilds = (rows: readonly UsageRow[]) => {
+  const agents = new Map<string, UsageRow[]>();
+
+  for (const row of rows) {
+    if (row.responseActor !== undefined) {
+      const key = `${row.role}\0${row.responseActor}`;
+      const list = agents.get(key) ?? [];
+      list.push(row);
+      agents.set(key, list);
+    }
+  }
+
+  const tallies = new Map<UsageRow, CacheRebuilds>();
+
+  for (const agentRows of agents.values()) {
+    // An advisor call and a call of another context have their own cache.
+    const calls = agentRows
+      .filter((r) => !r.advisor && !(r.skipResponse && r.turns === 0))
+      .toSorted((a, b) => a.atMs - b.atMs);
+
+    if (!calls.some((r) => (r.cacheWrite ?? 0) > 0)) {
+      continue;
+    }
+
+    for (const row of agentRows) {
+      tallies.set(row, { count: 0, longestWaitMs: 0, bands: {} });
+    }
+
+    for (const [i, row] of calls.entries()) {
+      const previous = calls[i - 1];
+
+      if (!previous || promptOf(row) < promptOf(previous)) {
+        continue;
+      }
+
+      const cached = (previous.cacheRead ?? 0) + (previous.cacheWrite ?? 0);
+
+      const tokens = Math.min(
+        cached - (row.cacheRead ?? 0),
+        row.cacheWrite ?? 0
+      );
+
+      if (tokens > 0) {
+        tallies.set(row, {
+          count: 1,
+          longestWaitMs: row.atMs - previous.atMs,
+          bands: { [bandOf(row)]: rewritten(row, tokens) },
+        });
+      }
+    }
+  }
+
+  return tallies;
 };
 
 /** Folds per-request rows into per-`model#effort` banded counters; `reasoningInOutput` is set only when every row agrees. */

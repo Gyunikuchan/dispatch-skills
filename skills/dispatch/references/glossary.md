@@ -12,6 +12,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | utility tier | Cheapest capability tier (`utility`), fixed per host rather than scaled by level. | lowest subagent |
 | coding tier | Level-scaled capability tier (`coding`) for writers. | write subagent |
 | reasoning tier | Level-scaled capability tier (`reasoning`) for reviewers and voices. | read delegate |
+| cache rebuild | Prompt content that an agent had cached on its previous call and wrote again while its prompt did not shrink. |  |
 | explorer | Utility-tier subagent that researches and distils; it writes only its assigned map or replies inline. | read-only delegate |
 | explorer lead | Explorer launched by the orchestrator or a child orchestrator; only a lead may launch explorers. | lead explorer, nested explorer |
 | utility worker | Utility-tier subagent that makes assigned small, mechanical or prose edits outside plan tasks. |  |

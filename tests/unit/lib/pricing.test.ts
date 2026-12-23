@@ -9,6 +9,7 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   formatCost,
   loadPricing,
+  priceRebuilds,
   pricingProblems,
   resolvePricing,
   sumCost,
@@ -777,7 +778,7 @@ const EXPECTED = {
   "hy4-flash": { rates: rates(0.07, 0.281, 0.003) },
   "mimo-v2.6-flash": { rates: rates(0.14, 0.28, 0.0028) },
   "mimo-v2.6-pro": { rates: rates(0.435, 0.87, 0.0036) },
-  "minimax-m3.1-flash": { rates: rates(0.15, 0.6, 0.015) },
+  "minimax-m3.1-flash": { rates: rates(0.075, 0.3, 0.0075) },
   "muse-ember-1.1": { rates: rates(0.07, 0.35, 0.002) },
 };
 
@@ -1166,4 +1167,79 @@ test("pricing override falls back to the shipped table when the config is missin
     "a malformed entry keeps the shipped rate"
   );
   assert.equal(mixed.price("house-model", usage).low, 3);
+});
+
+// SECTION: Cost parts and cache rebuilds
+
+const partTotals = (cost: Cost) => {
+  const parts = Object.values(defined(cost.parts));
+
+  return {
+    low: parts.reduce((sum, p) => sum + p.low, 0),
+    high: parts.reduce((sum, p) => sum + p.high, 0),
+  };
+};
+
+const scaledRates = (factor: number) => ({
+  input: factor,
+  output: 5 * factor,
+  cacheRead: 0.1 * factor,
+  cacheWrite5m: 1.25 * factor,
+  cacheWrite1h: 2 * factor,
+});
+
+test("cost parts sum to the total for a flat rate, a tier range and an unsplit cache write", () => {
+  const pricer = custom({
+    flat: { rates: scaledRates(1) },
+    tiered: {
+      rates: scaledRates(1),
+      tiers: [{ abovePromptTokens: 150_000, rates: scaledRates(2) }],
+    },
+  });
+
+  const usage = {
+    input: 1000,
+    output: 2000,
+    cacheRead: 3000,
+    cacheWrite: 4000,
+    cacheWrite5m: 1000,
+    cacheWrite1h: 3000,
+  };
+
+  const flat = pricer.price("flat", usage);
+  // The le200k band spans both tiers.
+  const range = pricer.price("tiered", { ...usage, bands: { le200k: usage } });
+
+  const unsplit = pricer.price("flat", {
+    input: 1000,
+    output: 2000,
+    cacheWrite: 4000,
+  });
+
+  assert.ok(range.low < range.high);
+  assert.ok(unsplit.low < unsplit.high);
+
+  for (const cost of [flat, range, unsplit, sumCost([flat, range, unsplit])]) {
+    near(partTotals(cost).low, cost.low);
+    near(partTotals(cost).high, cost.high);
+  }
+
+  near(defined(flat.parts).output.low, perMillion(2000, 5));
+  const { parts: _parts, ...bare } = flat;
+  assert.equal(sumCost([flat, bare]).parts, undefined);
+});
+
+const opusRebuild = (split: { cacheWrite5m: number; cacheWrite1h: number }) =>
+  priceRebuilds(shipped(), "claude-opus-5-6", {
+    count: 1,
+    longestWaitMs: 0,
+    bands: {
+      le272k: { input: 0, output: 0, cacheWrite: 200_000, ...split },
+    },
+  });
+
+test("a rebuild costs its write price minus its read price", () => {
+  near(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 }).low, 0.96);
+  near(opusRebuild({ cacheWrite5m: 200_000, cacheWrite1h: 0 }).high, 0.96);
+  near(opusRebuild({ cacheWrite5m: 0, cacheWrite1h: 200_000 }).low, 1.56);
 });
