@@ -144,7 +144,12 @@ import {
   targetSnapshotFile,
   valueOrRefuse,
 } from "./review-state.ts";
-import type { ReviewTarget, Round, RoundFinding } from "./review-state.ts";
+import type {
+  ReviewTarget,
+  Round,
+  RoundFinding,
+  RoundMode,
+} from "./review-state.ts";
 
 interface Replacement {
   targets: readonly RosterSlot[];
@@ -561,7 +566,7 @@ const savedSlot = (view: RoundView, round: Round | null, name: string) =>
 
 // Later rounds anchor target selection and decisive rulings to the latest substantive round.
 const latestSubstantive = ({ earlier }: RoundView) =>
-  earlier.findLast(({ metadata }) => metadata.confirmationOnly !== true);
+  earlier.findLast(({ metadata }) => metadata.mode !== "confirmation");
 
 // The corrected severities of the findings whose latest ruling accepts them.
 const acceptedSeverities = (
@@ -607,7 +612,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
 
   // A rerun note admits its named round + 1 at whole-target scope with every
   // logical target of the named round on its current route. Earlier findings stay
-  // in `prior`; the next round uses normal targets.
+  // in `earlier`; the next round uses normal targets.
   if (isRerunRound(view)) {
     const logical =
       previous?.metadata.roster.filter((slot) => !slot.reserve) ?? [];
@@ -670,7 +675,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
   };
 };
 
-// SECTION: Generation start
+// SECTION: Change since the last review
 
 // Accepted findings that no reviewer has checked yet: accepted after the latest round that reviewed a target.
 const acceptedSinceReview = (view: RoundView) => {
@@ -692,9 +697,9 @@ const acceptedSinceReview = (view: RoundView) => {
 const interRoundDiff = async (
   { env: { ctx, kind, directory }, n, dir }: RoundView,
   captured: Capture,
-  confirmationOnlyRound: boolean
+  mode: RoundMode
 ): Promise<{ text: string; patch?: string }> => {
-  if (confirmationOnlyRound) {
+  if (mode === "confirmation") {
     return { text: UNCHANGED_TARGET };
   }
 
@@ -781,6 +786,95 @@ const saveDiffPacket = async (
   }
 };
 
+// SECTION: Round mode and scope
+
+// The reviewer reads this text, and references/review-coverage.md quotes its coverage form.
+const REREVIEW_LABELS = {
+  rereview: "full",
+  narrowed: "narrowed",
+  coverage: "coverage",
+  confirmation: "confirmation-only",
+} as const satisfies Record<Exclude<RoundMode, "full">, string>;
+
+/** What changed since round n - 1: code names the given paths, a document its changed headings; "" when no heading changed. */
+const changedSincePrevious = (
+  { env: { kind, directory }, n }: RoundView,
+  captured: Capture,
+  codePaths: readonly string[]
+) => {
+  if (kind === "code") {
+    return `changed paths: ${codePaths.join(", ")}`;
+  }
+
+  const snapshot = targetSnapshotFile(reviewRoundDirectory(directory, n - 1));
+
+  const headings =
+    captured.source !== undefined && fs.existsSync(snapshot)
+      ? changedHeadings(
+          governedText(fs.readFileSync(snapshot, "utf-8")),
+          governedText(captured.source)
+        )
+      : [];
+
+  return headings.length ? `changed: ${headings.join(", ")}` : "";
+};
+
+/** The scope line of a round: its mode, then what it compares. */
+const scopeText = async (
+  view: RoundView,
+  mode: RoundMode,
+  captured: Capture
+) => {
+  const {
+    env: { ctx, kind },
+    n,
+    previous,
+  } = view;
+
+  const { target } = captured;
+
+  const head =
+    mode === "full"
+      ? "Full review"
+      : `Re-review round ${n} (${REREVIEW_LABELS[mode]})`;
+
+  // The first round of a document has nothing to compare with.
+  if (n === 1 && kind !== "code") {
+    return head;
+  }
+
+  let changed: string;
+  let comparison: string;
+
+  if (isWholeTargetRound({ mode })) {
+    changed = changedSincePrevious(view, captured, captured.changed);
+    comparison =
+      typeof target === "string" ? target : `${target.base}..${target.head}`;
+  } else {
+    const from = label(present(previous, "the previous round").metadata.target);
+    const to = label(target);
+    comparison = `${from}..${to}`;
+
+    changed =
+      mode === "confirmation"
+        ? ""
+        : changedSincePrevious(
+            view,
+            captured,
+            kind === "code"
+              ? await diffPaths(ctx.deps, ctx.manifest.repositoryRoot, {
+                  from,
+                  to,
+                })
+              : []
+          );
+  }
+
+  return `${head} — ${changed ? `${changed}; ` : ""}comparison: ${comparison}`;
+};
+
+// SECTION: Generation start
+
 // oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
 const startGeneration = async (
   view: RoundView,
@@ -825,79 +919,30 @@ const startGeneration = async (
       })
     );
 
-  // The fast path needs the captured identity the previous round reviewed; a
-  // rerun, coverage grant, accepted MUST or moved target keeps the standard prompt.
-  const confirmationOnlyRound =
-    n > 1 &&
-    !rerun &&
-    !coverage &&
-    requests.length > 0 &&
-    !acceptedSeverities(view, latestSubstantive(view)).includes("MUST") &&
-    previous !== undefined &&
-    sameReviewCapture(previous.metadata, captured);
-
-  const previousLabel = () =>
-    label(present(previous, "the previous round").metadata.target);
-
-  let scope = "Full review";
-
-  // What changed since round n-1: code names the given paths, a document its changed headings; "" when no heading changed.
-  const changedSincePrevious = (codePaths: readonly string[]) => {
-    if (kind === "code") {
-      return `changed paths: ${codePaths.join(", ")}`;
+  const chooseMode = (): RoundMode => {
+    if (coverage) {
+      return "coverage";
     }
 
-    const snapshot = targetSnapshotFile(reviewRoundDirectory(directory, n - 1));
+    if (n === 1 || rerun) {
+      return "full";
+    }
 
-    const headings =
-      captured.source !== undefined && fs.existsSync(snapshot)
-        ? changedHeadings(
-            governedText(fs.readFileSync(snapshot, "utf-8")),
-            governedText(captured.source)
-          )
-        : [];
+    // The fast path needs the captured identity the previous round reviewed; an accepted MUST or a moved target keeps the standard prompt.
+    if (
+      requests.length > 0 &&
+      !acceptedSeverities(view, latestSubstantive(view)).includes("MUST") &&
+      previous !== undefined &&
+      sameReviewCapture(previous.metadata, captured)
+    ) {
+      return "confirmation";
+    }
 
-    return headings.length ? `changed: ${headings.join(", ")}` : "";
+    // Narrowing reads the previous round's own findings: a MUST accepted there, or a SHOULD accepted before the cap, keeps the full roster.
+    return narrowed ? "narrowed" : "rereview";
   };
 
-  if (confirmationOnlyRound) {
-    scope = `Re-review round ${n} (confirmation-only) — comparison: ${previousLabel()}..${label(captured.target)}`;
-  } else if (rerun && !coverage) {
-    const comparison =
-      typeof captured.target === "string"
-        ? captured.target
-        : `${baseOf(captured.target)}..${label(captured.target)}`;
-
-    const changed = changedSincePrevious(captured.changed);
-
-    scope += ` — ${changed ? `${changed}; ` : ""}comparison: ${comparison}`;
-  } else if (coverage) {
-    scope = `Re-review round ${n} (coverage) — changed paths: ${captured.changed.join(", ")}; comparison: ${String(baseOf(captured.target))}..${label(captured.target)}`;
-  } else if (n > 1) {
-    const changed = changedSincePrevious(
-      kind === "code"
-        ? await diffPaths(deps, manifest.repositoryRoot, {
-            from: previousLabel(),
-            to: label(captured.target),
-          })
-        : []
-    );
-
-    scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${previousLabel()}..${label(captured.target)}`;
-  } else if (kind === "code") {
-    const comparison = `${String(baseOf(captured.target))}..${String(
-      headOf(captured.target)
-    )}`;
-
-    scope += ` — changed paths: ${captured.changed.join(
-      ", "
-    )}; comparison: ${comparison}`;
-  }
-
-  // Narrowing reads the previous round's own findings: a MUST accepted there, or a SHOULD accepted before the cap, keeps the full roster.
-  if (narrowed && !confirmationOnlyRound) {
-    scope = scope.replace("(full)", "(narrowed)");
-  }
+  const mode = chooseMode();
 
   // A confirmation request names its source slot, which the round must still hold from its original run.
   const savedSourceOf = (source: string) => {
@@ -921,7 +966,7 @@ const startGeneration = async (
 
   let slots: RosterSlot[];
 
-  if (confirmationOnlyRound) {
+  if (mode === "confirmation") {
     // Only the assigned source slots and configured reserves are staffed; the
     // reserves answer the source slot's own prompt when that slot fails.
     const resolved: RosterSlot[] = [];
@@ -994,12 +1039,11 @@ const startGeneration = async (
     roster: slots,
     requests,
     rulingSnapshot: rulingSnapshot(view),
-    scope,
-    ...(confirmationOnlyRound && { confirmationOnly: true }),
+    mode,
+    scope: await scopeText(view, mode, captured),
     startSeq: cache.fold().lastSeq,
     spec: captured.spec,
     target: captured.target,
-    ...(narrowed && !confirmationOnlyRound && { narrowed: true as const }),
     ...(contextMapPath !== undefined && { contextMapPath }),
     ...(captured.artifactPath !== undefined && {
       artifactPath: captured.artifactPath,
@@ -1023,26 +1067,27 @@ const startGeneration = async (
   let patch: string | undefined;
 
   if (n > 1) {
-    const since = await interRoundDiff(view, captured, confirmationOnlyRound);
+    const since = await interRoundDiff(view, captured, mode);
     ({ patch } = since);
     const acceptedSince = acceptedSinceReview(view);
 
     // A confirmation-only round renders no packet, so it builds none.
-    const packet = confirmationOnlyRound
-      ? []
-      : await reviewerPacket({
-          ...(kind === "plan" &&
-            captured.source !== undefined && {
-              planned: plannedNewPaths(captured.source),
-            }),
-          deps,
-          root: canonical(manifest.repositoryRoot),
-          session,
-          patch: since.patch,
-          fold: cache.fold(),
-          review,
-          findings: acceptedSince,
-        });
+    const packet =
+      mode === "confirmation"
+        ? []
+        : await reviewerPacket({
+            ...(kind === "plan" &&
+              captured.source !== undefined && {
+                planned: plannedNewPaths(captured.source),
+              }),
+            deps,
+            root: canonical(manifest.repositoryRoot),
+            session,
+            patch: since.patch,
+            fold: cache.fold(),
+            review,
+            findings: acceptedSince,
+          });
 
     value.interRound = {
       diff: since.text,
@@ -1056,7 +1101,7 @@ const startGeneration = async (
   });
   writeRoundSnapshots(dir, kind, captured);
 
-  if (!confirmationOnlyRound) {
+  if (mode !== "confirmation") {
     await saveDiffPacket(view, generation, captured, patch);
   }
 
@@ -1370,7 +1415,7 @@ const fanOutRound = async (
 
   const bind = latest(cache.fold(), "bind");
   const targets = round.roster.filter((entry) => !entry.reserve);
-  const confirmationRound = round.confirmationOnly === true;
+  const confirmationRound = round.mode === "confirmation";
 
   const interRound = round.interRound ? { interRound: round.interRound } : {};
 
@@ -1680,7 +1725,7 @@ const settleRound = async (
   if (
     !replies.some((reply) => reply.state === "done") &&
     round.coverage !== "open" &&
-    !(review === INTEGRATION_REVIEW && round.narrowed === true)
+    !(review === INTEGRATION_REVIEW && round.mode === "narrowed")
   ) {
     const state = blockedStateFor(directory, n);
     const notice = blockedNotice(state.blocked, state.blockers);

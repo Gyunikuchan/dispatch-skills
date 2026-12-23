@@ -592,6 +592,7 @@ test("report render shows each completed review round link", async () => {
       writeJson(path.join(roundDir, "round.json"), {
         round,
         generation: 1,
+        mode: "full",
         cap: 4,
         roster: [],
       });
@@ -1233,6 +1234,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     writeJson(path.join(priorReview, "round.json"), {
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 3,
       spec: { path: "/work.spec.md", hash: "x" },
       target: { base: "c".repeat(40), head: "d".repeat(40) },
@@ -1323,6 +1325,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: fold.lastSeq,
       target: { base: "c".repeat(40), head: baseline },
+      mode: "full",
       scope: "Full review",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1535,6 +1538,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: foldLedger(f.session).lastSeq,
       target: { base: "c".repeat(40), head: commit },
+      mode: "rereview",
       scope: "Re-review round 4 (full)",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1583,6 +1587,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       round: 5,
       generation: 2,
       target: { head: commit },
+      mode: "rereview",
       scope: "Re-review round 5 (full)",
     });
 
@@ -1690,7 +1695,7 @@ for (const roundKind of [
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
-        ...(roundKind === "confirmation-only" && { confirmationOnly: true }),
+        mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
         roster,
       });
 
@@ -1790,6 +1795,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
       generation: 1,
       cap: 3,
       startSeq: 0,
+      mode: "full",
       scope: "Full review",
       target: { base: "c".repeat(40), head: HEAD },
       spec: {

@@ -59,7 +59,10 @@ import {
   readReviews,
   recoveryTargetHash,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
-import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type {
+  FindingsValue,
+  RoundMode,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
   defined,
   listOf,
@@ -260,6 +263,7 @@ function saveRound<Outcome extends { slot: string; state: string }>(input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: input.cap ?? 4,
     level: "high",
     roster: input.roster,
@@ -2139,10 +2143,10 @@ const savedFindings = (input: {
   review: string;
   round: number;
   cap: number;
-  scope?: "standard" | "confirmation" | "coverage";
+  mode?: RoundMode;
   findings: Finding[];
 }): FindingsValue => {
-  const { scope, ...value } = input;
+  const { mode, ...value } = input;
 
   return {
     ...value,
@@ -2152,9 +2156,9 @@ const savedFindings = (input: {
     clusters: [],
     failed: [],
     confirmations: [],
-    ...(scope && {
+    ...(mode && {
       cause: roundCause({
-        scope,
+        mode,
         findings: input.findings,
         replies: doneOutcomes,
       }),
@@ -2177,22 +2181,22 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
       { round: 1, findings: [causeFinding("R1-F001", "original")] },
       {
         round: 2,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R2-F001", "fix-induced")],
       },
       {
         round: 3,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R3-F001", "fix-induced")],
       },
       {
         round: 4,
-        scope: "coverage" as const,
+        mode: "coverage" as const,
         findings: [causeFinding("R4-F001", "original")],
       },
       {
         round: 5,
-        scope: "standard" as const,
+        mode: "rereview" as const,
         findings: [causeFinding("R5-F001", "unknown")],
       },
       { round: 6, findings: [causeFinding("R6-F001", "original")] },
@@ -3082,6 +3086,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         writeJson(path.join(roundDir, "round.json"), {
           round,
           generation: 1,
+          mode: "full",
           cap: 4,
           level: "high",
           roster: [
@@ -6012,6 +6017,7 @@ test("a native slot takes its span from the one host subagent that names its pro
       writeJson(path.join(roundDir, "round.json"), {
         round: 1,
         generation: 1,
+        mode: "full",
         cap: 4,
         level: "high",
         roster: [

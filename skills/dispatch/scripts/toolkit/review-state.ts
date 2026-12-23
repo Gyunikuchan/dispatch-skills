@@ -195,6 +195,20 @@ export interface ReviewSnapshot {
   target: ReviewTarget;
 }
 
+const ROUND_MODES = [
+  "full",
+  "rereview",
+  "narrowed",
+  "coverage",
+  "confirmation",
+] as const;
+
+/**
+ * What a round reviews. `full` and `coverage` review the whole target: the first round or a rerun with every slot, and a later round that closes failed slots.
+ * `rereview` and `narrowed` review the change since the previous round, with the full roster or one slot. `confirmation` re-asks only the source slots of pending MUST rejections and re-uses the previous target.
+ */
+export type RoundMode = (typeof ROUND_MODES)[number];
+
 export type Round = ReviewSnapshot & {
   round: number;
   generation: number;
@@ -202,14 +216,13 @@ export type Round = ReviewSnapshot & {
   level: Level;
   pins?: string | null;
   roster: RosterSlot[];
+  mode: RoundMode;
+  /** The mode and its comparison as the reviewer reads them. */
   scope: string;
-  /** Set on a round that only re-asks the source slots about pending MUST rejections; it re-uses the previous target. */
-  confirmationOnly?: true;
   startSeq: number;
   underfill?: Underfill;
-  /** Set on a round that runs the narrowed roster; a confirmation-only round never carries it. */
-  narrowed?: true;
   contextMapPath?: string;
+  /** The slots of a coverage round: the open ones, or the full roster. */
   coverage?: "open" | "full";
   coverageUse?: "free" | "grant";
   interRound?: InterRound;
@@ -391,7 +404,10 @@ export const isRoundFile = (value: unknown): value is RoundFile =>
   );
 
 // `start()` is the only round.json writer and sets every Round field; the guard proves the fields readers key on.
-const isStartedRound = (value: unknown): value is Round => isRoundFile(value);
+const isStartedRound = (value: unknown): value is Round =>
+  isRoundFile(value) &&
+  isRecord(value) &&
+  ROUND_MODES.some((mode) => mode === value["mode"]);
 
 const storedRound = (roundDir: string) =>
   readStoredAs(reviewRoundFile(roundDir), isStartedRound);
@@ -400,31 +416,31 @@ const storedRound = (roundDir: string) =>
 export const readRound = (roundDir: string) =>
   valueOrRefuse(storedRound(roundDir));
 
-/** Whether a round reviewed the whole target (a full review or a coverage round), so its completions close failed slots. */
-export const isWholeTargetRound = (round: Pick<Round, "scope" | "coverage">) =>
-  round.scope.startsWith("Full review") || round.coverage !== undefined;
+/** Whether a round reviewed the whole target, so its completions close failed slots. */
+export const isWholeTargetRound = ({ mode }: Pick<Round, "mode">) =>
+  mode === "full" || mode === "coverage";
 
 /** A code round that recovery can resume: a Git target, the round's level and start, and labelled roster slots. */
 export const isRecoveryRound = (value: unknown): value is Round => {
-  if (!isRoundFile(value) || !isRecord(value)) {
+  if (!isStartedRound(value) || !isRecord(value)) {
     return false;
   }
 
   const { cap, startSeq, spec, target, roster } = value;
 
   return (
-    isLevel(value["level"]) &&
+    isLevel(value.level) &&
     cap >= 0 &&
     typeof startSeq === "number" &&
     Number.isSafeInteger(startSeq) &&
     startSeq >= 0 &&
-    typeof value["scope"] === "string" &&
+    typeof value.scope === "string" &&
     isRecord(spec) &&
-    typeof spec["hash"] === "string" &&
-    typeof spec["path"] === "string" &&
+    typeof spec.hash === "string" &&
+    typeof spec.path === "string" &&
     isRecord(target) &&
-    isGitObjectId(target["base"]) &&
-    isGitObjectId(target["head"]) &&
+    isGitObjectId(target.base) &&
+    isGitObjectId(target.head) &&
     roster.length > 0 &&
     roster.every((slot) => isSlotLabel(slot.slot))
   );
@@ -609,7 +625,7 @@ const roundHeader = (
     head,
     generation,
     startSeq: startSeq ?? 0,
-    confirmationOnly: value.confirmationOnly === true,
+    confirmationOnly: value.mode === "confirmation",
   };
 };
 
@@ -898,7 +914,7 @@ export const finishedPlanRound = (
     if (
       round !== null &&
       complete &&
-      round.confirmationOnly !== true &&
+      round.mode !== "confirmation" &&
       typeof round.target === "string" &&
       recordsArtifact(round, real) &&
       covers(round.target) &&

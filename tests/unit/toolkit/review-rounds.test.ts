@@ -67,8 +67,8 @@ const roundCheck = withFields({
   startSeq: numeric,
   roster: listOf(withFields({ slot: text, platform: text, reserve: flag })),
   coverage: optional(text),
-  narrowed: optional(flag),
-  rulingSnapshot: optional(text),
+  mode: text,
+  rulingSnapshot: text,
   interRound: optional(
     withFields({
       diff: text,
@@ -195,8 +195,8 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult2.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
-      assert.equal(readRound(f, 1).narrowed, undefined);
-      assert.equal(readRound(f, 2).narrowed, true);
+      assert.equal(readRound(f, 1).mode, "full");
+      assert.equal(readRound(f, 2).mode, "narrowed");
     } finally {
       f.cleanup();
     }
@@ -242,7 +242,7 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult4.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), everyTarget);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(full\)/u);
-      assert.equal(readRound(f, 2).narrowed, undefined);
+      assert.equal(readRound(f, 2).mode, "rereview");
     } finally {
       f.cleanup();
     }
@@ -777,6 +777,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
         metadata: {
           round: 1,
           generation: 1,
+          mode: "full",
           startSeq: 0,
           target: { base: "a".repeat(40), head: "b".repeat(40) },
           spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
@@ -855,6 +856,7 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
   metadata: {
     round: 1,
     generation: 1,
+    mode: "full",
     startSeq: 0,
     target: { base: "a".repeat(40), head: "b".repeat(40) },
     spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
@@ -2094,7 +2096,7 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
     const second = await f.call();
     assert.equal(second.exit, 0);
     assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
-    assert.equal(readRound(f, 2).narrowed, undefined);
+    assert.equal(readRound(f, 2).mode, "confirmation");
     assert.equal(readRound(f, 2).interRound?.packet, undefined);
 
     const delivered = promptsOf(f).slice(before);
@@ -4436,7 +4438,7 @@ const seedStoredRound = (
   f: RoundFixture,
   review: string,
   round: number,
-  { generation = 1, confirmationOnly = false, done = true } = {}
+  { generation = 1, mode = "full", done = true } = {}
 ) => {
   const dir = path.join(
     f.session,
@@ -4458,7 +4460,7 @@ const seedStoredRound = (
       roster: [],
       startSeq: 0,
       target: { base: "a".repeat(40), head: String(round).repeat(40) },
-      ...(confirmationOnly && { confirmationOnly: true }),
+      mode,
     })
   );
   fs.writeFileSync(
@@ -4505,7 +4507,7 @@ test("the reviewed round is the last done round that is not confirmation-only", 
 
     seedStoredRound(f, "code-integration", 1);
     seedStoredRound(f, "code-integration", 2, { done: false });
-    seedStoredRound(f, "code-integration", 3, { confirmationOnly: true });
+    seedStoredRound(f, "code-integration", 3, { mode: "confirmation" });
 
     const rounds = completedReviewRounds(f.session);
 
@@ -4632,29 +4634,6 @@ test("a native-only review prompt holds the safety scope, one reply-file excepti
     assert.equal(prompt.split(READ_ONLY).length, 2);
     assert.ok(prompt.indexOf(READ_ONLY) < exception);
     assert.doesNotMatch(prompt, /Edit no files|Do not edit|write the ledger/iu);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a round file of an earlier version, with a turn target and no narrowed field, reads and resumes", async () => {
-  const f = await fixture();
-
-  try {
-    nativeOnlyHost(f);
-    const pending = await f.call();
-    assert.equal(pending.output.reason, "native-pending");
-    const slot = nativeSlot(pending);
-    const file = path.join(f.directory, "round-1", "round.json");
-    const stored = readJson(file, jsonObject);
-    assert.equal("narrowed" in stored, false);
-    fs.writeFileSync(file, JSON.stringify({ ...stored, turnTarget: 8 }));
-    fs.writeFileSync(slot.replyPath, CLEAN);
-
-    const settled = await f.call();
-
-    assert.equal(settled.exit, 0, JSON.stringify(settled.output));
-    assert.equal(readRound(f, 1).round, 1);
   } finally {
     f.cleanup();
   }

@@ -293,7 +293,7 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
     reran: open.filter(rerun),
     overridden,
     coverageRounds: rounds
-      .filter((round) => round.metadata.coverage !== undefined)
+      .filter((round) => round.metadata.mode === "coverage")
       .map((round) => round.number),
     decision,
     incomplete,

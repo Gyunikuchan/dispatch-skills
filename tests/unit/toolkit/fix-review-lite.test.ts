@@ -3149,7 +3149,7 @@ const recordFix = async (
 interface CodeRoundSeed {
   review?: string;
   generation?: number;
-  confirmationOnly?: boolean;
+  mode?: "full" | "confirmation";
   /** `false` leaves a pending round: round.json without findings. */
   finalized?: boolean;
   /** `false` leaves a round whose only slot failed. */
@@ -3168,7 +3168,7 @@ const seedCodeRound = (
   {
     review = CODE_REVIEW,
     generation = 1,
-    confirmationOnly = false,
+    mode = "full",
     finalized = true,
     done = true,
     startSeq = 0,
@@ -3202,19 +3202,19 @@ const seedCodeRound = (
         generation,
         cap: 3,
         roster: [],
-        scope: confirmationOnly ? "Confirmation round" : "Full review",
+        scope: mode === "full" ? "Full review" : "Confirmation round",
         startSeq,
         spec: {
           path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
           hash: "sha256:spec",
         },
         target,
-        ...(confirmationOnly && { confirmationOnly: true }),
+        mode,
       })
     );
   }
 
-  if (!confirmationOnly) {
+  if (mode === "full") {
     fs.writeFileSync(
       path.join(slots, "reviewer.json"),
       JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
@@ -3253,7 +3253,7 @@ test("owed lite code: a fix of the reviewed round is owed until a note lands, an
     await recordFix(f, SHA("e"), {});
     assert.deepEqual(owedCode(f), CODE_OWED);
 
-    seedCodeRound(f, 2, { confirmationOnly: true });
+    seedCodeRound(f, 2, { mode: "confirmation" });
     assert.deepEqual(owedCode(f), CODE_OWED);
 
     // A bare note, a malformed list, an unrecorded commit and a note of the other kind clear nothing.

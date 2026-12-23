@@ -33,6 +33,7 @@ import type {
   RepositoryReport,
   Round,
   RoundFinding,
+  RoundMode,
 } from "./review-state.ts";
 
 export type Finalized = FindingsValue & {
@@ -119,10 +120,8 @@ export const collectReplies = (
 // SECTION: Round cause
 
 // Each finding counts once, so the counts partition the saved findings and the primary follows ROUND_CAUSES order.
-export type RoundCauseScope = "standard" | "confirmation" | "coverage";
-
 export const roundCause = (input: {
-  scope: RoundCauseScope;
+  mode: RoundMode;
   findings: readonly RoundFinding[];
   omitted?: readonly RoundFinding[];
   replies: readonly SlotOutcome[];
@@ -156,8 +155,8 @@ export const roundCause = (input: {
       return "failed";
     }
 
-    if (input.scope !== "standard") {
-      return input.scope;
+    if (input.mode === "confirmation" || input.mode === "coverage") {
+      return input.mode;
     }
 
     if (counts.fixInduced > 0) {
@@ -176,14 +175,6 @@ export const roundCause = (input: {
   };
 
   return { primary: primary(), counts };
-};
-
-const causeScope = ({ confirmationOnly, coverage }: Round): RoundCauseScope => {
-  if (confirmationOnly === true) {
-    return "confirmation";
-  }
-
-  return coverage ? "coverage" : "standard";
 };
 
 // SECTION: Step-back marker
@@ -363,7 +354,7 @@ export const finalizeRound = (
 
   const cause =
     n >= 2
-      ? roundCause({ scope: causeScope(round), findings, omitted, replies })
+      ? roundCause({ mode: round.mode, findings, omitted, replies })
       : undefined;
 
   const units = findingUnits({

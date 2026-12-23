@@ -52,7 +52,8 @@ interface Attempt {
 interface Put {
   n: number;
   roster: string[];
-  scope?: string;
+  // Defaults to coverage with `coverage`, else to full for round 1 and narrowed after it.
+  mode?: "full" | "narrowed" | "coverage";
   cap?: number;
   generation?: number;
   coverage?: "open" | "full";
@@ -119,21 +120,16 @@ const tree = () => {
 
     const generation = input.generation ?? 1;
 
-    const scope =
-      input.scope ??
-      (input.n === 1
-        ? "Full review"
-        : `Re-review round ${input.n} (narrowed) — changed: a.ts`);
-
-    const whole =
-      scope.startsWith("Full review") || input.coverage !== undefined;
+    const later = input.coverage ? "coverage" : "narrowed";
+    const mode = input.mode ?? (input.n === 1 ? "full" : later);
+    const whole = mode !== "narrowed";
 
     writeJson(path.join(dir, "round.json"), {
       round: input.n,
       generation,
       cap: input.cap ?? 2,
       level: "medium",
-      scope,
+      mode,
       startSeq: 0,
       spec: SPEC,
       target: { base: input.base ?? "base", head: `head${input.n}` },
@@ -322,7 +318,7 @@ test("slot stays open until whole-target completion across later rounds", () => 
       roster: [A, B, C],
       done: [B, C],
       failed: [A],
-      scope: "Full review — changed paths: a.ts",
+      mode: "full",
     });
     const reopened = coverageState(t.session, fold(), REVIEW);
     assert.deepEqual(
@@ -424,7 +420,7 @@ test("slot stays open until whole-target completion; a round in flight is incomp
     t.put({
       n: 3,
       roster: [A, B],
-      scope: "Full review",
+      mode: "full",
       done: [A],
       unfinished: true,
       native: [B],
@@ -1240,6 +1236,7 @@ test("coverage admission grants, reuses grants and reports state problems", () =
             t.write(path.join(dir, "round.json"), {
               round: 1,
               generation: 1,
+              mode: "full",
               cap: 1,
               roster: [],
               startSeq: 0,

@@ -61,7 +61,7 @@ export interface ConfirmationRound {
     | "artifactPath"
     | "roster"
     | "requests"
-    | "confirmationOnly"
+    | "mode"
   > &
     Partial<Pick<Round, "cap">>;
   findings: Pick<FindingsValue, "findings" | "confirmations">;

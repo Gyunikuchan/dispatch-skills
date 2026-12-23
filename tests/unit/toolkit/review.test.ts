@@ -37,7 +37,6 @@ import {
   fixture,
   planSource,
   report,
-  taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 
@@ -1058,6 +1057,7 @@ const seedCompletedRound = (
         reserve: false,
       },
     ],
+    mode: "full",
     scope: "Full review",
     startSeq,
     rulingSnapshot,
@@ -1199,7 +1199,7 @@ const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
     withFields({
       scope: text,
       requests: listOf(jsonObject),
-      confirmationOnly: flag,
+      mode: text,
     })
   );
 
@@ -1207,7 +1207,7 @@ const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
     metadata.scope.startsWith(`Re-review round ${round} (confirmation-only)`),
     metadata.scope
   );
-  assert.equal(metadata.confirmationOnly, true, metadata.scope);
+  assert.equal(metadata.mode, "confirmation", metadata.scope);
   assert.equal(metadata.requests.length, 1, metadata.scope);
   assert.equal(
     narrow(
@@ -3410,6 +3410,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       const round = narrow(
         f.read(2, "round.json"),
         withFields({
+          mode: text,
           scope: text,
           roster: listOf(withFields({ slot: text, reserve: flag })),
         })
@@ -3422,10 +3423,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         assert.match(round.scope, /^Re-review round 2 \(full\)/u);
         assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
         assert.doesNotMatch(round.scope, /confirmation-only/u);
-        assert.equal(
-          narrow(f.read(2, "round.json"), jsonObject)["confirmationOnly"],
-          undefined
-        );
+        assert.equal(round.mode, "rereview");
         assert.match(defined(reads[0]).prompt, /### Review against/u);
         assert.match(
           defined(reads[0]).prompt,
@@ -3457,7 +3455,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await f.add("ruling", {
@@ -3530,7 +3528,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           },
         ],
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3758,7 +3756,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3827,7 +3825,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-        confirmationOnly: true,
+        mode: "confirmation",
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -4096,7 +4094,7 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
       ...first,
       generation: 1,
       scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
-      confirmationOnly: true,
+      mode: "confirmation",
     });
     const second = narrow(f.read(2, "findings.json"), jsonObject);
     fs.writeFileSync(
@@ -4919,31 +4917,6 @@ test("review run --note at the ceiling appends the note and still returns the ce
       ceilingSkeleton(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
     );
     assert.equal(openCeilingRows(f).length, 1);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a round file stores no turn target and no narrowed flag for a full round of a 20-task plan", async () => {
-  const f = await fixture();
-
-  try {
-    fs.writeFileSync(
-      f.plan,
-      taskPlan(
-        Array.from({ length: 20 }, (_, index) => [
-          `T${index + 1}`,
-          `Task ${index + 1}`,
-          "Keep it small.",
-        ])
-      )
-    );
-
-    const result = await f.call("plan", f.plan);
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    const round = narrow(f.read(1, "round.json"), jsonObject);
-    assert.equal("turnTarget" in round, false);
-    assert.equal("narrowed" in round, false);
   } finally {
     f.cleanup();
   }

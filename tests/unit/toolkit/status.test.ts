@@ -706,6 +706,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
           JSON.stringify({
             round,
             generation: 1,
+            mode: "full",
             cap: 2,
             roster: [],
             startSeq: 0,
@@ -798,6 +799,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         round: 1,
         generation: 1,
         cap: 1,
+        mode: "full",
         scope: "Full review",
         startSeq: 0,
         rulingSnapshot: "[]",
@@ -1391,6 +1393,7 @@ test("compact status points to the active round as history grows and rejects unr
       pins: null,
       startSeq: 0,
       rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3145,6 +3148,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         pins: null,
         startSeq: 0,
         rulingSnapshot: "[]",
+        mode: "full",
         scope: "Full review",
         spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
         artifacts: hashes,
@@ -3188,6 +3192,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       pins: null,
       startSeq: 0,
       rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3333,6 +3338,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
       pins: null,
       startSeq: 0,
       rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: {
         path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
@@ -3942,6 +3948,7 @@ const syncFixture = async (plan = PLAN) => {
     pins: null,
     startSeq: 0,
     rulingSnapshot: "[]",
+    mode: "full",
     scope: "Full review",
     spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
     artifacts: hashes,
@@ -6177,6 +6184,7 @@ const seedRound = (
     JSON.stringify({
       round: number,
       generation: 1,
+      mode: "full",
       cap: 3,
       startSeq: 0,
       rulingSnapshot: "[]",
@@ -6534,6 +6542,7 @@ const seedLiteRound = async (
     JSON.stringify({
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 1,
       roster: [],
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
@@ -7442,8 +7451,12 @@ test("two failed generations with different paths both stay open", async () => {
   }
 });
 
-// Two reports in round 1, then a finalized round 2 opened at `scope`.
-const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
+// Two reports in round 1, then a finalized round 2 in `mode`.
+const siblings = async (
+  review: string,
+  rerunFor: "A" | "B",
+  mode: "full" | "rereview"
+) => {
   const s = await reportSession();
   const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
 
@@ -7453,6 +7466,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
+    mode: "full",
     scope: "Full review",
   });
 
@@ -7475,7 +7489,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
-    scope,
+    mode,
   });
   s.put(path.join(s.roundDir(review, 2), "findings.json"), {
     review,
@@ -7495,15 +7509,11 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
 };
 
 test("sibling reports stay open with correct rerun bindings", async () => {
-  // A rerun for the earlier report, then round 2 at differential scope.
+  // A rerun for the earlier report, then round 2 as a re-review.
   {
     const review = "demo-sibling-close";
 
-    const { s, seqA, seqB, roundOne } = await siblings(
-      review,
-      "A",
-      "Re-review round 2 (full) — changed: x; comparison: a..b"
-    );
+    const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
 
     try {
       await s.note(`repository-changes:${review}:1:${seqB}`);
@@ -7531,11 +7541,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
   {
     const review = "demo-sibling-final-window";
 
-    const { s, seqA, roundOne } = await siblings(
-      review,
-      "B",
-      "Full review — changed paths: b-path; comparison: a..b"
-    );
+    const { s, seqA, roundOne } = await siblings(review, "B", "full");
 
     try {
       const [open] = await roundOne();

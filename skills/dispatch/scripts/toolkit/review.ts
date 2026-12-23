@@ -219,7 +219,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const level = requestedLevel;
 
-  // SECTION: target and stale-findings preflight
+  // SECTION: target preflight
   const artifact =
     kind === "code"
       ? requested

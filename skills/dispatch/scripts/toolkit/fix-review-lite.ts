@@ -302,8 +302,7 @@ const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
       saved.number > round &&
       saved.round.state !== "missing" &&
       !(
-        saved.round.state === "ok" &&
-        saved.round.value.confirmationOnly === true
+        saved.round.state === "ok" && saved.round.value.mode === "confirmation"
       ) &&
       !saved.complete
   );

@@ -1608,7 +1608,13 @@ test("cli ledger append formats array summary and refreshes findings for new and
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(
       path.join(directory, "round.json"),
-      JSON.stringify({ round: 1, generation: 1, cap: 2, roster: [] })
+      JSON.stringify({
+        round: 1,
+        generation: 1,
+        mode: "full",
+        cap: 2,
+        roster: [],
+      })
     );
     fs.writeFileSync(
       path.join(directory, "findings.json"),
