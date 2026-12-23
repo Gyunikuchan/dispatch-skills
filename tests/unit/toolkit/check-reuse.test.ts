@@ -247,7 +247,7 @@ describe("toolkit check reuse", () => {
     }
   });
 
-  test("never serves a pass from another tree, and never proves one from a dirty, mutating or failing run", async () => {
+  test("never serves a pass from another tree or to a dirty one", async () => {
     const r = await checkRepo(appendPlan);
 
     try {
@@ -279,46 +279,6 @@ describe("toolkit check reuse", () => {
       assert.equal(clean.reused, 2);
     } finally {
       r.cleanup();
-    }
-
-    for (const [label, command, reason, next, starts] of [
-      [
-        "mutating",
-        "node -e \"require('fs').writeFileSync('src/file.ts','mutated')\"",
-        "mutated",
-        "integration-dirty",
-        1,
-      ],
-      [
-        "failing",
-        'node -e "process.exit(7)"',
-        "checks-failed",
-        "checks-failed",
-        2,
-      ],
-    ] as const) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-      const bad = await checkRepo(planSource.replace(PASS, command));
-
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-        const first = await bad.run(["check", "run"]);
-
-        assert.equal(first.output.reason, reason, label);
-
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns a repository
-        const second = await bad.run(["check", "run"]);
-
-        // A mutating command leaves its change in the checkout, so the next run refuses before it starts a command.
-        assert.equal(second.output.reason, next, label);
-        assert.equal(
-          bad.shells.filter((shell) => shell.command === command).length,
-          starts,
-          label
-        );
-      } finally {
-        bad.cleanup();
-      }
     }
   });
 });

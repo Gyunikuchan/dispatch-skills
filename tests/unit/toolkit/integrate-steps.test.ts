@@ -11,13 +11,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
-import {
-  defined,
-  listOf,
-  narrow,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
+import { listOf, narrow, text, withFields } from "../../helpers/guards.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -171,57 +165,6 @@ describe("integrate steps on the Git model", () => {
       assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
       assert.equal(rows(r, "done").length, 1);
       assert.equal(rows(r, "abandoned").length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("acknowledges staleness and rejects a dirty integration tree", async () => {
-    const r = await checkRepo();
-
-    try {
-      skipLowApproval(r);
-      await r.level();
-      await candidate(r);
-
-      const bind = binding(foldLedger(r.session));
-
-      const hashes = currentHashes(r.root, bind);
-
-      await r.edit({
-        artifact: "plan",
-        before: hashes.plan,
-        after: hashes.plan,
-        class: "non-intent",
-        affects: ["T1"],
-        rationale: "changed context",
-        diffRef: "none",
-      });
-
-      const stale = await integrateStep(r, "T1");
-
-      assert.equal(stale.output.reason, "stale-candidate");
-
-      fs.writeFileSync(path.join(r.integration, "extra"), "dirty");
-
-      const dirty = await integrateStep(r, "T1", { ackStale: "reviewed" });
-
-      assert.equal(dirty.output.reason, "integration-dirty");
-
-      fs.rmSync(path.join(r.integration, "extra"));
-
-      const integrated = await integrateStep(r, "T1", { ackStale: "reviewed" });
-
-      assert.equal(integrated.exit, 0, JSON.stringify(integrated.output));
-
-      const ruling = defined(
-        foldLedger(r.session).records.find(
-          (record) => record.kind === "ruling"
-        ),
-        "ruling record"
-      );
-
-      assert.equal(ruling.data.rationale, "reviewed");
     } finally {
       r.cleanup();
     }

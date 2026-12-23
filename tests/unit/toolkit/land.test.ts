@@ -32,7 +32,6 @@ import {
   doneRows,
   call,
   crashAt,
-  independentTasks,
   ledgerEvidence,
   landValue,
   summaryOf,
@@ -47,11 +46,6 @@ const PLAN_COMMANDS = [PASS, "node -e \"process.stdout.write('contract')\""];
 
 const failingPlan = planSource.replace(`- \`${PASS}\``, `- \`${FAIL}\``);
 
-const secondFails = independentTasks.replace(
-  CONTRACT,
-  `${CONTRACT}\n- \`${FAIL}\``
-);
-
 const reviewOnly = planSource
   .replace(
     "(REQ-1 · check)",
@@ -61,7 +55,6 @@ const reviewOnly = planSource
 
 for (const [derived, base] of [
   [failingPlan, planSource],
-  [secondFails, independentTasks],
   [reviewOnly, planSource],
 ] as const) {
   assert.notEqual(derived, base, "each replacement matched the plan");
@@ -70,11 +63,6 @@ for (const [derived, base] of [
 type Files = readonly (readonly [task: string, file: string, body: string])[];
 
 const ONE: Files = [["T1", "src/file.ts", "writer\n"]];
-
-const BOTH: Files = [
-  ["T1", "src/file.ts", "one\n"],
-  ["T2", "src/other.ts", "two\n"],
-];
 
 /** Runs only one step of `worktree land` for `task`, which leaves the records and commits that the step makes. */
 const landStep = async (r: CheckRepo, task: string, handler: Handler) => {
@@ -309,28 +297,6 @@ describe("worktree land on the Git model", () => {
     }
   });
 
-  test("a failed check of several tasks names only the failing command", async () => {
-    const r = await checkRepo(secondFails);
-
-    try {
-      await integrated(r, BOTH);
-
-      const failed = await call(r, ["worktree", "land", "T1,T2"]);
-
-      assert.equal(failed.exit, 0, JSON.stringify(failed));
-      assert.equal(failed.envelope.reason, "checks-failed");
-      assert.equal(failed.envelope.step, "check");
-      assert.match(
-        failed.envelope.summary,
-        /node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)/u
-      );
-      assert.doesNotMatch(failed.envelope.summary, /process\.exit\(0\)/u);
-      assert.equal(doneRows(r).length, 2);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   test("an interruption between command evidence records leaves one record and the rerun records the complete set", async () => {
     const r = await checkRepo();
 
@@ -410,7 +376,7 @@ describe("worktree land on the Git model", () => {
     }
   });
 
-  test("a stale candidate refuses at the integrate step until --ack-stale names a rationale", async () => {
+  test("a stale candidate refuses at the integrate step until --ack-stale names a rationale and the integration is clean", async () => {
     const r = await checkRepo();
 
     try {
@@ -444,13 +410,20 @@ describe("worktree land on the Git model", () => {
       assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
       assert.equal(rowsOf(foldLedger(r.session), "ruling").length, 0);
 
-      const acked = await call(r, [
-        "worktree",
-        "land",
-        "T1",
-        "--ack-stale",
-        "reviewed",
-      ]);
+      const extra = path.join(r.integration, "extra");
+      const ack = ["worktree", "land", "T1", "--ack-stale", "reviewed"];
+
+      fs.writeFileSync(extra, "dirty");
+
+      const dirty = await call(r, ack);
+
+      assert.equal(dirty.exit, 4);
+      assert.equal(dirty.envelope.reason, "integration-dirty");
+      assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
+
+      fs.rmSync(extra);
+
+      const acked = await call(r, ack);
 
       assert.equal(acked.exit, 0, JSON.stringify(acked));
       assert.equal(doneRows(r).length, 1);

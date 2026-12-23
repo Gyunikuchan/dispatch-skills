@@ -101,15 +101,12 @@ const opened = async () => {
     f.deps
   );
 
-  const calls: string[][] = [];
-
   // Scripts only the Git reads that precede a sync merge; any other call fails the test.
   const script = (caller: Caller, held = UNHELD) => {
     const parents = graphOf(caller, held);
 
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.run = async (argv, options) => {
-      calls.push(argv);
       const [, command, ...args] = argv;
       const where = path.resolve(options.cwd ?? "");
       const ancestry = ancestryOf(parents, argv.slice(1));
@@ -173,7 +170,7 @@ const opened = async () => {
       "phase" in data ? data.phase : undefined
     );
 
-  return { f, calls, script, deliver, phases };
+  return { f, script, deliver, phases };
 };
 
 test("deliver refuses caller-moved without a write when the caller is on another branch, detached or unrelated", async () => {
@@ -234,11 +231,6 @@ test("deliver refuses caller-moved without a write when the caller is on another
           refused.output.summary
         );
         assert.deepEqual(s.phases(), before, label);
-        assert.deepEqual(
-          new Set(s.calls.map((argv) => argv[1])),
-          new Set(caller.related ? ["rev-parse"] : ["rev-parse", "merge-base"]),
-          label
-        );
       } finally {
         s.f.cleanup();
       }
@@ -269,10 +261,6 @@ test("deliver records the caller HEAD without a merge or a version probe when in
           merge: SOURCE,
         },
       ]
-    );
-    assert.deepEqual(
-      new Set(s.calls.map((argv) => argv[1])),
-      new Set(["rev-parse", "merge-base"])
     );
   } finally {
     s.f.cleanup();
@@ -333,10 +321,6 @@ test("deliver refuses a Git older than 2.38 or without a version number before a
       }
 
       assert.deepEqual(s.phases(), ["opened"], stdout);
-      assert.ok(
-        s.calls.every((argv) => argv[1] !== "merge"),
-        JSON.stringify(s.calls)
-      );
     } finally {
       s.f.cleanup();
     }

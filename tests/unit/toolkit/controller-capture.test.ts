@@ -517,11 +517,12 @@ describe("session controller-capture over a modelled repository", () => {
         ).doctor.config.path,
         path.join(destination, "config.local.jsonc")
       );
-      assert.equal(
-        Object.keys(generateSkillHashes(destination)).includes(
-          "config.local.jsonc"
+      assert.doesNotMatch(
+        fs.readFileSync(
+          path.join(f.controller, `inventory-${head}.json`),
+          "utf-8"
         ),
-        false
+        /config\.local\.jsonc/u
       );
     } finally {
       f.cleanup();

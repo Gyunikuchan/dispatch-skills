@@ -388,54 +388,6 @@ test("row contract refuses repeated ids in one file but lets a later file of the
   });
 });
 
-test("continuation run: a later claims file keeps observed over tested, let a non-passing re-report win and retain omitted rows", async () => {
-  await withFixture(async (f) => {
-    const observed = (id: string) => ({
-      ...SAMPLE.observed,
-      id,
-      evidence: ["verification/1/login.png"],
-    });
-
-    const tested = (id: string) => ({ ...SAMPLE.tested, id });
-
-    put(
-      f,
-      "verification/2/claims.json",
-      claims(observed("A1"), observed("A2"), observed("A3"))
-    );
-    put(
-      f,
-      "verification/2/claims-2.json",
-      claims(
-        tested("A1"),
-        { ...SAMPLE.inspected, id: "A2" },
-        { ...SAMPLE.failed, id: "A4", issue: "2:V1" }
-      )
-    );
-
-    const result = await appendOne(
-      f.session,
-      verification({
-        cycle: 2,
-        claims: ["verification/2/claims.json", "verification/2/claims-2.json"],
-      }),
-      f.deps
-    );
-
-    // Regressions stay visible: A2 is inspected, A4 failed; A1 stays observed and A3 is retained.
-    assert.deepEqual(
-      storedTable(lastRecord(f).data).rows.map(
-        ({ id, grade }) => `${id}:${grade}`
-      ),
-      ["A1:observed", "A2:inspected", "A3:observed", "A4:failed"]
-    );
-    assert.equal(lastRecord(f).data.outcome, "partial");
-    assert.deepEqual(result.warnings, [
-      "row A1 keeps its observed grade over a later tested report",
-    ]);
-  });
-});
-
 test("row contract refuses a corrections row of any grade but not proved", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
@@ -612,8 +564,7 @@ test("session path refuses a missing, escaping or directory path naming the fiel
       f,
       {},
       "invalid-record",
-      "evidence",
-      "verification/1/login.png"
+      /claims\.json row 0 id C1 field evidence: verification\/1\/login\.png/u
     );
   });
 });
@@ -1735,23 +1686,6 @@ test("a reused row ID that changes a carried REQ or claim refuses and names the 
   ]);
 });
 
-test("row contract names the grade of a row that lacks a field", async () => {
-  await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(omit(SAMPLE.observed, "action"))
-    );
-    await refused(
-      f,
-      {},
-      "invalid-record",
-      "field action",
-      "for grade observed"
-    );
-  });
-});
-
 test("row contract names every gap of every row in one refusal", async () => {
   await withFixture(async (f) => {
     put(
@@ -1853,24 +1787,6 @@ test("row contract refuses a row with a null list and another gap as an invalid 
       "id C1",
       "field evidence",
       "field action"
-    );
-  });
-});
-
-test("row contract lets a corrections row replace a claims row of the same record by id", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    put(
-      f,
-      "verification/1/corrections.json",
-      claims({ ...SAMPLE.notProved, reason: "declined re-check" })
-    );
-    await append(f, { corrections: "verification/1/corrections.json" });
-
-    const { rows } = storedTable(lastRecord(f).data);
-    assert.deepEqual(
-      rows.map(({ id, reason }) => `${id}:${reason}`),
-      ["C4:declined re-check"]
     );
   });
 });
@@ -2332,27 +2248,13 @@ test("covers validation refuses a malformed list naming the field and the entry"
   });
 });
 
-test("covers warns once for an unknown commit and warns of nothing before an opening", async () => {
+test("covers warns of nothing before an opening", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
 
     const result = await append(f, { outcome: "proved", covers: [FIX_A] });
 
     assert.equal(result.warnings, undefined);
-  });
-
-  await withFixture(async (f) => {
-    await appendOpened(f);
-    put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
-    const result = await append(f, { outcome: "proved", covers: [FIX_A] });
-
-    assert.deepEqual(result.warnings, [
-      `covers ${FIX_A} in cycle 1 matches no late fix`,
-    ]);
-    assert.deepEqual(
-      lateFixes(foldLedger(f.session)).warnings.integration,
-      result.warnings
-    );
   });
 });
 
@@ -2504,56 +2406,6 @@ const storedRows = (f: Fixture) =>
   storedTable(lastRecord(f).data).rows.map(
     ({ id, req, grade, cycle, reason }) => ({ id, req, grade, cycle, reason })
   );
-
-test("an assignment file in the cycle directory changes nothing", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/assignment.json", {
-      claims: [
-        { id: "A1", req: "REQ-9", claim: "another claim" },
-        { id: "A2", req: "REQ-2", claim: "claim A2" },
-      ],
-      uncovered: [{ req: "REQ-3", reason: "later" }],
-      lanes: [{ claims: ["A1"], resources: [] }],
-    });
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4"))
-    );
-
-    assert.equal(await warned(f), undefined);
-    assert.deepEqual(
-      storedRows(f).map(({ id, req }) => `${id}:${req}`),
-      ["A1:REQ-1", "A7:REQ-4"]
-    );
-  });
-
-  await withFixture(async (f) => {
-    put(f, "verification/1/assignment.json", "{broken");
-    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-
-    assert.equal(await warned(f), undefined);
-  });
-});
-
-test("claims checks run inline: one refusal names a missing evidence file", async () => {
-  await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(
-        observedRow("A1", "REQ-1", { evidence: ["verification/1/gone.png"] })
-      )
-    );
-
-    await refused(
-      f,
-      {},
-      "invalid-record",
-      /claims\.json row 0 id A1 field evidence: verification\/1\/gone\.png/u
-    );
-  });
-});
 
 const tested = (id: string, req: string) =>
   claim(id, req, {

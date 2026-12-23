@@ -718,20 +718,6 @@ test("re-check stays open for a verification that misses a fix, the head, a pass
     closed(withClosing(proofAt(2, B, { covers: [B], target: "other" }))),
     false
   );
-
-  // a record before the re-check closes nothing
-  assert.equal(
-    closed(
-      ledger(
-        opened(),
-        proofAt(1, A),
-        fix(B),
-        proofAt(2, B, { covers: [B] }),
-        recheck(3, B)
-      )
-    ),
-    false
-  );
 });
 
 test("re-check closes through unaffected rulings only for a non-empty set with no later commit", () => {

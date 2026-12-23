@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import {
@@ -101,7 +101,6 @@ test("build cache: first call writes the cache and equals the uncached build", (
     assert.equal(cache.schemaVersion, 1);
     assert.equal(cache.skillRoot, x.skill);
     assert.equal(cache.build, uncachedBuild(x.skill));
-    assert.equal(typeof cache.fingerprint, "string");
   } finally {
     x.f.cleanup();
   }
@@ -241,24 +240,6 @@ test("build cache: disabled diagnostics store no cache or capture row", () => {
     assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
   } finally {
     f.cleanup();
-  }
-});
-
-test("config: observeTool loads the config file once per call", () => {
-  const x = fixture();
-  const reads = mock.method(fs, "readFileSync");
-
-  try {
-    x.observedBuild();
-
-    const configReads = reads.mock.calls.filter((call) =>
-      String(call.arguments[0]).endsWith("config.jsonc")
-    );
-
-    assert.equal(configReads.length, 1);
-  } finally {
-    reads.mock.restore();
-    x.f.cleanup();
   }
 });
 

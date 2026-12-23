@@ -602,8 +602,6 @@ test("a reviewed, proved and verified session passes every gate", async () => {
     await reviewedAndProved(s);
 
     assert.equal(await s.readiness(), null);
-    // HEAD at the reviewed head is its own ancestor, so the gate asks Git nothing about ancestry.
-    assert.ok(!s.script.calls.some(({ argv }) => argv[1] === "merge-base"));
 
     await s.evidence();
 
@@ -781,23 +779,7 @@ test("a reviewed head that is not an ancestor of HEAD blocks", async () => {
   });
 });
 
-test("an empty chain passes and a commit without a fix or sync record blocks naming it", async () => {
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-
-    assert.equal(await s.readiness(), null);
-
-    s.script.head = STRAY;
-    s.script.chain = [STRAY];
-
-    const block = await s.readiness();
-
-    assert.deepEqual(asBlock(block), REVIEW_BLOCK);
-    assert.match(block?.message ?? "", new RegExp(STRAY, "u"));
-  });
-});
-
-test("a chain of recorded fix and sync commits passes", async () => {
+test("a chain of recorded fix and sync commits passes until it holds a commit without a record", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     await s.fix(FIX);

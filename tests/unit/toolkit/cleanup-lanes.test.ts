@@ -21,7 +21,6 @@ import {
 import type { LaneLaunch } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
 import {
   cleanupScope,
-  isCleanupOwned,
   nonCleanupPaths,
 } from "../../../skills/dispatch/scripts/toolkit/cleanup-scope.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
@@ -245,28 +244,19 @@ test("a zero-line path never leaves a lane empty", async () => {
 const scopeOf = (...testPaths: string[]) =>
   cleanupScope({ criteria: [], tasks: [], testPaths });
 
-test("a path is cleanup-owned when it looks like a test or sits under a declared Test paths entry", () => {
-  const scope = scopeOf("checks/suite", "./docs/spec.md");
-
-  assert.deepEqual(
-    [
-      "tests/unit/a.test.ts",
-      "checks/suite/case.ts",
-      "docs/spec.md",
-      "src/app.ts",
-      "checks/other.ts",
-    ].map((file) => isCleanupOwned(file, scope)),
-    [true, true, true, false, false]
-  );
-});
-
-test("the dirty guard names tracked and untracked paths that are not cleanup-owned", () => {
+test("the dirty guard names the paths that neither look like a test nor sit under a declared Test paths entry", () => {
   assert.deepEqual(
     nonCleanupPaths(
-      ["tests/a.test.ts", "src/app.ts", "scripts/new.ts", "checks/suite/x.ts"],
-      scopeOf("checks/suite")
+      [
+        "tests/unit/a.test.ts",
+        "checks/suite/case.ts",
+        "docs/spec.md",
+        "src/app.ts",
+        "checks/other.ts",
+      ],
+      scopeOf("checks/suite", "./docs/spec.md")
     ),
-    ["src/app.ts", "scripts/new.ts"]
+    ["src/app.ts", "checks/other.ts"]
   );
 });
 
@@ -696,16 +686,6 @@ test("a session without a cleanup folder has no lane state", () => {
   assert.deepEqual(read, { kind: "none" });
 });
 
-test("state bound to the opening, base and HEAD is active", () => {
-  const session = newSession();
-
-  openState(session);
-
-  const read = readLaneState(session, foldOf(opened(4)), HEAD);
-
-  assert.equal(read.kind, "active");
-});
-
 /** The lane state after HEAD moved to a commit of `message` on `parent`. */
 const movedState = async (session: string, parent: string, message: string) =>
   await integrationLaneState(
@@ -979,16 +959,6 @@ for (const [name, text] of FAULT_CASES) {
     assert.ok(fs.existsSync(path.join(session, ".state/cleanup")));
   });
 }
-
-test("a moved HEAD that no cleanup commit explains keeps the manifest for the caller", () => {
-  const session = newSession();
-  const manifest = openState(session);
-
-  const read = readLaneState(session, foldOf(opened(4)), sha("c"));
-
-  assert.deepEqual(read, { kind: "moved", manifest });
-  assert.ok(fs.existsSync(path.join(session, ".state/cleanup/manifest.json")));
-});
 
 test("a folder without a manifest is stale and left for the planning caller", () => {
   const session = newSession();

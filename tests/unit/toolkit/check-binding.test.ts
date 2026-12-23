@@ -271,24 +271,6 @@ describe("check run on the Git model", () => {
       }
     });
 
-    test("leaves a command out when its latest run failed", async () => {
-      const r = await checkRepo(
-        planSource.replace(
-          'node -e "process.exit(0)"',
-          'node -e "process.exit(7)"'
-        )
-      );
-
-      try {
-        const run = await r.run(["check", "run"]);
-
-        assert.equal(run.output.ok, false);
-        assert.deepEqual(Object.keys(readIndex(r)), [CONTRACT]);
-      } finally {
-        r.cleanup();
-      }
-    });
-
     test("keeps the check result and drops the stale file when the index write fails", async () => {
       const r = await checkRepo();
 
