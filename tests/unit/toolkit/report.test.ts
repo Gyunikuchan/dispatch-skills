@@ -1684,6 +1684,7 @@ for (const roundKind of [
       writeJson(path.join(dir, "round.json"), {
         round: 2,
         generation: 2,
+        cap: 2,
         target: { head: HEAD },
         scope:
           roundKind === "confirmation-only"

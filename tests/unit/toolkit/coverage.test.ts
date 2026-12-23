@@ -22,11 +22,11 @@ import {
   coverageState,
   liveCoverageSlots,
 } from "../../../skills/dispatch/scripts/toolkit/coverage.ts";
+import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   admission,
   renderBudget,
-} from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+} from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
@@ -807,7 +807,7 @@ test("liveCoverageSlots keeps an open slot when the breaker store cannot be read
 // SECTION: Admission
 
 const budgetOf = (t: ReturnType<typeof tree>, ...records: LedgerRecord[]) =>
-  admission(t.session, fold(...records), REVIEW, 0).budget;
+  admission(t.session, fold(...records), REVIEW).budget;
 
 test("coverage admission resolves rounds across caps, reruns and user decisions", () => {
   const cases: { name: string; run: () => void }[] = [
@@ -956,7 +956,7 @@ test("coverage admission resolves rounds across caps, reruns and user decisions"
             },
           ] satisfies LedgerRecord[];
 
-          const { budget } = admission(t.session, fold(...ceiling), REVIEW, 0);
+          const { budget } = admission(t.session, fold(...ceiling), REVIEW);
           assert.deepEqual(
             [budget.nextRound, budget.ceiling, budget.state, budget.coverage],
             [
@@ -1259,7 +1259,7 @@ test("coverage admission grants, reuses grants and reports state problems", () =
               cap: 1,
               findings: [],
             });
-            assert.deepEqual(admission(t.session, fold(), review, 0).budget, {
+            assert.deepEqual(admission(t.session, fold(), review).budget, {
               cap: 1,
               ceiling: 3,
               nextRound: 2,

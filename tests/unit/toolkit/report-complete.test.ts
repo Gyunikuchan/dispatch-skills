@@ -447,6 +447,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const metadata = {
       round: 1,
       generation: 1,
+      cap: 1,
       startSeq: 0,
       target: "captured",
       spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },

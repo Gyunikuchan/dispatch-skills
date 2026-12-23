@@ -10,11 +10,7 @@ import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
-import {
-  canonical,
-  checkoutReportFile,
-  reviewGenerationDirectory,
-} from "./review-state.ts";
+import { canonical, reviewGenerationDirectory } from "./review-state.ts";
 import type { RepositoryChange, RepositoryCheckState } from "./review-state.ts";
 import { launches } from "./writers.ts";
 
@@ -537,27 +533,6 @@ const baselineFileFor = (dir: string, generation: number) =>
     reviewGenerationDirectory(dir, generation),
     "checkout-baseline.json"
   );
-
-// A retry never overwrites an unacknowledged report, so a restored path or a clean comparison cannot erase an earlier report before a closing note exists.
-const checkoutReportAttemptFor = (dir: string, generation: number) => {
-  const generationDir = reviewGenerationDirectory(dir, generation);
-  let attempt = 1;
-
-  while (fs.existsSync(checkoutReportFile(generationDir, attempt))) {
-    attempt += 1;
-  }
-
-  return checkoutReportFile(generationDir, attempt);
-};
-
-export const writeCheckoutReport = (
-  dir: string,
-  generation: number,
-  checkout: CheckoutReport
-) => {
-  fs.mkdirSync(reviewGenerationDirectory(dir, generation), { recursive: true });
-  atomic(checkoutReportAttemptFor(dir, generation), checkout);
-};
 
 // Durable per-generation evidence that a native voice launched, covering
 // every native descriptor (native-first, native-only, reserve substitutes).

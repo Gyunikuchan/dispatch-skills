@@ -1,19 +1,18 @@
-import fs from "node:fs";
-
 import { escalationReview } from "./domain/ids.ts";
 import type { StepBack } from "./domain/types.ts";
-import type { BlockedAttempt, SlotOutcome } from "./fanout.ts";
+import type { BlockedAttempt } from "./fanout.ts";
 import { slotFile } from "./fanout/state.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import {
+  isSlotOutcome,
   readRound,
-  readStoredJson,
-  reviewRoundDirectory,
-  reviewFindingsFile,
+  readStoredAs,
   reviewGenerationDirectory,
-  reviewRoundEntries,
+  reviewRoundDirectory,
+  savedRounds,
+  valueOrRefuse,
 } from "./review-state.ts";
 
 type BlockedEntry = { slot: string } & BlockedAttempt;
@@ -46,8 +45,9 @@ const blockedEntries = (directory: string, number: number) => {
 
   return metadata.roster.flatMap((slot) =>
     (
-      readStoredJson<SlotOutcome>(slotFile(generation, slot.slot))?.blocked ??
-      []
+      valueOrRefuse(
+        readStoredAs(slotFile(generation, slot.slot), isSlotOutcome)
+      )?.blocked ?? []
     ).map((entry) => ({
       slot: slot.slot,
       ...entry,
@@ -61,12 +61,8 @@ const blockersFor = (
   number: number,
   blocked: readonly BlockedEntry[]
 ) => {
-  const previous = reviewRoundEntries(fs.readdirSync(directory)).findLast(
-    ({ number: candidate }) =>
-      candidate < number &&
-      fs.existsSync(
-        reviewFindingsFile(reviewRoundDirectory(directory, candidate))
-      )
+  const previous = savedRounds(directory).findLast(
+    (saved) => saved.number < number && saved.complete
   )?.number;
 
   if (previous === undefined) {

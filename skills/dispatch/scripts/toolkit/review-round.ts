@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import {
   readTextIfPresent,
@@ -9,7 +10,6 @@ import {
   writeAtomic,
 } from "../lib/node-fs-ext.ts";
 import { lastSeq } from "../lib/session-db.ts";
-import type { Manifest } from "../lib/session.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { Pins, Roster, RosterSlot } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
@@ -20,7 +20,6 @@ import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
 import { governedText } from "./domain/document-lint.ts";
-import { findingUnits } from "./domain/finding-units.ts";
 import {
   ceilingId,
   isArtifactReviewKind,
@@ -43,8 +42,6 @@ import {
   acceptedFindings,
   effectiveSeverity,
   findingRulings,
-  gatingSeverity,
-  latestRuling,
   refutedRating,
   reviewRulings,
   SEVERITIES,
@@ -63,19 +60,8 @@ import {
 import type { Overrides, SlotOutcome, Validation } from "./fanout.ts";
 import { atomic } from "./fanout/state.ts";
 import type { PriorSession } from "./fanout/state.ts";
-import {
-  admission,
-  finalizeRound,
-  isReportsClosed,
-  renderBudget,
-  reportSeqs,
-  repositoryRerunRounds,
-  rerunGranted,
-  rerunNotesFor,
-  roundCause,
-  stepBackMark,
-} from "./findings.ts";
-import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
+import { collectReplies, finalizeRound } from "./findings.ts";
+import type { Finalized, IntegrationMoves } from "./findings.ts";
 import { diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
@@ -96,7 +82,14 @@ import {
   reviewPrompt,
 } from "./prompts.ts";
 import { ceilingOptions, latest, rowsOf } from "./records.ts";
-import type { Fold, LedgerRecord } from "./records.ts";
+import type { Fold } from "./records.ts";
+import {
+  repositoryNotice,
+  rerunGranted,
+  writeRepositoryReport,
+} from "./repository-reports.ts";
+import { admission, renderBudget } from "./review-admission.ts";
+import type { ReviewBudget } from "./review-admission.ts";
 import {
   captureReviewTarget,
   writeReviewerInput,
@@ -108,7 +101,6 @@ import {
   compareForRound,
   comparedDirsFor,
   writeBaselineIfMissing,
-  writeCheckoutReport,
 } from "./review-checkout.ts";
 import {
   refreshFindingsSection,
@@ -133,10 +125,11 @@ import {
   canonical,
   headOf,
   label,
+  isFinalizedFindings,
   isWholeTargetRound,
   priorSlotSession,
   readRound,
-  readStoredJson,
+  readStoredAs,
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewPacketFile,
@@ -147,14 +140,11 @@ import {
   reviewRulingSnapshot,
   roundMoved,
   sameReviewCapture,
+  savedRounds,
   targetSnapshotFile,
+  valueOrRefuse,
 } from "./review-state.ts";
-import type {
-  FindingsValue,
-  ReviewTarget,
-  Round,
-  RoundFinding,
-} from "./review-state.ts";
+import type { ReviewTarget, Round, RoundFinding } from "./review-state.ts";
 
 interface Replacement {
   targets: readonly RosterSlot[];
@@ -213,13 +203,13 @@ const reviewWarning = async (
 
 type Rejections = ReturnType<typeof loadRejections>;
 
-/** One `review run` call's reads. The ledger fold and the rejection states reload once `MAX(seq)` moves or `invalidate()` runs; templates never change during a call. A cached fold is read-only: no caller mutates it or hands it to a ledger write, which folds its own copy. */
+/** One `review run` call's reads. The ledger fold and the rejection states reload once `MAX(seq)` moves; templates never change during a call. A cached fold is read-only: no caller mutates it or hands it to a ledger write, which folds its own copy. */
 export interface ReviewCache {
   template: (file: string) => string;
   fold: () => Fold;
   rejections: () => Rejections;
-  /** Call after a write that `MAX(seq)` cannot show: a round or findings file, or an await that ran fan-out or a hook. */
-  invalidate: () => void;
+  /** Runs every write of this review's round.json or findings.json: the rejection states read both, and `MAX(seq)` does not show the write. */
+  writeRound: (write: () => void) => void;
 }
 
 export const createReviewCache = (
@@ -258,8 +248,8 @@ export const createReviewCache = (
 
       return rejected.states;
     },
-    invalidate: () => {
-      folded = undefined;
+    writeRound: (write) => {
+      write();
       rejected = undefined;
     },
   };
@@ -268,9 +258,6 @@ export const createReviewCache = (
 interface ReviewRoundEnv {
   ctx: HandlerContext;
   cache: ReviewCache;
-  session: string;
-  manifest: Manifest;
-  deps: CliDeps;
   kind: ReviewKind;
   level: Level;
   review: string;
@@ -297,10 +284,10 @@ interface RoundView {
   dir: string;
   roundFile: string;
   pendingFile: string;
-  prior: FindingsValue[];
-  priorTargets: Record<number, ReviewTarget>;
-  confirmationRounds: ConfirmationRound[];
-  settledRulings: LedgerRecord<"ruling">[];
+  /** The finished rounds before this one, oldest first. */
+  earlier: ConfirmationRound[];
+  /** Round n - 1, when it finished. */
+  previous: ConfirmationRound | undefined;
   settled: Settled[];
   contextMapFile: string | undefined;
 }
@@ -336,7 +323,20 @@ const rulingRows = ({ cache, review }: ReviewRoundEnv) =>
   reviewRulings(rowsOf(cache.fold(), "ruling"), review);
 
 const rulingSnapshot = (view: RoundView) =>
-  reviewRulingSnapshot(view.env.review, view.prior, rulingRows(view.env));
+  reviewRulingSnapshot(
+    view.env.review,
+    view.earlier.map(({ findings }) => findings),
+    rulingRows(view.env)
+  );
+
+// `settleRound` is the only writer of pending.json; the guard proves the fields that publishing keys on.
+const isPending = (value: unknown): value is Finalized =>
+  isFinalizedFindings(value) &&
+  isRecord(value) &&
+  Array.isArray(value["escalations"]);
+
+const readPending = ({ pendingFile }: RoundView) =>
+  valueOrRefuse(readStoredAs(pendingFile, isPending));
 
 const publicBlocked = (state: BlockedState) =>
   state.blocked.map(({ slot, platform, model, reason }) => ({
@@ -363,13 +363,17 @@ const ceilingSkeleton = (review: string, id: string) => ({
 
 /** The admitted budget, or the skip result of a fresh review at a zero-round level; every other admission outcome refuses. */
 const admit = async (env: ReviewRoundEnv) => {
-  const { session, deps, level, review, cap, directory } = env;
+  const { level, review, cap, directory } = env;
+  const { session, deps } = env.ctx;
 
   const {
     budget: admitted,
     rounds,
     openCeiling,
-  } = admission(session, env.cache.fold(), review, cap, env.cache.rejections());
+  } = admission(session, env.cache.fold(), review, {
+    cap,
+    rejections: env.cache.rejections(),
+  });
 
   const n = admitted.nextRound;
 
@@ -475,32 +479,26 @@ const readRoundView = (
   env: ReviewRoundEnv,
   admitted: ReviewBudget
 ): RoundView => {
-  const { session, kind, review, directory, artifact } = env;
+  const { kind, review, directory, artifact } = env;
   const n = admitted.nextRound;
   const dir = reviewRoundDirectory(directory, n);
-  const prior: FindingsValue[] = [];
-  const priorTargets: Record<number, ReviewTarget> = {};
-  const confirmationRounds: ConfirmationRound[] = [];
 
-  for (let i = 1; i < n; i += 1) {
-    const value = readStoredJson<FindingsValue>(
-      reviewFindingsFile(reviewRoundDirectory(directory, i))
-    );
+  const earlier = savedRounds(directory).flatMap(
+    ({ number, round, findings }): ConfirmationRound[] => {
+      const metadata = number < n ? valueOrRefuse(round) : null;
+      const reported = number < n ? valueOrRefuse(findings) : null;
 
-    const metadata = readRound(reviewRoundDirectory(directory, i));
-
-    if (value && metadata) {
-      prior.push(value);
-      priorTargets[i] = metadata.target;
-      confirmationRounds.push({ review, metadata, findings: value });
+      return metadata && reported
+        ? [{ review, metadata, findings: reported }]
+        : [];
     }
-  }
+  );
 
   const settledRulings = rulingRows(env);
   const settledRejections = rejectionStates(env);
 
-  const settled: Settled[] = prior.flatMap((value) =>
-    value.findings.flatMap((finding) => {
+  const settled: Settled[] = earlier.flatMap((value) =>
+    value.findings.findings.flatMap((finding) => {
       const history = findingRulings(settledRulings, review, finding.id);
 
       const ruling = history.at(-1);
@@ -539,17 +537,15 @@ const readRoundView = (
     dir,
     roundFile: reviewRoundFile(dir),
     pendingFile: reviewPendingFile(dir),
-    prior,
-    priorTargets,
-    confirmationRounds,
-    settledRulings,
+    earlier,
+    previous: earlier.find(({ metadata }) => metadata.round === n - 1),
     settled,
     // Maps are per-session, keyed by artifact basename (phase-named); code reviews never receive one because the pre-change map is stale for code.
     contextMapFile:
       kind === "code"
         ? undefined
         : path.join(
-            session,
+            env.ctx.session,
             path.basename(artifact).replace(/\.md$/u, ".context.md")
           ),
   };
@@ -559,18 +555,13 @@ const readRoundView = (
 
 const savedSlot = (view: RoundView, round: Round | null, name: string) =>
   [
-    ...view.confirmationRounds.flatMap((value) => value.metadata.roster),
+    ...view.earlier.flatMap((value) => value.metadata.roster),
     ...(round?.roster ?? []),
   ].find((slot) => slot.slot === name);
 
 // Later rounds anchor target selection and decisive rulings to the latest substantive round.
-const latestSubstantive = ({ n, confirmationRounds }: RoundView) =>
-  n > 1
-    ? confirmationRounds.findLast(
-        (value) =>
-          value.metadata.round < n && value.metadata.confirmationOnly !== true
-      )
-    : undefined;
+const latestSubstantive = ({ earlier }: RoundView) =>
+  earlier.findLast(({ metadata }) => metadata.confirmationOnly !== true);
 
 // The corrected severities of the findings whose latest ruling accepts them.
 const acceptedSeverities = (
@@ -601,46 +592,11 @@ const decisiveRound = (
   );
 };
 
-const isRerunRound = ({ env: { session, review, cache }, n }: RoundView) => {
-  if (n <= 1) {
-    return false;
-  }
-
-  const fold = cache.fold();
-
-  if (!repositoryRerunRounds(fold, review).includes(n - 1)) {
-    return false;
-  }
-
-  if (!rerunNotesFor(fold, review, n - 1).length) {
-    return false;
-  }
-
-  // The decision binds to the report it acknowledges: a stale decision
-  // for an earlier report under a reused number grants nothing for the
-  // current one.
-  if (!rerunGranted(session, fold, review, n - 1)) {
-    return false;
-  }
-
-  // The close decision binds to the actual report acknowledged: a later
-  // report under a reused round number still admits the rerun, including
-  // the equal-seq case with no intervening ledger record.
-  const seqs = reportSeqs(session, review, n - 1);
-
-  if (!seqs.length) {
-    return false;
-  }
-
-  if (isReportsClosed(fold, review, n - 1, seqs)) {
-    return false;
-  }
-
-  return true;
-};
+const isRerunRound = ({ env: { ctx, review, cache }, n }: RoundView) =>
+  n > 1 && rerunGranted(ctx.session, cache.fold(), review, n - 1);
 
 const replacement = (view: RoundView, round: Round | null): Replacement => {
-  const { session, review, pins, roster, directory, cache } = view.env;
+  const { ctx, review, pins, roster, directory, cache } = view.env;
   const { n } = view;
 
   if (pins) {
@@ -678,8 +634,8 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
   const { live: open, skipped } =
     review === INTEGRATION_REVIEW
       ? liveCoverageSlots(
-          session,
-          coverageState(session, cache.fold(), review),
+          ctx.session,
+          coverageState(ctx.session, cache.fold(), review),
           review,
           n
         )
@@ -727,14 +683,14 @@ const acceptedSinceReview = (view: RoundView) => {
   return acceptedFindings(
     rulingRows(view.env),
     view.env.review,
-    view.prior.flatMap((value) => value.findings),
+    view.earlier.flatMap(({ findings }) => findings.findings),
     window
   ).map(({ finding }) => finding);
 };
 
 // NOTE: a failed diff never refuses the round; the diff only adds context, and every gate still holds without it.
 const interRoundDiff = async (
-  { env: { kind, deps, directory }, n, dir }: RoundView,
+  { env: { ctx, kind, directory }, n, dir }: RoundView,
   captured: Capture,
   confirmationOnlyRound: boolean
 ): Promise<{ text: string; patch?: string }> => {
@@ -769,7 +725,7 @@ const interRoundDiff = async (
       return { text: UNCHANGED_TEXT };
     }
 
-    const result = await inputDiff(deps, directory, before, after);
+    const result = await inputDiff(ctx.deps, directory, before, after);
 
     if (!result.ok || !result.changed) {
       return { text: "unavailable." };
@@ -790,17 +746,18 @@ const interRoundDiff = async (
 // Code reads its captured range; a document reads the governed-text diff, which only round 2 and later have.
 const saveDiffPacket = async (
   {
-    env: { deps, manifest, session, artifact },
-    priorTargets,
-    n,
+    env: {
+      ctx: { deps, manifest, session },
+      artifact,
+    },
+    previous,
     dir,
   }: RoundView,
   generation: number,
   captured: Capture,
   patch: string | undefined
 ) => {
-  const previous = priorTargets[n - 1];
-  const since = previous === undefined ? undefined : headOf(previous);
+  const since = previous && headOf(previous.metadata.target);
 
   const packet = await diffPacket({
     deps,
@@ -833,9 +790,6 @@ const startGeneration = async (
 ) => {
   const {
     ctx,
-    session,
-    manifest,
-    deps,
     kind,
     level,
     review,
@@ -843,18 +797,12 @@ const startGeneration = async (
     overrides,
     modelPlatform,
     directory,
+    cache,
   } = view.env;
 
-  const {
-    admitted,
-    n,
-    cap1,
-    dir,
-    roundFile,
-    priorTargets,
-    confirmationRounds,
-    contextMapFile,
-  } = view;
+  const { session, manifest, deps } = ctx;
+
+  const { admitted, n, cap1, dir, roundFile, previous, contextMapFile } = view;
 
   const rerun = isRerunRound(view);
 
@@ -877,11 +825,6 @@ const startGeneration = async (
       })
     );
 
-  const previousRound =
-    n > 1
-      ? confirmationRounds.find((value) => value.metadata.round === n - 1)
-      : undefined;
-
   // The fast path needs the captured identity the previous round reviewed; a
   // rerun, coverage grant, accepted MUST or moved target keeps the standard prompt.
   const confirmationOnlyRound =
@@ -890,8 +833,11 @@ const startGeneration = async (
     !coverage &&
     requests.length > 0 &&
     !acceptedSeverities(view, latestSubstantive(view)).includes("MUST") &&
-    previousRound !== undefined &&
-    sameReviewCapture(previousRound.metadata, captured);
+    previous !== undefined &&
+    sameReviewCapture(previous.metadata, captured);
+
+  const previousLabel = () =>
+    label(present(previous, "the previous round").metadata.target);
 
   let scope = "Full review";
 
@@ -915,7 +861,7 @@ const startGeneration = async (
   };
 
   if (confirmationOnlyRound) {
-    scope = `Re-review round ${n} (confirmation-only) — comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
+    scope = `Re-review round ${n} (confirmation-only) — comparison: ${previousLabel()}..${label(captured.target)}`;
   } else if (rerun && !coverage) {
     const comparison =
       typeof captured.target === "string"
@@ -931,15 +877,13 @@ const startGeneration = async (
     const changed = changedSincePrevious(
       kind === "code"
         ? await diffPaths(deps, manifest.repositoryRoot, {
-            from: label(
-              present(priorTargets[n - 1], "the previous round target")
-            ),
+            from: previousLabel(),
             to: label(captured.target),
           })
         : []
     );
 
-    scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
+    scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${previousLabel()}..${label(captured.target)}`;
   } else if (kind === "code") {
     const comparison = `${String(baseOf(captured.target))}..${String(
       headOf(captured.target)
@@ -1052,7 +996,7 @@ const startGeneration = async (
     rulingSnapshot: rulingSnapshot(view),
     scope,
     ...(confirmationOnlyRound && { confirmationOnly: true }),
-    startSeq: view.env.cache.fold().lastSeq,
+    startSeq: cache.fold().lastSeq,
     spec: captured.spec,
     target: captured.target,
     ...(narrowed && !confirmationOnlyRound && { narrowed: true as const }),
@@ -1095,7 +1039,7 @@ const startGeneration = async (
           root: canonical(manifest.repositoryRoot),
           session,
           patch: since.patch,
-          fold: view.env.cache.fold(),
+          fold: cache.fold(),
           review,
           findings: acceptedSince,
         });
@@ -1116,14 +1060,15 @@ const startGeneration = async (
     await saveDiffPacket(view, generation, captured, patch);
   }
 
-  atomic(roundFile, value);
-  view.env.cache.invalidate();
+  cache.writeRound(() => {
+    atomic(roundFile, value);
+  });
 
   return value;
 };
 
 // The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
-const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
+const assertLint = ({ kind, cache, artifact, ctx }: ReviewRoundEnv) => {
   if (!isArtifactReviewKind(kind)) {
     return [];
   }
@@ -1132,7 +1077,7 @@ const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
   const bind = latest(fold, "bind");
 
   return assertLintClean(artifact, {
-    repositoryRoot: manifest.repositoryRoot,
+    repositoryRoot: ctx.manifest.repositoryRoot,
     fold,
     ...(bind && { bind }),
   });
@@ -1143,8 +1088,8 @@ const supersede = async (
   roundState: RoundState,
   captured: Capture
 ) => {
-  const { session, deps } = view.env;
-  const { dir, pendingFile, confirmationRounds } = view;
+  const { session, deps } = view.env.ctx;
+  const { dir, pendingFile, earlier } = view;
   roundState.lintWarnings = assertLint(view.env);
 
   const staffed =
@@ -1153,8 +1098,8 @@ const supersede = async (
       .filter((state) => state.state === "pending")
       .some((state) =>
         state.request.sourceSlots.some((source) =>
-          confirmationRounds.some((confirmation) =>
-            confirmation.metadata.roster.some((slot) => slot.slot === source)
+          earlier.some(({ metadata }) =>
+            metadata.roster.some((slot) => slot.slot === source)
           )
         )
       );
@@ -1168,7 +1113,7 @@ const supersede = async (
     "the review round"
   ).generation;
 
-  const pending = readStoredJson<Finalized>(pendingFile);
+  const pending = readPending(view);
 
   if (pending) {
     await withLedger(session, deps, async (tx) => {
@@ -1206,6 +1151,28 @@ const supersede = async (
   );
   // A change made before target movement reaches a later compare: a carried
   // baseline also lists the target's own change, which the orchestrator explains.
+};
+
+/** Supersedes the round and refuses when the target or a ruling moved since it started; returns the capture that still matches. */
+const refuseIfMoved = async (
+  view: RoundView,
+  roundState: RoundState,
+  round: Round,
+  phase: "fan-out" | "finalization",
+  captured?: Capture
+) => {
+  const current = captured ?? (await captureTarget(view.env));
+
+  if (roundMoved(round, current, rulingSnapshot(view))) {
+    await supersede(view, roundState, current);
+    throw new ToolError(
+      4,
+      "target-moved",
+      `Review target or ruling moved during ${phase}`
+    );
+  }
+
+  return current;
 };
 
 /** Starts generation 1, supersedes a moved round or keeps the saved one; returns the round this call runs. */
@@ -1277,133 +1244,80 @@ const reviewerArtifactFor = (
 
 // SECTION: Enclosing symbols
 
-/** Marks each code finding with its enclosing declaration, read from the round head the reviewers saw; a finding keeps no symbol when its file is missing there, unreadable or without a listed declaration. */
-const captureSymbols = async (
+/** The code findings, each with its enclosing declaration read from the round head the reviewers saw; a finding keeps no symbol when its file is missing there, unreadable or without a listed declaration. */
+const withSymbols = async (
   deps: CliDeps,
   cwd: string,
   target: ReviewTarget,
   findings: readonly RoundFinding[]
 ) => {
   const head = headOf(target);
-  const sources = new Map<string, string | undefined>();
+  const files = new Map<string, Promise<string | null>>();
 
-  if (head === undefined) {
-    return;
-  }
+  const read = async (file: string) => {
+    try {
+      const shown = await git(
+        deps,
+        cwd,
+        ["show", `${head}:${file}`],
+        readOnlyEnv()
+      );
+
+      return shown.exit === 0 ? shown.stdout : null;
+    } catch {
+      // NOTE: a failed read only costs the symbol; the whole-file key still groups the finding.
+      return null;
+    }
+  };
+
+  const marked: RoundFinding[] = [];
 
   for (const finding of findings) {
     const location = parseCodeLocus(finding.locus);
 
     if (location === null) {
+      marked.push(finding);
       continue;
     }
 
     const { file, line } = location;
-
-    if (!sources.has(file)) {
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each path reads once, in finding order.
-        const shown = await git(
-          deps,
-          cwd,
-          ["show", `${head}:${file}`],
-          readOnlyEnv()
-        );
-
-        sources.set(file, shown.exit === 0 ? shown.stdout : undefined);
-      } catch {
-        // NOTE: a failed read only costs the symbol; the whole-file key still groups the finding.
-        sources.set(file, undefined);
-      }
-    }
-
-    const source = sources.get(file);
+    const pending = files.get(file) ?? read(file);
+    files.set(file, pending);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each path reads once, in finding order.
+    const source = await pending;
 
     const symbol =
-      source === undefined ? undefined : enclosingSymbol(file, source, line);
+      source === null ? undefined : enclosingSymbol(file, source, line);
 
-    if (symbol !== undefined) {
-      finding.symbol = symbol;
-    }
+    marked.push({ ...finding, ...(symbol !== undefined && { symbol }) });
   }
+
+  return marked;
 };
 
-// SECTION: Finding units
+// SECTION: Round inputs
 
-const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
-  const { kind, review, directory } = view.env;
-  const { n, prior } = view;
-  const rows = rulingRows(view.env);
-
-  const units = Array.from({ length: n }, (_, i) => {
+/** The start of every round up to this one, with the governed text that a plan or design round reviewed. */
+const roundInputs = (
+  { env: { kind, directory }, n }: RoundView,
+  round: Round
+) =>
+  Array.from({ length: n }, (_, i) => {
     const number = i + 1;
-
-    const saved =
-      number === n ? value : prior.find((item) => item.round === number);
 
     const metadata =
       number === n ? round : readRound(reviewRoundDirectory(directory, number));
 
-    let text: string | undefined;
-
-    if (kind !== "code") {
-      try {
-        text = fs.readFileSync(reviewerInputPath(directory, number), "utf-8");
-      } catch (error) {
-        if (nodeErrorCode(error) !== "ENOENT") {
-          throw error;
-        }
-      }
-    }
+    const text =
+      kind === "code"
+        ? null
+        : readTextIfPresent(reviewerInputPath(directory, number));
 
     return {
-      findings: saved?.findings ?? [],
-      ...(!(text === undefined) && { text }),
       startSeq: metadata?.startSeq ?? 0,
+      ...(text !== null && { text }),
     };
   });
-
-  return findingUnits({
-    kind,
-    round: n,
-    rounds: units.map((unit, i) => {
-      // A round's own findings have no rulings yet, so they keep their reviewer severity.
-      const next = units[i + 1];
-
-      return {
-        ...unit,
-        findings: unit.findings.map((finding) => ({
-          ...finding,
-          must:
-            gatingSeverity(
-              finding,
-              next === undefined
-                ? []
-                : findingRulings(rows, review, finding.id).filter(
-                    (row) => row.seq <= next.startSeq
-                  )
-            ) === "MUST",
-        })),
-      };
-    }),
-    ruling: (id, seq) => latestRuling(rows, review, id, seq)?.data.ruling,
-  });
-};
-
-const markUnits = (view: RoundView, round: Round, value: Finalized) => {
-  value.units = computeUnits(view, round, value);
-
-  const stepBack = stepBackMark({
-    round: view.n,
-    units: value.units,
-    cause: value.cause,
-    total: value.findings.length,
-  });
-
-  if (stepBack) {
-    value.stepBack = stepBack;
-  }
-};
 
 // SECTION: Fan-out
 
@@ -1428,9 +1342,6 @@ const fanOutRound = async (
 ) => {
   const {
     ctx,
-    session,
-    manifest,
-    deps,
     kind,
     review,
     pins,
@@ -1440,6 +1351,8 @@ const fanOutRound = async (
     requested,
     cache,
   } = view.env;
+
+  const { session, manifest, deps } = ctx;
 
   const { n, dir, settled } = view;
 
@@ -1580,7 +1493,6 @@ const fanOutRound = async (
       wholeTarget: isWholeTargetRound(round),
       outcome: outcome.cls,
     });
-    cache.invalidate();
   };
 
   // Fail open: a missing directory only sends each launch to its per-attempt spill file.
@@ -1642,22 +1554,15 @@ const fanOutRound = async (
     deps
   );
 
-  cache.invalidate();
   observeRecovery?.(replies);
 
-  const captured =
-    fanoutFingerprint(fanoutDir) === fingerprintBefore
-      ? current
-      : await captureTarget(view.env);
-
-  if (roundMoved(round, captured, rulingSnapshot(view))) {
-    await supersede(view, roundState, captured);
-    throw new ToolError(
-      4,
-      "target-moved",
-      "Review target or ruling moved during fan-out"
-    );
-  }
+  const captured = await refuseIfMoved(
+    view,
+    roundState,
+    round,
+    "fan-out",
+    fanoutFingerprint(fanoutDir) === fingerprintBefore ? current : undefined
+  );
 
   // fanOut never returns a fallback marker, so every native here is launchable.
   const native = replies.filter(
@@ -1734,18 +1639,17 @@ const settleRound = async (
   captured: Capture
 ) => {
   const {
-    session,
-    manifest,
-    deps,
+    ctx: { session, manifest, deps },
     kind,
     review,
     artifact,
     target,
     requested,
     directory,
+    cache,
   } = view.env;
 
-  const { n, dir, prior, priorTargets, confirmationRounds, pendingFile } = view;
+  const { n, dir, earlier, pendingFile } = view;
 
   const { round, ignoredFailureReports } = launch;
 
@@ -1769,7 +1673,7 @@ const settleRound = async (
       absentWorktree,
       deps
     )),
-    asOfSeq: view.env.cache.fold().lastSeq,
+    asOfSeq: cache.fold().lastSeq,
   };
 
   // An all-failed open-only or narrowed integration round finalizes as used, so its open slots get a whole-target rerun; a full-roster round keeps its number.
@@ -1781,30 +1685,16 @@ const settleRound = async (
     const state = blockedStateFor(directory, n);
     const notice = blockedNotice(state.blocked, state.blockers);
 
-    const changedPaths = (checkout.repositoryChanges ?? [])
-      .flatMap((entry) => entry.paths)
-      .toSorted();
-
-    const changedSuffix = changedPaths.length
-      ? `; repository changes: ${changedPaths.join(", ")}`
-      : "";
-
-    const checkSuffix = checkout.repositoryCheck
-      ? `; repository check unavailable: ${checkout.repositoryCheck.reason}`
-      : "";
-
     const ignoredSuffix = ignoredFailureReports.length
       ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
       : "";
 
     const failedSummary = `${
       notice ? `${notice}; ` : ""
-    }Every review slot failed${underfillNote(round)}${changedSuffix}${
-      checkSuffix
-    }${ignoredSuffix}`;
+    }Every review slot failed${underfillNote(round)}${repositoryNotice(checkout, "; ")}${ignoredSuffix}`;
 
     try {
-      writeCheckoutReport(dir, round.generation, checkout);
+      writeRepositoryReport(dir, round.generation, checkout);
     } catch (error) {
       throw new ToolError(
         2,
@@ -1816,96 +1706,60 @@ const settleRound = async (
     throw new ToolError(2, "review-failed", failedSummary);
   }
 
-  const changedSince: Record<number, string[]> = {};
-  const owners: Record<string, string[]> = {};
+  let moves: IntegrationMoves | undefined;
 
   if (target === "integration") {
-    for (const [number, priorTarget] of Object.entries(priorTargets)) {
+    const changedSince: Record<number, string[]> = {};
+
+    for (const { metadata } of earlier) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      changedSince[Number(number)] = await diffPaths(
+      changedSince[metadata.round] = await diffPaths(
         deps,
         manifest.repositoryRoot,
-        { from: label(priorTarget), to: label(round.target) }
+        { from: label(metadata.target), to: label(round.target) }
       );
     }
 
-    const plan = loadPlan(view.env.cache.fold(), manifest);
+    const plan = loadPlan(cache.fold(), manifest);
 
-    for (const task of plan.tasks) {
-      owners[task.id] = ownedPaths(plan, task.id);
-    }
+    moves = {
+      changedSince,
+      owned: plan.tasks.map((task) => ownedPaths(plan, task.id)),
+    };
   }
 
-  const pending: Finalized = finalizeRound({
+  const reported = collectReplies(kind, round, replies);
+
+  const findings =
+    kind === "code"
+      ? await withSymbols(deps, captured.cwd, round.target, reported.findings)
+      : reported.findings;
+
+  const pending = finalizeRound({
     review,
-    round: n,
-    generation: round.generation,
-    cap: round.cap,
-    level: round.level,
-    startSeq: round.startSeq,
-    replies,
-    prior,
-    priorTargets,
-    changedSince,
-    owners,
-    escalationRecords: rowsOf(view.env.cache.fold(), "escalation"),
-    rulings: rulingRows(view.env),
     kind,
     artifact,
-    target: round.target,
-    requests: round.requests ?? [],
-    confirmationRounds,
-    spec: round.spec,
-    roster: round.roster,
-    ...(checkout.repositoryChanges && {
-      repositoryChanges: checkout.repositoryChanges,
-    }),
-    ...(checkout.repositoryCheck && {
-      repositoryCheck: checkout.repositoryCheck,
-    }),
+    round,
+    earlier,
+    replies,
+    reported: { ...reported, findings },
+    rulings: rulingRows(view.env),
+    escalations: rowsOf(cache.fold(), "escalation"),
+    moves,
+    inputs: roundInputs(view, round),
+    report: checkout,
+    wrapUps: wrapUpsOf(reviewGenerationDirectory(dir, round.generation)),
   });
 
   try {
-    writeCheckoutReport(dir, round.generation, checkout);
+    writeRepositoryReport(dir, round.generation, checkout);
   } catch {
     void 0;
     // Best effort; findings.json already carries the report.
   }
 
-  const wrapUps = wrapUpsOf(reviewGenerationDirectory(dir, round.generation));
-
-  if (Object.keys(wrapUps).length) {
-    pending.wrapUps = wrapUps;
-  }
-
-  if (n >= 2) {
-    let scope: RoundCauseScope = "standard";
-
-    if (round.confirmationOnly === true) {
-      scope = "confirmation";
-    } else if (round.coverage) {
-      scope = "coverage";
-    }
-
-    pending.cause = roundCause({
-      scope,
-      findings: pending.findings,
-      ...(pending.omitted && { omitted: pending.omitted }),
-      replies,
-    });
-  }
-
-  if (kind === "code") {
-    await captureSymbols(deps, captured.cwd, round.target, pending.findings);
-  }
-
-  // The finalized findings copy carries the same durable report identity as
-  // the per-generation checkout report, so one per-report decision closes
-  // both copies.
-  markUnits(view, round, pending);
-  atomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
+  atomic(pendingFile, pending);
   await deps.hook?.("review:after-pending");
-  view.env.cache.invalidate();
 
   return pending;
 };
@@ -1919,33 +1773,15 @@ const publishRound = async (
   round: Round,
   pending: Finalized
 ) => {
-  const { session, deps, review } = view.env;
+  const {
+    ctx: { session, deps },
+    cache,
+    review,
+  } = view.env;
+
   const { n, dir, pendingFile } = view;
 
-  if (pending.units === undefined || pending.units === null) {
-    markUnits(view, round, pending);
-    atomic(pendingFile, pending);
-  }
-
-  if (round.rulingSnapshot !== rulingSnapshot(view)) {
-    await supersede(view, roundState, await captureTarget(view.env));
-    throw new ToolError(
-      4,
-      "target-moved",
-      "Review ruling moved during finalization"
-    );
-  }
-
-  const finalCapture = await captureTarget(view.env);
-
-  if (roundMoved(round, finalCapture, rulingSnapshot(view))) {
-    await supersede(view, roundState, finalCapture);
-    throw new ToolError(
-      4,
-      "target-moved",
-      "Review target or ruling moved during finalization"
-    );
-  }
+  await refuseIfMoved(view, roundState, round, "finalization");
 
   await withLedger(session, deps, async (tx) => {
     for (const escalation of pending.escalations) {
@@ -1954,7 +1790,6 @@ const publishRound = async (
     }
   });
   await deps.hook?.("review:after-append");
-  view.env.cache.invalidate();
 
   const relativeDir = toPosixPath(path.relative(session, dir));
 
@@ -1981,8 +1816,9 @@ const publishRound = async (
     atomic(path.join(session, rulingsFile), rulings);
   }
 
-  renameRetrying(pendingFile, reviewFindingsFile(dir));
-  view.env.cache.invalidate();
+  cache.writeRound(() => {
+    renameRetrying(pendingFile, reviewFindingsFile(dir));
+  });
 
   return { findingsFile, rulingsFile };
 };
@@ -1994,7 +1830,8 @@ const roundResult = (
   pending: Finalized,
   { findingsFile, rulingsFile }: Awaited<ReturnType<typeof publishRound>>
 ) => {
-  const { session, manifest, kind, review, cap, directory } = view.env;
+  const { ctx, cache, kind, review, directory } = view.env;
+  const { session, manifest } = ctx;
   const { n, dir } = view;
   const { round, warningPrefix, warningValue, ignoredFailureReports } = launch;
 
@@ -2037,25 +1874,9 @@ const roundResult = (
   );
 
   // Advisory only: reporting a boundary opens no escalation and grants no round.
-  const { budget } = admission(
-    session,
-    view.env.cache.fold(),
-    review,
-    cap,
-    view.env.cache.rejections()
-  );
-
-  const changedPaths = (pending.repositoryChanges ?? [])
-    .flatMap((entry) => entry.paths)
-    .toSorted();
-
-  const changedSuffix = changedPaths.length
-    ? `, repository changes: ${changedPaths.join(", ")}`
-    : "";
-
-  const checkSuffix = pending.repositoryCheck
-    ? `, repository check unavailable: ${pending.repositoryCheck.reason}`
-    : "";
+  const { budget } = admission(session, cache.fold(), review, {
+    rejections: cache.rejections(),
+  });
 
   const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences${omittedCount ? `, ${omittedCount} omitted` : ""}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}${rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`}`;
 
@@ -2075,7 +1896,7 @@ const roundResult = (
     replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
   }`;
 
-  const suffixes = changedSuffix + checkSuffix;
+  const suffixes = repositoryNotice(pending, ", ");
 
   const summaryHead =
     countsHead +
@@ -2140,7 +1961,7 @@ const roundResult = (
 
 // The phases keep their durable order: admit, capture, choose, fan out, settle, publish.
 export const runReviewRound = async (env: ReviewRoundEnv) => {
-  const { ctx, deps, review, series, requested, target } = env;
+  const { ctx, review, series, requested, target } = env;
   const admitted = await admit(env);
 
   if ("skipped" in admitted) {
@@ -2195,7 +2016,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     : "";
 
   const reviewerArtifact = reviewerArtifactFor(env, n, current);
-  let pending = readStoredJson<Finalized>(view.pendingFile);
+  let pending = readPending(view);
   const fanoutDir = reviewGenerationDirectory(dir, round.generation);
 
   const launch: RoundLaunch = {
@@ -2213,7 +2034,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const observeRecovery =
     review === INTEGRATION_REVIEW && typeof round.target !== "string"
-      ? deps.recovery?.(
+      ? ctx.deps.recovery?.(
           ctx.values["resume-ref"],
           {
             review,
@@ -2228,7 +2049,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   if (!pending) {
     if (target === "integration") {
       // The plan failing to load after fan-out would throw away every reply, so it refuses first.
-      loadPlan(env.cache.fold(), env.manifest);
+      loadPlan(env.cache.fold(), ctx.manifest);
     }
 
     const fanned = await fanOutRound(view, roundState, launch, observeRecovery);

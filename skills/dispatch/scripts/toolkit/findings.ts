@@ -1,17 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-
-import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { loadRejections, rejectionState } from "./confirmations.ts";
+import { rejectionState } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
-import { coverageState, liveCoverageSlots } from "./coverage.ts";
-import type { CoverageDecision, CoverageState } from "./coverage.ts";
-import {
-  ceilingIdPrefix,
-  parseRepositoryNoteKey,
-  rejectionId,
-  INTEGRATION_REVIEW,
-} from "./domain/ids.ts";
+import { findingUnits } from "./domain/finding-units.ts";
+import { rejectionId } from "./domain/ids.ts";
 import {
   collectFindings,
   identityKey,
@@ -22,7 +12,7 @@ import {
   slotRequests,
 } from "./domain/report.ts";
 import {
-  acceptedFindings,
+  findingRulings,
   gatingSeverity,
   isOmittedRating,
   latestRuling,
@@ -35,32 +25,13 @@ import type {
 } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
-import {
-  CEILING_GRANTS,
-  isQuotedByUser,
-  latestEscalations,
-  rowsOf,
-} from "./records.ts";
-import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
-import {
-  checkoutReportAttempt,
-  entriesOrEmpty,
-  readRound,
-  readStoredJson,
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewGenerationNumber,
-  reviewRoundDirectory,
-  reviewRoundEntries,
-} from "./review-state.ts";
+import type { LedgerRecord, RecordInput } from "./records.ts";
+import { headOf } from "./review-state.ts";
 import type {
   FindingsValue,
   RejectionReply,
-  RejectionRequest,
-  RepositoryChange,
-  RepositoryCheckState,
-  ReviewTarget,
+  RepositoryReport,
+  Round,
   RoundFinding,
 } from "./review-state.ts";
 
@@ -70,43 +41,26 @@ export type Finalized = FindingsValue & {
 
 const isDuplicate = ({ dupOf }: Finding) => dupOf !== undefined && dupOf !== "";
 
-// oxlint-disable-next-line eslint/complexity -- finalization branches per reply state, report parse outcome, and confirmation class.
-export const finalizeRound = (input: {
-  review: string;
-  round: number;
-  generation: number;
-  cap: number;
-  level: string;
-  startSeq: number;
-  replies: readonly SlotOutcome[];
-  prior: readonly FindingsValue[];
-  priorTargets: Record<number, ReviewTarget>;
-  changedSince?: Record<number, readonly string[]>;
-  owners?: Record<string, readonly string[]>;
-  escalationRecords?: readonly LedgerRecord<"escalation">[];
-  rulings: readonly LedgerRecord<"ruling">[];
-  kind: ReviewKind;
-  artifact: string;
-  target: ReviewTarget;
-  requests?: readonly RejectionRequest[];
-  confirmationRounds?: readonly ConfirmationRound[];
-  spec?: { path: string; hash: string };
-  roster?: ConfirmationRound["metadata"]["roster"];
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
-}) => {
+// SECTION: Replies
+
+/** What the finished replies of a round say, before the review's earlier rounds and rulings apply. */
+export const collectReplies = (
+  kind: ReviewKind,
+  round: Pick<Round, "round" | "requests">,
+  replies: readonly SlotOutcome[]
+) => {
   const confirmations: RejectionReply[] = [];
   const warnings: string[] = [];
 
-  const drafts = input.replies.flatMap((reply) => {
+  const drafts = replies.flatMap((reply) => {
     if (reply.state !== "done") {
       return [];
     }
 
-    const requests = slotRequests(input.requests, reply.slot);
+    const requests = slotRequests(round.requests, reply.slot);
 
     const parsed = parseReport({
-      kind: input.kind,
+      kind,
       source: reply.slot,
       text: reply.text,
       expectedRequests: requestAliases(requests),
@@ -140,7 +94,7 @@ export const finalizeRound = (input: {
     return parsed.findings;
   });
 
-  const collected = collectFindings(input.round, drafts);
+  const collected = collectFindings(round.round, drafts);
 
   // A merged group is omitted only when every report of it is, so a kept duplicate keeps its primary.
   const keptGroups = new Set(
@@ -154,156 +108,11 @@ export const finalizeRound = (input: {
 
   const primaries = collected.filter((finding) => !isDuplicate(finding));
 
-  const omitted = primaries.filter(({ id }) => !keptGroups.has(id));
-
-  const findings: RoundFinding[] = primaries.filter(({ id }) =>
-    keptGroups.has(id)
-  );
-
-  const escalations: RecordInput<"escalation">[] = [];
-
-  if (input.spec && input.roster) {
-    const current: ConfirmationRound = {
-      review: input.review,
-      metadata: {
-        round: input.round,
-        cap: input.cap,
-        generation: input.generation,
-        startSeq: input.startSeq,
-        target: input.target,
-        spec: input.spec,
-        roster: input.roster,
-        requests: input.requests ?? [],
-      },
-      findings: {
-        review: input.review,
-        round: input.round,
-        cap: input.cap,
-        level: input.level,
-        findings: [],
-        clusters: [],
-        units: [],
-        failed: [],
-        confirmations,
-      },
-    };
-
-    for (const state of rejectionState(
-      [...(input.confirmationRounds ?? []), current],
-      input.rulings,
-      input.escalationRecords ?? []
-    )) {
-      if (
-        state.state !== "confirmed" &&
-        (state.noResponses >= 2 ||
-          (state.disagreements >= 2 &&
-            confirmations.some(
-              (reply) =>
-                reply.finding === state.request.finding &&
-                reply.decision === "disagree"
-            )))
-      ) {
-        const id = rejectionId(input.review, state.request.finding);
-        escalations.push({
-          kind: "escalation",
-          by: "tool",
-          key: `${id}:R${input.round}:g${input.generation}`,
-          data: {
-            id,
-            state: "open",
-            summary:
-              state.noResponses >= 2
-                ? `An assigned source did not reply to MUST rejection ${
-                    state.request.finding
-                  } in two consecutive past-cap rounds`
-                : `Reviewer disputed MUST rejection ${state.request.finding} ${
-                    state.disagreements
-                  } consecutive times`,
-          },
-        });
-      }
-    }
-  }
-
-  for (const finding of findings) {
-    const previous = [...input.prior]
-      .toReversed()
-      .flatMap((round) =>
-        round.findings.map((value) => ({ round: round.round, value }))
-      )
-      .find((prior) =>
-        matchFinding(identityKey(prior.value), identityKey(finding))
-      );
-
-    if (!previous) {
-      continue;
-    }
-
-    const ruling = latestRuling(
-      input.rulings,
-      input.review,
-      previous.value.id,
-      input.startSeq
-    );
-
-    const priorTarget = input.priorTargets[previous.round];
-
-    let changed =
-      typeof input.target === "string"
-        ? input.target !== priorTarget
-        : typeof priorTarget !== "string" &&
-          input.target.head !== priorTarget?.head;
-
-    if (input.kind === "code" && input.artifact === "integration") {
-      const file = parseCodeLocus(finding.locus)?.file ?? finding.locus;
-
-      const owned = Object.values(input.owners ?? {}).find((paths) =>
-        paths.includes(file)
-      ) ?? [file];
-
-      changed = (input.changedSince?.[previous.round] ?? []).some((candidate) =>
-        owned.includes(candidate)
-      );
-    }
-
-    if (changed && ruling?.data.ruling === "accepted") {
-      finding.recurrence = { of: previous.value.id };
-    } else {
-      finding.unresolved = { of: previous.value.id };
-    }
-  }
-
-  const clusters = new Map<string, string[]>();
-
-  for (const finding of findings) {
-    const file =
-      input.kind === "code"
-        ? (parseCodeLocus(finding.locus)?.file ?? finding.locus)
-        : input.artifact;
-
-    clusters.set(file, [...(clusters.get(file) ?? []), finding.id]);
-  }
-
   return {
-    review: input.review,
-    round: input.round,
-    cap: input.cap,
-    level: input.level,
-    findings,
-    ...(omitted.length > 0 && { omitted }),
-    units: [],
-    clusters: [...clusters].map(([file, items]) => ({ file, findings: items })),
-    failed: input.replies.filter(
-      (reply): reply is Extract<SlotOutcome, { state: "failed" }> =>
-        reply.state === "failed"
-    ),
+    findings: primaries.filter(({ id }) => keptGroups.has(id)),
+    omitted: primaries.filter(({ id }) => !keptGroups.has(id)),
     confirmations,
-    escalations,
-    ...(warnings.length > 0 && { warnings }),
-    ...(input.repositoryChanges && {
-      repositoryChanges: input.repositoryChanges,
-    }),
-    ...(input.repositoryCheck && { repositoryCheck: input.repositoryCheck }),
+    warnings,
   };
 };
 
@@ -369,6 +178,14 @@ export const roundCause = (input: {
   return { primary: primary(), counts };
 };
 
+const causeScope = ({ confirmationOnly, coverage }: Round): RoundCauseScope => {
+  if (confirmationOnly === true) {
+    return "confirmation";
+  }
+
+  return coverage ? "coverage" : "standard";
+};
+
 // SECTION: Step-back marker
 
 export const stepBackMark = (input: {
@@ -399,507 +216,214 @@ export const stepBackMark = (input: {
     : undefined;
 };
 
-// SECTION: Review budget
-const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
+// SECTION: Finalization
 
-/**
- * cap₁ + 2 + 2 × R, where R counts ceiling ids that a tool opened and a later quoted user grant resolved.
- * Close and defer grant nothing and apply only to the current ceiling id.
- */
-const ceilingState = (
-  records: readonly LedgerRecord<"escalation">[],
-  review: string,
-  cap1: number
-) => {
-  const prefix = ceilingIdPrefix(review);
-
-  const opened = new Map<string, number>();
-  const grants = new Set<string>();
-  const defers = new Set<string>();
-
-  for (const row of records) {
-    const { id, summary } = row.data;
-
-    if (!id.startsWith(prefix)) {
-      continue;
-    }
-
-    if (row.by === "tool" && row.data.state === "open" && !opened.has(id)) {
-      opened.set(id, row.seq);
-    }
-
-    if (
-      !isQuotedByUser(row) ||
-      row.data.state !== "resolved" ||
-      row.seq <= (opened.get(id) ?? Infinity)
-    ) {
-      continue;
-    }
-
-    if (CEILING_GRANT.test(summary)) {
-      grants.add(id);
-    } else if (summary.startsWith("close:") || summary.startsWith("defer:")) {
-      defers.add(id);
-    }
-  }
-
-  const ceiling = cap1 + 2 + 2 * grants.size;
-
-  return {
-    ceiling,
-    deferred: defers.has(prefix + ceiling),
-    // The id of the open ceiling escalation, if any.
-    open: [...latestEscalations(records)].find(
-      ([id, row]) => id.startsWith(prefix) && row.data.state === "open"
-    )?.[0],
-  };
-};
-
-type BudgetCoverage =
-  | {
-      state: "readable";
-      open: string[];
-      decision: CoverageDecision;
-      use?: "free" | "grant";
-    }
-  | { state: "unreadable" };
-
-export interface ReviewBudget {
-  cap: number;
-  ceiling: number;
-  nextRound: number;
-  asOfSeq: number;
-  state:
-    | "allowed"
-    | "requires-continuation"
-    | "requires-ceiling-resolution"
-    | "escalation-open"
-    | "requires-coverage-decision";
-  coverage?: BudgetCoverage;
+interface RoundHistory {
+  review: string;
+  round: Round;
+  /** The finished rounds before this one, oldest first. */
+  earlier: readonly ConfirmationRound[];
+  rulings: readonly LedgerRecord<"ruling">[];
 }
 
-/** The single admission policy: launch refuses by `state`; status and summaries only report it, opening and granting nothing. */
-// Every content report for a round with its durable identity: findings.json
-// first, then each generation in numeric order and each attempt file in
-// numeric order. A clean generation contributes no identity. A report without
-// a numeric asOfSeq keeps identity 0.
-interface ReportContent {
-  seq: number;
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
-}
-
-// oxlint-disable-next-line eslint/complexity -- content scan branches per generation directory, findings presence, and checkout fallback.
-export const contentReports = (
-  session: string,
-  review: string,
-  round: number
-) => {
-  const out: ReportContent[] = [];
-  const dir = reviewRoundDirectory(reviewDirectory(session, review), round);
-
-  const findings = readStoredJson<
-    FindingsValue & { asOfSeq?: number; budget?: { asOfSeq?: number } }
-  >(reviewFindingsFile(dir));
-
-  const findingsHas =
-    (Array.isArray(findings?.repositoryChanges) &&
-      findings.repositoryChanges.length > 0) ||
-    !!findings?.repositoryCheck;
-
-  // The finalized findings copy carries the same durable identity as its
-  // per-generation checkout report: finalize persists asOfSeq into
-  // findings.json, so one per-report decision closes both copies. The budget
-  // fallback covers older and hand-written files.
-  let findingsSeq = 0;
-
-  if (typeof findings?.asOfSeq === "number") {
-    findingsSeq = findings.asOfSeq;
-  } else if (typeof findings?.budget?.asOfSeq === "number") {
-    findingsSeq = findings.budget.asOfSeq;
-  }
-
-  if (findingsHas) {
-    out.push({
-      seq: findingsSeq,
-      ...(findings?.repositoryChanges && {
-        repositoryChanges: findings.repositoryChanges,
-      }),
-      ...(findings?.repositoryCheck && {
-        repositoryCheck: findings.repositoryCheck,
-      }),
-    });
-  }
-
-  const generations = entriesOrEmpty(dir).flatMap(({ name }) => {
-    const generation = reviewGenerationNumber(name);
-
-    return generation === undefined ? [] : [{ name, generation }];
-  });
-
-  for (const { name } of generations.toSorted(
-    (left, right) => left.generation - right.generation
-  )) {
-    for (const report of checkoutReportsFor(dir, name)) {
-      const reportHas =
-        (Array.isArray(report?.repositoryChanges) &&
-          report.repositoryChanges.length > 0) ||
-        !!report?.repositoryCheck;
-
-      if (!reportHas) {
-        continue;
-      }
-
-      out.push({
-        seq: typeof report?.asOfSeq === "number" ? report.asOfSeq : 0,
-        ...(Array.isArray(report?.repositoryChanges) &&
-          report.repositoryChanges.length > 0 && {
-            repositoryChanges: report.repositoryChanges,
-          }),
-        ...(report?.repositoryCheck && {
-          repositoryCheck: report.repositoryCheck,
-        }),
-      });
-    }
-  }
-
-  return out;
-};
-
-/** Numeric identities of every content report for a round, ascending. */
-export const reportSeqs = (session: string, review: string, round: number) =>
-  [
-    ...new Set(
-      contentReports(session, review, round).map((report) => report.seq)
-    ),
-  ].toSorted((left, right) => left - right);
-
-/** The notes of one repository-note kind for a review, in ledger order. */
-const repositoryNotes = (
-  fold: Fold,
-  kind: "changes" | "rerun",
-  review: string
+/** An escalation for each MUST rejection that this round leaves without an answer, or disputed again, twice in a row. */
+const rejectionEscalations = (
+  { review, round, earlier, rulings }: RoundHistory,
+  confirmations: RejectionReply[],
+  escalations: readonly LedgerRecord<"escalation">[]
 ) =>
-  fold.records.flatMap((row) => {
-    const parsed =
-      row.kind === "note" && typeof row.key === "string"
-        ? parseRepositoryNoteKey(row.key)
-        : null;
+  rejectionState(
+    [
+      ...earlier,
+      { review, metadata: round, findings: { findings: [], confirmations } },
+    ],
+    rulings,
+    escalations
+  ).flatMap(
+    ({
+      state,
+      request: { finding },
+      noResponses,
+      disagreements,
+    }): RecordInput<"escalation">[] => {
+      const disputed =
+        disagreements >= 2 &&
+        confirmations.some(
+          (reply) => reply.finding === finding && reply.decision === "disagree"
+        );
 
-    return parsed?.kind === kind && parsed.review === review
-      ? [{ row, round: parsed.round, reportSeq: parsed.reportSeq }]
-      : [];
-  });
+      if (state === "confirmed" || !(noResponses >= 2 || disputed)) {
+        return [];
+      }
 
-/** A rerun counts only as a quoted decision by the user. */
-const userRerunNotes = (fold: Fold, review: string) =>
-  repositoryNotes(fold, "rerun", review).filter(({ row }) =>
-    isQuotedByUser(row)
+      const id = rejectionId(review, finding);
+
+      return [
+        {
+          kind: "escalation",
+          by: "tool",
+          key: `${id}:R${round.round}:g${round.generation}`,
+          data: {
+            id,
+            state: "open",
+            summary:
+              noResponses >= 2
+                ? `An assigned source did not reply to MUST rejection ${finding} in two consecutive past-cap rounds`
+                : `Reviewer disputed MUST rejection ${finding} ${disagreements} consecutive times`,
+          },
+        },
+      ];
+    }
   );
 
-const roundNotes = (notes: ReturnType<typeof repositoryNotes>, round: number) =>
-  notes
-    .filter((note) => note.round === round)
-    .map(({ row, reportSeq }) => ({ seq: row.seq, reportSeq }));
-
-/** Closing decisions for a round: per-report suffixed keys. */
-export const closingNotesFor = (fold: Fold, review: string, round: number) =>
-  roundNotes(repositoryNotes(fold, "changes", review), round);
-
-/** Quoted user rerun decisions for a round, per-report suffixed. */
-export const rerunNotesFor = (fold: Fold, review: string, round: number) =>
-  roundNotes(userRerunNotes(fold, review), round);
-
-// A suffixed note covers only its named report and needs a strictly later
-// note sequence, so an equal-seq report under a reused number stays open.
-export const coversReport = (
-  note: { seq: number; reportSeq: number },
-  seq: number
-) => note.reportSeq === seq && note.seq > seq;
-
-/** A round is closed only when every content report has a covering decision. */
-export const isReportsClosed = (
-  fold: Fold,
-  review: string,
-  round: number,
-  seqs: readonly number[]
-) => {
-  if (!seqs.length) {
-    return false;
-  }
-
-  const notes = closingNotesFor(fold, review, round);
-
-  return seqs.every((seq) => notes.some((note) => coversReport(note, seq)));
-};
-
-/** A rerun decision grants only the latest uncovered report of its round: a
- * quoted decision for an earlier or already-closed report grants
- * nothing for the still-open one. */
-export const rerunGranted = (
-  session: string,
-  fold: Fold,
-  review: string,
-  round: number
-) => {
-  const seqs = reportSeqs(session, review, round);
-
-  if (!seqs.length) {
-    return false;
-  }
-
-  const notes = closingNotesFor(fold, review, round);
-
-  const uncovered = seqs.filter(
-    (seq) => !notes.some((note) => coversReport(note, seq))
-  );
-
-  if (!uncovered.length) {
-    return false;
-  }
-
-  const current = Math.max(...uncovered);
-
-  return rerunNotesFor(fold, review, round).some(
-    (note) => note.reportSeq === current
-  );
-};
-
-// Rerun admission counts per-report suffixed decisions: the shared
-// repository-note parser recognizes the suffixed key form, so a documented
-// suffixed decision grants its round. The pre-gate stays because admission
-// and isRerunRound scope the grant to one named round before binding it to
-// the current report via rerunGranted.
-export const repositoryRerunRounds = (fold: Fold, review: string) =>
-  userRerunNotes(fold, review).map(({ round }) => round);
-
-// Every unacknowledged report file of one generation: the first write lands in
-// checkout-report.json and each retry in checkout-report-<k>.json, so a later
-// clean comparison never erases an earlier report. Numeric attempt order.
-// The tool writes these files, so the stored read trusts their field shapes as it does findings.json.
-interface CheckoutReportRead {
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
-  asOfSeq?: number;
+/** What moved under an integration review since each earlier round. */
+export interface IntegrationMoves {
+  /** The paths changed since each earlier round, by round number. */
+  changedSince: Readonly<Record<number, readonly string[]>>;
+  /** The paths that each task of the plan owns. */
+  owned: readonly (readonly string[])[];
 }
 
-const checkoutReportsFor = (dir: string, gen: string) => {
-  let files: string[];
-
-  try {
-    files = fs.readdirSync(path.join(dir, gen));
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      throw error;
-    }
-
-    return [];
-  }
-
-  return files
-    .flatMap((file) => {
-      const attempt = checkoutReportAttempt(file);
-
-      return attempt === undefined ? [] : [{ file, attempt }];
-    })
-    .toSorted((left, right) => left.attempt - right.attempt)
-    .map(({ file }) =>
-      readStoredJson<CheckoutReportRead>(path.join(dir, gen, file))
+/** The finding with its link to the latest earlier report of the same defect: `recurrence` when an accepted fix moved the target since, else `unresolved`. */
+const linkEarlier = (
+  finding: RoundFinding,
+  { review, round, earlier, rulings }: RoundHistory,
+  moves: IntegrationMoves | undefined
+): RoundFinding => {
+  const previous = earlier
+    .toReversed()
+    .flatMap(({ metadata, findings }) =>
+      findings.findings.map((value) => ({ metadata, id: value.id, value }))
     )
-    .filter((report): report is CheckoutReportRead => report !== null);
-};
+    .find(({ value }) =>
+      matchFinding(identityKey(value), identityKey(finding))
+    );
 
-// oxlint-disable-next-line eslint/complexity -- admission branches per review state, cap bound, coverage decision, and continuation window.
-export const admission = (
-  session: string,
-  fold: Fold,
-  review: string,
-  cap: number,
-  /** The review's rejection states when the caller already loaded them for this fold. */
-  loaded?: ReturnType<typeof loadRejections>
-) => {
-  const directory = reviewDirectory(session, review);
-  const roundDir = (round: number) => reviewRoundDirectory(directory, round);
-
-  const numbers = reviewRoundEntries(fs.readdirSync(directory)).map(
-    (entry) => entry.number
-  );
-
-  const last = numbers.at(-1) ?? 0;
-  // An all-failed round has no findings.json but keeps its failed report: a
-  // quoted rerun note naming it completes its number, so the next call starts
-  // the authorized fresh whole-target rerun instead of retrying failed fan-out.
-  let completed = last > 0 && fs.existsSync(reviewFindingsFile(roundDir(last)));
-
-  if (
-    !completed &&
-    last > 0 &&
-    repositoryRerunRounds(fold, review).includes(last)
-  ) {
-    const seqs = reportSeqs(session, review, last);
-
-    if (
-      seqs.length &&
-      !isReportsClosed(fold, review, last, seqs) &&
-      rerunGranted(session, fold, review, last)
-    ) {
-      completed = true;
-    }
+  if (!previous) {
+    return finding;
   }
 
-  const n = completed ? last + 1 : last || 1;
+  const { id, metadata } = previous;
 
-  const cap1 = readRound(roundDir(1))?.cap ?? cap;
+  const moved = () => {
+    if (moves) {
+      const file = parseCodeLocus(finding.locus)?.file ?? finding.locus;
+      const owned = moves.owned.find((paths) => paths.includes(file)) ?? [file];
 
-  const ceiling = ceilingState(rowsOf(fold, "escalation"), review, cap1);
-
-  const rulings = rowsOf(fold, "ruling");
-
-  const startSeq = readRound(roundDir(n - 1))?.startSeq ?? 0;
-
-  const rejections = loaded ?? loadRejections(session, fold, [review]);
-  const pending = rejections.some((state) => state.state === "pending");
-
-  const fixed = numbers.some((number) =>
-    acceptedFindings(
-      rulings,
-      review,
-      readStoredJson<FindingsValue>(reviewFindingsFile(roundDir(number)))
-        ?.findings ?? [],
-      number === n - 1 ? undefined : startSeq
-    ).some(
-      ({ finding, history }) => gatingSeverity(finding, history) === "MUST"
-    )
-  );
-
-  const past = completed && n > ceiling.ceiling;
-
-  // Close and defer grant no rounds; a pending MUST rejection keeps its confirmation round.
-  let state: ReviewBudget["state"] = "allowed";
-
-  if (
-    rejections.some((rejection) => rejection.state === "escalated") ||
-    (completed && ceiling.open !== undefined)
-  ) {
-    state = "escalation-open";
-  } else if (
-    n > cap1 &&
-    ((!fixed && !pending) || (past && ceiling.deferred && !pending))
-  ) {
-    state = "requires-continuation";
-  } else if (past && !ceiling.deferred) {
-    state = "requires-ceiling-resolution";
-  }
-
-  // A user rerun note admits its named round + 1 once above the cap and below the
-  // ceiling. Escalation and ceiling checks above stay first; other rounds keep no grant.
-  if (state === "requires-continuation" && n > cap1 && n <= ceiling.ceiling) {
-    const reruns = repositoryRerunRounds(fold, review);
-    const seqs = reportSeqs(session, review, n - 1);
-
-    if (
-      reruns.includes(n - 1) &&
-      seqs.length > 0 &&
-      !isReportsClosed(fold, review, n - 1, seqs) &&
-      rerunGranted(session, fold, review, n - 1)
-    ) {
-      state = "allowed";
-    }
-  }
-
-  // SECTION: Coverage rows (code-integration only); escalation, ceiling and accepted-MUST rules stay first.
-  let coverage: BudgetCoverage | undefined;
-  let folded: CoverageState | undefined;
-  let use: "free" | "grant" | undefined;
-
-  if (review === INTEGRATION_REVIEW) {
-    try {
-      folded = coverageState(session, fold, review);
-    } catch (error) {
-      if (!(
-        error instanceof ToolError && error.reason === "coverage-required"
-      )) {
-        throw error;
-      }
-
-      coverage = { state: "unreadable" };
-    }
-  }
-
-  if (folded) {
-    const saved =
-      folded.incomplete === n ? readRound(roundDir(n))?.coverageUse : undefined;
-
-    if ((state === "allowed" || state === "requires-continuation") && !past) {
-      if (saved) {
-        state = "allowed";
-        use = saved;
-      } else if (!fixed && !pending && folded.open.length && n !== last) {
-        const grant = folded.unusedGrant ? ("grant" as const) : undefined;
-
-        // A round that would run only dead slots reads nothing, so such a slot admits neither a free nor a granted round; a user decision still opens the accept escalation.
-        if (!liveCoverageSlots(session, folded, review, n).live.length) {
-          if (folded.decision === "user") {
-            state = "requires-coverage-decision";
-          }
-        } else if (folded.decision === "user") {
-          [state, use] = grant
-            ? ["allowed", grant]
-            : ["requires-coverage-decision", undefined];
-        } else if (n <= cap1) {
-          state = "allowed";
-        } else if (!folded.freeUsed) {
-          [state, use] = ["allowed", "free"];
-        } else if (grant) {
-          [state, use] = ["allowed", grant];
-        } else if (folded.decision === "rerun") {
-          state = "requires-coverage-decision";
-        }
-      }
-    }
-    // NOTE: past the ceiling no round can run, so only the user's accept can settle a slot that delivery refuses.
-    else if (
-      state === "requires-continuation" &&
-      past &&
-      folded.open.length &&
-      folded.decision !== "majority"
-    ) {
-      state = "requires-coverage-decision";
+      return (moves.changedSince[metadata.round] ?? []).some((candidate) =>
+        owned.includes(candidate)
+      );
     }
 
-    if (folded.open.length || folded.incomplete !== null) {
-      coverage = {
-        state: "readable",
-        open: folded.open,
-        decision: folded.decision,
-        ...(use && { use }),
-      };
-    }
-  }
+    return typeof round.target === "string"
+      ? round.target !== metadata.target
+      : round.target.head !== headOf(metadata.target);
+  };
+
+  const accepted =
+    latestRuling(rulings, review, id, round.startSeq)?.data.ruling ===
+    "accepted";
 
   return {
-    budget: {
-      cap: cap1,
-      ceiling: ceiling.ceiling,
-      nextRound: n,
-      asOfSeq: fold.lastSeq,
-      state,
-      ...(coverage && { coverage }),
-    },
-    rounds: numbers.length,
-    openCeiling: ceiling.open,
+    ...finding,
+    ...(accepted && moved()
+      ? { recurrence: { of: id } }
+      : { unresolved: { of: id } }),
   };
 };
 
-export const renderBudget = (budget: ReviewBudget) => {
-  let coverageSuffix = "";
-
-  if (budget.coverage) {
-    coverageSuffix =
-      budget.coverage.state === "unreadable"
-        ? "; coverage unreadable"
-        : `; coverage ${budget.coverage.decision}, open: ${budget.coverage.open.join(", ") || "none"}`;
+/** The complete saved value of a round. `inputs` holds one entry per round of the review up to this one, with the governed text that a document round reviewed. */
+export const finalizeRound = (
+  input: RoundHistory & {
+    kind: ReviewKind;
+    artifact: string;
+    replies: readonly SlotOutcome[];
+    reported: Omit<ReturnType<typeof collectReplies>, "findings"> & {
+      findings: readonly RoundFinding[];
+    };
+    escalations: readonly LedgerRecord<"escalation">[];
+    /** Set for an integration review, whose head also moves for changes unrelated to a finding. */
+    moves: IntegrationMoves | undefined;
+    inputs: readonly { startSeq: number; text?: string }[];
+    report: RepositoryReport;
+    wrapUps: NonNullable<FindingsValue["wrapUps"]>;
   }
+): Finalized => {
+  const { review, round, kind, earlier, rulings, replies, reported } = input;
+  const { omitted, confirmations, warnings } = reported;
+  const n = round.round;
 
-  return `next round ${budget.nextRound} ${budget.state} (cap ${budget.cap}, ceiling ${budget.ceiling})${coverageSuffix}`;
+  const findings = reported.findings.map((finding) =>
+    linkEarlier(finding, input, input.moves)
+  );
+
+  const clusters = Map.groupBy(findings, ({ locus }) =>
+    kind === "code" ? (parseCodeLocus(locus)?.file ?? locus) : input.artifact
+  );
+
+  const cause =
+    n >= 2
+      ? roundCause({ scope: causeScope(round), findings, omitted, replies })
+      : undefined;
+
+  const units = findingUnits({
+    kind,
+    round: n,
+    rounds: input.inputs.map((entry, i) => {
+      const next = input.inputs[i + 1];
+
+      const reviewed =
+        next === undefined
+          ? findings
+          : (earlier.find(({ metadata }) => metadata.round === i + 1)?.findings
+              .findings ?? []);
+
+      return {
+        ...entry,
+        findings: reviewed.map((finding) => ({
+          ...finding,
+          // This round's own findings have no rulings yet, so they keep their reviewer severity.
+          must:
+            gatingSeverity(
+              finding,
+              next === undefined
+                ? []
+                : findingRulings(rulings, review, finding.id).filter(
+                    (row) => row.seq <= next.startSeq
+                  )
+            ) === "MUST",
+        })),
+      };
+    }),
+    ruling: (id, seq) => latestRuling(rulings, review, id, seq)?.data.ruling,
+  });
+
+  const stepBack = stepBackMark({
+    round: n,
+    units,
+    cause,
+    total: findings.length,
+  });
+
+  return {
+    review,
+    round: n,
+    cap: round.cap,
+    level: round.level,
+    findings,
+    ...(omitted.length > 0 && { omitted }),
+    units,
+    clusters: [...clusters].map(([file, items]) => ({
+      file,
+      findings: items.map(({ id }) => id),
+    })),
+    failed: replies.filter((reply) => reply.state === "failed"),
+    ...(cause && { cause }),
+    ...(stepBack && { stepBack }),
+    confirmations,
+    escalations: rejectionEscalations(input, confirmations, input.escalations),
+    ...(Object.keys(input.wrapUps).length > 0 && { wrapUps: input.wrapUps }),
+    ...(warnings.length > 0 && { warnings }),
+    ...input.report,
+  };
 };

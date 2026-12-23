@@ -709,6 +709,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
             cap: 2,
             roster: [],
             startSeq: 0,
+            rulingSnapshot: "[]",
           })
         );
         fs.writeFileSync(
@@ -799,6 +800,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         cap: 1,
         scope: "Full review",
         startSeq: 0,
+        rulingSnapshot: "[]",
         spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
         target: { base: "b", head: "h" },
         roster,
@@ -1388,6 +1390,7 @@ test("compact status points to the active round as history grows and rejects unr
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3141,6 +3144,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         level: "low",
         pins: null,
         startSeq: 0,
+        rulingSnapshot: "[]",
         scope: "Full review",
         spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
         artifacts: hashes,
@@ -3183,6 +3187,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3327,6 +3332,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
       scope: "Full review",
       spec: {
         path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
@@ -3935,6 +3941,7 @@ const syncFixture = async (plan = PLAN) => {
     level: "low",
     pins: null,
     startSeq: 0,
+    rulingSnapshot: "[]",
     scope: "Full review",
     spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
     artifacts: hashes,
@@ -3958,6 +3965,7 @@ const syncFixture = async (plan = PLAN) => {
     put(`${round}/round.json`, {
       ...metadata,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
     });
     put(`${round}/findings.json`, {
       review: "code-integration",
@@ -3980,6 +3988,7 @@ const syncFixture = async (plan = PLAN) => {
       ...metadata,
       round: n,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
       target: { base: SYNC.base, head: script.head },
     });
 
@@ -6170,6 +6179,7 @@ const seedRound = (
       generation: 1,
       cap: 3,
       startSeq: 0,
+      rulingSnapshot: "[]",
       target,
       roster: [
         {
@@ -7339,7 +7349,7 @@ test("later changed paths merge with the finalized findings report", async () =>
       clusters: [],
       failed: [],
       repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-      budget: { asOfSeq: seqA + 1 },
+      asOfSeq: seqA + 1,
     });
 
     const open = await s.open();
@@ -7360,7 +7370,7 @@ const findingsOf = (review: string, asOfSeq: number) => ({
   findings: [],
   clusters: [],
   failed: [],
-  budget: { asOfSeq },
+  asOfSeq,
 });
 
 test("later unavailable checks merge with earlier changed paths", async () => {

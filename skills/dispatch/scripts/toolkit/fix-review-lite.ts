@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
@@ -39,7 +38,6 @@ import {
   worktreeSeries,
 } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
-import { admission } from "./findings.ts";
 import { diffPaths, gitRaw, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
@@ -59,6 +57,7 @@ import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { latest, rowsOf } from "./records.ts";
+import { admission } from "./review-admission.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
@@ -77,17 +76,14 @@ import {
   canonical,
   completedReviewRounds,
   headOf,
-  isFindingsFile,
   latestArtifactRound,
-  listRounds,
   readRound,
-  readStored,
   reviewDirectory,
-  reviewFindingsFile,
   reviewRoundDirectory,
-  reviewRoundFile,
   reviewedRound,
   reviewerInputPath,
+  savedRound,
+  savedRounds,
   specSnapshotFile,
 } from "./review-state.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
@@ -106,9 +102,8 @@ const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
 
 /** The spec and artifact text a round's brief reads; refuses with the reason a round cannot be briefed. */
 const briefSources = (round: Round, artifact: string) => {
-  const specMeta = round.metadata["spec"];
-  const specPath = isRecord(specMeta) ? specMeta["path"] : undefined;
-  const specHash = isRecord(specMeta) ? specMeta["hash"] : undefined;
+  const specPath = round.spec?.path;
+  const specHash = round.spec?.hash;
 
   if (typeof specPath !== "string" || typeof specHash !== "string") {
     throw new ToolError(
@@ -171,18 +166,10 @@ const boundArtifact = (session: string, fold: Fold) => {
   return undefined;
 };
 
-/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity; a round 1 with no saved cap admits nothing, so its fixes stay owed. */
+/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity. */
 const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
-  const cap = readRound(
-    reviewRoundDirectory(reviewDirectory(session, review), 1)
-  )?.cap;
-
-  if (cap === undefined) {
-    return false;
-  }
-
   try {
-    return admission(session, fold, review, cap).budget.state === "allowed";
+    return admission(session, fold, review).budget.state === "allowed";
   } catch {
     // NOTE: a round file that cannot be read proves no later round, so the lite review stays owed.
     return false;
@@ -310,24 +297,16 @@ export const reviewedSeqOf = (session: string, fold: Fold) => {
 
 /** Whether a round after `round` is a full round that has not finalized. It reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
 const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
-  listRounds(reviewDir).some(({ name, number }) => {
-    if (number <= round) {
-      return false;
-    }
-
-    const dir = path.join(reviewDir, name);
-    const saved = readStored(reviewRoundFile(dir));
-
-    return (
-      saved.state !== "missing" &&
+  savedRounds(reviewDir).some(
+    (saved) =>
+      saved.number > round &&
+      saved.round.state !== "missing" &&
       !(
-        saved.state === "ok" &&
-        isRecord(saved.value) &&
-        saved.value["confirmationOnly"] === true
+        saved.round.state === "ok" &&
+        saved.round.value.confirmationOnly === true
       ) &&
-      readStored(reviewFindingsFile(dir)).state === "missing"
-    );
-  });
+      !saved.complete
+  );
 
 /** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
 export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
@@ -650,15 +629,9 @@ const diffSections = async (
 
 /** The findings of a saved round; none when its file is missing or malformed. */
 const roundFindings = (session: string, review: string, round: number) => {
-  const saved = readStored(
-    reviewFindingsFile(
-      reviewRoundDirectory(reviewDirectory(session, review), round)
-    )
-  );
+  const { findings } = savedRound(reviewDirectory(session, review), round);
 
-  return saved.state === "ok" && isFindingsFile(saved.value)
-    ? saved.value.findings
-    : [];
+  return findings.state === "ok" ? findings.value.findings : [];
 };
 
 const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));

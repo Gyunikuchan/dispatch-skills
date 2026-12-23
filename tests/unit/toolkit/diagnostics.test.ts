@@ -47,10 +47,7 @@ import type {
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import {
-  finalizeRound,
-  roundCause,
-} from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import {
   currentHashes,
   foldLedger,
@@ -62,6 +59,7 @@ import {
   readReviews,
   recoveryTargetHash,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
   defined,
   listOf,
@@ -251,7 +249,7 @@ function saveRound<Outcome extends { slot: string; state: string }>(input: {
   roster: ReturnType<typeof rosterSlot>[];
   outcomes: Outcome[];
   findings?: unknown[];
-  /** Replaces the default `findings.json` body, e.g. with a `finalizeRound` value. */
+  /** Replaces the default `findings.json` body, e.g. with a `savedFindings` value. */
   findingsFile?: unknown;
   cap?: number;
   generation?: number;
@@ -2136,39 +2134,28 @@ const doneOutcomes: SlotOutcome[] = [
   { slot: "claude[0]", state: "done", text: "review complete" },
 ];
 
-/** The `findings.json` body `runReviewRound` saves: a `finalizeRound` value, plus `cause` from round 2. */
+/** The `findings.json` body that `finalizeRound` returns, with a `cause` from round 2. */
 const savedFindings = (input: {
   review: string;
   round: number;
   cap: number;
   scope?: "standard" | "confirmation" | "coverage";
   findings: Finding[];
-}) => {
-  const finalized = finalizeRound({
-    review: input.review,
-    round: input.round,
-    generation: 1,
-    cap: input.cap,
-    level: "high",
-    startSeq: 0,
-    replies: [],
-    prior: [],
-    priorTargets: {},
-    rulings: [],
-    kind: "plan",
-    artifact: "plan.md",
-    target: `sha256:${"b".repeat(64)}`,
-  });
-
-  const value = { ...finalized, findings: input.findings };
+}): FindingsValue => {
+  const { scope, ...value } = input;
 
   return {
     ...value,
-    escalations: undefined,
-    ...(input.scope && {
+    level: "high",
+    asOfSeq: 0,
+    units: [],
+    clusters: [],
+    failed: [],
+    confirmations: [],
+    ...(scope && {
       cause: roundCause({
-        scope: input.scope,
-        findings: value.findings,
+        scope,
+        findings: input.findings,
         replies: doneOutcomes,
       }),
     }),

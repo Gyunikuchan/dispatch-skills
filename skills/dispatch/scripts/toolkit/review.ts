@@ -45,7 +45,6 @@ import { createReviewCache, runReviewRound } from "./review-round.ts";
 import {
   latestArtifactRound,
   reviewDirectory,
-  reviewRoundDirectory,
   roundRecordsArtifact,
 } from "./review-state.ts";
 
@@ -93,9 +92,7 @@ const appendNote = async (
 
   // An existing record for the key dedupes or conflicts in the append, so a retry after the next round completed still succeeds; the key's own round must still record this artifact.
   if (foldLedger(ctx.session).records.some((row) => row.key === key)) {
-    const roundDir = reviewRoundDirectory(reviewDir, parsed.round);
-
-    if (!roundRecordsArtifact(roundDir, artifact)) {
+    if (!roundRecordsArtifact(reviewDir, parsed.round, artifact)) {
       throw new ToolError(
         1,
         "invalid-input",
@@ -291,7 +288,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       throw inStep(error, "note");
     }
 
-    cache.invalidate();
     fold = cache.fold();
   }
 
@@ -348,9 +344,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       await runReviewRound({
         ctx,
         cache,
-        session,
-        manifest,
-        deps,
         kind,
         level,
         review,

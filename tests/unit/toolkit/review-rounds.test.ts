@@ -790,16 +790,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
             },
           ],
         },
-        findings: {
-          review: "plan-work.plan",
-          round: 1,
-          cap: 2,
-          level: "medium",
-          findings: [finding],
-          units: [],
-          clusters: [],
-          failed: [],
-        },
+        findings: { findings: [finding] },
       };
 
       const rulings = chain.map((step, index) => ({
@@ -877,16 +868,7 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
       },
     ],
   },
-  findings: {
-    review: "plan-work.plan",
-    round: 1,
-    cap: 2,
-    level: "medium",
-    findings: [refutedFinding],
-    units: [],
-    clusters: [],
-    failed: [],
-  },
+  findings: { findings: [refutedFinding] },
 });
 
 const requestFor = (...steps: RulingStep[]) =>
@@ -2881,9 +2863,6 @@ test("review run stores finding units for every round", async () => {
         const value = JSON.parse(fs.readFileSync(file, "utf-8"));
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
         saved = value.asOfSeq;
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        delete value.units;
-        fs.writeFileSync(file, JSON.stringify(value));
         throw new Error("interrupt");
       }
     };
@@ -4475,6 +4454,8 @@ const seedStoredRound = (
     JSON.stringify({
       round,
       generation,
+      cap: 2,
+      roster: [],
       startSeq: 0,
       target: { base: "a".repeat(40), head: String(round).repeat(40) },
       ...(confirmationOnly && { confirmationOnly: true }),
@@ -4760,5 +4741,24 @@ test("review run returns every lint warning with the round that it starts or sup
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("a malformed findings file refuses the next round as review-corrupt", async () => {
+  const f = await fixture();
+
+  try {
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+
+    const file = path.join(f.directory, "round-1", "findings.json");
+    fs.writeFileSync(file, "{");
+
+    const refused = await f.call();
+
+    assert.equal(refused.exit, 2);
+    assert.equal(refused.output.reason, "review-corrupt");
+  } finally {
+    f.cleanup();
   }
 });
