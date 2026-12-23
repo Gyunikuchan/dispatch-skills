@@ -1466,7 +1466,7 @@ test("REQ gaps match whole identifiers only", async () => {
     ["a list in one row", ["REQ-1", "REQ-2, REQ-12"], ["REQ-3"]],
     ["REQ-12 alone", ["REQ-12"], ["REQ-1", "REQ-3"]],
     ["REQ-10 does not cover REQ-1", ["REQ-10"], all],
-    ["a prefix", ["XREQ-1"], all],
+    ["a prefix", ["XREQ-1", "PRE-REQ-1"], all],
     ["a suffix", ["REQ-1a"], all],
     ["lower case", ["req-1"], all],
     ["semicolon list", ["REQ-1;REQ-3"], ["REQ-12"]],

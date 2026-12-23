@@ -35,12 +35,12 @@ export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
 
 const wholeWords = (source: string) => {
-  const token = new RegExp(String.raw`\b(?:${source})\b`, "gu");
+  const token = new RegExp(String.raw`(?<![\w-])(?:${source})\b`, "gu");
 
   return (text: string): readonly string[] => text.match(token) ?? [];
 };
 
-/** The REQ IDs that `text` names as whole words: `XREQ-1`, `REQ-1a` and `req-1` name none. */
+/** The REQ IDs that `text` names as whole words: `XREQ-1`, `PRE-REQ-1`, `REQ-1a` and `req-1` name none. */
 export const requirementRefs = wholeWords(REQ_ID_SOURCE);
 
 /** The REQ and DEC IDs that `text` names as whole words. */
