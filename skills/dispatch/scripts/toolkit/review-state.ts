@@ -503,8 +503,7 @@ export interface CompletedRound {
   head: string;
   generation: number;
   startSeq: number;
-  confirmationOnly: boolean;
-  /** Whether a slot of the current generation finished; a confirmation-only round never has one. */
+  /** Whether a slot of the current generation finished; false for a confirmation round, which only re-asks rejections. */
   done: boolean;
   findings: RoundedFinding[];
 }
@@ -570,7 +569,7 @@ const roundedFindings = (read: Stored<FindingsValue>, strict: boolean) => {
   });
 };
 
-/** The reviewed head, generation and start of one saved round, or null when a lenient read drops it or `applies` rejects it. */
+/** The round file of one saved round with its reviewed head, or null when a lenient read drops it or `applies` rejects it. */
 const roundHeader = (
   saved: Stored<Round>,
   applies: (round: Round) => boolean,
@@ -598,7 +597,7 @@ const roundHeader = (
     return null;
   }
 
-  const { generation, startSeq } = value;
+  const { startSeq } = value;
   const head = headOf(value.target);
 
   if (
@@ -608,12 +607,7 @@ const roundHeader = (
     return drop();
   }
 
-  return {
-    head,
-    generation,
-    startSeq: startSeq ?? 0,
-    confirmationOnly: value.mode === "confirmation",
-  };
+  return { ...value, head, startSeq: startSeq ?? 0 };
 };
 
 /**
@@ -640,24 +634,28 @@ export const completedReviewRounds = (
           ? roundHeader(round, applies, strict)
           : null;
 
-      return header
-        ? [
-            {
-              round: number,
-              ...header,
-              done:
-                !header.confirmationOnly &&
-                hasDoneSlot(dir, header.generation, strict),
-              findings: roundedFindings(findings, strict),
-            },
-          ]
-        : [];
+      if (!header) {
+        return [];
+      }
+
+      const { head, generation, startSeq, mode } = header;
+
+      return [
+        {
+          round: number,
+          head,
+          generation,
+          startSeq,
+          done: mode !== "confirmation" && hasDoneSlot(dir, generation, strict),
+          findings: roundedFindings(findings, strict),
+        },
+      ];
     }
   );
 
 /** The round that later gates and lite reviews treat as the one reviewed: the last finished round that did not only re-ask rejections. */
 export const reviewedRound = (rounds: readonly CompletedRound[]) =>
-  rounds.findLast((round) => round.done && !round.confirmationOnly);
+  rounds.findLast((round) => round.done);
 
 // SECTION: Review tree
 

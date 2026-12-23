@@ -183,20 +183,20 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
 
   for (const round of rounds) {
     for (const item of round.attempts) {
-      Object.assign(slotOf(item.slot), {
-        complete: false,
-        failures: [
-          ...slotOf(item.slot).failures,
-          { seq: item.seq, whole: item.wholeTarget },
-        ],
-        last: Math.max(slotOf(item.slot).last, item.seq),
-      });
+      const slot = slotOf(item.slot);
+
+      slot.complete = false;
+      slot.failures.push({ seq: item.seq, whole: item.wholeTarget });
+      slot.last = Math.max(slot.last, item.seq);
     }
 
     if (round.finalized && round.whole) {
       for (const [slot, outcome] of round.saved) {
         if (outcome?.state === "done") {
-          Object.assign(slotOf(slot), { complete: true, failures: [] });
+          const closed = slotOf(slot);
+
+          closed.complete = true;
+          closed.failures = [];
         }
       }
     }

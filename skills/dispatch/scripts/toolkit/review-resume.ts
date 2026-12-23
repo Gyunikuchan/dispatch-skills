@@ -17,7 +17,9 @@ import { parsePinsFlag } from "./fanout/launch.ts";
 import {
   isSlotOutcome,
   parseAttemptId,
+  fanoutStateFile,
   readFanoutState,
+  SLOTS_DIR,
   REPLIES_DIR,
   replyName,
 } from "./fanout/store.ts";
@@ -131,11 +133,12 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
     reviewGenerationDirectory(roundDir, saved.generation)
   );
 
-  const slots = `${generation}/slots`;
+  const slots = `${generation}/${SLOTS_DIR}`;
 
   const reserveOwner = () => {
-    recoveryPath(session, `${generation}/fanout.json`);
-    const read = readFanoutState(path.join(session, generation));
+    const directory = path.join(session, generation);
+    recoveryPath(session, reviewPointer(session, fanoutStateFile(directory)));
+    const read = readFanoutState(directory);
 
     if (read.state === "unreadable") {
       throw new Error("Invalid recovery state");
@@ -440,16 +443,14 @@ export const integrationReviewStep = async (
   }
 
   const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-  const { budget } = admission(session, fold, REVIEW);
+  const rejections = loadRejections(session, fold, [REVIEW]);
+  const { budget } = admission(session, fold, REVIEW, { rejections });
 
   if (budget.coverage?.state === "unreadable") {
     return { held: { reason: "state-unreadable" } };
   }
 
-  const held = heldByUser(
-    loadRejections(session, fold, [REVIEW]),
-    budget.state === "escalation-open"
-  );
+  const held = heldByUser(rejections, budget.state === "escalation-open");
 
   if (held) {
     return { held };

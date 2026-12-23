@@ -248,8 +248,11 @@ export const admission = (
 
   const n = completed ? last.number + 1 : (last?.number ?? 1);
 
-  const roundFile = (number: number) =>
-    valueOrRefuse(savedRound(directory, number).round);
+  const roundFile = (number: number) => {
+    const saved = rounds.find((round) => round.number === number);
+
+    return saved && valueOrRefuse(saved.round);
+  };
 
   const cap1 = roundFile(1)?.cap ?? cap;
   const ceiling = ceilingState(rowsOf(fold, "escalation"), review, cap1);
