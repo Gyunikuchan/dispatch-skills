@@ -210,7 +210,7 @@ Recovery. Rerun after any interruption. A resumed write accepts delivered paths 
 
 ### worktree close
 
-Arguments: <!-- GENERATED: action:worktree-close -->`worktree close --session <session> --reason <reason>`<!-- END GENERATED: action:worktree-close -->. Result path: closed state and reason, ending an integration retained for recovery. Refusals: blank reason or unexpected task argument. Closing records state; it does not establish verification or satisfy the [user gate](decision-frame.md#user-gate-boundaries).
+Arguments: <!-- GENERATED: action:worktree-close -->`worktree close --session <session> --reason <reason>`<!-- END GENERATED: action:worktree-close -->. Result path: closed state and reason, ending an integration retained for recovery; `closed: false` when none was opened, with nothing recorded. Refusals: blank reason or unexpected task argument. Closing records state; it does not establish verification or satisfy the [user gate](decision-frame.md#user-gate-boundaries).
 
 ### worktree cleanup
 

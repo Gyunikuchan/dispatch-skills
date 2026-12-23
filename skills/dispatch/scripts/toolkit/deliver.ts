@@ -659,6 +659,11 @@ export const close = async (ctx: HandlerContext) => {
   const why = readRequiredReason(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    // A `closed` record with no opening would hide the real next step from `status show`.
+    if (!integrationRecord(tx.fold)) {
+      return result({ closed: false, reason: "no integration was opened" });
+    }
+
     await tx.append({
       kind: "integrate",
       by: "tool",

@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { recordOpened } from "../../helpers/ledger-setup.ts";
+import { sessionFixture } from "../../helpers/session-world.ts";
 import { landed } from "./helpers/delivery-world.ts";
 import type { World } from "./helpers/delivery-world.ts";
 
@@ -404,4 +407,38 @@ describe("worktree deliver refusals on the Git model", () => {
       }
     });
   }
+});
+
+describe("worktree close", () => {
+  it("records nothing until an integration is open, so status keeps the real next step", async () => {
+    const f = sessionFixture({ memory: true });
+
+    const close = async () => {
+      f.lines.length = 0;
+
+      const exit = await main(
+        ["worktree", "close", "--reason", "stop", "--session", f.session],
+        f.deps
+      );
+
+      assert.equal(exit, 0);
+
+      return f.output().summary;
+    };
+
+    const kinds = () =>
+      foldLedger(f.session).records.map((record) => record.kind);
+
+    try {
+      assert.match(await close(), /"closed":false/u);
+      assert.deepEqual(kinds(), []);
+
+      await recordOpened(f, "a".repeat(40));
+
+      assert.match(await close(), /"closed":true/u);
+      assert.deepEqual(kinds(), ["integrate", "integrate"]);
+    } finally {
+      f.cleanup();
+    }
+  });
 });

@@ -558,7 +558,7 @@ const CONTRACTS = {
   }),
   "worktree close": contract({
     inputs: ["blank reason", "unexpected task argument"],
-    results: ["closed state and reason"],
+    results: ["closed state and reason", "closed: false"],
     recovery: ["user gate"],
   }),
   "worktree cleanup": contract({
