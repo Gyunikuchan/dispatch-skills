@@ -52,9 +52,7 @@ const MODEL_UNAVAILABLE = /Model unavailable/iu;
 
 /** OpenCode model value: `P/M#E` with effort, otherwise `P/M`. */
 const modelValue = (model: string, effort?: string | null) =>
-  effort !== undefined && effort !== null && effort !== ""
-    ? `${model}#${effort}`
-    : model;
+  hasText(effort) ? `${model}#${effort}` : model;
 
 const NOOP_RELEASE = () => {
   /* no resources held */
@@ -193,7 +191,7 @@ const parseEvents = (raw: string) => {
     capacity,
     auth,
     counters: measurable ? counters : undefined,
-    ...(!(retryAfterMs === undefined) && { retryAfterMs }),
+    ...(retryAfterMs !== undefined && { retryAfterMs }),
   };
 };
 
@@ -476,7 +474,7 @@ export const opencode: SpecOf<"opencode"> = {
     },
     {
       id: "desktop",
-      candidates: (env) => opencodeDesktopCandidates(env),
+      candidates: opencodeDesktopCandidates,
     },
     {
       id: "vscode",

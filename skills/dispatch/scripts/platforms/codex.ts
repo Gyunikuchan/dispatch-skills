@@ -1,7 +1,7 @@
 // Codex: `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
 // (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
 
-import { isRecord } from "../lib/json.ts";
+import { hasText, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
@@ -160,12 +160,10 @@ const codexOutcome = (
   }
 
   if (out.exit === 0 && events.answer.trim() !== "" && events.error === null) {
-    const id = events.threadId;
-
     return {
       status: "ok",
       text: events.answer.trim(),
-      sessionId: id,
+      sessionId: events.threadId,
     };
   }
 
@@ -189,7 +187,7 @@ export const codex: SpecOf<"codex"> = {
     },
     {
       id: "desktop",
-      candidates: (env) => codexDesktopCandidates(env),
+      candidates: codexDesktopCandidates,
     },
     {
       id: "vscode",
@@ -216,67 +214,38 @@ export const codex: SpecOf<"codex"> = {
     // `exec resume` takes no --cd or --sandbox, so the sandbox mode and approval ride on -c keys with cwd from launch.
     // NOTE: 0.172.0 restores a resumed thread's saved sandbox; the -c override follows the CLI's config-override docs
     // (developer-commands) and is not live-tested. A refused resumed write is rerun as a fresh `delegate run`.
-    if (req.resume !== undefined && req.resume !== null && req.resume !== "") {
-      const argv = [
-        req.binary,
-        "exec",
-        "resume",
-        req.resume,
-        "--json",
-        "--skip-git-repo-check",
-        "-c",
-        'approval_policy="never"',
-        "-c",
-        req.sandbox
-          ? 'sandbox_mode="workspace-write"'
-          : 'sandbox_mode="danger-full-access"',
-      ];
-
-      if (req.model !== undefined && req.model !== null && req.model !== "") {
-        argv.push("--model", req.model);
-      }
-
-      if (
-        req.effort !== undefined &&
-        req.effort !== null &&
-        req.effort !== ""
-      ) {
-        argv.push("-c", `model_reasoning_effort=${JSON.stringify(req.effort)}`);
-      }
-
-      argv.push(req.prompt);
-
-      return { argv, stdin: null, env: {}, cwd: req.cwd };
-    }
-
+    const resumed = hasText(req.resume);
+    const config = resumed ? "-c" : "--config";
     const argv = [req.binary, "exec"];
 
-    // Codex refuses untrusted non-git folders; dispatch picks the sandbox mode itself, so skip that check.
-    argv.push(
-      "--json",
-      "--skip-git-repo-check",
-      "--cd",
-      req.cwd,
-      "--config",
-      'approval_policy="never"'
-    );
-
-    // NOTE: the unsandboxed path uses config because an older CLI may reject --sandbox itself.
-    if (req.sandbox) {
-      argv.push("--sandbox", "workspace-write");
-    } else {
-      argv.push("--config", 'sandbox_mode="danger-full-access"');
+    if (hasText(req.resume)) {
+      argv.push("resume", req.resume);
     }
 
-    if (req.model !== undefined && req.model !== null && req.model !== "") {
+    // Codex refuses untrusted non-git folders; dispatch picks the sandbox mode itself, so skip that check.
+    argv.push("--json", "--skip-git-repo-check");
+
+    if (!resumed) {
+      argv.push("--cd", req.cwd);
+    }
+
+    argv.push(config, 'approval_policy="never"');
+
+    // NOTE: the unsandboxed path uses config because an older CLI may reject --sandbox itself.
+    if (!req.sandbox) {
+      argv.push(config, 'sandbox_mode="danger-full-access"');
+    } else if (resumed) {
+      argv.push(config, 'sandbox_mode="workspace-write"');
+    } else {
+      argv.push("--sandbox", "workspace-write");
+    }
+
+    if (hasText(req.model)) {
       argv.push("--model", req.model);
     }
 
-    if (req.effort !== undefined && req.effort !== null && req.effort !== "") {
-      argv.push(
-        "--config",
-        `model_reasoning_effort=${JSON.stringify(req.effort)}`
-      );
+    if (hasText(req.effort)) {
+      argv.push(config, `model_reasoning_effort=${JSON.stringify(req.effort)}`);
     }
 
     argv.push(req.prompt);

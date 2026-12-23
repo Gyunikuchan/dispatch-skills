@@ -306,7 +306,7 @@ const probePlatform = async (
     }
   }
 
-  if (binary === undefined || binary === null || binary === "") {
+  if (!hasText(binary)) {
     return row("error", baseline, "not-found");
   }
 

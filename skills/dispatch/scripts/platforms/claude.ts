@@ -1,7 +1,7 @@
 // Claude Code: headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
 // sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
 
-import { isCount, isRecord, parseJson } from "../lib/json.ts";
+import { hasText, isCount, isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import { boundModels } from "../lib/usage/bands.ts";
@@ -184,15 +184,14 @@ const parseEnvelope = (stdout: string) => {
     return null;
   }
 
-  const pick = Array.isArray(parsed)
+  const record = Array.isArray(parsed)
     ? parsed.findLast((entry) => isRecord(entry) && entry["type"] === "result")
     : parsed;
 
-  if (typeof pick !== "object" || pick === null) {
+  if (!isRecord(record)) {
     return null;
   }
 
-  const record: JsonObject = isRecord(pick) ? pick : {};
   const status = record["api_error_status"];
 
   let text = "";
@@ -242,13 +241,10 @@ const claudeSuccess = (
     return failOutcome("empty-output", "claude exited 0 with no response text");
   }
 
-  const sessionId =
-    envelope?.sessionId ?? extractSessionId(out.stdout, "claude");
-
   return {
     status: "ok",
     text,
-    sessionId,
+    sessionId: envelope?.sessionId ?? extractSessionId(out.stdout, "claude"),
   };
 };
 
@@ -263,12 +259,11 @@ const claudeOutcome = (
     return claudeSuccess(out, envelope);
   }
 
-  const detailText =
-    envelope?.text !== undefined && envelope.text !== ""
-      ? envelope.text
-      : out.stderrTail;
-
-  const detail = exitDetail("claude", out.exit, detailText);
+  const detail = exitDetail(
+    "claude",
+    out.exit,
+    hasText(envelope?.text) ? envelope.text : out.stderrTail
+  );
 
   if (isSandboxUnsupported(diagnostics, { includeSettings: true })) {
     return failOutcome("sandbox-unsupported", detail);
@@ -302,7 +297,7 @@ export const claude: SpecOf<"claude"> = {
     },
     {
       id: "desktop",
-      candidates: (env) => claudeDesktopCandidates(env),
+      candidates: claudeDesktopCandidates,
     },
     {
       id: "vscode",
@@ -350,21 +345,17 @@ export const claude: SpecOf<"claude"> = {
       req.sandbox ? ALLOWED_TOOLS : ALLOWED_TOOLS + WEB_TOOLS,
     ];
 
-    if (req.resume !== undefined && req.resume !== null && req.resume !== "") {
+    if (hasText(req.resume)) {
       argv.push("--resume", req.resume);
-    } else if (
-      req.sessionPreset !== undefined &&
-      req.sessionPreset !== null &&
-      req.sessionPreset !== ""
-    ) {
+    } else if (hasText(req.sessionPreset)) {
       argv.push("--session-id", req.sessionPreset);
     }
 
-    if (req.model !== undefined && req.model !== null && req.model !== "") {
+    if (hasText(req.model)) {
       argv.push("--model", req.model);
     }
 
-    if (req.effort !== undefined && req.effort !== null && req.effort !== "") {
+    if (hasText(req.effort)) {
       argv.push("--effort", req.effort);
     }
 
