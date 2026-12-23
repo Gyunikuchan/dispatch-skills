@@ -11,7 +11,8 @@ import {
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
 import { isMain } from "./cli-args.ts";
-import { validatePathLinks } from "./path-bytes.ts";
+import { pointerErrors } from "./doc-links.ts";
+import { VERBS } from "./reading-size.ts";
 
 const TOOLKIT = "references/toolkit.md";
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
@@ -379,7 +380,10 @@ export const maintain = (skillDir: string, check: boolean) => {
   const errors = [
     ...copyErrors,
     ...result.errors,
-    ...validatePathLinks(read),
+    ...[
+      "SKILL.md",
+      ...VERBS.map((verb) => `references/verbs/${verb}.md`),
+    ].flatMap((guide) => pointerErrors(guide, read)),
     ...(check ? result.drift : []),
   ];
 

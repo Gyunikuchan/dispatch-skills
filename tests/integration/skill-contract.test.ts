@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { linkErrors, pointerErrors } from "../../scripts/doc-links.ts";
 import { SPECS } from "../../skills/dispatch/scripts/platforms/index.ts";
 import {
   BETWEEN_STEPS_MS,
@@ -16,10 +17,6 @@ import {
   stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import {
-  headingSlug,
-  helpSection,
-} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
   KINDS,
@@ -111,38 +108,7 @@ test("markdown links resolve to files and headings and carry no machine-local pa
       assert.doesNotMatch(text, /file:\/\/|[A-Z]:\\Users\\/u, file);
     }
 
-    for (const target of links(text)) {
-      if (/^(?:[a-z][a-z0-9+.-]*:|<)/iu.test(target)) {
-        continue;
-      }
-
-      const [local, fragment] = target.split("#");
-
-      const resolved = path.resolve(
-        OVERLAY_ROOT,
-        path.dirname(file),
-        local === undefined || local === "" ? path.basename(file) : local
-      );
-
-      const label = `${file} -> ${target}`;
-      assert.ok(fs.existsSync(resolved), label);
-
-      if (
-        fragment !== undefined &&
-        fragment !== null &&
-        fragment !== "" &&
-        resolved.endsWith(".md")
-      ) {
-        const headings =
-          fs.readFileSync(resolved, "utf-8").match(/^#{1,6}\s+.+$/gmu) ?? [];
-
-        const slugs = headings.map((heading) =>
-          headingSlug(heading.replace(/^#{1,6}\s+/u, ""))
-        );
-
-        assert.ok(slugs.includes(decodeURIComponent(fragment)), label);
-      }
-    }
+    assert.deepEqual(linkErrors(file, read), []);
   }
 });
 
@@ -596,8 +562,6 @@ test("reviewer-facing templates print no unresolved skills-dir path", () => {
 });
 
 test("guides name toolkit sections through resolving help pointers, never through toolkit anchors", () => {
-  const toolkitLines = read(`${root}references/toolkit.md`).split(/\r?\n/u);
-
   const guides = [
     `${root}SKILL.md`,
     ...markdown(`${root}references`).filter(
@@ -608,20 +572,16 @@ test("guides name toolkit sections through resolving help pointers, never throug
   assert.ok(guides.length > 20, "guides found");
 
   for (const file of guides) {
-    const text = read(file);
-
-    for (const [, heading = ""] of text.matchAll(/`help (?<g1>[^`<]+)`/gu)) {
-      assert.ok(
-        helpSection(toolkitLines, heading) !== null,
-        `${file}: help ${heading}`
-      );
-    }
+    assert.deepEqual(
+      pointerErrors(file.slice(root.length), (name) => read(root + name)),
+      []
+    );
 
     if (file.endsWith("references/toolkit.md")) {
       continue;
     }
 
-    const anchors = links(text).filter((target) =>
+    const anchors = links(read(file)).filter((target) =>
       target.includes("toolkit.md#")
     );
 
