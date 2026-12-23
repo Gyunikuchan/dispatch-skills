@@ -109,7 +109,7 @@ export const sessionReadOf = (
         cwd: "/repo",
         resumed: over.resumed ?? false,
         ...(spec.storeDir && {
-          appDataDir: spec.storeDir({ ...posix, home: "/home" }, "cli"),
+          storeDir: spec.storeDir({ ...posix, home: "/home" }, "cli"),
         }),
       });
 };

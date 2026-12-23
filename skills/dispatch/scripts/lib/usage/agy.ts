@@ -79,8 +79,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     return { ...result, unavailable: "invalid host id" };
   }
 
-  const root = hasText(query.appDataDir)
-    ? query.appDataDir
+  const root = hasText(query.storeDir)
+    ? query.storeDir
     : agyStoreRoot(query.home, query.env);
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);

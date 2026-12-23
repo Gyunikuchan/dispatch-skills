@@ -347,7 +347,7 @@ const runAttempts = async (
         home: ports.osEnv.home,
         env: (name) => ports.env[name],
         cwd: req.cwd,
-        ...(spec.storeDir && { appDataDir: spec.storeDir(ports.osEnv, mode) }),
+        ...(spec.storeDir && { storeDir: spec.storeDir(ports.osEnv, mode) }),
       });
     } catch {
       return { complete: false };
