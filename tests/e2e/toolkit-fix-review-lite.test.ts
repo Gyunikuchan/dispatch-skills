@@ -8,8 +8,8 @@ import { test } from "node:test";
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { consumerSearchArgs } from "../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";

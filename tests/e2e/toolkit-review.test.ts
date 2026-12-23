@@ -5,8 +5,8 @@ import { test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";

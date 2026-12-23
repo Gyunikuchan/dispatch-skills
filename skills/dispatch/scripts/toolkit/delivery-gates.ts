@@ -16,6 +16,7 @@ import type { CriterionStatus } from "./evidence.ts";
 import { admission } from "./findings.ts";
 import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
+import { codeReviewOwed } from "./gates.ts";
 import { gitOk, treeOf, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
@@ -26,8 +27,7 @@ import {
   owedSyncReview,
   verifierOut,
 } from "./integration-state.ts";
-import { codeReviewOwed } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";

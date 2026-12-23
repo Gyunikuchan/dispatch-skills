@@ -14,10 +14,8 @@ import type {
   CliDeps,
   HandlerContext,
 } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   stepPrefix,
   SUMMARY_MAX_BYTES,

@@ -13,10 +13,8 @@ import {
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";

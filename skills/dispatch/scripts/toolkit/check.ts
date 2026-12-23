@@ -13,8 +13,8 @@ import { strictEvidence } from "./evidence.ts";
 import { treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
-import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import { present } from "./narrow.ts";
+import { appendRecords, withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
@@ -215,7 +215,7 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     ...outcome,
   };
 
-  await appendRecords(
+  const { fold } = await appendRecords(
     session,
     [
       {
@@ -225,24 +225,16 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
         data: ledgerData,
       },
     ],
-    deps,
-    {
-      onCommit: (fold) => {
-        state.postFold = fold;
-      },
-    }
+    deps
   );
+
+  state.postFold = fold;
 
   state.executed += reuse ? 0 : 1;
   state.reused += reuse ? 1 : 0;
   state.records.push({ ...ledgerData, logPath });
 
-  state.warnings.push(
-    ...refreshEvidenceIndex(
-      session,
-      present(state.postFold, "the post-append fold")
-    )
-  );
+  state.warnings.push(...refreshEvidenceIndex(session, fold));
 };
 
 const openIntegration = async (ctx: HandlerContext) =>

@@ -26,6 +26,7 @@ import {
   isCleanupOwned,
   strictEvidence,
 } from "./evidence.ts";
+import { recordedLevel } from "./gates.ts";
 import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -38,7 +39,8 @@ import {
   openingSeq,
   verificationCycles,
 } from "./integration-state.ts";
-import { appendRecords, foldLedger, recordedLevel } from "./ledger.ts";
+import { appendRecords } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";

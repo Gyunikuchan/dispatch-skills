@@ -51,7 +51,8 @@ import {
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
-import { foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import { artifactSections } from "./prompts.ts";

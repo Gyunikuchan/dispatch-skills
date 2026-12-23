@@ -4,11 +4,11 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -48,7 +48,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps
@@ -165,7 +165,7 @@ test("a plan-and-design bind keeps requiring an approval of all three artifacts"
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps

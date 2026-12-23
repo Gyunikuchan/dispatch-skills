@@ -6,7 +6,7 @@ import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { gitOk, headBranch, listWorktrees } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { integrationRecord } from "./integration-state.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";

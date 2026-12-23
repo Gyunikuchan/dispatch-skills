@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { loadRejections } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../../helpers/guards.ts";
 import type { sessionFixture } from "./session.ts";
 

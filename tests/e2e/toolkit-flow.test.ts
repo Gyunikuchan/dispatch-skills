@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";

@@ -19,16 +19,12 @@ import {
 } from "./fanout.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRoundResult } from "./fix-review-lite.ts";
+import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
 import { git } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
-import {
-  appendRecords,
-  confirmGate,
-  foldLedger,
-  levelGate,
-  selectedLevel,
-} from "./ledger.ts";
+import { assertHandWritten, withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
@@ -118,6 +114,16 @@ const appendNote = async (
     );
   }
 
+  const append = async () => {
+    const { results } = await withLedger(
+      ctx.session,
+      ctx.deps,
+      async ({ appendBatch }) => await appendBatch([note], assertHandWritten)
+    );
+
+    return present(results[0], "an append result");
+  };
+
   const reviewDir = reviewDirectory(ctx.session, review);
 
   // An existing record for the key dedupes or conflicts in the append, so a retry after the next round completed still succeeds; the key's own round must still record this artifact.
@@ -132,7 +138,7 @@ const appendNote = async (
       );
     }
 
-    return await appendRecords(ctx.session, note, ctx.deps);
+    return await append();
   }
 
   const round = latestArtifactRound(reviewDir, artifact)?.number;
@@ -145,7 +151,7 @@ const appendNote = async (
     );
   }
 
-  return await appendRecords(ctx.session, note, ctx.deps);
+  return await append();
 };
 
 // NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).

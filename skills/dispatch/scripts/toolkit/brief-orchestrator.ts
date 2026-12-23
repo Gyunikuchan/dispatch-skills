@@ -15,16 +15,15 @@ import {
   parseDesign,
 } from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
-import type { HandlerContext } from "./handler.ts";
-import { incrementStates } from "./increments.ts";
 import {
-  currentSnapshot,
   designApprovalCurrent,
-  foldLedger,
   latestDesignApproval,
   planApprovalSkipped,
   recordedLevel,
-} from "./ledger.ts";
+} from "./gates.ts";
+import type { HandlerContext } from "./handler.ts";
+import { incrementStates } from "./increments.ts";
+import { currentSnapshot, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import { binding, rowsOf } from "./records.ts";

@@ -20,8 +20,8 @@ import {
   generatedPaths,
   owedSyncReview,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -36,6 +36,7 @@ import {
   binding,
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   dictionaryOf,
@@ -81,7 +82,7 @@ test("status report exposes bindings approval gate open escalations without a le
       data: unknown,
       by = "orchestrator"
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, key, data, by, ...(by === "user" && { quote: "approved" }) },
         f.deps
@@ -278,7 +279,7 @@ test("status retains missing automated criteria for manual completions and waive
     };
 
     const waive = async (command: string) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "waiver",
@@ -1139,7 +1140,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     const dest = { path: f.root, branch: "main" };
 
     const open = async (key: string) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "integrate",
@@ -1298,7 +1299,7 @@ test("compact status points to the active round as history grows and rejects unr
       data: JsonObject,
       by = "tool"
     ) =>
-      await appendRecords(
+      await appendOne(
         f.session,
         { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
         f.deps
@@ -3860,7 +3861,7 @@ const syncFixture = async (plan = PLAN) => {
     data: JsonObject,
     by = "tool"
   ) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
       f.deps
@@ -5396,7 +5397,7 @@ const designFixture = async (
     by: string;
     quote?: string;
     data: JsonObject;
-  }) => await appendRecords(f.session, record, f.deps);
+  }) => await appendOne(f.session, record, f.deps);
 
   await append({
     kind: "bind",
@@ -7129,7 +7130,7 @@ const reportSession = async () => {
   const f = sessionFixture({ memory: true });
 
   const level = async () =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "level",
@@ -7161,7 +7162,7 @@ const reportSession = async () => {
   };
 
   const note = async (key: string, user = false) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "note",

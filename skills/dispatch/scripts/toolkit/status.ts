@@ -58,6 +58,15 @@ import {
 import type { ReviewBudget } from "./findings.ts";
 import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRound } from "./fix-review-lite.ts";
+import {
+  approvalChain,
+  codeReviewOwed,
+  confirmGate,
+  designApprovalCurrent,
+  gate,
+  levelGate,
+  recordedLevel,
+} from "./gates.ts";
 import { gitOk, treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
@@ -78,19 +87,7 @@ import {
   verifierOut,
   testedHeadSeq,
 } from "./integration-state.ts";
-import {
-  approvalChain,
-  bindPaths,
-  confirmGate,
-  currentHashes,
-  currentSnapshot,
-  codeReviewOwed,
-  designApprovalCurrent,
-  foldLedger,
-  gate,
-  levelGate,
-  recordedLevel,
-} from "./ledger.ts";
+import { currentHashes, currentSnapshot, foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan, checks } from "./plan-view.ts";
@@ -100,7 +97,13 @@ import {
   pendingBriefWarnings,
   proofView,
 } from "./proof-view.ts";
-import { binding, latest, openEscalations, rowsOf } from "./records.ts";
+import {
+  binding,
+  bindPaths,
+  latest,
+  openEscalations,
+  rowsOf,
+} from "./records.ts";
 import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {

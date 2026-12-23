@@ -9,7 +9,6 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -18,6 +17,7 @@ import {
   binding,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../helpers/append-one.ts";
 import {
   defined,
   flag,
@@ -402,7 +402,7 @@ const bindSpec = async (
   r: Awaited<ReturnType<typeof toolkitRepo>>,
   spec: string
 ) =>
-  await appendRecords(
+  await appendOne(
     r.session,
     {
       kind: "bind",

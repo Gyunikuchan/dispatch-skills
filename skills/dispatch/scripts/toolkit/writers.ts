@@ -20,8 +20,9 @@ import {
   taskIntegrated,
 } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
-import { foldLedger, withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";

@@ -11,8 +11,8 @@ import {
   integrate,
 } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { openingSeq } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";

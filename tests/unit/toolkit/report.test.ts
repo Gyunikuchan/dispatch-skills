@@ -10,8 +10,8 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -961,10 +961,6 @@ test("a landed delivery renders its caller commit from source with its retained 
 
   try {
     await completeFixture(f);
-
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const { appendRecords } =
-      await import("../../../skills/dispatch/scripts/toolkit/ledger.ts");
 
     await appendRecords(
       f.session,

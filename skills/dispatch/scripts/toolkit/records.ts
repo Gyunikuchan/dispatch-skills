@@ -536,7 +536,7 @@ const checkVerification = (data: JsonObject, stored: boolean) => {
     invalid("data.open", "issue IDs for the verification cycle");
   }
 
-  // Appends run these two rules after the derived-outcome check in `ledger.ts`.
+  // Appends run these two rules after the derived-outcome check in `verification-record.ts`.
   if (stored) {
     assertVerificationClosure(data);
   }
@@ -1162,6 +1162,10 @@ export const binding = (fold: Fold) => latest(fold, "bind")?.data;
 /** The artifact kinds that the data of a `bind` or an approval names. */
 export const artifactKinds = (bound: BoundPaths) =>
   Object.keys(bound).filter(isArtifactKind);
+
+/** The bound paths alone, so a comparison ignores the stored `hashes`. */
+export const bindPaths = (bound: BoundPaths): BoundPaths =>
+  Object.fromEntries(artifactKinds(bound).map((kind) => [kind, bound[kind]]));
 
 /** The newest ruling on a subject. */
 export const latestRuling = (fold: Fold, subject: string) =>

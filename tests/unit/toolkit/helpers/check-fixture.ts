@@ -9,8 +9,8 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";

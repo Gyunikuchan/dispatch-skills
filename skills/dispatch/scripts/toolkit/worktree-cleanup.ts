@@ -27,7 +27,7 @@ import {
   landedDelivery,
   taskIntegrated,
 } from "./integration-state.ts";
-import { withPostFold } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
 import { ToolError, capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import {

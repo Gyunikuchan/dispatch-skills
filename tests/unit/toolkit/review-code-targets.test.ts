@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
   listOf,

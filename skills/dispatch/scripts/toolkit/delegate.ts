@@ -21,9 +21,10 @@ import {
   nativePendingNote,
 } from "./fanout.ts";
 import type { Overrides, SlotOutcome } from "./fanout.ts";
+import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readTextPayload } from "./input.ts";
-import { foldLedger, levelGate, selectedLevel } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { withLease } from "./lock.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
 

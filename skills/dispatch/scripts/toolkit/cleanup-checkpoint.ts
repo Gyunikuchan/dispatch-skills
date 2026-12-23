@@ -1,5 +1,6 @@
 import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
+import { addedLateFixWarnings } from "./append-rules.ts";
 import {
   deleteLaneState,
   noLaneManifest,
@@ -22,7 +23,7 @@ import {
   integrationClosedOrDelivered,
   integrationRecord,
 } from "./integration-state.ts";
-import { addedLateFixWarnings, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
 import type { LockDeps } from "./lock.ts";
 import { ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";

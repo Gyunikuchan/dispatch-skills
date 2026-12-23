@@ -71,7 +71,8 @@ import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
 import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
-import { foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
 import {

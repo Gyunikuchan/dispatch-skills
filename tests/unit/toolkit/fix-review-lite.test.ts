@@ -21,8 +21,8 @@ import {
   owedLite,
   owedLiteRound,
 } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -35,6 +35,7 @@ import {
   inputDiff,
   plannedNewPaths,
 } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   defined,
@@ -2166,7 +2167,7 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
     assert.equal(exit, 0);
     assert.equal(defined(value)["noteKey"], `${prefix}4`);
 
-    const appendRecordResult = await appendRecords(
+    const appendRecordResult = await appendOne(
       f.session,
       {
         kind: "note",
@@ -2246,7 +2247,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       data: { text: `${skeleton.data.text}; rejected R1-F001: read at source` },
     };
 
-    const appended = await appendRecords(f.session, filled, f.deps);
+    const appended = await appendOne(f.session, filled, f.deps);
     assert.equal(appended.deduped, false);
     assert.equal(foldLedger(f.session).records.at(-1)?.key, skeleton.key);
   } finally {

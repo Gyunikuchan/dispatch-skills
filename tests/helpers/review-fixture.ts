@@ -12,7 +12,7 @@ import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
-import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendOne } from "./append-one.ts";
 import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson, text } from "./guards.ts";
 import { memoryFs } from "./memory-fs.ts";
@@ -429,7 +429,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     const current = key;
     key += 1;
 
-    return await appendRecords(
+    return await appendOne(
       f.session,
       { kind, by: "orchestrator", key: `input-${current}`, data },
       f.deps
@@ -444,7 +444,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     const current = key;
     key += 1;
 
-    return await appendRecords(
+    return await appendOne(
       f.session,
       {
         kind: "confirm",

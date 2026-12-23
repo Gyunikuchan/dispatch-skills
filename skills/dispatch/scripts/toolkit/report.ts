@@ -38,7 +38,8 @@ import {
   integrationRecord,
   landedDelivery,
 } from "./integration-state.ts";
-import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";

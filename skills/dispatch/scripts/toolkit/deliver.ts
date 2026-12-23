@@ -30,8 +30,8 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
-import { withPostFold } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { withLockFile } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { ToolError, capSummary, result, refuse } from "./output.ts";

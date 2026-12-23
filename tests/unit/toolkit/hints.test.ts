@@ -22,8 +22,8 @@ import {
   stepHint,
 } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
 import { codingLaunchAt } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";

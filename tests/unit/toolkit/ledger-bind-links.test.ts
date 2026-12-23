@@ -10,11 +10,10 @@ import {
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { normalizeBindPath } from "../../../skills/dispatch/scripts/toolkit/bind-path.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -116,7 +115,7 @@ test("ledger bind stores the bound file hashes, refuses input hashes and dedupes
       plan: artifactHash("plan", "plan"),
     };
 
-    const first = await appendRecords(f.session, bind, f.deps);
+    const first = await appendOne(f.session, bind, f.deps);
     assert.deepEqual(foldLedger(f.session).records[0]?.data, {
       ...bind.data,
       hashes,
@@ -142,7 +141,7 @@ test("ledger bind stores the bound file hashes, refuses input hashes and dedupes
 
     // A replay after the plan changed dedupes and keeps the hashes of the first bind.
     f.artifact("p.plan.md", "plan edited");
-    const replay = await appendRecords(f.session, bind, f.deps);
+    const replay = await appendOne(f.session, bind, f.deps);
     assert.deepEqual(
       { seq: replay.seq, deduped: replay.deduped },
       { seq: first.seq, deduped: true }
@@ -282,13 +281,13 @@ test("ledger bind stores one repository-relative path for every contained form a
     }
 
     // One file in two forms is one record: the second append is a retry, not a key conflict.
-    const first = await appendRecords(
+    const first = await appendOne(
       f.session,
       docsBind("docs/s.spec.md"),
       f.deps
     );
 
-    const second = await appendRecords(f.session, docsBind(absolute), f.deps);
+    const second = await appendOne(f.session, docsBind(absolute), f.deps);
     assert.deepEqual(
       { seq: second.seq, deduped: second.deduped },
       { seq: first.seq, deduped: true }
@@ -296,7 +295,7 @@ test("ledger bind stores one repository-relative path for every contained form a
 
     // The retry still dedups once the file is gone.
     fs.unlinkSync(path.join(f.root, "docs", "s.spec.md"));
-    const retry = await appendRecords(f.session, docsBind(absolute), f.deps);
+    const retry = await appendOne(f.session, docsBind(absolute), f.deps);
     assert.equal(retry.deduped, true);
   } finally {
     f.cleanup();

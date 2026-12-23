@@ -14,16 +14,16 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
-  bindPaths,
-  confirmGate,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   binding,
+  bindPaths,
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";

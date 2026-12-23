@@ -13,6 +13,7 @@ import {
 } from "./cleanup-lanes.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { cleanupScope, isCleanupOwned, latestCleanup } from "./evidence.ts";
+import { gate } from "./gates.ts";
 import {
   git,
   gitOk,
@@ -25,8 +26,9 @@ import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
 import { pendingIntegration, pendingSync } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
-import { withPostFold, foldLedger, gate, currentHashes } from "./ledger.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";

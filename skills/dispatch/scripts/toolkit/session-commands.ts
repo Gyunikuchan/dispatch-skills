@@ -37,6 +37,7 @@ import {
   workspaceSessionRoot,
 } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
+import { withBindHashes } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn, observeTool } from "./diagnostics-capture.ts";
@@ -44,23 +45,20 @@ import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
+import {
+  confirmGate,
+  designApprovalCurrent,
+  editsFrom,
+  levelGate,
+} from "./gates.ts";
 import type { CliDeps, HandlerContext, Phases } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
 import { incrementStates } from "./increments.ts";
-import {
-  appendRecords,
-  bindPaths,
-  confirmGate,
-  currentSnapshot,
-  designApprovalCurrent,
-  foldLedger,
-  levelGate,
-  stampRecords,
-  withBindHashes,
-} from "./ledger.ts";
+import { appendRecords, stampRecords } from "./ledger-append.ts";
+import { currentSnapshot, foldLedger } from "./ledger.ts";
 import { ToolError, toolFailure } from "./output.ts";
-import { isPhase, latest, rowsOf } from "./records.ts";
+import { bindPaths, isPhase, latest } from "./records.ts";
 import type { Hashes, RecordInput } from "./records.ts";
 import { resumeStatus } from "./status.ts";
 
@@ -253,25 +251,16 @@ const readSeedSource = (
     },
   ];
 
-  // The child gate follows the same chain: recorded spec edits from the last one that starts at the confirmed hash.
-  const specEdits = rowsOf(fold, "edit").filter(
-    (row) => row.data.artifact === "spec"
+  // The child gate follows the same chain.
+  const edits: RecordInput[] = editsFrom(fold, "spec", confirm.data.spec).map(
+    (row) => ({
+      kind: "edit",
+      key: row.key,
+      by: row.by,
+      ...(row.quote !== undefined && { quote: row.quote }),
+      data: row.data,
+    })
   );
-
-  const chainStart = specEdits.findLastIndex(
-    (row) => row.data.before === confirm.data.spec
-  );
-
-  const edits: RecordInput[] =
-    chainStart === -1
-      ? []
-      : specEdits.slice(chainStart).map((row) => ({
-          kind: "edit",
-          key: row.key,
-          by: row.by,
-          ...(row.quote !== undefined && { quote: row.quote }),
-          data: row.data,
-        }));
 
   return {
     design,

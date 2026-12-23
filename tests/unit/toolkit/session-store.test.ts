@@ -16,8 +16,8 @@ import {
   readManifest,
   scanSession,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";

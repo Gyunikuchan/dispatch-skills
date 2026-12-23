@@ -29,8 +29,10 @@ import {
 } from "./domain/plan.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import type { PlanTask } from "./domain/types.ts";
+import { gate, recordedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
-import { currentSnapshot, gate, recordedLevel, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { currentSnapshot } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";

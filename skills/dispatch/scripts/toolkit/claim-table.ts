@@ -569,7 +569,7 @@ export const deriveOutcome = (
   named: boolean,
   rows: readonly ClaimRow[],
   gaps: readonly string[]
-) => {
+): "proved" | "partial" | "no-op" => {
   if (open.length > 0) {
     return "partial";
   }

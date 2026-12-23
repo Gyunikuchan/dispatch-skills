@@ -14,7 +14,6 @@ import {
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import type { Phases } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -25,6 +24,7 @@ import {
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -287,7 +287,7 @@ const build = async (plan = PLAN) => {
     data: JsonObject,
     by = "tool"
   ) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
       f.deps
@@ -2332,6 +2332,8 @@ const gates = async (s: Gates) => {
     {
       fold: s.fold(),
       append: async () =>
+        await Promise.reject(new Error("the gates append nothing")),
+      appendBatch: async () =>
         await Promise.reject(new Error("the gates append nothing")),
     },
     path.join(s.f.session, ".state/worktrees/integration"),

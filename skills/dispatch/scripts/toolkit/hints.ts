@@ -6,6 +6,7 @@ import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
+import { confirmGate, gate, levelGate } from "./gates.ts";
 import type { Phases } from "./handler.ts";
 import {
   integrationRecord,
@@ -13,7 +14,6 @@ import {
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
-import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
