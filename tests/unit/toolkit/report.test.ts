@@ -1102,6 +1102,16 @@ test("review fix status: no current verification leaves the fix not verified", a
     assert.match(text, /R3-F001/u);
     assert.match(text, /not verified/iu);
     assert.doesNotMatch(text, /verified but not re-reviewed/iu);
+
+    // Without its paths the fix would look empty, so a failed read stops the render.
+    const git = f.deps.run;
+    f.deps.run = async (argv, options) =>
+      argv[1] === "diff-tree"
+        ? { exit: 128, stdout: "", stderr: "fatal: unreadable commit" }
+        : await git(argv, options);
+    const failed = await invoke(f, "report", "render");
+    assert.equal(failed.exit, 2);
+    assert.match(failed.output.summary, /fatal: unreadable commit/u);
   } finally {
     f.cleanup();
   }
