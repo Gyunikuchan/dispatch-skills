@@ -821,19 +821,6 @@ test("runner waits for asynchronous lease release before returning", async () =>
     },
   };
 
-  h.ports.prepare = {
-    fetchModels: async () => {
-      await Promise.resolve();
-
-      return [];
-    },
-    acquireGpuLock: async () => {
-      await Promise.resolve();
-
-      return () => {};
-    },
-  };
-
   const pending = runDelegate(spec, req, "cli", h.ports).then((value) => {
     settled = true;
 

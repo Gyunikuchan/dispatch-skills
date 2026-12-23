@@ -1,4 +1,4 @@
-// Claude Code (spec §6.1): headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
+// Claude Code: headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
 // sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
 
 import { isRecord, parseJson } from "../lib/json.ts";
@@ -18,7 +18,6 @@ import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
-  extractCleanResponse,
   extractSessionId,
   failOutcome,
   isSandboxUnsupported,
@@ -237,7 +236,7 @@ const claudeSuccess = (
     return failOutcome(early, `claude: ${out.stderrTail.trim().slice(0, 300)}`);
   }
 
-  const text = envelope ? envelope.text : extractCleanResponse(out.stdout);
+  const text = envelope ? envelope.text : out.stdout.trim();
 
   if (text === "") {
     return failOutcome("empty-output", "claude exited 0 with no response text");

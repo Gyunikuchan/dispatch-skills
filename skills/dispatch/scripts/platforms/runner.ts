@@ -1,5 +1,4 @@
-// The one delegate runner (spec §6.2):
-// credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
+// The one delegate runner: credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
 // then `spec.report`.
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
@@ -28,7 +27,6 @@ import type {
   OsEnv,
   PlatformSpec,
   Prelaunch,
-  PreparePorts,
   ProcessPort,
   ProcessResult,
   RunOutcome,
@@ -448,9 +446,9 @@ const runAttempts = async (
     try {
       pre = null;
 
-      if (spec.prepare !== undefined && ports.prepare !== undefined) {
+      if (spec.prepare !== undefined) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- preparation must finish before this attempt launches.
-        pre = await spec.prepare(current, ports.prepare);
+        pre = await spec.prepare(current, deadline);
       }
 
       if (pre) {
@@ -967,7 +965,6 @@ export interface RunnerPorts {
   /** Resolved executable for the mode (discovery). */
   binary: string;
   nonce: () => string;
-  prepare?: PreparePorts;
   workspaceRoot?: string;
 }
 

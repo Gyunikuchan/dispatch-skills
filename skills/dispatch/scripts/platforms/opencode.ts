@@ -1,28 +1,30 @@
-// OpenCode (spec §6.1): v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
+// OpenCode: v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
 // `Variant unavailable` asks the runner to rerun once without effort. A loopback
 // endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
 
 import type { JsonObject } from "../lib/json.ts";
 import { hasText } from "../lib/json.ts";
+import { xdgDir } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session.ts";
 import { count, row, transcriptRows } from "../lib/usage/read.ts";
 import { addCounters } from "../lib/usage/rows.ts";
 import type { Counters } from "../lib/usage/rows.ts";
 import {
-  nativeOpencodeIntrospection,
-  resolveEffectiveOpencodeLaunch,
+  effectiveOpencodeLaunch,
+  readNativeOpencodeConfig,
+  nodePreparePorts,
   STANDALONE_UPGRADE,
   STANDALONE_DEBUG,
   unsupportedStandaloneDiagnostic,
 } from "./opencode-runtime.ts";
-import { osJoin } from "./os-path.ts";
+import type { PreparePorts } from "./opencode-runtime.ts";
+import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   LaunchRequest,
   OsEnv,
   Prelaunch,
-  PreparePorts,
   ProbeOutput,
   ProcessResult,
   RunOutcome,
@@ -229,30 +231,13 @@ export const bwrapArgv = (
   inner: readonly string[]
 ) => {
   const { home } = req.osEnv;
-  const xdg = req.osEnv.xdg ?? {};
+  const { xdg } = req.osEnv;
 
-  // OpenCode's writable dirs are XDG data/cache/state, each with an `opencode` leaf.
-  const state = [
-    osJoin(
-      req.osEnv,
-      xdg.data ?? osJoin(req.osEnv, home, ".local", "share"),
-      "opencode"
-    ),
-    osJoin(
-      req.osEnv,
-      xdg.cache ?? osJoin(req.osEnv, home, ".cache"),
-      "opencode"
-    ),
-    osJoin(
-      req.osEnv,
-      xdg.state ?? osJoin(req.osEnv, home, ".local", "state"),
-      "opencode"
-    ),
-  ];
+  const state = (["data", "cache", "state"] as const).map(
+    (kind) => `${xdgDir(kind, home, xdg?.[kind])}/opencode`
+  );
 
-  const briefDir = hasText(req.briefFile)
-    ? [req.briefFile.replace(/[/\\][^/\\]*$/u, "")]
-    : [];
+  const briefDir = hasText(req.briefFile) ? [osDirname(req.briefFile)] : [];
 
   return [
     "bwrap",
@@ -438,9 +423,9 @@ export const opencode: SpecOf<"opencode"> = {
   invocationAttribution: { measured: "prefer-measured" },
   ownedTreeLabel: "OpenCode",
   resolveLaunch: async (binary, req, env, steps) =>
-    await resolveEffectiveOpencodeLaunch(
+    effectiveOpencodeLaunch(
       req,
-      nativeOpencodeIntrospection(binary, req, env, req.timeoutMs, steps)
+      await readNativeOpencodeConfig(binary, req, env, req.timeoutMs, steps)
     ),
   stepEvent(line) {
     try {
@@ -552,5 +537,6 @@ export const opencode: SpecOf<"opencode"> = {
       outcome: (out, req) => opencodeOutcome(out, req, events),
     };
   },
-  prepare: prepareOpencode,
+  prepare: async (req, deadline) =>
+    await prepareOpencode(req, nodePreparePorts(deadline)),
 };

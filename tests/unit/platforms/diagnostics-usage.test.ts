@@ -16,7 +16,6 @@ import {
   dispatchRoleOf,
   launchDigest,
 } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_TOTAL_BYTES } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { HostUsageAdapter } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
@@ -33,6 +32,7 @@ import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/d
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
 import { sessionReadOf } from "./helpers/runner-harness.ts";

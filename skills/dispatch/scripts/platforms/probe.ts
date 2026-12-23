@@ -417,7 +417,7 @@ export const probePlatforms = async (
     osEnv,
     cwd: options.cwd ?? process.cwd(),
     exists: options.exists ?? fs.existsSync,
-    discovery: options.discovery ?? createNodeDiscovery(SPECS, osEnv),
+    discovery: options.discovery ?? createNodeDiscovery(osEnv),
     spawn: options.spawn ?? nodeProbeSpawn,
   };
 

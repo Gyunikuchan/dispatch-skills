@@ -1,5 +1,5 @@
-// Dispatch config load and strict validation (ADR 0001,
-// spec §14). The first existing candidate loads wholly (no merge); `config.sample.jsonc` is the validation
+// Dispatch config load and strict validation (ADR 0001).
+// The first existing candidate loads wholly (no merge); `config.sample.jsonc` is the validation
 // reference only. Every problem names the sample so users can diff against it.
 
 import fs from "node:fs";

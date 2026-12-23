@@ -5,7 +5,10 @@ import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import {
+  opencode,
+  prepareOpencode,
+} from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
@@ -684,18 +687,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   {
     // resume prepare fails
     const h = harness(posix);
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     const spec: any = {
@@ -738,18 +729,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   {
     // deadline spent in resume prepare
     const h = harness(posix);
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
     const spec: any = {
@@ -1349,18 +1328,6 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
         return scenario !== "timeout";
       },
     });
-    h.ports.prepare = {
-      fetchModels: async () => {
-        await Promise.resolve();
-
-        return null;
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-
-        return () => {};
-      },
-    };
 
     const request = {
       ...req,
@@ -1369,7 +1336,24 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
     };
 
     const pending = runDelegate(
-      scenario === "other-platform" ? claude : opencode,
+      scenario === "other-platform"
+        ? claude
+        : {
+            ...opencode,
+            prepare: async (launch) =>
+              await prepareOpencode(launch, {
+                fetchModels: async () => {
+                  await Promise.resolve();
+
+                  return null;
+                },
+                acquireGpuLock: async () => {
+                  await Promise.resolve();
+
+                  return () => {};
+                },
+              }),
+          },
       request,
       "cli",
       h.ports

@@ -10,8 +10,6 @@ import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage
 import {
   foldHostUsage,
   nodeHostUsageFs,
-  readHostRaw,
-  readHostUsage,
 } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import {
   MAX_FILE_BYTES,
@@ -27,6 +25,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
 import { usageFs, query, lines } from "../../../helpers/usage-fs.ts";
 
 // A query's own session id would name the session and bypass the env lookups under test.
@@ -1569,7 +1568,7 @@ test("child session ids stay on the raw read and never reach folded facts", () =
   };
 
   const named = { ...input, env: () => "env" };
-  const raw = readHostRaw("claude", named, usageFs({}), withChildren);
+  const raw = readRaw("claude", named, usageFs({}), withChildren);
   assert.deepEqual(raw.childSessionIds, ["child-secret"]);
 
   for (const facts of [
@@ -1580,7 +1579,7 @@ test("child session ids stay on the raw read and never reach folded facts", () =
     assert.doesNotMatch(JSON.stringify(facts), /child-secret|childSessionIds/u);
   }
 
-  assert.deepEqual(readHostRaw(null, named, usageFs({})), {
+  assert.deepEqual(readRaw(null, named, usageFs({})), {
     rows: [],
     unavailable: "no adapter",
   });

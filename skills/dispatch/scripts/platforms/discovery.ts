@@ -1,10 +1,12 @@
 import nodeFs from "node:fs";
-// Executable discovery (spec §6.3): expand each mode's candidates (`*` segments via
+// Executable discovery: expand each mode's candidates (`*` segments via
 // the fs table, bare names via PATH/PATHEXT), probe executability, cache platform × mode per invocation.
 
+import { PLATFORMS } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
+import { SPECS } from "./index.ts";
 import { osSeparator } from "./os-path.ts";
-import type { ModeId, OsEnv, PlatformSpec } from "./types.ts";
+import type { ModeId, OsEnv } from "./types.ts";
 
 export interface DiscoveryFs {
   /** Directory entry names; [] when missing. */
@@ -77,11 +79,7 @@ export interface Discovery {
   readonly probes: number;
 }
 
-export const createDiscovery = (
-  specs: Readonly<Record<PlatformId, PlatformSpec>>,
-  env: OsEnv,
-  fs: DiscoveryFs
-) => {
+export const createDiscovery = (env: OsEnv, fs: DiscoveryFs) => {
   const cache = new Map<string, Resolution>();
   const probed = new Map<string, "exec" | "present" | "absent">();
   let probes = 0;
@@ -116,7 +114,7 @@ export const createDiscovery = (
       return hit;
     }
 
-    const spec = specs[platform].modes.find((entry) => entry.id === mode);
+    const spec = SPECS[platform].modes.find((entry) => entry.id === mode);
     let unlaunchable: string | null = null;
     let found: Resolution | null = null;
 
@@ -157,26 +155,21 @@ export const createDiscovery = (
   return {
     resolve,
     doctor: () =>
-      Object.keys(specs)
-        .filter((key): key is PlatformId => Object.hasOwn(specs, key))
-        .flatMap((platform) =>
-          specs[platform].modes.map((mode) => ({
-            platform,
-            mode: mode.id,
-            ...resolve(platform, mode.id),
-          }))
-        ),
+      PLATFORMS.flatMap((platform) =>
+        SPECS[platform].modes.map((mode) => ({
+          platform,
+          mode: mode.id,
+          ...resolve(platform, mode.id),
+        }))
+      ),
     get probes() {
       return probes;
     },
   };
 };
 
-export const createNodeDiscovery = (
-  specs: Readonly<Record<PlatformId, PlatformSpec>>,
-  osEnv: OsEnv
-) =>
-  createDiscovery(specs, osEnv, {
+export const createNodeDiscovery = (osEnv: OsEnv) =>
+  createDiscovery(osEnv, {
     list(dir) {
       try {
         return nodeFs.readdirSync(dir);

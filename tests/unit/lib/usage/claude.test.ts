@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { foldRows } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
 import { claudeCode } from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const effortMessage = (

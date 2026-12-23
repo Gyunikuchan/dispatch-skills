@@ -13,7 +13,6 @@ import {
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
@@ -56,6 +55,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";

@@ -39,7 +39,6 @@ import type {
   HostResponseAggregate,
   HostRole,
   HostStage,
-  HostUsageAdapter,
   HostUsageFacts,
   HostUsageFs,
   HostUsageRow,
@@ -495,16 +494,11 @@ export type HostSessionRead = HostUsageFacts & {
   roundRows?: HostUsageRow[];
 };
 
-type HostAdapters = Partial<
-  Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>
->;
-
 /** Runs the adapter once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
-  fsPort: HostUsageFs,
-  adapters: HostAdapters = USAGE_ADAPTERS
+  fsPort: HostUsageFs
 ): HostUsageResult => {
   const {
     sessionId: namedSession,
@@ -514,9 +508,7 @@ export const readHostRaw = (
     ...query
   } = input;
 
-  const adapter = platform ? adapters[platform] : undefined;
-
-  if (platform === null || !adapter) {
+  if (platform === null) {
     return { rows: [], unavailable: "no adapter" };
   }
 
@@ -536,7 +528,7 @@ export const readHostRaw = (
   }
 
   try {
-    const result = adapter.read(
+    const result = USAGE_ADAPTERS[platform].read(
       {
         ...query,
         sessionId,
@@ -664,18 +656,6 @@ export const foldHostUsage = (
   }
 };
 /* oxlint-enable eslint/complexity */
-
-export const readHostUsage = (
-  platform: PlatformId | null,
-  input: HostUsageInput,
-  fsPort: HostUsageFs,
-  adapters: HostAdapters = USAGE_ADAPTERS
-) =>
-  foldHostUsage(
-    platform,
-    input,
-    readHostRaw(platform, input, fsPort, adapters)
-  );
 
 export const nodeHostUsageFs: HostUsageFs = {
   list(dir) {

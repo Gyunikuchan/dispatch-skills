@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
 import { hasText } from "../json.ts";
+import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
 import { getSqlite } from "../sqlite.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
@@ -48,10 +49,14 @@ const transcriptPath = (root: string, id: string) =>
 const conversationDb = (root: string, id: string) =>
   path.join(root, "conversations", `${id}.db`);
 
+/** One agy profile's store under the user's home. */
+export const agyProfileRoot = (home: string, profile: string) =>
+  path.join(home, ".gemini", profile);
+
 const agyStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
   const envData = env(storeEnv("agy"));
 
-  return hasText(envData) ? envData : path.join(home, ".gemini", "antigravity");
+  return hasText(envData) ? envData : agyProfileRoot(home, "antigravity");
 };
 
 /* oxlint-disable eslint/complexity -- Agy JSONL folding mirrors the on-disk transcript schema; refactor deferred to avoid behavior drift. */
@@ -708,7 +713,7 @@ export const normalizeAgyModelEffort = (
 
   const finalEffort =
     effortCandidate ??
-    (hasText(rawEffort) && VALID_EFFORTS.has(rawEffort.trim().toLowerCase())
+    (hasText(rawEffort) && isLevel(rawEffort.trim().toLowerCase())
       ? rawEffort.trim().toLowerCase()
       : null) ??
     rawModelEffortSuffix;
@@ -940,12 +945,13 @@ interface AgyTurnMetadata {
   reasoning?: number;
 }
 
-const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const BACKEND_SUFFIXES = /-(?<rg1>trial|tiered|control|n)$/iu;
-const EFFORT_SUFFIX = /-(?<rg1>low|medium|high|xhigh|max)$/iu;
+const EFFORT_SUFFIX = new RegExp(`-(?<rg1>${LEVELS.join("|")})$`, "iu");
 
-const DISPLAY_EFFORT =
-  /^(?<rg1>.*?)\s*\((?<rg2>low|medium|high|xhigh|max)\)\s*$/iu;
+const DISPLAY_EFFORT = new RegExp(
+  String.raw`^(?<rg1>.*?)\s*\((?<rg2>${LEVELS.join("|")})\)\s*$`,
+  "iu"
+);
 
 const deriveBaseSlug = (text: string) => {
   const trimmed = text.trim();

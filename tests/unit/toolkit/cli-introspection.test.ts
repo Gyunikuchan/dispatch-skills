@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { readNativeOpencodeConfig } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import type {
   DelegateRequest,
   Invocation,
@@ -311,12 +311,7 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
         })
     );
 
-    const pending = nativeOpencodeIntrospection(
-      "opencode",
-      request,
-      {},
-      100
-    )("config");
+    const pending = readNativeOpencodeConfig("opencode", request, {}, 100);
 
     const checked = (async () => {
       try {
@@ -603,12 +598,7 @@ test("introspection allows 10000 ms per command and fails past it", async (t) =>
   const request = unusedRequest();
 
   const inspect = async () =>
-    await nativeOpencodeIntrospection(
-      "opencode",
-      request,
-      {},
-      60_000
-    )("config")
+    await readNativeOpencodeConfig("opencode", request, {}, 60_000)
       .then((value) => ({ value, error: "" }))
       .catch((error: unknown) => ({ value: null, error: String(error) }));
 

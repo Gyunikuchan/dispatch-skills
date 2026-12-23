@@ -15,10 +15,7 @@ import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
 import { nodeProcess, nodeRunnerFs } from "../platforms/node-process.ts";
-import {
-  launchErrorClass,
-  nodePreparePorts,
-} from "../platforms/opencode-runtime.ts";
+import { launchErrorClass } from "../platforms/opencode-runtime.ts";
 import { nodeProbeSpawn } from "../platforms/probe.ts";
 import { runDelegate, sandboxBlocked } from "../platforms/runner.ts";
 import type { LifecycleStep, RunResult } from "../platforms/types.ts";
@@ -37,7 +34,7 @@ const carriesInvocations = (
 
 export const nodeDeps = (): CliDeps => {
   const osEnv = currentOs();
-  const discovery = createNodeDiscovery(SPECS, osEnv);
+  const discovery = createNodeDiscovery(osEnv);
 
   const modes = (platform: PlatformId) =>
     SPECS[platform].modes
@@ -183,7 +180,6 @@ export const nodeDeps = (): CliDeps => {
               };
             },
           },
-          prepare: nodePreparePorts(deadline),
           readSession: (query) =>
             readDelegateSession({
               ...query,

@@ -18,7 +18,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -70,6 +69,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { readHostUsage } from "../../helpers/host-usage.ts";
 import { query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {

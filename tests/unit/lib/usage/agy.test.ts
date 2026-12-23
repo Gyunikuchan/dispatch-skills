@@ -6,11 +6,11 @@ import { fileURLToPath } from "node:url";
 import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { agy } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const createAgyFs = (

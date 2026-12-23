@@ -1,4 +1,4 @@
-// Codex (spec §6.1): `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
+// Codex: `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
 // (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
 
 import { isRecord } from "../lib/json.ts";

@@ -4,9 +4,9 @@ import test from "node:test";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { collectCopilotUsage } from "../../../../skills/dispatch/scripts/lib/usage/copilot.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 test("Copilot receipts preserve canonical counters and verified or unknown lineage", () => {

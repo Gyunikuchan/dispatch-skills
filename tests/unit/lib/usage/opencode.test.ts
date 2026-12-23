@@ -8,8 +8,8 @@ import type {
   OpencodeReadOptions,
 } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { opencode } from "../../../../skills/dispatch/scripts/lib/usage/opencode.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 import { usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const session = (name: string) =>

@@ -8,6 +8,22 @@ import path from "node:path";
 import { hostSandbox, isPlatformId, modelEnv } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
 
+const XDG_DEFAULTS = {
+  data: ".local/share",
+  cache: ".cache",
+  state: ".local/state",
+} as const;
+
+/** One XDG base directory: its override when set, else its default under `home`. */
+export const xdgDir = (
+  kind: keyof typeof XDG_DEFAULTS,
+  home: string,
+  override: string | undefined
+) =>
+  override === undefined || override === ""
+    ? `${home}/${XDG_DEFAULTS[kind]}`
+    : override;
+
 /** XDG base-dir overrides that are set; omitted entirely when none are. */
 const xdgOverrides = (env: EnvGet) => {
   const xdg = Object.fromEntries(

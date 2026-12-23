@@ -8,7 +8,7 @@ import type {
   OpencodeRead,
   OpencodeReadOptions,
 } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
-import { resolveEffectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { effectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import {
   opencode,
   prepareOpencode,
@@ -112,7 +112,7 @@ test("OpenCode bubblewrapped launch keeps private server invocation", () => {
   ]);
 });
 
-const ports = (results: ProcessResult[], prepare?: RunnerPorts["prepare"]) => {
+const ports = (results: ProcessResult[]) => {
   const launches: Launch[] = [];
 
   const p: RunnerPorts & { launches: Launch[] } = {
@@ -141,10 +141,6 @@ const ports = (results: ProcessResult[], prepare?: RunnerPorts["prepare"]) => {
     binary: "opencode",
     nonce: () => "n",
   };
-
-  if (prepare) {
-    p.prepare = prepare;
-  }
 
   return p;
 };
@@ -240,7 +236,7 @@ test("a missing subscription classifies as auth, not empty-output", () => {
 test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy trap with the backend exempt", async () => {
   const events: string[] = [];
 
-  const prepare = {
+  const machine = {
     fetchModels: async (endpoint: string) => {
       await Promise.resolve();
       events.push(`models ${endpoint}`);
@@ -257,10 +253,13 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
     },
   };
 
-  const p = ports([result(jsonText("R"))], prepare);
+  const p = ports([result(jsonText("R"))]);
 
   const run = await runDelegate(
-    opencode,
+    {
+      ...opencode,
+      prepare: async (launch) => await prepareOpencode(launch, machine),
+    },
     { ...base, endpoint: "http://127.0.0.1:1234/v1" },
     "cli",
     p
@@ -327,44 +326,33 @@ test("a remote endpoint skips model preflight, GPU locking, and the proxy trap",
   assert.deepEqual(remote.kind === "launch" ? remote.env : null, {});
 });
 
-const inspectEndpoints = async (command: "config") =>
-  // eslint-disable-next-line typescript/await-thenable -- mock value is wrapped by async on return.
-  (await command) === "config"
-    ? [
-        {
-          type: "document",
-          info: {
-            model: "remote/model",
-            providers: {
-              local: { settings: { baseURL: "http://localhost:1234/v1" } },
-            },
-          },
-        },
-        {
-          type: "document",
-          info: {
-            providers: {
-              local: { settings: { baseURL: "http://127.0.0.1:1234/v1" } },
-            },
-          },
-        },
-      ]
-    : [];
+const CONFIG_SOURCES = [
+  {
+    type: "document",
+    info: {
+      model: "remote/model",
+      providers: {
+        local: { settings: { baseURL: "http://localhost:1234/v1" } },
+      },
+    },
+  },
+  {
+    type: "document",
+    info: {
+      providers: {
+        local: { settings: { baseURL: "http://127.0.0.1:1234/v1" } },
+      },
+    },
+  },
+];
 
-test("effective config merges the selected model endpoint and asks only for config", async () => {
-  const asked: string[] = [];
-
-  const resolved = await resolveEffectiveOpencodeLaunch(
+test("effective config merges the selected model endpoint", async () => {
+  const resolved = effectiveOpencodeLaunch(
     { ...base, model: "local/qwen" },
-    async (command) => {
-      asked.push(command);
-
-      return await inspectEndpoints(command);
-    }
+    CONFIG_SOURCES
   );
 
   assert.equal(resolved.endpoint, "http://127.0.0.1:1234/v1");
-  assert.deepEqual(asked, ["config"]);
   assert.ok(!("agent" in resolved));
 
   const noModels = await prepareOpencode(

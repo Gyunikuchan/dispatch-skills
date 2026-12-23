@@ -1,4 +1,4 @@
-// Review roster (spec §6.5 step 1, §14): level → phase policy (`targets`, `only`) → pins → orchestrator
+// Review roster: level → phase policy (`targets`, `only`) → pins → orchestrator
 // demotion in config order → `-m`/`-e` collapse → native marking → reserves.
 
 import { LEVELS } from "../lib/level.ts";

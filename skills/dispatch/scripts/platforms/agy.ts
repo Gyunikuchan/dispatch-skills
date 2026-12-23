@@ -1,13 +1,11 @@
-// Antigravity (spec §6.1): headless accept-edits mode; token, subscription, and execution
+// Antigravity: headless accept-edits mode; token, subscription, and execution
 // failures cascade to the next mode; a spilled brief is reachable through `--add-dir`; resume `conversation://<id>`.
-
-import path from "node:path";
 
 import type { JsonObject } from "../lib/json.ts";
 import { hasText, isRecord } from "../lib/json.ts";
 import { configEnv } from "../lib/platform-registry.ts";
 import { validSessionId } from "../lib/session.ts";
-import { normalizeAgyModelEffort } from "../lib/usage/agy.ts";
+import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import { mapCounters, row } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import {
@@ -16,7 +14,7 @@ import {
   soleModelUsage,
 } from "../lib/usage/rows.ts";
 import type { DiagnosticModelUsage, MeasuredUsage } from "../lib/usage/rows.ts";
-import { osJoin } from "./os-path.ts";
+import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import type {
   ModeId,
@@ -38,8 +36,6 @@ const [PROFILE_ENV] = configEnv("agy");
 
 const TOKEN_OR_SUBSCRIPTION =
   /\b(?<rg1>not signed in|no tokens?|subscription|license|selfassignlicense)/iu;
-
-const dirname = (file: string) => file.replace(/[/\\][^/\\]*$/u, "") || file;
 
 const desktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
@@ -277,7 +273,7 @@ export const agy: SpecOf<"agy"> = {
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
   storeDir: (osEnv, mode) =>
-    path.join(osEnv.home, ".gemini", AGY_MODE_PROFILES[mode]),
+    agyProfileRoot(osEnv.home, AGY_MODE_PROFILES[mode]),
   argv(req, mode) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));
 
@@ -295,7 +291,7 @@ export const agy: SpecOf<"agy"> = {
       req.briefFile !== null &&
       req.briefFile !== ""
     ) {
-      argv.push("--add-dir", dirname(req.briefFile));
+      argv.push("--add-dir", osDirname(req.briefFile));
     }
 
     if (req.model !== undefined && req.model !== null && req.model !== "") {

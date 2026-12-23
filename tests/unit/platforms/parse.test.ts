@@ -251,8 +251,7 @@ test("coverage list: copilot usage unavailable coverage", async () => {
   assert.equal(run.outcome.status, "ok");
   assert.equal(run.invocations.length, 1);
   assert.equal(run.invocations[0]?.usage, undefined);
-  // HEAD contract: session-usage.ts returns { complete: false } for a null
-  // session id, so runner.ts pushes "transcript unavailable" alongside "no usage".
+  // Without a session id there is no transcript to read, beside the output that states no usage.
   assert.deepEqual(run.invocations[0]?.coverage, [
     "transcript unavailable",
     "no usage",

@@ -1,4 +1,4 @@
-// Platform contracts (spec §6.1–§6.3). Specs are declarative data, pure `argv`/`parse` and the `prepare`/`resolveLaunch`
+// Platform contracts. Specs are declarative data, pure `argv`/`report` and the `prepare`/`resolveLaunch`
 // launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
 
 import type { FailureClass } from "../lib/failure-class.ts";
@@ -228,13 +228,6 @@ export type Prelaunch =
     }
   | { kind: "fail"; outcome: Extract<RunOutcome, { status: "fail" }> };
 
-export interface PreparePorts {
-  /** GET `<endpoint>/models`: model ids, or null when the server is offline. */
-  fetchModels: (endpoint: string) => Promise<readonly string[] | null>;
-  /** Acquires the local GPU concurrency lock; resolves to its release. */
-  acquireGpuLock: () => Promise<() => void | Promise<void>>;
-}
-
 interface SandboxSpec {
   /** Output signature meaning the sandbox did not take effect. */
   inactive: RegExp;
@@ -314,13 +307,14 @@ export interface PlatformSpec {
     /** The way out of `unsupported-version`. */
     upgrade: string;
   };
-  /** Classes that advance to the next mode (spec §6.4). */
+  /** Classes that advance to the next mode. */
   modeCascadeOn: readonly FailureClass[];
   /** True when argv sets `--session-id <sessionPreset>` on a fresh launch. */
   presetsSession?: true;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
-  prepare?: (req: LaunchRequest, ports: PreparePorts) => Promise<Prelaunch>;
+  /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
+  prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
   /** Resolves the effective request from the CLI's native config before launch; a rejection carries a `launchErrorClass` code. */
   resolveLaunch?: (
     binary: string,

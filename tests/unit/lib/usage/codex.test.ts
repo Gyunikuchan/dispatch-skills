@@ -4,11 +4,9 @@ import { zstdCompressSync } from "node:zlib";
 
 import { codex } from "../../../../skills/dispatch/scripts/lib/usage/codex.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import {
-  nodeHostUsageFs,
-  readHostUsage,
-} from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
+import { nodeHostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 // eslint-disable-next-line typescript/newline-after-import -- intentional test pattern.
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 

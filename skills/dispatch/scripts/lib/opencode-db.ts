@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
+import { xdgDir } from "./platform.ts";
 import { getSqlite } from "./sqlite.ts";
 
 export interface OpencodeMessage {
@@ -73,16 +74,7 @@ const cap = (value: number | undefined, fallback: number) =>
 export const opencodeDataDir = (
   home: string,
   env: (name: string) => string | undefined
-) => {
-  const dataHome = env("XDG_DATA_HOME");
-
-  return path.join(
-    dataHome !== undefined && dataHome !== ""
-      ? dataHome
-      : path.join(home, ".local", "share"),
-    "opencode"
-  );
-};
+) => path.join(xdgDir("data", home, env("XDG_DATA_HOME")), "opencode");
 
 export const opencodeDbPath = (
   home: string,

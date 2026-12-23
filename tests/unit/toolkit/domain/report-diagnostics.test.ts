@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type {
   HostResponseAggregate,
   HostUsageFacts,
@@ -50,6 +49,7 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
 
 // SECTION: Diagnostics reports
 

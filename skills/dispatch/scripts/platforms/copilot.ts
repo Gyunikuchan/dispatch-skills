@@ -1,4 +1,4 @@
-// GitHub Copilot (spec §6.1): headless `--allow-all-tools --no-ask-user`; sandbox adds `--sandbox`;
+// GitHub Copilot: headless `--allow-all-tools --no-ask-user`; sandbox adds `--sandbox`;
 // quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
 
 import { hasText } from "../lib/json.ts";
@@ -7,7 +7,6 @@ import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
   exitDetail,
-  extractCleanResponse,
   extractSessionId,
   failOutcome,
   isSandboxUnsupported,
@@ -104,7 +103,7 @@ const copilotOutcome = (out: ProcessResult, req: LaunchRequest): RunOutcome => {
     ? "sandbox-unsupported"
     : classify(diagnostics, out.exit !== 0);
 
-  const text = extractCleanResponse(out.stdout);
+  const text = out.stdout.trim();
 
   if (out.exit === 0 && !cls && text) {
     const id =

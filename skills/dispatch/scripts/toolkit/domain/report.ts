@@ -1,4 +1,4 @@
-// The single delegate-report parse path for every source (spec §6.5 step 5).
+// The single delegate-report parse path for every source.
 // Parse failures are named so the wave can fall back; findings dedup with `dupOf`.
 
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
@@ -1018,7 +1018,7 @@ const sameLocation = (
   return sectionKey(a) === sectionKey(b);
 };
 
-/** Recurrence: location + category with loose text similarity (spec §7.5); a category merged into either side's `alternateTags` also matches. */
+/** Recurrence: location + category with loose text similarity; a category merged into either side's `alternateTags` also matches. */
 export const matchFinding = (
   a: MatchKey,
   b: MatchKey,

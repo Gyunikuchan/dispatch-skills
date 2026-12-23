@@ -1,4 +1,4 @@
-// Preloaded by `npm test` (`--import`): tiers 1–5 spawn nothing (spec §15.2). Test workers outside
+// Preloaded by `npm test` (`--import`): tiers 1–5 spawn nothing. Test workers outside
 // tests/e2e/ get child_process launchers that throw; the runner process stays unpatched so it can fork workers.
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
