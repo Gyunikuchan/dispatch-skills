@@ -120,7 +120,7 @@
   "scripts/toolkit/caller-tree.ts": "4e583d58f6e40ebe8e8154a119dbd93c269e47e3ce5cad7a614e601c05a0647a",
   "scripts/toolkit/check.ts": "da5eeefb749008797e7cebdf212b1f64040bdaa972aa27bd77a8443f0d3dfb2c",
   "scripts/toolkit/claim-table.ts": "653a550b6ab1882fb4394ffa4000dbd788f540ba3329f7af1ea5ba916ead1735",
-  "scripts/toolkit/cleanup-checkpoint.ts": "17f0cec12b5b6c2643db0999bf9fec10bfbab80f60a5fbd245e3ae8164293fb2",
+  "scripts/toolkit/cleanup-checkpoint.ts": "d9d4eee77b0a2fbd5961c256b09d7a53ccaab76cadeae98beead5d9591c7e15f",
   "scripts/toolkit/cleanup-lanes.ts": "cf57d41e5c5b44b1770a4cf8ac41ef154a6888ef44b481f2da8f130760790089",
   "scripts/toolkit/cleanup-scope.ts": "91bb3f471e08c9de50d51ac1d7c638bd3d5ff5f377cbfb0794d477951126bd6f",
   "scripts/toolkit/cli-health.ts": "26b8cf442c23af51ae1c5715ba2ca19f7ed7ae77019810d10d584565362957c2",

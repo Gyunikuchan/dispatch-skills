@@ -339,18 +339,25 @@ export const hasCleanupCheckpoint = async (
     ? CLEANUP_KEY.parse(current.key)?.["head"]
     : cleanup?.data.to;
 
-  return (
-    opened !== undefined &&
-    checkpoint !== undefined &&
-    (await isClean(deps, cwd)) &&
-    (await isAncestor(deps, cwd, checkpoint, head)) &&
-    (current === undefined ||
-      (await skipHolds(
-        deps,
-        cwd,
-        opened.data.base,
-        checkpoint,
-        current.data.text
-      )))
-  );
+  if (opened === undefined || checkpoint === undefined) {
+    return false;
+  }
+
+  try {
+    return (
+      (await isClean(deps, cwd)) &&
+      (await isAncestor(deps, cwd, checkpoint, head)) &&
+      (current === undefined ||
+        (await skipHolds(
+          deps,
+          cwd,
+          opened.data.base,
+          checkpoint,
+          current.data.text
+        )))
+    );
+  } catch {
+    // Fail closed: a checkpoint that Git cannot read, such as a pruned commit, covers nothing.
+    return false;
+  }
 };
