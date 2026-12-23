@@ -7,98 +7,27 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   defined,
-  flag,
   listOf,
   narrow,
-  nullable,
-  numeric,
-  optional,
   text,
   withFields,
 } from "../helpers/guards.ts";
-import type { Check } from "../helpers/guards.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { CLEAN } from "./helpers/e2e.ts";
-import { toolkitRepo as createToolkitRepo } from "./helpers/toolkit-repo.ts";
-
-const RepoChangeEntryGuard = withFields({
-  cwd: text,
-  paths: listOf(text),
-});
-
-const SlotRosterGuard = withFields({
-  slot: text,
-  reserve: optional(flag),
-});
-
-const RoundFileGuard = withFields({
-  scope: text,
-  roster: listOf(SlotRosterGuard),
-  target: withFields({ base: text, head: text }),
-  coverage: optional(text),
-  coverageUse: optional(text),
-  generation: optional(numeric),
-  pins: optional(nullable(text)),
-  level: optional(text),
-});
-
-const PendingSlotDetailGuard = withFields({
-  slot: text,
-  replyPath: text,
-  promptPath: optional(text),
-  attempt: optional(text),
-});
-
-const PendingRunGuard = withFields({
-  cliWave: optional(text),
-  review: optional(text),
-  pending: listOf(PendingSlotDetailGuard),
-});
-
-const RepositoryCheckGuard = withFields({
-  state: text,
-  reason: optional(text),
-});
-
-const ReviewResultGuard = withFields({
-  path: optional(text),
-  review: optional(text),
-  round: optional(numeric),
-  repositoryChanges: optional(listOf(RepoChangeEntryGuard)),
-  repositoryCheck: optional(RepositoryCheckGuard),
-});
-
-const pendingRun = (result: { value: JsonValue }) =>
-  narrow(result.value, PendingRunGuard);
-
-const reviewResult = (result: { value: JsonValue }) =>
-  narrow(result.value, ReviewResultGuard);
-
-const readJson = <T>(filePath: string, guard: Check<T>) => {
-  const parsed = parseJson(fs.readFileSync(filePath, "utf-8"));
-
-  return narrow(parsed, guard);
-};
+import {
+  reviewRepo,
+  cleanReviewer,
+  pendingRun,
+  isRepositoryChange,
+  reviewResult,
+  readRoundFile,
+} from "./helpers/review-run.ts";
+import type { ReviewRepo } from "./helpers/review-run.ts";
 
 const repositoryPaths = (value: JsonValue) =>
-  narrow(value, listOf(RepoChangeEntryGuard)).flatMap((entry) => entry.paths);
+  narrow(value, listOf(isRepositoryChange)).flatMap((entry) => entry.paths);
 
-const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
-  const fixture = await createToolkitRepo(...args);
-
-  const { deps } = fixture;
-
-  // Mock review platforms expose one CLI mode when the test marks them live.
-  deps.liveness = {};
-
-  deps.modes = (platform) => (deps.liveness[platform] === true ? ["cli"] : []);
-
-  return fixture;
-};
-
-type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
-const codexRound = (f: Repo) => {
+const codexRound = (f: ReviewRepo) => {
   f.deps.skillRoot = copySkill(path.join(f.session, "native-skill"), {
     reasoning: {
       codex: {
@@ -112,7 +41,7 @@ const codexRound = (f: Repo) => {
   f.deps.liveness = {};
 };
 
-const runWorktreeReview = async (f: Repo, expected: number) => {
+const runWorktreeReview = async (f: ReviewRepo, expected: number) => {
   const result = await f.run([
     "review",
     "run",
@@ -142,7 +71,7 @@ const worktreeRounds = (session: string) =>
 interface SessionRow {
   name: string;
   // Stages the session state of one row, committed or not, before the review.
-  prepare: (f: Repo, session: string) => void;
+  prepare: (f: ReviewRepo, session: string) => void;
   // Edits the session after the commit, so the round sees a change in each row.
   edit: (session: string) => void;
   // The unignored row also checks that a second round after a commit reviews its own HEAD.
@@ -200,7 +129,7 @@ const sessionRows: SessionRow[] = [
 test("a worktree review excludes session state from the diff and keeps committed session blobs", async () => {
   await Promise.all(
     sessionRows.map(async (row) => {
-      const f = await toolkitRepo();
+      const f = await reviewRepo();
 
       try {
         row.prepare(f, f.session);
@@ -234,7 +163,7 @@ test("a worktree review excludes session state from the diff and keeps committed
           "round-1/round.json"
         );
 
-        const before = readJson(metadata, RoundFileGuard);
+        const before = readRoundFile(metadata);
 
         await Promise.all(
           pendingRun(pending).pending.map(async (slot) => {
@@ -258,7 +187,7 @@ test("a worktree review excludes session state from the diff and keeps committed
           row.name
         );
 
-        const after = readJson(metadata, RoundFileGuard);
+        const after = readRoundFile(metadata);
 
         assert.equal(after.target.head, before.target.head, row.name);
 
@@ -339,7 +268,7 @@ test("a worktree review excludes session state from the diff and keeps committed
 });
 
 test("repository changes list a moved HEAD diff in a plan review including both rename sides", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     f.deps.skillRoot = copySkill(path.join(f.session, "checkout-skill"), {
@@ -350,18 +279,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
     });
     f.deps.orchestrator = { platform: "claude" };
     f.deps.liveness = { claude: true };
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
+    f.deps.delegate = cleanReviewer;
 
     await f.level("low");
     await f.approve();
@@ -415,7 +333,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
 });
 
 test("inter-round diff holds governed text from real Git", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     f.deps.skillRoot = copySkill(path.join(f.session, "inter-round-skill"), {
@@ -423,18 +341,7 @@ test("inter-round diff holds governed text from real Git", async () => {
       phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
     });
     f.deps.liveness = { agy: true };
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify(CLEAN),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
+    f.deps.delegate = cleanReviewer;
 
     await f.level("low");
     await f.approve();
@@ -502,7 +409,7 @@ test("inter-round diff holds governed text from real Git", async () => {
 });
 
 test("review prompts carry no sensitive content from real Git, a renamed sensitive file included", async () => {
-  const f = await toolkitRepo();
+  const f = await reviewRepo();
 
   try {
     const lines = Array.from({ length: 20 }, (_, i) => `KEEP_${i}=value`);
