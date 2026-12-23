@@ -160,7 +160,7 @@
   "scripts/toolkit/domain/diagnostics-types.ts": "43c095229fc21667ed52da7dd05ed7e4fd4a6d1cde4e6b9b2137ef21e465133c",
   "scripts/toolkit/domain/document-lint.ts": "ecc5ccd39e61a53cc95bc8328cc4c78cb72e12211280ab434aab9fa208c19b2c",
   "scripts/toolkit/domain/finding-units.ts": "1c85bd481f294535f1ff66ebe81dad54ac8150690ae035f0656cfb29b807d0d2",
-  "scripts/toolkit/domain/fix-review-lite.ts": "d662feee238a203f87b65d86677848bbfc5dbb9cc6ebe19afbde15a98f1d054e",
+  "scripts/toolkit/domain/fix-review-lite.ts": "057c00e24abecf9be3224a55fd64e8d16762873873d4d9abc1cc88685c848448",
   "scripts/toolkit/domain/ids.ts": "8d9ed475105cc1d6446c5681b7dd3d0551c333a6dc1d832995b34c378a839927",
   "scripts/toolkit/domain/markdown-structure.ts": "929a928efba52794c96a3d84948eb9129c77ac98b1e0a26756cfe8efca551692",
   "scripts/toolkit/domain/plan-changes.ts": "47be7736e87f63d837a53725fb4355ac9af99ef81e1c925f06c2bbcdd3c74eb9",

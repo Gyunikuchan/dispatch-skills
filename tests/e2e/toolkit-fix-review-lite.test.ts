@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import { consumerSearchArgs } from "../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -479,29 +478,31 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
 
     assert.match(diff, /^\+See `-x:1`, `foo\(:1`, `a\.b\[1\]\.txt:1`/mu);
 
-    // Excludes come from the rendered command, so the check covers what the explorer runs.
-    const excludes = [
-      ...briefText.matchAll(
-        /":\(exclude,(?:literal|glob)\)(?<excluded>[^"]+)"/gu
-      ),
-    ]
-      .map((match) => defined(match.groups?.["excluded"]))
-      .toSorted();
+    const command = defined(/`git (?<args>grep [^`]+)`/u.exec(briefText)?.[1])
+      .replaceAll('"', "")
+      .split(" ");
 
-    assert.deepEqual(excludes, [
-      ".env",
-      ".scratch/dispatch-skills",
-      "??x??/a.md",
-      "ops/my?secrets.env",
-      "src/secrets.ts",
+    assert.deepEqual(command.filter((arg) => arg.startsWith(":(")).toSorted(), [
+      ":(exclude,glob)??x??/a.md",
+      ":(exclude,glob)ops/my?secrets.env",
+      ":(exclude,literal).env",
+      ":(exclude,literal).scratch/dispatch-skills",
+      ":(exclude,literal)src/secrets.ts",
     ]);
 
-    const search = (name: string) =>
-      spawnSync("git", consumerSearchArgs(excludes, name), {
-        cwd: f.root,
-        encoding: "utf-8",
-        windowsHide: true,
-      });
+    // The explorer runs the rendered command; the brief tells it to add `-w` for a name with word characters at both ends.
+    const search = (name: string, flags: readonly string[] = []) =>
+      spawnSync(
+        "git",
+        command.flatMap((arg) => {
+          if (arg === "-e") {
+            return [...flags, arg];
+          }
+
+          return arg === "<name>" ? [name] : [arg];
+        }),
+        { cwd: f.root, encoding: "utf-8", windowsHide: true }
+      );
 
     const dash = search("-x");
 
@@ -526,7 +527,7 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
       "sessions root excluded"
     );
 
-    const bracket = search("a.b[1].txt");
+    const bracket = search("a.b[1].txt", ["-w"]);
 
     assert.equal(bracket.status, 0, bracket.stderr);
     assert.ok(hitFiles(bracket.stdout).has("src/consumer.ts"));
