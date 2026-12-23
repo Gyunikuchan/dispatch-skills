@@ -6,7 +6,6 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   briefSummary,
-  codingLaunchValues,
   prepareBriefDirectory,
   resolveHost,
   warningCount,
@@ -358,9 +357,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   writeBrief(ctx, file, "writer", text);
 
   const writerValues =
-    tier === "utility"
-      ? resolved.launch
-      : codingLaunchValues(resolved.config, resolved.host, level);
+    tier === "utility" ? resolved.launch : resolved.codingLaunch(level);
 
   const { warnings } = resolved;
 

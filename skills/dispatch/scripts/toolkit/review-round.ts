@@ -70,6 +70,7 @@ import {
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
 import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
+import { reviewPolicy } from "./host-config.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
@@ -1612,10 +1613,7 @@ const fanOutRound = async (
   // the pre-fan-out capture: nothing ran that could move the target.
   const fingerprintBefore = fanoutFingerprint(fanoutDir);
 
-  const wrapUp = resolveWrapUp(
-    ctx.phases[kind === "code" ? "code-review" : "plan-review"],
-    round.level
-  );
+  const wrapUp = resolveWrapUp(reviewPolicy(ctx.phases, kind), round.level);
 
   // A confirmation-only voice continues the session that round n-1 left in its source slot.
   const previousDir = reviewRoundDirectory(directory, n - 1);

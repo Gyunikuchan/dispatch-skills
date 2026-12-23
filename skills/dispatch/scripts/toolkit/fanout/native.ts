@@ -3,7 +3,6 @@ import fs from "node:fs";
 
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
-import { normalizePlatform } from "../../lib/platform-registry.ts";
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { nodeRunnerFs } from "../../platforms/node-process.ts";
 import {
@@ -65,17 +64,7 @@ export const isNativeFirstSlot = (
 export const isNativeFirstPlatform = (
   platform: string,
   platforms: readonly string[] | undefined
-) => {
-  if (platforms === undefined || platforms.length === 0) {
-    return false;
-  }
-
-  const normalized = normalizePlatform(platform);
-
-  return platforms.some(
-    (candidate) => normalizePlatform(candidate) === normalized
-  );
-};
+) => platforms?.includes(platform) === true;
 
 const makeNonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 6);
 
@@ -459,15 +448,8 @@ export const nativeVoice = (
     return await saveLaunched(logical, { ...outcome, slot: logical.slot });
   };
 
-  const isCurrentHost = (platform: string) => {
-    const host = orchestrator()?.platform;
-
-    if (!host) {
-      return false;
-    }
-
-    return normalizePlatform(platform) === normalizePlatform(host);
-  };
+  const isCurrentHost = (platform: string) =>
+    platform === orchestrator()?.platform;
 
   // A done owner frees the reserve only when it never consumed it: a CLI
   // substitute saves done under the owner with the reserve as responder, and

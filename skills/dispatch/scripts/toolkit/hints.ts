@@ -1,12 +1,12 @@
 import path from "node:path";
 
+import type { Phases } from "../lib/config-types.ts";
 import { strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import { commandStates } from "./evidence.ts";
-import type { Phases } from "./handler.ts";
 import {
   integrationRecord,
   landedDelivery,

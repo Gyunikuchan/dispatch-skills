@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
@@ -1528,10 +1528,7 @@ test("native-pending summaries name replyPath in both waves", async () => {
   }
 });
 
-const writeConfig = (
-  f: ReturnType<typeof fixture>,
-  reasoning: Record<string, ReasoningEntry>
-) => {
+const writeConfig = (f: ReturnType<typeof fixture>, reasoning: JsonObject) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({ reasoning })

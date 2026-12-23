@@ -891,6 +891,7 @@ test("json write: diagnostics disabled leaves an existing diagnostics.json untou
 
 test("report render maps invalid or unreadable config to config-invalid", async () => {
   const f = await fixture();
+  f.deps.configRoot = f.skillRoot;
 
   try {
     // Malformed JSON and type errors

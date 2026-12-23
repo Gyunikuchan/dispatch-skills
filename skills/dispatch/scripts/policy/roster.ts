@@ -1,12 +1,16 @@
 // Review roster (spec §6.5 step 1, §14): level → phase policy (`targets`, `only`) → pins → orchestrator
 // demotion in config order → `-m`/`-e` collapse → native marking → reserves.
 
+import type {
+  PhasePolicy,
+  PlatformMap,
+  ReasoningEntry,
+  WrapUpEntry,
+} from "../lib/config-types.ts";
 import { LEVELS } from "../lib/level.ts";
-import type { Level } from "../lib/level.ts";
-import {
-  normalizePlatform,
-  SANDBOX_PLATFORMS,
-} from "../lib/platform-registry.ts";
+import type { Level, LevelMap } from "../lib/level.ts";
+import { normalizePlatform } from "../lib/platform-registry.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 
 /** One launch slot that the policy, level, host and pins select. */
 export interface RosterSlot {
@@ -21,8 +25,6 @@ export interface RosterSlot {
 }
 
 // SECTION: Sparse level maps
-
-export type LevelMap<T> = Partial<Record<Level, T>>;
 
 /** Exact level, else the nearest defined below, else the lowest defined above. */
 const selectLevel = (defined: readonly Level[], level: Level) => {
@@ -53,45 +55,6 @@ export const resolveLevel = <T>(
 
   return chosen === undefined ? undefined : map[chosen];
 };
-
-// SECTION: Utility tier
-
-export interface SubagentEntry {
-  model: string | string[];
-  effort?: string;
-}
-
-export interface ResolvedSubagent {
-  models: string[];
-  effort: string | null;
-}
-
-export const resolveSubagent = (entry: SubagentEntry) => ({
-  models: typeof entry.model === "string" ? [entry.model] : entry.model,
-  effort: entry.effort ?? null,
-});
-
-export type UtilityEntry = SubagentEntry & { "context-limit": number };
-
-export type ResolvedUtility = ResolvedSubagent & { contextLimit: number };
-
-/** Per canonical platform: its utility entry; independent of run level. */
-export const resolveUtility = (utility: Record<string, UtilityEntry>) =>
-  Object.fromEntries(
-    Object.entries(utility).flatMap(([key, entry]) =>
-      typeof entry["context-limit"] === "number"
-        ? [
-            [
-              normalizePlatform(key),
-              {
-                ...resolveSubagent(entry),
-                contextLimit: entry["context-limit"],
-              },
-            ],
-          ]
-        : []
-    )
-  );
 
 // SECTION: Pins
 
@@ -147,32 +110,7 @@ export const parsePins: (text: string) => Pins = (text) => {
 
 // SECTION: Roster
 
-interface TargetEntry {
-  model?: string | readonly string[];
-  effort?: string;
-}
-
-export interface ReasoningEntry {
-  targets?: readonly LevelMap<TargetEntry>[];
-  nativeSubagentsOnly?: boolean;
-  sandbox?: boolean;
-}
-
-export interface WrapUpEntry {
-  floorMs: number;
-  softCapMs: number;
-  peerGraceFactor?: number;
-  peerGraceMinMs?: number;
-}
-
 export type WrapUpPolicy = Required<WrapUpEntry>;
-
-export interface PhasePolicy {
-  targets?: LevelMap<number | "all">;
-  rounds?: LevelMap<number>;
-  only?: readonly string[];
-  wrapUp?: LevelMap<WrapUpEntry | false> | false;
-}
 
 const WRAP_UP_DEFAULTS: LevelMap<WrapUpEntry | false> = {
   low: { floorMs: 240_000, softCapMs: 480_000 },
@@ -242,14 +180,14 @@ interface Overrides {
 }
 
 export interface Orchestrator {
-  platform: string;
+  platform: PlatformId;
 }
 
 export interface RosterInput {
   level: Level;
-  reasoning: Readonly<Record<string, ReasoningEntry>>;
+  reasoning: PlatformMap<ReasoningEntry>;
   /** Absent → standalone default: one target, one round. */
-  policy?: PhasePolicy;
+  policy?: PhasePolicy | undefined;
   pins?: Pins | null;
   overrides?: Overrides;
   orchestrator: Orchestrator | null;
@@ -278,44 +216,18 @@ export interface Roster {
 type Candidate = Omit<RosterSlot, "slot" | "index" | "reserve">;
 
 const candidates = (input: RosterInput) => {
-  const only = input.policy?.only
-    ? new Set(input.policy.only.map(normalizePlatform))
-    : null;
+  const only = input.policy?.only;
 
-  return Object.entries(input.reasoning).flatMap(([key, delegate]) => {
-    const platform = normalizePlatform(key);
-
-    if (only && !only.has(platform)) {
-      return [];
-    }
-
-    const sandbox = SANDBOX_PLATFORMS.has(platform)
-      ? (delegate.sandbox ?? true)
-      : undefined;
-
-    return (delegate.targets ?? []).map((map) => {
-      const entry = resolveLevel(map, input.level) ?? {};
-
-      const candidate: Candidate = {
-        platform,
-        native: delegate.nativeSubagentsOnly === true,
-      };
-
-      if (entry.model !== undefined) {
-        candidate.model = entry.model;
-      }
-
-      if (entry.effort !== undefined) {
-        candidate.effort = entry.effort;
-      }
-
-      if (sandbox !== undefined) {
-        candidate.sandbox = sandbox;
-      }
-
-      return candidate;
-    });
-  });
+  return Object.entries(input.reasoning).flatMap(([platform, delegate]) =>
+    only && !only.some((key) => key === platform)
+      ? []
+      : delegate.targets.map((map): Candidate => ({
+          platform,
+          native: delegate.nativeSubagentsOnly,
+          ...resolveLevel(map, input.level),
+          ...(delegate.sandbox !== undefined && { sandbox: delegate.sandbox }),
+        }))
+  );
 };
 
 /** Alternatives first, then the orchestrator platform; config order preserved. */
@@ -381,30 +293,16 @@ const identify = (
   return [targets.map(slot(false)), reserves.map(slot(true))];
 };
 
-export const nativeFirstRoute = (
-  platform: string,
-  reasoning: Readonly<Record<string, ReasoningEntry>>,
+/** The platforms whose reasoning voices launch as native subagents first and take the CLI after a failure: the host, unless it is native-only. */
+export const nativeFirstOf = (
+  reasoning: PlatformMap<ReasoningEntry>,
   orchestrator: Orchestrator | null
 ) => {
-  if (!orchestrator) {
-    return false;
-  }
+  const host = orchestrator?.platform;
 
-  const host = normalizePlatform(orchestrator.platform);
-
-  if (normalizePlatform(platform) !== host) {
-    return false;
-  }
-
-  const delegate = Object.entries(reasoning).find(
-    ([key]) => normalizePlatform(key) === host
-  )?.[1];
-
-  if (delegate?.nativeSubagentsOnly === true) {
-    return false;
-  }
-
-  return true;
+  return host !== undefined && reasoning[host]?.nativeSubagentsOnly === false
+    ? [host]
+    : [];
 };
 
 const resolveWanted = (input: RosterInput, pins: Pins | null) => {
@@ -471,12 +369,7 @@ export const resolveRoster = (input: RosterInput): Roster => {
     return { rounds: 0, targets: [], reserves: [] };
   }
 
-  const orchestrator = input.orchestrator
-    ? {
-        ...input.orchestrator,
-        platform: normalizePlatform(input.orchestrator.platform),
-      }
-    : null;
+  const { orchestrator } = input;
 
   // A native-subagents-only platform serves only as the orchestrator's own native subagents.
   const all = candidates(input);

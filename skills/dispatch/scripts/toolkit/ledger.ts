@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { PhasePolicy } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
@@ -15,7 +16,6 @@ import {
 } from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
-import type { PhasePolicy } from "../policy/roster.ts";
 import {
   artifactHash,
   artifactKind,

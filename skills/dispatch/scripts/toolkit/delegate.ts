@@ -84,7 +84,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     pins,
     overrides,
     roster: slots,
-  } = resolveLaunch(values, "delegate", selected, deps, {
+  } = resolveLaunch(values, { level: selected }, deps, {
     overridesShapeRoster: true,
   });
 

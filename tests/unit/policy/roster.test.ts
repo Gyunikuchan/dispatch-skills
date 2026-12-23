@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { parseConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   codeReviewRequired,
-  nativeFirstRoute,
+  nativeFirstOf,
   parsePins,
   planApprovalRequired,
   resolveLevel,
@@ -12,14 +14,15 @@ import {
   resolveRoster,
   resolveWrapUp,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type {
-  ReasoningEntry,
-  RosterInput,
-} from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { RosterInput } from "../../../skills/dispatch/scripts/policy/roster.ts";
+
+/** The reasoning table as the config reader types it. */
+const configured = (reasoning: JsonObject) =>
+  parseConfig({ reasoning }).config.reasoning;
 
 const base: RosterInput = {
   level: "high",
-  reasoning: {
+  reasoning: configured({
     claude: {
       targets: [
         { low: { model: "claude-opus" } },
@@ -30,7 +33,7 @@ const base: RosterInput = {
       targets: [{ low: { model: "gpt-5" } }, { low: { model: "gpt-5-mini" } }],
     },
     agy: { targets: [{ low: { model: "gemini-pro" } }] },
-  },
+  }),
   policy: { rounds: { low: 2 }, targets: { low: 3 } },
   orchestrator: { platform: "claude" },
 };
@@ -131,7 +134,7 @@ const slotIds = (r: ReturnType<typeof resolveRoster>) =>
 
 test("config-order: unpinned rosters follow config order with host last regardless of model or effort", () => {
   // Wider host object, as the toolkit passes at runtime: the model must not affect ordering.
-  const host = { platform: "claude", model: "claude-opus-20260101" };
+  const host = { platform: "claude", model: "claude-opus-20260101" } as const;
 
   const roster = resolveRoster({
     ...base,
@@ -147,7 +150,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
     "claude[1]:claude-sonnet",
   ]);
 
-  const multiDelegates = {
+  const multiDelegates = configured({
     codex: { targets: [{ low: { model: "gpt-5", effort: "high" } }] },
     claude: { targets: [{ low: { model: "claude-opus", effort: "medium" } }] },
     opencode: {
@@ -159,7 +162,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
       ],
     },
     agy: { targets: [{ low: { model: "gemini-pro", effort: "low" } }] },
-  } satisfies Record<string, ReasoningEntry>;
+  });
 
   const allPolicy = { rounds: { low: 1 }, targets: { low: "all" as const } };
 
@@ -205,15 +208,17 @@ test("config-order: unpinned rosters follow config order with host last regardle
   // Changing candidate model and effort does not alter platform or target order.
   const alteredDelegates = {
     ...multiDelegates,
-    opencode: {
-      targets: [
-        { low: { model: "oc-z", effort: "max" } },
-        { low: { model: "oc-a", effort: "low" } },
-        { low: { model: "oc-m", effort: "medium" } },
-        { low: { model: "oc-b", effort: "high" } },
-      ],
-    },
-  } satisfies Record<string, ReasoningEntry>;
+    ...configured({
+      opencode: {
+        targets: [
+          { low: { model: "oc-z", effort: "max" } },
+          { low: { model: "oc-a", effort: "low" } },
+          { low: { model: "oc-m", effort: "medium" } },
+          { low: { model: "oc-b", effort: "high" } },
+        ],
+      },
+    }),
+  };
 
   assert.deepEqual(
     slotIds(
@@ -263,7 +268,7 @@ test("grammar-only-filter: phase only keeps listed platforms", () => {
     policy: {
       rounds: { low: 1 },
       targets: { low: "all" },
-      only: ["Claude-Code"],
+      only: ["claude"],
     },
   });
 
@@ -293,10 +298,12 @@ test("grammar-override-collapse: -m/-e collapse each platform to one target carr
 test("grammar-native-subagents-only: such platforms serve only as the orchestrator native subagents", () => {
   const reasoning = {
     ...base.reasoning,
-    copilot: {
-      targets: [{ low: { model: "gpt-4.1" } }],
-      nativeSubagentsOnly: true,
-    },
+    ...configured({
+      copilot: {
+        targets: [{ low: { model: "gpt-4.1" } }],
+        nativeSubagentsOnly: true,
+      },
+    }),
   };
 
   const policy = { rounds: { low: 1 }, targets: { low: "all" as const } };
@@ -335,61 +342,19 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
 // SECTION: Native-first route
 
-test("native-first route runs a host delegate unless it stays native-only", () => {
+test("native-first covers the configured host unless it is native-only", () => {
   const targets = [{ low: { model: "m" } }];
+  const host = { platform: "claude" } as const;
+  const both = configured({ claude: { targets }, codex: { targets } });
 
-  const cases: [
-    string,
-    string,
-    Record<string, ReasoningEntry>,
-    { platform: string } | null,
-    boolean,
-  ][] = [
-    [
-      "host default",
-      "claude",
-      { claude: { targets } },
-      { platform: "claude" },
-      true,
-    ],
-    [
-      "normalized key",
-      "claude",
-      { "Claude-Code": { targets } },
-      { platform: "Claude-Code" },
-      true,
-    ],
-    [
-      "normalized host",
-      "Claude-Code",
-      { "Claude-Code": { targets } },
-      { platform: "claude" },
-      true,
-    ],
-    [
-      "another platform",
-      "codex",
-      { claude: { targets }, codex: { targets } },
-      { platform: "claude" },
-      false,
-    ],
-    ["no host", "claude", { claude: { targets } }, null, false],
-    [
-      "native-only",
-      "claude",
-      { claude: { nativeSubagentsOnly: true, targets } },
-      { platform: "claude" },
-      false,
-    ],
-  ];
+  const nativeOnly = configured({
+    claude: { nativeSubagentsOnly: true, targets },
+  });
 
-  for (const [name, platform, reasoning, orchestrator, expected] of cases) {
-    assert.equal(
-      nativeFirstRoute(platform, reasoning, orchestrator),
-      expected,
-      name
-    );
-  }
+  assert.deepEqual(nativeFirstOf(both, host), ["claude"]);
+  assert.deepEqual(nativeFirstOf(both, null), []);
+  assert.deepEqual(nativeFirstOf(configured({ codex: { targets } }), host), []);
+  assert.deepEqual(nativeFirstOf(nativeOnly, host), []);
 });
 
 // SECTION: Underfill
@@ -397,13 +362,15 @@ test("native-first route runs a host delegate unless it stays native-only", () =
 test("underfill-native-exclusion: native-only platforms of another host are listed once each in config order", () => {
   const reasoning = {
     ...base.reasoning,
-    copilot: {
-      targets: [
-        { low: { model: "gpt-4.1" } },
-        { low: { model: "gpt-4.1-mini" } },
-      ],
-      nativeSubagentsOnly: true,
-    },
+    ...configured({
+      copilot: {
+        targets: [
+          { low: { model: "gpt-4.1" } },
+          { low: { model: "gpt-4.1-mini" } },
+        ],
+        nativeSubagentsOnly: true,
+      },
+    }),
   };
 
   const policy = { rounds: { low: 1 }, targets: { low: "all" as const } };
@@ -476,7 +443,9 @@ test("sandbox-unsupported platform leaves targets and reserves unless opted out 
 
   const optedOut = {
     ...base.reasoning,
-    codex: { sandbox: false, targets: [{ low: { model: "gpt-5" } }] },
+    ...configured({
+      codex: { sandbox: false, targets: [{ low: { model: "gpt-5" } }] },
+    }),
   };
 
   assert.deepEqual(
@@ -526,12 +495,12 @@ test("sandbox-unsupported platform leaves targets and reserves unless opted out 
   );
 
   // A native slot runs as the host's own subagent, so no platform sandbox applies.
-  const native = {
+  const native = configured({
     copilot: {
       nativeSubagentsOnly: true,
       targets: [{ low: { model: "gpt-4.1" } }],
     },
-  };
+  });
 
   assert.deepEqual(
     ids(
@@ -594,10 +563,10 @@ const hasHost = (roster: ReturnType<typeof resolveRoster>) =>
 test("host platform slots survive a missing CLI", () => {
   const policy = { rounds: { low: 1 }, targets: { low: 2 } };
 
-  const reasoning = {
+  const reasoning = configured({
     claude: { targets: [{ low: { model: "c1" } }, { low: { model: "c2" } }] },
     codex: { targets: [{ low: { model: "g1" } }] },
-  };
+  });
 
   const missingCli = resolveRoster({
     level: "low",

@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { PhasePolicy } from "../lib/config-types.ts";
 import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
-import type { PhasePolicy } from "../policy/roster.ts";
 import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import {

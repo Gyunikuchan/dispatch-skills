@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
@@ -44,7 +45,7 @@ import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import type { CliDeps, HandlerContext, Phases } from "./handler.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
 import { incrementStates } from "./increments.ts";

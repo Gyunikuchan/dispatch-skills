@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveWriteConcurrency } from "../lib/config.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
@@ -41,6 +40,7 @@ import {
 } from "./evidence.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { writeConcurrency } from "./host-config.ts";
 import { readJsonPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
@@ -353,7 +353,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const wave = launchWave(
     ctx.session,
     lanes.manifest,
-    resolveWriteConcurrency(ctx.deps.skillRoot),
+    writeConcurrency(ctx.deps.skillRoot),
     new Date(ctx.deps.clock()).toISOString()
   );
 

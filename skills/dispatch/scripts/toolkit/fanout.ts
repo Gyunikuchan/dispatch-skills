@@ -1,19 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { goodName, loadConfig } from "../lib/config.ts";
+import { goodName, readConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
-import type { Level } from "../lib/level.ts";
-import { normalizePlatform } from "../lib/platform-registry.ts";
 import { hostSandboxed } from "../lib/platform.ts";
 import { readManifest } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
-import {
-  parsePins,
-  resolveRoster,
-  nativeFirstRoute,
+import { parsePins, resolveRoster, nativeFirstOf } from "../policy/roster.ts";
+import type {
+  Pins,
+  Roster,
+  RosterInput,
+  Underfill,
+  RosterSlot,
 } from "../policy/roster.ts";
-import type { Pins, Roster, Underfill, RosterSlot } from "../policy/roster.ts";
 import { parseBlockedReply } from "./domain/blocker.ts";
 import {
   attemptOf,
@@ -51,7 +51,7 @@ import type {
 import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { runNativeWave } from "./fanout/wave.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { isPhaseTable, isReasoningTable, present } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { clipBytes, ToolError } from "./output.ts";
 
 export {
@@ -93,61 +93,44 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
   }
 };
 
+/** The config that staffs a fan-out. NOTE: an invalid config still staffs what it holds, because the CLI gate that loads the phases refuses it first. */
+const launchConfig = (skillRoot: string) => {
+  const file = readConfig(skillRoot);
+
+  if (file.state === "absent" || file.state === "unreadable") {
+    throw new Error(file.message);
+  }
+
+  return file.config;
+};
+
 export const resolveSlots = (
-  kind: "delegate" | "plan" | "design" | "code",
-  level: Level,
+  { level, policy }: Pick<RosterInput, "level" | "policy">,
   deps: CliDeps,
   pins?: Pins | null,
   overrides?: { model?: string; effort?: string }
 ) => {
-  const { config } = loadConfig(deps.skillRoot);
-  const phases: unknown = config["phases"];
-  const reasoning: unknown = config["reasoning"];
-
-  if (!isReasoningTable(reasoning)) {
-    throw new ToolError(1, "invalid-input", "Config reasoning must be a table");
-  }
-
-  let roster: Roster;
+  const { reasoning } = launchConfig(deps.skillRoot);
 
   try {
-    roster = resolveRoster({
-      level,
-      reasoning,
-      orchestrator: deps.orchestrator,
-      liveness: deps.liveness,
-      ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
-      ...(pins && { pins }),
-      ...(overrides && { overrides }),
-      ...(kind !== "delegate" && {
-        policy: present(
-          isPhaseTable(phases) ? phases : undefined,
-          "config phases"
-        )[kind === "code" ? "code-review" : "plan-review"],
+    return {
+      ...resolveRoster({
+        level,
+        policy,
+        reasoning,
+        orchestrator: deps.orchestrator,
+        liveness: deps.liveness,
+        ...(deps.sandboxSupported && {
+          sandboxSupported: deps.sandboxSupported,
+        }),
+        ...(pins && { pins }),
+        ...(overrides && { overrides }),
       }),
-    });
+      nativeFirstPlatforms: nativeFirstOf(reasoning, deps.orchestrator),
+    };
   } catch (error) {
     throw new ToolError(1, "invalid-input", errorMessage(error));
   }
-
-  const seen = new Set<string>();
-  const nativeFirstPlatforms: string[] = [];
-
-  for (const key of Object.keys(reasoning)) {
-    const normalized = normalizePlatform(key);
-
-    if (seen.has(normalized)) {
-      continue;
-    }
-
-    seen.add(normalized);
-
-    if (nativeFirstRoute(key, reasoning, deps.orchestrator)) {
-      nativeFirstPlatforms.push(normalized);
-    }
-  }
-
-  return { ...roster, nativeFirstPlatforms };
 };
 
 /** True when any target or reserve slot runs a non-native, non-native-first CLI platform. */
@@ -198,15 +181,9 @@ const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
     return present(pins.keys[0], "the pinned platform");
   }
 
-  const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
+  const [only, ...rest] = Object.keys(launchConfig(skillRoot).reasoning);
 
-  const platforms = isReasoningTable(reasoning)
-    ? new Set(Object.keys(reasoning).map(normalizePlatform))
-    : new Set<string>();
-
-  const [only] = platforms;
-
-  if (platforms.size !== 1 || only === undefined) {
+  if (only === undefined || rest.length > 0) {
     throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
@@ -220,8 +197,7 @@ const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
  */
 export const resolveLaunch = (
   values: HandlerContext["values"],
-  kind: "delegate" | "plan" | "design" | "code",
-  level: Level,
+  phase: Pick<RosterInput, "level" | "policy">,
   deps: CliDeps,
   { overridesShapeRoster }: { overridesShapeRoster: boolean }
 ) => {
@@ -234,8 +210,7 @@ export const resolveLaunch = (
       : assertModelPinnable(pins, deps.skillRoot);
 
   const roster = resolveSlots(
-    kind,
-    level,
+    phase,
     deps,
     pins,
     overridesShapeRoster ? overrides : undefined

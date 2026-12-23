@@ -2,6 +2,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import type { ParseArgsConfig } from "node:util";
 
+import type { Phases } from "../lib/config-types.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { orchestratorFor } from "../lib/platform.ts";
@@ -23,12 +24,7 @@ import {
   failureReasonEvidence,
   parseBlockedReply,
 } from "./domain/blocker.ts";
-import type {
-  CliDeps,
-  HandlerResult,
-  NativeFailure,
-  Phases,
-} from "./handler.ts";
+import type { CliDeps, HandlerResult, NativeFailure } from "./handler.ts";
 import { stepHint } from "./hints.ts";
 import { codingLaunchAt, configRootOf, loadPhases } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";

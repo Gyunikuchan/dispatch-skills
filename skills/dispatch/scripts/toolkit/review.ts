@@ -21,6 +21,7 @@ import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedRoundResult } from "./fix-review-lite.ts";
 import { git } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
+import { reviewPolicy } from "./host-config.ts";
 import { readJsonPayload } from "./input.ts";
 import {
   appendRecords,
@@ -360,8 +361,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const { pins, overrides, modelPlatform, roster } = resolveLaunch(
     ctx.values,
-    kind,
-    level,
+    { level, policy: reviewPolicy(ctx.phases, kind) },
     deps,
     { overridesShapeRoster: false }
   );

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveWriteConcurrency } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import {
   briefQuality,
@@ -28,6 +27,7 @@ import {
 } from "./evidence.ts";
 import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { writeConcurrency } from "./host-config.ts";
 import { readJsonPayload } from "./input.ts";
 import {
   currentBase,
@@ -497,7 +497,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       credited: credit.credited.join("; "),
       carried: carriedList(carried.rows),
       retired: carried.retired.map((id) => `\`${id}\``).join(", "),
-      concurrency: String(resolveWriteConcurrency(ctx.deps.skillRoot)),
+      concurrency: String(writeConcurrency(ctx.deps.skillRoot)),
       evidenceDir: toPosixPath(evidenceDir),
       cycleDir: toPosixPath(cycleDir),
       cycleRel,

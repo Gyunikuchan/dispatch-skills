@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import type { Phases } from "../../../../skills/dispatch/scripts/lib/config-types.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
@@ -23,10 +24,7 @@ import type {
   ModeId,
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
-import type {
-  CliDeps,
-  Phases,
-} from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { memoryFs } from "../../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../../helpers/session-db.ts";
 
