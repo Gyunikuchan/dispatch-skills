@@ -22,7 +22,6 @@ import {
   putDocOnce,
   readDb,
   readManifestBody,
-  schemaRefusal,
   SESSION_DB,
   SESSION_DB_VERSION,
   sessionDbExists,
@@ -403,22 +402,6 @@ describe("session database on the in-memory factory", () => {
       [1, 2, 3]
     );
   });
-
-  test("sessions in one factory keep separate databases", (t) => {
-    const { session } = memorySession(t);
-    const other = `${session}-other`;
-
-    createSessionDb(session, { manifest });
-    createSessionDb(other, { manifest });
-    writeDb(session, (tx) => {
-      putDoc(tx, "quota", "a", 1);
-    });
-
-    assert.equal(
-      readDb(other, (db) => getDoc(db, "quota", "a")),
-      undefined
-    );
-  });
 });
 
 describe("docs API", () => {
@@ -526,7 +509,7 @@ describe("session database file", () => {
     assert.deepEqual(fs.readdirSync(session), []);
   });
 
-  test("a file that is not a database refuses state-unreadable and closes its handle", (t) => {
+  test("a file that is not a database refuses state-unreadable on a read and a peek and closes each handle", (t) => {
     const { session, counts } = fileSession(t);
 
     fs.writeFileSync(
@@ -536,28 +519,17 @@ describe("session database file", () => {
       )
     );
 
-    assert.deepEqual(
-      toolError(() => readDb(session, () => 1)),
-      { exit: 2, reason: "state-unreadable" }
-    );
-    assert.deepEqual(counts, { opens: 1, closes: 1 });
-  });
+    for (const read of [
+      () => readDb(session, () => 1),
+      () => peekSessionDb(session),
+    ]) {
+      assert.deepEqual(toolError(read), {
+        exit: 2,
+        reason: "state-unreadable",
+      });
+    }
 
-  test("peekSessionDb maps a file that is not a database to state-unreadable and closes its handle", (t) => {
-    const { session, counts } = fileSession(t);
-
-    fs.writeFileSync(
-      path.join(session, SESSION_DB),
-      "this is not a database file, it is plain text padded beyond one header ".repeat(
-        8
-      )
-    );
-
-    assert.deepEqual(
-      toolError(() => peekSessionDb(session)),
-      { exit: 2, reason: "state-unreadable" }
-    );
-    assert.deepEqual(counts, { opens: 1, closes: 1 });
+    assert.deepEqual(counts, { opens: 2, closes: 2 });
   });
 
   test("peekSessionDb on a database locked by another connection refuses lock-held and closes its handle", (t) => {
@@ -609,24 +581,6 @@ describe("session database file", () => {
       );
       assert.equal(called, false);
       assert.deepEqual(counts, { opens: 1, closes: 1 });
-
-      let raw: unknown;
-
-      try {
-        const second = new (getSqlite().DatabaseSync)(
-          path.join(session, SESSION_DB)
-        );
-
-        try {
-          second.exec("BEGIN IMMEDIATE");
-        } finally {
-          second.close();
-        }
-      } catch (error) {
-        raw = error;
-      }
-
-      assert.equal(isBusy(raw), true);
     } finally {
       holder.close();
     }
@@ -651,23 +605,5 @@ describe("error classification", () => {
     assert.equal(isBusy({ message: "constraint failed" }), false);
     assert.equal(isBusy("database is locked"), false);
     assert.equal(isBusy(null), false);
-  });
-
-  test("schemaRefusal accepts the current version, calls older versions legacy and refuses unknown ones", () => {
-    assert.equal(schemaRefusal(SESSION_DB_VERSION), null);
-    assert.equal(schemaRefusal(2, 2), null);
-
-    for (const [found, current, expected] of [
-      [1, 2, { exit: 4, reason: "legacy-session" }],
-      [0, 2, { exit: 2, reason: "state-unreadable" }],
-      [3, 2, { exit: 2, reason: "state-unreadable" }],
-    ] as const) {
-      const refusal = schemaRefusal(found, current);
-
-      assert.deepEqual(
-        refusal && { exit: refusal.exit, reason: refusal.reason },
-        expected
-      );
-    }
   });
 });

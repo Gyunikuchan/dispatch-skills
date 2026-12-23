@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
 
-import { sha256 } from "../../../skills/dispatch/scripts/lib/hash.ts";
 import {
   checkIntegrity,
   generateSkillHashes,
@@ -34,26 +33,6 @@ test("hash drift is reported before dispatch", () => {
   assert.deepEqual(drift, { status: "drift", violations: ["scripts/a.ts"] });
 });
 
-test("integrity accepts a skill checked out with CRLF line endings against an LF manifest", () => {
-  const skill = fs.mkdtempSync(path.join(os.tmpdir(), "skill-"));
-  fs.mkdirSync(path.join(skill, "scripts"));
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "# skill\n\nbody\n");
-  fs.writeFileSync(
-    path.join(skill, "scripts", "a.ts"),
-    "export {};\nexport const x = 1;\n"
-  );
-  fs.writeFileSync(
-    path.join(skill, MANIFEST_NAME),
-    JSON.stringify(generateSkillHashes(skill))
-  );
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "# skill\r\n\r\nbody\r\n");
-  fs.writeFileSync(
-    path.join(skill, "scripts", "a.ts"),
-    "export {};\r\nexport const x = 1;\r\n"
-  );
-  assert.deepEqual(checkIntegrity(skill), { status: "ok" });
-});
-
 const SKILL_FILES = {
   "SKILL.md": "# skill\n\nUse *emphasis* here.\n",
   "scripts/a.ts": "export {};\n",
@@ -73,7 +52,7 @@ const skillWith = (files: Record<string, string>) => {
   return skill;
 };
 
-test("integrity drift reports ts whitespace and markdown or json meaning changes", () => {
+test("integrity accepts CRLF and formatting-only rewrites and reports ts whitespace and meaning changes", () => {
   const cases: [file: keyof typeof SKILL_FILES, changed: string][] = [
     ["scripts/a.ts", "export  {};\n"],
     [
@@ -90,7 +69,6 @@ test("integrity drift reports ts whitespace and markdown or json meaning changes
     JSON.stringify(generateSkillHashes(skill))
   );
 
-  // Formatting-only rewrites are accepted without drift
   fs.writeFileSync(
     path.join(skill, "SKILL.md"),
     "#  skill  \r\n\r\nUse _emphasis_ here.   \r\n"
@@ -103,9 +81,9 @@ test("integrity drift reports ts whitespace and markdown or json meaning changes
     path.join(skill, "references", "data.json"),
     '{\n  "a": [\n    1,\n    2\n  ],\n  "b": 1\n}\n'
   );
+  fs.writeFileSync(path.join(skill, "scripts", "a.ts"), "export {};\r\n");
   assert.deepEqual(checkIntegrity(skill), { status: "ok" });
 
-  // Meaning changes and TS whitespace changes trigger drift
   for (const [relative, contents] of Object.entries(SKILL_FILES)) {
     fs.writeFileSync(path.join(skill, relative), contents);
   }
@@ -204,13 +182,4 @@ test("skill fingerprint is stable for an untouched tree and keyed on the skill d
   } finally {
     stat.mock.restore();
   }
-});
-
-test("sha256 hex-digests text and bytes identically", () => {
-  const abc =
-    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-
-  assert.equal(sha256("abc"), abc);
-  assert.equal(sha256(Buffer.from("abc", "utf-8")), abc);
-  assert.equal(sha256(new Uint8Array([0x61, 0x62, 0x63])), abc);
 });

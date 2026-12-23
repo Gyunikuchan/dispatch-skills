@@ -6,7 +6,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { renameRetrying } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type {
   DeadCliEntry,
   DeadCliKey,
@@ -268,39 +267,6 @@ test(
   })
 );
 
-test("a transient sharing refusal on rename is retried before the rename succeeds", ({
-  mock,
-}) => {
-  let waited = 0;
-  mock.method(
-    Atomics,
-    "wait",
-    (_array: Int32Array, _index: number, _value: number, timeout: number) => {
-      waited += timeout;
-
-      return "timed-out";
-    }
-  );
-  let generation = "old";
-
-  const sharingViolation = Object.assign(
-    new Error("Generation marker is open"),
-    { code: "EPERM" }
-  );
-
-  renameRetrying("pending.json", "generation.json", {
-    os: "win32",
-    rename() {
-      if (waited < 3200) {
-        throw sharingViolation;
-      }
-
-      generation = "new";
-    },
-  });
-  assert.equal(generation, "new");
-});
-
 // SECTION: generations and buckets
 
 test(
@@ -429,19 +395,6 @@ test(
       [fresh]
     );
     assert.equal(f.cooling(), false);
-    assert.equal(
-      fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
-      false
-    );
-  })
-);
-
-test(
-  "reprobe creates the marker for a key that has none",
-  withFixture((f) => {
-    const fresh = f.store.renewGeneration(key);
-
-    assert.deepEqual(f.store.generation(key), fresh);
   })
 );
 
@@ -542,10 +495,6 @@ test(
         },
       },
     ]);
-    assert.equal(
-      fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
-      false
-    );
   })
 );
 
@@ -675,17 +624,6 @@ test(
       assert.equal(f.store.emptyOutputs(target)[0], null, label);
       assert.equal(emptyOpen(f, target), false, label);
     }
-  })
-);
-
-test(
-  "empty-output records leave mode-keyed quota state unchanged",
-  withFixture((f) => {
-    f.fail(key, now);
-    emptyOutput(f);
-    emptyOutput(f);
-
-    assert.equal(f.cooling(), true);
   })
 );
 

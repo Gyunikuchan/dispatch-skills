@@ -457,8 +457,9 @@ const sessionDir = (t: TestContext) => {
   }).path;
 };
 
-test("recording a host writes the manifest row once and only when it changes", (t) => {
+test("recording a host replaces another one and writes the manifest row only when it changes", (t) => {
   const dir = sessionDir(t);
+  recordHost(dir, "codex");
   recordHost(dir, "claude");
   assert.equal(readManifest(dir).host, "claude");
 
@@ -478,12 +479,4 @@ test("recording a host writes the manifest row once and only when it changes", (
   assert.ok(refusal instanceof ToolError);
   assert.equal(refusal.reason, "state-unreadable");
   assert.equal(readManifest(dir).host, "claude");
-});
-
-test("recording a different host replaces the manifest host", (t) => {
-  const dir = sessionDir(t);
-  recordHost(dir, "claude");
-  recordHost(dir, "codex");
-
-  assert.equal(readManifest(dir).host, "codex");
 });

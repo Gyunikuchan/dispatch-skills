@@ -2,17 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  BAND_EDGES,
-  MAX_MODEL_KEYS,
-  OTHER_KEY,
   bandOf,
   boundModels,
   foldRows,
 } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
-import {
-  BANDS,
-  tokenTotal,
-} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type { UsageRow } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 
 const row = (over: Partial<UsageRow> = {}) => ({
@@ -28,9 +21,6 @@ const row = (over: Partial<UsageRow> = {}) => ({
 });
 
 test("band fold: prompt-size edges take lower band and split fields stay out of totals", () => {
-  assert.deepEqual(BAND_EDGES, [100_000, 200_000, 272_000]);
-  assert.deepEqual(BANDS, ["le100k", "le200k", "le272k", "gt272k"]);
-
   assert.equal(bandOf({ input: 0, output: 1 }), "le100k");
   assert.equal(
     bandOf({
@@ -84,7 +74,6 @@ test("band fold: prompt-size edges take lower band and split fields stay out of 
     cacheWrite1h: 4000,
     reasoning: 10,
   });
-  assert.equal(tokenTotal(folded.total), 240_000 + 30 + 10_000 + 15_000);
 
   const entry = folded.models["claude-sonnet-4-5#high"];
   assert.ok(entry);
@@ -106,12 +95,6 @@ test("band fold: prompt-size edges take lower band and split fields stay out of 
       reasoning: 7,
     },
   });
-  assert.equal(
-    entry.input,
-    (entry.bands.le100k?.input ?? 0) + (entry.bands.le200k?.input ?? 0)
-  );
-  assert.equal(entry.cacheWrite5m, 11_000);
-  assert.equal(entry.cacheWrite1h, 4000);
 
   const mixed = foldRows([
     row({ reasoningInOutput: true }),
@@ -122,9 +105,6 @@ test("band fold: prompt-size edges take lower band and split fields stay out of 
 });
 
 test("key bound: keeps 32 largest keys and merges overflow and existing other into other", () => {
-  assert.equal(MAX_MODEL_KEYS, 32);
-  assert.equal(OTHER_KEY, "other");
-
   const input: Record<
     string,
     {

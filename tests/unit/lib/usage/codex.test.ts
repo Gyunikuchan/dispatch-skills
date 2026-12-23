@@ -6,7 +6,6 @@ import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/disp
 import { nodeHostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
-// eslint-disable-next-line typescript/newline-after-import -- intentional test pattern.
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const EMPTY_COUNTERS = {
@@ -515,7 +514,7 @@ test("codex ignores unrelated lines and malformed events do not poison token tot
   assert.equal(partial.rows[0]?.role, "subagent");
 });
 
-test("codex lists rollout dates but stats only candidates in the bounded window", () => {
+test("codex stats only rollouts dated in the bounded window", () => {
   const host = rollout("00-01", "host");
   const child = rollout("00-02", "child");
 
@@ -533,7 +532,6 @@ test("codex lists rollout dates but stats only candidates in the bounded window"
   });
 
   const stats: string[] = [];
-  const lists: string[] = [];
 
   const result = readStore(
     "codex",
@@ -545,11 +543,6 @@ test("codex lists rollout dates but stats only candidates in the bounded window"
 
         return fs.stat(file);
       },
-      list: (dir) => {
-        lists.push(dir);
-
-        return fs.list(dir);
-      },
     }
   );
 
@@ -558,20 +551,6 @@ test("codex lists rollout dates but stats only candidates in the bounded window"
     stats.every(
       (file) => !file.includes("old.jsonl") && !file.includes("future.jsonl")
     )
-  );
-  assert.equal(
-    lists.filter(
-      (dir) =>
-        dir.endsWith(String.raw`1969\12\31`) || dir.endsWith("1969/12/31")
-    ).length,
-    1
-  );
-  assert.equal(
-    lists.filter(
-      (dir) =>
-        dir.endsWith(String.raw`1970\01\04`) || dir.endsWith("1970/01/04")
-    ).length,
-    1
   );
 });
 

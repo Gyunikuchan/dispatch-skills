@@ -11,7 +11,10 @@ import {
   strictlyWithin,
   within,
 } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
-import { writeAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  renameRetrying,
+  writeAtomic,
+} from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 
 const coded = (code: string) => Object.assign(new Error(code), { code });
 
@@ -28,6 +31,39 @@ test("isSharingRefusal retries Windows sharing codes only on win32; extra codes 
   assert.equal(isSharingRefusal(coded("EAGAIN"), "win32", ["EAGAIN"]), true);
   assert.equal(isSharingRefusal(coded("ENOENT"), "win32"), false);
   assert.equal(isSharingCode(new Error("no code")), false);
+});
+
+test("a transient sharing refusal on rename is retried before the rename succeeds", ({
+  mock,
+}) => {
+  let waited = 0;
+  mock.method(
+    Atomics,
+    "wait",
+    (_array: Int32Array, _index: number, _value: number, timeout: number) => {
+      waited += timeout;
+
+      return "timed-out";
+    }
+  );
+  let generation = "old";
+
+  const sharingViolation = Object.assign(
+    new Error("Generation marker is open"),
+    { code: "EPERM" }
+  );
+
+  renameRetrying("pending.json", "generation.json", {
+    os: "win32",
+    rename() {
+      if (waited < 3200) {
+        throw sharingViolation;
+      }
+
+      generation = "new";
+    },
+  });
+  assert.equal(generation, "new");
 });
 
 test("strictlyWithin admits a child named ..x and refuses the root, a parent escape and another Windows drive", () => {
