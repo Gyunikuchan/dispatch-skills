@@ -141,9 +141,9 @@ describe("session store across processes", () => {
       assert.equal(
         narrow(
           defined(serialCapture).body,
-          withFields({ capture: withFields({ state: text }) })
-        ).capture.state,
-        "completed"
+          withFields({ result: withFields({ outcome: text }) })
+        ).result.outcome,
+        "ok"
       );
       assert.equal(viewRows(session, "build_cache").length, 1);
 

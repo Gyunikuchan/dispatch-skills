@@ -404,6 +404,9 @@ describe("bind paths on a real repository", () => {
 
       try {
         const shouted = swapDriveCase(path.join(r.root, "WORK.SPEC.MD"));
+
+        await bindSpec(r, "work.spec.md");
+
         const bound = await bindSpec(r, shouted);
 
         assert.equal(bound.deduped, true);
@@ -425,6 +428,8 @@ describe("bind paths on a real repository", () => {
         linked,
         process.platform === "win32" ? "junction" : "dir"
       );
+
+      await bindSpec(r, "work.spec.md");
 
       const bound = await bindSpec(r, path.join(linked, "work.spec.md"));
 
@@ -454,6 +459,8 @@ describe("bind paths on a real repository", () => {
         );
 
         assert.equal(short.status, 0, short.stderr);
+
+        await bindSpec(r, "work.spec.md");
 
         const bound = await bindSpec(
           r,
