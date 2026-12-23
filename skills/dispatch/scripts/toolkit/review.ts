@@ -17,7 +17,7 @@ import {
   assertHostNotSandboxed,
   parsePinsFlag,
   resolveLaunch,
-} from "./fanout.ts";
+} from "./fanout/launch.ts";
 import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload, readNativeFailures } from "./input.ts";

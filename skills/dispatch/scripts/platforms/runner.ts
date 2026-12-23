@@ -656,7 +656,7 @@ const runAttempts = async (
       const launch = spec.argv(current, mode);
 
       const env = {
-        ...sanitizeEnv({ ...ports.env, ...req.configSelectors }),
+        ...sanitizeEnv(ports.env),
         ...launch.env,
         ...(pre?.kind === "launch" && pre.env),
       };

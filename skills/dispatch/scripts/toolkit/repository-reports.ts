@@ -1,8 +1,8 @@
 import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { parseRepositoryNoteKey } from "./domain/ids.ts";
-import { atomic } from "./fanout/state.ts";
 import { isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
@@ -46,7 +46,7 @@ export const writeRepositoryReport = (
   const dir = reviewGenerationDirectory(roundDir, generation);
   const attempt = (reportFiles(dir).at(-1)?.attempt ?? 0) + 1;
 
-  atomic(
+  writeJsonAtomic(
     path.join(
       dir,
       attempt === 1 ? "checkout-report.json" : `checkout-report-${attempt}.json`

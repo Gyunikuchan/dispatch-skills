@@ -1,22 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/json.ts";
-import { readDeadCliBreaker } from "../lib/quota-store.ts";
+import { quotaStore } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
-import { deadCliBreakerOpen, H } from "../policy/quota.ts";
+import { deadCliBreakerOpen } from "../policy/quota.ts";
+import { cliHealth } from "./cli-health.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
-import { atomic, slotFile } from "./fanout/state.ts";
+import {
+  attemptsFile,
+  isFailedAttempts,
+  isSlotOutcome,
+  slotFile,
+} from "./fanout/store.ts";
 import { ToolError } from "./output.ts";
 import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { roundApplies } from "./review-binding.ts";
 import {
   isBoundRound,
-  isSlotOutcome,
   isWholeTargetRound,
   readStoredAs,
-  reviewAttemptsFile,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewGenerationNumber,
@@ -48,38 +51,11 @@ export interface CoverageState {
   decision: CoverageDecision;
 }
 
-/** One failed attempt row of a generation's attempts.json. */
-interface Attempt {
-  slot: string;
-  seq: number;
-  wholeTarget: boolean;
-  outcome: string;
-}
-
 interface Tracked {
   complete: boolean;
   failures: { seq: number; whole: boolean }[];
   last: number;
 }
-
-const isAttempts = (value: unknown): value is Attempt[] =>
-  Array.isArray(value) &&
-  value.every(
-    (item) =>
-      isRecord(item) &&
-      typeof item["slot"] === "string" &&
-      Number.isSafeInteger(item["seq"]) &&
-      typeof item["wholeTarget"] === "boolean"
-  );
-
-/** Appends one failed attempt; call it before the failed slot file, since coverage state reads a failed slot file without an entry as unreadable. */
-export const appendAttempt = (generationDir: string, attempt: Attempt) => {
-  const file = reviewAttemptsFile(generationDir);
-  atomic(file, [
-    ...(valueOrRefuse(readStoredAs(file, isAttempts)) ?? []),
-    attempt,
-  ]);
-};
 
 /**
  * Folds saved round files and user records into per-slot coverage over the rounds that apply to the bound artifacts. Failures come from every generation's attempts.json;
@@ -133,8 +109,8 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
         .filter((gen) => gen !== undefined)
         .toSorted((a, b) => a - b)
         .flatMap((gen) => {
-          const file = reviewAttemptsFile(reviewGenerationDirectory(dir, gen));
-          const list = trusted(readStoredAs(file, isAttempts)) ?? [];
+          const file = attemptsFile(reviewGenerationDirectory(dir, gen));
+          const list = trusted(readStoredAs(file, isFailedAttempts)) ?? [];
 
           return list.map((item) => ({ ...item, gen }));
         });
@@ -335,11 +311,9 @@ export const liveCoverageSlots = (
     return unchanged;
   }
 
-  const store = {
-    sessionDir: session,
-    repositoryRoot: readManifest(session).repositoryRoot,
-    bucketWidth: H,
-  };
+  const health = cliHealth(
+    quotaStore(session, readManifest(session).repositoryRoot)
+  );
 
   const skipped = candidates.filter((slot) => {
     const platform = rosters
@@ -348,7 +322,7 @@ export const liveCoverageSlots = (
 
     return (
       platform !== undefined &&
-      deadCliBreakerOpen(readDeadCliBreaker(store, { platform, slot }), {
+      deadCliBreakerOpen(health.deadCliFailures({ platform, slot }), {
         review,
         round,
       })

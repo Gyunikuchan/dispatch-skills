@@ -13,13 +13,14 @@ import {
 import { toPosixPath } from "./domain/relative-path.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
 import type { RecoverySelection } from "./domain/types.ts";
-import { parsePinsFlag } from "./fanout.ts";
+import { parsePinsFlag } from "./fanout/launch.ts";
 import {
+  isSlotOutcome,
   parseAttemptId,
   readFanoutState,
   REPLIES_DIR,
   replyName,
-} from "./fanout/state.ts";
+} from "./fanout/store.ts";
 import { approvalChain, levelGate, gate } from "./gates.ts";
 import { treeOf } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
@@ -33,7 +34,6 @@ import { captureReviewTarget } from "./review-capture.ts";
 import {
   isFinalizedFindings,
   isRecoveryRound,
-  isSlotOutcome,
   recoveryTargetHash,
   reviewDirectory,
   reviewFindingsFile,
@@ -133,7 +133,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
 
   const slots = `${generation}/slots`;
 
-  const reserveUsedBy = () => {
+  const reserveOwner = () => {
     recoveryPath(session, `${generation}/fanout.json`);
     const read = readFanoutState(path.join(session, generation));
 
@@ -141,7 +141,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       throw new Error("Invalid recovery state");
     }
 
-    return read.state === "ok" ? read.value.reserveUsedBy : undefined;
+    return read.state === "ok" ? read.value.reserve?.owner : undefined;
   };
 
   const slotsDir = recoveryPath(session, slots, "directory");
@@ -162,7 +162,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       throw new Error("Invalid recovery state");
     }
 
-    if (slot.state !== "native" || slot.cliFallback) {
+    if (slot.state !== "native" || slot.failure) {
       continue;
     }
 
@@ -187,11 +187,9 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
       physical.platform !== slot.platform ||
       (physical !== logical &&
         (physical !== saved.roster.find((entry) => entry.reserve) ||
-          reserveUsedBy() !== slot.slot)) ||
+          reserveOwner() !== slot.slot)) ||
       path.posix.dirname(reply) !== parent ||
-      ![replyName(slot.slot, attempt.nonce), replyName(slot.slot)].includes(
-        path.posix.basename(reply)
-      )
+      path.posix.basename(reply) !== replyName(slot.slot, attempt.nonce)
     ) {
       throw new Error("Invalid recovery state");
     }

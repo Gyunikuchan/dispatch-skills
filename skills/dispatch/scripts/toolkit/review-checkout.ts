@@ -4,8 +4,9 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
-import { atomic, readFanoutState } from "./fanout/state.ts";
+import { readFanoutState } from "./fanout/store.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
@@ -535,7 +536,7 @@ const generationLaunchedNative = (dir: string, generation: number) => {
   return (
     read.state === "unreadable" ||
     (read.state === "ok" &&
-      (read.value.nativeFirst === true || read.value.nativeLaunched === true))
+      (read.value.wave !== undefined || read.value.nativeLaunched === true))
   );
 };
 
@@ -613,9 +614,9 @@ export const writeBaselineIfMissing = async (
 
   try {
     const baseline = await captureCheckouts(deps, dirs, sessionDir);
-    atomic(file, baseline);
+    writeJsonAtomic(file, baseline);
   } catch (error) {
-    atomic(file, UNAVAILABLE(errorMessage(error)));
+    writeJsonAtomic(file, UNAVAILABLE(errorMessage(error)));
   }
 };
 
@@ -667,7 +668,7 @@ export const carryCheckoutBaseline = (
 
   const carry = (content: CheckoutBaseline | RepositoryCheckState) => {
     fs.mkdirSync(path.dirname(next), { recursive: true });
-    atomic(next, content);
+    writeJsonAtomic(next, content);
   };
 
   try {

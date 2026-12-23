@@ -87,7 +87,12 @@ import { isOmittedRating, latestRuling } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout/state.ts";
+import {
+  isSlotOutcome,
+  nativePromptName,
+  PROMPTS_DIR,
+} from "./fanout/store.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
@@ -104,7 +109,6 @@ import {
   entriesOrEmpty,
   isFindingsFile,
   isRoundFile,
-  isSlotOutcome,
   readStored,
   reviewDirectory,
   reviewGenerationDirectory,
@@ -121,33 +125,24 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
   const target = round.roster.find((row) => row.slot === slot.slot);
 
   let responder:
-    | NonNullable<Extract<SlotOutcome, { state: "done" }>["responder"]>
     | {
         platform: string;
         model: string | null;
-        native: true;
+        native: boolean;
         effort?: string;
       }
     | undefined;
 
   if (slot.state === "done") {
     ({ responder } = slot);
-  } else if (
-    slot.state === "native" &&
-    slot.platform !== undefined &&
-    slot.platform !== ""
-  ) {
-    const nativeModel =
-      typeof slot.model === "string" ? slot.model : (slot.model?.[0] ?? null);
-
+  } else if (slot.state === "native") {
     responder = {
       platform: slot.platform,
-      model: nativeModel,
+      model:
+        typeof slot.model === "string" ? slot.model : (slot.model?.[0] ?? null),
       native: true,
       ...(slot.effort !== undefined && { effort: slot.effort }),
     };
-  } else {
-    responder = undefined;
   }
 
   const platform = responder?.platform ?? target?.platform ?? "unavailable";
@@ -172,19 +167,10 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
         : "unavailable";
   }
 
-  let surface: "native" | "cli";
-
-  if (slot.state === "done") {
-    if (responder) {
-      surface = responder.native ? "native" : "cli";
-    } else {
-      surface = target?.native === true ? "native" : "cli";
-    }
-  } else if (slot.state === "native" || target?.native === true) {
-    surface = "native";
-  } else {
-    surface = "cli";
-  }
+  const surface =
+    (responder?.native ?? target?.native === true)
+      ? ("native" as const)
+      : ("cli" as const);
 
   const base = {
     phase: round.review,
@@ -1026,8 +1012,7 @@ const roundTimeline = (
         round.slots.some(
           (o) =>
             o.slot === s.slot &&
-            (o.state === "native" ||
-              (o.state === "done" && o.responder?.native === true))
+            (o.state === "native" || (o.state === "done" && o.responder.native))
         ) ||
         invocations.some(
           (i) =>
@@ -1910,22 +1895,16 @@ const nativeSpansOf = (
     const subject = diagnosticSubject(generation);
 
     for (const { slot } of round.roster) {
-      const files = new Set(
-        ["md", "native.md"].map((suffix) =>
-          launchDigest(
-            toPosixPath(
-              path.relative(
-                session,
-                path.join(generation, "prompts", `${slot}.${suffix}`)
-              )
-            )
+      const prompt = launchDigest(
+        toPosixPath(
+          path.relative(
+            session,
+            path.join(generation, PROMPTS_DIR, nativePromptName(slot))
           )
         )
       );
 
-      const named = spans.filter((span) =>
-        span.files.some((file) => files.has(file))
-      );
+      const named = spans.filter((span) => span.files.includes(prompt));
 
       const [only] = named;
 
@@ -2321,26 +2300,21 @@ export const sessionFacts = (
       const key = [subject, slot.slot].join("|");
       const captured = native.get(key)?.row;
 
-      if (slot.state === "done" && slot.responder && !slot.responder.native) {
+      if (slot.state === "done" && !slot.responder.native) {
         continue;
       }
 
-      const descriptor =
-        slot.state === "native" && typeof slot.platform === "string";
-
-      const responder =
-        slot.state === "done" && slot.responder?.native === true;
+      const descriptor = slot.state === "native";
 
       if (
-        !descriptor &&
-        !responder &&
+        slot.state === "failed" &&
         row.surface !== "native" &&
         captured?.surface !== "native"
       ) {
         continue;
       }
 
-      const physical = descriptor || responder;
+      const physical = slot.state !== "failed";
       const matchingCapture = matchesPhysical(captured, row);
 
       let settings: InvocationFacts = row;
@@ -2355,7 +2329,7 @@ export const sessionFacts = (
         nativeState = "completed";
       } else if (slot.state === "failed") {
         nativeState = "failed";
-      } else if (slot.state === "native" && slot.cliFallback === true) {
+      } else if (slot.state === "native" && slot.failure) {
         nativeState = "failed";
       } else if (slot.state === "native" && slot.error !== undefined) {
         nativeState = "invalid";
@@ -2369,7 +2343,7 @@ export const sessionFacts = (
       // A matching descriptor can outlive its terminal capture if the final slot save was interrupted.
       if (
         descriptor &&
-        slot.cliFallback !== true &&
+        !slot.failure &&
         matchingCapture &&
         captured?.nativeState !== undefined &&
         captured.nativeState !== "pending" &&
@@ -2616,8 +2590,7 @@ export const sessionFacts = (
 
           const slotNative =
             slotOutcome?.state === "native" ||
-            (slotOutcome?.state === "done" &&
-              slotOutcome.responder?.native === true) ||
+            (slotOutcome?.state === "done" && slotOutcome.responder.native) ||
             invocations.some(
               (i) =>
                 i.subject === subject &&
@@ -2655,7 +2628,7 @@ export const sessionFacts = (
 
           const responder =
             slotOutcome?.state === "done"
-              ? slotOutcome.responder?.slot
+              ? slotOutcome.responder.slot
               : historyResponder;
 
           return {

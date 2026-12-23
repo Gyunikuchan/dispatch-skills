@@ -8,6 +8,7 @@ import {
   readTextIfPresent,
   renameRetrying,
   writeAtomic,
+  writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
 import { lastSeq } from "../lib/session-db.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
@@ -16,7 +17,7 @@ import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
-import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
+import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
 import { governedText } from "./domain/document-lint.ts";
@@ -47,19 +48,20 @@ import {
   SEVERITIES,
 } from "./domain/severity.ts";
 import type { ReviewKind } from "./domain/types.ts";
+import { fanOut } from "./fanout.ts";
 import {
-  cliWaveState,
-  fanOutComplete,
   nativePendingNote,
   fallbackNote,
+  underfillNote,
+} from "./fanout/launch.ts";
+import type { Overrides } from "./fanout/launch.ts";
+import {
+  cliWaveState,
   fallbacksOf,
   wrapUpsOf,
   nativeSummaryItems,
-  underfillNote,
-} from "./fanout.ts";
-import type { Overrides, SlotOutcome, Validation } from "./fanout.ts";
-import { atomic } from "./fanout/state.ts";
-import type { PriorSession } from "./fanout/state.ts";
+} from "./fanout/store.ts";
+import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
 import { diffPaths, git, readOnlyEnv } from "./git.ts";
@@ -128,7 +130,6 @@ import {
   label,
   isFinalizedFindings,
   isWholeTargetRound,
-  priorSlotSession,
   readRound,
   readStoredAs,
   reviewFindingsFile,
@@ -268,7 +269,7 @@ interface ReviewRoundEnv {
   level: Level;
   review: string;
   cap: number;
-  roster: Roster & { nativeFirstPlatforms: readonly string[] };
+  roster: Roster;
   nativeFailures: readonly NativeFailure[];
   pins: Pins | null;
   overrides: Overrides;
@@ -961,48 +962,21 @@ const startGeneration = async (
     return saved;
   };
 
-  const unstaffedReserves = (staffed: readonly RosterSlot[]) =>
-    roster.reserves.filter(
-      (reserve) => !staffed.some((slot) => slot.slot === reserve.slot)
-    );
+  // A confirmation round staffs only the source slots of its requests.
+  const staffed = mode === "confirmation" ? [] : [...targets];
 
-  let slots: RosterSlot[];
-
-  if (mode === "confirmation") {
-    // Only the assigned source slots and configured reserves are staffed; the
-    // reserves answer the source slot's own prompt when that slot fails.
-    const resolved: RosterSlot[] = [];
-
-    for (const source of new Set(
-      requests.flatMap((request) => request.sourceSlots)
-    )) {
-      const saved = savedSourceOf(source);
-
-      if (!resolved.some((slot) => slot.slot === source)) {
-        resolved.push({ ...saved, reserve: false });
-      }
-    }
-
-    slots = [...resolved, ...unstaffedReserves(resolved)];
-  } else {
-    slots = [...targets, ...unstaffedReserves(targets)];
-
-    for (const request of requests) {
-      for (const source of request.sourceSlots) {
-        if (!slots.some((slot) => slot.slot === source && !slot.reserve)) {
-          const saved = savedSourceOf(source);
-
-          const existing = slots.findIndex((slot) => slot.slot === source);
-
-          if (existing !== -1) {
-            slots.splice(existing, 1);
-          }
-
-          slots.push({ ...saved, reserve: false });
-        }
-      }
+  for (const source of requests.flatMap((request) => request.sourceSlots)) {
+    if (!staffed.some((slot) => slot.slot === source)) {
+      staffed.push({ ...savedSourceOf(source), reserve: false });
     }
   }
+
+  // The reserve answers the failed slot's own prompt.
+  const spare = roster.reserves.find(
+    (reserve) => !staffed.some((slot) => slot.slot === reserve.slot)
+  );
+
+  let slots = spare ? [...staffed, spare] : staffed;
 
   // The roster saved here also feeds `launchAs` and findings attribution, so one step grants every staffed slot.
   slots = slots.map((slot) => {
@@ -1104,7 +1078,7 @@ const startGeneration = async (
   }
 
   cache.writeRound(() => {
-    atomic(roundFile, value);
+    writeJsonAtomic(roundFile, value);
   });
 
   return value;
@@ -1385,7 +1359,6 @@ const fanOutRound = async (
     review,
     nativeFailures,
     pins,
-    roster,
     directory,
     target,
     requested,
@@ -1523,16 +1496,6 @@ const fanOutRound = async (
     };
   };
 
-  // NOTE: the entry precedes the failed slot file; coverage state reads a failed file without an entry as unreadable.
-  const onFailed = (slot: string, outcome: { cls: string }) => {
-    appendAttempt(reviewGenerationDirectory(dir, round.generation), {
-      slot,
-      seq: cache.fold().lastSeq,
-      wholeTarget: isWholeTargetRound(round),
-      outcome: outcome.cls,
-    });
-  };
-
   // Fail open: a missing directory only sends each launch to its per-attempt spill file.
   const spillDir = path.join(directory, "spill");
 
@@ -1555,21 +1518,7 @@ const fanOutRound = async (
     ? readRound(previousDir)?.generation
     : undefined;
 
-  const priorSessions: Record<string, PriorSession> = {};
-
-  if (previousGeneration !== undefined) {
-    for (const slot of new Set(
-      (round.requests ?? []).flatMap((request) => request.sourceSlots)
-    )) {
-      const prior = priorSlotSession(previousDir, previousGeneration, slot);
-
-      if (prior) {
-        priorSessions[slot] = prior;
-      }
-    }
-  }
-
-  const replies = await fanOutComplete(
+  const replies = await fanOut(
     {
       dir: fanoutDir,
       slots: round.roster,
@@ -1577,13 +1526,16 @@ const fanOutRound = async (
       validate,
       cwd: current.cwd,
       sessionRoot: session,
-      spillDir,
-      round: { review, round: round.round },
-      pinsBypass: Boolean(pins),
-      priorSessions,
-      ...(wrapUp && { wrapUp }),
-      onFailed,
-      nativeFirstPlatforms: roster.nativeFirstPlatforms,
+      review: {
+        round: { review, round: round.round },
+        wholeTarget: isWholeTargetRound(round),
+        spillDir,
+        pinned: Boolean(pins),
+        ...(previousGeneration !== undefined && {
+          priorDir: reviewGenerationDirectory(previousDir, previousGeneration),
+        }),
+        ...(wrapUp && { wrapUp }),
+      },
       nativeFailures,
       onIgnoredReport: (attempt) => {
         ignoredFailureReports.push(attempt);
@@ -1602,11 +1554,7 @@ const fanOutRound = async (
     fanoutFingerprint(fanoutDir) === fingerprintBefore ? current : undefined
   );
 
-  // fanOut never returns a fallback marker, so every native here is launchable.
-  const native = replies.filter(
-    (reply): reply is Extract<SlotOutcome, { state: "native" }> =>
-      reply.state === "native"
-  );
+  const native = replies.filter((reply) => reply.state === "native");
 
   if (native.length) {
     // A round that returns a native descriptor saves a baseline of each
@@ -1796,7 +1744,7 @@ const settleRound = async (
     // Best effort; findings.json already carries the report.
   }
 
-  atomic(pendingFile, pending);
+  writeJsonAtomic(pendingFile, pending);
   await deps.hook?.("review:after-pending");
 
   return pending;
@@ -1851,7 +1799,7 @@ const publishRound = async (
   );
 
   if (rulingsFile !== undefined) {
-    atomic(path.join(session, rulingsFile), rulings);
+    writeJsonAtomic(path.join(session, rulingsFile), rulings);
   }
 
   cache.writeRound(() => {

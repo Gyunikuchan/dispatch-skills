@@ -4,23 +4,25 @@ import path from "node:path";
 import { sha256 } from "../lib/hash.ts";
 import type { Level } from "../lib/level.ts";
 import { isLevel } from "../lib/level.ts";
-import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import type { Pins } from "../policy/roster.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
+import { fanOut } from "./fanout.ts";
 import {
   assertHostNotSandboxed,
-  fanOutComplete,
   fallbackNote,
-  fallbacksOf,
-  nativeSummaryItems,
   resolveLaunch,
   underfillNote,
-  cliWaveState,
   nativePendingNote,
-} from "./fanout.ts";
-import type { Overrides, SlotOutcome } from "./fanout.ts";
+} from "./fanout/launch.ts";
+import type { Overrides } from "./fanout/launch.ts";
+import {
+  fallbacksOf,
+  nativeSummaryItems,
+  cliWaveState,
+} from "./fanout/store.ts";
 import { levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readNativeFailures, readTextPayload } from "./input.ts";
@@ -132,10 +134,10 @@ export const delegateRun = async (ctx: HandlerContext) => {
     const dir = path.join(directory, `attempt-${attempt}`);
     const ignoredFailureReports: string[] = [];
 
-    const outcomes = await fanOutComplete(
+    const outcomes = await fanOut(
       {
         dir,
-        slots,
+        slots: [...slots.targets, ...slots.reserves],
         prompt: (slot) => delegatePrompt(question, "", slot.native),
         cwd: manifest.repositoryRoot,
         sessionRoot: session,
@@ -150,7 +152,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
                 reason: "empty sanitized answer",
               };
         },
-        nativeFirstPlatforms: slots.nativeFirstPlatforms,
         nativeFailures,
         onIgnoredReport: (ignored) => {
           ignoredFailureReports.push(ignored);
@@ -164,16 +165,8 @@ export const delegateRun = async (ctx: HandlerContext) => {
         ? [
             {
               slot: outcome.slot,
-              platform:
-                outcome.responder?.platform ??
-                slots.targets.find((slot) => slot.slot === outcome.slot)
-                  ?.platform ??
-                // Saved outcomes may carry a platform the done shape does not declare.
-                ("platform" in outcome && typeof outcome.platform === "string"
-                  ? outcome.platform
-                  : undefined) ??
-                "unknown",
-              ...(outcome.responder && { responder: outcome.responder }),
+              platform: outcome.responder.platform,
+              responder: outcome.responder,
               text: outcome.text,
             },
           ]
@@ -182,10 +175,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     const failed = outcomes.filter((outcome) => outcome.state === "failed");
 
-    const native = outcomes.filter(
-      (outcome): outcome is Extract<SlotOutcome, { state: "native" }> =>
-        outcome.state === "native"
-    );
+    const native = outcomes.filter((outcome) => outcome.state === "native");
 
     const wave = cliWaveState(dir);
 
@@ -230,7 +220,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
       };
     }
 
-    writeAtomic(path.join(dir, "answers.json"), `${JSON.stringify(value)}\n`);
+    writeJsonAtomic(path.join(dir, "answers.json"), value);
 
     return { ok: true, exit: 0, summary, value };
   });

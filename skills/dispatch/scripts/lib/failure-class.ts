@@ -1,38 +1,50 @@
 // Why a delegate run failed. Pure on purpose: `policy` imports it, under the same rule as `platform-registry.ts`.
 
-export const FAILURE_CLASSES = [
-  "quota",
-  "context-overflow",
-  "auth",
-  "model-not-found",
-  "cli-outdated",
-  "model-not-loaded",
-  "sandbox-unsupported",
-  "not-found",
-  "timeout",
-  "buffer",
-  "empty-output",
-  "capacity",
-  "refusal",
-  "no-report",
-  "blocked",
-  "truncated",
-  "launch-error",
-  "integrity",
-  "config",
-] as const;
+interface FailureRule {
+  /** Where the cascade goes: the voice's next model or mode, past the voice, or out of the run. */
+  disposition: "cascade" | "skip-voice" | "terminal-run";
+  /** Two rounds of it send a slot to its reserve: the CLI returns nothing, has no launchable binary or model, or stays silent until its window ends. */
+  slotSkip?: true;
+  /** After a resume it may only mean that the session is gone, so the slot asks once more in a fresh one. */
+  resumeRetry?: true;
+}
 
-export type FailureClass = (typeof FAILURE_CLASSES)[number];
+export const FAILURE_RULES = {
+  quota: { disposition: "cascade" },
+  "context-overflow": { disposition: "cascade", resumeRetry: true },
+  // No slotSkip: a slot recovers once its login works.
+  auth: { disposition: "cascade" },
+  "model-not-found": { disposition: "cascade", slotSkip: true },
+  "cli-outdated": { disposition: "cascade" },
+  "model-not-loaded": { disposition: "cascade" },
+  "sandbox-unsupported": { disposition: "skip-voice" },
+  "not-found": { disposition: "cascade", slotSkip: true, resumeRetry: true },
+  timeout: { disposition: "cascade", slotSkip: true },
+  buffer: { disposition: "cascade" },
+  "empty-output": { disposition: "cascade", slotSkip: true, resumeRetry: true },
+  capacity: { disposition: "cascade" },
+  refusal: { disposition: "cascade", resumeRetry: true },
+  "no-report": { disposition: "cascade" },
+  blocked: { disposition: "cascade" },
+  truncated: { disposition: "cascade" },
+  "launch-error": { disposition: "cascade", resumeRetry: true },
+  integrity: { disposition: "terminal-run" },
+  config: { disposition: "terminal-run" },
+} as const satisfies Readonly<Record<string, FailureRule>>;
 
-/** The classes that send a slot to its reserve after two rounds: it returns nothing, has no launchable binary or model, or stays silent until its window ends. `auth` stays out so a slot recovers once its login works. */
-export const SLOT_SKIP_CLASSES = [
-  "empty-output",
-  "not-found",
-  "model-not-found",
-  "timeout",
-] as const satisfies readonly FailureClass[];
+export type FailureClass = keyof typeof FAILURE_RULES;
 
-export type SlotSkipClass = (typeof SLOT_SKIP_CLASSES)[number];
+export type SlotSkipClass = {
+  [C in FailureClass]: (typeof FAILURE_RULES)[C] extends { slotSkip: true }
+    ? C
+    : never;
+}[FailureClass];
+
+export const isFailureClass = (value: unknown): value is FailureClass =>
+  typeof value === "string" && Object.hasOwn(FAILURE_RULES, value);
 
 export const isSlotSkipClass = (value: unknown): value is SlotSkipClass =>
-  SLOT_SKIP_CLASSES.some((cls) => cls === value);
+  isFailureClass(value) && "slotSkip" in FAILURE_RULES[value];
+
+export const retriesAfterResume = (cls: FailureClass) =>
+  "resumeRetry" in FAILURE_RULES[cls];

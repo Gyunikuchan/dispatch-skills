@@ -20,7 +20,7 @@ import {
   refutedRating,
 } from "./domain/severity.ts";
 import type { Finding } from "./domain/types.ts";
-import { slotFile } from "./fanout/state.ts";
+import { slotFile } from "./fanout/store.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { rowsOf } from "./records.ts";

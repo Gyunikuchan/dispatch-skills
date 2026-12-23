@@ -4,11 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { writeJsonAtomic } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { atomic } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -145,8 +145,8 @@ test("review rename retry: fan-out atomic write persists its value", async () =>
   const locks = failFirstRoundRenames(dir);
 
   try {
-    atomic(file, { cliWaveDone: true });
-    assert.deepEqual(f.read(1, "fanout.json"), { cliWaveDone: true });
+    writeJsonAtomic(file, { wave: "done" });
+    assert.deepEqual(f.read(1, "fanout.json"), { wave: "done" });
     assert.equal(locks.attempts.get(file), 2);
   } finally {
     locks.restore();
@@ -5447,8 +5447,8 @@ test("review run grants a pending-rejection request slot added to a moved-target
         rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
         [
           { slot: "claude[0]", effort: "high" },
-          { slot: "copilot[0]", effort: "high" },
           { slot: "agy[0]", effort: "high" },
+          { slot: "copilot[0]", effort: "high" },
         ]
       );
     } finally {
