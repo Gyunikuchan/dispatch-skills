@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 - Verification now runs the verifications that your repository's rule files ask for in ordinary prose, such as a clean implementation or rules that do not contradict each other, and reports each one. A check proved by reading that names no requirement no longer makes the outcome `partial`.
+- The doctor report shows the utility tier's reading budget in KB, so your agent no longer converts the token limit itself.
 
 ## [0.9.2] - 2026-12-22
 
