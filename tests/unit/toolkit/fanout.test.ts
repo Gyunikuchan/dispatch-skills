@@ -10984,3 +10984,58 @@ test("a JSON blocked reply from a host native-only slot leaves the round", async
     }
   }
 });
+
+test("a rejected native reply keeps the validator's class, and a retry with no voice left adds no second attempt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "native-class");
+
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.script("agy", "good", "cli answer");
+
+    const input = {
+      dir,
+      slots: [slot("claude"), slot("agy")],
+      prompt: "question",
+      validate: (text: string) =>
+        text === "no verdict"
+          ? {
+              ok: false as const,
+              cls: "no-report" as const,
+              reason: "no report found",
+            }
+          : { ok: true as const, text },
+      review: reviewLaunch(f),
+    };
+
+    const [pending] = await fanOut(input, f.deps);
+    const native = nativeOf(pending);
+
+    assert.ok(native.state === "native");
+    await fanOut(input, f.deps);
+    fs.writeFileSync(native.replyPath, "no verdict");
+
+    const failed = {
+      slot: "claude[0]",
+      state: "failed",
+      cls: "no-report",
+      reason: "no report found",
+    };
+
+    const [first] = await fanOut(input, f.deps);
+    const [retried] = await fanOut(input, f.deps);
+
+    assert.deepEqual([first, retried], [failed, failed]);
+    assert.deepEqual(readJson(path.join(dir, "attempts.json"), anything), [
+      {
+        slot: "claude[0]",
+        seq: lastSeq(f.session),
+        wholeTarget: true,
+        outcome: "no-report",
+      },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
