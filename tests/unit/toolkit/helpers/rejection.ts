@@ -21,6 +21,7 @@ const REVIEW_DIRECTORY = (f: Fixture) =>
 const metadata = (f: Fixture) => ({
   round: 1,
   generation: 1,
+  mode: "full",
   cap: 1,
   startSeq: 0,
   target: "captured",
@@ -100,6 +101,7 @@ export const confirmRejection = (f: Fixture) => {
     JSON.stringify({
       ...metadata(f),
       round: 2,
+      mode: "confirmation",
       startSeq: foldLedger(f.session).lastSeq,
       requests: [request],
     })

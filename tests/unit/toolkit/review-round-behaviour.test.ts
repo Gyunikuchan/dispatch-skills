@@ -263,7 +263,7 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
   }
 });
 
-test("a review cache reuses reads until the ledger moves or a write invalidates them", async () => {
+test("a review cache reuses reads until the ledger moves or a round file is written", async () => {
   const f = await fixture();
 
   try {
@@ -290,15 +290,21 @@ test("a review cache reuses reads until the ledger moves or a write invalidates 
     const moved = cache.fold();
     assert.notEqual(moved, fold, "a moved MAX(seq) refolds");
     assert.equal(moved.lastSeq, fold.lastSeq + 1);
-    assert.notEqual(cache.rejections(), rejections, "and reloads rejections");
 
-    cache.invalidate();
-    assert.notEqual(cache.fold(), moved, "invalidate refolds without a move");
-    assert.equal(
-      cache.template(template),
-      "before",
-      "invalidate keeps templates"
+    const reloaded = cache.rejections();
+    assert.notEqual(reloaded, rejections, "and reloads rejections");
+
+    let written = false;
+    cache.writeRound(() => {
+      written = true;
+    });
+    assert.equal(written, true);
+    assert.notEqual(
+      cache.rejections(),
+      reloaded,
+      "a round write reloads rejections without a move"
     );
+    assert.equal(cache.fold(), moved, "and keeps the fold");
   } finally {
     f.cleanup();
   }

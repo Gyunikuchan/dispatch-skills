@@ -352,6 +352,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
           { slot: "reviewer" },
           { slot: "unused-reserve", reserve: true },
         ],
+        mode: "full",
         scope: "Full review",
         artifacts: hashes,
         spec: { path: path.join(root, "work.spec.md"), hash: hashes.spec },

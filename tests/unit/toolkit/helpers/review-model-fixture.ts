@@ -84,7 +84,7 @@ export const RoundFile = withFields({
   target: withFields({ base: text, head: text }),
   coverage: optional(text),
   coverageUse: optional(text),
-  narrowed: optional(flag),
+  mode: text,
 });
 
 export const FindingsFile = withFields({

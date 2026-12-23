@@ -56,6 +56,7 @@ test("code review prompt renders the bound plan line and fills the walkthrough p
       skillRoot: path.resolve("skills/dispatch"),
       spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
       artifact: "worktree",
+      taskSummary: "Fix the retries",
       scope: "Full review",
       round: 1,
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
@@ -142,6 +143,7 @@ test("each review prompt names the blocked reply once", () => {
         skillRoot: path.resolve("skills/dispatch"),
         spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
         artifact: "work.md",
+        taskSummary: "Fix the retries",
         scope: "Full review",
         round: 1,
         native,

@@ -248,7 +248,6 @@ const CONTRACTS = {
       "review-ceiling",
       "coverage-decision",
       "coverage-required",
-      "stale-findings",
       "proposedFix",
       "broken-citation",
     ],

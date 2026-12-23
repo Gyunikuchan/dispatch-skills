@@ -18,14 +18,14 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
-  owedLite,
-  owedLiteRound,
-} from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
-import {
   appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  owedLite,
+  owedLiteRound,
+} from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
 import {
   clipBytes,
   SUMMARY_MAX_BYTES,
@@ -2407,6 +2407,9 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 
 // SECTION: owed lite round
 
+const boundPlanFile = (f: Fixture) =>
+  path.join(readManifest(f.session).repositoryRoot, "work.plan.md");
+
 const owedNow = (f: Fixture) => owedLiteRound(f.session, foldLedger(f.session));
 
 const reviewedText = (f: Fixture) =>
@@ -3149,7 +3152,7 @@ const recordFix = async (
 interface CodeRoundSeed {
   review?: string;
   generation?: number;
-  confirmationOnly?: boolean;
+  mode?: "full" | "confirmation";
   /** `false` leaves a pending round: round.json without findings. */
   finalized?: boolean;
   /** `false` leaves a round whose only slot failed. */
@@ -3168,7 +3171,7 @@ const seedCodeRound = (
   {
     review = CODE_REVIEW,
     generation = 1,
-    confirmationOnly = false,
+    mode = "full",
     finalized = true,
     done = true,
     startSeq = 0,
@@ -3202,19 +3205,19 @@ const seedCodeRound = (
         generation,
         cap: 3,
         roster: [],
-        scope: confirmationOnly ? "Confirmation round" : "Full review",
+        scope: mode === "full" ? "Full review" : "Confirmation round",
         startSeq,
         spec: {
           path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
           hash: "sha256:spec",
         },
         target,
-        ...(confirmationOnly && { confirmationOnly: true }),
+        mode,
       })
     );
   }
 
-  if (!confirmationOnly) {
+  if (mode === "full") {
     fs.writeFileSync(
       path.join(slots, "reviewer.json"),
       JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
@@ -3253,7 +3256,7 @@ test("owed lite code: a fix of the reviewed round is owed until a note lands, an
     await recordFix(f, SHA("e"), {});
     assert.deepEqual(owedCode(f), CODE_OWED);
 
-    seedCodeRound(f, 2, { confirmationOnly: true });
+    seedCodeRound(f, 2, { mode: "confirmation" });
     assert.deepEqual(owedCode(f), CODE_OWED);
 
     // A bare note, a malformed list, an unrecorded commit and a note of the other kind clear nothing.
@@ -3379,6 +3382,7 @@ test("owed lite: code debt comes first, else the bound plan or design round with
     withoutNextRound(f);
     assert.deepEqual(owedCode(f), {
       owed: { kind: "plan", review: "plan-work.plan", round: 1 },
+      artifact: boundPlanFile(f),
     });
 
     await openIntegration(f);
@@ -4866,6 +4870,7 @@ test("owed lite round: a stored note with unfilled placeholders leaves the debt 
     assert.deepEqual(owedNow(f), owed, "the unfilled note clears nothing");
     assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {
       owed: { ...owed.owed, kind: "plan" },
+      artifact: boundPlanFile(f),
     });
 
     await assert.rejects(

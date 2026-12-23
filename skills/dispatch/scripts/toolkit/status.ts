@@ -7,7 +7,6 @@ import type { PhasePolicy } from "../policy/roster.ts";
 import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import {
-  applicableReviewIds,
   boundRejections,
   loadRejections,
   pendingRejectionWarnings,
@@ -48,16 +47,6 @@ import {
   REPLIES_DIR,
   replyName,
 } from "./fanout/state.ts";
-import {
-  admission,
-  contentReports,
-  closingNotesFor,
-  rerunNotesFor,
-  coversReport,
-} from "./findings.ts";
-import type { ReviewBudget } from "./findings.ts";
-import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
-import type { OwedRound } from "./fix-review-lite.ts";
 import { gitOk, treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
@@ -91,6 +80,8 @@ import {
   levelGate,
   recordedLevel,
 } from "./ledger.ts";
+import { owedLite, owedLiteRound } from "./lite-debt.ts";
+import type { OwedRound } from "./lite-debt.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
@@ -102,15 +93,15 @@ import {
 } from "./proof-view.ts";
 import { latest, openEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { openRepositoryReports } from "./repository-reports.ts";
+import { admission } from "./review-admission.ts";
+import type { ReviewBudget } from "./review-admission.ts";
+import { applicableReviewIds } from "./review-binding.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   entriesOrEmpty,
   isFinalizedFindings,
-  isFindingsFile,
   isRecoveryRound,
-  isWholeTargetRound,
-  listRounds,
-  readRound,
   isSlotOutcome,
   recoveryTargetHash,
   reviewDirectory,
@@ -123,6 +114,8 @@ import {
   roundMoved,
   reviewRulingSnapshot,
   reviewRoundEntries,
+  savedRounds,
+  valueOrRefuse,
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 import { writerReportFile, writerStates } from "./writers.ts";
@@ -522,173 +515,23 @@ export const statusReport = async (
   const late = opening && lateFixView(fold, opening.seq);
 
   // Advisory and recomputed from the latest ledger by the launch admission policy; it opens and grants nothing.
-  const root = reviewRoot(session);
   const reviews: Record<string, ReviewBudget> = {};
 
-  const openRepositoryChanges: {
-    review: string;
-    round: number;
-    reportSeq: number;
-    repositoryChanges?: unknown;
-    repositoryCheck?: unknown;
-    rerunPending?: true;
-  }[] = [];
+  const names = entriesOrEmpty(reviewRoot(session))
+    .flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+    .toSorted();
 
-  const names = entriesOrEmpty(root).flatMap((entry) =>
-    entry.isDirectory() ? [entry.name] : []
-  );
-
-  for (const review of names.toSorted()) {
-    const { budget, rounds } = admission(session, fold, review, 0);
+  for (const review of names) {
+    const { budget, rounds } = admission(session, fold, review);
 
     if (rounds) {
       reviews[review] = budget;
     }
-
-    const reviewDir = path.join(root, review);
-
-    // A corrupt round.json opens no rerun; other read errors surface.
-    const readRoundMeta = (round: number) => {
-      try {
-        return readRound(reviewRoundDirectory(reviewDir, round)) ?? undefined;
-      } catch (error) {
-        if (error instanceof ToolError && error.reason === "review-corrupt") {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the parsed and corrupt branches.
-          return undefined;
-        }
-
-        throw error;
-      }
-    };
-
-    for (const { number: round } of listRounds(reviewDir)) {
-      // Every content report carries its own identity; covered reports drop
-      // out before the merge, so one map accumulates every unacknowledged
-      // attempt and generation together with the finalized findings report.
-      const contents = contentReports(session, review, round);
-
-      if (!contents.length) {
-        continue;
-      }
-
-      const covered = (seq: number) =>
-        closingNotesFor(fold, review, round).some((note) =>
-          coversReport(note, seq)
-        );
-
-      const satisfiedFor = (seq: number) => {
-        if (
-          !rerunNotesFor(fold, review, round).some(
-            (note) => note.reportSeq === seq
-          )
-        ) {
-          return false;
-        }
-
-        if (
-          !fs.existsSync(
-            reviewFindingsFile(reviewRoundDirectory(reviewDir, round + 1))
-          )
-        ) {
-          return false;
-        }
-
-        const opened = readRoundMeta(round + 1);
-
-        const required = readRoundMeta(round)
-          ?.roster.filter((slot) => !slot.reserve)
-          .map((slot) => slot.slot);
-
-        return (
-          opened !== undefined &&
-          required !== undefined &&
-          isWholeTargetRound(opened) &&
-          opened.startSeq >=
-            Math.max(
-              ...rerunNotesFor(fold, review, round)
-                .filter((note) => note.reportSeq === seq)
-                .map((note) => note.seq)
-            ) &&
-          required.every((target) =>
-            opened.roster.some((slot) => !slot.reserve && slot.slot === target)
-          )
-        );
-      };
-
-      const uncovered = contents.filter(
-        (report) => !covered(report.seq) && !satisfiedFor(report.seq)
-      );
-
-      if (!uncovered.length) {
-        continue;
-      }
-
-      const pathsByCwd = new Map<string, Set<string>>();
-
-      for (const report of uncovered) {
-        if (!Array.isArray(report.repositoryChanges)) {
-          continue;
-        }
-
-        // SAFETY: the Array.isArray guard above narrows repositoryChanges to an array; the assertion only names the element fields validated below.
-        for (const change of report.repositoryChanges as {
-          cwd?: unknown;
-          paths?: unknown;
-        }[]) {
-          if (
-            typeof change?.cwd !== "string" ||
-            !Array.isArray(change?.paths)
-          ) {
-            continue;
-          }
-
-          const paths = pathsByCwd.get(change.cwd) ?? new Set<string>();
-
-          for (const file of change.paths) {
-            if (typeof file === "string") {
-              paths.add(file);
-            }
-          }
-
-          pathsByCwd.set(change.cwd, paths);
-        }
-      }
-
-      const check = uncovered.findLast(
-        (report) => report.repositoryCheck
-      )?.repositoryCheck;
-
-      const reportSeq = Math.max(...uncovered.map((report) => report.seq));
-
-      // A rerun decision binds only its covered report, and only while round
-      // r+1 is unfinalized: past that window the report stays open for a
-      // repository-changes note, with no lingering rerunPending.
-      const nextOpen = !fs.existsSync(
-        reviewFindingsFile(reviewRoundDirectory(reviewDir, round + 1))
-      );
-
-      const covering =
-        nextOpen &&
-        rerunNotesFor(fold, review, round).some(
-          (note) => note.reportSeq === reportSeq
-        );
-
-      const rerunPending = covering ? { rerunPending: true as const } : {};
-      openRepositoryChanges.push({
-        review,
-        round,
-        reportSeq,
-        ...(pathsByCwd.size && {
-          repositoryChanges: [...pathsByCwd].map(([cwd, paths]) => ({
-            cwd,
-            paths: [...paths].toSorted(),
-          })),
-        }),
-        ...(Boolean(check) && { repositoryCheck: check }),
-        ...rerunPending,
-      });
-    }
   }
+
+  const openRepositoryChanges = names.flatMap((review) =>
+    openRepositoryReports(session, fold, review)
+  );
 
   const derived = await deriveStatusSections(
     session,
@@ -1221,20 +1064,15 @@ const designReview = (
   const directory = reviewDirectory(session, review);
 
   try {
-    const rounds = listRounds(directory, "canonical").flatMap(({ number }) => {
-      const roundDir = reviewRoundDirectory(directory, number);
-      const metadata = readRound(roundDir);
+    const rounds = savedRounds(directory).flatMap((saved) => {
+      const metadata = valueOrRefuse(saved.round);
 
       return metadata !== null && isRecord(metadata.spec) && applies(metadata)
         ? [
             {
-              roundDir,
+              roundDir: saved.dir,
               metadata,
-              findings: readOptional(
-                session,
-                reviewPointer(session, reviewFindingsFile(roundDir)),
-                isFindingsFile
-              ),
+              findings: valueOrRefuse(saved.findings),
             },
           ]
         : [];
@@ -1639,7 +1477,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     const numbers =
       directory !== undefined && directory !== ""
-        ? reviewRoundEntries(fs.readdirSync(directory), "canonical").map(
+        ? reviewRoundEntries(fs.readdirSync(directory)).map(
             (entry) => entry.number
           )
         : [];
@@ -1762,7 +1600,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-    const { budget } = admission(session, fold, REVIEW, saved.cap);
+    const { budget } = admission(session, fold, REVIEW);
 
     if (budget.coverage?.state === "unreadable") {
       return result("state-unreadable");

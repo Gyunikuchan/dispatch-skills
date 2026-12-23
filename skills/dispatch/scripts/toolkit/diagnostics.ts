@@ -81,7 +81,7 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { isOmittedRating } from "./domain/severity.ts";
+import { isOmittedRating, latestRuling } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
@@ -99,14 +99,13 @@ import {
   isRoundFile,
   isSlotOutcome,
   readStored,
-  readStoredJson,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewRoundDirectory,
   reviewSlotsDirectory,
   scanReviews,
 } from "./review-state.ts";
-import type { ReviewRound, StoredJson } from "./review-state.ts";
+import type { ReviewRound, Stored } from "./review-state.ts";
 import { launches } from "./writers.ts";
 
 // oxlint-disable-next-line eslint/complexity -- responder/model fallback chain spans slot state, roster entry, and configured model.
@@ -220,9 +219,7 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   const rulings = rowsOf(fold, "ruling");
 
   const rulingOf = (id: string) =>
-    rulings.findLast(
-      (record) => record.data.subject === reviewSubject(round.review, id)
-    )?.data.ruling;
+    latestRuling(rulings, round.review, id)?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
@@ -1987,7 +1984,7 @@ export const sessionFacts = (
   };
 
   // A missing file reads as null, which no stored-shape guard accepts.
-  const counted = (stored: StoredJson) => {
+  const counted = (stored: Stored<unknown>) => {
     if (stored.state === "ok") {
       return stored.value;
     }
@@ -2877,17 +2874,13 @@ export const retroWarning = (session: string) => {
       continue;
     }
 
-    let result: { kind?: unknown } | null;
+    const result = readStored(path.join(results, entry.name));
 
-    try {
-      result = readStoredJson<{ kind?: unknown }>(
-        path.join(results, entry.name)
-      );
-    } catch {
-      continue;
-    }
-
-    if (result?.kind === "map") {
+    if (
+      result.state === "ok" &&
+      isRecord(result.value) &&
+      result.value["kind"] === "map"
+    ) {
       return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
     }
   }

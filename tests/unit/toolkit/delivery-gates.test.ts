@@ -236,7 +236,7 @@ interface RoundSeed {
   outcome?: "done" | "failed";
   /** A round that reached no findings file: a reviewer still owes its reply. */
   unfinalized?: true;
-  confirmationOnly?: true;
+  mode?: "confirmation";
   base?: string;
   requests?: object[];
   confirmations?: object[];
@@ -330,20 +330,20 @@ const build = async (plan = PLAN) => {
       cap: 3,
       level: "low",
       startSeq: foldLedger(f.session).lastSeq,
-      scope: seed.confirmationOnly
+      scope: seed.mode
         ? `Re-review round ${seed.n} (confirmation-only)`
         : "Full review",
       spec,
       artifacts: hashes,
       target: { base: seed.base ?? BASE, head: seed.head },
       roster: ROSTER,
-      ...(seed.confirmationOnly && { confirmationOnly: true }),
+      mode: seed.mode ?? "full",
       ...(seed.requests && { requests: seed.requests }),
     });
 
     const failed = seed.outcome === "failed";
 
-    if (seed.confirmationOnly !== true) {
+    if (seed.mode !== "confirmation") {
       put(
         path.join(dir, "gen-1/slots", `${SLOT}.json`),
         failed
@@ -893,7 +893,7 @@ test("an accepted MUST that a confirmation-only round re-reports blocks", async 
     s.round({
       n: 3,
       head: FIX,
-      confirmationOnly: true,
+      mode: "confirmation",
       findings: [should("R3-F001", { recurrence: { of: "R1-F001" } })],
     });
     await s.verify();
@@ -1041,7 +1041,7 @@ test("a MUST rejection blocks until the reviewer confirms it, and a confirmed on
     s.round({
       n: 2,
       head: REVIEWED,
-      confirmationOnly: true,
+      mode: "confirmation",
       requests: [request],
       confirmations: [
         {

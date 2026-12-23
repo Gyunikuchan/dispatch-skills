@@ -180,14 +180,14 @@ describe("currentSeverity", () => {
 describe("findingRulings", () => {
   test("selects the rulings of one finding of one review in ledger order", () => {
     const rows = [
-      { kind: "ruling", data: { subject: "review:plan-a:R1-F001", n: 1 } },
-      { kind: "note", data: { subject: "review:plan-a:R1-F001", n: 2 } },
-      { kind: "ruling", data: { subject: "review:plan-a:R1-F002", n: 3 } },
-      { kind: "ruling", data: { subject: "review:plan-a:R1-F001", n: 4 } },
+      { kind: "ruling", seq: 1, data: { subject: "review:plan-a:R1-F001" } },
+      { kind: "note", seq: 2, data: { subject: "review:plan-a:R1-F001" } },
+      { kind: "ruling", seq: 3, data: { subject: "review:plan-a:R1-F002" } },
+      { kind: "ruling", seq: 4, data: { subject: "review:plan-a:R1-F001" } },
     ];
 
     assert.deepEqual(
-      findingRulings(rows, "plan-a", "R1-F001").map(({ data }) => data.n),
+      findingRulings(rows, "plan-a", "R1-F001").map(({ seq }) => seq),
       [1, 4]
     );
   });

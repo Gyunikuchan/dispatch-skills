@@ -8,10 +8,11 @@ import { statePath } from "../lib/session-paths.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
-import { parsePlan, selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
+import { sectionBodies } from "./domain/markdown-structure.ts";
+import { selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import { git, gitOk, gitPaths, withTempIndex } from "./git.ts";
+import { diffPaths, git, gitOk, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import {
@@ -22,7 +23,7 @@ import {
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
-import { artifactSections } from "./prompts.ts";
+import { loadPlan, requireBoundPlan } from "./plan-view.ts";
 import { latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
@@ -146,7 +147,11 @@ export const resolveSpec = (
 };
 
 /** The commit that `ref` names, else `invalid-input` that lists the accepted code targets. */
-const resolveRevision = async (deps: GitDeps, cwd: string, ref: string) => {
+export const resolveRevision = async (
+  deps: GitDeps,
+  cwd: string,
+  ref: string
+) => {
   const result = await git(deps, cwd, [
     "rev-parse",
     "--verify",
@@ -240,7 +245,7 @@ export const captureReviewTarget = async (
 
   const intent =
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty Intent section falls back to the default review text.
-    artifactSections(specText).get("Intent & Problem") ||
+    sectionBodies(specText).get("Intent & Problem") ||
     "Review the selected changes.";
 
   if (kind !== "code") {
@@ -266,14 +271,7 @@ export const captureReviewTarget = async (
   const revision = async (ref: string) => await resolveRevision(deps, cwd, ref);
 
   if (target === "integration") {
-    if (bind?.data.plan === undefined) {
-      throw new ToolError(
-        4,
-        "lint-errors",
-        "Review of integration needs a bound plan"
-      );
-    }
-
+    requireBoundPlan(current, "Review of integration needs a bound plan");
     const integration = integrationRecord(current);
 
     const tasks = integratedTasks(current);
@@ -301,13 +299,10 @@ export const captureReviewTarget = async (
       summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
     }
   } else if (target === "task") {
-    if (bind?.data.plan === undefined) {
-      throw new ToolError(
-        4,
-        "lint-errors",
-        "Review of a task needs a bound plan"
-      );
-    }
+    const planPath = requireBoundPlan(
+      current,
+      "Review of a task needs a bound plan"
+    );
 
     const launch = launches(current, requested).findLast(
       (entry) => entry.finished
@@ -324,22 +319,16 @@ export const captureReviewTarget = async (
     base = launch.record.data.base.commit;
     head = launch.finished.data.candidate;
 
-    const planPath = path.resolve(manifest.repositoryRoot, bind.data.plan);
-
-    const planText = fs.readFileSync(planPath, "utf-8");
-    const plan = parsePlan(planText);
-
-    if (!plan.ok) {
-      throw new ToolError(4, "lint-errors", JSON.stringify(plan.defects));
-    }
-
-    const brief = selectTaskBrief(plan.plan, requested);
+    const brief = selectTaskBrief(loadPlan(current, manifest), requested);
 
     if (!brief) {
       throw new ToolError(1, "invalid-input", `Unknown task ${requested}`);
     }
 
-    summary = taskMarkdown(planText, brief);
+    summary = taskMarkdown(
+      fs.readFileSync(path.resolve(manifest.repositoryRoot, planPath), "utf-8"),
+      brief
+    );
   } else {
     if (target === "worktree") {
       ({ base, head } = await worktreeSnapshot(deps, cwd, session));
@@ -385,13 +374,10 @@ export const captureReviewTarget = async (
     summary = `Changes ${base.slice(0, 12)}..${head.slice(0, 12)}`;
   }
 
-  const changed = await gitPaths(deps, manifest.repositoryRoot, [
-    "diff",
-    "--name-only",
-    "-z",
-    base,
-    head,
-  ]);
+  const changed = await diffPaths(deps, manifest.repositoryRoot, {
+    from: base,
+    to: head,
+  });
 
   if (!changed.length) {
     throw new ToolError(
