@@ -6,7 +6,7 @@ import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 type Realpath = (file: string) => string;
 
 /** The canonical repository-relative path, or why the path cannot name a repository file. */
-export type BindPath = { path: string } | { reason: string };
+type BindPath = { path: string } | { reason: string };
 
 // A root, drive or UNC form decides how every path is parsed, so a Windows path on a POSIX root refuses instead of misparsing.
 const WINDOWS_ROOT = /^(?:[A-Za-z]:|[\\/]{2})/u;

@@ -606,7 +606,6 @@ const deliverOnce = async (
 
   const outcome = await withLockFile(
     lock,
-    "worktree deliver",
     deps,
     DELIVER_LOCK_WAIT_MS,
     async () => {
