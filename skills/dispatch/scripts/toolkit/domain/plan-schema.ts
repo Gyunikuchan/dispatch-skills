@@ -55,7 +55,7 @@ const PARENT_VALUE = new RegExp(
   "u"
 );
 
-const PLAN_SEVERITIES = {
+export const PLAN_SEVERITIES = {
   "missing-success-criteria": "defect",
   "proposed-changes": "defect",
   "change-heading": "defect",

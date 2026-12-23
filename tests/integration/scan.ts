@@ -10,6 +10,18 @@ import { createScanner } from "typescript/ast/scanner";
 /** Absolute path of the shipped repository root. */
 export const OVERLAY_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
+/** The text of one repository file, with LF line ends. */
+export const readOverlay = (file: string) =>
+  fs
+    .readFileSync(path.join(OVERLAY_ROOT, file), "utf-8")
+    .replaceAll("\r\n", "\n");
+
+/** The Markdown files under a repository directory, as repository paths. */
+export const markdownFiles = (dir: string) =>
+  fs
+    .globSync("**/*.md", { cwd: path.join(OVERLAY_ROOT, dir) })
+    .map((file) => path.posix.join(dir, file.replaceAll("\\", "/")));
+
 /** One overlay file: `path` is relative to the repository root with forward slashes. */
 export interface FileEntry {
   path: string;
