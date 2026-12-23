@@ -13,7 +13,7 @@ import type { HostWindow, PhaseMilestone } from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, callKeyOf, readCaptures } from "./capture-store.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
-import type { HostReadLog } from "./diagnostics-hosts.ts";
+import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
 import { withNativeSpans, launchesOf } from "./diagnostics-launches.ts";
 import type { ReviewedRound } from "./diagnostics-rounds.ts";
@@ -152,7 +152,7 @@ const captureSpanOf = (
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
 export interface HostRenderContext {
   manifest: HandlerContext["manifest"];
-  deps: CliDeps;
+  deps: HostPorts;
   envOnly?: true;
   /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows?: readonly HostWindow[];
@@ -542,7 +542,7 @@ export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
-  host?: HostRenderContext,
+  host?: HostRenderContext & { deps: Pick<CliDeps, "skillRoot"> },
   siblings: readonly RunRead[] = []
 ): DiagnosticsWritten | undefined => {
   try {

@@ -29,6 +29,7 @@ import {
 } from "../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
+import { findClaudeTranscript } from "../skills/dispatch/scripts/lib/usage/claude.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
 import { readCaptures } from "../skills/dispatch/scripts/toolkit/capture-store.ts";
@@ -47,7 +48,6 @@ import {
 import { billedTokens } from "../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { pricedRunsOf } from "../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
-import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
 import { orchestratorFor } from "../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
 import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";
@@ -140,6 +140,8 @@ export interface SideResult {
   rounds: { total: number; byReview: Record<string, number> };
   perRound: PerRound[];
   hostTokens?: number;
+  /** Totals that miss some of their evidence; `unavailable` holds the reasons. */
+  partial: { calls: boolean; hostTokens: boolean };
   denials: Denials;
   cost: {
     low: number;
@@ -189,10 +191,6 @@ const readErrorReason = (error: unknown) =>
   `read-error:${nodeErrorCode(error) ?? "EUNKNOWN"}`;
 
 const roundKey = (review: string, round: number) => `${review}\u0000${round}`;
-
-// NOTE: these prefixes are the contract between measureSide and the markdown flags; renderComparison matches on them.
-const CALLS_PARTIAL = "perRound calls partial:";
-const HOST_TOKENS_PARTIAL = "hostTokens partial:";
 
 // SECTION: Input
 
@@ -839,27 +837,6 @@ const hostTokensOf = (host: HostUsageFacts) =>
 
 const zeroCounts = () => ({ config: 0, hook: 0, other: 0 });
 
-/** Same location rule as the Claude usage reader: the newest `<projects>/<dir>/<id>.jsonl`. */
-const claudeTranscript = (
-  hostId: string,
-  env: NodeJS.ProcessEnv,
-  home: string
-) => {
-  const root = path.join(
-    USAGE_ADAPTERS.claude.storeRoot(home, (name) => env[name]),
-    "projects"
-  );
-
-  const candidates = listDir(root).flatMap((dir) => {
-    const file = path.join(root, dir, `${hostId}.jsonl`);
-    const stat = statOrNull(file);
-
-    return stat?.isFile() === true ? [{ file, mtimeMs: stat.mtimeMs }] : [];
-  });
-
-  return candidates.toSorted((a, b) => b.mtimeMs - a.mtimeMs)[0]?.file ?? null;
-};
-
 const subagentTranscripts = (dir: string) =>
   listDir(dir)
     .filter((name) => name.endsWith(".jsonl"))
@@ -896,11 +873,25 @@ const denialsOf = (
   }
 
   try {
-    const transcript = claudeTranscript(hostId, context.env, context.home);
+    const found = findClaudeTranscript(
+      {
+        sessionId: hostId,
+        home: context.home,
+        env: (name) => context.env[name],
+      },
+      nodeHostUsageFs
+    );
 
-    if (transcript === null) {
-      return { unavailable: "host transcript missing" };
+    if ("unavailable" in found) {
+      return {
+        unavailable:
+          found.unavailable === "host id file missing"
+            ? "host transcript missing"
+            : found.unavailable,
+      };
     }
+
+    const transcript = found.file;
 
     const headline = zeroCounts();
     const inWindow = zeroCounts();
@@ -944,24 +935,6 @@ const denialsOf = (
 
 // SECTION: Measurement
 
-// NOTE: sessionFacts reads only orchestrator, env, clock and hostUsageFs here; any other runtime use fails loudly.
-const unused = (): never => {
-  throw new Error("measure-runs has no CLI runtime");
-};
-
-const UNUSED_CLI_DEPS = {
-  delegate: unused,
-  modes: unused,
-  liveness: {},
-  run: unused,
-  stdout: unused,
-  sleep: unused,
-  isAlive: unused,
-  pid: 0,
-  host: "",
-  skillRoot: "",
-} satisfies Partial<CliDeps>;
-
 const loadPricer = (pricing: { path: string; text: string }) => {
   let table: unknown;
 
@@ -1004,8 +977,7 @@ const measureSide = (
   const fold = foldOf(folder, unavailable);
   const env = hostEnvOf(options, side.host, nativeId);
 
-  const deps: CliDeps = {
-    ...UNUSED_CLI_DEPS,
+  const deps = {
     orchestrator: orchestratorFor(side.host),
     env,
     clock: () => endMs,
@@ -1083,7 +1055,7 @@ const measureSide = (
   const hostRoleNotes = Object.keys(host.notes?.host ?? {}).toSorted();
 
   if (hostRoleNotes.length) {
-    unavailable.push(`${HOST_TOKENS_PARTIAL} ${hostRoleNotes.join(", ")}`);
+    unavailable.push(`hostTokens partial: ${hostRoleNotes.join(", ")}`);
   }
 
   if (!total.priced) {
@@ -1127,8 +1099,8 @@ const measureSide = (
 
   if (partialCaptures > 0) {
     unavailable.push(
-      `${CALLS_PARTIAL} captures partial (${partialCaptures})`,
-      `${HOST_TOKENS_PARTIAL} captures partial (${partialCaptures})`
+      `perRound calls partial: captures partial (${partialCaptures})`,
+      `hostTokens partial: captures partial (${partialCaptures})`
     );
   }
 
@@ -1216,6 +1188,10 @@ const measureSide = (
     },
     rounds: { total: rows.length, byReview },
     perRound,
+    partial: {
+      calls: partialCaptures > 0,
+      hostTokens: hostRoleNotes.length + partialCaptures > 0,
+    },
     denials,
     cost: {
       ...costRangeOf(total),
@@ -1360,7 +1336,7 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
   if (
     sides.some(
       (side) =>
-        flagged(side, CALLS_PARTIAL) ||
+        side.partial.calls ||
         side.perRound.some((row) => row.calls === undefined)
     )
   ) {
@@ -1434,9 +1410,6 @@ export const measureRuns = (input: PairsFile, options: MeasureOptions) => {
 
 const withPartial = (text: string, partial: boolean) =>
   partial ? `${text} (partial)` : text;
-
-const flagged = (side: SideResult, prefix: string) =>
-  side.unavailable.some((entry) => entry.startsWith(prefix));
 
 const sumOf = (values: (number | undefined)[]) =>
   values.length === 0 || values.some((value) => value === undefined)
@@ -1520,13 +1493,13 @@ export const renderComparison = (comparison: Comparison) => {
       metric("Calls in rounds", (side) =>
         withPartial(
           sumOf(side.perRound.map((row) => row.calls)),
-          flagged(side, CALLS_PARTIAL)
+          side.partial.calls
         )
       ),
       metric("Host tokens in rounds", (side) =>
         withPartial(
           sumOf(side.perRound.map((row) => row.hostTokens)),
-          flagged(side, HOST_TOKENS_PARTIAL)
+          side.partial.hostTokens
         )
       ),
       metric("Denials (config / hook / other)", denialText),

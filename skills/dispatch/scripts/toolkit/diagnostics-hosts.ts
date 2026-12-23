@@ -31,10 +31,16 @@ import { mergeModelUsage, billedTokens } from "./domain/usage-math.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
+/** What a report reads of the process that renders it. */
+export type HostPorts = Pick<
+  CliDeps,
+  "orchestrator" | "env" | "clock" | "hostUsageFs"
+>;
+
 type HostInput = Parameters<typeof readHostRaw>[1];
 
 const hostUsageInput = (
-  deps: CliDeps,
+  deps: HostPorts,
   input: Omit<HostInput, "home" | "env">
 ): HostInput => {
   const home =
@@ -276,7 +282,7 @@ const readLogOf = (
 
 /** What one run asks of its host sessions. */
 interface HostRun {
-  deps: CliDeps;
+  deps: HostPorts;
   startMs: number;
   stages: readonly Milestone[];
   phases: readonly PhaseMilestone[];

@@ -1177,6 +1177,8 @@ test("a corrupt capture marks cost partial and calls and host tokens partial in 
     assert.equal(side.cost.priced, true);
     assert.equal(side.cost.partial, true);
     assert.ok(side.cost.reasons.includes("captures partial"));
+    assert.deepEqual(side.partial, { calls: true, hostTokens: true });
+
     assert.ok(
       side.unavailable.includes("perRound calls partial: captures partial (1)")
     );
@@ -1204,6 +1206,7 @@ test("an unparsed host transcript line marks host tokens partial in the entry an
       "not json",
     ]);
     const side = measureOne(fx, { session, host: "claude" });
+    assert.deepEqual(side.partial, { calls: false, hostTokens: true });
     assert.ok(side.unavailable.includes("hostTokens partial: unparsed lines"));
     const out = path.join(fx.root, "out");
     assert.equal(runSingleSide(fx, session, out).code, 0);
@@ -1320,10 +1323,7 @@ test("a subagent-only note leaves host tokens unflagged while cost stays partial
     const side = measureOne(fx, { session, host: "claude" });
     assert.equal(side.cost.partial, true);
     assert.ok(side.cost.reasons.includes("unparsed lines"));
-    assert.equal(
-      side.unavailable.some((entry) => entry.startsWith("hostTokens partial:")),
-      false
-    );
+    assert.deepEqual(side.partial, { calls: false, hostTokens: false });
     const out = path.join(fx.root, "out");
     assert.equal(runSingleSide(fx, session, out).code, 0);
     assert.match(
@@ -1347,12 +1347,12 @@ test("comparison and report reject the same malformed host model attribution", (
     ]);
     const side = measureOne(fx, { session, host: "claude" });
 
-    const deps = cliDeps({
+    const deps = {
       orchestrator: orchestratorFor("claude"),
       clock: () => end,
       env: { ...fx.env, CLAUDE_CODE_SESSION_ID: "host-1" },
       hostUsageFs: nodeHostUsageFs,
-    });
+    };
 
     const run = sessionFacts(session, foldLedger(session), "measured", {
       manifest: readManifest(session),
