@@ -426,7 +426,7 @@ describe("writer brief", () => {
         const result = await f.call();
         assert.equal(result.exit, 0, JSON.stringify(result.output));
         // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        const brief = fs.readFileSync(result.value.path, "utf-8");
+        const brief = fs.readFileSync(result.value.briefPath, "utf-8");
 
         const addresses = {
           spec: /Governing spec: `(?<g3>[^`]+)`/u.exec(brief)?.[1],
@@ -565,13 +565,13 @@ describe("writer brief", () => {
       assert.equal(result.exit, 0);
       assert.equal(
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        result.value.path,
+        result.value.briefPath,
         path.join(f.session, ".state", "briefs", "T1-1.md")
       );
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.ok(result.output.summary.includes(result.value.path));
+      assert.ok(result.output.summary.includes(result.value.briefPath));
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(result.value.path, "utf-8");
+      const brief = fs.readFileSync(result.value.briefPath, "utf-8");
       const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
       assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
       assert.ok(!brief.includes("quality-bar.md"));
@@ -691,7 +691,7 @@ describe("writer brief", () => {
 
       const brief = fs.readFileSync(
         // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        result.value.path,
+        result.value.briefPath,
         "utf-8"
       );
 
@@ -776,7 +776,7 @@ const scenario = async (plan: string, spec: string, design = false) => {
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    return fs.readFileSync(result.value.path, "utf-8");
+    return fs.readFileSync(result.value.briefPath, "utf-8");
   };
 
   const restore = () => {
@@ -957,7 +957,7 @@ test("writer brief keeps the task behaviour and criterion line of collapsed plan
 
     const collapsedBrief = fs.readFileSync(
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      collapsedRendered.value.path,
+      collapsedRendered.value.briefPath,
       "utf-8"
     );
 
@@ -1059,7 +1059,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       assert.equal(result.exit, 0, JSON.stringify(f.lines));
 
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion
-      return fs.readFileSync(narrow(result.value.path, text), "utf-8");
+      return fs.readFileSync(narrow(result.value.briefPath, text), "utf-8");
     };
 
     // Each entry holds the reply-list text that the request follows, once per reply list; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
@@ -3241,7 +3241,7 @@ test("brief results name the host model and effort", async () => {
     f.deps.skillRoot = skill;
 
     const writerCheck = withFields({
-      path: text,
+      briefPath: text,
       launch: numeric,
       model: anything,
       effort: anything,
@@ -3942,7 +3942,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
     const result = await f.call();
     assert.equal(result.exit, 0);
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const brief = fs.readFileSync(result.value.path, "utf-8");
+    const brief = fs.readFileSync(result.value.briefPath, "utf-8");
     assert.match(brief, /## Fenced Heading Two/u);
     assert.match(brief, /### Fenced Heading Three/u);
     assert.match(brief, /#### \[NEW\] src\/first\.ts/u);
@@ -4030,7 +4030,7 @@ test("writer and test-cleanup briefs state the Git-write rule, and a cleanup bri
     const writerResult = await f.call();
     assert.equal(writerResult.exit, 0);
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const writerBrief = fs.readFileSync(writerResult.value.path, "utf-8");
+    const writerBrief = fs.readFileSync(writerResult.value.briefPath, "utf-8");
 
     const cleanupValues = path.join(f.session, "cleanup-rules-values.json");
     fs.writeFileSync(

@@ -30,6 +30,7 @@ import {
 // The fields this run reads from toolkit result files.
 const replyGuard = withFields({
   path: optional(text),
+  briefPath: optional(text),
   source: optional(text),
   from: optional(text),
   ref: optional(text),
@@ -193,7 +194,7 @@ test("one caller commit through public entry preserves standalone review", async
 
     assert.ok(
       fs
-        .readFileSync(narrow(defined(brief.path), text), "utf-8")
+        .readFileSync(narrow(defined(brief.briefPath), text), "utf-8")
         .includes("src/a.ts")
     );
 

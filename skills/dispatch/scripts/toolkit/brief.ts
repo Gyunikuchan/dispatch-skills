@@ -352,7 +352,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const { warnings } = resolved;
 
   const value = {
-    path: file,
+    briefPath: file,
     task,
     launch: launch.launch,
     tier,
@@ -416,7 +416,7 @@ export const createWorktree = async (ctx: HandlerContext) => {
     ...rendered,
     value: {
       ...value,
-      briefPath: brief.path,
+      briefPath: brief.briefPath,
       brief,
       ...(lintWarnings && { lintWarnings }),
     },
