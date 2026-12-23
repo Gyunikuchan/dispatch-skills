@@ -29,7 +29,7 @@ interface LaunchValues {
   launchAs: string | null;
 }
 
-export const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
+const launchValues = (entry: LaunchEntry | undefined): LaunchValues =>
   entry
     ? {
         model: entry.models,
