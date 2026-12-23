@@ -19,9 +19,9 @@ import { clipBytes } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
 import {
   binding,
-  isPhase,
   latest,
   openEscalations,
+  recordedHead,
   rowsOf,
 } from "./records.ts";
 import type { BoundPaths, Fold, Hashes } from "./records.ts";
@@ -252,7 +252,7 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
       return launch &&
         !isStale(fold, launch.record, taskSection(plan, task)) &&
         !editedSince(launch.record.data.base.seq, task)
-        ? [{ task, finished: present(launch.finished, "finished record").seq }]
+        ? [{ task, finished: launch.finished.seq }]
         : [];
     })
     .toSorted(
@@ -261,18 +261,13 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
     );
 };
 
-/** Whether `checked` proves the live tree: every plan check has a pass there or a waiver by name, and the pass is later than the last landed task and any fix or test cleanup after it. A plan with no command, or no landed task, needs no proof. */
+/** Whether `checked` proves the live tree: every plan check has a pass there or a waiver by name, and the pass is later than the last record of an integration commit. A plan with no command, or no landed task, needs no proof. */
 const landedTreeProven = (
   fold: Fold,
-  openedSeq: number,
   checks: readonly string[],
   checked: unknown
 ) => {
-  const lastDone = fold.records.findLast(
-    (record) => record.seq > openedSeq && isPhase(record, "integrate", "done")
-  );
-
-  if (!lastDone || checks.length === 0) {
+  if (checks.length === 0 || rowsOf(fold, "integrate", "done").length === 0) {
     return true;
   }
 
@@ -282,10 +277,11 @@ const landedTreeProven = (
     return false;
   }
 
-  const lastFix = fold.records.findLast(
-    (record) =>
-      record.seq > lastDone.seq &&
-      isPhase(record, "integrate", "fix", "test-cleanup")
+  const lastCommit = present(
+    rowsOf(fold, "integrate").findLast(
+      (row) => recordedHead(row) !== undefined
+    ),
+    "the record of the last integration commit"
   );
 
   const { missing, passed } = commandStates(fold, checks, {
@@ -294,8 +290,7 @@ const landedTreeProven = (
   });
 
   return (
-    missing.length === 0 &&
-    passed.every(({ seq }) => seq > (lastFix ?? lastDone).seq)
+    missing.length === 0 && passed.every(({ seq }) => seq > lastCommit.seq)
   );
 };
 
@@ -306,7 +301,7 @@ const landHint = (view: HintView, checked?: unknown) => {
   const plan = integration && loadPlan(fold, manifest);
 
   const next =
-    plan && landedTreeProven(fold, integration.seq, plan.checks, checked)
+    plan && landedTreeProven(fold, plan.checks, checked)
       ? landable(fold, plan)[0]
       : undefined;
 

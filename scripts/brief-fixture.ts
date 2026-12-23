@@ -302,6 +302,11 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
   fs.mkdirSync(roundDir, { recursive: true });
 
   writeJson(kit.state.reviewRoundFile(roundDir), {
+    round: 1,
+    generation: 1,
+    cap: 1,
+    roster: [],
+    mode: "full",
     artifactPath: planPath,
     spec: { path: specPath, hash: hashes.spec },
   });

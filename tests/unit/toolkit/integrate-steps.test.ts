@@ -18,6 +18,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { twoTasks } from "./helpers/land-fixture.ts";
@@ -39,7 +40,7 @@ const candidate = async (r: CheckRepo, task = "T1", content = "writer\n") => {
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
   const submitted = await r.run(["worktree", "land", task], undefined, {
-    handler: submit,
+    handler: taskStep(submit),
   });
 
   assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
@@ -61,7 +62,7 @@ const integrateStep = async (
       ...(ackStale === undefined ? [] : ["--ack-stale", ackStale]),
     ],
     hook,
-    { handler: integrate }
+    { handler: taskStep(integrate) }
   );
 
 const helperPlan = planSource.replace(

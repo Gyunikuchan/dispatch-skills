@@ -3,14 +3,13 @@ import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isPositiveInteger, isRecord } from "../lib/json.ts";
-import type { JsonObject } from "../lib/json.ts";
+import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
-import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { validSessionId } from "../lib/session.ts";
 import type { Underfill, RosterSlot } from "../policy/roster.ts";
+import type { FindingUnit } from "./domain/finding-units.ts";
 import {
   INTEGRATION_REVIEW,
   isGitObjectId,
@@ -93,21 +92,8 @@ export const reviewAttemptsFile = (generationDir: string) =>
 export const reviewerInputPath = (reviewDir: string, roundNumber: number) =>
   path.join(reviewDir, `round-${roundNumber}.input.md`);
 
-// Retries never overwrite an unacknowledged report: the first write of a generation lands in checkout-report.json and each later write in the next free checkout-report-<k>.json.
-export const checkoutReportFile = (generationDir: string, attempt: number) =>
-  path.join(
-    generationDir,
-    attempt === 1 ? "checkout-report.json" : `checkout-report-${attempt}.json`
-  );
-
-export const checkoutReportAttempt = (name: string) => {
-  const match = /^checkout-report(?:-(?<attempt>\d+))?\.json$/u.exec(name);
-
-  return match ? Number(match.groups?.["attempt"] ?? 1) : undefined;
-};
-
 export const reviewRoundNumber = (name: string) => {
-  const match = /^round-(?<cap1>\d+)$/u.exec(name);
+  const match = /^round-(?<cap1>[1-9]\d*)$/u.exec(name);
 
   return match ? Number(match[1]) : undefined;
 };
@@ -118,36 +104,17 @@ export const reviewGenerationNumber = (name: string) => {
   return match ? Number(match[1]) : undefined;
 };
 
-export const reviewRoundEntries = (
-  names: readonly string[],
-  format?: "canonical"
-) =>
+export const reviewRoundEntries = (names: readonly string[]) =>
   names
     .flatMap((name) => {
       const number = reviewRoundNumber(name);
 
-      if (
-        number === undefined ||
-        (format === "canonical" && !/^round-[1-9]\d*$/u.test(name))
-      ) {
-        return [];
-      }
-
-      return [{ name, number }];
+      return number === undefined ? [] : [{ name, number }];
     })
     .toSorted((left, right) => left.number - right.number);
 
 export const reviewPointer = (session: string, file: string) =>
   toPosixPath(path.relative(session, file));
-
-// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers instantiate T explicitly (readStoredJson<Round>); the parameter is load-bearing.
-export const readStoredJson = <T>(file: string) => {
-  const text = readTextIfPresent(file);
-
-  // SAFETY: file bytes are JSON parsed at the I/O boundary; callers instantiate T to the persisted schema they then validate.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic boundary reader; callers specify the persisted schema type
-  return text === null ? null : (JSON.parse(text) as T);
-};
 
 export type ReviewTarget = string | { base: string; head: string };
 
@@ -190,19 +157,18 @@ export interface RepositoryCheckState {
   reason: string;
 }
 
-export interface FindingUnit {
-  unit: string;
-  findings: string[];
-  hot: boolean;
-  hotStreak: number;
-  // An accepted MUST on the unit in the prior round drew a MUST again.
-  mustRecurrence?: true;
-  bytes?: number;
-  delta?: number;
-  growthStreak?: number;
+/** What a round's native voices left in the compared checkouts, or why nothing could compare them. */
+export interface RepositoryComparison {
+  repositoryChanges?: RepositoryChange[];
+  repositoryCheck?: RepositoryCheckState;
 }
 
-export interface FindingsValue {
+/** A comparison under its durable identity, the last ledger sequence before it was written; the notes that decide it name that sequence. */
+export interface RepositoryReport extends RepositoryComparison {
+  asOfSeq: number;
+}
+
+export interface FindingsValue extends RepositoryReport {
   review: string;
   round: number;
   cap: number;
@@ -220,8 +186,6 @@ export interface FindingsValue {
   wrapUps?: FanoutState["wrapUps"];
   // Reply parse notices, such as dropped unknown finding keys.
   warnings?: string[];
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
 }
 
 export interface ReviewSnapshot {
@@ -231,6 +195,20 @@ export interface ReviewSnapshot {
   target: ReviewTarget;
 }
 
+const ROUND_MODES = [
+  "full",
+  "rereview",
+  "narrowed",
+  "coverage",
+  "confirmation",
+] as const;
+
+/**
+ * What a round reviews. `full` and `coverage` review the whole target: the first round or a rerun with every slot, and a later round that closes failed slots.
+ * `rereview` and `narrowed` review the change since the previous round, with the full roster or one slot. `confirmation` re-asks only the source slots of pending MUST rejections and re-uses the previous target.
+ */
+export type RoundMode = (typeof ROUND_MODES)[number];
+
 export type Round = ReviewSnapshot & {
   round: number;
   generation: number;
@@ -238,19 +216,18 @@ export type Round = ReviewSnapshot & {
   level: Level;
   pins: string | null;
   roster: RosterSlot[];
+  mode: RoundMode;
+  /** The mode and its comparison as the reviewer reads them. */
   scope: string;
-  /** Set on a round that only re-asks the source slots about pending MUST rejections; it re-uses the previous target. */
-  confirmationOnly?: true;
   startSeq: number;
   underfill?: Underfill;
-  /** Set on a round that runs the narrowed roster; a confirmation-only round never carries it. */
-  narrowed?: true;
   contextMapPath?: string;
+  /** The slots of a coverage round: the open ones, or the full roster. */
   coverage?: "open" | "full";
   coverageUse?: "free" | "grant";
   interRound?: InterRound;
   requests?: readonly RejectionRequest[];
-  rulingSnapshot?: string;
+  rulingSnapshot: string;
 };
 
 export const sameReviewCapture = (
@@ -258,27 +235,24 @@ export const sameReviewCapture = (
   capture: ReviewSnapshot
 ) =>
   (round.artifactPath === undefined ||
-    round.artifactPath === "" ||
     round.artifactPath === capture.artifactPath) &&
   round.spec.hash === capture.spec.hash &&
   round.spec.path === capture.spec.path &&
   JSON.stringify(round.target) === JSON.stringify(capture.target) &&
   JSON.stringify(round.artifacts) === JSON.stringify(capture.artifacts);
 
-/** Whether the reviewed target, or the MUST rulings when `snapshot` is given, moved since the round started; a round saved without a ruling snapshot compares its target only. */
+/** Whether the reviewed target, or the MUST rulings when `snapshot` is given, moved since the round started. */
 export const roundMoved = (
   round: Round,
   capture: ReviewSnapshot,
   snapshot: string | null
 ) =>
   !sameReviewCapture(round, capture) ||
-  (snapshot !== null &&
-    round.rulingSnapshot !== undefined &&
-    round.rulingSnapshot !== snapshot);
+  (snapshot !== null && round.rulingSnapshot !== snapshot);
 
 export const reviewRulingSnapshot = (
   review: string,
-  prior: FindingsValue[],
+  prior: readonly Pick<FindingsValue, "findings">[],
   rows: readonly LedgerRecord<"ruling">[]
 ) =>
   JSON.stringify(
@@ -314,13 +288,14 @@ export const headOf = (target: ReviewTarget) =>
 // SECTION: Stored reads
 // Readers return what they found; each caller decides whether a missing, malformed, unreadable or wrong-shaped file refuses, warns, counts or is skipped.
 
-export type StoredJson =
+export type Stored<T> =
   | { file: string; state: "missing" }
-  | { file: string; state: "malformed"; error: SyntaxError }
+  /** Not JSON, or JSON that its guard rejects. */
+  | { file: string; state: "malformed"; error: Error }
   | { file: string; state: "unreadable"; error: unknown }
-  | { file: string; state: "ok"; value: unknown };
+  | { file: string; state: "ok"; value: T };
 
-export const readStored = (file: string): StoredJson => {
+export const readStored = (file: string): Stored<unknown> => {
   let text: string;
 
   try {
@@ -342,8 +317,28 @@ export const readStored = (file: string): StoredJson => {
   }
 };
 
-/** The parsed value, or null for a missing file; a malformed file refuses as `review-corrupt`, and any other read error is rethrown. */
-const storedValueOrRefuse = (read: StoredJson) => {
+/** A stored file whose value `guard` proves; a value of another shape reads as malformed. */
+export const readStoredAs = <T>(
+  file: string,
+  guard: (value: unknown) => value is T
+): Stored<T> => {
+  const read = readStored(file);
+
+  if (read.state !== "ok") {
+    return read;
+  }
+
+  return guard(read.value)
+    ? { file, state: "ok", value: read.value }
+    : { file, state: "malformed", error: new TypeError("unexpected shape") };
+};
+
+const corruptReview = (file: string): never => {
+  throw new ToolError(2, "review-corrupt", `Malformed review JSON at ${file}`);
+};
+
+/** The value, or null for a missing file; a malformed file refuses as `review-corrupt`, and any other read error is rethrown. */
+export const valueOrRefuse = <T>(read: Stored<T>) => {
   if (read.state === "ok") {
     return read.value;
   }
@@ -353,11 +348,7 @@ const storedValueOrRefuse = (read: StoredJson) => {
   }
 
   if (read.state === "malformed") {
-    throw new ToolError(
-      2,
-      "review-corrupt",
-      `Malformed review JSON at ${read.file}`
-    );
+    return corruptReview(read.file);
   }
 
   throw read.error;
@@ -374,13 +365,6 @@ export const entriesOrEmpty = (directory: string) => {
     throw error;
   }
 };
-
-/** Round directories of one review, oldest first; a missing review directory has none. */
-export const listRounds = (reviewDir: string, format?: "canonical") =>
-  reviewRoundEntries(
-    entriesOrEmpty(reviewDir).map((entry) => entry.name),
-    format
-  );
 
 // SECTION: Stored shapes
 // One guard per stored file. Each proves the fields its readers rely on, not every field the writer sets.
@@ -417,54 +401,44 @@ export const isRoundFile = (value: unknown): value is RoundFile =>
   );
 
 // `start()` is the only round.json writer and sets every Round field; the guard proves the fields readers key on.
-const isStartedRound = (value: unknown): value is Round => isRoundFile(value);
+const isStartedRound = (value: unknown): value is Round =>
+  isRoundFile(value) &&
+  isRecord(value) &&
+  ROUND_MODES.some((mode) => mode === value["mode"]);
+
+const storedRound = (roundDir: string) =>
+  readStoredAs(reviewRoundFile(roundDir), isStartedRound);
 
 /** The round's round.json, or null when the round never started; a malformed or wrong-shaped file refuses as `review-corrupt`, and any other read error is rethrown. */
-export const readRound = (roundDir: string): Round | null => {
-  const file = reviewRoundFile(roundDir);
-  const value = storedValueOrRefuse(readStored(file));
+export const readRound = (roundDir: string) =>
+  valueOrRefuse(storedRound(roundDir));
 
-  if (value === null) {
-    return null;
-  }
-
-  if (!isStartedRound(value)) {
-    throw new ToolError(
-      2,
-      "review-corrupt",
-      `Malformed review JSON at ${file}`
-    );
-  }
-
-  return value;
-};
-
-/** Whether a round reviewed the whole target (a full review or a coverage round), so its completions close failed slots. */
-export const isWholeTargetRound = (round: Pick<Round, "scope" | "coverage">) =>
-  round.scope.startsWith("Full review") || round.coverage !== undefined;
+/** Whether a round reviewed the whole target, so its completions close failed slots. */
+export const isWholeTargetRound = ({ mode }: Pick<Round, "mode">) =>
+  mode === "full" || mode === "coverage";
 
 /** A code round that recovery can resume: a Git target, the round's level, pins and start, and labelled roster slots. */
 export const isRecoveryRound = (value: unknown): value is Round => {
-  if (!isRoundFile(value) || !isRecord(value)) {
+  if (!isStartedRound(value) || !isRecord(value)) {
     return false;
   }
 
   const { cap, startSeq, spec, target, roster } = value;
 
   return (
-    isLevel(value["level"]) &&
-    (value["pins"] === null || typeof value["pins"] === "string") &&
+    isLevel(value.level) &&
+    (value.pins === null || typeof value.pins === "string") &&
     cap >= 0 &&
     typeof startSeq === "number" &&
     Number.isSafeInteger(startSeq) &&
     startSeq >= 0 &&
-    typeof value["scope"] === "string" &&
+    typeof value.scope === "string" &&
     isRecord(spec) &&
-    typeof spec["hash"] === "string" &&
-    typeof spec["path"] === "string" &&
+    typeof spec.hash === "string" &&
+    typeof spec.path === "string" &&
     isRecord(target) &&
-    isGitObjectId(target["base"]) &&
-    isGitObjectId(target["head"]) &&
+    isGitObjectId(target.base) &&
+    isGitObjectId(target.head) &&
     roster.length > 0 &&
     roster.every((slot) => isSlotLabel(slot.slot))
   );
@@ -487,6 +461,41 @@ export const isFindingsFile = (value: unknown): value is FindingsFile =>
 /** A finalized round's findings: finalization always writes the failed slots beside the findings. */
 export const isFinalizedFindings = (value: unknown): value is FindingsValue =>
   isFindingsFile(value) && isRecord(value) && Array.isArray(value["failed"]);
+
+// `finalizeRound` builds every findings file; the guard proves the fields readers key on.
+const isSavedFindings = (value: unknown): value is FindingsValue =>
+  isFindingsFile(value);
+
+// SECTION: Saved rounds
+
+/** One `round-<n>` directory of a review. Each caller decides whether a file that it cannot trust refuses or drops the round. */
+export interface SavedRound {
+  number: number;
+  dir: string;
+  round: Stored<Round>;
+  findings: Stored<FindingsValue>;
+  /** Whether the round finalized: its findings file exists, readable or not. */
+  complete: boolean;
+}
+
+export const savedRound = (reviewDir: string, number: number): SavedRound => {
+  const dir = reviewRoundDirectory(reviewDir, number);
+  const findings = readStoredAs(reviewFindingsFile(dir), isSavedFindings);
+
+  return {
+    number,
+    dir,
+    round: storedRound(dir),
+    findings,
+    complete: findings.state !== "missing",
+  };
+};
+
+/** Every round of one review, oldest first; a missing review directory has none. */
+export const savedRounds = (reviewDir: string) =>
+  reviewRoundEntries(entriesOrEmpty(reviewDir).map((entry) => entry.name)).map(
+    ({ number }) => savedRound(reviewDir, number)
+  );
 
 // SECTION: Completed rounds
 
@@ -511,16 +520,9 @@ export interface CompletedRound {
   findings: RoundedFinding[];
 }
 
-const corruptReview = (file: string): never => {
-  throw new ToolError(2, "review-corrupt", `Malformed review JSON at ${file}`);
-};
-
-/** The round fields that `applies` reads: the bound spec and the target. */
-const isAppliedRound = (value: unknown): value is Round =>
-  isRecord(value) &&
-  isRecord(value["spec"]) &&
-  Boolean(value["spec"]["path"]) &&
-  Boolean(value["target"]);
+/** Whether a round names the bound spec and target that a selection reads. */
+export const isBoundRound = (round: Pick<Round, "spec" | "target">) =>
+  isRecord(round.spec) && isNonBlank(round.spec.path) && Boolean(round.target);
 
 /** Whether any slot file of the round's generation holds a finished review; the first one that does ends the read. */
 const hasDoneSlot = (dir: string, generation: number, strict: boolean) => {
@@ -550,20 +552,20 @@ const hasDoneSlot = (dir: string, generation: number, strict: boolean) => {
   });
 };
 
-const roundedFindings = (value: StoredJson, strict: boolean) => {
-  if (value.state === "unreadable" && strict) {
-    throw value.error;
+const roundedFindings = (read: Stored<FindingsValue>, strict: boolean) => {
+  if (read.state !== "ok") {
+    if (strict) {
+      valueOrRefuse(read);
+    }
+
+    return [];
   }
 
-  if (value.state !== "ok" || !isFindingsFile(value.value)) {
-    return strict ? corruptReview(value.file) : [];
-  }
-
-  return value.value.findings.flatMap((entry): RoundedFinding[] => {
+  return read.value.findings.flatMap((entry): RoundedFinding[] => {
     const { id, severity, impact, trigger } = entry;
 
     if (!isSeverity(severity)) {
-      return strict ? corruptReview(value.file) : [];
+      return strict ? corruptReview(read.file) : [];
     }
 
     return [
@@ -581,35 +583,38 @@ const roundedFindings = (value: StoredJson, strict: boolean) => {
 
 /** The reviewed head, generation and start of one saved round, or null when a lenient read drops it or `applies` rejects it. */
 const roundHeader = (
-  saved: StoredJson,
+  saved: Stored<Round>,
   applies: (round: Round) => boolean,
   strict: boolean
 ) => {
   const drop = () => (strict ? corruptReview(saved.file) : null);
-  const value = saved.state === "ok" ? saved.value : undefined;
 
-  if (!isRecord(value)) {
+  if (saved.state === "unreadable") {
+    throw saved.error;
+  }
+
+  if (saved.state !== "ok") {
     return drop();
   }
 
+  const { value } = saved;
   // A lenient read keeps a round that lacks the spec and target that `applies` reads.
-  const shaped = isAppliedRound(value);
+  const bound = isBoundRound(value);
 
-  if (strict && !shaped) {
+  if (strict && !bound) {
     return corruptReview(saved.file);
   }
 
-  if (shaped && !applies(value)) {
+  if (bound && !applies(value)) {
     return null;
   }
 
-  const { target, generation, startSeq } = value;
-  const head = isRecord(target) ? target["head"] : undefined;
+  const { generation, startSeq } = value;
+  const head = headOf(value.target);
 
   if (
     !isGitObjectId(head) ||
-    !isPositiveInteger(generation) ||
-    (strict && !(Number.isSafeInteger(startSeq) && Number(startSeq) >= 0))
+    (strict && !(Number.isSafeInteger(startSeq) && startSeq >= 0))
   ) {
     return drop();
   }
@@ -617,8 +622,8 @@ const roundHeader = (
   return {
     head,
     generation,
-    startSeq: typeof startSeq === "number" ? startSeq : 0,
-    confirmationOnly: value["confirmationOnly"] === true,
+    startSeq: startSeq ?? 0,
+    confirmationOnly: value.mode === "confirmation",
   };
 };
 
@@ -638,40 +643,28 @@ export const completedReviewRounds = (
     applies?: (round: Round) => boolean;
     strict?: boolean;
   } = {}
-) => {
-  const reviewDir = reviewDirectory(session, review);
-  const rounds: CompletedRound[] = [];
+) =>
+  savedRounds(reviewDirectory(session, review)).flatMap(
+    ({ number, dir, round, findings, complete }): CompletedRound[] => {
+      const header =
+        complete || round.state === "unreadable"
+          ? roundHeader(round, applies, strict)
+          : null;
 
-  for (const { name, number } of listRounds(reviewDir)) {
-    const dir = path.join(reviewDir, name);
-    const saved = readStored(reviewRoundFile(dir));
-
-    if (saved.state === "unreadable") {
-      throw saved.error;
+      return header
+        ? [
+            {
+              round: number,
+              ...header,
+              done:
+                !header.confirmationOnly &&
+                hasDoneSlot(dir, header.generation, strict),
+              findings: roundedFindings(findings, strict),
+            },
+          ]
+        : [];
     }
-
-    const findings = readStored(reviewFindingsFile(dir));
-
-    const header =
-      findings.state === "missing" ? null : roundHeader(saved, applies, strict);
-
-    if (header) {
-      const { head, generation, startSeq, confirmationOnly } = header;
-
-      rounds.push({
-        round: number,
-        head,
-        generation,
-        startSeq,
-        confirmationOnly,
-        done: !confirmationOnly && hasDoneSlot(dir, generation, strict),
-        findings: roundedFindings(findings, strict),
-      });
-    }
-  }
-
-  return rounds;
-};
+  );
 
 /** The round that later gates and lite reviews treat as the one reviewed: the last finished round that did not only re-ask rejections. */
 export const reviewedRound = (rounds: readonly CompletedRound[]) =>
@@ -726,10 +719,10 @@ export const priorSlotSession = (
 interface ScannedRound {
   review: string;
   dir: string;
-  round: StoredJson;
+  round: Stored<unknown>;
   /** Slot files of the current generation, read only when round.json has the round shape. */
-  slots: StoredJson[];
-  findings: StoredJson;
+  slots: Stored<unknown>[];
+  findings: Stored<unknown>;
   /** Generation directories, plus the current generation. */
   generations: number[];
 }
@@ -821,7 +814,7 @@ export const readReviews = (session: string) => {
 
   return rounds
     .flatMap((scanned): ReviewRound[] => {
-      const round = storedValueOrRefuse(scanned.round);
+      const round = valueOrRefuse(scanned.round);
 
       if (!isRoundFile(round)) {
         return [];
@@ -830,7 +823,7 @@ export const readReviews = (session: string) => {
       const bySlot = new Map<string, SlotOutcome>();
 
       for (const slot of scanned.slots) {
-        const outcome = storedValueOrRefuse(slot);
+        const outcome = valueOrRefuse(slot);
 
         if (
           isSlotOutcome(outcome) &&
@@ -840,7 +833,7 @@ export const readReviews = (session: string) => {
         }
       }
 
-      const findings = storedValueOrRefuse(scanned.findings);
+      const findings = valueOrRefuse(scanned.findings);
 
       return [
         {
@@ -863,48 +856,42 @@ export const readReviews = (session: string) => {
 
 // SECTION: Artifact rounds
 
-const recordsArtifact = (round: unknown, real: string) =>
-  isRecord(round) &&
-  typeof round["artifactPath"] === "string" &&
-  canonical(round["artifactPath"]) === real;
+const recordsArtifact = (round: Pick<Round, "artifactPath">, real: string) =>
+  typeof round.artifactPath === "string" &&
+  canonical(round.artifactPath) === real;
 
 /** Whether a round's saved round.json records this artifact path; plan and design review IDs hold only the basename. */
-export const roundRecordsArtifact = (roundDir: string, artifact: string) => {
-  const read = readStored(reviewRoundFile(roundDir));
+export const roundRecordsArtifact = (
+  reviewDir: string,
+  number: number,
+  artifact: string
+) => {
+  const { round } = savedRound(reviewDir, number);
 
   return (
-    read.state === "ok" && recordsArtifact(read.value, canonical(artifact))
+    round.state === "ok" && recordsArtifact(round.value, canonical(artifact))
   );
 };
 
-/** The newest completed round that recorded this artifact path. A round whose round.json or findings.json is not a stored object is not completed. */
+/** The newest completed round that recorded this artifact path; a round with a file that cannot be read is not completed. */
 export const latestArtifactRound = (reviewDir: string, artifact: string) => {
   const real = canonical(artifact);
 
-  return listRounds(reviewDir)
-    .flatMap(({ name, number }) => {
-      const dir = path.join(reviewDir, name);
-      const round = readStored(reviewRoundFile(dir));
-      const saved = readStored(reviewFindingsFile(dir));
-
-      const findings =
-        saved.state === "ok" && isRecord(saved.value)
-          ? saved.value["findings"]
-          : undefined;
-
-      if (
-        round.state !== "ok" ||
-        !isRecord(round.value) ||
-        !recordsArtifact(round.value, real) ||
-        !Array.isArray(findings)
-      ) {
-        return [];
-      }
-
-      const metadata: JsonObject = round.value;
-
-      return [{ number, dir, metadata, findings: findings.filter(isRecord) }];
-    })
+  return savedRounds(reviewDir)
+    .flatMap(({ number, dir, round, findings }) =>
+      round.state === "ok" &&
+      recordsArtifact(round.value, real) &&
+      findings.state === "ok"
+        ? [
+            {
+              number,
+              dir,
+              spec: round.value.spec,
+              findings: findings.value.findings,
+            },
+          ]
+        : []
+    )
     .at(-1);
 };
 
@@ -914,18 +901,18 @@ export const finishedPlanRound = (
   plan: string,
   covers: (reviewedHash: string) => boolean
 ) => {
-  const reviewDir = reviewDirectory(session, reviewId("plan", plan));
   const real = canonical(plan);
 
-  for (const { name, number } of listRounds(reviewDir).toReversed()) {
-    const dir = path.join(reviewDir, name);
-    const round = readRound(dir);
-    const findings = readStored(reviewFindingsFile(dir));
+  for (const saved of savedRounds(
+    reviewDirectory(session, reviewId("plan", plan))
+  ).toReversed()) {
+    const { number, dir, findings, complete } = saved;
+    const round = valueOrRefuse(saved.round);
 
     if (
       round !== null &&
-      findings.state !== "missing" &&
-      round.confirmationOnly !== true &&
+      complete &&
+      round.mode !== "confirmation" &&
       typeof round.target === "string" &&
       recordsArtifact(round, real) &&
       covers(round.target) &&

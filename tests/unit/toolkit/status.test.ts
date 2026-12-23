@@ -31,11 +31,11 @@ import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { completionNote } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import {
   binding,
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
@@ -710,9 +710,11 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
           JSON.stringify({
             round,
             generation: 1,
+            mode: "full",
             cap: 2,
             roster: [],
             startSeq: 0,
+            rulingSnapshot: "[]",
           })
         );
         fs.writeFileSync(
@@ -801,8 +803,10 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         round: 1,
         generation: 1,
         cap: 1,
+        mode: "full",
         scope: "Full review",
         startSeq: 0,
+        rulingSnapshot: "[]",
         spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
         target: { base: "b", head: "h" },
         roster,
@@ -1111,7 +1115,7 @@ test("compact status reports plan-pending before binding, including an empty led
   }
 });
 
-test("cleanup checkpoints bind to their opening and require a clean descendant and intact proof", async () => {
+test("cleanup checkpoints require a clean descendant of the integration base and intact proof", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1139,25 +1143,22 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
 
     const dest = { path: f.root, branch: "main" };
 
-    const open = async (key: string) =>
-      await appendOne(
-        f.session,
-        {
-          kind: "integrate",
-          key,
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: relative,
-            branch: "integration",
-            base,
-            dest,
-          },
+    const opening = await appendOne(
+      f.session,
+      {
+        kind: "integrate",
+        key: "opened",
+        by: "tool",
+        data: {
+          phase: "opened",
+          path: relative,
+          branch: "integration",
+          base,
+          dest,
         },
-        f.deps
-      );
-
-    const opening = await open("opened-first");
+      },
+      f.deps
+    );
 
     let head = first;
     let dirty = false;
@@ -1171,12 +1172,14 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
       if (args[0] === "rev-parse") {
         stdout = args[1] === "HEAD" ? head : tree;
       } else if (args[0] === "diff") {
-        stdout = args.includes("--no-renames")
+        const renamed = args.includes("--no-renames")
           ? "src/former.ts\0docs/renamed.md\0"
           : "docs/renamed.md\0";
+
+        stdout = args.filter((arg) => arg === base).length > 1 ? "" : renamed;
       } else if (args[0] === "merge-base") {
         exit = diverged ? 1 : 0;
-      } else if (args[0] === "--no-optional-locks") {
+      } else if (args[0] === "status") {
         stdout = dirty ? "?? dirty.md\n" : "";
       } else {
         assert.fail(JSON.stringify(args));
@@ -1263,8 +1266,6 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     dirty = true;
     assert.equal(await status(), "unbound");
     dirty = false;
-    await open("opened-next");
-    assert.equal(await status(), "unbound");
     head = base;
     await checkpoint("skip", { head: base });
     assert.deepEqual(
@@ -1392,6 +1393,8 @@ test("compact status points to the active round as history grows and rejects unr
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -1844,7 +1847,16 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    const unmergedQuery = ["git", "diff", "--name-only", "--diff-filter=U"];
+    const unmergedQuery = [
+      "git",
+      "diff",
+      "--name-only",
+      "--diff-filter=U",
+      "--no-renames",
+      "-z",
+      "--",
+    ];
+
     let expectedCalls: string[][] = [];
 
     if (terminal.startsWith("sync-")) {
@@ -3132,6 +3144,8 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         level: "low",
         pins: null,
         startSeq: 0,
+        rulingSnapshot: "[]",
+        mode: "full",
         scope: "Full review",
         spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
         artifacts: hashes,
@@ -3174,6 +3188,8 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
       artifacts: hashes,
@@ -3318,6 +3334,8 @@ test("compact status reports state-unreadable when a saved review round has a mi
       level: "low",
       pins: null,
       startSeq: 0,
+      rulingSnapshot: "[]",
+      mode: "full",
       scope: "Full review",
       spec: {
         path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
@@ -3926,6 +3944,8 @@ const syncFixture = async (plan = PLAN) => {
     level: "low",
     pins: null,
     startSeq: 0,
+    rulingSnapshot: "[]",
+    mode: "full",
     scope: "Full review",
     spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
     artifacts: hashes,
@@ -3949,6 +3969,7 @@ const syncFixture = async (plan = PLAN) => {
     put(`${round}/round.json`, {
       ...metadata,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
     });
     put(`${round}/findings.json`, {
       review: "code-integration",
@@ -3971,6 +3992,7 @@ const syncFixture = async (plan = PLAN) => {
       ...metadata,
       round: n,
       startSeq: foldLedger(f.session).lastSeq,
+      rulingSnapshot: "[]",
       target: { base: SYNC.base, head: script.head },
     });
 
@@ -6158,8 +6180,10 @@ const seedRound = (
     JSON.stringify({
       round: number,
       generation: 1,
+      mode: "full",
       cap: 3,
       startSeq: 0,
+      rulingSnapshot: "[]",
       target,
       roster: [
         {
@@ -6514,6 +6538,7 @@ const seedLiteRound = async (
     JSON.stringify({
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 1,
       roster: [],
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
@@ -7329,7 +7354,7 @@ test("later changed paths merge with the finalized findings report", async () =>
       clusters: [],
       failed: [],
       repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
-      budget: { asOfSeq: seqA + 1 },
+      asOfSeq: seqA + 1,
     });
 
     const open = await s.open();
@@ -7350,7 +7375,7 @@ const findingsOf = (review: string, asOfSeq: number) => ({
   findings: [],
   clusters: [],
   failed: [],
-  budget: { asOfSeq },
+  asOfSeq,
 });
 
 test("later unavailable checks merge with earlier changed paths", async () => {
@@ -7422,8 +7447,12 @@ test("two failed generations with different paths both stay open", async () => {
   }
 });
 
-// Two reports in round 1, then a finalized round 2 opened at `scope`.
-const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
+// Two reports in round 1, then a finalized round 2 in `mode`.
+const siblings = async (
+  review: string,
+  rerunFor: "A" | "B",
+  mode: "full" | "rereview"
+) => {
   const s = await reportSession();
   const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
 
@@ -7433,6 +7462,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
+    mode: "full",
     scope: "Full review",
   });
 
@@ -7455,7 +7485,7 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
     startSeq: s.seq(),
     generation: 1,
     roster,
-    scope,
+    mode,
   });
   s.put(path.join(s.roundDir(review, 2), "findings.json"), {
     review,
@@ -7475,15 +7505,11 @@ const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
 };
 
 test("sibling reports stay open with correct rerun bindings", async () => {
-  // A rerun for the earlier report, then round 2 at differential scope.
+  // A rerun for the earlier report, then round 2 as a re-review.
   {
     const review = "demo-sibling-close";
 
-    const { s, seqA, seqB, roundOne } = await siblings(
-      review,
-      "A",
-      "Re-review round 2 (full) — changed: x; comparison: a..b"
-    );
+    const { s, seqA, seqB, roundOne } = await siblings(review, "A", "rereview");
 
     try {
       await s.note(`repository-changes:${review}:1:${seqB}`);
@@ -7511,11 +7537,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
   {
     const review = "demo-sibling-final-window";
 
-    const { s, seqA, roundOne } = await siblings(
-      review,
-      "B",
-      "Full review — changed paths: b-path; comparison: a..b"
-    );
+    const { s, seqA, roundOne } = await siblings(review, "B", "full");
 
     try {
       const [open] = await roundOne();

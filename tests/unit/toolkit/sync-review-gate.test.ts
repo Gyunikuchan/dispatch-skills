@@ -54,6 +54,7 @@ const reviewed = (r: CheckRepo, head: string) => {
       generation: 1,
       cap: 3,
       roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
+      mode: "full",
       scope: "Full review",
       artifacts: hashes,
       spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
@@ -118,8 +119,7 @@ const gateAfterSync = async (resolved: string[]) => {
         phases: {},
       },
       fold,
-      r.integration,
-      defined(integrationRecord(fold), "opened").seq
+      r.integration
     );
   } finally {
     r.cleanup();

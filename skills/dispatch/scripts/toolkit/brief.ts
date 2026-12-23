@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/json.ts";
 import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
@@ -269,7 +268,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
     const launch = launches(tx.fold, task).at(-1);
 
-    if (!launch || launch.finished || launch.abandoned || launch.superseded) {
+    if (launch?.state !== "open") {
       throw new ToolError(4, "no-open-launch", `No open launch for ${task}`);
     }
 
@@ -413,8 +412,8 @@ export const createWorktree = async (ctx: HandlerContext) => {
     return created;
   }
 
-  const value = isRecord(created.value) ? created.value : {};
-  const tail = `; worktree ${textValue(value["path"])}`;
+  const { value } = created;
+  const tail = `; worktree ${value.path}`;
 
   const rendered = await renderWriterBrief(
     { ...ctx, args: [textValue(ctx.args[0])] },

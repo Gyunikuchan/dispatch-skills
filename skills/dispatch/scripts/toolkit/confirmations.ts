@@ -7,12 +7,11 @@ import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
-  INTEGRATION_REVIEW,
+  rejectionId,
   reviewKindOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
-import { parseReport } from "./domain/report.ts";
-import type { ExpectedRequest } from "./domain/report.ts";
+import { parseReport, requestAliases, slotRequests } from "./domain/report.ts";
 import {
   effectiveSeverity,
   findingRulings,
@@ -20,21 +19,18 @@ import {
   isSeverity,
   refutedRating,
 } from "./domain/severity.ts";
+import type { Finding } from "./domain/types.ts";
 import { slotFile } from "./fanout/state.ts";
-import { integrationRecord, openingBases } from "./integration-state.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { binding, rowsOf } from "./records.ts";
+import { rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { boundReviews } from "./review-binding.ts";
+import { applicableReviewIds } from "./review-binding.ts";
 import {
-  canonical,
-  listRounds,
-  readStored,
+  isBoundRound,
   reviewDirectory,
-  reviewRoundFile,
-  reviewFindingsFile,
   reviewGenerationDirectory,
+  savedRounds,
 } from "./review-state.ts";
 import type {
   FindingsValue,
@@ -62,10 +58,10 @@ export interface ConfirmationRound {
     | "artifactPath"
     | "roster"
     | "requests"
-    | "confirmationOnly"
+    | "mode"
   > &
     Partial<Pick<Round, "cap">>;
-  findings: FindingsValue;
+  findings: Pick<FindingsValue, "findings" | "confirmations">;
 }
 
 const identity = (
@@ -87,25 +83,6 @@ const identity = (
 export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
 ) => ({ ...request, requestId: identity(request) });
-
-/**
- * Reviewers see and reply with the finding ID: the stored hash is a 64-hex string they mistype.
- * Two requests for one finding (different ruling seqs) cannot share it, so each takes `<finding>@<rulingSeq>`.
- */
-export const requestAliases = (
-  requests: readonly Pick<
-    RejectionRequest,
-    "requestId" | "finding" | "rulingSeq"
-  >[]
-): ExpectedRequest[] =>
-  requests.map(({ requestId, finding, rulingSeq }) => ({
-    requestId,
-    alias: requests.some(
-      (other) => other.finding === finding && other.requestId !== requestId
-    )
-      ? `${finding}@${rulingSeq}`
-      : finding,
-  }));
 
 /** Only attributed replies to the captured ruling can close a rejection. */
 // oxlint-disable-next-line eslint/complexity -- rejection fold branches per round severity, ruling state, and reply confirmation.
@@ -170,7 +147,7 @@ export const rejectionState = (
       const resolved =
         escalations.findLast(
           (row) =>
-            row.data.id === `rejection:${round.review}:${finding.id}` &&
+            row.data.id === rejectionId(round.review, finding.id) &&
             row.data.state === "resolved"
         )?.seq ?? 0;
 
@@ -309,7 +286,7 @@ export const rejectionState = (
       }
 
       const escalation = escalations.findLast(
-        (row) => row.data.id === `rejection:${round.review}:${finding.id}`
+        (row) => row.data.id === rejectionId(round.review, finding.id)
       );
 
       let state: "confirmed" | "escalated" | "pending" = "pending";
@@ -343,25 +320,10 @@ const isIdList = (
 
 // SECTION: Saved round validation
 // Stored rounds are trusted past these checks: they prove what rejection confirmation reads.
-const isRoundMetadata = (
-  value: unknown
-): value is ConfirmationRound["metadata"] =>
-  isRecord(value) &&
-  isRecord(value["spec"]) &&
-  Boolean(value["spec"]["path"]) &&
-  Boolean(value["target"]);
-
-const isConfirmableFinding = (value: unknown) =>
-  isRecord(value) &&
-  typeof value["id"] === "string" &&
-  isSeverity(value["severity"]) &&
-  Array.isArray(value["sources"]) &&
-  value["sources"].every((source) => typeof source === "string");
-
-const isSavedFindings = (value: unknown): value is FindingsValue =>
-  isRecord(value) &&
-  Array.isArray(value["findings"]) &&
-  value["findings"].every(isConfirmableFinding);
+const isConfirmableFinding = (finding: Finding) =>
+  isSeverity(finding.severity) &&
+  Array.isArray(finding.sources) &&
+  finding.sources.every((source) => typeof source === "string");
 
 /** A reply counts only when the saved slot report it came from still says the same. */
 const isReplyBacked = (
@@ -391,9 +353,7 @@ const isReplyBacked = (
     }
 
     const expectedRequests = requestAliases(
-      (metadata.requests ?? []).filter((request) =>
-        request.sourceSlots.includes(reply.sourceSlot)
-      )
+      slotRequests(metadata.requests, reply.sourceSlot)
     );
 
     const parsed = parseReport({
@@ -416,56 +376,6 @@ const isReplyBacked = (
     return false;
   }
 };
-
-export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
-  const bound = binding(fold);
-
-  const selected = new Map<
-    string,
-    (metadata: ConfirmationRound["metadata"]) => boolean
-  >();
-
-  if (!bound) {
-    return selected;
-  }
-
-  const spec = canonical(path.resolve(manifest.repositoryRoot, bound.spec));
-
-  for (const { artifact, review } of boundReviews(
-    bound,
-    manifest.repositoryRoot
-  )) {
-    selected.set(
-      review,
-      (metadata) =>
-        canonical(metadata.spec.path) === spec &&
-        (metadata.artifactPath === undefined ||
-          metadata.artifactPath === "" ||
-          canonical(metadata.artifactPath) === canonical(artifact))
-    );
-  }
-
-  if (integrationRecord(fold)) {
-    // A review of an earlier base still applies after a sync moved the base.
-    const bases = openingBases(fold);
-
-    selected.set(
-      INTEGRATION_REVIEW,
-      (metadata) =>
-        canonical(metadata.spec.path) === spec &&
-        typeof metadata.target !== "string" &&
-        bases.includes(metadata.target.base)
-    );
-  }
-
-  return selected;
-};
-
-/** One review's round predicate under the bound artifacts; without a bind or an entry for the review every round applies. */
-export const roundApplies = (session: string, fold: Fold, review: string) =>
-  (binding(fold)
-    ? applicableReviewIds(readManifest(session), fold).get(review)
-    : undefined) ?? (() => true);
 
 export const loadRejections = (
   session: string,
@@ -490,54 +400,58 @@ export const loadRejections = (
       continue;
     }
 
-    const directory = reviewDirectory(session, review);
-
-    for (const { name } of listRounds(directory)) {
-      const dir = path.join(directory, name);
-      const round = readStored(reviewRoundFile(dir));
-
-      if (round.state === "missing" && fs.readdirSync(dir).length === 0) {
+    for (const saved of savedRounds(reviewDirectory(session, review))) {
+      if (
+        saved.round.state === "missing" &&
+        fs.readdirSync(saved.dir).length === 0
+      ) {
         continue;
       }
 
-      try {
-        if (round.state !== "ok" || !isRoundMetadata(round.value)) {
-          throw new Error("Invalid round");
-        }
-
-        const metadata = round.value;
-
-        if (!applies(metadata)) {
-          continue;
-        }
-
-        if (!metadata.spec.hash || !Array.isArray(metadata.roster)) {
-          throw new Error("Invalid round");
-        }
-
-        const stored = readStored(reviewFindingsFile(dir));
-
-        if (stored.state === "missing") {
-          continue;
-        }
-
-        if (stored.state !== "ok" || !isSavedFindings(stored.value)) {
-          throw new Error("Invalid findings");
-        }
-
-        const findings = stored.value;
-
-        findings.confirmations = (
-          Array.isArray(findings.confirmations) ? findings.confirmations : []
-        ).filter((reply) => isReplyBacked(dir, review, metadata, reply));
-        rounds.push({ review, metadata, findings });
-      } catch {
+      const unproven = (): never => {
         throw new ToolError(
           4,
           "review-confirmation-required",
-          `Cannot establish rejection confirmation for ${review}/${name}`
+          `Cannot establish rejection confirmation for ${review}/${path.basename(saved.dir)}`
         );
+      };
+
+      const metadata =
+        saved.round.state === "ok" && isBoundRound(saved.round.value)
+          ? saved.round.value
+          : unproven();
+
+      if (!applies(metadata)) {
+        continue;
       }
+
+      if (!metadata.spec.hash) {
+        unproven();
+      }
+
+      if (!saved.complete) {
+        continue;
+      }
+
+      const findings =
+        saved.findings.state === "ok" &&
+        saved.findings.value.findings.every(isConfirmableFinding)
+          ? saved.findings.value
+          : unproven();
+
+      rounds.push({
+        review,
+        metadata,
+        findings: {
+          ...findings,
+          confirmations: (Array.isArray(findings.confirmations)
+            ? findings.confirmations
+            : []
+          ).filter((reply) =>
+            isReplyBacked(saved.dir, review, metadata, reply)
+          ),
+        },
+      });
     }
   }
 

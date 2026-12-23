@@ -10,13 +10,15 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { fanoutStateFile } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import { contentReports } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
+import {
+  openRepositoryReports,
+  writeRepositoryReport,
+} from "../../../skills/dispatch/scripts/toolkit/repository-reports.ts";
 import {
   compareForRound,
   comparedDirsFor,
   writeBaselineIfMissing,
-  writeCheckoutReport,
 } from "../../../skills/dispatch/scripts/toolkit/review-checkout.ts";
 import {
   reviewDirectory,
@@ -247,16 +249,21 @@ test("round content reports read each generation's checkout reports but surface 
   const round = reviewRoundDirectory(reviewDirectory(session, "code"), 1);
 
   try {
-    assert.deepEqual(contentReports(session, "code", 1), []);
+    const open = () =>
+      openRepositoryReports(session, { records: [], lastSeq: 0 }, "code");
+
+    fs.mkdirSync(reviewGenerationDirectory(round, 1), { recursive: true });
+    assert.deepEqual(open(), []);
 
     const check = { state: "unavailable", reason: "lost" } as const;
-    writeCheckoutReport(round, 1, { repositoryCheck: check });
-    assert.deepEqual(contentReports(session, "code", 1), [
-      { seq: 0, repositoryCheck: check },
+    writeRepositoryReport(round, 1, { asOfSeq: 7, repositoryCheck: check });
+    writeRepositoryReport(round, 1, { asOfSeq: 9 });
+    assert.deepEqual(open(), [
+      { review: "code", round: 1, reportSeq: 7, repositoryCheck: check },
     ]);
 
     fs.writeFileSync(reviewGenerationDirectory(round, 2), "not a directory");
-    assert.throws(() => contentReports(session, "code", 1), /ENOTDIR/u);
+    assert.throws(open, /ENOTDIR/u);
   } finally {
     fs.rmSync(session, { recursive: true, force: true });
   }

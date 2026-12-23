@@ -1134,6 +1134,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
     round,
     generation: 1,
     cap: 1,
+    mode: "full",
     startSeq: foldLedger(child).lastSeq,
     target: defined(hashesOf(child).plan),
     spec: {
@@ -1158,7 +1159,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       path.join(dir, "round.json"),
       JSON.stringify({
         ...metadata(round),
-        ...(request && { confirmationOnly: true, requests: [request] }),
+        ...(request && { mode: "confirmation", requests: [request] }),
       })
     );
     fs.writeFileSync(

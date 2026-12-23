@@ -141,12 +141,8 @@ const opened = async () => {
         }
 
         // A dirty integration ends the sync before its first record.
-        if (command === "diff") {
-          return out("dirty.txt\0");
-        }
-
-        if (command === "ls-files") {
-          return out();
+        if (command === "status") {
+          return out(" M dirty.txt\n");
         }
       }
 

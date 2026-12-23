@@ -900,8 +900,8 @@ export const scenarios: readonly Scenario[] = [
           "diff-tree",
           "--no-commit-id",
           "--name-only",
-          "-r",
           "--no-renames",
+          "-r",
           "-z",
           "<c2>",
         ],
@@ -1423,7 +1423,7 @@ export const scenarios: readonly Scenario[] = [
       git(["log", "-1", "--format=%B"], {
         stdout: "work\n\n(cherry picked from commit <w1>)\n\n",
       }),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], no()),
       git(["status", "--porcelain"], { stdout: "" }),
       { file: "main/a.txt", content: "picked\n" },
       { file: "main/b.txt", content: "changed\n" },
@@ -1435,10 +1435,15 @@ export const scenarios: readonly Scenario[] = [
       // A commit whose changes HEAD already holds stops the pick.
       git(["rev-parse", "HEAD"], { stdout: "<c3>\n" }),
       git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
-      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], { stdout: "<w1>\n" }),
+      git(
+        ["diff", "--name-only", "--diff-filter=U", "--no-renames", "-z", "--"],
+        { stdout: "" }
+      ),
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], {
+        stdout: "<w1>\n",
+      }),
       git(["cherry-pick", "--abort"]),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], no()),
       git(["rev-parse", "HEAD"], { stdout: "<c3>\n" }),
     ],
   },
@@ -1460,18 +1465,26 @@ export const scenarios: readonly Scenario[] = [
       commit("c2", "two"),
       git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
       git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], { stdout: "<w1>\n" }),
-      git(["diff", "--name-only", "--diff-filter=U", "-z"], {
-        stdout: "a.txt\0",
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], {
+        stdout: "<w1>\n",
       }),
+      git(
+        ["diff", "--name-only", "--diff-filter=U", "--no-renames", "-z", "--"],
+        {
+          stdout: "a.txt\0",
+        }
+      ),
       git(["status", "--porcelain"], {
         stdout: "UU a.txt\nM  b.txt\nA  new.txt\n",
       }),
       git(["write-tree"], fails(128, "")),
       git(["cherry-pick", "--continue"], fails(128)),
       git(["cherry-pick", "--abort"]),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
-      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], no()),
+      git(
+        ["diff", "--name-only", "--diff-filter=U", "--no-renames", "-z", "--"],
+        { stdout: "" }
+      ),
       git(["status", "--porcelain"], { stdout: "" }),
       git(["rev-parse", "HEAD"], { stdout: "<c2>\n" }),
       { file: "main/a.txt", content: "ours\n" },
@@ -1480,7 +1493,10 @@ export const scenarios: readonly Scenario[] = [
       git(["cherry-pick", "-x", "<w1>"], { exit: 1 }),
       write("a.txt", "resolved\n"),
       git(["add", "a.txt"]),
-      git(["diff", "--name-only", "--diff-filter=U", "-z"], { stdout: "" }),
+      git(
+        ["diff", "--name-only", "--diff-filter=U", "--no-renames", "-z", "--"],
+        { stdout: "" }
+      ),
       git(["write-tree"], { stdout: "<merged>\n" }),
       git(["add", "-A"]),
       git(["-c", "core.editor=true", "cherry-pick", "--continue"], {
@@ -1491,7 +1507,7 @@ export const scenarios: readonly Scenario[] = [
       git(["log", "-1", "--format=%B"], {
         stdout: "work\n\n(cherry picked from commit <w1>)\n\n",
       }),
-      git(["rev-parse", "--verify", "CHERRY_PICK_HEAD"], fails(128, "")),
+      git(["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"], no()),
       git(["status", "--porcelain"], { stdout: "" }),
       git(["show", "HEAD:new.txt"], { stdout: "new\n" }),
     ],

@@ -3,11 +3,7 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
-import {
-  applicableReviewIds,
-  boundRejections,
-  loadRejections,
-} from "./confirmations.ts";
+import { boundRejections, loadRejections } from "./confirmations.ts";
 import { containedSessionPath, storedPath } from "./contained-path.ts";
 import {
   ceilingIdPrefix,
@@ -24,31 +20,32 @@ import {
   REPLIES_DIR,
   replyName,
 } from "./fanout/state.ts";
-import { admission } from "./findings.ts";
 import { approvalChain, levelGate, gate } from "./gates.ts";
-import { gitOk } from "./git.ts";
+import { treeOf } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import { currentHashes } from "./ledger.ts";
 import { textValue, present } from "./narrow.ts";
 import { openEscalations, rowsOf, binding } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { admission } from "./review-admission.ts";
+import { applicableReviewIds } from "./review-binding.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   isFinalizedFindings,
-  isFindingsFile,
   isRecoveryRound,
   isSlotOutcome,
-  listRounds,
-  readRound,
   recoveryTargetHash,
   reviewDirectory,
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewPointer,
   reviewRoundDirectory,
+  reviewRoundEntries,
   reviewRoundFile,
   reviewRulingSnapshot,
   roundMoved,
+  savedRounds,
+  valueOrRefuse,
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
@@ -289,18 +286,16 @@ export const artifactReviewStep = (
   const directory = reviewDirectory(session, review);
 
   try {
-    const rounds = listRounds(directory, "canonical").flatMap(({ number }) => {
-      const roundDir = reviewRoundDirectory(directory, number);
-      const metadata = readRound(roundDir);
-      const pointer = reviewPointer(session, reviewFindingsFile(roundDir));
+    const rounds = savedRounds(directory).flatMap((saved) => {
+      const metadata = valueOrRefuse(saved.round);
 
       return metadata !== null && isRecord(metadata.spec) && applies(metadata)
         ? [
             {
-              roundDir,
+              roundDir: saved.dir,
               metadata,
-              pointer,
-              findings: readOptional(session, pointer, isFindingsFile),
+              pointer: reviewPointer(session, reviewFindingsFile(saved.dir)),
+              findings: valueOrRefuse(saved.findings),
             },
           ]
         : [];
@@ -405,7 +400,9 @@ export const integrationReviewStep = async (
   const numbers =
     directory === undefined
       ? []
-      : listRounds(directory, "canonical").map(({ number }) => number);
+      : reviewRoundEntries(fs.readdirSync(directory)).map(
+          ({ number }) => number
+        );
 
   const last = numbers.at(-1);
 
@@ -445,7 +442,7 @@ export const integrationReviewStep = async (
   }
 
   const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-  const { budget } = admission(session, fold, REVIEW, saved.cap);
+  const { budget } = admission(session, fold, REVIEW);
 
   if (budget.coverage?.state === "unreadable") {
     return { held: { reason: "state-unreadable" } };
@@ -463,11 +460,9 @@ export const integrationReviewStep = async (
   const target = { base, head };
 
   // A sync that leaves the tree of the base unchanged has nothing to capture.
-  const trees = synced
-    ? await gitOk(deps, cwd, ["rev-parse", `${base}^{tree}`, `${head}^{tree}`])
-    : "";
-
-  const sameTree = synced && new Set(trees.split(/\r?\n/u)).size === 1;
+  const sameTree =
+    synced &&
+    (await treeOf(deps, cwd, base)) === (await treeOf(deps, cwd, head));
 
   const capture = sameTree
     ? undefined

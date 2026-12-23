@@ -303,6 +303,7 @@ const coverageRound = (
     cap: 3,
     level: "low",
     startSeq: 0,
+    mode: "full",
     scope: "Full review",
     spec: {
       path: path.join(r.root, "work.spec.md"),

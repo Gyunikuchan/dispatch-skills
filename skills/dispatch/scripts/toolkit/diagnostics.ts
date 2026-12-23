@@ -83,13 +83,12 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { isOmittedRating } from "./domain/severity.ts";
+import { isOmittedRating, latestRuling } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { resultFilePattern } from "./output.ts";
@@ -98,7 +97,6 @@ import {
   isAlternativeFix,
   isPhase,
   latest,
-  latestRuling,
   rowsOf,
 } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -108,14 +106,14 @@ import {
   isRoundFile,
   isSlotOutcome,
   readStored,
-  readStoredJson,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewRoundDirectory,
   reviewSlotsDirectory,
   scanReviews,
 } from "./review-state.ts";
-import type { ReviewRound, StoredJson } from "./review-state.ts";
+import type { ReviewRound, Stored } from "./review-state.ts";
+import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writers.ts";
 
 // oxlint-disable-next-line eslint/complexity -- responder/model fallback chain spans slot state, roster entry, and configured model.
@@ -226,8 +224,10 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   let recurring = 0;
   let fixInduced = 0;
 
+  const rulings = rowsOf(fold, "ruling");
+
   const rulingOf = (id: string) =>
-    latestRuling(fold, reviewSubject(round.review, id))?.ruling;
+    latestRuling(rulings, round.review, id)?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
@@ -539,6 +539,7 @@ const reviewYieldFacts = (
     }
   }
 
+  const rulings = rowsOf(fold, "ruling");
   const issues: IssueDraft[] = [];
   const current = new Map<string, IssueDraft>();
   const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
@@ -573,8 +574,7 @@ const reviewYieldFacts = (
           }
 
           const subject = reviewSubject(round.review, item.id);
-
-          const ruled = latestRuling(fold, subject);
+          const ruled = latestRuling(rulings, round.review, item.id)?.data;
 
           const verdict = ruled?.ruling;
           const rationale = ruled?.rationale;
@@ -1984,7 +1984,7 @@ export const sessionFacts = (
   };
 
   // A missing file reads as null, which no stored-shape guard accepts.
-  const counted = (stored: StoredJson) => {
+  const counted = (stored: Stored<unknown>) => {
     if (stored.state === "ok") {
       return stored.value;
     }
@@ -2874,17 +2874,13 @@ export const retroWarning = (session: string) => {
       continue;
     }
 
-    let result: { kind?: unknown } | null;
+    const result = readStored(path.join(results, entry.name));
 
-    try {
-      result = readStoredJson<{ kind?: unknown }>(
-        path.join(results, entry.name)
-      );
-    } catch {
-      continue;
-    }
-
-    if (result?.kind === "map") {
+    if (
+      result.state === "ok" &&
+      isRecord(result.value) &&
+      result.value["kind"] === "map"
+    ) {
       return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
     }
   }

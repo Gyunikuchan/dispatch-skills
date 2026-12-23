@@ -3,22 +3,19 @@ import path from "node:path";
 
 import { samePath } from "../lib/fs-ext.ts";
 import { SESSION_WORKTREES, statePath } from "../lib/session-paths.ts";
+import { currentTree, isCleanTree } from "./evidence.ts";
 import {
-  gitOk,
-  gitPaths,
   changedPaths,
-  testedTree,
-  treeOf,
+  diffPaths,
+  gitOk,
+  headCommit,
+  isAncestor,
   listWorktrees,
+  parentsOf,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import {
-  integrationClosed,
-  integrationEnded,
-  integrationRecord,
-  landedDelivery,
-  taskIntegrated,
-} from "./integration-state.ts";
+import { readRequiredReason } from "./input.ts";
+import { taskIntegrated } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
@@ -26,8 +23,9 @@ import { foldLedger } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
-import { isPhase, rowsOf } from "./records.ts";
+import { isKind, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
+import { abandonedRef, candidateRef } from "./refs.ts";
 
 /** A stored `writer` record in phase `P`. */
 type WriterRow<P extends PhaseOf<"writer">> = Extract<
@@ -35,37 +33,77 @@ type WriterRow<P extends PhaseOf<"writer">> = Extract<
   { kind: "writer"; data: { phase: P } }
 >;
 
-interface Launch {
+/** One launch of a task and how far it got; an `integration-abandoned` launch had its candidate dropped by `worktree abort`. */
+export type Launch = {
+  task: string;
   launch: number;
   record: WriterRow<"launched">;
-  finished?: WriterRow<"finished">;
-  abandoned?: WriterRow<"abandoned">;
-  superseded: boolean;
-}
+} & (
+  | { state: "open" | "superseded" | "abandoned" }
+  | {
+      state: "submitted" | "integration-abandoned";
+      finished: WriterRow<"finished">;
+    }
+  | { state: "integrated"; finished: WriterRow<"finished">; commit: string }
+);
 
-export const launches = (fold: Fold, task: string) => {
-  const rows: Launch[] = [];
-
-  for (const record of rowsOf(fold, "writer")) {
-    if (record.data.task !== task) {
-      continue;
+/** The state after `row` of a launch of the same task. */
+const advance = (launch: Launch, row: LedgerRecord): Launch => {
+  if (launch.state === "open") {
+    if (isPhase(row, "writer", "launched")) {
+      return { ...launch, state: "superseded" };
     }
 
-    if (isPhase(record, "writer", "launched")) {
-      const previous = rows.at(-1);
+    if (
+      isPhase(row, "writer", "finished") &&
+      row.data.launch === launch.launch
+    ) {
+      return { ...launch, state: "submitted", finished: row };
+    }
 
-      if (previous && !previous.finished && !previous.abandoned) {
-        previous.superseded = true;
-      }
+    if (
+      isPhase(row, "writer", "abandoned") &&
+      row.data.launch === launch.launch
+    ) {
+      return { ...launch, state: "abandoned" };
+    }
+  }
 
-      rows.push({ launch: rows.length + 1, record, superseded: false });
-    } else {
-      const launch = rows.find((r) => r.launch === record.data.launch);
+  if (launch.state === "submitted") {
+    if (isPhase(row, "integrate", "done")) {
+      return { ...launch, state: "integrated", commit: row.data.commit };
+    }
 
-      if (launch && isPhase(record, "writer", "finished")) {
-        launch.finished = record;
-      } else if (launch && isPhase(record, "writer", "abandoned")) {
-        launch.abandoned = record;
+    if (
+      isPhase(row, "integrate", "abandoned") &&
+      row.data.candidate === launch.finished.data.candidate
+    ) {
+      return { ...launch, state: "integration-abandoned" };
+    }
+  }
+
+  return launch;
+};
+
+/** The launches of `task`, oldest first. */
+export const launches = (fold: Fold, task: string) => {
+  let rows: Launch[] = [];
+
+  for (const row of fold.records) {
+    if (
+      (isKind(row, "writer") ||
+        isPhase(row, "integrate", "done", "abandoned")) &&
+      row.data.task === task
+    ) {
+      rows = rows.map((launch) => advance(launch, row));
+
+      if (isPhase(row, "writer", "launched")) {
+        rows.push({
+          task,
+          launch: rows.length + 1,
+          record: row,
+          state: "open",
+        });
       }
     }
   }
@@ -87,20 +125,11 @@ export const effectiveTier = (
       "coding"
   );
 
+/** The latest launch of the task when its candidate waits for integration. */
 export const candidate = (fold: Fold, id: string) => {
   const launch = launches(fold, id).at(-1);
 
-  if (!launch?.finished) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unfinished and launch branches.
-    return undefined;
-  }
-
-  if (integrationEnded(fold, id, launch.finished.seq)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the ended and launch branches.
-    return undefined;
-  }
-
-  return launch;
+  return launch?.state === "submitted" ? launch : undefined;
 };
 
 export const isStale = (
@@ -113,24 +142,6 @@ export const isStale = (
     (r) => r.seq > base.seq && r.data.affects.includes(task)
   );
 
-const open = (launch: Launch | undefined): launch is Launch =>
-  !!launch && !launch.finished && !launch.abandoned && !launch.superseded;
-
-export const completion = (fold: Fold, launch: Launch) => {
-  const { finished } = launch;
-
-  return (
-    finished &&
-    rowsOf(fold, "integrate", "done", "abandoned").findLast(
-      (r) =>
-        r.seq > finished.seq &&
-        r.data.task === launch.record.data.task &&
-        (r.data.phase === "done" ||
-          r.data.candidate === finished.data.candidate)
-    )
-  );
-};
-
 interface Observation {
   exists: boolean;
   dirty: boolean;
@@ -139,12 +150,39 @@ interface Observation {
   reported: boolean;
 }
 
+const SETTLED_STATES = {
+  superseded: "launch-abandoned",
+  abandoned: "launch-abandoned",
+  submitted: "candidate-unintegrated",
+  integrated: "integrated",
+  "integration-abandoned": "integration-abandoned",
+} as const;
+
+/** What `status show` names a writer launch, or a task without one. */
+export type WriterState =
+  | (typeof SETTLED_STATES)[keyof typeof SETTLED_STATES]
+  | "unlaunched"
+  | "missing-worktree"
+  | "ready-to-submit"
+  | "no-progress";
+
+export interface WriterStatus {
+  task: string;
+  state: WriterState;
+  path?: string;
+  launch?: number;
+  candidate?: string;
+  /** A `no-progress` launch that left no report either. */
+  untouched?: true;
+  liveness: "unknown";
+}
+
 export const writerStates = (
   fold: Fold,
   tasks: string[],
   observe: (path: string, task: string, launch: number) => Observation
 ) =>
-  tasks.flatMap((task) => {
+  tasks.flatMap((task): WriterStatus[] => {
     const rows = launches(fold, task);
 
     if (!rows.length) {
@@ -152,19 +190,11 @@ export const writerStates = (
     }
 
     return rows.map((launch) => {
-      const { record, finished } = launch;
-      const done = completion(fold, launch);
-      let state: string;
+      const { record } = launch;
+      let state: WriterState;
       let untouched = false;
 
-      if (launch.abandoned || launch.superseded) {
-        state = "launch-abandoned";
-      } else if (done) {
-        state =
-          done.data.phase === "done" ? "integrated" : "integration-abandoned";
-      } else if (finished) {
-        state = "candidate-unintegrated";
-      } else {
+      if (launch.state === "open") {
         const observed = observe(record.data.path, task, launch.launch);
 
         if (!observed.exists) {
@@ -178,6 +208,8 @@ export const writerStates = (
           state = "no-progress";
           untouched = !observed.reported;
         }
+      } else {
+        state = SETTLED_STATES[launch.state];
       }
 
       return {
@@ -185,7 +217,9 @@ export const writerStates = (
         state,
         path: record.data.path,
         launch: launch.launch,
-        ...(finished && { candidate: finished.data.candidate }),
+        ...("finished" in launch && {
+          candidate: launch.finished.data.candidate,
+        }),
         ...(untouched && { untouched: true as const }),
         liveness: "unknown",
       };
@@ -198,67 +232,7 @@ export const writerLaunches = (fold: Fold) =>
     launches(fold, task)
   );
 
-/**
- * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open, every finished launch has a `done` record or an `abandoned` record of its candidate, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
- * An abandoned candidate counts as settled because `worktree submit` keeps it at `candidateRef` and `integrate abandon` at `abandonedRef`; cleanup releases neither ref for it, so removing the checkout loses no candidate.
- */
-export const integrationTerminal = (
-  fold: Fold,
-  all: readonly Launch[]
-): { closed: true } | { source: string } | undefined => {
-  if (integrationClosed(fold)) {
-    return { closed: true };
-  }
-
-  const delivered = landedDelivery(fold)?.record;
-
-  if (
-    !delivered ||
-    all.some(open) ||
-    all.some((r) => r.finished !== undefined && !completion(fold, r))
-  ) {
-    return undefined;
-  }
-
-  return { source: delivered.data.source };
-};
-
-export const terminalWorktrees = (
-  fold: Fold,
-  observed: Record<string, { head: string }>
-) => {
-  const all = writerLaunches(fold);
-  const paths = [...new Set(all.map((r) => r.record.data.path))];
-
-  const terminal = paths.filter((p) => {
-    const launch = present(
-      all.findLast((r) => r.record.data.path === p),
-      "the launch of a writer worktree"
-    );
-
-    return !!launch.abandoned || !!completion(fold, launch);
-  });
-
-  const integration = integrationRecord(fold);
-
-  if (integration) {
-    const integrationPath = integration.data.path;
-    const settled = integrationTerminal(fold, all);
-
-    if (
-      settled !== undefined &&
-      ("closed" in settled ||
-        observed[integrationPath]?.head === settled.source)
-    ) {
-      terminal.push(integrationPath);
-    }
-  }
-
-  return terminal;
-};
-
-export const taskId = (ctx: HandlerContext) => {
-  const id = present(ctx.args[0], "the task ID argument");
+const plannedTask = (ctx: HandlerContext, id: string) => {
   const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
   const paths = ownedPaths(plan, id);
 
@@ -268,22 +242,12 @@ export const taskId = (ctx: HandlerContext) => {
   );
 
   return {
-    id,
     paths,
     section: taskSection(plan, id),
     prerequisites: planned.prerequisites,
     tier: planned.tier,
   };
 };
-
-export const candidateRef = (sid: string, task: string, launch: number) =>
-  `refs/dispatch/${sid}/candidates/${task}-${launch}`;
-
-export const abandonedRef = (sid: string, task: string, launch: number) =>
-  `refs/dispatch/${sid}/abandoned/${task}-${launch}`;
-
-export const deliveredSourceRef = (session: string) =>
-  `refs/dispatch/${session}/delivered-source`;
 
 /** One writer launch's report file, which `brief render` names for the writer. */
 export const writerReportFile = (
@@ -360,10 +324,7 @@ const relaunch = async (input: CreateInput, previous: Launch) => {
     refuse("missing-worktree");
   }
 
-  if (
-    (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
-    previous.record.data.base.commit
-  ) {
+  if ((await headCommit(ctx.deps, cwd)) !== previous.record.data.base.commit) {
     refuse("submit-pending");
   }
 
@@ -387,8 +348,7 @@ const reopen = async (input: CreateInput, previous: Launch) => {
     if (
       !withBrief ||
       !(await isRegisteredWorktree(ctx, cwd)) ||
-      (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
-        previous.record.data.base.commit
+      (await headCommit(ctx.deps, cwd)) !== previous.record.data.base.commit
     ) {
       refuse("writer-open");
     }
@@ -443,7 +403,7 @@ const launchFresh = async (
     (await isRegisteredWorktree(ctx, cwd)) &&
     !rowsOf(tx.fold, "writer", "launched").some((r) => r.data.path === relative)
   ) {
-    base = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+    base = await headCommit(ctx.deps, cwd);
 
     for (const { data } of rowsOf(tx.fold, "integrate", "done")) {
       const { task: prerequisite, commit } = data;
@@ -453,8 +413,8 @@ const launchFresh = async (
       }
 
       if (
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        (await gitOk(ctx.deps, cwd, ["merge-base", commit, base])) !== commit
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the first missing prerequisite refuses.
+        !(await isAncestor(ctx.deps, cwd, commit, base))
       ) {
         refuse(
           "stale-worktree",
@@ -467,7 +427,7 @@ const launchFresh = async (
       }
     }
   } else {
-    base = await gitOk(ctx.deps, integrationPath, ["rev-parse", "HEAD"]);
+    base = await headCommit(ctx.deps, integrationPath);
 
     await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
       "worktree",
@@ -500,7 +460,8 @@ export const create = async (
   ctx: HandlerContext,
   preflight?: (fold: Fold, task: string) => void
 ) => {
-  const { id, section, prerequisites, tier: planTier } = taskId(ctx);
+  const id = present(ctx.args[0], "the task ID argument");
+  const { section, prerequisites, tier: planTier } = plannedTask(ctx, id);
   const withBrief = ctx.values["brief"] === true;
   const flag = ctx.values["tier"];
 
@@ -534,18 +495,20 @@ export const create = async (
 
       const wantsRelaunch = ctx.values["relaunch"] === true;
 
-      if (wantsRelaunch && !open(previous)) {
+      const open = previous?.state === "open" ? previous : undefined;
+
+      if (wantsRelaunch && !open) {
         refuse(
           "no-open-launch",
           `No open launch for ${id} to relaunch; run \`worktree create ${id}\` without --relaunch to open a new launch`
         );
       }
 
-      if (wantsRelaunch && open(previous) && relaunchable(input, previous)) {
-        return await relaunch(input, previous);
+      if (wantsRelaunch && open && relaunchable(input, open)) {
+        return await relaunch(input, open);
       }
 
-      if (!open(previous)) {
+      if (!open) {
         const pending = prerequisites.filter(
           (task) => taskIntegrated(tx.fold, task) === undefined
         );
@@ -562,12 +525,12 @@ export const create = async (
 
       const integration = await ensureIntegration(tx, ctx);
 
-      if (previous?.finished && !completion(tx.fold, previous)) {
+      if (previous?.state === "submitted") {
         refuse("candidate-pending");
       }
 
-      return open(previous)
-        ? await reopen(input, previous)
+      return open
+        ? await reopen(input, open)
         : await launchFresh(input, prerequisites, integration.path);
     }
   );
@@ -575,20 +538,21 @@ export const create = async (
   return { ...result(value), postFold };
 };
 
-export const submit = async (ctx: HandlerContext) => {
-  const { id, paths } = taskId(ctx);
+/** Commits the open launch of `id` as its candidate; a rerun records a commit made before its record. */
+export const submit = async (ctx: HandlerContext, id: string) => {
+  const { paths } = plannedTask(ctx, id);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const launch = launches(tx.fold, id).at(-1);
 
-    if (!open(launch)) {
-      refuse("no-open-launch");
+    if (launch?.state !== "open") {
+      return refuse("no-open-launch");
     }
 
     const cwd = path.resolve(ctx.session, launch.record.data.path);
 
     const base = launch.record.data.base.commit;
-    let head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+    let head = await headCommit(ctx.deps, cwd);
 
     if (head === base) {
       const changed = await changedPaths(ctx.deps, cwd, base);
@@ -615,7 +579,7 @@ export const submit = async (ctx: HandlerContext) => {
       await gitOk(ctx.deps, cwd, ["reset", "--soft", head]);
       await ctx.deps.hook?.("submit:after-commit");
     } else {
-      const parent = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
+      const [parent] = await parentsOf(ctx.deps, cwd, head);
 
       if (parent !== base) {
         refuse(
@@ -624,15 +588,7 @@ export const submit = async (ctx: HandlerContext) => {
         );
       }
 
-      const diff = await gitPaths(ctx.deps, cwd, [
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "-z",
-        base,
-        head,
-        "--",
-      ]);
+      const diff = await diffPaths(ctx.deps, cwd, { from: base, to: head });
 
       const outside = diff.filter((p) => !paths.includes(p));
 
@@ -668,37 +624,33 @@ export const submit = async (ctx: HandlerContext) => {
 };
 
 export const abandon = async (ctx: HandlerContext) => {
-  const { id } = taskId(ctx);
-  const { reason } = ctx.values;
-
-  if (typeof reason !== "string" || !reason.trim()) {
-    throw new ToolError(1, "invalid-input", "A non-blank --reason is required");
-  }
+  const id = present(ctx.args[0], "the task ID argument");
+  plannedTask(ctx, id);
+  const reason = readRequiredReason(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const launch = launches(tx.fold, id).at(-1);
 
-    if (!open(launch)) {
-      refuse("no-open-launch");
+    if (launch?.state !== "open") {
+      return refuse("no-open-launch");
     }
 
     const worktreePath = launch.record.data.path;
     const cwd = path.resolve(ctx.session, worktreePath);
-    const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+    const head = await headCommit(ctx.deps, cwd);
 
-    const tree = await testedTree(ctx.deps, ctx.session, cwd);
+    const current = await currentTree(ctx.deps, ctx.session, cwd);
 
-    const snapshot =
-      tree === (await treeOf(ctx.deps, cwd))
-        ? head
-        : await gitOk(ctx.deps, cwd, [
-            "commit-tree",
-            tree,
-            "-p",
-            head,
-            "-m",
-            `dispatch abandoned: ${id}`,
-          ]);
+    const snapshot = isCleanTree(current)
+      ? head
+      : await gitOk(ctx.deps, cwd, [
+          "commit-tree",
+          current.testedTree,
+          "-p",
+          head,
+          "-m",
+          `dispatch abandoned: ${id}`,
+        ]);
 
     if (snapshot !== launch.record.data.base.commit) {
       await gitOk(ctx.deps, cwd, [

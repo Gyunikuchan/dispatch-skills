@@ -161,6 +161,7 @@ const saveRound = (input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: 4,
     level: "high",
     roster: input.roster,

@@ -92,7 +92,7 @@ const addRound = (
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(
     path.join(directory, "round.json"),
-    JSON.stringify({ round, generation, cap: 2, roster })
+    JSON.stringify({ round, generation, mode: "full", cap: 2, roster })
   );
   fs.writeFileSync(
     path.join(directory, "findings.json"),

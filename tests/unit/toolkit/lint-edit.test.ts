@@ -216,6 +216,7 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
       JSON.stringify({
         round,
         generation: 1,
+        mode: "full",
         cap: 1,
         roster: [],
         target,

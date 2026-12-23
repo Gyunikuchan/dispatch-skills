@@ -49,8 +49,8 @@ export const printReply = (
   );
 };
 
-export const result = (value: unknown) => ({
-  ok: true,
+export const result = <T>(value: T) => ({
+  ok: true as const,
   value,
   exit: 0,
   summary: JSON.stringify(value),

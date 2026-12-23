@@ -83,6 +83,20 @@ describe("worktree deliver caller index", () => {
 
       assert.notEqual(next, source);
 
+      // The first hook behind the withdraw and its record.
+      const stopped = await deliverCommit(r, (point) => {
+        if (point === "deliver:after-preserve") {
+          throw new Error("stopped");
+        }
+      });
+
+      assert.equal(stopped.exit, 2, JSON.stringify(stopped));
+      assert.equal(rows(r, "withdrawn").length, 1);
+      assert.equal(
+        r.git(["status", "--porcelain", "--untracked-files=no"]),
+        ""
+      );
+
       const again = await deliverCommit(r);
 
       assert.equal(again.exit, 0, JSON.stringify(again));

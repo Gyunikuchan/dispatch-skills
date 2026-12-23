@@ -12,6 +12,7 @@ import {
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
 import { checkRun } from "./check.ts";
+import { commit } from "./commit.ts";
 import { delegateRun } from "./delegate.ts";
 import { close, deliver } from "./deliver.ts";
 import { diagnosticsRender } from "./diagnostics.ts";
@@ -31,7 +32,7 @@ import {
   worktreeDeliverHint,
 } from "./hints.ts";
 import type { HintRule } from "./hints.ts";
-import { abort, commit, continueIntegration } from "./integrate.ts";
+import { abort, continueIntegration } from "./integrate.ts";
 import { land } from "./land.ts";
 import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
 import { LINT_RUN_ARGUMENTS, lintRun } from "./lint-command.ts";

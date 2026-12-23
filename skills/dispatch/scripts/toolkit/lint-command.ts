@@ -28,48 +28,22 @@ import { present } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { binding, rowsOf, validateRecord } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import {
-  listRounds,
-  readRound,
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewRoundDirectory,
-} from "./review-state.ts";
-import type { Round } from "./review-state.ts";
-
-/** The rounds of a review that hold a `findings.json`, oldest first. */
-const completedRounds = (session: string, review: string) => {
-  const directory = reviewDirectory(session, review);
-
-  return listRounds(directory)
-    .map(({ name, number }) => ({
-      name,
-      directory: reviewRoundDirectory(directory, number),
-    }))
-    .filter((round) => fs.existsSync(reviewFindingsFile(round.directory)));
-};
+import { reviewDirectory, savedRounds, valueOrRefuse } from "./review-state.ts";
 
 /** The artifact hash that the latest completed round of a review snapshotted as its target. */
 const reviewedTarget = (session: string, review: string) => {
-  for (const { name, directory } of completedRounds(
-    session,
-    review
-  ).toReversed()) {
-    let stored: Round | null;
+  const rounds = savedRounds(reviewDirectory(session, review));
 
-    try {
-      stored = readRound(directory);
-    } catch (error) {
-      // A corrupt round snapshots nothing; the next older round decides.
-      if (error instanceof ToolError && error.reason === "review-corrupt") {
-        continue;
-      }
-
-      throw error;
+  for (const { number, round, complete } of rounds.toReversed()) {
+    // A corrupt round snapshots nothing; the next older round decides.
+    if (!complete || round.state === "malformed") {
+      continue;
     }
 
-    if (typeof stored?.target === "string") {
-      return { target: stored.target, round: `${review}/${name}` };
+    const target = valueOrRefuse(round)?.target;
+
+    if (typeof target === "string") {
+      return { target, round: `${review}/round-${number}` };
     }
   }
 
@@ -311,13 +285,18 @@ const checkLintFlags = (
   }
 };
 
+const planReviewed = (session: string, plan: string) =>
+  savedRounds(reviewDirectory(session, reviewId("plan", plan))).some(
+    ({ complete }) => complete
+  );
+
 /** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
 const planLock = (fold: Fold, session: string, plan: string) => {
   if (rowsOf(fold, "approval").some((row) => Object.hasOwn(row.data, "plan"))) {
     return "the session holds a plan approval";
   }
 
-  return completedRounds(session, reviewId("plan", plan)).length > 0
+  return planReviewed(session, plan)
     ? "a review round of the plan is complete"
     : undefined;
 };

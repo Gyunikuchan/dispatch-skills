@@ -25,6 +25,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
@@ -105,7 +106,7 @@ const submitted = async (r: CheckRepo, files: Files) => {
     fs.writeFileSync(target, body);
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- the records of one task keep their order
-    await landStep(r, task, submit);
+    await landStep(r, task, taskStep(submit));
   }
 };
 
@@ -115,7 +116,7 @@ const integrated = async (r: CheckRepo, files: Files) => {
 
   for (const [task] of files) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- each pick starts from the head that the previous one left
-    await landStep(r, task, integrate);
+    await landStep(r, task, taskStep(integrate));
   }
 };
 
@@ -138,6 +139,7 @@ const reviewed = async (r: CheckRepo) => {
       generation: 1,
       cap: 3,
       roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
+      mode: "full",
       scope: "Full review",
       artifacts: hashes,
       spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
@@ -177,8 +179,7 @@ const gate = async (r: CheckRepo) => {
       phases: {},
     },
     fold,
-    r.integration,
-    defined(integrationRecord(fold), "opened").seq
+    r.integration
   );
 };
 

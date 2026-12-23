@@ -2803,7 +2803,7 @@ const moveHead = (f: Fixture, head: string) => {
   const { run } = f.deps;
 
   f.deps.run = async (argv, options) =>
-    argv.includes("rev-parse") && !argv.includes("HEAD^")
+    argv.includes("rev-parse") || argv.includes("rev-list")
       ? { exit: 0, stdout: `${head}\n`, stderr: "" }
       : await run(argv, options);
 };

@@ -141,6 +141,10 @@ export const liteNoteSkeleton = (
   },
 });
 
+/** The text of the note that the tool mints when only skippable text changed. */
+export const skippedNote = (hash: string, reason: string) =>
+  `mode=skipped; hash=${hash}; reason=${reason}`;
+
 // A reviewed note ends after its kind or goes on with `; ` and free text, also over several lines; a skipped note ends with its one-line reason, which may hold `;`.
 const LITE_NOTE =
   /^mode=(?<mode>reviewed|skipped); hash=(?<hash>sha256:[0-9a-f]{64}); (?:(?<kind>kind (?:plan|design))(?:;[\s\S]*)?|reason=\S.*)$/u;

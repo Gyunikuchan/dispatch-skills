@@ -2499,6 +2499,36 @@ describe("stepHint state machine and router hint envelope", () => {
           }),
           "Land T2 — help worktree land — worktree land T2 --session <session>"
         );
+
+        // A merge of the caller branch moves the integration tree past that pass
+        await appendRecords(
+          fPostFix.session,
+          {
+            kind: "integrate",
+            by: "tool",
+            key: "synced",
+            data: {
+              phase: "synced",
+              from: COMMIT_A,
+              to: COMMIT_C,
+              head: COMMIT_B,
+              merge: COMMIT_B,
+            },
+          },
+          fPostFix.deps
+        );
+        assert.equal(
+          hintOf({
+            phases: {},
+            fold: foldLedger(fPostFix.session),
+            current: hPF,
+            action: "check run",
+            result: checkResult(COMMIT_B),
+            session: fPostFix.session,
+            manifest: mPF,
+          }),
+          undefined
+        );
       } finally {
         fPostFix.cleanup();
       }

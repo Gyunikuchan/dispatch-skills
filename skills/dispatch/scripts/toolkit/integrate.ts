@@ -1,142 +1,36 @@
-import { errorMessage } from "../lib/fs-ext.ts";
-import { isNonBlank } from "../lib/json.ts";
-import {
-  integrationLaneState,
-  refuseNonCleanupPaths,
-} from "./cleanup-checkpoint.ts";
-import type { CleanupCounts } from "./cleanup-lanes.ts";
-import {
-  CLEANUP_OBJECT_HINT,
-  cleanupObject,
-  deleteLaneState,
-  resolveCleanup,
-} from "./cleanup-lanes.ts";
-import { stableValue } from "./domain/stable-value.ts";
-import { cleanupScope, isCleanupOwned, latestCleanup } from "./evidence.ts";
 import { gate } from "./gates.ts";
 import {
+  changedPaths,
   git,
   gitOk,
-  gitPaths,
   gitRaw,
-  changedPaths,
+  headCommit,
+  headMessage,
   pathsDigest,
+  refCommit,
+  unmergedPaths,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload, readRequiredReason } from "./input.ts";
-import { pendingIntegration, pendingSync } from "./integration-state.ts";
-import { ensureIntegration } from "./integration.ts";
+import { readRequiredReason } from "./input.ts";
+import { pendingIntegration } from "./integration-state.ts";
+import {
+  ensureIntegration,
+  refuseIntegrationPending,
+  refuseSyncPending,
+} from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { result, refuse, ToolError } from "./output.ts";
+import { refuse, result, ToolError } from "./output.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { binding, rowsOf, validateReviewFix } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
-import {
-  dataTrailers,
-  fixTrailer,
-  reviewFixFromCommit,
-  reviewFixTrailers,
-  TEST_CLEANUP_DATA,
-} from "./review-fix.ts";
-import { candidate, isStale, abandonedRef } from "./writers.ts";
+import { abandonedRef } from "./refs.ts";
+import { candidate, isStale } from "./writers.ts";
 
-const readReviewFix = (ctx: HandlerContext) => {
-  const parsed = readJsonPayload(ctx, {
-    fileFlag: "review-fix",
-    inlineFlag: "review-fix-json",
-    optional: true,
-    label: "review-fix",
-    unreadableHint:
-      "--review-fix expects a file path, so pass inline JSON with --review-fix-json",
-  });
-
-  if (parsed === undefined) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the absent and validated branches.
-    return undefined;
-  }
-
-  return validateReviewFix(parsed);
-};
-
-const readTestCleanup = (ctx: HandlerContext) => {
-  const value = readJsonPayload(ctx, {
-    fileFlag: "test-cleanup",
-    inlineFlag: "test-cleanup-json",
-    optional: true,
-    label: "test-cleanup",
-  });
-
-  if (value === undefined) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the absent and validated branches.
-    return undefined;
-  }
-
-  // The payload is one cleanup object or an array of lane report paths; the transaction decides which one the lane state allows.
-  if (!Array.isArray(value) && !cleanupObject(value)) {
-    throw new ToolError(1, "invalid-input", CLEANUP_OBJECT_HINT);
-  }
-
-  return value;
-};
-
-// Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 85 characters in all.
-export const fixHeader = (why: string) =>
-  `fix(dispatch): ${why
-    .replaceAll(/\s+/gu, " ")
-    .slice(0, 85)
-    .replace(/[\uD800-\uDBFF]$/u, "")
-    .trimEnd()}`;
-
-/** The reason a test-cleanup commit takes when `--reason` is omitted; it reads only the canonical payload, so a dirty attempt and its clean recovery compute the same header. */
-export const cleanupReason = (cleanup: CleanupCounts) =>
-  `test cleanup: deleted ${cleanup.deleted}, merged ${cleanup.merged}`;
-
-/** The commit message is this session's fix for `why`: its first line is the fix header and a line is the session's fix trailer, with LF or CRLF line ends. */
-export const isFixMessage = (
-  message: string,
-  why: string,
-  safeSessionId: string
-) => {
-  const lines = message.split(/\r?\n/u);
-
-  return (
-    lines[0] === fixHeader(why) && lines.includes(fixTrailer(safeSessionId))
-  );
-};
-
-// NOTE: -z keeps a path with a quote, tab or non-ASCII letter as one raw entry instead of Git's quoted form.
-const unmergedPaths = async (ctx: HandlerContext, cwd: string) =>
-  await gitPaths(ctx.deps, cwd, [
-    "diff",
-    "--name-only",
-    "--diff-filter=U",
-    "-z",
-  ]);
-
-const hasUnmerged = async (ctx: HandlerContext, cwd: string) => {
-  const paths = await unmergedPaths(ctx, cwd);
-
-  return paths.length > 0;
-};
-
-const readBoundPlan = (ctx: HandlerContext, fold: Fold) => {
-  try {
-    return loadPlan(fold, ctx.manifest);
-  } catch (error) {
-    const text = errorMessage(error);
-
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `--helper-cleanup needs a readable bound plan: ${text.slice(0, 200)}`
-    );
-  }
-};
-
-const task = (ctx: HandlerContext) => {
+/** The one task argument; a task that the plan lacks refuses. */
+const plannedTask = (ctx: HandlerContext) => {
   const id = present(ctx.args[0], "the task ID argument");
   taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
 
@@ -155,19 +49,14 @@ const checkGate = (ctx: HandlerContext, fold: Fold) => {
   }
 };
 
-const cherryHead = async (ctx: HandlerContext, cwd: string) => {
-  const picked = await git(ctx.deps, cwd, [
-    "rev-parse",
-    "--verify",
-    "CHERRY_PICK_HEAD",
-  ]);
+/** The commit that a stopped cherry-pick applies; undefined with none in progress. */
+const cherryHead = async (ctx: HandlerContext, cwd: string) =>
+  await refCommit(ctx.deps, cwd, "CHERRY_PICK_HEAD");
 
-  return picked.exit === 0 ? picked.stdout.trim() : undefined;
-};
-
+/** The HEAD commit when it holds the pick of `hash`, by its `-x` line or by its patch. */
 const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
-  const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
-  const message = await gitOk(ctx.deps, cwd, ["log", "-1", "--format=%B"]);
+  const head = await headCommit(ctx.deps, cwd);
+  const message = await headMessage(ctx.deps, cwd);
 
   if (message.includes(`(cherry picked from commit ${hash})`)) {
     return head;
@@ -201,20 +90,21 @@ const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
     : undefined;
 };
 
-/** Stage every change and commit with one `-m` paragraph per message; the hook point follows the commit, and the new HEAD returns. */
-const commitAll = async (
-  ctx: HandlerContext,
-  cwd: string,
-  messages: readonly string[]
-) => {
-  await gitOk(ctx.deps, cwd, ["add", "-A"]);
-  await gitOk(ctx.deps, cwd, [
-    "commit",
-    ...messages.flatMap((message) => ["-m", message]),
-  ]);
-  await ctx.deps.hook?.("commit:after-commit");
+/** Where the started pick of `hash` stands: stopped in the checkout, replaced there by another pick, committed without its record, or not begun. */
+const pickState = async (ctx: HandlerContext, cwd: string, hash: string) => {
+  const cherry = await cherryHead(ctx, cwd);
 
-  return await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+  if (cherry !== undefined) {
+    return {
+      kind: cherry === hash ? ("picking" as const) : ("foreign" as const),
+    };
+  }
+
+  const commit = await pickedCommit(ctx, cwd, hash);
+
+  return commit === undefined
+    ? { kind: "none" as const }
+    : { kind: "committed" as const, commit };
 };
 
 const done = async (tx: LedgerTransaction, id: string, commit: string) => {
@@ -227,24 +117,11 @@ const done = async (tx: LedgerTransaction, id: string, commit: string) => {
   return result({ task: id, commit });
 };
 
-// A pending caller sync owns the integration worktree until `worktree deliver` completes it.
-const refuseSyncPending = (fold: Fold) => {
-  if (pendingSync(fold)) {
-    refuse(
-      "sync-pending",
-      "A caller sync is pending in the integration worktree; run worktree deliver to complete it"
-    );
-  }
-};
-
 const conflicts = async (
-  ctx: HandlerContext,
   tx: LedgerTransaction,
-  cwd: string,
-  id: string
+  id: string,
+  paths: readonly string[]
 ) => {
-  const paths = await unmergedPaths(ctx, cwd);
-
   // NOTE: the started seq and paths digest keep relaunch and rerun conflicts from hitting key-conflict.
   const attempt = present(
     pendingIntegration(tx.fold),
@@ -259,7 +136,7 @@ const conflicts = async (
   });
 
   return {
-    ok: false,
+    ok: false as const,
     exit: 0,
     reason: "conflict",
     summary: JSON.stringify({ task: id, paths }),
@@ -267,17 +144,11 @@ const conflicts = async (
   };
 };
 
-export const integrate = async (ctx: HandlerContext) => {
-  const id = task(ctx);
-
-  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+/** Picks the finished candidate of `id` onto the integration branch. A rerun records a pick that committed before its record, and a conflict returns its paths. */
+export const integrate = async (ctx: HandlerContext, id: string) =>
+  await withPostFold(ctx.session, ctx.deps, async (tx) => {
     checkGate(ctx, tx.fold);
-    const active = pendingIntegration(tx.fold);
-
-    if (active && active.data.task !== id) {
-      refuse("integration-pending", active.data.task);
-    }
-
+    refuseIntegrationPending(tx.fold, id);
     refuseSyncPending(tx.fold);
 
     const launch = candidate(tx.fold, id);
@@ -286,32 +157,32 @@ export const integrate = async (ctx: HandlerContext) => {
       refuse("no-candidate");
     }
 
-    const hash = present(launch.finished, "the finished launch").data.candidate;
+    const hash = launch.finished.data.candidate;
 
-    const integration = await ensureIntegration(tx, ctx);
-    const cwd = integration.path;
+    const active = pendingIntegration(tx.fold);
+    const { path: cwd } = await ensureIntegration(tx, ctx);
 
-    const cherry = await cherryHead(ctx, cwd);
+    if (active) {
+      const pick = await pickState(ctx, cwd, hash);
 
-    if (active && cherry === hash) {
-      return await conflicts(ctx, tx, cwd, id);
-    }
+      if (pick.kind === "picking") {
+        return await conflicts(tx, id, await unmergedPaths(ctx.deps, cwd));
+      }
 
-    if (cherry !== undefined && cherry !== "") {
+      if (pick.kind === "foreign") {
+        refuse("integration-dirty");
+      }
+
+      if (pick.kind === "committed") {
+        return await done(tx, id, pick.commit);
+      }
+    } else if ((await cherryHead(ctx, cwd)) !== undefined) {
       refuse("integration-dirty");
     }
 
-    if (active) {
-      const commit = await pickedCommit(ctx, cwd, hash);
+    const dirty = await changedPaths(ctx.deps, cwd, "HEAD");
 
-      if (commit !== undefined && commit !== "") {
-        return await done(tx, id, commit);
-      }
-    }
-
-    const headPaths = await changedPaths(ctx.deps, cwd, "HEAD");
-
-    if (headPaths.length) {
+    if (dirty.length > 0) {
       refuse("integration-dirty");
     }
 
@@ -352,8 +223,10 @@ export const integrate = async (ctx: HandlerContext) => {
     const picked = await git(ctx.deps, cwd, ["cherry-pick", "-x", hash]);
 
     if (picked.exit) {
-      if (await hasUnmerged(ctx, cwd)) {
-        return await conflicts(ctx, tx, cwd, id);
+      const unmerged = await unmergedPaths(ctx.deps, cwd);
+
+      if (unmerged.length > 0) {
+        return await conflicts(tx, id, unmerged);
       }
 
       throw new ToolError(2, "fault", picked.stderr || picked.stdout);
@@ -361,365 +234,66 @@ export const integrate = async (ctx: HandlerContext) => {
 
     await ctx.deps.hook?.("integrate:after-pick");
 
-    return await done(
-      tx,
-      id,
-      await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])
-    );
+    return await done(tx, id, await headCommit(ctx.deps, cwd));
   });
-};
 
 export const continueIntegration = async (ctx: HandlerContext) => {
-  const id = task(ctx);
+  const id = plannedTask(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     checkGate(ctx, tx.fold);
     const active = pendingIntegration(tx.fold);
+    const { path: cwd } = await ensureIntegration(tx, ctx);
 
-    const integration = await ensureIntegration(tx, ctx);
-    const cwd = integration.path;
-
-    const cherry = await cherryHead(ctx, cwd);
-
-    if (cherry !== undefined && cherry !== "" && active?.data.task !== id) {
-      refuse("wrong-task");
-    }
-
-    if (!active || active.data.task !== id) {
-      refuse("no-pending-integration");
-    }
-
-    const hash = active.data.candidate;
-
-    if (cherry !== undefined && cherry !== "") {
-      if (cherry !== hash) {
-        refuse("wrong-task");
-      }
-
-      if (await hasUnmerged(ctx, cwd)) {
-        refuse("unresolved-conflict");
-      }
-
-      await gitOk(ctx.deps, cwd, ["add", "-A"]);
-      await gitOk(
-        ctx.deps,
-        cwd,
-        ["-c", "core.editor=true", "cherry-pick", "--continue"],
-        { GIT_EDITOR: "true" }
-      );
-      await ctx.deps.hook?.("continue:after-commit");
-
-      return await done(
-        tx,
-        id,
-        await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])
+    if (active?.data.task !== id) {
+      return refuse(
+        (await cherryHead(ctx, cwd)) === undefined
+          ? "no-pending-integration"
+          : "wrong-task"
       );
     }
 
-    const commit = await pickedCommit(ctx, cwd, hash);
+    const pick = await pickState(ctx, cwd, active.data.candidate);
 
-    if (commit !== undefined && commit !== "") {
-      return await done(tx, id, commit);
+    if (pick.kind === "committed") {
+      return await done(tx, id, pick.commit);
     }
 
-    return refuse("no-pending-integration");
+    if (pick.kind !== "picking") {
+      return refuse(
+        pick.kind === "foreign" ? "wrong-task" : "no-pending-integration"
+      );
+    }
+
+    const unmerged = await unmergedPaths(ctx.deps, cwd);
+
+    if (unmerged.length > 0) {
+      refuse("unresolved-conflict");
+    }
+
+    await gitOk(ctx.deps, cwd, ["add", "-A"]);
+    await gitOk(
+      ctx.deps,
+      cwd,
+      ["-c", "core.editor=true", "cherry-pick", "--continue"],
+      { GIT_EDITOR: "true" }
+    );
+    await ctx.deps.hook?.("continue:after-commit");
+
+    return await done(tx, id, await headCommit(ctx.deps, cwd));
   });
 };
 
-export const commit = async (ctx: HandlerContext) => {
-  const hasReviewFix =
-    ctx.values["review-fix"] !== undefined ||
-    ctx.values["review-fix-json"] !== undefined;
-
-  const hasTestCleanup =
-    ctx.values["test-cleanup"] !== undefined ||
-    ctx.values["test-cleanup-json"] !== undefined;
-
-  if (hasReviewFix && hasTestCleanup) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "--test-cleanup and --review-fix are mutually exclusive"
-    );
-  }
-
-  const helperCleanup = ctx.values["helper-cleanup"] === true;
-
-  if (helperCleanup && (hasReviewFix || hasTestCleanup)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "--helper-cleanup is mutually exclusive with --review-fix and --test-cleanup"
-    );
-  }
-
-  let reviewFix = readReviewFix(ctx);
-  const payload = readTestCleanup(ctx);
-  const stated = isNonBlank(ctx.values["reason"]);
-
-  // A cleanup commit is self-describing from its canonical payload, which the transaction resolves, so it needs no reason; every other commit states why.
-  const why = payload !== undefined && !stated ? "" : readRequiredReason(ctx);
-
-  return await withPostFold(
-    ctx.session,
-    ctx.deps,
-    // oxlint-disable-next-line eslint/complexity -- integrate branches per pending state, cleanup set, and plan/check gate.
-    async (tx) => {
-      const active = pendingIntegration(tx.fold);
-
-      if (active) {
-        refuse("integration-pending", active.data.task);
-      }
-
-      refuseSyncPending(tx.fold);
-
-      const integration = await ensureIntegration(tx, ctx);
-      const cwd = integration.path;
-
-      let hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
-      const changedPathsNow = await changedPaths(ctx.deps, cwd, "HEAD");
-      const dirty = changedPathsNow.length > 0;
-
-      const message = dirty
-        ? ""
-        : await gitOk(ctx.deps, cwd, ["log", "-1", "--format=%B"]);
-
-      const lines = message.split(/\r?\n/u);
-
-      const cleanupTrailers = lines.filter((line) =>
-        line.startsWith(TEST_CLEANUP_DATA)
-      );
-
-      if (helperCleanup) {
-        // SECTION: helper cleanup commit; a crash after the commit leaves a clean tree, so a rerun refuses no-changes and no record exists (a late fix then reads as unaddressed)
-        const plan = readBoundPlan(ctx, tx.fold);
-
-        if (!dirty) {
-          refuse("no-changes");
-        }
-
-        const removed = new Set(
-          await gitPaths(ctx.deps, cwd, [
-            "diff",
-            "--name-only",
-            "--diff-filter=D",
-            "--no-renames",
-            "-z",
-            "HEAD",
-            "--",
-          ])
-        );
-
-        const scope = cleanupScope(plan);
-
-        const outside = changedPathsNow.filter(
-          (file) => !removed.has(file) || !isCleanupOwned(file, scope)
-        );
-
-        if (outside.length) {
-          const shown = outside.slice(0, 5).join(", ");
-
-          const more =
-            outside.length > 5 ? ` and ${outside.length - 5} more` : "";
-
-          refuse(
-            "helper-cleanup-out-of-scope",
-            `Only deleted test paths qualify; found ${shown}${more}`
-          );
-        }
-
-        hash = await commitAll(ctx, cwd, [
-          fixHeader(why),
-          fixTrailer(ctx.manifest.safeSessionId),
-        ]);
-
-        await tx.append({
-          kind: "integrate",
-          by: "tool",
-          data: { phase: "helper-cleanup", commit: hash, reason: why },
-        });
-
-        return result({ commit: hash, reason: why });
-      }
-
-      if (payload !== undefined) {
-        // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
-        // A cleanup that covers HEAD is final; a late landing moves HEAD past it and allows a new record.
-        if (latestCleanup(tx.fold)?.data.to === hash) {
-          refuse("test-cleanup-recorded");
-        }
-
-        const plan = loadPlan(tx.fold, ctx.manifest);
-
-        const state = await integrationLaneState(
-          ctx.session,
-          tx.fold,
-          ctx.deps,
-          cwd,
-          hash
-        );
-
-        // NOTE: a clean retry after the commit reads the lane plan's head as HEAD^; every other commit starts from HEAD.
-        const { counts, warnings } = resolveCleanup(
-          ctx.session,
-          state,
-          payload,
-          !dirty && state.kind === "committed" ? state.manifest.head : hash
-        );
-
-        const intended = stated ? why : cleanupReason(counts);
-        const canonical = stableValue(counts);
-
-        const commitFree =
-          !dirty &&
-          cleanupTrailers.length === 0 &&
-          !counts.deleted &&
-          !counts.merged;
-
-        // NOTE: an explicit-reason commit that crashed before its record recovers under the header form of that reason.
-        const reason =
-          !dirty && !commitFree && !stated && lines[0] !== fixHeader(intended)
-            ? (lines[0] ?? "").slice(fixHeader("").length)
-            : intended;
-
-        if (!dirty && !commitFree) {
-          const encoded = cleanupTrailers
-            .map((line) => line.slice(TEST_CLEANUP_DATA.length))
-            .join("");
-
-          if (
-            !isFixMessage(message, reason, ctx.manifest.safeSessionId) ||
-            !/^[A-Za-z0-9_-]+$/u.test(encoded) ||
-            Buffer.from(encoded, "base64url").toString("utf-8") !== canonical
-          ) {
-            refuse("no-changes");
-          }
-        }
-
-        const header = fixHeader(reason);
-
-        const from =
-          dirty || commitFree
-            ? hash
-            : await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
-
-        const fromTree = await gitOk(ctx.deps, cwd, [
-          "rev-parse",
-          `${from}^{tree}`,
-        ]);
-
-        if (dirty) {
-          // A worker edit outside the cleanup scope never reaches the commit.
-          refuseNonCleanupPaths(changedPathsNow, cleanupScope(plan));
-
-          const trailer = dataTrailers(
-            TEST_CLEANUP_DATA,
-            Buffer.from(canonical).toString("base64url")
-          ).join("\n");
-
-          hash = await commitAll(ctx, cwd, [
-            header,
-            fixTrailer(ctx.manifest.safeSessionId),
-            trailer,
-          ]);
-        }
-
-        await tx.append({
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "test-cleanup",
-            from,
-            fromTree,
-            to: hash,
-            ...counts,
-            reason,
-          },
-        });
-
-        deleteLaneState(ctx.session);
-
-        return result({
-          commit: hash,
-          reason,
-          from,
-          ...counts,
-          ...(warnings.length > 0 && { warnings }),
-        });
-      }
-
-      if (dirty) {
-        hash = await commitAll(ctx, cwd, [
-          fixHeader(why),
-          fixTrailer(ctx.manifest.safeSessionId),
-          ...(reviewFix ? [reviewFixTrailers(reviewFix)] : []),
-        ]);
-      } else {
-        if (
-          cleanupTrailers.length ||
-          rowsOf(tx.fold, "integrate", "test-cleanup").some(
-            (r) => r.data.to === hash
-          )
-        ) {
-          refuse("no-changes");
-        }
-
-        if (
-          !isFixMessage(message, why, ctx.manifest.safeSessionId) ||
-          rowsOf(tx.fold, "integrate", "fix").some(
-            (r) => r.data.commit === hash
-          )
-        ) {
-          refuse("no-changes");
-        }
-
-        const recorded = reviewFixFromCommit(message);
-
-        if (
-          recorded &&
-          reviewFix &&
-          stableValue(recorded) !== stableValue(reviewFix)
-        ) {
-          refuse("no-changes");
-        }
-
-        if (recorded) {
-          reviewFix = recorded;
-        } else if (reviewFix) {
-          refuse("no-changes");
-        }
-      }
-
-      await tx.append({
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "fix",
-          commit: hash,
-          reason: why,
-          ...(reviewFix && { reviewFix }),
-        },
-      });
-
-      return result({ commit: hash, reason: why });
-    }
-  );
-};
-
 export const abort = async (ctx: HandlerContext) => {
-  const id = task(ctx);
+  const id = plannedTask(ctx);
   const why = readRequiredReason(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
-    const active = pendingIntegration(tx.fold);
+    const owned = pendingIntegration(tx.fold)?.data.task === id;
     const launch = candidate(tx.fold, id);
+    const { path: cwd } = await ensureIntegration(tx, ctx);
 
-    const integration = await ensureIntegration(tx, ctx);
-    const cwd = integration.path;
-
-    const cherry = await cherryHead(ctx, cwd);
-
-    if (cherry !== undefined && cherry !== "" && active?.data.task !== id) {
+    if (!owned && (await cherryHead(ctx, cwd)) !== undefined) {
       refuse("wrong-task");
     }
 
@@ -727,23 +301,23 @@ export const abort = async (ctx: HandlerContext) => {
       refuse("no-candidate");
     }
 
-    const hash = present(launch.finished, "the finished launch").data.candidate;
+    const hash = launch.finished.data.candidate;
 
-    if (cherry !== undefined && cherry !== "" && cherry !== hash) {
-      refuse("wrong-task");
-    }
+    if (owned) {
+      const pick = await pickState(ctx, cwd, hash);
 
-    if ((cherry === undefined || cherry === "") && active?.data.task === id) {
-      const picked = await pickedCommit(ctx, cwd, hash);
+      if (pick.kind === "foreign") {
+        refuse("wrong-task");
+      }
 
-      if (picked !== undefined && picked !== "") {
-        await done(tx, id, picked);
+      if (pick.kind === "committed") {
+        await done(tx, id, pick.commit);
         refuse("already-integrated");
       }
-    }
 
-    if (cherry !== undefined && cherry !== "") {
-      await gitOk(ctx.deps, cwd, ["cherry-pick", "--abort"]);
+      if (pick.kind === "picking") {
+        await gitOk(ctx.deps, cwd, ["cherry-pick", "--abort"]);
+      }
     }
 
     await gitOk(ctx.deps, cwd, [

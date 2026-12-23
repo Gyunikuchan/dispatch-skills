@@ -32,11 +32,11 @@ import {
 } from "./domain/severity.ts";
 import type { FindingRuling } from "./domain/severity.ts";
 import type { Finding, StepBack } from "./domain/types.ts";
-import { admission, renderBudget } from "./findings.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";
+import { admission, renderBudget } from "./review-admission.ts";
 import { boundReviews } from "./review-binding.ts";
 import {
   reviewDirectory,
@@ -524,7 +524,7 @@ export const refreshFindingsSection = (
 
     // Recomputed from the current ledger with the launch admission policy; showing it grants nothing.
     const budget = current.rounds.length
-      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review, 0).budget)}`
+      ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review).budget)}`
       : undefined;
 
     const body = renderFindingsSection(

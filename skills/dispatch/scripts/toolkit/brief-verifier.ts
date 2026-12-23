@@ -15,26 +15,23 @@ import {
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
+import { cleanupScope, testTouchedPaths } from "./cleanup-scope.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { readingBudget } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
-  cleanupScope,
+  currentTree,
   eligibleEvidence,
-  isCleanupOwned,
+  isCleanTree,
   strictEvidence,
 } from "./evidence.ts";
 import { recordedLevel } from "./gates.ts";
-import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
+import { commitPaths, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   currentBase,
   integrationCheckout,
   integrationRecord,
-  isRecheckClosed,
-  lateFixes,
-  openingSeq,
-  verificationCycles,
 } from "./integration-state.ts";
 import { appendRecords } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
@@ -55,6 +52,11 @@ import {
   verificationCarrySource,
   verifiedReqScope,
 } from "./verification-record.ts";
+import {
+  openRechecks,
+  unaddressedFixes,
+  verificationCycles,
+} from "./verification-state.ts";
 
 const CONSTRAINTS = {
   ...TEXT,
@@ -124,16 +126,11 @@ const cycleState = (fold: Fold) => {
   );
 
   const highest = latestCycle?.cycle ?? 0;
-  const opening = openingSeq(fold);
+  const recorded = latestCycle?.record?.seq ?? 0;
 
-  const recheckOpen =
-    latestCycle?.record !== undefined &&
-    rowsOf(fold, "integrate", "verification-recheck").some(
-      (row) =>
-        row.data.cycle === highest &&
-        row.seq > (latestCycle.record?.seq ?? 0) &&
-        !isRecheckClosed(fold, opening, row)
-    );
+  const recheckOpen = openRechecks(fold).some(
+    (row) => row.data.cycle === highest && row.seq > recorded
+  );
 
   return { highest, recheckOpen };
 };
@@ -157,9 +154,7 @@ const recheckTestFiles = async (
 ): Promise<{ files: string[]; limited: boolean }> => {
   const { highest, recheckOpen } = cycleState(fold);
 
-  const pending = lateFixes(fold).fixes.filter(
-    (fix) => fix.state === "unaddressed"
-  );
+  const pending = unaddressedFixes(fold);
 
   if (!recheckOpen || cycle !== highest || pending.length === 0) {
     return { files: [], limited: false };
@@ -181,27 +176,14 @@ const recheckTestFiles = async (
   try {
     const changed = await Promise.all(
       pending.map(
-        async ({ commit }) =>
-          await gitPaths(
-            ctx.deps,
-            cwd,
-            [
-              "diff-tree",
-              "--no-commit-id",
-              "--name-only",
-              "-r",
-              "--no-renames",
-              "-z",
-              commit,
-            ],
-            readOnlyEnv()
-          )
+        async ({ commit }) => await commitPaths(ctx.deps, cwd, commit)
       )
     );
 
-    const files = [...new Set(changed.flat())]
-      .filter((file) => isCleanupOwned(file, cleanupScope(read.plan)))
-      .toSorted();
+    const files = testTouchedPaths(
+      [...new Set(changed.flat())],
+      cleanupScope(read.plan)
+    ).toSorted();
 
     return { files, limited: false };
   } catch {
@@ -224,22 +206,12 @@ const verifierDefaults = (
   fold: Fold
 ): Record<DefaultKey, string | undefined> => {
   const opened = integrationRecord(fold);
-  let checkoutPath: string | undefined;
-
-  if (opened) {
-    try {
-      checkoutPath = toPosixPath(
-        containedSessionPath(ctx.session, opened.data.path)
-      );
-    } catch {
-      // A removed or escaping checkout supplies no default.
-    }
-  }
+  const checkout = integrationCheckout(ctx.session, fold);
 
   const { highest, recheckOpen } = cycleState(fold);
 
   return {
-    checkoutPath,
+    checkoutPath: checkout === null ? undefined : toPosixPath(checkout),
     base: opened ? currentBase(fold) : undefined,
     specPath: binding(fold)?.spec,
     cycle: opened ? String(recheckOpen ? highest : highest + 1) : undefined,
@@ -344,7 +316,7 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   let revision: string | undefined;
 
   try {
-    revision = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+    revision = await headCommit(ctx.deps, cwd);
   } catch {
     // An unreadable HEAD leaves the revision unnamed.
   }
@@ -372,10 +344,7 @@ const creditedChecks = async (
   }
 
   try {
-    const current = {
-      headTree: await treeOf(ctx.deps, cwd),
-      testedTree: await testedTree(ctx.deps, ctx.session, cwd),
-    };
+    const current = await currentTree(ctx.deps, ctx.session, cwd);
 
     const { checks } = read.plan;
 
@@ -386,7 +355,7 @@ const creditedChecks = async (
     });
 
     let why = "no passing check evidence is recorded (missing)";
-    const dirty = current.testedTree !== current.headTree;
+    const dirty = !isCleanTree(current);
 
     if (dirty) {
       why = "the checkout has uncommitted changes (dirty)";

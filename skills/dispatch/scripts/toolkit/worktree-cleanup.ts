@@ -3,7 +3,6 @@ import path from "node:path";
 
 import {
   isSharingCode,
-  nodeErrorCode,
   samePath,
   strictlyWithin,
   within,
@@ -12,39 +11,106 @@ import { isNonBlank } from "../lib/json.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
+import { testedTree } from "./evidence.ts";
 import {
+  diffPaths,
   git,
-  gitCommonDir,
-  gitFault,
-  listWorktrees,
   gitOk,
   gitPaths,
-  testedTree,
+  headCommit,
+  listWorktrees,
+  refCommit,
+  treeOf,
 } from "./git.ts";
+import type { GitResult } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
 import {
+  integrationClosed,
   integrationRecord,
   landedDelivery,
-  taskIntegrated,
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger-append.ts";
 import { capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
+import type { Fold } from "./records.ts";
+import { abandonedRef, candidateRef } from "./refs.ts";
 import {
-  integrationTerminal,
-  terminalWorktrees,
-  writerLaunches,
-  candidateRef,
-  abandonedRef,
-} from "./writers.ts";
+  cleanupFault,
+  hasPathEntry,
+  isRegistered,
+  probeWorktreeMove,
+  recoverySibling,
+  repairControlLink,
+  strandedSibling,
+  verifyRecovery,
+} from "./worktree-control.ts";
+import { writerLaunches } from "./writers.ts";
+import type { Launch } from "./writers.ts";
 
-const isRegistered = (paths: string[], cwd: string) =>
-  paths.some((p) => samePath(p, cwd));
+/**
+ * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open or waits for integration, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
+ * An abandoned candidate counts as settled because `worktree submit` keeps it at `candidateRef` and `integrate abandon` at `abandonedRef`; cleanup releases neither ref for it, so removing the checkout loses no candidate.
+ */
+export const integrationTerminal = (
+  fold: Fold,
+  all: readonly Launch[]
+): { closed: true } | { source: string } | undefined => {
+  if (integrationClosed(fold)) {
+    return { closed: true };
+  }
 
-const worktreeRemains = () =>
-  Object.assign(new Error("Worktree path remains after removal"), {
-    code: "WORKTREE_REMAINS",
-  });
+  const delivered = landedDelivery(fold)?.record;
+
+  return !delivered ||
+    all.some(({ state }) => state === "open" || state === "submitted")
+    ? undefined
+    : { source: delivered.data.source };
+};
+
+export const terminalWorktrees = (
+  fold: Fold,
+  observed: Record<string, { head: string }>
+) => {
+  const all = writerLaunches(fold);
+  const byPath = new Map(all.map((row) => [row.record.data.path, row]));
+
+  const terminal = [...byPath].flatMap(([file, { state }]) =>
+    state === "abandoned" ||
+    state === "integrated" ||
+    state === "integration-abandoned"
+      ? [file]
+      : []
+  );
+
+  const integration = integrationRecord(fold);
+
+  if (integration) {
+    const integrationPath = integration.data.path;
+    const settled = integrationTerminal(fold, all);
+
+    if (
+      settled !== undefined &&
+      ("closed" in settled ||
+        observed[integrationPath]?.head === settled.source)
+    ) {
+      terminal.push(integrationPath);
+    }
+  }
+
+  return terminal;
+};
+
+// SECTION: reply rows
+
+/** A worktree that cleanup leaves in place; `code` marks a failure, which makes the cleanup incomplete. */
+interface KeptRow {
+  path: string;
+  reason: string;
+  paths?: string[];
+  code?: string;
+  message?: string;
+  recoveryPath?: string;
+}
 
 /** The optional diagnostic fields of a thrown value; a non-object has none. `gitExit` is only ever Git's own exit code (a `GitFault` or a raw Git result row), never a tool exit class. */
 const errorFields = (
@@ -58,48 +124,337 @@ const errorFields = (
   recoveryPath?: unknown;
 } => (typeof error === "object" && error !== null ? error : {});
 
-/** The `code` and `message` of a failure row: the error's own string fields, else `fallback` and the error text. */
-const codedFailure = (error: unknown, fallback: string) => {
+/** A failed Git result as an error; `silent` is its message when Git printed nothing. */
+const gitRefusal = ({ exit, stdout, stderr }: GitResult, silent: string) =>
+  Object.assign(new Error(stderr || stdout || silent), { gitExit: exit });
+
+/** `error` with the recovery path that holds the worktree, and `fallback` where it has no code of its own. */
+const strandedFault = (error: unknown, recovery: string, fallback: string) => {
   const { code, message } = errorFields(error);
 
+  return cleanupFault(
+    typeof code === "string" ? code : fallback,
+    typeof message === "string" ? message : String(error),
+    recovery
+  );
+};
+
+/** A failed cleanup step. `reason` is the one of the reply row, and `cause` gives the row its code and message. */
+class StepError extends Error {
+  reason: string;
+  advice: string | undefined;
+
+  constructor(reason: string, cause: unknown, advice?: string) {
+    super(reason, { cause });
+    this.name = "StepError";
+    this.reason = reason;
+    this.advice = advice;
+  }
+}
+
+/** The result of `work`; its error becomes the failure of the step that `reason` names. */
+const step = async <T>(reason: string, work: Promise<T> | (() => T)) => {
+  try {
+    return typeof work === "function" ? work() : await work;
+  } catch (error) {
+    throw new StepError(reason, error);
+  }
+};
+
+/** The reply row of the worktree whose step failed; any other error is a fault of the command. */
+const failureRow = (
+  session: string,
+  relative: string,
+  failure: unknown
+): KeptRow => {
+  if (!(failure instanceof StepError)) {
+    throw failure;
+  }
+
+  const { reason, cause: error, advice } = failure;
+  const row = errorFields(error);
+  const { code: rowCode, gitExit } = row;
+  let code: string;
+
+  if (typeof rowCode === "string" && rowCode !== "") {
+    code = rowCode;
+  } else if (typeof gitExit === "number" && Number.isInteger(gitExit)) {
+    code = `GIT_EXIT_${gitExit}`;
+  } else {
+    code = "CLEANUP_FAILED";
+  }
+
+  const detail = [row.message, row.stderr, row.stdout].find(isNonBlank);
+
+  const recoveryPath =
+    typeof row.recoveryPath === "string"
+      ? toPosixPath(path.relative(session, row.recoveryPath))
+      : undefined;
+
+  const sharing =
+    reason === "removal-failed" &&
+    (isSharingCode(error) || typeof gitExit === "number");
+
+  const lead =
+    advice ??
+    (sharing
+      ? "Close processes using this path, including this session's own working directory, or fix its permissions, then retry cleanup. "
+      : "Close processes using this path or fix its permissions, then retry cleanup. ");
+
   return {
-    code: typeof code === "string" ? code : fallback,
-    message: typeof message === "string" ? message : String(error),
+    path: relative,
+    reason,
+    code,
+    message: capSummary(
+      `${lead}${detail ?? String(error)}${
+        recoveryPath === undefined ? "" : ` Recovery path: ${recoveryPath}.`
+      }`
+    ),
+    ...(recoveryPath !== undefined && { recoveryPath }),
   };
 };
 
-interface RemovalRefusal {
-  gitExit: number;
-  message: string;
-}
-
-interface RemoveExit {
-  exit: number;
-  stdout: string;
-  stderr: string;
-}
-
-const rmWorktreeDir = async (
-  dir: string,
-  deps: CliDeps,
-  attempts = 20,
-  delayMs = 100
-) => {
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-
-      return;
-    } catch (error: unknown) {
-      if (isSharingCode(error) && i < attempts - 1) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        await deps.sleep(delayMs);
-        continue;
-      }
-
-      throw error;
-    }
+/** A step on the recovery sibling that holds the worktree now, so its failure names that path. */
+const recoveryStep = async (recovery: string, work: Promise<void>) => {
+  try {
+    await work;
+  } catch (error) {
+    throw new StepError(
+      "recovery-failed",
+      strandedFault(error, recovery, "WORKTREE_RECOVERY_FAILED")
+    );
   }
+};
+
+// SECTION: view
+
+/** What one cleanup call knows before it judges a worktree. */
+interface CleanupView {
+  deps: CliDeps;
+  session: string;
+  safeSessionId: string;
+  root: string;
+  /** The real path of the session's worktree folder. */
+  boundary: string;
+  fold: Fold;
+  registered: string[];
+  writers: Launch[];
+  /** The latest launch of each writer worktree. */
+  writerAt: ReadonlyMap<string, Launch>;
+  opened: ReturnType<typeof integrationRecord>;
+  /** The integration source of the landed delivery. */
+  delivered: { seq: number; source: string } | undefined;
+}
+
+const registeredPaths = async (deps: CliDeps, root: string) => {
+  const worktrees = await listWorktrees(deps, root);
+
+  return worktrees.map((worktree) => worktree.path);
+};
+
+const cleanupView = async (
+  { deps, session, manifest }: HandlerContext,
+  fold: Fold
+): Promise<CleanupView> => {
+  const writers = writerLaunches(fold);
+  const landed = landedDelivery(fold)?.record;
+
+  return {
+    deps,
+    session,
+    safeSessionId: manifest.safeSessionId,
+    root: manifest.repositoryRoot,
+    boundary: path.join(fs.realpathSync(session), SESSION_WORKTREES),
+    fold,
+    registered: await registeredPaths(deps, manifest.repositoryRoot),
+    writers,
+    writerAt: new Map(writers.map((w) => [w.record.data.path, w])),
+    opened: integrationRecord(fold),
+    delivered: landed && { seq: landed.seq, source: landed.data.source },
+  };
+};
+
+const integrationBranchHead = async (
+  { deps, root }: CleanupView,
+  branch: string
+) => await refCommit(deps, root, `refs/heads/${branch}`);
+
+/** Whether the working directory of this command is inside `target`; compares like with like, so a symlinked or junction parent still matches. */
+const holdsCallerCwd = (deps: CliDeps, target: string) => {
+  const caller = path.resolve((deps.cwd ?? process.cwd)());
+  let physical: string | undefined;
+
+  try {
+    physical = fs.realpathSync(target);
+  } catch {
+    // A missing or unresolvable target keeps only its logical form.
+  }
+
+  return (
+    within(target, caller) ||
+    (physical !== undefined && within(physical, fs.realpathSync(caller)))
+  );
+};
+
+// SECTION: classify
+
+/** What the disk and Git show at an owned path, once a stranded recovery sibling is back in place. */
+type Inspection =
+  | { state: "absent" | "deregistered" }
+  | { state: "registered"; head: string };
+
+/** Moves the worktree back from the sibling that an interrupted removal left. */
+const restoreStranded = async (
+  { deps, root, boundary, registered }: CleanupView,
+  cwd: string,
+  recovery: string
+) => {
+  if (hasPathEntry(cwd)) {
+    throw cleanupFault(
+      "WORKTREE_RECOVERY_PATH_CONFLICT",
+      "Both the worktree path and its cleanup recovery path exist"
+    );
+  }
+
+  await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
+  fs.renameSync(recovery, cwd);
+};
+
+const inspect = async (
+  view: CleanupView,
+  relative: string
+): Promise<Inspection> => {
+  const { deps, session, root, boundary, registered } = view;
+  const cwd = path.resolve(session, relative);
+
+  if (!strictlyWithin(path.resolve(session, SESSION_WORKTREES), cwd)) {
+    throw new StepError(
+      "containment-unverifiable",
+      cleanupFault(
+        "WORKTREE_OUTSIDE_BOUNDARY",
+        "Owned worktree is outside the cleanup boundary"
+      )
+    );
+  }
+
+  const recovery = await step("recovery-failed", () => strandedSibling(cwd));
+
+  if (holdsCallerCwd(deps, cwd) || holdsCallerCwd(deps, recoverySibling(cwd))) {
+    throw new StepError(
+      "caller-cwd",
+      cleanupFault(
+        "WORKTREE_HOLDS_CALLER_CWD",
+        `This command's working directory is inside this worktree, so cleanup left it in place. Change the session's working directory to ${root} in its own command, then rerun cleanup.`,
+        recovery
+      ),
+      ""
+    );
+  }
+
+  if (recovery !== undefined) {
+    await recoveryStep(recovery, restoreStranded(view, cwd, recovery));
+  }
+
+  if (!fs.existsSync(cwd)) {
+    return { state: "absent" };
+  }
+
+  await step("containment-unverifiable", () => {
+    if (!strictlyWithin(boundary, fs.realpathSync(cwd))) {
+      throw cleanupFault(
+        "WORKTREE_OUTSIDE_BOUNDARY",
+        "Owned worktree resolves outside the cleanup boundary"
+      );
+    }
+  });
+
+  if (!isRegistered(registered, cwd)) {
+    if (fs.existsSync(path.join(cwd, ".git"))) {
+      throw new StepError(
+        "control-metadata-unverifiable",
+        cleanupFault(
+          "WORKTREE_REGISTRATION_UNVERIFIABLE",
+          "Git control link exists but this path is not registered"
+        )
+      );
+    }
+
+    return { state: "deregistered" };
+  }
+
+  await step(
+    "control-metadata-unverifiable",
+    repairControlLink(deps, root, cwd)
+  );
+
+  return {
+    state: "registered",
+    head: await step("head-check-failed", headCommit(deps, cwd)),
+  };
+};
+
+/** What cleanup does with one worktree. `merged` work lives in the integration branch or the caller, and `preserved` work behind a ref; `gone` is registered without its directory, and a `remnant` is a merged directory that Git no longer registers. */
+type Verdict =
+  | { verdict: "merged" | "preserved" | "gone" | "remnant"; path: string }
+  | Kept;
+
+interface Kept {
+  verdict: "keep";
+  row: KeptRow;
+}
+
+const keep = (row: KeptRow): Kept => ({ verdict: "keep", row });
+
+/** The result of `work`, or the kept row of the step that failed in it. */
+const attempt = async <T>(
+  { session }: CleanupView,
+  relative: string,
+  work: Promise<T>
+) => {
+  try {
+    return await work;
+  } catch (error) {
+    return keep(failureRow(session, relative, error));
+  }
+};
+
+/** Git cannot report the state of a deregistered directory, so only the ledger can show that it holds nothing else. */
+const isMergedRemnant = (
+  { fold, writers, writerAt, delivered }: CleanupView,
+  relative: string
+) => {
+  const writer = writerAt.get(relative);
+
+  if (writer) {
+    return writer.state === "integrated";
+  }
+
+  return (
+    delivered !== undefined &&
+    integrationTerminal(fold, writers) !== undefined &&
+    rowsOf(fold, "integrate").every(
+      ({ seq, data: { phase } }) =>
+        seq <= delivered.seq || phase === "closed" || phase === "committed"
+    )
+  );
+};
+
+/** Whether the missing integration checkout lost nothing; its branch stands in for its head. */
+const isSpentIntegration = async (view: CleanupView, relative: string) => {
+  const { opened, fold, writers } = view;
+  const settled = integrationTerminal(fold, writers);
+
+  if (!opened || relative !== opened.data.path || !settled) {
+    return false;
+  }
+
+  if ("closed" in settled) {
+    return true;
+  }
+
+  const head = await integrationBranchHead(view, opened.data.branch);
+
+  return head === undefined || head === settled.source;
 };
 
 /** The ignored files of `cwd`, each folder that Git lists whole as one path. */
@@ -122,1036 +477,451 @@ const ignoredPaths = async (deps: CliDeps, cwd: string) => {
   ];
 };
 
-const recoverySibling = (cwd: string) =>
-  path.join(path.dirname(cwd), `.${path.basename(cwd)}.cleanup-recovery`);
+/** The commit that holds the work of an unmerged worktree: the candidate, else the abandoned snapshot, else the base of a launch without changes. */
+const keptCommit = async (
+  { deps, root, safeSessionId }: CleanupView,
+  writer: Launch
+) => {
+  if ("finished" in writer) {
+    return writer.finished.data.candidate;
+  }
 
-const hasPathEntry = (file: string) => {
+  const { task, base } = writer.record.data;
+
+  return (
+    (await refCommit(
+      deps,
+      root,
+      abandonedRef(safeSessionId, task, writer.launch)
+    )) ?? base.commit
+  );
+};
+
+/** The paths of a terminal worktree that no commit holds; null when removing it loses nothing. */
+const unpreservedPaths = async (
+  { deps, session, root }: CleanupView,
+  cwd: string,
+  snapshot: string
+): Promise<string[] | null> => {
+  const ignored = await ignoredPaths(deps, cwd);
+  const tree = await testedTree(deps, session, cwd);
+  const expected = await treeOf(deps, root, snapshot);
+
+  if (tree === expected && ignored.length === 0) {
+    // The files equal the snapshot, but the index can still hold other content.
+    const staged = await diffPaths(deps, cwd, { cached: true, from: "HEAD" });
+
+    if (staged.length === 0) {
+      return null;
+    }
+  }
+
+  const differing = await diffPaths(deps, cwd, { from: expected, to: tree });
+
+  return [...new Set([...differing, ...ignored])];
+};
+
+const judgeAbsent = async (
+  view: CleanupView,
+  relative: string
+): Promise<Verdict> => {
+  const spent =
+    terminalWorktrees(view.fold, {}).includes(relative) ||
+    (await step(
+      "registration-check-failed",
+      isSpentIntegration(view, relative)
+    ));
+
+  return spent
+    ? { verdict: "gone", path: relative }
+    : keep({ path: relative, reason: "non-terminal" });
+};
+
+const judgeRegistered = async (
+  view: CleanupView,
+  relative: string,
+  head: string
+): Promise<Verdict> => {
+  const { fold, session, writerAt, delivered } = view;
+
+  if (!terminalWorktrees(fold, { [relative]: { head } }).includes(relative)) {
+    return keep({ path: relative, reason: "non-terminal" });
+  }
+
+  const writer = writerAt.get(relative);
+
+  if (writer ? writer.state === "integrated" : head === delivered?.source) {
+    return { verdict: "merged", path: relative };
+  }
+
+  const cwd = path.resolve(session, relative);
+
+  const snapshot = writer
+    ? await step("preservation-check-failed", keptCommit(view, writer))
+    : head;
+
+  const paths = await step(
+    "preservation-check-failed",
+    unpreservedPaths(view, cwd, snapshot)
+  );
+
+  return paths
+    ? keep({ path: relative, reason: "unpreserved", paths })
+    : { verdict: "preserved", path: relative };
+};
+
+const judge = async (view: CleanupView, relative: string, found: Inspection) =>
+  found.state === "registered"
+    ? await judgeRegistered(view, relative, found.head)
+    : await judgeAbsent(view, relative);
+
+/** One verdict for each worktree that Git registers or the ledger owns, all before the first removal. In reply order: failed inspections, directories that Git no longer registers, then Git's own list. */
+const classify = async (view: CleanupView) => {
+  const { session, registered, writers, opened } = view;
+
+  const owned = [
+    ...new Set([
+      ...writers.map((w) => w.record.data.path),
+      ...(opened ? [opened.data.path] : []),
+    ]),
+  ];
+
+  const failed: Verdict[] = [];
+  const deregistered: Verdict[] = [];
+  const listed: Verdict[] = [];
+  const inspections = new Map<string, Inspection>();
+
+  for (const relative of owned) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- an inspection can move a stranded worktree back, so they run one at a time.
+    const found = await attempt(view, relative, inspect(view, relative));
+
+    if ("verdict" in found) {
+      failed.push(found);
+    } else if (found.state === "deregistered") {
+      deregistered.push(
+        isMergedRemnant(view, relative)
+          ? { verdict: "remnant", path: relative }
+          : keep({ path: relative, reason: "unpreserved" })
+      );
+    } else {
+      inspections.set(relative, found);
+    }
+  }
+
+  for (const cwd of registered) {
+    const relative = owned.find((p) => samePath(path.resolve(session, p), cwd));
+
+    if (relative === undefined) {
+      listed.push(keep({ path: cwd, reason: "unowned" }));
+      continue;
+    }
+
+    const found = inspections.get(relative);
+
+    if (found) {
+      listed.push(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+        await attempt(view, relative, judge(view, relative, found))
+      );
+    }
+  }
+
+  return { owned, verdicts: [...failed, ...deregistered, ...listed] };
+};
+
+// SECTION: apply
+
+const REMOVE_ATTEMPTS = 20;
+
+const removeDirectory = async (deps: CliDeps, dir: string) => {
+  for (let i = 1; ; i += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      break;
+    } catch (error: unknown) {
+      if (!isSharingCode(error) || i === REMOVE_ATTEMPTS) {
+        throw error;
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each retry waits for another process to release the directory.
+      await deps.sleep(100);
+    }
+  }
+
+  if (fs.existsSync(dir)) {
+    throw cleanupFault(
+      "WORKTREE_REMAINS",
+      "Worktree path remains after removal"
+    );
+  }
+};
+
+/** The error of a removal that Git refused or that did not run; undefined after a success. */
+const forceRemove = async (
+  { deps, root }: CleanupView,
+  cwd: string,
+  silent: string
+) => {
   try {
-    fs.lstatSync(file);
+    const remove = await git(deps, root, [
+      "worktree",
+      "remove",
+      "--force",
+      cwd,
+    ]);
 
-    return true;
+    return remove.exit ? gitRefusal(remove, silent) : undefined;
   } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
+    return error;
+  }
+};
+
+const removeRemnant = async ({ deps }: CleanupView, cwd: string) => {
+  try {
+    await removeDirectory(deps, cwd);
+  } catch (error) {
+    if (fs.existsSync(cwd)) {
+      throw new StepError("removal-failed", error);
+    }
+  }
+};
+
+const removeMerged = async (view: CleanupView, cwd: string) => {
+  const { deps, root } = view;
+  const stillRegistered = "Git still registers the worktree after removal";
+  const refusal = await forceRemove(view, cwd, stillRegistered);
+
+  const registered = await step(
+    "registration-check-failed",
+    registeredPaths(deps, root)
+  );
+
+  if (!fs.existsSync(cwd)) {
+    return;
+  }
+
+  if (isRegistered(registered, cwd)) {
+    await step(
+      "control-metadata-unverifiable",
+      repairControlLink(deps, root, cwd)
+    );
+
+    throw refusal === undefined
+      ? new StepError("registration-check-failed", {
+          gitExit: 0,
+          message: stillRegistered,
+        })
+      : new StepError("removal-failed", refusal);
+  }
+
+  await step("removal-failed", removeDirectory(deps, cwd));
+};
+
+/** Removes the directory before Git's registration, so an interrupted removal leaves a worktree that the next cleanup can check again. */
+const removePreserved = async (
+  { deps, root, boundary, registered }: CleanupView,
+  cwd: string
+) => {
+  try {
+    if (hostOsOf(deps) === "win32") {
+      probeWorktreeMove(cwd);
+    }
+
+    await removeDirectory(deps, cwd);
+  } catch (error) {
+    if (fs.existsSync(cwd)) {
+      const current = await step(
+        "control-metadata-unverifiable",
+        registeredPaths(deps, root)
+      );
+
+      if (isRegistered(current, cwd)) {
+        await step(
+          "control-metadata-unverifiable",
+          repairControlLink(deps, root, cwd)
+        );
+      }
+
+      throw new StepError("removal-failed", error);
+    }
+
+    const recovery = await step("recovery-failed", () => strandedSibling(cwd));
+
+    if (recovery === undefined) {
+      throw new StepError("removal-failed", error);
+    }
+
+    await recoveryStep(
+      recovery,
+      verifyRecovery(deps, root, boundary, registered, cwd, recovery)
+    );
+
+    throw new StepError(
+      "removal-failed",
+      strandedFault(error, recovery, "WORKTREE_RESTORE_FAILED")
+    );
+  }
+};
+
+/** Ends Git's registration of a worktree whose directory is gone. */
+const deregister = async (
+  view: CleanupView,
+  cwd: string,
+  mayPrune: boolean
+) => {
+  const { deps, root } = view;
+
+  const isListed = async () =>
+    isRegistered(await registeredPaths(deps, root), cwd);
+
+  const refusal = (await step("deregister-failed", isListed()))
+    ? await forceRemove(
+        view,
+        cwd,
+        "Git refused to deregister the removed worktree"
+      )
+    : undefined;
+
+  if (mayPrune) {
+    const prune = await step(
+      "deregister-failed",
+      git(deps, root, ["worktree", "prune"])
+    );
+
+    if (prune.exit) {
+      throw new StepError(
+        "prune-failed",
+        gitRefusal(prune, "Git worktree prune failed")
+      );
+    }
+  }
+
+  if (await step("deregister-failed", isListed())) {
+    throw new StepError(
+      "deregister-failed",
+      refusal ??
+        cleanupFault(
+          "WORKTREE_STILL_REGISTERED",
+          "Git still lists the worktree after its path was removed"
+        )
+    );
+  }
+};
+
+/** Deletes the integration branch while it still points at the delivered source. */
+const releaseBranch = async (
+  view: CleanupView,
+  branch: string,
+  source: string
+) => {
+  if ((await integrationBranchHead(view, branch)) === source) {
+    await gitOk(view.deps, view.root, ["branch", "-D", branch]);
+  }
+};
+
+const REMOVALS = {
+  merged: removeMerged,
+  preserved: removePreserved,
+  remnant: removeRemnant,
+};
+
+const apply = async (
+  view: CleanupView,
+  { owned, verdicts }: Awaited<ReturnType<typeof classify>>
+) => {
+  const { deps, session, root, safeSessionId, opened, delivered } = view;
+  const removed: string[] = [];
+  const kept = verdicts.flatMap((v) => (v.verdict === "keep" ? [v.row] : []));
+  const isKept = (relative: string) => kept.some((r) => r.path === relative);
+
+  /** Keeps the row of a failed step; false after a failure. */
+  const settle = async (relative: string, work: Promise<unknown>) => {
+    try {
+      await work;
+
+      return true;
+    } catch (error) {
+      kept.push(failureRow(session, relative, error));
+
       return false;
     }
+  };
 
-    throw error;
-  }
-};
+  const removable = verdicts.flatMap((v) => (v.verdict === "keep" ? [] : [v]));
 
-// oxlint-disable-next-line eslint/complexity -- worktree control branches per directory entry, path containment, and admin match.
-const worktreeControl = async (
-  root: string,
-  cwd: string,
-  deps: CliDeps,
-  linkCwd = cwd,
-  restoreMissing = true
-) => {
-  const common = await gitCommonDir(deps, root);
-
-  const worktrees = path.join(common, "worktrees");
-  const registeredLink = path.join(cwd, ".git");
-  const linkFile = path.join(linkCwd, ".git");
-  const matches: string[] = [];
-
-  for (const entry of fs.readdirSync(worktrees, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-
-    try {
-      const admin = fs.realpathSync(path.join(worktrees, entry.name));
-
-      if (!strictlyWithin(worktrees, admin)) {
-        continue;
-      }
-
-      const commonText = fs
-        .readFileSync(path.join(admin, "commondir"), "utf-8")
-        .trim();
-
-      if (!samePath(path.resolve(admin, commonText), common)) {
-        continue;
-      }
-
-      const target = fs
-        .readFileSync(path.join(admin, "gitdir"), "utf-8")
-        .trim();
-
-      if (
-        target &&
-        samePath(path.resolve(admin, target), registeredLink) &&
-        fs.existsSync(path.join(admin, "HEAD"))
-      ) {
-        matches.push(admin);
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  const [admin] = matches;
-
-  if (matches.length !== 1 || admin === undefined) {
-    throw Object.assign(
-      new Error("Git worktree control metadata is missing or ambiguous"),
-      {
-        code: "CONTROL_METADATA_UNVERIFIABLE",
-      }
-    );
-  }
-
-  const file = linkFile;
-  let link: string | undefined;
-
-  try {
-    if (!fs.lstatSync(file).isFile()) {
-      throw Object.assign(
-        new Error("Git worktree control link is not a regular file"),
-        {
-          code: "CONTROL_METADATA_UNVERIFIABLE",
-        }
-      );
-    }
-
-    link = fs.readFileSync(file, "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      throw error;
-    }
-  }
-
-  if (link === undefined) {
-    if (!restoreMissing) {
-      throw Object.assign(
-        new Error("Recovery directory has no registered Git control link"),
-        {
-          code: "CONTROL_METADATA_UNVERIFIABLE",
-        }
-      );
-    }
-
-    link = `gitdir: ${toPosixPath(path.relative(linkCwd, admin))}\n`;
-    fs.writeFileSync(file, link, { flag: "wx" });
-  } else {
-    const linked = /^gitdir:\s*(?<cap1>.+?)\s*$/mu.exec(link)?.[1];
+  for (const { verdict, path: relative } of [
+    ...removable.filter((v) => v.verdict === "remnant"),
+    ...removable.filter((v) => v.verdict === "gone"),
+    ...removable.filter(
+      (v) => v.verdict === "merged" || v.verdict === "preserved"
+    ),
+  ]) {
+    const cwd = path.resolve(session, relative);
 
     if (
-      linked === undefined ||
-      linked === "" ||
-      !samePath(path.resolve(linkCwd, linked), admin)
+      verdict === "gone" ||
+      // oxlint-disable-next-line eslint/no-await-in-loop -- a failed removal decides whether the next one may prune.
+      (await settle(relative, REMOVALS[verdict](view, cwd)))
     ) {
-      throw Object.assign(
-        new Error(
-          "Git worktree control link does not match registered metadata"
-        ),
-        {
-          code: "CONTROL_METADATA_UNVERIFIABLE",
-        }
+      removed.push(relative);
+
+      if (verdict !== "remnant") {
+        // Prune is global, so it would also delete Git's metadata of a stranded recovery worktree.
+        const mayPrune = kept.every((row) => row.recoveryPath === undefined);
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each step reads the registrations that the last one left.
+        await settle(relative, deregister(view, cwd, mayPrune));
+      }
+    }
+  }
+
+  for (const { state, launch, record } of view.writers) {
+    const { path: relative, task } = record.data;
+
+    if (state === "integrated" && !isKept(relative)) {
+      const ref = candidateRef(safeSessionId, task, launch);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- ref updates of one repository take the same lock.
+      await settle(
+        relative,
+        step("ref-release-failed", gitOk(deps, root, ["update-ref", "-d", ref]))
       );
     }
   }
-};
 
-const probeWorktreeMove = (cwd: string) => {
-  const probe = recoverySibling(cwd);
+  if (
+    opened &&
+    delivered &&
+    (removed.includes(opened.data.path) ||
+      !isRegistered(
+        view.registered,
+        path.resolve(session, opened.data.path)
+      )) &&
+    !owned.some(isKept)
+  ) {
+    const { path: relative, branch } = opened.data;
 
-  if (hasPathEntry(probe)) {
-    throw Object.assign(
-      new Error(`A cleanup recovery path already exists: ${probe}`),
-      {
-        code: "WORKTREE_RECOVERY_PATH_OCCUPIED",
-        recoveryPath: probe,
-      }
+    await settle(
+      relative,
+      step("ref-release-failed", releaseBranch(view, branch, delivered.source))
     );
   }
 
-  // Keep a failed rename round trip at one deterministic sibling for retry discovery.
-  fs.renameSync(cwd, probe);
-
-  try {
-    fs.renameSync(probe, cwd);
-  } catch (error) {
-    try {
-      fs.renameSync(probe, cwd);
-    } catch (restoreError) {
-      throw Object.assign(
-        new Error(
-          `Could not restore worktree path after removal preflight; recovery path: ${
-            probe
-          }; ${String(restoreError)}`
-        ),
-        { code: "WORKTREE_RESTORE_FAILED", recoveryPath: probe }
-      );
-    }
-
-    throw error;
-  }
+  return { removed, kept };
 };
 
 export const cleanup = async (ctx: HandlerContext) =>
-  await withPostFold(
-    ctx.session,
-    ctx.deps,
-    // oxlint-disable-next-line eslint/complexity -- cleanup branches per registered worktree, recovery path, and boundary containment.
-    async (tx) => {
-      const root = ctx.manifest.repositoryRoot;
-      const boundary = path.resolve(ctx.session, SESSION_WORKTREES);
+  await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    const view = await cleanupView(ctx, tx.fold);
+    const value = await apply(view, await classify(view));
 
-      const physicalBoundary = path.join(
-        fs.realpathSync(ctx.session),
-        SESSION_WORKTREES
-      );
-
-      const listRegistered = async () => {
-        const worktrees = await listWorktrees(ctx.deps, root);
-
-        return worktrees.map((worktree) => worktree.path);
-      };
-
-      const registered = await listRegistered();
-
-      const verifyRecovery = async (cwd: string, recovery: string) => {
-        if (!samePath(recovery, recoverySibling(cwd))) {
-          throw Object.assign(
-            new Error(
-              "Cleanup recovery path does not match its owned worktree"
-            ),
-            {
-              code: "WORKTREE_RECOVERY_UNVERIFIABLE",
-            }
-          );
+    return value.kept.some((row) => row.code !== undefined)
+      ? {
+          ok: false,
+          value,
+          exit: 2,
+          reason: "cleanup-incomplete",
+          summary: capSummary(JSON.stringify(value)),
         }
-
-        const stat = fs.lstatSync(recovery);
-
-        if (!stat.isDirectory() || stat.isSymbolicLink()) {
-          throw Object.assign(
-            new Error("Cleanup recovery path is not a regular directory"),
-            {
-              code: "WORKTREE_RECOVERY_UNVERIFIABLE",
-            }
-          );
-        }
-
-        const parent = fs.realpathSync(path.dirname(recovery));
-
-        if (!within(physicalBoundary, parent)) {
-          throw Object.assign(
-            new Error(
-              "Cleanup recovery parent resolves outside the worktree boundary"
-            ),
-            {
-              code: "WORKTREE_RECOVERY_OUTSIDE_BOUNDARY",
-            }
-          );
-        }
-
-        const real = fs.realpathSync(recovery);
-
-        if (!strictlyWithin(physicalBoundary, real)) {
-          throw Object.assign(
-            new Error(
-              "Cleanup recovery path resolves outside the worktree boundary"
-            ),
-            {
-              code: "WORKTREE_RECOVERY_OUTSIDE_BOUNDARY",
-            }
-          );
-        }
-
-        if (!isRegistered(registered, cwd)) {
-          throw Object.assign(
-            new Error(
-              "Git no longer registers the worktree for this recovery path"
-            ),
-            {
-              code: "WORKTREE_RECOVERY_UNREGISTERED",
-            }
-          );
-        }
-
-        await worktreeControl(root, cwd, ctx.deps, recovery, false);
-        await gitOk(ctx.deps, recovery, ["rev-parse", "HEAD"]);
-      };
-
-      const opened = integrationRecord(tx.fold);
-
-      const writers = writerLaunches(tx.fold);
-
-      const owned = [
-        ...new Set([
-          ...writers.map((w) => w.record.data.path),
-          ...(opened ? [opened.data.path] : []),
-        ]),
-      ];
-
-      const removed: string[] = [];
-
-      const kept: {
-        path: string;
-        reason: string;
-        paths?: string[];
-        code?: string;
-        message?: string;
-        recoveryPath?: string;
-      }[] = [];
-
-      const ready: string[] = [];
-      const missing: string[] = [];
-      const deregistered: string[] = [];
-
-      const failed = new Set<string>();
-
-      const fail = (
-        relative: string,
-        reason: string,
-        error: unknown,
-        advice?: string
-      ) => {
-        const row = errorFields(error);
-
-        const { code: rowCode, gitExit } = row;
-
-        let code: string;
-
-        if (typeof rowCode === "string" && rowCode !== "") {
-          code = rowCode;
-        } else if (typeof gitExit === "number" && Number.isInteger(gitExit)) {
-          code = `GIT_EXIT_${gitExit}`;
-        } else {
-          code = "CLEANUP_FAILED";
-        }
-
-        const detail = [row.message, row.stderr, row.stdout].find(isNonBlank);
-
-        const recoveryPath =
-          typeof row.recoveryPath === "string"
-            ? toPosixPath(path.relative(ctx.session, row.recoveryPath))
-            : undefined;
-
-        const sharing =
-          reason === "removal-failed" &&
-          (isSharingCode(error) || typeof row.gitExit === "number");
-
-        const lead =
-          advice ??
-          (sharing
-            ? "Close processes using this path, including this session's own working directory, or fix its permissions, then retry cleanup. "
-            : "Close processes using this path or fix its permissions, then retry cleanup. ");
-
-        const message = capSummary(
-          `${lead}${detail ?? String(error)}${
-            recoveryPath !== undefined && recoveryPath !== ""
-              ? ` Recovery path: ${recoveryPath}.`
-              : ""
-          }`
-        );
-
-        kept.push({
-          path: relative,
-          reason,
-          code,
-          message,
-          ...(recoveryPath !== undefined &&
-            recoveryPath !== "" && { recoveryPath }),
-        });
-        failed.add(relative);
-      };
-
-      const callerLogical = path.resolve((ctx.deps.cwd ?? process.cwd)());
-      const callerPhysical = fs.realpathSync(callerLogical);
-
-      // Compares like with like, so a symlinked or junction parent still matches.
-      const holdsCallerCwd = (target: string) => {
-        let physical: string | undefined;
-
-        try {
-          physical = fs.realpathSync(target);
-        } catch {
-          // A missing or unresolvable target keeps only its logical form.
-        }
-
-        return (
-          within(target, callerLogical) ||
-          (physical !== undefined && within(physical, callerPhysical))
-        );
-      };
-
-      const observed: Record<string, { head: string }> = {};
-
-      const integrated = ({ finished, record }: (typeof writers)[number]) =>
-        !!finished && !!taskIntegrated(tx.fold, record.data.task, finished.seq);
-
-      const delivered = landedDelivery(tx.fold)?.record;
-
-      const finishGone = async (relative: string, cwd: string) => {
-        let refusal: RemovalRefusal | undefined;
-        let thrown: unknown;
-
-        try {
-          let current = await listRegistered();
-
-          if (isRegistered(current, cwd)) {
-            try {
-              const remove = await git(ctx.deps, root, [
-                "worktree",
-                "remove",
-                "--force",
-                cwd,
-              ]);
-
-              if (remove.exit) {
-                refusal = {
-                  gitExit: remove.exit,
-                  message:
-                    remove.stderr ||
-                    remove.stdout ||
-                    "Git refused to deregister the removed worktree",
-                };
-              }
-            } catch (error) {
-              thrown = error;
-            }
-          }
-
-          // Prune is global, so it would also delete admin metadata for a stranded recovery worktree.
-          if (
-            !kept.some(
-              (row) => row.recoveryPath !== undefined && row.recoveryPath !== ""
-            )
-          ) {
-            const prune = await git(ctx.deps, root, ["worktree", "prune"]);
-
-            if (prune.exit) {
-              fail(relative, "prune-failed", {
-                gitExit: prune.exit,
-                message:
-                  prune.stderr || prune.stdout || "Git worktree prune failed",
-              });
-
-              return;
-            }
-          }
-
-          current = await listRegistered();
-
-          if (isRegistered(current, cwd)) {
-            fail(
-              relative,
-              "deregister-failed",
-              refusal ??
-                thrown ??
-                Object.assign(
-                  new Error(
-                    "Git still lists the worktree after its path was removed"
-                  ),
-                  {
-                    code: "WORKTREE_STILL_REGISTERED",
-                  }
-                )
-            );
-          }
-        } catch (error) {
-          fail(relative, "deregister-failed", error);
-        }
-      };
-
-      // The checkout is gone, so the integration branch stands in for its head.
-      const missingIntegrationIsSafe = async (relative: string) => {
-        const settled = integrationTerminal(tx.fold, writers);
-
-        if (!opened || relative !== opened.data.path || !settled) {
-          return false;
-        }
-
-        if ("closed" in settled) {
-          return true;
-        }
-
-        let branch: { exit: number; stdout: string; stderr: string };
-
-        try {
-          branch = await git(ctx.deps, root, [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            `refs/heads/${opened.data.branch}`,
-          ]);
-        } catch (error) {
-          fail(relative, "registration-check-failed", error);
-
-          return false;
-        }
-
-        if (branch.exit === 1) {
-          return true;
-        }
-
-        if (branch.exit === 0) {
-          return branch.stdout.trim() === settled.source;
-        }
-
-        fail(relative, "registration-check-failed", {
-          gitExit: branch.exit,
-          message:
-            branch.stderr ||
-            branch.stdout ||
-            "Could not verify the delivered integration branch",
-        });
-
-        return false;
-      };
-
-      for (const relative of owned) {
-        const cwd = path.resolve(ctx.session, relative);
-
-        if (!strictlyWithin(boundary, cwd)) {
-          fail(
-            relative,
-            "containment-unverifiable",
-            Object.assign(
-              new Error("Owned worktree is outside the cleanup boundary"),
-              {
-                code: "WORKTREE_OUTSIDE_BOUNDARY",
-              }
-            )
-          );
-          continue;
-        }
-
-        const recovery = recoverySibling(cwd);
-        let recoveryExists: boolean;
-
-        try {
-          recoveryExists = hasPathEntry(recovery);
-        } catch (error) {
-          fail(
-            relative,
-            "recovery-failed",
-            Object.assign(new Error(String(error)), {
-              code: "WORKTREE_RECOVERY_UNVERIFIABLE",
-              recoveryPath: recovery,
-            })
-          );
-          continue;
-        }
-
-        if (holdsCallerCwd(cwd) || holdsCallerCwd(recovery)) {
-          fail(
-            relative,
-            "caller-cwd",
-            {
-              code: "WORKTREE_HOLDS_CALLER_CWD",
-              message: `This command's working directory is inside this worktree, so cleanup left it in place. Change the session's working directory to ${root} in its own command, then rerun cleanup.`,
-              ...(recoveryExists && { recoveryPath: recovery }),
-            },
-            ""
-          );
-          continue;
-        }
-
-        if (recoveryExists) {
-          try {
-            if (hasPathEntry(cwd)) {
-              throw Object.assign(
-                new Error(
-                  "Both the worktree path and its cleanup recovery path exist"
-                ),
-                {
-                  code: "WORKTREE_RECOVERY_PATH_CONFLICT",
-                }
-              );
-            }
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            await verifyRecovery(cwd, recovery);
-            fs.renameSync(recovery, cwd);
-          } catch (error) {
-            fail(relative, "recovery-failed", {
-              ...codedFailure(error, "WORKTREE_RECOVERY_FAILED"),
-              recoveryPath: recovery,
-            });
-            continue;
-          }
-        }
-
-        if (!fs.existsSync(cwd)) {
-          continue;
-        }
-
-        let real: string;
-
-        try {
-          real = fs.realpathSync(cwd);
-        } catch (error) {
-          fail(relative, "containment-unverifiable", error);
-          continue;
-        }
-
-        if (!strictlyWithin(physicalBoundary, real)) {
-          fail(
-            relative,
-            "containment-unverifiable",
-            Object.assign(
-              new Error("Owned worktree resolves outside the cleanup boundary"),
-              {
-                code: "WORKTREE_OUTSIDE_BOUNDARY",
-              }
-            )
-          );
-          continue;
-        }
-
-        if (isRegistered(registered, cwd)) {
-          try {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            await worktreeControl(root, cwd, ctx.deps);
-          } catch (error) {
-            fail(relative, "control-metadata-unverifiable", error);
-            continue;
-          }
-
-          try {
-            observed[relative] = {
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              head: await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]),
-            };
-          } catch (error) {
-            fail(relative, "head-check-failed", error);
-            continue;
-          }
-        } else if (fs.existsSync(path.join(cwd, ".git"))) {
-          fail(
-            relative,
-            "control-metadata-unverifiable",
-            Object.assign(
-              new Error(
-                "Git control link exists but this path is not registered"
-              ),
-              {
-                code: "WORKTREE_REGISTRATION_UNVERIFIABLE",
-              }
-            )
-          );
-        } else {
-          deregistered.push(relative);
-        }
-      }
-
-      const terminal = new Set(terminalWorktrees(tx.fold, observed));
-
-      // Git cannot report a deregistered directory's state (e.g. after an interrupted removal), so only ledger-merged remnants are removed.
-      const remnants = deregistered.filter((relative) => {
-        const writer = writers.findLast((w) => w.record.data.path === relative);
-
-        const merged = writer
-          ? integrated(writer)
-          : !!delivered &&
-            !rowsOf(tx.fold, "integrate").some(
-              (r) =>
-                r.seq > delivered.seq &&
-                r.data.phase !== "closed" &&
-                r.data.phase !== "committed"
-            ) &&
-            terminalWorktrees(tx.fold, {
-              [relative]: { head: delivered.data.source },
-            }).includes(relative);
-
-        if (!merged) {
-          kept.push({ path: relative, reason: "unpreserved" });
-        }
-
-        return merged;
-      });
-
-      for (const cwd of registered) {
-        const relative = owned.find((p) =>
-          samePath(path.resolve(ctx.session, p), cwd)
-        );
-
-        if (relative === undefined || relative === "") {
-          kept.push({ path: cwd, reason: "unowned" });
-          continue;
-        }
-
-        if (!fs.existsSync(cwd)) {
-          if (failed.has(relative)) {
-            continue;
-          }
-
-          if (terminal.has(relative)) {
-            missing.push(relative);
-          } else {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const safe = await missingIntegrationIsSafe(relative);
-
-            if (safe) {
-              missing.push(relative);
-            } else if (!failed.has(relative)) {
-              kept.push({ path: relative, reason: "non-terminal" });
-            }
-          }
-
-          continue;
-        }
-
-        if (!observed[relative]) {
-          if (!failed.has(relative)) {
-            kept.push({ path: relative, reason: "unverified" });
-          }
-
-          continue;
-        }
-
-        if (!terminal.has(relative)) {
-          kept.push({ path: relative, reason: "non-terminal" });
-          continue;
-        }
-
-        const writer = writers.findLast((w) => w.record.data.path === relative);
-
-        // Merged work already lives in the integration branch or the caller, so its worktree needs no restoration.
-        if (
-          writer
-            ? integrated(writer)
-            : !!delivered && observed[relative].head === delivered.data.source
-        ) {
-          ready.push(relative);
-          continue;
-        }
-
-        try {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          const ignored = await ignoredPaths(ctx.deps, cwd);
-
-          let snapshot = observed[relative].head;
-
-          if (writer) {
-            const preservedArgs = [
-              "rev-parse",
-              "--verify",
-              "--quiet",
-              abandonedRef(
-                ctx.manifest.safeSessionId,
-                writer.record.data.task,
-                writer.launch
-              ),
-            ];
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const preserved = await git(ctx.deps, root, preservedArgs);
-
-            if (writer.finished) {
-              snapshot = writer.finished.data.candidate;
-            } else if (preserved.exit === 0) {
-              snapshot = preserved.stdout.trim();
-            } else if (preserved.exit === 1) {
-              snapshot = writer.record.data.base.commit;
-            } else {
-              throw gitFault(preservedArgs, root, preserved);
-            }
-          }
-
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          const tree = await testedTree(ctx.deps, ctx.session, cwd);
-
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          const expected = await gitOk(ctx.deps, root, [
-            "rev-parse",
-            `${snapshot}^{tree}`,
-          ]);
-
-          const needsPreservationCheck =
-            tree !== expected || ignored.length > 0;
-
-          const cachedDiff = needsPreservationCheck
-            ? []
-            : // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              await gitPaths(ctx.deps, cwd, [
-                "diff",
-                "--cached",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                "HEAD",
-                "--",
-              ]);
-
-          if (needsPreservationCheck || cachedDiff.length) {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const differing = await gitPaths(ctx.deps, cwd, [
-              "diff",
-              "--name-only",
-              "--no-renames",
-              "-z",
-              expected,
-              tree,
-            ]);
-
-            kept.push({
-              path: relative,
-              reason: "unpreserved",
-              paths: [...new Set([...differing, ...ignored])],
-            });
-          } else {
-            ready.push(relative);
-          }
-        } catch (error) {
-          fail(relative, "preservation-check-failed", error);
-          continue;
-        }
-      }
-
-      // Preserve all snapshots until every worktree has passed its preservation check.
-      for (const relative of remnants) {
-        const cwd = path.resolve(ctx.session, relative);
-
-        try {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          await rmWorktreeDir(cwd, ctx.deps);
-
-          if (fs.existsSync(cwd)) {
-            throw worktreeRemains();
-          }
-
-          removed.push(relative);
-        } catch (error) {
-          if (fs.existsSync(cwd)) {
-            fail(relative, "removal-failed", error);
-          } else {
-            removed.push(relative);
-          }
-        }
-      }
-
-      for (const relative of missing) {
-        const cwd = path.resolve(ctx.session, relative);
-        removed.push(relative);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        await finishGone(relative, cwd);
-      }
-
-      for (const relative of ready) {
-        const cwd = path.resolve(ctx.session, relative);
-
-        const writer = writers.findLast((w) => w.record.data.path === relative);
-
-        const preservedWriter = !!writer && !integrated(writer);
-
-        if (preservedWriter) {
-          // Keep Git's recovery metadata registered until the preserved directory is gone.
-          try {
-            if (hostOsOf(ctx.deps) === "win32") {
-              probeWorktreeMove(cwd);
-            }
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            await rmWorktreeDir(cwd, ctx.deps);
-
-            if (fs.existsSync(cwd)) {
-              throw worktreeRemains();
-            }
-          } catch (error) {
-            if (fs.existsSync(cwd)) {
-              try {
-                // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                if (isRegistered(await listRegistered(), cwd)) {
-                  // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                  await worktreeControl(root, cwd, ctx.deps);
-                }
-              } catch (controlError) {
-                fail(relative, "control-metadata-unverifiable", controlError);
-                continue;
-              }
-
-              fail(relative, "removal-failed", error);
-              continue;
-            }
-
-            const recovery = recoverySibling(cwd);
-            let recoveryExists: boolean;
-
-            try {
-              recoveryExists = hasPathEntry(recovery);
-            } catch (recoveryError) {
-              fail(relative, "recovery-failed", {
-                code: "WORKTREE_RECOVERY_UNVERIFIABLE",
-                message: String(recoveryError),
-                recoveryPath: recovery,
-              });
-              continue;
-            }
-
-            if (recoveryExists) {
-              try {
-                // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                await verifyRecovery(cwd, recovery);
-              } catch (recoveryError) {
-                fail(relative, "recovery-failed", {
-                  ...codedFailure(recoveryError, "WORKTREE_RECOVERY_FAILED"),
-                  recoveryPath: recovery,
-                });
-                continue;
-              }
-
-              fail(relative, "removal-failed", {
-                ...codedFailure(error, "WORKTREE_RESTORE_FAILED"),
-                recoveryPath: recovery,
-              });
-              continue;
-            }
-
-            fail(relative, "removal-failed", error);
-            continue;
-          }
-        } else {
-          let remove: RemoveExit;
-          let removeError: unknown;
-
-          try {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            remove = await git(ctx.deps, root, [
-              "worktree",
-              "remove",
-              "--force",
-              cwd,
-            ]);
-          } catch (error) {
-            removeError = error;
-            remove = { exit: 1, stdout: "", stderr: String(error) };
-          }
-
-          let after: string[];
-
-          try {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            after = await listRegistered();
-          } catch (error) {
-            fail(relative, "registration-check-failed", error);
-            continue;
-          }
-
-          if (isRegistered(after, cwd) && fs.existsSync(cwd)) {
-            try {
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              await worktreeControl(root, cwd, ctx.deps);
-            } catch (error) {
-              fail(relative, "control-metadata-unverifiable", error);
-              continue;
-            }
-
-            const reason = remove.exit
-              ? "removal-failed"
-              : "registration-check-failed";
-
-            fail(
-              relative,
-              reason,
-              removeError ?? {
-                gitExit: remove.exit,
-                message:
-                  remove.stderr ||
-                  remove.stdout ||
-                  "Git still registers the worktree after removal",
-              }
-            );
-            continue;
-          }
-
-          if (fs.existsSync(cwd)) {
-            try {
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              await rmWorktreeDir(cwd, ctx.deps);
-            } catch (error) {
-              fail(relative, "removal-failed", error);
-              continue;
-            }
-          }
-
-          if (fs.existsSync(cwd)) {
-            fail(relative, "removal-failed", worktreeRemains());
-            continue;
-          }
-        }
-
-        removed.push(relative);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        await finishGone(relative, cwd);
-      }
-
-      for (const writer of writers) {
-        const relative = writer.record.data.path;
-
-        if (integrated(writer) && !kept.some((row) => row.path === relative)) {
-          try {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            await gitOk(ctx.deps, root, [
-              "update-ref",
-              "-d",
-              candidateRef(
-                ctx.manifest.safeSessionId,
-                writer.record.data.task,
-                writer.launch
-              ),
-            ]);
-          } catch (error) {
-            fail(relative, "ref-release-failed", error);
-          }
-        }
-      }
-
-      const openedPath = opened?.data.path;
-
-      if (
-        opened &&
-        openedPath !== undefined &&
-        (removed.includes(openedPath) ||
-          !isRegistered(registered, path.resolve(ctx.session, openedPath))) &&
-        delivered &&
-        !kept.some((k) => owned.includes(k.path))
-      ) {
-        try {
-          const branch = await git(ctx.deps, root, [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            `refs/heads/${opened.data.branch}`,
-          ]);
-
-          if (
-            branch.exit === 0 &&
-            branch.stdout.trim() === delivered.data.source
-          ) {
-            try {
-              await gitOk(ctx.deps, root, ["branch", "-D", opened.data.branch]);
-            } catch (error) {
-              fail(openedPath, "ref-release-failed", error);
-            }
-          } else if (branch.exit !== 0 && branch.exit !== 1) {
-            fail(openedPath, "ref-release-failed", {
-              gitExit: branch.exit,
-              message:
-                branch.stderr ||
-                branch.stdout ||
-                "Could not verify the integration branch before cleanup",
-            });
-          }
-        } catch (error) {
-          fail(openedPath, "ref-release-failed", error);
-        }
-      }
-
-      const value = { removed, kept };
-
-      return failed.size
-        ? {
-            ok: false,
-            value,
-            exit: 2,
-            reason: "cleanup-incomplete",
-            summary: capSummary(JSON.stringify(value)),
-          }
-        : result(value);
-    }
-  );
+      : result(value);
+  });

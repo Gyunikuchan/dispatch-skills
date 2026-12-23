@@ -1,4 +1,3 @@
-import { isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
@@ -18,10 +17,10 @@ import {
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
+import { currentTree, isCleanTree } from "./evidence.ts";
 import { approvalChain } from "./gates.ts";
-import { treeOf, testedTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { integrationCheckout, lateFixes } from "./integration-state.ts";
+import { integrationCheckout } from "./integration-state.ts";
 import { currentHashes } from "./ledger.ts";
 import { ToolError, refuse } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
@@ -42,13 +41,9 @@ import type {
   LedgerRecord,
   RecordInput,
 } from "./records.ts";
-import {
-  readStored,
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewRoundDirectory,
-} from "./review-state.ts";
+import { reviewDirectory, savedRound } from "./review-state.ts";
 import { prepareVerification } from "./verification-record.ts";
+import { addedLateFixWarnings } from "./verification-state.ts";
 
 /** The bind with the canonical hash of each bound file at bind time, so the first edit derives `before` from them; an unreadable file gets none, so every kind is optional. */
 export const withBindHashes = <T extends { data: JsonObject }>(
@@ -67,11 +62,11 @@ export const withBindHashes = <T extends { data: JsonObject }>(
   },
 });
 
-/** A stored review file's parsed value; undefined when it is absent, unreadable or malformed. */
-const storedValue = (file: string): unknown => {
-  const read = readStored(file);
+/** The findings that one round stored; undefined when its file is absent, unreadable or malformed. */
+const storedFindings = (session: string, review: string, round: number) => {
+  const { findings } = savedRound(reviewDirectory(session, review), round);
 
-  return read.state === "ok" ? read.value : undefined;
+  return findings.state === "ok" ? findings.value : undefined;
 };
 
 const refuseCorrection: (why: string) => never = (why) => {
@@ -105,20 +100,12 @@ const checkCorrection = (
 
   const { review, finding: id, round } = parsed;
 
-  const file = reviewFindingsFile(
-    reviewRoundDirectory(reviewDirectory(session, review), round)
+  // Absent and unreadable findings refuse alike.
+  const finding = storedFindings(session, review, round)?.findings.find(
+    (row) => row.id === id
   );
 
-  // Absent and unreadable findings refuse alike.
-  const stored = storedValue(file);
-
-  const finding: unknown = (
-    isRecord(stored) && Array.isArray(stored["findings"])
-      ? stored["findings"]
-      : []
-  ).find((row: unknown) => isRecord(row) && row["id"] === id);
-
-  if (!isRecord(finding)) {
+  if (finding === undefined) {
     refuseCorrection(
       `stored finding ${
         id
@@ -126,8 +113,8 @@ const checkCorrection = (
     );
   }
 
-  const impact = IMPACTS.find((value) => value === finding["impact"]);
-  const trigger = TRIGGERS.find((value) => value === finding["trigger"]);
+  const impact = IMPACTS.find((value) => value === finding.impact);
+  const trigger = TRIGGERS.find((value) => value === finding.trigger);
 
   if (!impact || !trigger) {
     refuseCorrection(
@@ -180,13 +167,7 @@ export const checkStepBack = (
     }
 
     // Absent and unreadable findings impose no requirement.
-    const saved = storedValue(
-      reviewFindingsFile(
-        reviewRoundDirectory(reviewDirectory(session, review), round)
-      )
-    );
-
-    if (isRecord(saved) && isRecord(saved["stepBack"])) {
+    if (storedFindings(session, review, round)?.stepBack) {
       missing.add(subject);
     }
   }
@@ -356,34 +337,13 @@ export const integrationHeadTree = async (
   }
 
   try {
-    const tree = await treeOf({ run }, cwd);
+    const current = await currentTree({ run }, session, cwd);
 
-    return {
-      tree,
-      dirty: (await testedTree({ run }, session, cwd)) !== tree,
-    };
+    return { tree: current.headTree, dirty: !isCleanTree(current) };
   } catch {
     // A checkout that Git cannot read binds no tree.
     return null;
   }
-};
-
-const warningsOf = (fold: Fold) => {
-  const { integration, other } = lateFixes(fold).warnings;
-
-  return [...integration, ...other];
-};
-
-/** Late-fix warnings that the record with this seq adds: those of the fold that the fold without it lacks. */
-export const addedLateFixWarnings = (after: Fold, seq: number) => {
-  const known = new Set(
-    warningsOf({
-      ...after,
-      records: after.records.filter((row) => row.seq !== seq),
-    })
-  );
-
-  return warningsOf(after).filter((warning) => !known.has(warning));
 };
 
 const bindPathMessage = (kind: string, root: string) =>

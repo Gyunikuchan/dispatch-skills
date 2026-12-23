@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import { defined, jsonObject, narrow, readJson } from "../../helpers/guards.ts";
+import { defined, narrow } from "../../helpers/guards.ts";
 import {
   CLEAN,
   MUST_FINDING,
@@ -65,8 +65,8 @@ test("a coverage round follows an all-failed narrowed round at whole-target scop
 
     assert.equal(second.exit, 0, JSON.stringify(second.output));
     assert.match(t.round(2).scope, /^Re-review round 2 \(narrowed\)/u);
-    assert.equal(t.round(1).narrowed, undefined);
-    assert.equal(t.round(2).narrowed, true);
+    assert.equal(t.round(1).mode, "full");
+    assert.equal(t.round(2).mode, "narrowed");
     assert.deepEqual(
       t.findings(2).failed.map((reply) => reply.slot),
       [narrowed]
@@ -78,62 +78,6 @@ test("a coverage round follows an all-failed narrowed round at whole-target scop
     assert.equal(third.exit, 0, JSON.stringify(third.output));
     assert.equal(t.round(3).coverage, "open");
     assert.deepEqual(t.targets(3), [narrowed]);
-  } finally {
-    t.close();
-  }
-});
-
-test("an all-failed narrowed round stored by an earlier version keeps its number and runs again", async () => {
-  const t = await coverageReview(4);
-
-  try {
-    const first = await t.review();
-
-    assert.equal(first.exit, 0, JSON.stringify(first.output));
-
-    const narrowed = defined(t.targets(1)[0], "target");
-    const platform = narrowed.replace(/\[\d+\]$/u, "");
-    const { delegate } = t.f.deps;
-    let crash = true;
-
-    // NOTE: an earlier version stored `turnTarget` and no `narrowed`; the crash leaves that open round to resume.
-    t.f.deps.delegate = async (...args) => {
-      if (!crash) {
-        return await delegate(...args);
-      }
-
-      const file = path.join(t.dir(2), "round.json");
-      const { narrowed: _flag, ...older } = readJson(file, jsonObject);
-      fs.writeFileSync(file, JSON.stringify({ ...older, turnTarget: 8 }));
-      crash = false;
-      await Promise.resolve();
-
-      throw new Error("host crash");
-    };
-
-    const crashed = await t.review();
-
-    assert.equal(
-      crashed.output.reason,
-      "fault",
-      JSON.stringify(crashed.output)
-    );
-    assert.equal(t.round(2).narrowed, undefined);
-    assert.equal(fs.existsSync(path.join(t.dir(2), "findings.json")), false);
-    t.failing.add(platform);
-
-    const failed = await t.review();
-
-    assert.equal(failed.output.reason, "review-failed");
-    assert.equal(fs.existsSync(path.join(t.dir(2), "findings.json")), false);
-    assert.equal(fs.existsSync(path.join(t.dir(3), "round.json")), false);
-    t.failing.clear();
-
-    const again = await t.review();
-
-    assert.equal(again.exit, 0, JSON.stringify(again.output));
-    assert.equal(narrow(again.value, ReviewResult).round, 2);
-    assert.equal(fs.existsSync(path.join(t.dir(3), "round.json")), false);
   } finally {
     t.close();
   }
