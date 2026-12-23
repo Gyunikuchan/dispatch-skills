@@ -3,6 +3,7 @@ import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
+  LIMITED_RESPONSE_BASES,
   STAGE_ORDER,
   splitUsageKey,
   withoutActivity,
@@ -506,13 +507,13 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
         continue;
       }
 
-      const codexLimited =
-        r.basis === "codex-token-count" &&
+      const limited =
+        LIMITED_RESPONSE_BASES.has(r.basis) &&
         r.observed !== undefined &&
         isSessionDelegate(i);
 
       const turns =
-        r.coverage === "complete" || codexLimited ? r.observed : undefined;
+        r.coverage === "complete" || limited ? r.observed : undefined;
 
       out.push({
         platform: i.platform,
@@ -527,7 +528,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
           ...opt("toolCalls", turns === undefined ? undefined : r.toolCalls),
           ...opt("toolTurns", turns === undefined ? undefined : r.toolTurns),
         },
-        ...(codexLimited && { limited: true }),
+        ...(limited && { limited: true }),
       });
     }
   }

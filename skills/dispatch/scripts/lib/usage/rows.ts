@@ -113,6 +113,10 @@ export const HOST_RESPONSE_BASES = PLATFORMS.map(responseBasis);
 
 type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
 
+/** The bases whose store cannot vouch for every response that it counts. */
+export const LIMITED_RESPONSE_BASES: ReadonlySet<string> =
+  new Set<HostResponseBasis>(["codex-token-count"]);
+
 export type ResponseStage = (typeof RESPONSE_STAGES)[number];
 
 export type ResponseCoverage = (typeof RESPONSE_COVERAGES)[number];
@@ -340,7 +344,7 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
-/** How a store counts responses; `limited` when it cannot vouch for every one of them. */
+/** How a store counts responses; `limited` when this read cannot vouch for every one of them. */
 interface ResponseSource {
   basis: HostResponseBasis;
   limited?: true;
