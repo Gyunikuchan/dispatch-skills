@@ -53,7 +53,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
+import { integrationGit } from "./helpers/integration-git.ts";
 import {
   confirmRejection,
   escalateRejection,
@@ -210,20 +210,7 @@ test("status retains missing automated criteria for manual completions and waive
       },
       f.deps
     );
-    const cwd = path.join(f.session, ".state/worktrees/integration");
-    fs.mkdirSync(cwd, { recursive: true });
-
-    const head = "a".repeat(40);
-    const tree = "b".repeat(40);
-
-    f.deps.run = fakeGit({
-      session: f.session,
-      head,
-      tree,
-      testedTree: tree,
-      changes: [],
-      calls: [],
-    });
+    const { base } = await integrationGit(f);
     await appendRecords(
       f.session,
       {
@@ -234,7 +221,7 @@ test("status retains missing automated criteria for manual completions and waive
           phase: "opened",
           path: ".state/worktrees/integration",
           branch: "integration",
-          base: head,
+          base,
           dest: { path: f.root, branch: "main" },
         },
       },
@@ -343,11 +330,7 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
     },
     f.deps
   );
-  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
-    recursive: true,
-  });
-
-  const head = "a".repeat(40);
+  const { git, base } = await integrationGit(f);
   const { findLast } = Array.prototype;
   let treeRead: "fail" | "pass" = "fail";
 
@@ -356,31 +339,28 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
     Array.prototype.findLast = findLast;
   });
 
-  f.deps.run = fakeGit({
-    session: f.session,
-    head,
-    tree: "b".repeat(40),
-    testedTree: "b".repeat(40),
-    changes: [],
-    calls: [],
-    onCall: (call) => {
-      if (!call.argv.includes("write-tree")) {
-        return;
-      }
+  f.deps.run = async (argv, options) => {
+    const reply = await git.run(argv, options);
 
-      if (treeRead === "fail") {
-        throw new Error("git write-tree failed");
-      }
+    if (!argv.includes("write-tree")) {
+      return reply;
+    }
 
-      // The first fold scan after the tree reads stands in for a broken criterion invariant.
-      // oxlint-disable-next-line no-extend-native -- one-shot fault injection, restored before it throws
-      Array.prototype.findLast = () => {
-        // oxlint-disable-next-line no-extend-native -- restores the original before the injected throw
-        Array.prototype.findLast = findLast;
-        throw new Error("criterion invariant broke");
-      };
-    },
-  });
+    if (treeRead === "fail") {
+      throw new Error("git write-tree failed");
+    }
+
+    // The first fold scan after the tree reads stands in for a broken criterion invariant.
+    // oxlint-disable-next-line no-extend-native -- one-shot fault injection, restored before it throws
+    Array.prototype.findLast = () => {
+      // oxlint-disable-next-line no-extend-native -- restores the original before the injected throw
+      Array.prototype.findLast = findLast;
+      throw new Error("criterion invariant broke");
+    };
+
+    return reply;
+  };
+
   await appendRecords(
     f.session,
     {
@@ -391,7 +371,7 @@ test("status opens every criterion only when the Git tree reads fail, and surfac
         phase: "opened",
         path: ".state/worktrees/integration",
         branch: "integration",
-        base: head,
+        base,
         dest: { path: f.root, branch: "main" },
       },
     },
@@ -453,20 +433,7 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    const cwd = path.join(f.session, ".state/worktrees/integration");
-    fs.mkdirSync(cwd, { recursive: true });
-
-    const head = "a".repeat(40);
-    const tree = "b".repeat(40);
-
-    f.deps.run = fakeGit({
-      session: f.session,
-      head,
-      tree,
-      testedTree: tree,
-      changes: [],
-      calls: [],
-    });
+    const { base } = await integrationGit(f);
     await appendRecords(
       f.session,
       {
@@ -477,7 +444,7 @@ test("status retains recovery status with broken and missing plan", async () => 
           phase: "opened",
           path: ".state/worktrees/integration",
           branch: "integration",
-          base: head,
+          base,
           dest: { path: f.root, branch: "main" },
         },
       },
@@ -494,7 +461,7 @@ test("status retains recovery status with broken and missing plan", async () => 
           task: "T1",
           path: ".state/worktrees/T1-1",
           base: {
-            commit: head,
+            commit: base,
             seq: 1,
             taskSection: `sha256:${"a".repeat(64)}`,
           },
@@ -599,22 +566,9 @@ test("landed delivery sets the status source: a written delivery has none until 
       f.deps
     );
 
-    const source = "a".repeat(40);
     const dest = { path: f.root, branch: "main" };
     const relative = ".state/worktrees/integration";
-
-    fs.mkdirSync(path.join(f.session, relative), { recursive: true });
-
-    const state = {
-      session: f.session,
-      head: source,
-      tree: "b".repeat(40),
-      testedTree: "b".repeat(40),
-      changes: [],
-      calls: [],
-    };
-
-    f.deps.run = fakeGit(state);
+    const { base, head: source } = await integrationGit(f);
     await appendRecords(
       f.session,
       {
@@ -624,7 +578,7 @@ test("landed delivery sets the status source: a written delivery has none until 
           phase: "opened",
           path: relative,
           branch: "integration",
-          base: "f".repeat(40),
+          base,
           dest,
         },
       },
@@ -638,7 +592,7 @@ test("landed delivery sets the status source: a written delivery has none until 
         data: {
           phase: "delivered",
           dest,
-          from: "f".repeat(40),
+          from: base,
           source,
         },
       },
@@ -889,20 +843,7 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
       },
       f.deps
     );
-    const cwd = path.join(f.session, ".state/worktrees/integration");
-    fs.mkdirSync(cwd, { recursive: true });
-
-    const head = "a".repeat(40);
-    const tree = "b".repeat(40);
-
-    f.deps.run = fakeGit({
-      session: f.session,
-      head,
-      tree,
-      testedTree: tree,
-      changes: [],
-      calls: [],
-    });
+    const { base, tree } = await integrationGit(f);
     await appendRecords(
       f.session,
       {
@@ -913,7 +854,7 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
           phase: "opened",
           path: ".state/worktrees/integration",
           branch: "integration",
-          base: head,
+          base,
           dest: { path: f.root, branch: "main" },
         },
       },
@@ -1701,18 +1642,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  const integrationDir = path.join(f.session, ".state/worktrees/integration");
-  fs.mkdirSync(integrationDir, { recursive: true });
-  const head = "a".repeat(40);
-  const tree = "b".repeat(40);
-  f.deps.run = fakeGit({
-    session: f.session,
-    head,
-    tree,
-    testedTree: tree,
-    changes: [],
-    calls: [],
-  });
+  const { checkout: integrationDir, base } = await integrationGit(f);
   await appendRecords(
     f.session,
     {
@@ -1723,14 +1653,14 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
         phase: "opened",
         path: ".state/worktrees/integration",
         branch: "integration",
-        base: head,
+        base,
         dest: { path: f.root, branch: "main" },
       },
     },
     f.deps
   );
 
-  return { planFile, integrationDir };
+  return { planFile, integrationDir, base };
 };
 
 const pathVariant = (
@@ -3296,8 +3226,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
   try {
     // An isolated skill root keeps a maintainer's local diagnostics config from adding `resumeRef`.
     f.deps.skillRoot = path.join(f.root, "isolated-skill");
-    const { planFile } = await setupLowOpened(f);
-    const head = "a".repeat(40);
+    const { planFile, base: head } = await setupLowOpened(f);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.run = ([, ...args]) => {
       let stdout = `${head}\n`;
