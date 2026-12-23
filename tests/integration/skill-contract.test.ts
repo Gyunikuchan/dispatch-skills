@@ -1692,12 +1692,6 @@ test("every resume route except the terminal ones has an action, the recovery se
     }
   }
 
-  // The status `round` paragraph cites this handling as the legacy arguments procedure.
-  assert.match(
-    recovery,
-    /`arguments` \(`arguments-unavailable`\)[^.;]*ask[^.;]*confirm arguments/u
-  );
-
   assert.deepEqual(errors, []);
 });
 

@@ -1626,16 +1626,6 @@ test("compact status points to the active round as history grows and rejects unr
     });
     fs.unlinkSync(path.join(f.session, findingsFile));
 
-    write(roundFile, { ...metadata, round: 20, pins: undefined });
-    const statusResult10 = await status(true);
-
-    assert.deepEqual(statusResult10.value, {
-      next: "inspect",
-      reason: "arguments-unavailable",
-      action: "arguments",
-      round: roundFile,
-      cleanup: "unbound",
-    });
     write(roundFile, { ...metadata, round: 20, pins: ["codex"] });
     const statusResult11 = await status(true);
 

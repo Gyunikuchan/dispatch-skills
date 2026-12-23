@@ -793,7 +793,6 @@ export const RESUME_ROUTES = {
   "gate-blocked": { next: "inspect", action: "status show" },
   "delivery-blocked": { next: "inspect", action: "status show" },
   "native-pending": { next: "inspect", action: "review run" },
-  "arguments-unavailable": { next: "inspect", action: "arguments" },
   "findings-pending": { next: "adjudicate", action: "adjudicate" },
   "review-settled": { next: "continue", action: "re-check" },
   "round-pending": { next: "review", action: "review run" },
@@ -1725,12 +1724,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("state-unreadable");
     }
 
-    const legacy = !Object.hasOwn(saved, "pins");
-
-    if (!legacy && saved.pins !== null && typeof saved.pins !== "string") {
-      return result("state-unreadable");
-    }
-
     parsePinsFlag(saved.pins);
     const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
     const findings = readOptional(session, evidence, isFinalizedFindings);
@@ -1857,13 +1850,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("native-pending", {
           round,
           evidence: open,
-          recoverySelection: legacy ? undefined : selection(),
+          recoverySelection: selection(),
         });
       }
-    }
-
-    if ((!findings || moved) && legacy && budget.state === "allowed") {
-      return result("arguments-unavailable", { round });
     }
 
     const published = findings
@@ -1897,10 +1886,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     if (block.route !== "review" || budget.state !== "allowed") {
       return routed(block);
-    }
-
-    if (legacy) {
-      return result("arguments-unavailable", { round });
     }
 
     let finding: ResumeView["reason"];

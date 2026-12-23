@@ -236,7 +236,7 @@ export type Round = ReviewSnapshot & {
   generation: number;
   cap: number;
   level: Level;
-  pins?: string | null;
+  pins: string | null;
   roster: RosterSlot[];
   scope: string;
   /** Set on a round that only re-asks the source slots about pending MUST rejections; it re-uses the previous target. */
@@ -443,7 +443,7 @@ export const readRound = (roundDir: string): Round | null => {
 export const isWholeTargetRound = (round: Pick<Round, "scope" | "coverage">) =>
   round.scope.startsWith("Full review") || round.coverage !== undefined;
 
-/** A code round that recovery can resume: a Git target, the round's level and start, and labelled roster slots. */
+/** A code round that recovery can resume: a Git target, the round's level, pins and start, and labelled roster slots. */
 export const isRecoveryRound = (value: unknown): value is Round => {
   if (!isRoundFile(value) || !isRecord(value)) {
     return false;
@@ -453,6 +453,7 @@ export const isRecoveryRound = (value: unknown): value is Round => {
 
   return (
     isLevel(value["level"]) &&
+    (value["pins"] === null || typeof value["pins"] === "string") &&
     cap >= 0 &&
     typeof startSeq === "number" &&
     Number.isSafeInteger(startSeq) &&
