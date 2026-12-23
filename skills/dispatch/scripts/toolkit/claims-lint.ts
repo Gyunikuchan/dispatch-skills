@@ -1,4 +1,3 @@
-// Read-only lint of a claims or corrections file before its verifier or corrector reports it.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -55,7 +54,7 @@ const documentCycle = (
   return Number(cycle);
 };
 
-/** Read-only check of a claims or corrections file: the parse gaps, the missing or escaping evidence files, all named in one refusal, and for a claims file a warning for a report that is absent. */
+/** Checks a claims or corrections file before its author reports it: one refusal names every gap. */
 export const lintDocument = (
   kind: DocumentKind,
   session: string,

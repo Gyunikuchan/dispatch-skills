@@ -107,6 +107,12 @@ export const PLAN_SEVERITIES = {
 
 export const lint = linter(PLAN_SEVERITIES);
 
+/** The same faults where only one side names the governing file: a `Parent:` pin without a bind, or a bound design that the plan does not pin. */
+export const advisoryLint = linter({
+  "governing-missing": "warning",
+  "design-traceability": "warning",
+} as const);
+
 export const PLAN_SCHEMA: DocumentSchema = {
   sectionOrder: [...Object.values(PLAN_HEADINGS), RESOLUTION_HEADING],
   lint,

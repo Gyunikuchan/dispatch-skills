@@ -3,10 +3,9 @@ import { test } from "node:test";
 
 import {
   citedPaths,
-  contextCommit,
-  isValidCommit,
   lintContextMap,
   mapEntries,
+  parseContextMap,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -53,10 +52,12 @@ const repoFiles = new Map([
 const lint = (
   source: string,
   pathStatus: ReadonlyMap<string, ContextPathStatus> | null = new Map(
-    citedPaths(source).map((cited) => [cited, "committed"] as const)
+    citedPaths(parseContextMap(source)).map(
+      (cited) => [cited, "committed"] as const
+    )
   )
 ) =>
-  lintContextMap(source, {
+  lintContextMap(parseContextMap(source), {
     readRepoFile: (ref) => repoFiles.get(ref) ?? null,
     pathStatus,
   });
@@ -170,10 +171,12 @@ test("context lint checks conventions refs and treats the section as optional", 
   );
 });
 
-test("contextCommit and isValidCommit read the metadata line and the 7 to 64 hex rule", () => {
-  assert.equal(contextCommit(MAP), "abcdef0");
-  assert.equal(contextCommit(MAP.replace("> **Commit:** abcdef0\n", "")), null);
-  assert.equal(contextCommit("Commit: abcdef0\n"), null);
+const commitOf = (source: string) => parseContextMap(source).commit;
+
+test("parseContextMap reads the commit of the metadata line by the 7 to 64 hex rule", () => {
+  assert.equal(commitOf(MAP), "abcdef0");
+  assert.equal(commitOf(MAP.replace("> **Commit:** abcdef0\n", "")), null);
+  assert.equal(commitOf("Commit: abcdef0\n"), null);
 
   for (const [commit, valid] of [
     ["abcdef0", true],
@@ -183,9 +186,13 @@ test("contextCommit and isValidCommit read the metadata line and the 7 to 64 hex
     ["a".repeat(65), false],
     ["abcdefg", false],
     ["--exec=x", false],
-    [null, false],
+    ["", false],
   ] as const) {
-    assert.equal(isValidCommit(commit), valid, String(commit));
+    assert.equal(
+      commitOf(`> **Commit:** ${commit}\n`),
+      valid ? commit : null,
+      commit
+    );
   }
 });
 
@@ -197,7 +204,7 @@ test("mapEntries returns each entry with its section, line, text and references"
     "- b — `README.md`, `Makefile`",
   ].join("\n");
 
-  assert.deepEqual(mapEntries(source), [
+  assert.deepEqual(mapEntries(parseContextMap(source)), [
     {
       section: "Map",
       line: 2,
@@ -217,7 +224,10 @@ test("mapEntries returns each entry with its section, line, text and references"
 });
 
 test("citedPaths lists each safe cited path once in POSIX form", () => {
-  assert.deepEqual(citedPaths(MAP), ["src/parser.ts", "src/entry.ts"]);
+  assert.deepEqual(citedPaths(parseContextMap(MAP)), [
+    "src/parser.ts",
+    "src/entry.ts",
+  ]);
 
   const odd = MAP.replace("`src/parser.ts:1-2`", "`src\\parser.ts:1-2`")
     .replace('`src/entry.ts:1` — "export', '`./src//entry.ts:1` — "export')
@@ -226,7 +236,10 @@ test("citedPaths lists each safe cited path once in POSIX form", () => {
       "- Dynamic dispatch `../outside.ts:1` `C:\\x.ts:1`"
     );
 
-  assert.deepEqual(citedPaths(odd), ["src/parser.ts", "src/entry.ts"]);
+  assert.deepEqual(citedPaths(parseContextMap(odd)), [
+    "src/parser.ts",
+    "src/entry.ts",
+  ]);
 });
 
 test("context lint reads a backslash citation as its POSIX path", () => {

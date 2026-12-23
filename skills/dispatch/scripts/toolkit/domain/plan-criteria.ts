@@ -1,9 +1,10 @@
+import type { LintDefect } from "./document-lint.ts";
 import { criterionHeading, isRequirementId } from "./ids.ts";
 import { sectionRanges } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
-import type { EvidenceClass, LintDefect, PlanCriterion } from "./types.ts";
+import type { EvidenceClass, PlanCriterion } from "./types.ts";
 
 const EVIDENCE: readonly EvidenceClass[] = ["check", "review", "inspect"];
 

@@ -98,6 +98,52 @@ test("isDetailWrapper accepts only whole-line detail tags and isDetailOpen only 
   assert.equal(isDetailOpen("<summary>x</summary>"), false);
 });
 
+test("a fence that opens on a list marker closes at its own closer and hides its headings", () => {
+  const source = [
+    "- ```sh",
+    "  ## In code",
+    "  ```",
+    "",
+    "1. > ```md",
+    "   > ## Quoted",
+    "",
+    "## After",
+  ].join("\n");
+
+  const lines = structuralLines(source);
+
+  assert.deepEqual(
+    lines.flatMap(({ line, text }) => (/^\s*##/u.test(text) ? [line] : [])),
+    [8]
+  );
+  assert.deepEqual(
+    lines.flatMap(({ fenced, line }) => (fenced ? [line] : [])),
+    [2, 3]
+  );
+  // The marker line stays a bullet, so a lint of bullets still reports it.
+  assert.equal(lines[0]?.text, "- ```sh");
+});
+
+test("a list fence with under-indented code runs to its closer at every list depth", () => {
+  for (const indent of ["  ", "    "]) {
+    const lines = structuralLines(
+      [
+        indent.length === 2 ? "- item" : "10. item",
+        `${indent}\`\`\`sh`,
+        "## not a heading",
+        `${indent}\`\`\``,
+        "## After",
+      ].join("\n")
+    );
+
+    assert.deepEqual(
+      lines.map(({ text }) => text).filter(Boolean),
+      [indent.length === 2 ? "- item" : "10. item", "## After"],
+      indent
+    );
+  }
+});
+
 test("subsectionRanges stops at a sibling ###, a ##, or </details> and ignores other parents", () => {
   const source = [
     "## Other",

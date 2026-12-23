@@ -1,13 +1,23 @@
-import { FINDING_ID_SOURCE } from "./ids.ts";
-import { withoutSections } from "./markdown-structure.ts";
+import {
+  CODE_SPAN,
+  structuralLines,
+  withoutSection,
+} from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
 export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
 
-/** Plan and design hashing input: the source without review history. */
+/** The lines of a plan or design outside its review history: what its hash and its citation lint cover. */
+export const governedLines = (source: string) =>
+  withoutSection(structuralLines(source), RESOLUTION_HEADING);
+
+/** Plan and design hashing input. */
 export const governedText = (source: string) =>
-  withoutSections(source, [RESOLUTION_HEADING]);
+  governedLines(source)
+    .map(({ original }) => original)
+    .join("\n")
+    .replace(/\s+$/u, "\n");
 
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;
@@ -31,18 +41,10 @@ export type Linter<Code extends string> = (
 
 /** A document kind's `lint(code, line, message)`: its own table rates each code, so one code has one severity per kind. */
 export const linter =
-  <Table extends Readonly<Record<string, LintSeverity>>>(
-    table: Table
-  ): Linter<Extract<keyof Table, string>> =>
-  (code, line, message) => {
-    const severity = Object.hasOwn(table, code) ? table[code] : undefined;
-
-    if (severity === undefined) {
-      throw new Error(`unhandled lint code: ${code}`);
-    }
-
-    return { code, severity, line, message };
-  };
+  <Code extends string>(
+    table: Readonly<Record<Code, LintSeverity>>
+  ): Linter<Code> =>
+  (code, line, message) => ({ code, severity: table[code], line, message });
 
 /** Defects block the parse; warnings only report. */
 export const partitionFindings = (found: readonly LintDefect[]) => ({
@@ -377,10 +379,6 @@ export const lintDocumentShell = (
 
 // SECTION: Filler notes
 
-// CommonMark spans close on a backtick run of the opener's exact length.
-export const CODE_SPAN =
-  /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
-
 const FILLER = new Set([
   "same",
   "see above",
@@ -390,40 +388,15 @@ const FILLER = new Set([
   "included in the selected review scope",
 ]);
 
-const DELTA = /^\+\d+ −\d+$/u;
+/** Empty or a stock phrase. */
+export const isFillerNote = (note: string) => {
+  const value = note
+    .replaceAll(/\s+/gu, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/u, "");
 
-const FIXES_SUFFIX = new RegExp(
-  `(?:^|; )fixes (?<cap1>${FINDING_ID_SOURCE}(?:, ${FINDING_ID_SOURCE})*)$`,
-  "u"
-);
-
-const normalizeNote = (note: string) =>
-  note.replaceAll(/\s+/gu, " ").trim().toLowerCase().replace(/\.$/u, "");
-
-const baseNote = (note: string) => {
-  const match = FIXES_SUFFIX.exec(note.trim());
-
-  return match ? note.trim().slice(0, match.index) : note;
-};
-
-/** Empty, a stock phrase, or a copy of a sibling note (ignoring `fixes <IDs>` suffixes). */
-export const isFillerNote = (
-  note: string,
-  siblings: readonly string[] = []
-) => {
-  const value = normalizeNote(note);
-
-  if (!value || FILLER.has(value)) {
-    return true;
-  }
-
-  const base = normalizeNote(baseNote(note));
-
-  if (!base || DELTA.test(base)) {
-    return false;
-  }
-
-  return siblings.some((sibling) => normalizeNote(baseNote(sibling)) === base);
+  return !value || FILLER.has(value);
 };
 
 const BEHAVIOUR_PLACEHOLDER =

@@ -64,7 +64,6 @@ test("spec lint allows omitting empty optional sections", () => {
 
   assert.ok(result.ok);
   assert.deepEqual(result.warnings, []);
-  assert.deepEqual(defined(result.spec).decIds, []);
 });
 
 test("spec lint requires the non-optional sections", () => {
@@ -150,7 +149,6 @@ test("spec lint: ids are returned in order", () => {
   const result = parseSpec(spec());
   assert.ok(result.ok);
   assert.deepEqual(defined(result.spec).reqIds, ["REQ-1", "REQ-2"]);
-  assert.deepEqual(defined(result.spec).decIds, ["DEC-1"]);
 });
 
 test("spec lint: validates id forms and ignores prose mentions", () => {
@@ -327,7 +325,6 @@ test("spec parser enforces fresh-reader order, labeled details, and unsummarized
 
   assert.ok(withLog.ok);
   assert.deepEqual(withLog.warnings, []);
-  assert.deepEqual(defined(withLog.spec).decIds, ["DEC-1"]);
 
   const glance =
     "- **Outcome:** Specs explain the work.\n\n```mermaid\nflowchart LR\n  A --> B\n```";

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { lintCitations } from "../../../../skills/dispatch/scripts/toolkit/domain/citations.ts";
-import { lintContextMap } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
+import {
+  lintContextMap,
+  parseContextMap,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import {
   parseDesign,
@@ -478,7 +481,7 @@ test("citation and context-map codes keep their severity", () => {
   ].join("\n");
 
   const context = (source: string, status: ContextPathStatus = "committed") => {
-    const result = lintContextMap(source, {
+    const result = lintContextMap(parseContextMap(source), {
       readRepoFile: read,
       pathStatus: new Map([["src/a.ts", status]]),
     });

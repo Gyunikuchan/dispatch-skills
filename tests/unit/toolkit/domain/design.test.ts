@@ -7,13 +7,13 @@ import {
   validateIncrementRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
+import type { LintDefect } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import {
   outsideIncrementFindings,
   validateDesignTraceability,
   validateSpecTraceability,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import type {
-  LintDefect,
   ParsedDesign,
   ParsedPlan,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/types.ts";

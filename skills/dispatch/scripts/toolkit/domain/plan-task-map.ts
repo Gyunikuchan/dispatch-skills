@@ -1,4 +1,5 @@
 import { defined } from "./defined.ts";
+import type { LintDefect } from "./document-lint.ts";
 import {
   CRITERION_ID_SOURCE,
   isCriterionId,
@@ -13,7 +14,6 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { lint, PLAN_HEADINGS, TASK_HEADING } from "./plan-schema.ts";
-import type { LintDefect } from "./types.ts";
 
 const COLUMNS = ["ID", "Title", "Outcome", "Prerequisites", "Criteria"];
 
@@ -307,8 +307,9 @@ const taskHeadingTitles = (lines: readonly StructuralLine[]) => {
 };
 
 /** Replaces the Task Map title of each row with its `### T<n> — <title>` heading's title; other cells keep their bytes. */
-export const syncTaskMapTitles = (parts: string[]) => {
-  const lines = structuralLines(parts.join(""));
+export const syncTaskMapTitles = (source: string) => {
+  const parts = source.split("\n");
+  const lines = structuralLines(source);
   const titles = taskHeadingTitles(lines);
   const fixed: string[] = [];
 
@@ -337,5 +338,5 @@ export const syncTaskMapTitles = (parts: string[]) => {
     fixed.push(`Task Map ${id} title "${current}" -> "${heading}"`);
   }
 
-  return fixed;
+  return { source: parts.join("\n"), fixed };
 };

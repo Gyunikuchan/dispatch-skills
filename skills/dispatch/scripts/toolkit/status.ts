@@ -9,13 +9,10 @@ import type { StoredPath } from "./contained-path.ts";
 import { deliveryReadiness, focusRefusal } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
+import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { specApproval, splitSpecStatus } from "./domain/spec.ts";
-import type {
-  LintDefect,
-  ParsedPlan,
-  RecoverySelection,
-} from "./domain/types.ts";
+import type { ParsedPlan, RecoverySelection } from "./domain/types.ts";
 import {
   currentTree,
   criterionStatuses,
