@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
@@ -20,8 +19,8 @@ import {
   refutedRating,
 } from "./domain/severity.ts";
 import type { Finding } from "./domain/types.ts";
-import { slotFile } from "./fanout/store.ts";
-import { present, textValue } from "./narrow.ts";
+import { savedOutcome } from "./fanout/store.ts";
+import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
@@ -333,21 +332,15 @@ const isReplyBacked = (
   reply: RejectionReply
 ) => {
   try {
-    const saved: unknown = JSON.parse(
-      fs.readFileSync(
-        slotFile(
-          reviewGenerationDirectory(dir, metadata.generation),
-          reply.sourceSlot
-        ),
-        "utf-8"
-      )
+    const saved = savedOutcome(
+      reviewGenerationDirectory(dir, metadata.generation),
+      reply.sourceSlot
     );
 
     if (
-      !isRecord(saved) ||
-      saved["state"] !== "done" ||
-      saved["slot"] !== reply.sourceSlot ||
-      JSON.stringify(saved["responder"]) !== JSON.stringify(reply.responder)
+      saved?.state !== "done" ||
+      saved.slot !== reply.sourceSlot ||
+      JSON.stringify(saved.responder) !== JSON.stringify(reply.responder)
     ) {
       return false;
     }
@@ -359,7 +352,7 @@ const isReplyBacked = (
     const parsed = parseReport({
       kind: reviewKindOf(review) ?? "plan",
       source: reply.sourceSlot,
-      text: textValue(saved["text"]),
+      text: saved.text,
       expectedRequests,
     });
 
