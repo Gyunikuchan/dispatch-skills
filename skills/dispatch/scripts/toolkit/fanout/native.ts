@@ -16,10 +16,11 @@ import {
   failureReasonEvidence,
   parseBlockedReply,
 } from "../domain/blocker.ts";
-import { firstModelOf, replyEvidence } from "./step.ts";
+import { replyEvidence } from "./step.ts";
 import type { NativeReply, Step } from "./step.ts";
 import {
   attemptId,
+  firstModelOf,
   mergeBlocked,
   nativeLaunchAs,
   nativePromptName,

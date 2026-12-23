@@ -13,6 +13,7 @@ import { nextStep, physicalIn } from "./fanout/step.ts";
 import type { Phase, Step } from "./fanout/step.ts";
 import {
   assertSlotLabels,
+  firstModelOf,
   PROMPTS_DIR,
   readState,
   REPLIES_DIR,
@@ -72,8 +73,7 @@ const emitter =
     }
 
     try {
-      const model =
-        typeof slot.model === "string" ? slot.model : slot.model?.[0];
+      const model = firstModelOf(slot);
 
       diagnostics({
         ...event,
@@ -81,7 +81,7 @@ const emitter =
         slot: slot.slot,
         platform: slot.platform,
         ...(slot.effort !== undefined && { effort: slot.effort }),
-        ...(model !== undefined && { model }),
+        ...(model !== null && { model }),
         attempt: ordinals.get(slot.slot) ?? 0,
       });
     } catch {
@@ -108,7 +108,6 @@ const openGeneration = (
   const cwd = input.cwd ?? manifest.repositoryRoot;
 
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
-  const rerun = fs.existsSync(path.join(dir, "logs"));
 
   for (const name of [PROMPTS_DIR, SLOTS_DIR, REPLIES_DIR, "logs"]) {
     fs.mkdirSync(path.join(dir, name), { recursive: true });
@@ -146,7 +145,6 @@ const openGeneration = (
     cwd,
     health: cliHealth(quotaStore(session, manifest.repositoryRoot)),
     deadline,
-    rerun,
     emit,
     beginAttempt: (logical) => {
       ordinals.set(logical, (ordinals.get(logical) ?? 0) + 1);

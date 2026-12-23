@@ -37,7 +37,7 @@ export interface VoiceSession {
 export interface VoiceStart {
   session: VoiceSession;
   position: Position;
-  /** A launch whose row was never recorded. */
+  /** A launch whose row is not recorded yet; it stays in the state file until then. */
   openLaunch: LaunchStart | undefined;
 }
 
@@ -258,10 +258,35 @@ export const openVoiceSession = (
 
   return {
     logPath,
-    load,
-    loadPrior,
-    /** Whether this generation already launched the voice. */
-    launchedBefore: () => fs.existsSync(statePath),
+    /** Where the voice starts: where its interrupted run stopped, else in the session of its answer in the earlier generation at `priorDir`, else fresh. A slot whose saved answer or failure runs again starts fresh. */
+    start: (
+      priorDir: string | undefined
+    ): VoiceStart & { interrupted: boolean } => {
+      const outcome = savedOutcome(dir, logicalSlot);
+      const over = outcome?.state === "done" || outcome?.state === "failed";
+      const own = over ? undefined : load();
+
+      if (own) {
+        return { ...own, interrupted: true };
+      }
+
+      const prior =
+        over ||
+        priorDir === undefined ||
+        physicalSlot !== logicalSlot ||
+        fs.existsSync(statePath)
+          ? undefined
+          : loadPrior(priorDir);
+
+      return {
+        ...(prior ?? {
+          session: freshSession(),
+          position: { model: 0, mode: 0 },
+          openLaunch: undefined,
+        }),
+        interrupted: false,
+      };
+    },
     /** Prepares the files for the next launch; a fresh one starts with an empty log. */
     beginLaunch: ({ fresh }: { fresh: boolean }) => {
       enabled = logPreserved;
