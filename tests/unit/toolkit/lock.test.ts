@@ -17,7 +17,7 @@ test("lock file creates parents refuses a live owner and reclaims a dead owner",
     const file = path.join(f.root, ".git", "dispatch-deliver.lock");
     assert.equal(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      await withLockFile(file, "worktree deliver", f.deps, 0, async () => 7),
+      await withLockFile(file, f.deps, 0, async () => 7),
       7
     );
     assert.equal(fs.existsSync(file), false);
@@ -28,7 +28,7 @@ test("lock file creates parents refuses a live owner and reclaims a dead owner",
     f.deps.isAlive = () => true;
     await assert.rejects(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      withLockFile(file, "worktree deliver", f.deps, 0, async () => {
+      withLockFile(file, f.deps, 0, async () => {
         throw new Error("launched");
       }),
       { exit: 3, reason: "lock-held" }
@@ -38,7 +38,6 @@ test("lock file creates parents refuses a live owner and reclaims a dead owner",
     assert.equal(
       await withLockFile(
         file,
-        "worktree deliver",
         f.deps,
         0,
         // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
@@ -124,7 +123,6 @@ const FOREIGN_HOLDER = JSON.stringify({
   pid: 99,
   host: "foreign",
   at: "now",
-  tool: "test",
 });
 
 const pretendOs = (osId: NodeJS.Platform) => {
@@ -213,7 +211,7 @@ test("a transient read refusal keeps a contender waiting until the holder releas
 
         assert.equal(
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          await withLockFile(lock, "test", f.deps, 10_000, async () => "ran"),
+          await withLockFile(lock, f.deps, 10_000, async () => "ran"),
           "ran",
           `${code}: contender should acquire after the holder released`
         );
@@ -245,7 +243,7 @@ test("a transient read refusal on every lock read ends in lock-held after the wa
         refuseRead(st, lock, code, () => true);
         await assert.rejects(
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          withLockFile(lock, "test", f.deps, 300, async () => "ran"),
+          withLockFile(lock, f.deps, 300, async () => "ran"),
           { exit: 3, reason: "lock-held" },
           `${code}: every read refused should end in lock-held`
         );
@@ -282,7 +280,7 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
 
         assert.equal(
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          await withLockFile(lock, "test", f.deps, 10_000, async () => "ran"),
+          await withLockFile(lock, f.deps, 10_000, async () => "ran"),
           "ran",
           `${code}: two refused creates should then acquire`
         );
@@ -292,7 +290,7 @@ test("a transient exclusive-create refusal waits then acquires, or ends in lock-
         f.sleeps.length = 0;
         await assert.rejects(
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          withLockFile(lock, "test", f.deps, 300, async () => "ran"),
+          withLockFile(lock, f.deps, 300, async () => "ran"),
           { exit: 3, reason: "lock-held" },
           `${code}: every create refused should end in lock-held`
         );
@@ -333,7 +331,7 @@ for (const waitMs of [10_000, 0]) {
             return failures >= 0;
           });
 
-          await withLockFile(lock, "test", f.deps, waitMs, async () => {
+          await withLockFile(lock, f.deps, waitMs, async () => {
             await Promise.resolve();
             armed = true;
           });
@@ -374,7 +372,7 @@ test("a non-contention read error still throws without waiting", async (t) => {
         refuseRead(st, lock, code, () => true);
         await assert.rejects(
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-          withLockFile(lock, "test", f.deps, 300, async () => 1),
+          withLockFile(lock, f.deps, 300, async () => 1),
           { code },
           `${code} on ${osId}: should surface as-is, not as contention`
         );

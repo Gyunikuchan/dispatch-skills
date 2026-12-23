@@ -11,7 +11,6 @@ import type {
 // NOTE: literal dynamic imports keep each leaf test independently failing before implementation updates.
 import {
   COVERAGE_INCLUDE,
-  EXCLUDE_FROM_WRITERS,
   discoverTestFiles,
   buildInventory,
   withExitStatus,
@@ -59,11 +58,6 @@ test("discovers tests dynamically and formats before/after deltas without config
     "scripts/**/*.ts",
     ".agents/skills/**/scripts/**",
   ]);
-  assert.deepEqual(EXCLUDE_FROM_WRITERS, [
-    "tests/helpers/**",
-    "tests/fixtures/**",
-    "tests/unit/*/fixtures/**",
-  ]);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "opt-tests-"));
   t.after(() => {
@@ -81,9 +75,6 @@ test("discovers tests dynamically and formats before/after deltas without config
     "import { x } from '../../skills/dispatch/x.ts';\ntest('fast', () => {});\ntest('slow', () => {});\n"
   );
   writeTest("tests/integration/b.test.ts", 'test("integ", () => {});\n');
-  writeTest("tests/helpers/helper.test.ts");
-  writeTest("tests/fixtures/fix.test.ts");
-  writeTest("tests/unit/lib/fixtures/nested.test.ts");
   writeTest("tests/unit/not-a-test.ts", "export const x = 1;\n");
 
   assert.deepEqual(discoverTestFiles(root), [
@@ -93,7 +84,6 @@ test("discovers tests dynamically and formats before/after deltas without config
   assert.deepEqual(discoverTestFiles(root, ["tests/unit"]), [
     "tests/unit/a.test.ts",
   ]);
-  assert.deepEqual(discoverTestFiles(root, ["tests/helpers"]), []);
 
   const events: EventLine[] = [
     {
@@ -261,17 +251,17 @@ const makeTests = (count: number) =>
     line: i + 1,
   }));
 
-test("findCandidates identifies files with duration >= 800ms as budgetOverruns", async () => {
+test("findCandidates identifies files over the reporter's file budget as budgetOverruns", async () => {
   await Promise.resolve();
-  const slow = file("tests/unit/core/slow.test.ts", { durationMs: 950 });
+  const slow = file("tests/unit/core/slow.test.ts", { durationMs: 1200 });
 
   const boundary = file("tests/unit/core/boundary.test.ts", {
-    durationMs: 800,
+    durationMs: 1001,
     tests: makeTests(15),
   });
 
   const under = file("tests/unit/core/fast.test.ts", {
-    durationMs: 799,
+    durationMs: 1000,
     tests: makeTests(3),
   });
 
@@ -290,8 +280,8 @@ test("findCandidates identifies files with duration >= 800ms as budgetOverruns",
   ]);
 
   assert.deepEqual(budgetOverruns, [
-    { path: "tests/unit/core/slow.test.ts", durationMs: 950 },
-    { path: "tests/unit/core/boundary.test.ts", durationMs: 800 },
+    { path: "tests/unit/core/slow.test.ts", durationMs: 1200 },
+    { path: "tests/unit/core/boundary.test.ts", durationMs: 1001 },
   ]);
   assert.deepEqual(denseFiles, [
     { path: "tests/unit/core/very-dense.test.ts", testCount: 20 },

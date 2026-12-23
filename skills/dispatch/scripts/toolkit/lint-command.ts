@@ -24,41 +24,22 @@ import {
   validateEditInput,
 } from "./records.ts";
 import type { EditInput, Fold, LedgerRecord } from "./records.ts";
-import {
-  listRounds,
-  readRound,
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewRoundDirectory,
-} from "./review-state.ts";
-import type { Round } from "./review-state.ts";
+import { reviewDirectory, savedRounds, valueOrRefuse } from "./review-state.ts";
 
-/** The artifact hash that the latest completed round of a review snapshotted as its target; a round is complete once its `findings.json` exists. */
+/** The artifact hash that the latest completed round of a review snapshotted as its target. */
 const reviewedTarget = (session: string, review: string) => {
-  const directory = reviewDirectory(session, review);
+  const rounds = savedRounds(reviewDirectory(session, review));
 
-  for (const { name, number } of listRounds(directory).toReversed()) {
-    const round = reviewRoundDirectory(directory, number);
-
-    if (!fs.existsSync(reviewFindingsFile(round))) {
+  for (const { number, round, complete } of rounds.toReversed()) {
+    // A corrupt round snapshots nothing; the next older round decides.
+    if (!complete || round.state === "malformed") {
       continue;
     }
 
-    let stored: Round | null;
+    const target = valueOrRefuse(round)?.target;
 
-    try {
-      stored = readRound(round);
-    } catch (error) {
-      // A corrupt round snapshots nothing; the next older round decides.
-      if (error instanceof ToolError && error.reason === "review-corrupt") {
-        continue;
-      }
-
-      throw error;
-    }
-
-    if (typeof stored?.target === "string") {
-      return { target: stored.target, round: `${review}/${name}` };
+    if (typeof target === "string") {
+      return { target, round: `${review}/round-${number}` };
     }
   }
 
@@ -280,13 +261,10 @@ const checkLintFlags = (
   }
 };
 
-const planReviewed = (session: string, plan: string) => {
-  const directory = reviewDirectory(session, reviewId("plan", plan));
-
-  return listRounds(directory).some(({ number }) =>
-    fs.existsSync(reviewFindingsFile(reviewRoundDirectory(directory, number)))
+const planReviewed = (session: string, plan: string) =>
+  savedRounds(reviewDirectory(session, reviewId("plan", plan))).some(
+    ({ complete }) => complete
   );
-};
 
 /** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
 const planLock = (fold: Fold, session: string, plan: string) => {

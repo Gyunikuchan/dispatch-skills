@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { LanguageVariant, SyntaxKind } from "typescript/ast";
-import { createScanner } from "typescript/ast/scanner";
+import { SyntaxKind } from "typescript/ast";
 
 import { defined } from "../helpers/guards.ts";
 import {
@@ -11,6 +10,7 @@ import {
   OVERLAY_ROOT,
   resolveRelative,
   scanOverlay,
+  tokensOf,
 } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
@@ -52,66 +52,10 @@ const IMPURE_TOKENS: readonly [RegExp, string][] = [
   [/\bperformance\b/u, "performance"],
 ];
 
-const REGEX_PREFIXES = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "?",
-  "=",
-  "!",
-  "~",
-  "+",
-  "-",
-  "*",
-  "%",
-  "&",
-  "|",
-  "^",
-  "&&",
-  "||",
-  "??",
-  "=>",
-  "return",
-  "throw",
-  "case",
-  "delete",
-  "void",
-  "typeof",
-  "new",
-  "yield",
-  "await",
-  "else",
-  "do",
-  "instanceof",
-  "in",
-  "of",
-]);
-
-const hasIdentifier = (text: string, name: string) => {
-  const scanner = createScanner(true, LanguageVariant.Standard, text);
-  let previous = "";
-
-  for (
-    let token = scanner.scan();
-    token !== SyntaxKind.EndOfFile;
-    token = scanner.scan()
-  ) {
-    if (token === SyntaxKind.SlashToken && REGEX_PREFIXES.has(previous)) {
-      token = scanner.reScanSlashToken();
-    }
-
-    if (token === SyntaxKind.Identifier && scanner.getTokenText() === name) {
-      return true;
-    }
-
-    previous = scanner.getTokenText();
-  }
-
-  return false;
-};
+const hasIdentifier = (text: string, name: string) =>
+  tokensOf(text).some(
+    (token) => token.kind === SyntaxKind.Identifier && token.text === name
+  );
 
 const isLayer = (name: string): name is Layer => Object.hasOwn(ALLOWED, name);
 

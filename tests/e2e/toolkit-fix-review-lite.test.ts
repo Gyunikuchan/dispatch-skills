@@ -826,7 +826,7 @@ test("brief fix-review-lite renders a worktree review as the last done round's s
     assert.ok(isRecord(round));
     fs.writeFileSync(
       path.join(dir, "round-2/round.json"),
-      JSON.stringify({ ...round, round: 2, confirmationOnly: true })
+      JSON.stringify({ ...round, round: 2, mode: "confirmation" })
     );
 
     writeRoot(r, {

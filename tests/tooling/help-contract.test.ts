@@ -248,7 +248,6 @@ const CONTRACTS = {
       "review-ceiling",
       "coverage-decision",
       "coverage-required",
-      "stale-findings",
       "proposedFix",
       "broken-citation",
     ],
@@ -814,6 +813,7 @@ const CONTRACTS = {
       "{platform, source}",
       "declared",
       "contextLimit",
+      "readingBudget",
       "sandboxRemoved",
       "integrity",
       '{status: "fault", error}',
@@ -1475,7 +1475,7 @@ const CONTRACTS = {
     inputs: ["--limit", "--session-dir", "--host"],
     results: [
       "at",
-      "manifest.lastUsedAt",
+      "manifest.createdAt",
       "sessions",
       // NOTE: parity: served field list, matched by shape.
       "{folderName, objective, host?, lastUsedAt, status, unreadable?, error?, legacy?}",

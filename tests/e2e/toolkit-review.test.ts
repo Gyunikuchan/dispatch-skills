@@ -478,6 +478,7 @@ const stoppedIntegrationReview = async (historicalRounds = 0) => {
           level: "low",
           pins: "(claude,agy)",
           roster,
+          mode: "full",
           scope: "Full review",
           startSeq: fold.lastSeq,
           spec,

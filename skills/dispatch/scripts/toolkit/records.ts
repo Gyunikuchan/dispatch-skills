@@ -1309,6 +1309,12 @@ export function validateRecord(
   return value;
 }
 
+/** A record that carries the user's own words: the test of every user gate. */
+export const isQuotedByUser = <Row extends Pick<Authored, "by" | "quote">>(
+  row: Row
+): row is Row & { quote: string } =>
+  row.by === "user" && (row.quote?.trim() ?? "") !== "";
+
 /** The authorship rules of a kind: its allowed authors, the user-only gate, then the rules that follow the gate. */
 const authorize = (contract: Authorship, value: Authored) => {
   if (contract.authors) {
@@ -1318,10 +1324,7 @@ const authorize = (contract: Authorship, value: Authored) => {
   const userOnly =
     contract.userOnly === true ? "record" : contract.userOnly?.(value);
 
-  if (
-    userOnly !== undefined &&
-    (value.by !== "user" || (value.quote?.trim() ?? "") === "")
-  ) {
+  if (userOnly !== undefined && !isQuotedByUser(value)) {
     throw new ToolError(
       1,
       "user-only",

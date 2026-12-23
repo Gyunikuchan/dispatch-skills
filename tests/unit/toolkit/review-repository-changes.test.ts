@@ -9,11 +9,11 @@ import {
   parseJson,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { admission } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { admission } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
   defined,
   narrow,
@@ -857,12 +857,7 @@ const bindNotes = async (stale: boolean) => {
       "the open entry binds the remaining report"
     );
 
-    const { budget } = admission(
-      t.f.session,
-      foldLedger(t.f.session),
-      review,
-      1
-    );
+    const { budget } = admission(t.f.session, foldLedger(t.f.session), review);
 
     if (stale) {
       assert.equal(open.rerunPending, undefined);

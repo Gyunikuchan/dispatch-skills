@@ -28,14 +28,14 @@ import {
   writeLaneManifest,
 } from "./cleanup-lanes.ts";
 import type { LaneLaunch } from "./cleanup-lanes.ts";
-import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cleanupRequiredPaths,
   cleanupScope,
   isDocPath,
   testTouchedPaths,
-} from "./evidence.ts";
+} from "./cleanup-scope.ts";
+import { DEFAULT_MAP_BUDGET, MAP_HARD_LIMIT } from "./domain/context.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { writeConcurrency } from "./host-config.ts";
@@ -236,8 +236,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 
     const { result, fold: postFold } = await appendCleanupCheckpoint(
       ctx.session,
-      "skip",
-      { head },
+      head,
       ctx.manifest,
       ctx.deps
     );

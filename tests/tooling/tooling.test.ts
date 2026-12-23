@@ -272,9 +272,7 @@ test("checkTerms allowlists platform-delegate, delegate run, and upstream model-
   assert.deepEqual(checkTerms(root), []);
 });
 
-test("checkGlossaryMeanings validates live glossary Meaning cells and canonical Banned synonym completeness", () => {
-  assert.deepEqual(checkGlossaryMeanings(REPO_ROOT), []);
-
+test("checkGlossaryMeanings reports a banned word, an empty cell and a missing Meaning column", () => {
   const badRoot = tempDir();
   writeTerminologyFixture(badRoot, {
     glossary: [

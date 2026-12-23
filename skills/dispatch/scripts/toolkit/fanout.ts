@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { goodName, readConfig } from "../lib/config.ts";
+import { configProblems, goodName, readConfig } from "../lib/config.ts";
 import { errorMessage } from "../lib/fs-ext.ts";
 import { hostSandboxed } from "../lib/platform.ts";
 import { readManifest } from "../lib/session.ts";
@@ -93,12 +93,12 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
   }
 };
 
-/** The config that staffs a fan-out. NOTE: an invalid config still staffs what it holds, because the CLI gate that loads the phases refuses it first. */
+/** The config that staffs a fan-out, which cannot run without one. */
 const launchConfig = (skillRoot: string) => {
   const file = readConfig(skillRoot);
 
-  if (file.state === "absent" || file.state === "unreadable") {
-    throw new Error(file.message);
+  if (file.state !== "ok") {
+    throw new Error(configProblems(file).join(" "));
   }
 
   return file.config;

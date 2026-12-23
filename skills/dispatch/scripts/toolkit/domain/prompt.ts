@@ -30,7 +30,6 @@ export interface Settled {
   defect: string;
   ruling: string;
   reason: string;
-  revision?: string;
   severity?: string;
   /** `<impact>/<trigger> (<severity>)`, set only when a ruling changed the reviewer's rating. */
   rating?: string;
@@ -73,7 +72,6 @@ const CITED_FINDING = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "gu");
 
 export const settledSection = (
   settled: readonly SettledEntry[],
-  revisions = false,
   acceptedNew?: ReadonlySet<string>
 ) => {
   const visible = settled.filter(
@@ -94,15 +92,10 @@ export const settledSection = (
       return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
     }
 
-    const suffix =
-      revisions && entry.revision !== undefined && entry.revision !== ""
-        ? ` (reviewed revision ${entry.revision})`
-        : "";
-
     const reasonLine = head(entry.reason);
 
     if (entry.ruling === "accepted") {
-      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${suffix}${ratingTag(entry.rating)}`;
+      return `- ${entry.id} ${entry.locus}: ${showsDefectWhole(entry) ? entry.defect : clip(head(entry.defect), ROW_CLIP)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, ROW_CLIP)}` : ""}${ratingTag(entry.rating)}`;
     }
 
     if (entry.ruling === "duplicate") {
@@ -117,43 +110,33 @@ export const settledSection = (
         labeled !== undefined && labeled !== entry.id ? labeled : cited[0];
 
       return target !== undefined && target !== ""
-        ? `- ${entry.id} ${entry.locus} — duplicate of ${target}${suffix}`
-        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}${suffix}`;
+        ? `- ${entry.id} ${entry.locus} — duplicate of ${target}`
+        : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, ROW_CLIP)}`;
     }
 
-    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${suffix}${ratingTag(entry.rating)}`;
+    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${ratingTag(entry.rating)}`;
   };
 
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
 };
 
+/** An accepted finding with the fix its ruling chose. */
+export interface AcceptedFix {
+  id: string;
+  choice: string;
+  /** The defect that an alternative choice answers; a proposed fix needs none. */
+  defect?: string;
+  alternates: readonly string[];
+}
+
 export interface InterRound {
   diff: string;
   accepted: readonly { id: string; locus: string }[];
-  /** Round-2+ lookup lines from the shared builder; only a full review prompt renders them. */
-  packet?: readonly string[];
+  /** The check of the citations that the governed-text diff adds, as prompt lines. */
+  citations?: readonly string[];
+  /** The accepted fixes that differ from their proposal. */
+  fixes?: readonly AcceptedFix[];
 }
-
-const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
-  accepted.length > 0
-    ? [
-        "Check these accepted-finding loci and their interactions first:",
-        ...accepted.map((entry) => `- ${entry.id} ${entry.locus}`),
-      ]
-    : ["No accepted findings since the previous round."];
-
-/** The section's text serves both prompt builders. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
-export const interRoundSection = (info: InterRound, includeAccepted = true) => {
-  const list = includeAccepted
-    ? acceptedLines(info.accepted)
-    : (info.packet ?? []);
-
-  return [
-    "### Since the previous round",
-    `Inter-round diff: ${info.diff}`,
-    ...list,
-  ].join("\n");
-};
 
 export const delegatePrompt = (
   question: string,

@@ -1,12 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
+import { focusRefusal, riskOf } from "./delivery-gates.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
 import {
   joinWarnings,
@@ -21,16 +20,19 @@ import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,
   criterionStatuses,
+  currentTree,
   inspectionSubjects,
   latestCleanup,
   verifiedStage,
 } from "./evidence.ts";
-import type { CriterionStatus } from "./evidence.ts";
-import { git, gitOk, treeOf, splitPaths, testedTree } from "./git.ts";
+import type { CriterionStatus, CurrentTree } from "./evidence.ts";
+import { commitPaths, git, headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
+  integratedTasks,
+  integrationCheckout,
   integrationRecord,
   landedDelivery,
 } from "./integration-state.ts";
@@ -38,15 +40,11 @@ import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
-import {
-  completionNote,
-  focusRefusal,
-  proofView,
-  riskOf,
-} from "./proof-view.ts";
+import { proofView } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
 import { latest, latestEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { deliveredSourceRef } from "./refs.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
@@ -55,12 +53,6 @@ import type {
   VerificationContext,
   WalkthroughView,
 } from "./walkthrough.ts";
-import { deliveredSourceRef } from "./writers.ts";
-
-interface Current {
-  headTree: string;
-  testedTree: string;
-}
 
 interface Snapshot {
   risk: string;
@@ -76,7 +68,7 @@ interface Snapshot {
   integration: ReturnType<typeof integrationRecord>;
   integrationPath: string | null;
   head: string | null;
-  current: Current | null;
+  current: CurrentTree | null;
   statuses: CriterionStatus[];
   landed: ReturnType<typeof landedDelivery>;
   deliveredAtHead: boolean;
@@ -90,19 +82,19 @@ interface Snapshot {
 
 type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
 
-const SUMMARY_FILE = "verification-summary.md";
+/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
+export const completionNote = (fold: Fold) => {
+  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
 
-const isDirectory = (directory: string) => {
-  try {
-    return fs.statSync(directory).isDirectory();
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return false;
-    }
-
-    throw error;
-  }
+  return {
+    kind: "note",
+    by: "tool",
+    key: `report-complete:${seq}`,
+    data: { text: `report complete ${seq}` },
+  } as const;
 };
+
+const SUMMARY_FILE = "verification-summary.md";
 
 /** Heads of completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
 const completedReviewHeads = (session: string) => [
@@ -132,27 +124,17 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const specHash = hashes.spec ?? "unavailable";
   const planHash = hashes.plan ?? "unavailable";
   const integration = integrationRecord(fold);
-  let integrationPath: string | null = null;
-  let head: string | null = null;
-  let current: Current | null = null;
+  const integrationPath = integrationCheckout(ctx.session, fold);
 
-  if (integration) {
-    const candidate = path.resolve(ctx.session, integration.data.path);
+  const head =
+    integrationPath === null
+      ? null
+      : await headCommit(ctx.deps, integrationPath);
 
-    if (isDirectory(candidate)) {
-      integrationPath = candidate;
-      head = await gitOk(ctx.deps, candidate, ["rev-parse", "HEAD"]);
-      const headTreeValue = await treeOf(ctx.deps, candidate);
-
-      const testedTreeValue = await testedTree(
-        ctx.deps,
-        ctx.session,
-        candidate
-      );
-
-      current = { headTree: headTreeValue, testedTree: testedTreeValue };
-    }
-  }
+  const current =
+    integrationPath === null
+      ? null
+      : await currentTree(ctx.deps, ctx.session, integrationPath);
 
   const checkRows = checks(plan);
 
@@ -176,22 +158,11 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const repository = ctx.manifest.repositoryRoot;
 
   for (const { commit, reason, metadata } of fixes) {
-    const isAncestor = async (target: string) => {
-      const ancestry = await git(ctx.deps, repository, [
-        "merge-base",
-        "--is-ancestor",
-        commit,
-        target,
-      ]);
-
-      return ancestry.exit === 0;
-    };
-
     let reviewed = false;
 
     for (const target of reviewHeads) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      if (await isAncestor(target)) {
+      if (await isAncestor(ctx.deps, repository, commit, target)) {
         reviewed = true;
         break;
       }
@@ -203,7 +174,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       head !== "" &&
       hasCurrentVerification &&
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      (await isAncestor(head))
+      (await isAncestor(ctx.deps, repository, commit, head))
         ? {
             tree: present(current, "the current integration trees").headTree,
             criteria: checkRows
@@ -214,17 +185,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
               .map((check) => check.criterion),
           }
         : undefined;
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    const names = await git(ctx.deps, repository, [
-      "diff-tree",
-      "--no-commit-id",
-      "--name-only",
-      "--no-renames",
-      "-r",
-      "-z",
-      commit,
-    ]);
 
     let status: ReviewFixReport["status"];
 
@@ -241,7 +201,8 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       reason,
       metadata,
       status,
-      paths: names.exit === 0 ? splitPaths(names.stdout) : [],
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one Git read per recorded fix.
+      paths: await commitPaths(ctx.deps, repository, commit),
       ...(verification && { verification }),
     });
   }
@@ -270,10 +231,8 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const planTaskIds = new Set(plan.tasks.map((task) => task.id));
 
-  const integrated = new Set(
-    rowsOf(fold, "integrate", "done")
-      .map((record) => record.data.task)
-      .filter((task) => planTaskIds.has(task))
+  const integrated = integratedTasks(fold).filter((task) =>
+    planTaskIds.has(task)
   );
 
   const risk = riskOf(plan);
@@ -331,7 +290,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     statuses: statusRows,
     landed,
     deliveredAtHead,
-    integrated: integrated.size,
+    integrated: integrated.length,
     rejectionConfirmations,
     confirmationError,
     coverage,
@@ -587,11 +546,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     }
   }
 
-  const runtimeProof = proofView(
-    snapshot.fold,
-    "integration",
-    snapshot.integration?.seq ?? 0
-  );
+  const runtimeProof = proofView(snapshot.fold, "integration");
 
   const riskReason = RISK_REASON.exec(
     snapshot.plan.box["Risk"]?.trim() ?? ""
@@ -657,7 +612,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     ...(snapshot.testCleanup && { testCleanup: snapshot.testCleanup }),
   };
 
-  const otherProof = proofView(snapshot.fold, "other", 0);
+  const otherProof = proofView(snapshot.fold, "other");
 
   return { ...snapshot, view, ...(otherProof && { otherProof }) };
 };
@@ -752,7 +707,7 @@ const publishReport = (
 
 /** Without a bound plan, only the standalone summary of a record of another tree can render. */
 const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
-  const proof = proofView(fold, "other", 0);
+  const proof = proofView(fold, "other");
 
   if (!proof) {
     throw new ToolError(

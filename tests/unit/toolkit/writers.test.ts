@@ -16,9 +16,11 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   integrationTerminal,
+  terminalWorktrees,
+} from "../../../skills/dispatch/scripts/toolkit/worktree-cleanup.ts";
+import {
   isStale,
   launches,
-  terminalWorktrees,
   writerLaunches,
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
@@ -149,8 +151,8 @@ describe("writer records", () => {
     );
     const again = row(3, "writer", { ...launch.data });
     assert.equal(
-      defined(launches(fold(launch, again), "T1")[0]).superseded,
-      true
+      defined(launches(fold(launch, again), "T1")[0]).state,
+      "superseded"
     );
     assert.equal(
       defined(writerStates(fold(launch, again), ["T1"], observe)[0]).state,
@@ -188,6 +190,34 @@ describe("writer records", () => {
         )
       ),
       "integration-abandoned"
+    );
+  });
+
+  it("keeps an abandoned candidate abandoned after a later launch of the task integrates", () => {
+    const candidateOf = (seq: number, number: number) =>
+      row(seq, "writer", {
+        phase: "finished",
+        task: "T1",
+        launch: number,
+        candidate: `candidate-${number}`,
+      });
+
+    const relaunched = fold(
+      launch,
+      candidateOf(3, 1),
+      row(4, "integrate", {
+        phase: "abandoned",
+        task: "T1",
+        candidate: "candidate-1",
+      }),
+      row(5, "writer", { ...launch.data }),
+      candidateOf(6, 2),
+      row(7, "integrate", { phase: "done", task: "T1", commit: "picked" })
+    );
+
+    assert.deepEqual(
+      writerStates(relaunched, ["T1"], observe).map((status) => status.state),
+      ["integration-abandoned", "integrated"]
     );
   });
 

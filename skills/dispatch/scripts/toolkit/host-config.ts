@@ -12,7 +12,6 @@ import { isLevel } from "../lib/level.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { launchLine } from "../lib/platform.ts";
 import { resolveLevel } from "../policy/roster.ts";
-import type { ReviewKind } from "./domain/types.ts";
 import type { CliDeps } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
@@ -54,10 +53,6 @@ export const configRootOf = (deps: Pick<CliDeps, "configRoot" | "skillRoot">) =>
 /** The review policies that gate plan approval and code review; an absent config gives none, so every gate stays required. */
 export const loadPhases = (configRoot: string): Phases =>
   loadValidated(configRoot).config?.phases ?? {};
-
-/** The policy of a review: a design review follows `plan-review`. */
-export const reviewPolicy = (phases: Phases, kind: ReviewKind) =>
-  phases[kind === "code" ? "code-review" : "plan-review"];
 
 /** The config's `write-concurrency`; an unusable config gives the default, and `doctor` reports its fault. */
 export const writeConcurrency = (skillRoot: string) => {

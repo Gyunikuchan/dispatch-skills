@@ -49,9 +49,9 @@ import {
   TRIGGERS,
 } from "./domain/severity.ts";
 import { STEP_BACK_OUTCOMES, skipsToolEvidence } from "./domain/types.ts";
-import { treeOf, testedTree } from "./git.ts";
+import { currentTree, isCleanTree } from "./evidence.ts";
 import type { GitDeps } from "./git.ts";
-import { integrationCheckout, lateFixes } from "./integration-state.ts";
+import { integrationCheckout } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
@@ -79,6 +79,7 @@ import {
   reviewRoundDirectory,
 } from "./review-state.ts";
 import { prepareVerification } from "./verification-record.ts";
+import { lateFixes } from "./verification-state.ts";
 
 export const foldLedger = (session: string): Fold => {
   const records: LedgerRecord[] = [];
@@ -598,12 +599,9 @@ const integrationHeadTree = async (
   }
 
   try {
-    const tree = await treeOf({ run }, cwd);
+    const current = await currentTree({ run }, session, cwd);
 
-    return {
-      tree,
-      dirty: (await testedTree({ run }, session, cwd)) !== tree,
-    };
+    return { tree: current.headTree, dirty: !isCleanTree(current) };
   } catch {
     // A checkout that Git cannot read binds no tree.
     return null;

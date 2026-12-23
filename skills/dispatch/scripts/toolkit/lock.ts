@@ -8,11 +8,10 @@ import { hostOsOf } from "../lib/platform.ts";
 import { writeDb } from "../lib/session-db.ts";
 import { ToolError } from "./output.ts";
 
-interface LockOwner {
+export interface LockOwner {
   pid: number;
   host: string;
   at: string;
-  tool?: string;
 }
 
 export interface LockDeps {
@@ -26,6 +25,57 @@ export interface LockDeps {
 
 // The session lease wait; release also waits this long, whatever the acquisition `waitMs`.
 export const LOCK_WAIT_MS = 10_000;
+
+/** A wait of at most `waitMs`: each call sleeps before the next try, or answers false once the time is over. */
+const waiter = (deps: LockDeps, waitMs: number) => {
+  const start = deps.clock();
+  let waited = 0;
+
+  return async () => {
+    if (waited >= waitMs || deps.clock() - start >= waitMs) {
+      return false;
+    }
+
+    await deps.sleep(100);
+    waited += 100;
+
+    return true;
+  };
+};
+
+/** Retries `remove` while another process blocks it, within `LOCK_WAIT_MS`, so a lock is never stranded. */
+const release = async (
+  deps: LockDeps,
+  isBlocked: (error: unknown) => boolean,
+  remove: () => void
+) => {
+  const wait = waiter(deps, LOCK_WAIT_MS);
+
+  while (true) {
+    try {
+      remove();
+
+      return;
+    } catch (error) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- retries are sequential by design.
+      if (!isBlocked(error) || !(await wait())) {
+        throw error;
+      }
+    }
+  }
+};
+
+const ownerOf = (deps: LockDeps): LockOwner => ({
+  pid: deps.pid,
+  host: deps.host,
+  at: new Date(deps.clock()).toISOString(),
+});
+
+/** Whether `owner` is a process of this host that no longer runs; another host's process cannot be checked. */
+const isDead = (owner: LockOwner, deps: LockDeps) =>
+  owner.host === deps.host && !deps.isAlive(owner.pid);
+
+// SECTION: lock file
 
 // A Windows sharing refusal on read or exclusive create means another process holds the file, so the contender polls again.
 const transient = (error: unknown, deps: LockDeps) =>
@@ -44,24 +94,16 @@ const read = (file: string, deps: LockDeps) => {
   }
 };
 
-/** Removes `file` when it holds `bytes`; a transient refusal retries within `LOCK_WAIT_MS` so a lock is never stranded. */
-const release = async (file: string, bytes: string, deps: LockDeps) => {
-  for (let waited = 0; ; waited += 100) {
-    try {
+const releaseFile = async (file: string, bytes: string, deps: LockDeps) => {
+  await release(
+    deps,
+    (error) => transient(error, deps),
+    () => {
       if (readTextIfPresent(file) === bytes) {
         fs.unlinkSync(file);
       }
-
-      return;
-    } catch (error) {
-      if (!transient(error, deps) || waited >= LOCK_WAIT_MS) {
-        throw error;
-      }
     }
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- retries are sequential by design.
-    await deps.sleep(100);
-  }
+  );
 };
 
 const isLockOwner = (value: unknown): value is LockOwner =>
@@ -104,7 +146,7 @@ const activeBreaker = (breaker: string, deps: LockDeps) => {
     const bytes = read(file, deps);
     const dead = bytes === null ? null : owner(bytes);
 
-    if (dead && dead.host === deps.host && !deps.isAlive(dead.pid)) {
+    if (dead && isDead(dead, deps)) {
       continue;
     }
 
@@ -115,7 +157,6 @@ const activeBreaker = (breaker: string, deps: LockDeps) => {
 // oxlint-disable-next-line eslint/complexity -- acquisition branches per breaker slot, stale-owner liveness, and deadline retry.
 export const withLockFile = async <T>(
   lock: string,
-  tool: string,
   deps: LockDeps,
   waitMs: number,
   fn: () => Promise<T>
@@ -123,15 +164,8 @@ export const withLockFile = async <T>(
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const breaker = `${lock}.break`;
 
-  const ours = JSON.stringify({
-    pid: deps.pid,
-    host: deps.host,
-    at: new Date(deps.clock()).toISOString(),
-    tool,
-  });
-
-  const start = deps.clock();
-  let waited = 0;
+  const ours = JSON.stringify(ownerOf(deps));
+  const wait = waiter(deps, waitMs);
 
   while (true) {
     const slot = activeBreaker(breaker, deps);
@@ -144,12 +178,7 @@ export const withLockFile = async <T>(
     if (slot.bytes === null && held !== null) {
       const stale = owner(held);
 
-      if (
-        stale &&
-        stale.host === deps.host &&
-        !deps.isAlive(stale.pid) &&
-        create(slot.file, ours, deps)
-      ) {
+      if (stale && isDead(stale, deps) && create(slot.file, ours, deps)) {
         try {
           if (read(lock, deps) === held) {
             fs.unlinkSync(lock);
@@ -160,7 +189,7 @@ export const withLockFile = async <T>(
           }
         } finally {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          await release(slot.file, ours, deps);
+          await releaseFile(slot.file, ours, deps);
         }
       }
     }
@@ -168,7 +197,8 @@ export const withLockFile = async <T>(
     const current = activeBreaker(breaker, deps);
     held = current.bytes ?? read(lock, deps) ?? held;
 
-    if (waited >= waitMs || deps.clock() - start >= waitMs) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each try follows the wait before it.
+    if (!(await wait())) {
       const holder = owner(held ?? "");
       const file = current.bytes === null ? lock : current.file;
       throw new ToolError(
@@ -179,22 +209,16 @@ export const withLockFile = async <T>(
           : `lock holder unreadable at ${file}`
       );
     }
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    await deps.sleep(100);
-    waited += 100;
   }
 
   try {
     return await fn();
   } finally {
-    await release(lock, ours, deps);
+    await releaseFile(lock, ours, deps);
   }
 };
 
 // SECTION: session database leases
-
-export type LeaseOwner = Omit<LockOwner, "tool">;
 
 const isLockHeld = (error: unknown) =>
   error instanceof ToolError && error.reason === "lock-held";
@@ -203,7 +227,7 @@ const isLockHeld = (error: unknown) =>
 const claimLease = (
   session: string,
   name: string,
-  ours: LeaseOwner,
+  ours: LockOwner,
   deps: LockDeps
 ) =>
   writeDb(session, (db) => {
@@ -219,7 +243,7 @@ const claimLease = (
         }
       : null;
 
-    if (holder && !(holder.host === deps.host && !deps.isAlive(holder.pid))) {
+    if (holder && !isDead(holder, deps)) {
       return { acquired: false, previous: holder };
     }
 
@@ -230,37 +254,20 @@ const claimLease = (
     return { acquired: true, previous: holder };
   });
 
-/** Deletes the lease row only while it still names `ours`; a busy refusal retries within `LOCK_WAIT_MS` so a lease is never stranded. */
+/** Deletes the lease row only while it still names `ours`. */
 const releaseLease = async (
   session: string,
   name: string,
-  ours: LeaseOwner,
+  ours: LockOwner,
   deps: LockDeps
 ) => {
-  const start = deps.clock();
-
-  for (let waited = 0; ; waited += 100) {
-    try {
-      writeDb(session, (db) => {
-        db.prepare(
-          "DELETE FROM leases WHERE name = ? AND pid = ? AND host = ? AND at = ?"
-        ).run(name, ours.pid, ours.host, ours.at);
-      });
-
-      return;
-    } catch (error) {
-      if (
-        !isLockHeld(error) ||
-        waited >= LOCK_WAIT_MS ||
-        deps.clock() - start >= LOCK_WAIT_MS
-      ) {
-        throw error;
-      }
-    }
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- retries are sequential by design.
-    await deps.sleep(100);
-  }
+  await release(deps, isLockHeld, () => {
+    writeDb(session, (db) => {
+      db.prepare(
+        "DELETE FROM leases WHERE name = ? AND pid = ? AND host = ? AND at = ?"
+      ).run(name, ours.pid, ours.host, ours.at);
+    });
+  });
 };
 
 /** Serializes a long section across processes with a lease row in the session database; `fn` runs with no transaction open. */
@@ -269,18 +276,12 @@ export const withLease = async <T>(
   name: string,
   deps: LockDeps,
   waitMs: number,
-  fn: (broken: LeaseOwner | null) => Promise<T>
+  fn: (broken: LockOwner | null) => Promise<T>
 ) => {
-  const ours: LeaseOwner = {
-    pid: deps.pid,
-    host: deps.host,
-    at: new Date(deps.clock()).toISOString(),
-  };
-
-  const start = deps.clock();
-  let waited = 0;
-  let holder: LeaseOwner | null = null;
-  let broken: LeaseOwner | null = null;
+  const ours = ownerOf(deps);
+  const wait = waiter(deps, waitMs);
+  let holder: LockOwner | null = null;
+  let broken: LockOwner | null = null;
 
   while (true) {
     try {
@@ -298,7 +299,8 @@ export const withLease = async <T>(
       }
     }
 
-    if (waited >= waitMs || deps.clock() - start >= waitMs) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each try follows the wait before it.
+    if (!(await wait())) {
       throw new ToolError(
         3,
         "lock-held",
@@ -307,10 +309,6 @@ export const withLease = async <T>(
           : `lease ${name} busy`
       );
     }
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    await deps.sleep(100);
-    waited += 100;
   }
 
   try {

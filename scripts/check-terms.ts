@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   closesFence,
   openingFence,
 } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
-import { toolingRoot } from "./cli-args.ts";
+import { isMain, toolingRoot } from "./cli-args.ts";
 
 interface BannedTerm {
   word: string;
@@ -357,11 +356,9 @@ export const checkGlossaryMeanings = (root: string) => {
   return errors;
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
-  const errors = checkTerms(toolingRoot(process.argv.slice(2)));
+if (isMain(import.meta.url)) {
+  const root = toolingRoot(process.argv.slice(2));
+  const errors = [...checkTerms(root), ...checkGlossaryMeanings(root)];
 
   if (errors.length) {
     process.stderr.write(`${errors.join("\n")}\n`);

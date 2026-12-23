@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import {
   abandonedRef,
   candidateRef,
-} from "../../skills/dispatch/scripts/toolkit/writers.ts";
+} from "../../skills/dispatch/scripts/toolkit/refs.ts";
 import {
   defined,
   narrow,

@@ -10,6 +10,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import {
   appendRecords,
   currentHashes,
@@ -20,7 +21,6 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { reviewFixTrailers } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   anything,
   defined,
@@ -592,6 +592,7 @@ test("report render shows each completed review round link", async () => {
       writeJson(path.join(roundDir, "round.json"), {
         round,
         generation: 1,
+        mode: "full",
         cap: 4,
         roster: [],
       });
@@ -1103,6 +1104,16 @@ test("review fix status: no current verification leaves the fix not verified", a
     assert.match(text, /R3-F001/u);
     assert.match(text, /not verified/iu);
     assert.doesNotMatch(text, /verified but not re-reviewed/iu);
+
+    // Without its paths the fix would look empty, so a failed read stops the render.
+    const git = f.deps.run;
+    f.deps.run = async (argv, options) =>
+      argv[1] === "diff-tree"
+        ? { exit: 128, stdout: "", stderr: "fatal: unreadable commit" }
+        : await git(argv, options);
+    const failed = await invoke(f, "report", "render");
+    assert.equal(failed.exit, 2);
+    assert.match(failed.output.summary, /fatal: unreadable commit/u);
   } finally {
     f.cleanup();
   }
@@ -1234,6 +1245,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     writeJson(path.join(priorReview, "round.json"), {
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 3,
       spec: { path: "/work.spec.md", hash: "x" },
       target: { base: "c".repeat(40), head: "d".repeat(40) },
@@ -1324,6 +1336,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: fold.lastSeq,
       target: { base: "c".repeat(40), head: baseline },
+      mode: "full",
       scope: "Full review",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1379,13 +1392,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     await passPlanChecks(f, tree);
 
-    const message = [
-      `fix(dispatch): ${reason}`,
-      "",
-      `Dispatch-Fix: ${readManifest(f.session).safeSessionId}`,
-      reviewFixTrailers(reviewFix),
-      "",
-    ].join("\n");
+    const message = formatFixCommit({
+      session: readManifest(f.session).safeSessionId,
+      why: reason,
+      reviewFix,
+    }).join("\n\n");
 
     const git = fakeGit(state);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -1536,6 +1547,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: foldLedger(f.session).lastSeq,
       target: { base: "c".repeat(40), head: commit },
+      mode: "rereview",
       scope: "Re-review round 4 (full)",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1584,6 +1596,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       round: 5,
       generation: 2,
       target: { head: commit },
+      mode: "rereview",
       scope: "Re-review round 5 (full)",
     });
 
@@ -1685,12 +1698,13 @@ for (const roundKind of [
       writeJson(path.join(dir, "round.json"), {
         round: 2,
         generation: 2,
+        cap: 2,
         target: { head: HEAD },
         scope:
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
-        ...(roundKind === "confirmation-only" && { confirmationOnly: true }),
+        mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
         roster,
       });
 
@@ -1790,6 +1804,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
       generation: 1,
       cap: 3,
       startSeq: 0,
+      mode: "full",
       scope: "Full review",
       target: { base: "c".repeat(40), head: HEAD },
       spec: {

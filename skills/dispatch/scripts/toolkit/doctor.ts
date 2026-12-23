@@ -21,6 +21,7 @@ import { pricingProblems } from "../lib/pricing.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import { resolveLevel, resolveRoster } from "../policy/roster.ts";
+import { readingBudget } from "./brief-shared.ts";
 import type { HandlerContext } from "./handler.ts";
 import { withLaunch } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
@@ -139,7 +140,11 @@ const readDoctor = ({
 
   const coding: Record<string, LaunchEntry & { launchAs: string }> = {};
   const codingByLevel: Record<string, ReturnType<typeof codingPerLevel>> = {};
-  const utility: Record<string, UtilityEntry & { launchAs: string }> = {};
+
+  const utility: Record<
+    string,
+    UtilityEntry & { launchAs: string; readingBudget: string }
+  > = {};
 
   // NOTE: a declared host sees only its own entries; the host needs no other platform's launch lines.
   const visible = <T>(table: PlatformMap<T> = {}) =>
@@ -157,7 +162,10 @@ const readDoctor = ({
   }
 
   for (const [platform, entry] of visible(config?.utility)) {
-    utility[platform] = withLaunch(entry);
+    utility[platform] = {
+      ...withLaunch(entry),
+      readingBudget: readingBudget(entry.contextLimit),
+    };
   }
 
   if (config && host) {

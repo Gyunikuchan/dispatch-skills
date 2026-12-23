@@ -1,19 +1,52 @@
+import { randomUUID } from "node:crypto";
+
+import { statePath } from "../lib/session-paths.ts";
 import { inspectionSubject } from "./domain/ids.ts";
-import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-paths.ts";
-import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
-import type { PlanCriterion, PlanTask } from "./domain/types.ts";
-import { gitPaths, readOnlyEnv } from "./git.ts";
+import { gitOk, treeOf, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { lateFixes, openingRows } from "./integration-state.ts";
+import { openingRows } from "./integration-state.ts";
 import type { Check } from "./plan-view.ts";
 import { movesTree, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 
+// SECTION: Current tree
+
+/** The committed tree of a checkout and the tree that a check there runs on. */
 export interface CurrentTree {
   headTree: string;
   testedTree: string;
 }
+
+/** The tree of `cwd` with every uncommitted and untracked change. */
+export const testedTree = async (
+  deps: GitDeps,
+  session: string,
+  cwd: string
+) => {
+  const index = statePath(session, "tmp", `${randomUUID()}.index`);
+
+  return await withTempIndex(index, async (env) => {
+    await gitOk(deps, cwd, ["read-tree", "HEAD"], env);
+    await gitOk(deps, cwd, ["add", "-A"], env);
+
+    return await gitOk(deps, cwd, ["write-tree"], env);
+  });
+};
+
+export const currentTree = async (
+  deps: GitDeps,
+  session: string,
+  cwd: string
+): Promise<CurrentTree> => ({
+  headTree: await treeOf(deps, cwd),
+  testedTree: await testedTree(deps, session, cwd),
+});
+
+export const isCleanTree = (current: CurrentTree) =>
+  current.testedTree === current.headTree;
+
+// SECTION: Criterion states
 
 /** Every state a criterion status reports. */
 export const CRITERION_STATES = [
@@ -25,7 +58,7 @@ export const CRITERION_STATES = [
 ] as const;
 
 /** A plan command that the user waived, with the decision that excuses it. */
-export interface WaivedCommand {
+interface WaivedCommand {
   command: string;
   seq: number;
   quote?: string;
@@ -77,145 +110,13 @@ export const strictEvidence = (fold: Fold, command: string) => {
 const commandWaiver = (fold: Fold, command: string) =>
   rowsOf(fold, "waiver").findLast(({ data }) => data.command === command);
 
-const normalizePath = (value: string) =>
-  toPosixPath(value).replace(/^\.\//u, "").replace(/\/+$/u, "");
-
-export const matchesDeclared = (
-  diffPath: string,
-  declared: readonly string[]
-) => {
-  const target = normalizePath(diffPath);
-
-  return declared.some((entry) => {
-    const base = normalizePath(entry);
-
-    return !!base && (target === base || target.startsWith(`${base}/`));
-  });
-};
-
-const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
-
-/** True for a documentation path, whether or not a criterion pins it. */
-export const isDocPath = (file: string) => DOC_PATH.test(normalizePath(file));
-
-/** The path sets that cleanup and late-fix rules read, derived once from the plan. `testPaths` holds the declared `Test paths:`, to which the standard test and test-support patterns add; `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them; `declared` holds every task file. */
-export interface CleanupScope {
-  testPaths: readonly string[];
-  pinned: readonly string[];
-  declared: readonly string[];
-}
-
-export const cleanupScope = (plan: {
-  criteria: readonly Pick<PlanCriterion, "id" | "evidence">[];
-  tasks: readonly Pick<PlanTask, "criteria" | "paths">[];
-  testPaths?: readonly string[];
-}): CleanupScope => {
-  const testPaths = plan.testPaths ?? [];
-
-  const checked = new Set(
-    plan.criteria
-      .filter((criterion) => !skipsToolEvidence(criterion.evidence))
-      .map(({ id }) => id)
-  );
-
-  return {
-    testPaths,
-    pinned: [
-      ...testPaths,
-      ...plan.tasks
-        .filter((task) => task.criteria.some((id) => checked.has(id)))
-        .flatMap((task) => task.paths),
-    ],
-    declared: [...testPaths, ...plan.tasks.flatMap((task) => task.paths)],
-  };
-};
-
-/** True for a standard test or test-support path or a declared `Test paths:` entry: what a cleanup worker may edit, a test run observes and `--helper-cleanup` may delete. */
-export const isCleanupOwned = (file: string, scope: CleanupScope) => {
-  const target = normalizePath(file);
-
-  return (
-    isTestPath(target) ||
-    TEST_SUPPORT_PATH.test(target) ||
-    matchesDeclared(target, scope.testPaths)
-  );
-};
-
-/** The changed paths a cleanup worker owns; a diff with none of them has no test to clean. */
-export const testTouchedPaths = (
-  paths: readonly string[],
-  scope: CleanupScope
-) => paths.filter((file) => isCleanupOwned(file, scope));
-
-/** Changed paths that need test cleanup: all but docs that no test pins (a pinned doc is contract). */
-export const cleanupRequiredPaths = (
-  paths: readonly string[],
-  scope: CleanupScope
-) =>
-  paths.filter(
-    (file) =>
-      !DOC_PATH.test(normalizePath(file)) ||
-      isCleanupOwned(file, scope) ||
-      matchesDeclared(file, scope.pinned)
-  );
-
-/** Changed paths of a late fix that need a re-check: the cleanup-required paths plus every path no task declares, so undeclared markdown never counts as an exempt doc. */
-const requiredLateFixPaths = (
-  files: readonly string[],
-  scope: CleanupScope
-) => {
-  const required = new Set(cleanupRequiredPaths(files, scope));
-
-  return files.filter(
-    (file) => required.has(file) || !matchesDeclared(file, scope.declared)
-  );
-};
-
-/** The unaddressed late-fix commits whose changed paths include a required path, each with those paths. */
-export const unaddressedRequiredFixes = async (
-  deps: GitDeps,
-  cwd: string,
-  fold: Fold,
-  scope: CleanupScope
-) => {
-  const pending = lateFixes(fold).fixes.filter(
-    (fix) => fix.state === "unaddressed"
-  );
-
-  const changed = await Promise.all(
-    pending.map(
-      async ({ commit }) =>
-        await gitPaths(
-          deps,
-          cwd,
-          [
-            "diff-tree",
-            "--no-commit-id",
-            "--name-only",
-            "-r",
-            "--no-renames",
-            "-z",
-            commit,
-          ],
-          readOnlyEnv()
-        )
-    )
-  );
-
-  return pending.flatMap(({ commit }, index) => {
-    const paths = requiredLateFixPaths(changed[index] ?? [], scope);
-
-    return paths.length ? [{ commit, paths }] : [];
-  });
-};
-
 /** The strict evidence row of `command` that is eligible on `current`: a clean tree, and a pass whose tree equals it. */
 export const eligibleEvidence = (
   fold: Fold,
   command: string,
   current: CurrentTree
 ) => {
-  if (current.testedTree !== current.headTree) {
+  if (!isCleanTree(current)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the untested and row branches.
     return undefined;
   }
@@ -294,8 +195,7 @@ export const inspectionRuling = (
       data.ruling === "met"
   );
 
-  const tree =
-    current?.testedTree === current?.headTree ? current?.headTree : undefined;
+  const tree = current && isCleanTree(current) ? current.headTree : undefined;
 
   const bound = met.findLast(
     ({ data }) => tree !== undefined && data.tree === tree
@@ -316,8 +216,7 @@ const manualComplete = (
     (record) =>
       record.data.criterion === check.criterion &&
       (current
-        ? current.testedTree === current.headTree &&
-          record.data.tree === current.headTree
+        ? isCleanTree(current) && record.data.tree === current.headTree
         : !rowsOf(fold, "integrate").some(
             (row) => row.seq > record.seq && movesTree(row)
           ))

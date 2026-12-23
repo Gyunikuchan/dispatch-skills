@@ -30,7 +30,7 @@ import {
 import { toPosixPath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedPlan } from "./domain/types.ts";
-import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
+import { diffPaths, git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 
@@ -355,13 +355,18 @@ export const lintContextMapFile = async (
 
   const sha = resolved.stdout.trim();
 
-  const read = async (...args: string[]) =>
-    new Set(await gitPaths(deps, repositoryRoot, args, readOnlyEnv()));
-
-  const [tree, changed] = await Promise.all([
-    read("ls-tree", "-r", "--name-only", "-z", sha),
-    read("diff", "--name-only", "--no-renames", "-z", sha, "--"),
+  const [entries, differing] = await Promise.all([
+    gitPaths(
+      deps,
+      repositoryRoot,
+      ["ls-tree", "-r", "--name-only", "-z", sha],
+      readOnlyEnv()
+    ),
+    diffPaths(deps, repositoryRoot, { from: sha }),
   ]);
+
+  const tree = new Set(entries);
+  const changed = new Set(differing);
 
   const realRoot = fs.realpathSync(repositoryRoot);
 

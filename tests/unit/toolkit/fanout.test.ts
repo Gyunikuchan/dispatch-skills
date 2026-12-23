@@ -906,7 +906,10 @@ test("fan-out native-only roster remains available on its host", () => {
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
         reasoning: {
-          codex: { nativeSubagentsOnly: true, targets: [{ medium: {} }] },
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ medium: { model: "native", effort: "high" } }],
+          },
         },
       })
     );
@@ -3518,8 +3521,8 @@ test("underfill names the sandbox gap through resolveSlots and the note", () => 
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
         reasoning: {
-          opencode: { targets: [{ medium: {} }] },
-          codex: { targets: [{ medium: {} }] },
+          opencode: { targets: [{ medium: { model: "o" } }] },
+          codex: { targets: [{ medium: { model: "c" } }] },
         },
       })
     );

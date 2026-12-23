@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { nodeErrorCode } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import { testedTree } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   git,
   gitOk,
@@ -9,7 +10,6 @@ import {
   headBranch,
   headState,
   isAncestor,
-  testedTree,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type {
   GitDeps,

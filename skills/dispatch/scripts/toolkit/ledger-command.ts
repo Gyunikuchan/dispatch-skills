@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
 import { appendCleanupCheckpoint } from "./cleanup-checkpoint.ts";
-import { reviewId } from "./domain/ids.ts";
+import { isGitObjectId, reviewId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { appendRecords, foldLedger, queryLedger } from "./ledger.ts";
@@ -21,6 +21,24 @@ const warnedSummary = (outcome: string, warnings: string[]) =>
       : outcome,
     warnings
   );
+
+/** The head of a `--cleanup skip` payload, which holds nothing else. */
+const skippedHead = (mode: unknown, value: unknown) => {
+  if (
+    mode !== "skip" ||
+    !isRecord(value) ||
+    Object.keys(value).join(",") !== "head" ||
+    !isGitObjectId(value["head"])
+  ) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a diff that touches no test path, and `worktree commit --test-cleanup-json` records zero counts"
+    );
+  }
+
+  return value["head"];
+};
 
 export const ledgerAppend = async ({
   session,
@@ -46,8 +64,7 @@ export const ledgerAppend = async ({
   if (values["cleanup"] !== undefined) {
     const { result: value, fold: postFold } = await appendCleanupCheckpoint(
       session,
-      values["cleanup"],
-      input,
+      skippedHead(values["cleanup"], input),
       manifest,
       deps
     );

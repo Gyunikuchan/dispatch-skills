@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
+import { FILE_BUDGET_MS } from "../../../../scripts/test-reporter.ts";
 import type { EventLine, TestLine } from "./timing-reporter.ts";
 
 export const COVERAGE_INCLUDE = [
@@ -12,14 +13,7 @@ export const COVERAGE_INCLUDE = [
   ".agents/skills/**/scripts/**",
 ] as const;
 
-export const EXCLUDE_FROM_WRITERS = [
-  "tests/helpers/**",
-  "tests/fixtures/**",
-  "tests/unit/*/fixtures/**",
-] as const;
-
 export const SLOW_TEST_MS = 100;
-export const BUDGET_OVERRUN_THRESHOLD_MS = 800;
 export const DENSE_FILE_TEST_THRESHOLD = 15;
 
 const SLOW_TEST_LIMIT = 20;
@@ -112,20 +106,7 @@ const lexicalCompare = (left: string, right: string) => {
   return 0;
 };
 
-const EXCLUDE_PATTERNS = EXCLUDE_FROM_WRITERS.map((glob) => {
-  const escaped = glob
-    .replaceAll(/[.+?^${}()|[\]\\]/gu, String.raw`\$&`)
-    .replaceAll("**", "\u0000")
-    .replaceAll("*", "[^/]*")
-    .replaceAll("\u0000", ".*");
-
-  return new RegExp(`^${escaped}$`, "u");
-});
-
-const isExcluded = (relPosix: string) =>
-  EXCLUDE_PATTERNS.some((re) => re.test(relPosix));
-
-/** Recursively discovers `*.test.ts` files under `tests/` or `paths`, excluding shared helpers and fixtures. */
+/** Recursively discovers `*.test.ts` files under `tests/` or `paths`. */
 export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
   const targets = paths !== undefined && paths.length > 0 ? paths : ["tests"];
   const out = new Set<string>();
@@ -143,11 +124,7 @@ export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
 
         walk(path.join(dir, entry.name));
       } else if (entry.name.endsWith(".test.ts")) {
-        const rel = toPosix(path.relative(root, path.join(dir, entry.name)));
-
-        if (!isExcluded(rel)) {
-          out.add(rel);
-        }
+        out.add(toPosix(path.relative(root, path.join(dir, entry.name))));
       }
     }
   };
@@ -172,7 +149,7 @@ export const discoverTestFiles = (root: string, paths?: readonly string[]) => {
     } else if (stat.isFile() && resolved.endsWith(".test.ts")) {
       const rel = toPosix(path.relative(root, resolved));
 
-      if (!rel.startsWith("..") && !isExcluded(rel)) {
+      if (!rel.startsWith("..")) {
         out.add(rel);
       }
     }
@@ -300,9 +277,7 @@ export const findCandidates = (
 
   const budgetOverruns: BudgetOverrun[] = files
     .flatMap(({ path: entryPath, durationMs }) =>
-      durationMs >= BUDGET_OVERRUN_THRESHOLD_MS
-        ? [{ path: entryPath, durationMs }]
-        : []
+      durationMs > FILE_BUDGET_MS ? [{ path: entryPath, durationMs }] : []
     )
     .toSorted(
       (a, b) => b.durationMs - a.durationMs || a.path.localeCompare(b.path)

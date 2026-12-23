@@ -22,11 +22,11 @@ import {
   coverageState,
   liveCoverageSlots,
 } from "../../../skills/dispatch/scripts/toolkit/coverage.ts";
+import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   admission,
   renderBudget,
-} from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+} from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
@@ -52,7 +52,8 @@ interface Attempt {
 interface Put {
   n: number;
   roster: string[];
-  scope?: string;
+  // Defaults to coverage with `coverage`, else to full for round 1 and narrowed after it.
+  mode?: "full" | "narrowed" | "coverage";
   cap?: number;
   generation?: number;
   coverage?: "open" | "full";
@@ -119,21 +120,16 @@ const tree = () => {
 
     const generation = input.generation ?? 1;
 
-    const scope =
-      input.scope ??
-      (input.n === 1
-        ? "Full review"
-        : `Re-review round ${input.n} (narrowed) — changed: a.ts`);
-
-    const whole =
-      scope.startsWith("Full review") || input.coverage !== undefined;
+    const later = input.coverage ? "coverage" : "narrowed";
+    const mode = input.mode ?? (input.n === 1 ? "full" : later);
+    const whole = mode !== "narrowed";
 
     writeJson(path.join(dir, "round.json"), {
       round: input.n,
       generation,
       cap: input.cap ?? 2,
       level: "medium",
-      scope,
+      mode,
       startSeq: 0,
       spec: SPEC,
       target: { base: input.base ?? "base", head: `head${input.n}` },
@@ -322,7 +318,7 @@ test("slot stays open until whole-target completion across later rounds", () => 
       roster: [A, B, C],
       done: [B, C],
       failed: [A],
-      scope: "Full review — changed paths: a.ts",
+      mode: "full",
     });
     const reopened = coverageState(t.session, fold(), REVIEW);
     assert.deepEqual(
@@ -424,7 +420,7 @@ test("slot stays open until whole-target completion; a round in flight is incomp
     t.put({
       n: 3,
       roster: [A, B],
-      scope: "Full review",
+      mode: "full",
       done: [A],
       unfinished: true,
       native: [B],
@@ -807,7 +803,7 @@ test("liveCoverageSlots keeps an open slot when the breaker store cannot be read
 // SECTION: Admission
 
 const budgetOf = (t: ReturnType<typeof tree>, ...records: LedgerRecord[]) =>
-  admission(t.session, fold(...records), REVIEW, 0).budget;
+  admission(t.session, fold(...records), REVIEW).budget;
 
 test("coverage admission resolves rounds across caps, reruns and user decisions", () => {
   const cases: { name: string; run: () => void }[] = [
@@ -956,7 +952,7 @@ test("coverage admission resolves rounds across caps, reruns and user decisions"
             },
           ] satisfies LedgerRecord[];
 
-          const { budget } = admission(t.session, fold(...ceiling), REVIEW, 0);
+          const { budget } = admission(t.session, fold(...ceiling), REVIEW);
           assert.deepEqual(
             [budget.nextRound, budget.ceiling, budget.state, budget.coverage],
             [
@@ -1240,6 +1236,7 @@ test("coverage admission grants, reuses grants and reports state problems", () =
             t.write(path.join(dir, "round.json"), {
               round: 1,
               generation: 1,
+              mode: "full",
               cap: 1,
               roster: [],
               startSeq: 0,
@@ -1259,7 +1256,7 @@ test("coverage admission grants, reuses grants and reports state problems", () =
               cap: 1,
               findings: [],
             });
-            assert.deepEqual(admission(t.session, fold(), review, 0).budget, {
+            assert.deepEqual(admission(t.session, fold(), review).budget, {
               cap: 1,
               ceiling: 3,
               nextRound: 2,
