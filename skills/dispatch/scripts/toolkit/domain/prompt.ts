@@ -114,33 +114,23 @@ export const settledSection = (
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
 };
 
+/** An accepted finding with the fix its ruling chose. */
+export interface AcceptedFix {
+  id: string;
+  choice: string;
+  /** The defect that an alternative choice answers; a proposed fix needs none. */
+  defect?: string;
+  alternates: readonly string[];
+}
+
 export interface InterRound {
   diff: string;
   accepted: readonly { id: string; locus: string }[];
-  /** Round-2+ lookup lines from the shared builder; only a full review prompt renders them. */
-  packet?: readonly string[];
+  /** The check of the citations that the governed-text diff adds, as prompt lines. */
+  citations?: readonly string[];
+  /** The accepted fixes that differ from their proposal. */
+  fixes?: readonly AcceptedFix[];
 }
-
-const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
-  accepted.length > 0
-    ? [
-        "Check these accepted-finding loci and their interactions first:",
-        ...accepted.map((entry) => `- ${entry.id} ${entry.locus}`),
-      ]
-    : ["No accepted findings since the previous round."];
-
-/** The section's text serves both prompt builders. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
-export const interRoundSection = (info: InterRound, includeAccepted = true) => {
-  const list = includeAccepted
-    ? acceptedLines(info.accepted)
-    : (info.packet ?? []);
-
-  return [
-    "### Since the previous round",
-    `Inter-round diff: ${info.diff}`,
-    ...list,
-  ].join("\n");
-};
 
 export const delegatePrompt = (
   question: string,

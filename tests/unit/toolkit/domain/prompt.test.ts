@@ -2470,13 +2470,16 @@ test("review prompts: static before volatile — every static line precedes the 
 const beforeSince = (prompt: string) =>
   prompt.slice(0, prompt.indexOf("### Since the previous round"));
 
-const PACKET = [
-  "Changed citations (readable and listed):",
-  "- `src/a.ts:1-2`",
-  "Citation check: 1 resolved, 0 unresolved, 0 withheld.",
-  "Fixes that differ from the proposal, accepted since the previous review:",
-  "- R1-F001\n  - Fix choice: proposed",
-];
+const LOOKUPS = {
+  citations: [
+    "Changed citations (readable and listed):",
+    "- `src/a.ts:1-2`",
+    "Citation check: 1 resolved, 0 unresolved, 0 withheld.",
+  ],
+  fixes: [
+    { id: "R1-F001", choice: "alternative: queue", alternates: ["Lock"] },
+  ],
+};
 
 const ROUND_TWO = { diff: "a..b", accepted: [{ id: "R1-F001", locus: "§ W" }] };
 
@@ -2493,10 +2496,17 @@ test("packet: a review prompt differs from one without it only by the lines afte
 
     const packed = reviewPrompt(kind, {
       ...context,
-      interRound: { ...ROUND_TWO, packet: PACKET },
+      interRound: { ...ROUND_TWO, ...LOOKUPS },
     });
 
-    const lines = PACKET.join("\n");
+    const lines = [
+      ...LOOKUPS.citations,
+      "Fixes that differ from the proposal, accepted since the previous review:",
+      "- R1-F001",
+      "  - Fix choice: alternative: queue",
+      "  - Alternate fix: Lock",
+    ].join("\n");
+
     assert.equal(beforeSince(packed), beforeSince(plain), kind);
     assert.ok(
       packed.includes(
@@ -2520,8 +2530,12 @@ const settledRow = (
   ...(rejectionConfirmed !== undefined && { rejectionConfirmed }),
 });
 
-const packetEntry = (id: string, defect: string) =>
-  `- ${id}\n  - Fix choice: alternative\n  - Defect: ${defect}`;
+const alternativeFix = (id: string, defect: string) => ({
+  id,
+  choice: "alternative: queue",
+  defect,
+  alternates: [],
+});
 
 const defectRow = (
   id: string,
@@ -2537,12 +2551,12 @@ test("packet: a Defect line repeats only when Settled cuts that defect or hides 
   const long = `${"Long defect ".repeat(12)}ends here`;
   const multiline = "Defect first line\nsecond line";
 
-  const packet = [
-    packetEntry("R1-F001", "Shown in full"),
-    packetEntry("R1-F002", "Short SHOULD shown in full"),
-    packetEntry("R1-F003", long),
-    packetEntry("R1-F004", "Hidden in Settled"),
-    packetEntry("R1-F005", "Defect first line second line"),
+  const fixes = [
+    alternativeFix("R1-F001", "Shown in full"),
+    alternativeFix("R1-F002", "Short SHOULD shown in full"),
+    alternativeFix("R1-F003", long),
+    alternativeFix("R1-F004", "Hidden in Settled"),
+    alternativeFix("R1-F005", multiline),
   ];
 
   for (const kind of reviewKinds) {
@@ -2557,11 +2571,13 @@ test("packet: a Defect line repeats only when Settled cuts that defect or hides 
         defectRow("R1-F004", "MUST", "Hidden in Settled", false),
         defectRow("R1-F005", "SHOULD", multiline),
       ],
-      interRound: { ...ROUND_TWO, packet },
+      interRound: { ...ROUND_TWO, fixes },
     });
 
     assert.ok(
-      prompt.includes("- R1-F001\n  - Fix choice: alternative\n- R1-F002\n"),
+      prompt.includes(
+        "- R1-F001\n  - Fix choice: alternative: queue\n- R1-F002\n"
+      ),
       `${kind}: a MUST row shown whole and a short SHOULD row drop their Defect lines`
     );
     assert.equal(occurrences(prompt, "Shown in full"), 1, kind);
@@ -2594,7 +2610,7 @@ test("packet: a confirmation prompt is byte-identical with and without it", () =
 
   const packed = confirmationPrompt("plan", {
     ...context,
-    interRound: { ...ROUND_TWO, packet: PACKET },
+    interRound: { ...ROUND_TWO, ...LOOKUPS },
   });
 
   assert.equal(packed, plain);

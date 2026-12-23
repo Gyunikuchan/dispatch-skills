@@ -73,7 +73,8 @@ const roundCheck = withFields({
     withFields({
       diff: text,
       accepted: listOf(jsonObject),
-      packet: optional(listOf(text)),
+      citations: optional(listOf(text)),
+      fixes: optional(listOf(jsonObject)),
     })
   ),
 });
@@ -1877,12 +1878,17 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
     assert.equal(result.exit, 0, JSON.stringify(f.output()));
     assert.ok(calls.some((argv) => argv.includes("ls-files")));
 
-    const expected = [
+    const citations = [
       "Changed citations (readable and listed):",
       "- `src/git.ts:14-30`",
       "Citation check: 1 resolved, 1 unresolved, 1 withheld.",
       "- `nowhere.ts`: no match",
       "- `.env`: sensitive",
+    ];
+
+    // The proposed `back` choice has no entry, and Settled shows the whole defect of `front`.
+    const expected = [
+      ...citations,
       FIX_HEADER,
       [
         `- ${front.id}`,
@@ -1891,23 +1897,21 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
       ].join("\n"),
     ];
 
-    // The stored packet keeps the Defect line; the render drops it where Settled shows the defect whole. The proposed `back` choice has no entry.
-    const stored = [...expected];
-
-    stored[stored.length - 1] = [
-      `- ${front.id}`,
-      "  - Fix choice: alternative: use X",
-      `  - Defect: ${front.defect}`,
-      `  - Alternate fix: ${defined(front.alternateFixes?.[0])}`,
-    ].join("\n");
-
     assert.deepEqual(readRound(f, 2).interRound, {
       diff: interDiffText(f),
       accepted: [
         { id: front.id, locus: "§ Work" },
         { id: back.id, locus: "§ Notes" },
       ],
-      packet: stored,
+      citations,
+      fixes: [
+        {
+          id: front.id,
+          choice: "alternative: use X",
+          defect: front.defect,
+          alternates: front.alternateFixes,
+        },
+      ],
     });
 
     const delivered = promptsOf(f).slice(before);
@@ -1944,7 +1948,7 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
       "- `nowhere.ts`: no match",
     ];
 
-    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+    assert.deepEqual(readRound(f, 2).interRound?.citations, expected);
 
     for (const prompt of promptsOf(f).slice(before)) {
       assert.deepEqual(renderedPacket(prompt), expected);
@@ -2097,7 +2101,10 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
     assert.equal(second.exit, 0);
     assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
     assert.equal(readRound(f, 2).mode, "confirmation");
-    assert.equal(readRound(f, 2).interRound?.packet, undefined);
+    assert.deepEqual(Object.keys(readRound(f, 2).interRound ?? {}), [
+      "diff",
+      "accepted",
+    ]);
 
     const delivered = promptsOf(f).slice(before);
     assert.ok(delivered.length > 0);
@@ -2234,7 +2241,7 @@ test("packet: a cited untracked env file is withheld by name and never resolved"
       "- `.env`: sensitive",
     ];
 
-    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+    assert.deepEqual(readRound(f, 2).interRound?.citations, expected);
 
     for (const prompt of promptsOf(f).slice(before)) {
       assert.deepEqual(renderedPacket(prompt), expected);

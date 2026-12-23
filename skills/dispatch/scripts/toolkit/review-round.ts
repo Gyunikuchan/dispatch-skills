@@ -118,7 +118,7 @@ import {
   diffPacket,
   inputDiff,
   plannedNewPaths,
-  reviewerPacket,
+  reviewerLookups,
 } from "./review-packet.ts";
 import {
   baseOf,
@@ -1071,28 +1071,24 @@ const startGeneration = async (
     ({ patch } = since);
     const acceptedSince = acceptedSinceReview(view);
 
-    // A confirmation-only round renders no packet, so it builds none.
-    const packet =
-      mode === "confirmation"
-        ? []
-        : await reviewerPacket({
-            ...(kind === "plan" &&
-              captured.source !== undefined && {
-                planned: plannedNewPaths(captured.source),
-              }),
-            deps,
-            root: canonical(manifest.repositoryRoot),
-            session,
-            patch: since.patch,
-            fold: cache.fold(),
-            review,
-            findings: acceptedSince,
-          });
-
     value.interRound = {
       diff: since.text,
       accepted: acceptedSince.map(({ id, locus }) => ({ id, locus })),
-      ...(packet.length > 0 && { packet }),
+      // A confirmation prompt shows no lookups.
+      ...(mode !== "confirmation" &&
+        (await reviewerLookups({
+          ...(kind === "plan" &&
+            captured.source !== undefined && {
+              planned: plannedNewPaths(captured.source),
+            }),
+          deps,
+          root: canonical(manifest.repositoryRoot),
+          session,
+          patch: since.patch,
+          fold: cache.fold(),
+          review,
+          findings: acceptedSince,
+        }))),
     };
   }
 

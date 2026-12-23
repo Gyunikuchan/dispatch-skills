@@ -8,7 +8,6 @@ import {
   extractTemplate,
   familiesIn,
   fillTemplate,
-  interRoundSection,
   qualityBar,
   settledSection,
   showsDefectWhole,
@@ -26,6 +25,7 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
+import { fixLines } from "./review-packet.ts";
 import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
 
 interface PromptValues {
@@ -94,7 +94,6 @@ const ratingLines = ({ claim, rating }: RejectionRequest) =>
     : [];
 
 const CONTEXT_HEADING = "\n### Context";
-const DEFECT_ROW = "  - Defect: ";
 
 const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
 
@@ -117,12 +116,9 @@ const FRAME_FILE = "templates/review-prompt.md";
 const frameSection = (frame: string, name: string) =>
   extractTemplate(frame, name).template;
 
-/** Packet items minus the `Defect:` sub-line of a finding that Settled already shows whole in an accepted row. */
-const withoutShownDefects = (
-  settled: readonly SettledEntry[],
-  packet: readonly string[]
-) => {
-  const shown = new Set(
+/** The findings whose whole defect an accepted row of Settled shows. */
+const shownDefects = (settled: readonly SettledEntry[]) =>
+  new Set(
     settled.flatMap((entry) =>
       "defect" in entry &&
       entry.ruling === "accepted" &&
@@ -132,20 +128,6 @@ const withoutShownDefects = (
         : []
     )
   );
-
-  return shown.size === 0
-    ? packet
-    : packet.map((item) => {
-        const [first = "", ...rest] = item.split("\n");
-        const id = /^- (?<cap1>\S+)$/u.exec(first)?.[1];
-
-        return id !== undefined && shown.has(id)
-          ? [first, ...rest.filter((row) => !row.startsWith(DEFECT_ROW))].join(
-              "\n"
-            )
-          : item;
-      });
-};
 
 /** The reviewed text sits last: the per-round sections go before the template's closing `### Context` block. An empty `dynamic` leaves the prompt byte-identical. */
 const beforeContext = (prompt: string, dynamic: string) => {
@@ -164,15 +146,29 @@ const beforeContext = (prompt: string, dynamic: string) => {
   );
 };
 
+const interRoundSection = (diff: string, lines: readonly string[]) =>
+  ["### Since the previous round", `Inter-round diff: ${diff}`, ...lines].join(
+    "\n"
+  );
+
+const acceptedLines = (accepted: InterRound["accepted"]) =>
+  accepted.length > 0
+    ? [
+        "Check these accepted-finding loci and their interactions first:",
+        ...accepted.map((entry) => `- ${entry.id} ${entry.locus}`),
+      ]
+    : ["No accepted findings since the previous round."];
+
+/** A full review prompt lists the accepted findings under Settled, so this section carries only what Settled omits. */
 const interRoundBlock = (
   info: InterRound | undefined,
   settled: readonly SettledEntry[]
 ) =>
   info
-    ? `\n\n${interRoundSection(
-        { ...info, packet: withoutShownDefects(settled, info.packet ?? []) },
-        false
-      )}\n`
+    ? `\n\n${interRoundSection(info.diff, [
+        ...(info.citations ?? []),
+        ...fixLines(info.fixes ?? [], shownDefects(settled)),
+      ])}\n`
     : "";
 
 const deadlineBody = (frameMarkdown: string, native = false) =>
@@ -370,7 +366,7 @@ export const confirmationPrompt = (
       : "";
 
   const since = context.interRound
-    ? `\n\n${interRoundSection(context.interRound)}`
+    ? `\n\n${interRoundSection(context.interRound.diff, acceptedLines(context.interRound.accepted))}`
     : "";
 
   // Reviewer text joins after the fill, so a claim that looks like a template variable stays literal.
