@@ -10,7 +10,7 @@ import {
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
-import type { LedgerTransaction } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { refuse, ToolError } from "./output.ts";
 import { requireBoundPlan } from "./plan-view.ts";

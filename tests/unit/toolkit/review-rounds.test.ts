@@ -13,7 +13,7 @@ import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sen
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
@@ -22,6 +22,7 @@ import {
   reviewedRound,
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   dictionaryOf,
@@ -2433,7 +2434,7 @@ const escalate = async (
   by: "user" | "orchestrator" | "tool",
   quote?: string
 ) =>
-  await appendRecords(
+  await appendOne(
     f.session,
     {
       kind: "escalation",

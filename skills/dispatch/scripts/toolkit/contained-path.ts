@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { within } from "../lib/fs-ext.ts";
+import {
+  errorMessage,
+  nodeErrorCode,
+  strictlyWithin,
+  within,
+} from "../lib/fs-ext.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 
 /** The real path of a regular file inside the real repository root; undefined for a missing, unreadable or escaping path. */
@@ -50,22 +55,84 @@ export const repositoryReader = (repositoryRoot: string) => {
   };
 };
 
-export const containedSessionPath = (session: string, relative: string) => {
+/** A stored session-relative path: `file` is its lexical path and `real` its real one, null while nothing exists there. */
+export type StoredPath =
+  | { ok: true; file: string; real: string | null }
+  | { ok: false; reason: string };
+
+const refused = (reason: string) => ({ ok: false as const, reason });
+
+/** Checks that a stored path stays inside the session, lexically and through every link, before any use of it; a missing path is no refusal, but a broken link is. */
+export const storedPath = (session: string, relative: string): StoredPath => {
+  const unreadable = (error: unknown) =>
+    refused(`Stored path unreadable (${relative}): ${errorMessage(error)}`);
+
+  const escaped = refused(`Stored path escapes session: ${relative}`);
+
   if (
     !safeRelativePath(relative) ||
     relative !== path.posix.normalize(relative)
   ) {
-    throw new Error("Invalid session-relative path");
+    return escaped;
   }
 
-  const file = fs.realpathSync(path.resolve(session, relative));
-  const realSession = fs.realpathSync(session);
+  const file = path.resolve(session, relative);
+  let realSession: string;
 
-  if (path.relative(realSession, file) === "" || !within(realSession, file)) {
-    throw new Error("Path escapes session");
+  try {
+    realSession = fs.realpathSync(path.resolve(session));
+  } catch (error) {
+    return refused(
+      `Session path unreadable for ${relative}: ${errorMessage(error)}`
+    );
   }
 
-  return file;
+  // The nearest entry that exists proves where a missing path would land.
+  for (let probe = file; ; probe = path.dirname(probe)) {
+    try {
+      const real = fs.realpathSync(probe);
+
+      if (probe === file) {
+        return strictlyWithin(realSession, real)
+          ? { ok: true, file, real }
+          : escaped;
+      }
+
+      return within(realSession, real)
+        ? { ok: true, file, real: null }
+        : escaped;
+    } catch (error) {
+      if (nodeErrorCode(error) !== "ENOENT") {
+        return unreadable(error);
+      }
+    }
+
+    // A broken symlink fails realpath with ENOENT while lstat still sees the link entry.
+    try {
+      fs.lstatSync(probe);
+
+      return refused(`Stored path is a broken symlink: ${relative}`);
+    } catch (error) {
+      if (nodeErrorCode(error) !== "ENOENT") {
+        return unreadable(error);
+      }
+    }
+  }
+};
+
+/** The real path of a stored path that must exist; it throws the refusal of `storedPath`. */
+export const containedSessionPath = (session: string, relative: string) => {
+  const stored = storedPath(session, relative);
+
+  if (!stored.ok) {
+    throw new Error(stored.reason);
+  }
+
+  if (stored.real === null) {
+    throw new Error(`Stored path is missing: ${relative}`);
+  }
+
+  return stored.real;
 };
 
 /** The real path of a session-contained regular file, or undefined for a missing, escaping or unreadable path. */

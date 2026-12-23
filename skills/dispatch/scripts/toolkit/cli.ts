@@ -13,22 +13,13 @@ import {
   FLAG_GRAMMAR,
   HOST_SCOPE,
   hostRequired,
+  KEY_FIELDS,
   parseHost,
   TOOL_ACTIONS,
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
 import { observeTool } from "./diagnostics-capture.ts";
-import {
-  BLOCKED_MARKER,
-  failureReasonEvidence,
-  parseBlockedReply,
-} from "./domain/blocker.ts";
-import type {
-  CliDeps,
-  HandlerResult,
-  NativeFailure,
-  Phases,
-} from "./handler.ts";
+import type { CliDeps, HandlerResult, Phases } from "./handler.ts";
 import { stepHint } from "./hints.ts";
 import { codingLaunchAt, configRootOf, loadPhases } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
@@ -42,7 +33,7 @@ import {
   writeResult,
 } from "./output.ts";
 import type { ToolResult } from "./output.ts";
-import { latest } from "./records.ts";
+import { binding } from "./records.ts";
 
 const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
   Array.from(FLAG_GRAMMAR, ([flag, { type, multiple }]) => [
@@ -51,50 +42,12 @@ const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
   ])
 );
 
-const LANE_KEY = /^(?:L[1-9]\d*|sweep)@[1-9]\d*$/u;
-
-/** The `<key>=<reason>` values of a repeatable flag, split at the first `=`; the reason keeps the evidence of a native failure. A key must match `valid`. */
-const parseFailures = (
-  raw: string | boolean | (string | boolean)[] | undefined,
-  flag: string,
-  shape: string,
-  valid = /./u
-) =>
-  [raw ?? []].flat().map((entry) => {
-    const usage = new ToolError(
-      1,
-      "invalid-input",
-      `--${flag} must be ${shape}`
-    );
-
-    if (typeof entry !== "string") {
-      throw usage;
-    }
-
-    const separator = entry.indexOf("=");
-    const attempt = entry.slice(0, separator).trim();
-    const rawReason = entry.slice(separator + 1).trim();
-
-    if (separator <= 0 || !valid.test(attempt) || !rawReason) {
-      throw usage;
-    }
-
-    const { isBlocked, raw: blocked } = parseBlockedReply(rawReason);
-    const { reason, reasonHash } = failureReasonEvidence(blocked);
-
-    return {
-      attempt,
-      reason: isBlocked ? `${BLOCKED_MARKER} ${reason}` : reason,
-      reasonHash,
-    };
-  });
-
 // SECTION: Combined actions
 // A stepped outcome points help at the failing step's action; the submit and integrate steps fall back to the combined action in argv.
-const stepHelp = (step: string, reason: string | undefined) =>
-  step === "integrate" && reason === "integration-abandoned"
-    ? "worktree create"
-    : TOOL_ACTIONS.find((action) => actionContract(action)?.step === step);
+const stepHelp = (step: string, reason = "") =>
+  TOOL_ACTIONS.find((action) =>
+    [step, `${step}:${reason}`].includes(actionContract(action)?.step ?? "")
+  );
 
 // A negative `--since` reads as its own flag to parseArgs, so it joins its flag first.
 const joinNegativeSince = (argv: readonly string[]) =>
@@ -110,14 +63,12 @@ const joinNegativeSince = (argv: readonly string[]) =>
     return [arg];
   });
 
-const KEY_FIELD = /^(?:briefPath|findingsCount|rulingsFile|hash|warning)$/u;
-
-/** The next-action fields a routine step reads from stdout instead of the result file; a non-scalar stays in the file. */
+/** The `KEY_FIELDS` of a result; a non-scalar stays in the file. */
 const keyFields = (value: unknown) =>
   Object.fromEntries(
     Object.entries(isRecord(value) ? value : {}).filter(
       ([key, field]) =>
-        KEY_FIELD.test(key) &&
+        KEY_FIELDS.includes(key) &&
         (typeof field === "string" || typeof field === "number")
     )
   );
@@ -141,8 +92,13 @@ const structuredSummary = (summary: string) => {
     : JSON.stringify({ truncated: true, bytes });
 };
 
+/** Runs one toolkit action under the contract that `contractOf` gives it. */
 // oxlint-disable-next-line eslint/complexity -- dispatch branches per handler lookup, host rule, and native-pending reason.
-export const main = async (argv: string[], deps: CliDeps) => {
+export const runAction = async (
+  argv: string[],
+  deps: CliDeps,
+  contractOf: typeof actionContract
+) => {
   const argvAction = `${argv[0] ?? ""} ${argv[1] ?? ""}`;
 
   const print = (result: ToolResult, opts?: { summaryMaxBytes: number }) => {
@@ -154,7 +110,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
     if (!output.ok && output.reason !== "native-pending") {
       help =
         stepOverride ??
-        (actionContract(argvAction) === undefined ? "call table" : argvAction);
+        (contractOf(argvAction) === undefined ? "call table" : argvAction);
     }
 
     printReply(
@@ -169,8 +125,6 @@ export const main = async (argv: string[], deps: CliDeps) => {
     return exit;
   };
 
-  let nativeFailures: readonly NativeFailure[] = [];
-  let laneFailures: readonly NativeFailure[] = [];
   let parsed: ReturnType<typeof parseArgs>;
   let session: string;
   let manifest: Manifest;
@@ -187,7 +141,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
     });
     [tool = "", action = ""] = parsed.positionals;
     const fullAction = `${tool} ${action}`;
-    const known = actionContract(fullAction);
+    const known = contractOf(fullAction);
 
     if (known === undefined) {
       const toolActions = TOOL_ACTIONS.filter((name) =>
@@ -203,31 +157,6 @@ export const main = async (argv: string[], deps: CliDeps) => {
 
     contract = known;
     checkFlagScope(parsed.values, fullAction);
-    nativeFailures = parseFailures(
-      parsed.values["native-failed"],
-      "native-failed",
-      "<attempt>=<reason>"
-    );
-    laneFailures = parseFailures(
-      parsed.values["lane-failed"],
-      "lane-failed",
-      "<lane-id>@<attempt>=<reason>",
-      LANE_KEY
-    );
-
-    if (
-      new Set(laneFailures.map(({ attempt }) => attempt)).size <
-      laneFailures.length
-    ) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        "--lane-failed names a lane attempt twice"
-      );
-    }
-
-    delete parsed.values["native-failed"];
-    delete parsed.values["lane-failed"];
 
     if (typeof parsed.values["session"] !== "string") {
       throw new TypeError("Missing --session");
@@ -257,7 +186,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
   } catch (error) {
     const failure = toolFailure(error, 1, "usage");
     // A usage refusal names the action grammar so one retry can fix the flag.
-    const synopsis = actionContract(argvAction)?.arguments;
+    const synopsis = contractOf(argvAction)?.arguments;
 
     return print({
       ok: false,
@@ -271,7 +200,6 @@ export const main = async (argv: string[], deps: CliDeps) => {
     });
   }
 
-  const fullAction = `${tool} ${action}`;
   const args = parsed.positionals.slice(2);
   const kind = contract.observedKind?.(parsed.values, args);
 
@@ -292,18 +220,24 @@ export const main = async (argv: string[], deps: CliDeps) => {
   let phases: Phases = {};
 
   try {
-    // NOTE: `doctor run` reports an invalid config in its own reply, so it loads none.
-    if (fullAction !== "doctor run") {
+    if (contract.config !== false) {
       phases = loadPhases(configRootOf(resolvedDeps));
     }
 
-    outcome = await (resolvedDeps.handler ?? contract.handler)({
+    const { positionals } = contract;
+
+    if (
+      positionals &&
+      (args.length < positionals.min || args.length > positionals.max)
+    ) {
+      throw new ToolError(1, "invalid-input", positionals.refusal);
+    }
+
+    outcome = await contract.handler({
       session,
       manifest,
       args,
       values: parsed.values,
-      nativeFailures,
-      laneFailures,
       deps: observation?.deps ?? resolvedDeps,
       phases,
     });
@@ -366,39 +300,26 @@ export const main = async (argv: string[], deps: CliDeps) => {
     const reason =
       outcome.reason ?? (outcome.ok ? contract.okReason : undefined);
 
-    let hint: string | undefined;
+    const hint = stepHint(contract.hint, { ok: outcome.ok, reason }, () => {
+      const fold = outcome.postFold ?? foldLedger(session);
 
-    if (outcome.ok && reason !== "native-pending" && contract.hint !== false) {
-      try {
-        const fold = outcome.postFold ?? foldLedger(session);
-
-        const current = currentHashes(
-          manifest.repositoryRoot,
-          latest(fold, "bind")
-        );
-
-        hint = stepHint({
-          fold,
-          current,
-          action: fullAction,
-          result: { ok: outcome.ok, reason, value: outcome.value },
-          session,
-          manifest,
-          phases,
-          codingLaunch: (level) =>
-            resolvedDeps.orchestrator
-              ? codingLaunchAt(
-                  configRootOf(resolvedDeps),
-                  resolvedDeps.orchestrator.platform,
-                  level
-                )
-              : undefined,
-        });
-      } catch {
-        // A hint fault after the durable write must not fail the call.
-        hint = undefined;
-      }
-    }
+      return {
+        fold,
+        current: currentHashes(manifest.repositoryRoot, binding(fold)),
+        value: outcome.value,
+        session,
+        manifest,
+        phases,
+        codingLaunch: (level) =>
+          resolvedDeps.orchestrator
+            ? codingLaunchAt(
+                configRootOf(resolvedDeps),
+                resolvedDeps.orchestrator.platform,
+                level
+              )
+            : undefined,
+      };
+    });
 
     const { step } = outcome;
     const stepped = step === undefined ? undefined : stepHelp(step, reason);
@@ -410,9 +331,9 @@ export const main = async (argv: string[], deps: CliDeps) => {
 
     // The pointer's `path` is the result file written above, which holds the whole value.
     const structured =
-      (fullAction === "doctor run" ||
-        (contract.resumeRef !== undefined &&
-          parsed.values[contract.resumeRef] === true)) &&
+      contract.structured !== undefined &&
+      (contract.structured === true ||
+        parsed.values[contract.structured] === true) &&
       parsesAsJson(summary)
         ? structuredSummary(summary)
         : undefined;
@@ -443,3 +364,6 @@ export const main = async (argv: string[], deps: CliDeps) => {
     });
   }
 };
+
+export const main = async (argv: string[], deps: CliDeps) =>
+  await runAction(argv, deps, actionContract);

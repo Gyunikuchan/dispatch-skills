@@ -9,10 +9,8 @@ import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/ros
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {

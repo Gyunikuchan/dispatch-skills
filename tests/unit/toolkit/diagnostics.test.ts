@@ -48,6 +48,7 @@ import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/ty
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   currentHashes,
   foldLedger,
@@ -71,6 +72,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
@@ -2525,7 +2527,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       });
     };
 
-    f.deps.handler = async ({ deps }) => {
+    const handler: Handler = async ({ deps }) => {
       const value = await fanOut(
         {
           dir: path.join(f.session, ".state", "delegates"),
@@ -2549,9 +2551,9 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       f.lines.length = 0;
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
+        await mainWith(
           ["delegate", "run", "--session", f.session, "--host", "opencode"],
-          f.deps
+          { ...f.deps, handler }
         ),
         0
       );
@@ -2615,7 +2617,7 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
       }
 
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      f.deps.handler = async ({ deps }) => {
+      const handler: Handler = async ({ deps }) => {
         assert.equal(deps.delegate === f.deps.delegate, !enabled);
 
         return {
@@ -2629,9 +2631,17 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
 
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main(
-          ["review", "run", "--session", f.session, "--host", "codex"],
-          f.deps
+        await mainWith(
+          [
+            "review",
+            "run",
+            "plan.md",
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+          ],
+          { ...f.deps, handler }
         ),
         4
       );
@@ -2703,7 +2713,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
       };
     };
 
-    f.deps.handler = async ({ deps }) => {
+    const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "codex",
         {
@@ -2738,7 +2748,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     };
 
     assert.equal(
-      await main(
+      await mainWith(
         [
           "review",
           "run",
@@ -2748,7 +2758,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
           "--host",
           "codex",
         ],
-        f.deps
+        { ...f.deps, handler }
       ),
       2
     );

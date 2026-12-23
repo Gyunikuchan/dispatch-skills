@@ -65,9 +65,10 @@ import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
 import type { Finalized, IntegrationMoves } from "./findings.ts";
 import { diffPaths, git, readOnlyEnv } from "./git.ts";
-import type { CliDeps, HandlerContext } from "./handler.ts";
+import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { integratedTasks } from "./integration-state.ts";
-import { foldLedger, withLedger } from "./ledger.ts";
+import { withLedger } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
 import {
@@ -83,7 +84,7 @@ import {
   designContextSection,
   reviewPrompt,
 } from "./prompts.ts";
-import { ceilingOptions, latest, rowsOf } from "./records.ts";
+import { binding, ceilingOptions, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   repositoryNotice,
@@ -192,7 +193,7 @@ const reviewWarning = async (
 ) => {
   if (
     target === "worktree" &&
-    latest(fold, "bind")?.data.plan !== undefined &&
+    binding(fold)?.plan !== undefined &&
     integratedTasks(fold).length > 0
   ) {
     return "implement code review targets integration, not worktree";
@@ -269,6 +270,7 @@ interface ReviewRoundEnv {
   review: string;
   cap: number;
   roster: Roster;
+  nativeFailures: readonly NativeFailure[];
   pins: Pins | null;
   overrides: Overrides;
   /** The one platform that may take `overrides.model`; absent without `--model`. */
@@ -308,13 +310,13 @@ interface RoundState {
 // SECTION: Shared readers
 
 const captureTarget = async (env: ReviewRoundEnv) =>
-  await captureReviewTarget(
-    env.ctx,
-    env.kind,
-    env.artifact,
-    env.requested,
-    env.target
-  );
+  await captureReviewTarget(env.ctx, {
+    kind: env.kind,
+    artifact: env.artifact,
+    requested: env.requested,
+    target: env.target,
+    spec: env.ctx.values["spec"],
+  });
 
 const rejectionStates = ({ cache }: ReviewRoundEnv) => cache.rejections();
 
@@ -1088,13 +1090,9 @@ const assertLint = ({ kind, cache, artifact, ctx }: ReviewRoundEnv) => {
     return [];
   }
 
-  const fold = cache.fold();
-  const bind = latest(fold, "bind");
-
   return assertLintClean(artifact, {
     repositoryRoot: ctx.manifest.repositoryRoot,
-    fold,
-    ...(bind && { bind }),
+    binding: binding(cache.fold()),
   });
 };
 
@@ -1355,8 +1353,17 @@ const fanOutRound = async (
   launch: RoundLaunch,
   observeRecovery: ((replies: readonly SlotOutcome[]) => void) | undefined
 ) => {
-  const { ctx, kind, review, pins, directory, target, requested, cache } =
-    view.env;
+  const {
+    ctx,
+    kind,
+    review,
+    nativeFailures,
+    pins,
+    directory,
+    target,
+    requested,
+    cache,
+  } = view.env;
 
   const { session, manifest, deps } = ctx;
 
@@ -1372,9 +1379,7 @@ const fanOutRound = async (
     ignoredFailureReports,
   } = launch;
 
-  const nativeFailures = ctx.nativeFailures ?? [];
-
-  const bind = latest(cache.fold(), "bind");
+  const bound = binding(cache.fold());
   const targets = round.roster.filter((entry) => !entry.reserve);
   const confirmationRound = round.mode === "confirmation";
 
@@ -1390,7 +1395,7 @@ const fanOutRound = async (
   // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
   const read = repositoryReader(manifest.repositoryRoot);
 
-  const boundPlan = bind?.data.plan;
+  const boundPlan = bound?.plan;
 
   let planSource: string | null = null;
 
@@ -1403,7 +1408,7 @@ const fanOutRound = async (
   const designContext =
     kind === "design"
       ? ""
-      : designContextSection(planSource, read, bind?.data.design);
+      : designContextSection(planSource, read, bound?.design);
 
   const packet = readTextIfPresent(reviewPacketFile(fanoutDir)) ?? "";
 

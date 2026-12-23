@@ -813,6 +813,7 @@ const CONTRACTS = {
       "{platform, source}",
       "declared",
       "contextLimit",
+      "readingBudget",
       "sandboxRemoved",
       "integrity",
       '{status: "fault", error}',

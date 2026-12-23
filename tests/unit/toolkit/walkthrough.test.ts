@@ -28,17 +28,24 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
   },
   glance: {
     what: "The plan behaviour is visible to readers.",
-    how: "The renderer copies the plan details.",
     visuals: "",
   },
   risk: "med",
+  repositoryRoot: ".",
+  verificationContext: {
+    seams: [],
+    executedChecks: [],
+    waivedChecks: [],
+    inspectedChecks: [],
+    declaredUnrunChecks: [],
+  },
+  visuals: "",
   focus: { bullets: [] },
   tasks: [
     {
       id: "T1",
       title: "Render reports",
       outcome: "The report stays readable.",
-      behaviour: ["Readers see the outcome first."],
     },
   ],
   statuses: [],
@@ -146,7 +153,7 @@ test("walkthrough follows reviewer order and states counts once", () => {
 });
 
 test("walkthrough surfaces delivery, orders review focus first, omits empty visuals, and labels folded metadata", () => {
-  const noGlance = { what: "", how: "", visuals: "" };
+  const noGlance = { what: "", visuals: "" };
   const landed = renderWalkthrough(view({ glance: noGlance }));
 
   // Delivery never repeats What: an empty What drops its line instead of echoing the delivery status.
@@ -283,7 +290,7 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
 
   assert.match(
     visibleProof,
-    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*How it was tested:\*\*\n {2}- Runtime claims: none recorded\n {2}- Coverage limits: none\n- \*\*Re-check open:\*\*\n/u
+    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*How it was tested:\*\*\n {2}- Checks run \(0\): none\n {2}- Runtime claims: none recorded\n {2}- Coverage limits: none\n- \*\*Re-check open:\*\*\n/u
   );
   assert.doesNotMatch(visibleProof, /HEAD|Report|Cycles/u);
   assert.match(
@@ -618,7 +625,6 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
     view({
       glance: {
         what: "The feature works.",
-        how: "The map shows the request path.",
         visuals: planVisuals,
       },
     })
@@ -645,7 +651,6 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
     view({
       glance: {
         what: "The feature works.",
-        how: "The map shows the request path.",
         visuals: planVisuals,
       },
       focus: { bullets: [], visual: replacement },
@@ -1073,16 +1078,12 @@ const linkFixture = () =>
     designHash: `sha256:${"c".repeat(64)}`,
     glance: {
       what: "Delivered.",
-      how: "Copied explanation should disappear.",
       visuals: "Plan diagram content. ".repeat(30),
     },
     tasks: [1, 2, 3].map((n) => ({
       id: `T${n}`,
       title: "Path bytes",
       outcome: `Outcome ${n}`,
-      behaviour: [
-        `Copied behaviour ${n} with detailed explanation. `.repeat(8),
-      ],
     })),
   });
 
@@ -1101,15 +1102,12 @@ test("walkthrough links governing artifacts instead of restating them", () => {
     assert.ok(rendered.includes(expected), expected);
   }
 
-  assert.doesNotMatch(
-    rendered,
-    /Copied explanation|Copied behaviour|Plan diagram content/u
-  );
+  assert.doesNotMatch(rendered, /Plan diagram content/u);
 
   const noDesign = renderWalkthrough(
     view({
       repositoryRoot: "/repo",
-      glance: { what: "Done", how: "", visuals: "" },
+      glance: { what: "Done", visuals: "" },
       visuals: "Design visual",
     }),
     "/sessions/run"
@@ -1119,8 +1117,8 @@ test("walkthrough links governing artifacts instead of restating them", () => {
 
   const replacement = renderWalkthrough(
     view({
-      focus: { visual: "Replacement visual" },
-      glance: { what: "Done", how: "", visuals: "Original visual" },
+      focus: { bullets: [], visual: "Replacement visual" },
+      glance: { what: "Done", visuals: "Original visual" },
     })
   );
 
@@ -1131,7 +1129,7 @@ test("walkthrough links governing artifacts instead of restating them", () => {
     view({
       designPath: "designs/report.design.md",
       visuals: "Design visual",
-      glance: { what: "Done", how: "", visuals: "" },
+      glance: { what: "Done", visuals: "" },
     })
   );
 
@@ -1260,6 +1258,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "- **Outcome:** partial (cycle 2)",
       "- **Reason:** exercised",
       "- **How it was tested:**",
+      "  - Checks run (0): none",
       "  - Runtime claims (4): observed 1 · inspected 1 · not proved 1 · failed 1",
       "  - Coverage limits: 1 recorded, see Limits & warnings",
       "- **Failed claims:**",
@@ -1486,6 +1485,7 @@ test("proof section counts every grade, whatever the stored order", () => {
     rendered.includes(
       [
         "- **How it was tested:**",
+        "  - Checks run (0): none",
         "  - Runtime claims (8): observed 1 · tested 2 · inspected 1 · not proved 3 · failed 1",
         "  - Coverage limits: none",
       ].join("\n")
@@ -1524,6 +1524,7 @@ test("proof section states no claims or limits for an empty record and Not recor
       "- **Outcome:** no-op (cycle 3)",
       "- **Reason:** exercised",
       "- **How it was tested:**",
+      "  - Checks run (0): none",
       "  - Runtime claims: none recorded",
       "  - Coverage limits: none",
       "",
@@ -1539,7 +1540,7 @@ test("proof section states no claims or limits for an empty record and Not recor
   );
   assert.equal(
     proofSection(undefined),
-    "## Verification & Runtime Proof\n\n- **Status:** complete\n- **Runtime proof:** Not recorded.\n\n"
+    "## Verification & Runtime Proof\n\n- **Status:** complete\n- **How it was tested:**\n  - Checks run (0): none\n- **Runtime proof:** Not recorded.\n\n"
   );
 });
 
@@ -1860,7 +1861,11 @@ test("walkthrough shows each orchestrator inspection with its ruling evidence an
   assert.match(rendered, /- \*\*Status:\*\* complete/u);
 
   assert.equal(
-    section(rendered, "- **Inspected (1):**", "- **Runtime proof:**").trim(),
+    section(
+      rendered,
+      "- **Inspected (1):**",
+      "- **How it was tested:**"
+    ).trim(),
     String.raw`- **Inspected (1):**
   - SC2 · Orchestrator ruling: read evidence/sc2.md \| cell`
   );

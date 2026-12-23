@@ -30,6 +30,7 @@ import type {
   ResolvedUtility,
   SubagentEntry,
 } from "../policy/roster.ts";
+import { readingBudget } from "./domain/context.ts";
 import type { HandlerContext } from "./handler.ts";
 import { utilityEntries } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
@@ -162,7 +163,10 @@ const readDoctor = ({
 
   const codingByLevel: Record<string, ReturnType<typeof codingPerLevel>> = {};
 
-  const utility: Record<string, ResolvedUtility & { launchAs: string }> = {};
+  const utility: Record<
+    string,
+    ResolvedUtility & { launchAs: string; readingBudget: string }
+  > = {};
 
   let sandboxRemoved: string[] = [];
   let writeConcurrency = DEFAULT_WRITE_CONCURRENCY;
@@ -212,7 +216,10 @@ const readDoctor = ({
         utilityEntries(loaded.config)
       )) {
         if (!host || platform === host) {
-          utility[platform] = withLaunch(entry);
+          utility[platform] = {
+            ...withLaunch(entry),
+            readingBudget: readingBudget(entry.contextLimit),
+          };
         }
       }
 

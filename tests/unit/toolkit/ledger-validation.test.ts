@@ -12,9 +12,9 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
-  foldLedger,
   stampRecords,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+} from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
@@ -23,6 +23,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, planSource } from "../../e2e/helpers/toolkit-repo.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -246,7 +247,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
       increment: launched.increment,
     };
 
-    const first = await appendRecords(
+    const first = await appendOne(
       f.session,
       incrementRecord(launched, 1),
       f.deps
@@ -254,7 +255,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
 
     await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
 
-    const again = await appendRecords(
+    const again = await appendOne(
       f.session,
       incrementRecord(launched, 2),
       f.deps
@@ -264,7 +265,7 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
     assert.equal(again.deduped, false);
     assert.equal(again.seq, 3);
 
-    const repeat = await appendRecords(
+    const repeat = await appendOne(
       f.session,
       incrementRecord(launched, 2),
       f.deps
@@ -2299,7 +2300,7 @@ const manualCompleteSession = async () => {
   scripted.calls.length = 0;
 
   const decide = async (criterion: string, key?: string, extra = {}) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       {
         kind: "manual-complete",
@@ -2428,7 +2429,7 @@ test("an inspection ruling refuses a checkout that holds uncommitted work and st
     );
 
     const inspect = async () =>
-      await appendRecords(
+      await appendOne(
         f.session,
         {
           kind: "ruling",
@@ -2550,7 +2551,7 @@ const waiverSession = async (bind = true) => {
   }
 
   const append = async (kind: string, data: JsonObject) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, by: "user", quote: "skip it", data },
       f.deps

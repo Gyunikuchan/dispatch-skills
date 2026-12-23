@@ -10,14 +10,14 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/commit.ts";
 import { parseFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { integrate } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
-  latest,
+  binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -27,6 +27,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { dropAttemptStates } from "./helpers/lane-manifest.ts";
 import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
@@ -85,8 +86,7 @@ const bound = async () => {
     f.deps
   );
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
   const append = async (kind: string, quote: string, data: JsonObject) => {
     await appendRecords(
@@ -152,7 +152,7 @@ const bound = async () => {
   const step = async (task: string) => {
     f.lines.length = 0;
 
-    const exit = await main(
+    const exit = await mainWith(
       ["worktree", "land", task, "--session", f.session],
       {
         ...f.deps,

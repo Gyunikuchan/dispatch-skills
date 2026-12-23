@@ -29,8 +29,8 @@ import {
   integrationRecord,
   landedDelivery,
 } from "./integration-state.ts";
-import { withPostFold } from "./ledger.ts";
-import { ToolError, capSummary, result } from "./output.ts";
+import { withPostFold } from "./ledger-append.ts";
+import { capSummary, result } from "./output.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
@@ -910,12 +910,8 @@ const apply = async (
   return { removed, kept };
 };
 
-export const cleanup = async (ctx: HandlerContext) => {
-  if (ctx.args.length) {
-    throw new ToolError(1, "invalid-input", "cleanup takes no task");
-  }
-
-  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+export const cleanup = async (ctx: HandlerContext) =>
+  await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const view = await cleanupView(ctx, tx.fold);
     const value = await apply(view, await classify(view));
 
@@ -929,4 +925,3 @@ export const cleanup = async (ctx: HandlerContext) => {
         }
       : result(value);
   });
-};

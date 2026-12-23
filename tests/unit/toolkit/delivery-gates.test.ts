@@ -14,14 +14,14 @@ import {
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import type { Phases } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion } from "../../e2e/helpers/toolkit-repo.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -284,7 +284,7 @@ const build = async (plan = PLAN) => {
     data: JsonObject,
     by = "tool"
   ) =>
-    await appendRecords(
+    await appendOne(
       f.session,
       { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
       f.deps
@@ -294,7 +294,7 @@ const build = async (plan = PLAN) => {
 
   await append("bind", "bind", { spec: "s.spec.md", plan: "p.plan.md" });
 
-  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
   await append("level", "level", { level: "low" });
   await append("confirm", "confirm", { spec: hashes.spec }, "user");
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
@@ -2326,6 +2326,8 @@ const gates = async (s: Gates) => {
     {
       fold: s.fold(),
       append: async () =>
+        await Promise.reject(new Error("the gates append nothing")),
+      appendBatch: async () =>
         await Promise.reject(new Error("the gates append nothing")),
     },
     path.join(s.f.session, ".state/worktrees/integration")

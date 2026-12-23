@@ -35,7 +35,7 @@ import type { Finding, StepBack } from "./domain/types.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
-import { rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import { admission, renderBudget } from "./review-admission.ts";
 import { boundReviews } from "./review-binding.ts";
 import {
@@ -505,7 +505,7 @@ export const refreshFindingsSection = (
   try {
     const fold = foldLedger(session);
 
-    const artifact = boundReviews(fold, manifest).find(
+    const artifact = boundReviews(binding(fold), manifest.repositoryRoot).find(
       (bound) => bound.review === review
     )?.artifact;
 

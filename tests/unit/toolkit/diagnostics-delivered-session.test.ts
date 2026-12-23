@@ -11,7 +11,7 @@ import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/se
 import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
   listOf,

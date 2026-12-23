@@ -3,7 +3,12 @@ import path from "node:path";
 
 import { errorMessage, stripBom } from "../lib/fs-ext.ts";
 import { parseJson } from "../lib/json.ts";
-import type { CliDeps, HandlerContext } from "./handler.ts";
+import {
+  BLOCKED_MARKER,
+  failureReasonEvidence,
+  parseBlockedReply,
+} from "./domain/blocker.ts";
+import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
 /** The argv and stdin a payload reader reads; a full handler context satisfies it. */
@@ -12,16 +17,6 @@ export interface PayloadInput {
   readonly values: HandlerContext["values"];
   readonly deps: Pick<CliDeps, "readStdin">;
 }
-
-export const oneTaskId = ({ args }: Pick<PayloadInput, "args">) => {
-  const [id] = args;
-
-  if (args.length !== 1 || id === undefined) {
-    throw new ToolError(1, "invalid-input", "One task ID is required");
-  }
-
-  return id;
-};
 
 export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   const value = ctx.values["reason"];
@@ -32,6 +27,46 @@ export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
 
   return value;
 };
+
+/** The `<key>=<reason>` values of a repeatable flag, split at the first `=`; the reason keeps the evidence of a native failure. A key must match `valid`. */
+export const readFailures = (
+  ctx: Pick<PayloadInput, "values">,
+  flag: string,
+  shape: string,
+  valid = /./u
+): NativeFailure[] =>
+  [ctx.values[flag] ?? []].flat().map((entry) => {
+    const usage = new ToolError(
+      1,
+      "invalid-input",
+      `--${flag} must be ${shape}`
+    );
+
+    if (typeof entry !== "string") {
+      throw usage;
+    }
+
+    const separator = entry.indexOf("=");
+    const attempt = entry.slice(0, separator).trim();
+    const rawReason = entry.slice(separator + 1).trim();
+
+    if (separator <= 0 || !valid.test(attempt) || !rawReason) {
+      throw usage;
+    }
+
+    const { isBlocked, raw } = parseBlockedReply(rawReason);
+    const { reason, reasonHash } = failureReasonEvidence(raw);
+
+    return {
+      attempt,
+      reason: isBlocked ? `${BLOCKED_MARKER} ${reason}` : reason,
+      reasonHash,
+    };
+  });
+
+/** The `--native-failed` reports of a fan-out call. */
+export const readNativeFailures = (ctx: Pick<PayloadInput, "values">) =>
+  readFailures(ctx, "native-failed", "<attempt>=<reason>");
 
 export interface DirectFieldSpec {
   readonly flag: string;

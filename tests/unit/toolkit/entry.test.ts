@@ -18,7 +18,6 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { emptyOutputBreakerOpen } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { cliHealth } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
-import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   CALL_TABLE_MAX_BYTES,
   SESSION_CONTRACTS,
@@ -27,15 +26,16 @@ import {
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
+  binding,
   KINDS,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -50,6 +50,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import {
   copyDispatchRulesSources,
   listCaptures,
@@ -573,7 +574,7 @@ const scratchFolder = (session: string) =>
   path.join(session, ".state", "scratch");
 
 const recoveryInstructions = (session: string) =>
-  `Ground first unless earlier grounding still holds. Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
+  `Ground first unless earlier grounding still holds. Follow hostRules. After compaction, reread ${hostBriefFile(session)}.`;
 
 /** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (
@@ -976,6 +977,15 @@ test("session commands embed the host doctor and print host rules and name the h
         launchAs: "launch: model w-claude, no effort set",
       },
     });
+    assert.deepEqual(created.doctor["utility"], {
+      claude: {
+        models: ["u-claude"],
+        effort: null,
+        contextLimit: 200_000,
+        readingBudget: "200 KB",
+        launchAs: "launch: model u-claude, no effort set",
+      },
+    });
 
     writeConfig(true);
     const reactivate = ["reactivate", "--session-dir", created.path];
@@ -1245,7 +1255,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       });
     };
 
-    f.deps.handler = async ({ deps }) => {
+    const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "opencode",
         {
@@ -1269,9 +1279,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     };
 
     assert.equal(
-      await toolkitMain(
+      await mainWith(
         ["delegate", "run", "--session", f.session, "--host", "opencode"],
-        f.deps
+        { ...f.deps, handler }
       ),
       0
     );
@@ -1692,9 +1702,7 @@ test("session seed-increment names its refusal reason through the entry", async 
       by: "user",
       quote: "confirmed",
       data: {
-        spec: defined(
-          currentHashes(f.root, latest(foldLedger(design), "bind")).spec
-        ),
+        spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
       },
     });
 
@@ -1807,7 +1815,7 @@ test("status show --resume on a design session lists the ready increment, then r
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",
@@ -1942,7 +1950,7 @@ test("session seed-increment --brief renders the orchestrator brief for the --ho
       data: { level: "medium" },
     });
 
-    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(design)));
 
     await append({
       kind: "confirm",

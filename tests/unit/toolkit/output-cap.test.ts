@@ -12,8 +12,8 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -25,7 +25,7 @@ import {
   SUMMARY_MAX_BYTES,
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   anything,
   defined,
@@ -261,8 +261,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
           quote: "Approved",
           key: "confirm",
           data: {
-            spec: currentHashes(f.root, latest(foldLedger(f.session), "bind"))
-              .spec,
+            spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
           },
         },
         f.deps
@@ -460,13 +459,13 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
     await add(
       "confirm",
       {
-        spec: currentHashes(f.root, latest(foldLedger(f.session), "bind")).spec,
+        spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
       },
       { by: "user", quote: "Approved" }
     );
     await add(
       "approval",
-      currentHashes(f.root, latest(foldLedger(f.session), "bind")),
+      currentHashes(f.root, binding(foldLedger(f.session))),
       {
         by: "user",
         quote: "Approved",
