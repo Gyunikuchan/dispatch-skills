@@ -4,8 +4,7 @@ import { test } from "node:test";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { opencodeDbPath } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
 import type { OpencodeMessage } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
-import { opencode } from "../../../../skills/dispatch/scripts/lib/usage/opencode.ts";
-import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { opencodeDb } from "../../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../../helpers/usage-db.ts";
 import { usageFs, query } from "../../../helpers/usage-fs.ts";
@@ -177,8 +176,9 @@ test("turns: opencode host usage keeps each message model and effort for host an
 });
 
 test("opencode host read lists each child session once and never the root", () => {
-  const raw = opencode.read(
-    { ...query, sessionId: "ses_host-1", collectResponses: true },
+  const raw = readStore(
+    "opencode",
+    { ...query, sessionId: "ses_host-1" },
     port(() => ({
       messages: [
         message(0, 100, "p/m", null, 1, 1, { sessionId: "ses_host-1" }),
@@ -380,7 +380,8 @@ test("opencode compaction record adds tokens to its model with no turn or tool c
 });
 
 test("opencode usage row fields carry time, depth and reasoning semantics", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({
       messages: [
@@ -405,7 +406,8 @@ test("opencode usage row fields carry time, depth and reasoning semantics", () =
 });
 
 test("opencode extracts unified turns, user turns by stage, and tool calls when present", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     {
       ...input,
       sessionId: "ses_host-1",
@@ -436,7 +438,8 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
 });
 
 test("opencode omits userTurns when userTurnsTruncated is true while preserving assistant turns", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
     port(() => ({
       messages: [message(0, 2500, "p/m0", null, 10, 5)],
@@ -462,13 +465,13 @@ const briefLaunches = [
 const launchedInput = {
   ...input,
   sessionId: "ses_host-1",
-  sessionName: "design",
-  launches: briefLaunches,
+  launches: { sessionName: "design", launches: briefLaunches },
   budget: { remaining: 10_000 },
 };
 
 test("dispatch role: a child session takes the role of its own first user message", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     launchedInput,
     port(() => ({
       messages: [
@@ -492,7 +495,8 @@ test("dispatch role: a child session takes the role of its own first user messag
 });
 
 test("dispatch role: a child without its own user text is unknown even when the root text names the launch", () => {
-  const result = opencode.read(
+  const result = readStore(
+    "opencode",
     launchedInput,
     port(() => ({
       messages: [

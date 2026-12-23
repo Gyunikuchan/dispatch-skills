@@ -14,7 +14,7 @@ import type { Pricer } from "../lib/pricing.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { hostSessionId, readManifest } from "../lib/session.ts";
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import type { LaunchRecord, LaunchScope } from "../lib/usage/dispatch-role.ts";
+import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
 import {
   foldHostUsage,
   readHostRaw,
@@ -1383,8 +1383,7 @@ const readHostSessions = (
     startMs: number;
     stages: readonly Milestone[];
     phases: readonly PhaseMilestone[];
-    launches: readonly LaunchRecord[];
-    sessionName: string;
+    launches: LaunchScope;
     parentLaunches?: LaunchScope | undefined;
     excludeWindows?: readonly HostWindow[] | undefined;
     log?: HostReadLog | undefined;
@@ -1398,7 +1397,6 @@ const readHostSessions = (
       stages: run.stages,
       phases: run.phases,
       launches: run.launches,
-      sessionName: run.sessionName,
       parentLaunches: run.parentLaunches,
       excludeWindows: run.excludeWindows,
       ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
@@ -2572,8 +2570,10 @@ export const sessionFacts = (
         ? stageMilestones(fold, measured, startMs)
         : [],
       phases: phaseMilestones,
-      launches: measured.flatMap((capture) => capture.launches ?? []),
-      sessionName: path.basename(session),
+      launches: {
+        sessionName: path.basename(session),
+        launches: measured.flatMap((capture) => capture.launches ?? []),
+      },
       parentLaunches: designScopeOf(fold, hostContext),
       excludeWindows: hostContext.excludeWindows,
       log: hostContext.readLog,

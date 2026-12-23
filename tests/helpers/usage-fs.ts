@@ -86,7 +86,7 @@ export const query = {
   endMs: 10_000,
   home: "/home",
   // SAFETY: the host-environment contract returns a string or undefined; the mock has no variables.
-  // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the HostUsageQuery env contract.
+  // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the StoreQuery env contract.
   env: (_: string) => undefined,
   stages: [
     { stage: "spec" as const, atMs: 0 },

@@ -824,6 +824,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
       endMs: E0 + 10,
       resumed: false,
       home: fx.root,
+      cwd: fx.root,
       env: () => {},
       fs: nodeHostUsageFs,
       budget: { remaining: 100_000 },

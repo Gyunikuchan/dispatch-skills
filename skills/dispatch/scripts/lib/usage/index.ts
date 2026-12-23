@@ -7,7 +7,7 @@ import { sessionEnv } from "../platform-registry.ts";
 import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
 import { getSqlite } from "../sqlite.ts";
-import { USAGE_ADAPTERS } from "./adapters.ts";
+import { readSessionTree } from "./adapters.ts";
 import {
   addRebuilds,
   boundModels,
@@ -15,13 +15,11 @@ import {
   foldRows,
   OTHER_KEY,
 } from "./bands.ts";
-import type {
-  DispatchRole,
-  LaunchRecord,
-  LaunchScope,
-} from "./dispatch-role.ts";
-import { MAX_TOTAL_BYTES, phaseAt, readErrorReason } from "./read.ts";
+import { dispatchRoleOf, launchesIn } from "./dispatch-role.ts";
+import type { DispatchRole, LaunchScope } from "./dispatch-role.ts";
+import { MAX_TOTAL_BYTES, phaseAt, readErrorReason, stageAt } from "./read.ts";
 import {
+  activitySum,
   mergeCopilot,
   HOST_ROLES,
   MAX_RESPONSE_AGENTS,
@@ -44,14 +42,12 @@ import type {
   HostUsageResult,
   HostWindow,
   Milestone,
+  ModelCall,
   PhaseMilestone,
+  StoreRead,
   ToolTally,
   UsageRow,
 } from "./rows.ts";
-
-// Host collection never yields delegate rows; they count with the host, as the Copilot notes do.
-const hostRoleOf = (role: UsageRow["role"]) =>
-  role === "subagent" ? "subagent" : "host";
 
 // A verifier-lead turn belongs to verification wherever the clock puts it, since its re-checks also run inside implementation and code review.
 const effectiveStageOf = (row: {
@@ -122,9 +118,8 @@ const foldHostRows = (
       !aliases.has(r.responseActor) &&
       aliases.size < room
     ) {
-      const serialKey = hostRoleOf(r.role);
-      serial[serialKey] += 1;
-      aliases.set(r.responseActor, `${r.role}-${serial[serialKey]}`);
+      serial[r.role] += 1;
+      aliases.set(r.responseActor, `${r.role}-${serial[r.role]}`);
     }
   }
 
@@ -142,7 +137,7 @@ const foldHostRows = (
 
   for (const r of rows) {
     const phase = phaseAt(phases, r.atMs);
-    const role = hostRoleOf(r.role);
+    const { role } = r;
     const agent = aliases.get(r.responseActor ?? "");
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
     const stage = effectiveStageOf(r);
@@ -221,24 +216,16 @@ const foldHostRows = (
         inputs.length > 0 &&
         inputs.every((r) => r.skipResponse === true && r.turns === 0);
 
-      const turns =
-        roleComplete && active.every((r) => r.turns !== undefined)
-          ? active.reduce((total, r) => total + (r.turns ?? 0), 0)
-          : undefined;
+      const turns = roleComplete ? activitySum(active, "turns") : undefined;
+      const countsTools = roleComplete && (active.length > 0 || callsOnly);
 
-      const toolCalls =
-        roleComplete &&
-        (active.length > 0 || callsOnly) &&
-        active.every((r) => r.toolCalls !== undefined)
-          ? active.reduce((total, r) => total + (r.toolCalls ?? 0), 0)
-          : undefined;
+      const toolCalls = countsTools
+        ? activitySum(active, "toolCalls")
+        : undefined;
 
-      const toolTurns =
-        roleComplete &&
-        (active.length > 0 || callsOnly) &&
-        active.every((r) => r.toolTurns !== undefined)
-          ? active.reduce((total, r) => total + (r.toolTurns ?? 0), 0)
-          : undefined;
+      const toolTurns = countsTools
+        ? activitySum(active, "toolTurns")
+        : undefined;
 
       const labelled =
         !inputs.some((r) => r.copilot) || group.agent !== undefined;
@@ -367,7 +354,7 @@ const foldHostResponses = (
 
   for (const row of result.rows) {
     // A skipped row of turns 0 is a call of another context: its tokens count, and it is no response.
-    if (row.role === "delegate" || (row.skipResponse && row.turns !== 0)) {
+    if (row.skipResponse && row.turns !== 0) {
       continue;
     }
 
@@ -471,8 +458,8 @@ interface HostUsageInput {
   env: (name: string) => string | undefined;
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
-  launches?: readonly LaunchRecord[];
-  sessionName?: string;
+  /** The launch records of the reported session, which name the role of each subagent. */
+  launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
   /** Spans of host sessions that other runs of the report already count; this read drops the rows inside them. */
@@ -493,19 +480,99 @@ export type HostSessionRead = HostUsageFacts & {
   roundRows?: HostUsageRow[];
 };
 
-/** Runs the adapter once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
+/** The user turns of a session that was read in full, by the stage they fall in. */
+const userTurnsOf = (
+  { userMessages, unavailable, notes }: StoreRead,
+  stages: readonly Milestone[]
+) => {
+  if (
+    !userMessages ||
+    unavailable !== undefined ||
+    Object.keys(notes?.host ?? {}).length > 0
+  ) {
+    return {};
+  }
+
+  const userTurnsByStage: Partial<Record<HostStage, number>> = {};
+
+  for (const atMs of userMessages) {
+    const stage = stageAt(stages, atMs);
+    userTurnsByStage[stage] = (userTurnsByStage[stage] ?? 0) + 1;
+  }
+
+  return { userTurns: userMessages.length, userTurnsByStage };
+};
+
+/** The wall span of each agent whose prompt names a launched file. Only a store that dates the start of a message can give one. */
+const spansOf = (
+  agents: NonNullable<StoreRead["agents"]>,
+  calls: readonly ModelCall[],
+  own: LaunchScope | undefined
+) =>
+  agents.flatMap(({ id, launchPrompt }) => {
+    const files = new Set(
+      launchesIn(launchPrompt ?? "", own).map((launch) => launch.file)
+    );
+
+    const times = calls.flatMap(({ responseActor, firstAtMs, atMs }) =>
+      responseActor === id && firstAtMs !== undefined
+        ? [{ firstAtMs, atMs }]
+        : []
+    );
+
+    return files.size > 0 && times.length > 0
+      ? {
+          files: [...files],
+          startMs: Math.min(...times.map((time) => time.firstAtMs)),
+          endMs: Math.max(...times.map((time) => time.atMs)),
+        }
+      : [];
+  });
+
+/** Places the calls of one host session: the stage of each, and the Dispatch role that its agent was launched in. */
+export const placeCalls = (
+  read: StoreRead,
+  {
+    stages,
+    launches,
+    parentLaunches,
+  }: Pick<HostUsageInput, "stages" | "launches" | "parentLaunches">
+): HostUsageResult => {
+  const { calls, agents = [], response, unavailable, notes } = read;
+
+  const roles = new Map(
+    agents.map(({ id, launchPrompt }) => [
+      id,
+      dispatchRoleOf(launchPrompt, [launches, parentLaunches]),
+    ])
+  );
+
+  const spans = spansOf(agents, calls, launches);
+
+  return {
+    rows: calls.map((call) => ({
+      ...call,
+      stage: stageAt(stages, call.atMs),
+      ...(call.role === "subagent" && {
+        dispatchRole: roles.get(call.responseActor ?? "") ?? "unknown",
+      }),
+    })),
+    ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
+    ...(spans.length > 0 && { subagentSpans: spans }),
+    ...(response && { response }),
+    ...userTurnsOf(read, stages),
+    ...(unavailable !== undefined && { unavailable }),
+    ...(notes && { notes }),
+  };
+};
+
+/** Reads one host session's store once; a failed check or read gives a rowless result that names why. `childSessionIds` stays on this result and never reaches the folded facts. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostUsageInput,
   fsPort: HostUsageFs
 ): HostUsageResult => {
-  const {
-    sessionId: namedSession,
-    aliasStart,
-    roundPhases,
-    excludeWindows = [],
-    ...query
-  } = input;
+  const { sessionId: namedSession, excludeWindows = [], ...query } = input;
 
   if (platform === null) {
     return { rows: [], unavailable: "no adapter" };
@@ -526,31 +593,34 @@ export const readHostRaw = (
     return { rows: [], unavailable: "invalid session start" };
   }
 
+  // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
+  const owned = (row: UsageRow) =>
+    excludeWindows.some(
+      (window) =>
+        window.platform === platform &&
+        (window.hostId === sessionId || window.hostId === row.responseActor) &&
+        row.atMs >= window.startMs &&
+        row.atMs <= window.endMs
+    );
+
   try {
-    const result = USAGE_ADAPTERS[platform].read(
+    const read = readSessionTree(
+      platform,
       {
-        ...query,
         sessionId,
-        collectResponses: true,
+        startMs: query.startMs,
+        endMs: query.endMs,
+        home: query.home,
+        env: query.env,
+        hostModel: query.hostModel,
         budget: { remaining: MAX_TOTAL_BYTES },
       },
       fsPort
     );
 
-    // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
-    const owned = (row: UsageRow) =>
-      excludeWindows.some(
-        (window) =>
-          window.platform === platform &&
-          (window.hostId === sessionId ||
-            window.hostId === row.responseActor) &&
-          row.atMs >= window.startMs &&
-          row.atMs <= window.endMs
-      );
+    const placed = placeCalls(read, input);
 
-    return excludeWindows.length > 0
-      ? { ...result, rows: result.rows.filter((row) => !owned(row)) }
-      : result;
+    return { ...placed, rows: placed.rows.filter((row) => !owned(row)) };
   } catch (error) {
     return { rows: [], unavailable: readErrorReason(error) };
   }
@@ -617,7 +687,7 @@ export const foldHostUsage = (
 
     const roundRows = roundPhases
       ? foldHostRows(
-          res.rows.filter((r) => hostRoleOf(r.role) === "host"),
+          res.rows.filter((r) => r.role === "host"),
           roundPhases,
           hostComplete,
           subagentComplete,
@@ -630,13 +700,8 @@ export const foldHostUsage = (
       rows: folded.rows,
       ...(roundRows !== undefined && { roundRows }),
       aliasNext,
-      ...(hostComplete &&
-        res.userTurns !== undefined && { userTurns: res.userTurns }),
-      ...(hostComplete &&
-        res.userTurns !== undefined &&
-        res.userTurnsByStage !== undefined && {
-          userTurnsByStage: res.userTurnsByStage,
-        }),
+      ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
+      ...(res.userTurnsByStage && { userTurnsByStage: res.userTurnsByStage }),
       ...(!(subagentCount === undefined) && { subagentCount }),
       ...(!(maxSubagentDepth === undefined) && { maxSubagentDepth }),
       ...(!(unavailable === undefined) && { unavailable }),

@@ -2,6 +2,7 @@ import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import { xdgDir } from "../platform.ts";
+import { MAX_DESCENDANTS } from "./read.ts";
 
 export interface OpencodeMessage {
   depth: number;
@@ -38,7 +39,6 @@ export interface OpencodeReadOptions {
   maxRows?: number;
 }
 
-const DEFAULT_MAX_SESSIONS = 256;
 const DEFAULT_MAX_ROWS = 100_000;
 
 // NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
@@ -315,7 +315,7 @@ export const readOpencodeMessages = (
   rootSessionId: string,
   options: OpencodeReadOptions
 ): OpencodeRead => {
-  const maxSessions = cap(options.maxSessions, DEFAULT_MAX_SESSIONS);
+  const maxSessions = cap(options.maxSessions, MAX_DESCENDANTS);
   const maxRows = cap(options.maxRows, DEFAULT_MAX_ROWS);
   const walk = walkDepths(db, rootSessionId, maxSessions);
   let truncated: OpencodeRead["truncated"] = walk.truncated;

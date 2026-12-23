@@ -3,8 +3,7 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 
 import { foldRows } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
-import { claudeCode } from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
-import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const effortMessage = (
@@ -46,7 +45,8 @@ test("turns: claude counts the last in-window message usage row fields once by s
     ),
   });
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, startMs: 2000, budget: { remaining: 100_000 } },
     fs
   );
@@ -63,7 +63,9 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      firstAtMs: 2000,
       atMs: 3000,
+      responseActor: query.sessionId,
       reasoningInOutput: true,
       input: 5,
       output: 2,
@@ -75,7 +77,9 @@ test("turns: claude counts the last in-window message usage row fields once by s
       model: "opus",
       effort: "high",
       depth: 0,
+      firstAtMs: 4000,
       atMs: 4000,
+      responseActor: query.sessionId,
       reasoningInOutput: true,
       turns: 1,
       toolCalls: 0,
@@ -94,7 +98,9 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      firstAtMs: 2400,
       atMs: 2500,
+      responseActor: "1",
       reasoningInOutput: true,
       input: 7,
       output: 2,
@@ -110,7 +116,9 @@ test("turns: claude counts the last in-window message usage row fields once by s
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
+      firstAtMs: 2600,
       atMs: 2600,
+      responseActor: "2",
       reasoningInOutput: true,
       input: 11,
       output: 2,
@@ -170,7 +178,8 @@ test("claude selects only the current transcript and its children", () => {
     { [older]: 100, [newer]: 200 }
   );
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     fs
   );
@@ -188,7 +197,8 @@ test("claude selects only the current transcript and its children", () => {
   });
 
   assert.equal(
-    claudeCode.read(
+    readStore(
+      "claude",
       { ...query, sessionId: "missing", budget: { remaining: 1000 } },
       unrelated
     ).unavailable,
@@ -217,7 +227,8 @@ test("claude hides host read errors and retains child counters", () => {
     ["EACCES", "read-error:EACCES"],
     ["PRIVATE", "read-error:EUNKNOWN"],
   ]) {
-    const result = claudeCode.read(
+    const result = readStore(
+      "claude",
       { ...query, budget: { remaining: 10_000 } },
       {
         ...fs,
@@ -281,7 +292,8 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
     ),
   });
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     fs
   );
@@ -302,7 +314,8 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
     },
   };
 
-  const partial = claudeCode.read(
+  const partial = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     usageFs({ [host]: "{bad\n", [child]: lines(childMessage) })
   );
@@ -331,7 +344,8 @@ test("claude honors its config root and skips stale child files", () => {
     { [child]: 1000 }
   );
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     {
       ...query,
       startMs: 2000,
@@ -366,7 +380,8 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
   const text = lines(message);
   const oversizedFs = usageFs({ [host]: text, [child]: "x" });
 
-  const oversized = claudeCode.read(
+  const oversized = readStore(
+    "claude",
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...oversizedFs,
@@ -383,7 +398,8 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
 
   const budgetFs = usageFs({ [host]: text, [child]: text });
 
-  const exhausted = claudeCode.read(
+  const exhausted = readStore(
+    "claude",
     { ...query, budget: { remaining: Buffer.byteLength(text) } },
     budgetFs
   );
@@ -394,7 +410,8 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
 
   const hostOversizedFs = usageFs({ [host]: "x", [child]: text });
 
-  const hostOversized = claudeCode.read(
+  const hostOversized = readStore(
+    "claude",
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
     {
       ...hostOversizedFs,
@@ -425,7 +442,8 @@ test("claude preserves host counters when child listing or stat fails", () => {
 
   const fs = usageFs({ [host]: lines(msg), [child]: lines(msg) });
 
-  const listFailure = claudeCode.read(
+  const listFailure = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -442,7 +460,8 @@ test("claude preserves host counters when child listing or stat fails", () => {
   assert.equal(listFailure.rows[0]?.role, "host");
   assert.equal(listFailure.notes?.subagent?.["unreadable files"], 1);
 
-  const statFailure = claudeCode.read(
+  const statFailure = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -476,7 +495,8 @@ test("claude refuses all attribution when a matching project cannot be inspected
 
   const fs = usageFs({ [host]: lines(msg), [inaccessible]: "x" });
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...fs,
@@ -514,7 +534,8 @@ test("claude reports selected host and child files that vanish before read", () 
   for (const role of ["host", "subagent"]) {
     let calls = 0;
 
-    const result = claudeCode.read(
+    const result = readStore(
+      "claude",
       { ...query, budget: { remaining: 10_000 } },
       {
         ...fs,
@@ -546,7 +567,8 @@ test("claude reports selected host and child files that vanish before read", () 
     [child]: lines(msg),
   });
 
-  const discoveryResult = claudeCode.read(
+  const discoveryResult = readStore(
+    "claude",
     { ...query, budget: { remaining: 10_000 } },
     {
       ...discoveryFs,
@@ -573,7 +595,8 @@ const sonnetMessage = (id: string, input: number) => ({
 });
 
 test("claude nested subagents count depth-2 transcripts", () => {
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
@@ -629,7 +652,8 @@ test("claude cache split carries 5m and 1h counters in host transcripts, stdout,
     },
   };
 
-  const hostResult = claudeCode.read(
+  const hostResult = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(splitMsg, unsplitMsg),
@@ -712,7 +736,8 @@ test("streaming tool_use blocks accumulate unique ids across chunks without dupl
 
   const fs = usageFs({ [host]: lines(chunk1, chunk2, textOnly) });
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     fs
   );
@@ -801,7 +826,8 @@ test("claude extracts root host user turns by stage while excluding meta and too
     ),
   });
 
-  const result = claudeCode.read(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     fs
   );
@@ -827,10 +853,7 @@ const toolMessage = (id: string, at: number, tools: number) => ({
   },
 });
 
-test("claude emits tool calls and unified turns on subagent and delegate rows", async () => {
-  const { collectClaudeUsage } =
-    await import("../../../../skills/dispatch/scripts/lib/usage/claude.ts");
-
+test("claude emits tool calls and unified turns on root and subagent rows", () => {
   const host = "/home/.claude/projects/p/host.jsonl";
   const child = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
 
@@ -846,21 +869,16 @@ test("claude emits tool calls and unified turns on subagent and delegate rows", 
     [child]: lines(toolMessage("s1", 2500, 3)),
   });
 
-  const delegateResult = collectClaudeUsage(
+  const result = readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
-    fs,
-    {
-      projectDir: "p",
-      rootRole: "delegate",
-    }
+    fs
   );
 
-  assert.equal(delegateResult.userTurns, undefined);
-  assert.equal(delegateResult.userTurnsByStage, undefined);
   assert.deepEqual(
-    delegateResult.rows.map((r) => [r.role, r.turns, r.toolCalls, r.toolTurns]),
+    result.rows.map((r) => [r.role, r.turns, r.toolCalls, r.toolTurns]),
     [
-      ["delegate", 1, 1, 1],
+      ["host", 1, 1, 1],
       ["subagent", 1, 3, 1],
     ]
   );
@@ -890,19 +908,18 @@ const subagentRoles = (
     file: string;
   }[]
 ) =>
-  claudeCode
-    .read(
-      {
-        ...query,
-        budget: { remaining: 100_000 },
-        sessionName: "design-session",
-        launches,
-      },
-      usageFs({
-        "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
-        "/home/.claude/projects/p/host/subagents/agent-1.jsonl": subagentText,
-      })
-    )
+  readStore(
+    "claude",
+    {
+      ...query,
+      budget: { remaining: 100_000 },
+      launches: { sessionName: "design-session", launches },
+    },
+    usageFs({
+      "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
+      "/home/.claude/projects/p/host/subagents/agent-1.jsonl": subagentText,
+    })
+  )
     .rows.filter((row) => row.role === "subagent")
     .map((row) => row.dispatchRole);
 
@@ -985,12 +1002,12 @@ test("subagent spans: a subagent that names a launched file reports its first an
   const file = ".state/reviews/r1/prompts/reviewer[0].md";
 
   const read = (launches: { role: "reviewer"; file: string }[]) =>
-    claudeCode.read(
+    readStore(
+      "claude",
       {
         ...query,
         budget: { remaining: 100_000 },
-        sessionName: "design-session",
-        launches,
+        launches: { sessionName: "design-session", launches },
       },
       usageFs({
         "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
@@ -1166,12 +1183,13 @@ const advisorCall = (usage: CallUsage) => ({
 });
 
 const readCalls = (...records: unknown[]) =>
-  claudeCode.read(
+  readStore(
+    "claude",
     { ...query, budget: { remaining: 100_000 } },
     usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) })
   );
 
-const project = (rows: ReturnType<typeof claudeCode.read>["rows"]) =>
+const project = (rows: ReturnType<typeof readStore>["rows"]) =>
   rows.map((r) => ({
     role: r.role,
     model: r.model,
@@ -1188,7 +1206,7 @@ const project = (rows: ReturnType<typeof claudeCode.read>["rows"]) =>
     cacheWrite1h: r.cacheWrite1h,
   }));
 
-const expected = (role: "host" | "subagent" | "delegate") => [
+const expected = (role: "host" | "subagent") => [
   {
     role,
     model: "claude-haiku-5-5",
@@ -1236,7 +1254,7 @@ const expected = (role: "host" | "subagent" | "delegate") => [
   },
 ];
 
-test("claude counts an advisor call at its own model and each main call by its own counters in host, subagent and delegate reads", () => {
+test("claude counts an advisor call at its own model and each main call by its own counters in host and subagent reads", () => {
   const message = callMessage(
     "m1",
     3000,
@@ -1254,8 +1272,9 @@ test("claude counts an advisor call at its own model and each main call by its o
     "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(message),
   };
 
-  const host = claudeCode.read(
-    { ...query, collectResponses: true, budget: { remaining: 100_000 } },
+  const host = readStore(
+    "claude",
+    { ...query, budget: { remaining: 100_000 } },
     usageFs(files)
   );
 
@@ -1278,14 +1297,6 @@ test("claude counts an advisor call at its own model and each main call by its o
       [1, "unknown"],
     ]
   );
-
-  const delegate = claudeCode.read(
-    { ...query, budget: { remaining: 100_000 } },
-    usageFs(files),
-    { cwd: "p", startMs: 0 }
-  );
-
-  assert.deepEqual(project(delegate.rows.slice(0, 3)), expected("delegate"));
 });
 
 test("claude keeps the top-level call when the call list is absent, invalid or disagrees, and still counts a valid advisor call", () => {

@@ -1625,14 +1625,19 @@ test("host platform edges render adapter coverage or explicit unavailability", (
 
   const hostUsage = readHostUsage(
     "agy",
-    { startMs: 0, endMs: 10, home: "unused", env: () => "thread", stages: [] },
+    {
+      startMs: 0,
+      endMs: 10,
+      home: "unused",
+      env: () => "thread",
+      stages: [{ stage: "plan", atMs: 0 }],
+    },
     onlyFs,
     {
       agy: {
         read: () => ({
-          rows: [
+          calls: [
             {
-              stage: "plan",
               role: "host",
               model: "stub-model",
               effort: null,

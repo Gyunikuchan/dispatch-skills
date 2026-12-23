@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { collectCopilotUsage } from "../../../../skills/dispatch/scripts/lib/usage/copilot.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { readHostUsage } from "../../../helpers/host-usage.ts";
+import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 test("Copilot receipts preserve canonical counters and verified or unknown lineage", () => {
@@ -84,7 +83,7 @@ test("Copilot receipts preserve canonical counters and verified or unknown linea
 
   assert.equal(result.rows.length, 3);
   assert.deepEqual(
-    collectCopilotUsage({ ...query, sessionId: "host" }, fs).childSessionIds,
+    readStore("copilot", { ...query, sessionId: "host" }, fs).childSessionIds,
     ["child", "nested", "orphan"]
   );
   assert.deepEqual(
@@ -144,8 +143,9 @@ test("Copilot rejects corrupt receipts but retains measured partial tokens and b
     cost: 3,
   });
 
-  const result = collectCopilotUsage(
-    { ...query, collectResponses: true },
+  const result = readStore(
+    "copilot",
+    { ...query },
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": `${lines(
         event,
@@ -183,7 +183,8 @@ const start = (actor: string, task: string, parent: string) => ({
 });
 
 test("Copilot orphan, cyclic and conflicting links never become root work", () => {
-  const result = collectCopilotUsage(
+  const result = readStore(
+    "copilot",
     query,
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
@@ -218,12 +219,13 @@ test("Copilot bounded storage failures avoid reads and never enumerate sessions"
   };
 
   assert.equal(
-    collectCopilotUsage(query, fs).unavailable,
+    readStore("copilot", query, fs).unavailable,
     "host id file missing"
   );
   fs.stat = () => ({ size: MAX_FILE_BYTES + 1, mtimeMs: 0 });
   assert.equal(
-    collectCopilotUsage(
+    readStore(
+      "copilot",
       { ...query, budget: { remaining: MAX_FILE_BYTES * 2 } },
       fs
     ).unavailable,
@@ -231,7 +233,7 @@ test("Copilot bounded storage failures avoid reads and never enumerate sessions"
   );
   fs.stat = () => ({ size: 2, mtimeMs: 0 });
   assert.equal(
-    collectCopilotUsage({ ...query, budget: { remaining: 1 } }, fs).notes
+    readStore("copilot", { ...query, budget: { remaining: 1 } }, fs).notes
       ?.host?.["read budget reached"],
     1
   );
@@ -257,7 +259,8 @@ test("Copilot live copies and root spawning tasks preserve mixed configuration",
     data: root.data.usage,
   };
 
-  const result = collectCopilotUsage(
+  const result = readStore(
+    "copilot",
     query,
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
@@ -315,7 +318,8 @@ test("Copilot opaque nested accounting receipts preserve exact bounded dedupe id
     },
   });
 
-  const result = collectCopilotUsage(
+  const result = readStore(
+    "copilot",
     query,
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
@@ -331,7 +335,8 @@ test("Copilot opaque nested accounting receipts preserve exact bounded dedupe id
   assert.equal(result.rows[0]?.atMs, 1001);
   assert.doesNotMatch(JSON.stringify(result), /Ab\+\//u);
 
-  const resumed = collectCopilotUsage(
+  const resumed = readStore(
+    "copilot",
     { ...query, startMs: 8000 },
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(first, replay),
@@ -374,7 +379,8 @@ test("Copilot conflicting accounting identities for one source receipt remain un
   ];
 
   for (const [name, records] of cases) {
-    const result = collectCopilotUsage(
+    const result = readStore(
+      "copilot",
       query,
       usageFs({
         "/home/.copilot/session-state/host/events.jsonl": records,
@@ -400,7 +406,7 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
   const malformedString = { ...receipt(3), agentId: "bad actor" };
   const transcript = lines(root, malformedNumber, malformedString);
   const file = "/home/.copilot/session-state/host/events.jsonl";
-  const result = collectCopilotUsage(query, usageFs({ [file]: transcript }));
+  const result = readStore("copilot", query, usageFs({ [file]: transcript }));
   assert.equal(result.rows.length, 3);
   assert.equal(result.rows[0]?.role, "host");
   assert.equal(result.rows[0]?.responseActor, "host");
@@ -450,7 +456,8 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
 });
 
 test("Copilot nesting resolves registry actors rather than tool-call or chronology identities", () => {
-  const result = collectCopilotUsage(
+  const result = readStore(
+    "copilot",
     query,
     usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
@@ -535,17 +542,20 @@ test("dispatch role: a subagent takes the role of the first user message of its 
     ),
   });
 
-  const result = collectCopilotUsage(
+  const result = readStore(
+    "copilot",
     {
       ...query,
       sessionId: "host",
-      sessionName: "design",
-      launches: [
-        {
-          role: "explorer",
-          file: launchDigest(".state/briefs/explorer-1.md"),
-        },
-      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          {
+            role: "explorer",
+            file: launchDigest(".state/briefs/explorer-1.md"),
+          },
+        ],
+      },
     },
     fs
   );

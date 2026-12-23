@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import {
-  agy as agyHost,
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
@@ -14,7 +13,7 @@ import {
   launchDigest,
 } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_TOTAL_BYTES } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
-import type { HostUsageAdapter } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { ModelCall } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
@@ -29,7 +28,7 @@ import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/d
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
-import { readHostUsage } from "../../helpers/host-usage.ts";
+import { readHostUsage, readStore } from "../../helpers/host-usage.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import { lines, query, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
@@ -556,6 +555,7 @@ const agyAttributed = (
     startMs: 0,
     endMs: 1,
     home: "/home",
+    cwd: "/work",
     env: () => "/other/host/dir",
     resumed: false,
     appDataDir: "/home/.gemini/antigravity-cli",
@@ -1173,7 +1173,8 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
     genBlob(8, 50, 5, "gemini-4-argon", "Low", 5),
   ];
 
-  const result = agyHost.read(
+  const result = readStore(
+    "agy",
     { ...query, sessionId: id, startMs: 0, endMs: 10_000 },
     {
       ...usageFs({
@@ -1203,18 +1204,10 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
   assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
 });
 
-type AdapterRow = ReturnType<HostUsageAdapter["read"]>["rows"][number];
-
 // A query's own session id would name the session and bypass the env lookup under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
 
-const stagedAgent = (
-  actor: string,
-  stage: AdapterRow["stage"],
-  atMs: number,
-  dispatchRole?: "verifier-lead" | "writer"
-): AdapterRow => ({
-  stage,
+const stagedAgent = (actor: string, atMs: number): ModelCall => ({
   role: "subagent",
   model: "m",
   effort: null,
@@ -1225,7 +1218,6 @@ const stagedAgent = (
   turns: 1,
   atMs,
   responseActor: actor,
-  ...(dispatchRole !== undefined && { dispatchRole }),
 });
 
 const stagesOf = (
@@ -1241,19 +1233,34 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
     {
       ...unnamedQuery,
       env: () => "host",
-      stages: [{ stage: "spec", atMs: 1000 }],
+      stages: [
+        { stage: "spec", atMs: 1000 },
+        { stage: "implementation", atMs: 2000 },
+        { stage: "code review", atMs: 3000 },
+      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "verifier-lead", file: launchDigest("verifier.md") },
+          { role: "writer", file: launchDigest("writer.md") },
+        ],
+      },
     },
     usageFs({}),
     {
       claude: {
         read: () => ({
-          rows: [
-            stagedAgent("v", "implementation", 2000, "verifier-lead"),
-            stagedAgent("v", "code review", 3000, "verifier-lead"),
-            stagedAgent("v", "spec", 500, "verifier-lead"),
-            stagedAgent("w", "implementation", 2000, "writer"),
-            stagedAgent("u", "code review", 3000),
-            { ...stagedAgent("h", "code review", 3000), role: "host" },
+          calls: [
+            stagedAgent("v", 2000),
+            stagedAgent("v", 3000),
+            stagedAgent("v", 500),
+            stagedAgent("w", 2000),
+            stagedAgent("u", 3000),
+            { ...stagedAgent("h", 3000), role: "host" },
+          ],
+          agents: [
+            { id: "v", launchPrompt: "Read design/verifier.md" },
+            { id: "w", launchPrompt: "Read design/writer.md" },
           ],
           response: { basis: "claude-assistant-message" },
         }),
@@ -1282,16 +1289,17 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
 
 // SECTION: exclusion windows, parent launch scope and advisor rows
 
-const stubAdapter = (rows: AdapterRow[]) => ({
+const stubAdapter = (rows: ModelCall[]) => ({
   read: () => ({
-    rows,
+    calls: rows,
+    agents: [{ id: "w", launchPrompt: "Read design/writer.md" }],
     response: { basis: "claude-assistant-message" as const },
   }),
 });
 
 const readStub = (
   platform: "claude" | "codex",
-  rows: AdapterRow[],
+  rows: ModelCall[],
   excludeWindows: {
     platform: "claude" | "codex" | null;
     hostId: string;
@@ -1305,6 +1313,10 @@ const readStub = (
       ...unnamedQuery,
       env: () => "host",
       stages: [{ stage: "spec", atMs: 0 }],
+      launches: {
+        sessionName: "design",
+        launches: [{ role: "writer", file: launchDigest("writer.md") }],
+      },
       excludeWindows,
     },
     usageFs({}),
@@ -1315,9 +1327,7 @@ const inputOf = (result: ReturnType<typeof readStub>) =>
   result.rows.reduce((sum, row) => sum + row.input, 0);
 
 test("an exclusion window drops rows of its host session at both edges and keeps the rest", () => {
-  const rows = [999, 1000, 1500, 2000, 2001].map((at) =>
-    stagedAgent("a", "spec", at)
-  );
+  const rows = [999, 1000, 1500, 2000, 2001].map((at) => stagedAgent("a", at));
 
   const window = {
     platform: "claude" as const,
@@ -1341,9 +1351,9 @@ test("an exclusion window drops rows of its host session at both edges and keeps
 
 test("an exclusion window also names a descendant session by its actor id", () => {
   const rows = [
-    { ...stagedAgent("child", "spec", 1500), role: "host" as const },
-    stagedAgent("grandchild", "spec", 1500),
-    stagedAgent("child", "spec", 3000),
+    { ...stagedAgent("child", 1500), role: "host" as const },
+    stagedAgent("grandchild", 1500),
+    stagedAgent("child", 3000),
   ];
 
   const result = readStub("codex", rows, [
@@ -1361,12 +1371,15 @@ test("an exclusion window also names a descendant session by its actor id", () =
 });
 
 test("a role matches a launch in the parent or own scope and nothing else", () => {
-  const own = [
-    {
-      role: "writer" as const,
-      file: launchDigest(".state/briefs/writer-1.md"),
-    },
-  ];
+  const own = {
+    sessionName: "inc-folder",
+    launches: [
+      {
+        role: "writer" as const,
+        file: launchDigest(".state/briefs/writer-1.md"),
+      },
+    ],
+  };
 
   const parent = {
     sessionName: "design-folder",
@@ -1378,8 +1391,7 @@ test("a role matches a launch in the parent or own scope and nothing else", () =
     ],
   };
 
-  const roleOf = (prompt: string) =>
-    dispatchRoleOf(prompt, "inc-folder", own, parent);
+  const roleOf = (prompt: string) => dispatchRoleOf(prompt, [own, parent]);
 
   assert.equal(
     roleOf("Read design-folder/.state/briefs/orch.md"),
@@ -1399,18 +1411,14 @@ test("a role matches a launch in the parent or own scope and nothing else", () =
     "child-orchestrator"
   );
   assert.equal(
-    dispatchRoleOf(
-      "Read design-folder/.state/briefs/orch.md",
-      "inc-folder",
-      own
-    ),
+    dispatchRoleOf("Read design-folder/.state/briefs/orch.md", [own]),
     "unknown"
   );
 });
 
 test("codex rows label host and subagent roles and keep an advisor row apart under its parent agent", () => {
-  const advisor: AdapterRow = {
-    ...stagedAgent("w", "spec", 1500, "writer"),
+  const advisor: ModelCall = {
+    ...stagedAgent("w", 1500),
     model: "advisor-model",
     turns: 0,
     advisor: true,
@@ -1420,8 +1428,8 @@ test("codex rows label host and subagent roles and keep an advisor row apart und
   const result = readStub(
     "codex",
     [
-      { ...stagedAgent("h", "spec", 1000), role: "host" },
-      stagedAgent("w", "spec", 1400, "writer"),
+      { ...stagedAgent("h", 1000), role: "host" },
+      stagedAgent("w", 1400),
       advisor,
     ],
     []

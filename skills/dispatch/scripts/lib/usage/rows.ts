@@ -1,11 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import type { PlatformId } from "../platform-registry.ts";
-import type {
-  DispatchRole,
-  LaunchRecord,
-  LaunchScope,
-} from "./dispatch-role.ts";
+import type { DispatchRole } from "./dispatch-role.ts";
 
 export const HOST_ROLES = ["host", "subagent"] as const;
 
@@ -214,12 +210,17 @@ export interface HostResponseAggregate {
   toolTurns?: number;
 }
 
-export type UsageRow = Counters & {
+/** One model call as its store records it; the root session's calls have the role `host`. */
+export type ModelCall = Counters & {
   model: string;
   effort: string | null;
-  role: "host" | "subagent" | "delegate";
+  /** The store names no model for this call, so `model` is the caller's or a placeholder. */
+  modelAssumed?: true;
+  role: HostRole;
   depth?: number;
   atMs: number;
+  /** The time of the message's first record, when the store writes one message in several. */
+  firstAtMs?: number;
   wholeSecond?: true;
   reasoningInOutput: boolean;
   turns?: number;
@@ -229,11 +230,14 @@ export type UsageRow = Counters & {
   responseActor?: string;
   parentActor?: string;
   copilot?: CopilotEvidence;
+  /** Its tokens count, but it is no response of its agent. A call of another context has 0 turns; a repeated record of one response has none. */
   skipResponse?: true;
-  dispatchRole?: DispatchRole;
   /** A call of the advisor model that the main model made inside its own turn. */
   advisor?: true;
 };
+
+/** A model call with the role that Dispatch launched its agent in. */
+export type UsageRow = ModelCall & { dispatchRole?: DispatchRole };
 
 export type HostUsageRow = {
   stage: HostStage;
@@ -300,23 +304,20 @@ export interface ReadBudget {
   remaining: number;
 }
 
-export interface HostUsageQuery {
-  collectResponses?: true;
-  // The launch records of the rendered session and its folder name match each subagent's launch prompt.
-  launches?: readonly LaunchRecord[];
-  sessionName?: string;
-  /** The design session of an increment: its folder name and `child-orchestrator` records also match a subagent's launch prompt. */
-  parentLaunches?: LaunchScope | undefined;
+/** Names one session tree in a platform's store and the time window its reader wants. */
+export interface StoreQuery {
   sessionId: string;
   startMs: number;
   endMs: number;
   home: string;
   env: (name: string) => string | undefined;
+  budget: ReadBudget;
   /** The model that a transcript without one ran on. */
   hostModel?: string | undefined;
-  stages: readonly Milestone[];
-  phases?: readonly PhaseMilestone[];
-  budget: ReadBudget;
+  /** The folder the session ran in; without it, a reader searches the folders of its store. */
+  cwd?: string;
+  /** The Antigravity data directory of the launch, in place of the host's own. */
+  appDataDir?: string;
 }
 
 /** The span of one host session that another run of the same report already counts. */
@@ -327,18 +328,11 @@ export interface HostWindow {
   endMs: number;
 }
 
-export interface DelegateQuery {
+export interface DelegateQuery extends StoreQuery {
   platform: PlatformId;
-  sessionId: string;
-  startMs: number;
-  endMs: number;
   resumed: boolean;
-  home: string;
-  env: (name: string) => string | undefined;
-  cwd?: string;
-  appDataDir?: string;
+  cwd: string;
   fs: HostUsageFs;
-  budget: ReadBudget;
 }
 
 export interface HostUsageFs {
@@ -350,15 +344,35 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
+/** How a store counts responses; `limited` when it cannot vouch for every one of them. */
+interface ResponseSource {
+  basis: HostResponseBasis;
+  limited?: true;
+}
+
+/** What a platform's store records of one session tree. */
+export interface StoreRead {
+  /** A reader may leave out calls that the query window cannot hold. */
+  calls: ModelCall[];
+  /** The times of the root session's user messages; absent when the store does not tell. */
+  userMessages?: number[];
+  /** The descendant sessions this read covered. */
+  agents?: { id: string; launchPrompt?: string | undefined }[];
+  /** The model calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
+  generations?: Generation[];
+  response?: ResponseSource;
+  unavailable?: HostUnavailable;
+  notes?: HostNotes;
+}
+
+/** One host session's calls with the stage and Dispatch role of each. */
 export interface HostUsageResult {
   rows: (UsageRow & { stage: HostStage })[];
   /** Raw platform ids of the descendant sessions this read covered; in memory only, so a dedup can drop them from the report. */
   childSessionIds?: string[];
   /** Per host subagent whose first prompt names launched prompt files: those files' digests and the subagent's first and last message time; in memory only, so a native slot can take its wall span. */
   subagentSpans?: { files: string[]; startMs: number; endMs: number }[];
-  response?: { basis: HostResponseBasis; limited?: true };
-  /** The model calls of the root session of a delegate read, also when its transcript gives no rows. */
-  generations?: Generation[];
+  response?: ResponseSource;
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
   unavailable?: HostUnavailable;
@@ -367,16 +381,12 @@ export interface HostUsageResult {
 
 export interface HostUsageAdapter {
   /** The directory that holds the platform's own session store. */
-  storeRoot: (home: string, env: HostUsageQuery["env"]) => string;
-  /** Delegate reads keep the exact launch start; others floor it to the second their records carry. */
-  exactStart?: true;
+  storeRoot: (home: string, env: StoreQuery["env"]) => string;
+  /** One file or database holds the whole tree, so a read of it stands also when the root made no call. */
+  treeStore?: true;
   /** A delegate read with rows keeps its usage when transcript coverage is partial. */
   acceptPartial?: true;
-  read: (
-    query: HostUsageQuery,
-    fs: HostUsageFs,
-    delegate?: Pick<DelegateQuery, "cwd" | "appDataDir" | "startMs">
-  ) => HostUsageResult;
+  read: (query: StoreQuery, fs: HostUsageFs) => StoreRead;
 }
 
 export const addCounters = <T extends Counters>(total: T, part: Counters) => {
@@ -499,6 +509,12 @@ export const mergeCopilot: (
     },
   };
 };
+
+/** The sum of one activity counter; undefined when a row does not report it. */
+export const activitySum = (rows: readonly ModelCall[], key: ActivityKey) =>
+  rows.every((row) => row[key] !== undefined)
+    ? rows.reduce((sum, row) => sum + (row[key] ?? 0), 0)
+    : undefined;
 
 /** A response group's tool totals; each stays reportable only while every row in the group reports it. */
 export interface ToolTally {

@@ -2,14 +2,13 @@ import path from "node:path";
 
 import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
-import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   count,
   note,
   readErrorReason,
   readTranscript,
+  recordTime,
   row,
-  stageAt,
 } from "./read.ts";
 import type { Row } from "./read.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
@@ -19,9 +18,9 @@ import type {
   HostRole,
   HostUsageAdapter,
   HostUsageFs,
-  HostUsageQuery,
-  HostUsageResult,
-  UsageRow,
+  ModelCall,
+  StoreQuery,
+  StoreRead,
 } from "./rows.ts";
 
 const responseActorFor = (
@@ -43,13 +42,9 @@ const responseActorFor = (
 const copilotStoreRoot = (home: string) => path.join(home, ".copilot");
 
 /* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
-export const collectCopilotUsage: (
-  query: HostUsageQuery,
-  fs: HostUsageFs,
-  options?: { rootRole?: "host" | "delegate" }
-) => HostUsageResult = (query, fs, options = {}) => {
+const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   if (validSessionId(query.sessionId) === null) {
-    return { rows: [], unavailable: "invalid host id" };
+    return { calls: [], unavailable: "invalid host id" };
   }
 
   const file = path.join(
@@ -64,20 +59,20 @@ export const collectCopilotUsage: (
 
   try {
     if (!fs.stat(file)) {
-      return { rows: [], unavailable: "host id file missing" };
+      return { calls: [], unavailable: "host id file missing" };
     }
 
     const { text: readText, stop } = readTranscript(fs, file, query.budget);
 
     if (stop !== undefined) {
       return stop === "budget"
-        ? { rows: [], notes: { host: { "read budget reached": 1 } } }
-        : { rows: [], unavailable: "transcript over size cap" };
+        ? { calls: [], notes: { host: { "read budget reached": 1 } } }
+        : { calls: [], unavailable: "transcript over size cap" };
     }
 
     text = readText;
   } catch (error) {
-    return { rows: [], unavailable: readErrorReason(error) };
+    return { calls: [], unavailable: readErrorReason(error) };
   }
 
   const receipts = new Map<string, Receipt>();
@@ -86,7 +81,6 @@ export const collectCopilotUsage: (
   const links = new Map<string, Link>();
   const launchPrompts = new Map<string, string>();
   const conflicting = new Set<string>();
-  const rootRole = options.rootRole ?? "host";
 
   for (const line of (text ?? "").split("\n")) {
     if (!line.trim()) {
@@ -195,17 +189,9 @@ export const collectCopilotUsage: (
     const id = receiptId(accounting?.["usageId"]);
     const sequence = accounting?.["sequence"];
 
-    const atMs =
-      typeof event["timestamp"] === "string"
-        ? Date.parse(event["timestamp"])
-        : Number.NaN;
+    const time = recordTime(event["timestamp"]);
 
-    if (
-      !hasText(source) ||
-      !hasText(id) ||
-      !count(sequence) ||
-      !Number.isFinite(atMs)
-    ) {
+    if (!hasText(source) || !hasText(id) || !count(sequence) || !time) {
       note(notes, "host", "unparsed lines");
       continue;
     }
@@ -237,13 +223,13 @@ export const collectCopilotUsage: (
     // Receipt identity precedes window filtering, including later-timestamp replays.
     if (prior) {
       if (prior.signature === signature) {
-        prior.atMs = Math.min(prior.atMs, atMs);
+        prior.atMs = Math.min(prior.atMs, time.atMs);
       } else {
         prior.conflict = true;
       }
     } else {
       const receipt: Receipt = {
-        atMs,
+        atMs: time.atMs,
         ...(hasText(actor) && { actor }),
         actorSupplied,
         usage,
@@ -337,8 +323,8 @@ export const collectCopilotUsage: (
     return result;
   };
 
-  const rows: HostUsageResult["rows"] = [];
-  const childSessionIds = new Set<string>();
+  const calls: ModelCall[] = [];
+  const agents = new Set<string>();
   const tokenLimited = new Set<HostRole>();
 
   const totals = {
@@ -356,16 +342,12 @@ export const collectCopilotUsage: (
 
     const { actor } = receipt;
 
-    const role =
-      !receipt.actorSupplied || actor === query.sessionId
-        ? rootRole
-        : "subagent";
-
-    const noteRole: HostRole = role === "delegate" ? "host" : role;
+    const role: HostRole =
+      !receipt.actorSupplied || actor === query.sessionId ? "host" : "subagent";
 
     if (receipt.conflict) {
-      note(notes, noteRole, "unverified candidates");
-      tokenLimited.add(noteRole);
+      note(notes, role, "unverified candidates");
+      tokenLimited.add(role);
       continue;
     }
 
@@ -388,7 +370,7 @@ export const collectCopilotUsage: (
       read + write > input ||
       reasoning > output
     ) {
-      note(notes, noteRole, "unparsed lines");
+      note(notes, role, "unparsed lines");
       continue;
     }
 
@@ -414,7 +396,7 @@ export const collectCopilotUsage: (
           output
       )
     ) {
-      note(notes, noteRole, "unparsed lines");
+      note(notes, role, "unparsed lines");
       continue;
     }
 
@@ -428,7 +410,7 @@ export const collectCopilotUsage: (
       graph = hasText(actor) ? lineage(actor) : {};
 
       if (hasText(actor)) {
-        childSessionIds.add(actor);
+        agents.add(actor);
       }
     } else {
       graph = { depth: 0 };
@@ -471,23 +453,15 @@ export const collectCopilotUsage: (
     const model = configuration(u["model"]) ?? "";
     const effort = configuration(u["reasoningEffort"]) ?? null;
 
-    const r: UsageRow & { stage: ReturnType<typeof stageAt> } = {
+    calls.push({
       ...counters,
       role,
-      ...graph,
+      ...(graph.depth !== undefined && { depth: graph.depth }),
       atMs: receipt.atMs,
       model,
       effort,
       reasoningInOutput: true,
       turns: 1,
-      ...(role === "subagent" && {
-        dispatchRole: dispatchRoleOf(
-          hasText(actor) ? launchPrompts.get(actor) : undefined,
-          query.sessionName,
-          query.launches,
-          query.parentLaunches
-        ),
-      }),
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),
       copilot: {
@@ -497,37 +471,29 @@ export const collectCopilotUsage: (
           receipt.actorSupplied && !hasText(actor) ? "unknown" : "complete",
         billing,
       },
-      stage: stageAt(query.stages, receipt.atMs),
-    };
-
-    rows.push(r);
+    });
   }
 
-  for (const r of rows) {
+  for (const { copilot: evidence, role } of calls) {
     if (
-      r.copilot &&
-      (notes[r.role === "subagent" ? "subagent" : "host"]?.[
-        "unparsed lines"
-      ] !== undefined ||
-        tokenLimited.has(r.role === "subagent" ? "subagent" : "host"))
+      evidence &&
+      (notes[role]?.["unparsed lines"] !== undefined || tokenLimited.has(role))
     ) {
-      r.copilot.tokenCoverage = "partial";
+      evidence.tokenCoverage = "partial";
 
-      if (r.copilot.billing.coverage === "complete") {
-        r.copilot.billing.coverage = "partial";
+      if (evidence.billing.coverage === "complete") {
+        evidence.billing.coverage = "partial";
       }
     }
   }
 
   return {
-    rows,
-    ...(childSessionIds.size > 0 && {
-      childSessionIds: [...childSessionIds],
-    }),
-    ...(query.collectResponses && {
-      response: { basis: "copilot-usage-record" as const },
-    }),
-    ...(!rows.length && { unavailable: "no usage records" as const }),
+    calls,
+    agents: [...agents].map((id) => ({
+      id,
+      launchPrompt: launchPrompts.get(id),
+    })),
+    response: { basis: "copilot-usage-record" },
     ...(Object.keys(notes).length && { notes }),
   };
 };
@@ -566,12 +532,7 @@ const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 
 export const copilot: HostUsageAdapter = {
   storeRoot: copilotStoreRoot,
-  exactStart: true,
+  treeStore: true,
   acceptPartial: true,
-  read: (query, fs, delegate) =>
-    collectCopilotUsage(
-      query,
-      fs,
-      delegate ? { rootRole: "delegate" } : undefined
-    ),
+  read: readCopilotStore,
 };

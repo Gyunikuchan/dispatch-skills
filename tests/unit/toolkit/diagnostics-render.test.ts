@@ -112,6 +112,7 @@ const copilotCalls = (model: string) => {
   const read = readDelegateSession({
     ...query,
     platform: "copilot",
+    cwd: "/work",
     fs,
     resumed: false,
   });

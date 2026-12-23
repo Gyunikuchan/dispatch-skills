@@ -9,10 +9,10 @@ import type {
   HostRole,
   HostUnavailable,
   HostUsageFs,
-  HostUsageResult,
   Milestone,
   PhaseMilestone,
   ReadBudget,
+  StoreRead,
 } from "./rows.ts";
 
 export const readErrorReason = (error: unknown) => {
@@ -130,6 +130,18 @@ export function* transcriptRows(
   }
 }
 
+/** The time of a store record; one without a fraction can lie up to a second before the real time. */
+export const recordTime = (value: unknown) => {
+  const atMs = typeof value === "string" ? Date.parse(value) : Number.NaN;
+
+  return typeof value === "string" && Number.isFinite(atMs)
+    ? { atMs, ...(!/\.\d+/u.test(value) && { wholeSecond: true as const }) }
+    : undefined;
+};
+
+/** How many descendant sessions one read covers. */
+export const MAX_DESCENDANTS = 256;
+
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 
@@ -243,7 +255,7 @@ const subagentNote = (
 
 /** A failed host read makes usage unavailable; a failed subagent read only notes unreadable files. */
 export const readFailed = (
-  result: HostUsageResult,
+  result: StoreRead,
   role: HostRole,
   reason: HostUnavailable
 ) => {
@@ -258,7 +270,7 @@ export const readRoleTranscript = (
   fs: HostUsageFs,
   file: string,
   budget: ReadBudget,
-  result: HostUsageResult,
+  result: StoreRead,
   role: HostRole,
   oversizedSubagent: HostNote = "subagents over size cap"
 ): string | undefined => {

@@ -6517,33 +6517,42 @@ test("dispatch role: the allowlist keeps the role of a subagent usage row and dr
 // A query's own session id would name the session and bypass the env lookup under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
 
-const verifierLeadRow = (stage: "implementation" | "code review") => ({
-  stage,
+const verifierLeadCall = (atMs: number) => ({
   role: "subagent" as const,
   model: "m",
   effort: null,
   input: 100,
   output: 10,
-  atMs: 2000,
+  atMs,
   depth: 1,
   reasoningInOutput: false,
   turns: 1,
   responseActor: "v",
-  dispatchRole: "verifier-lead" as const,
 });
 
 test("verifier-lead usage across implementation and code review rolls up to verification stage and utility tier", () => {
   const hostUsage = readHostUsage(
     "claude",
-    { ...unnamedQuery, env: () => "host" },
+    {
+      ...unnamedQuery,
+      env: () => "host",
+      stages: [
+        { stage: "implementation", atMs: 1000 },
+        { stage: "code review", atMs: 2000 },
+      ],
+      launches: {
+        sessionName: "design",
+        launches: [
+          { role: "verifier-lead", file: launchDigest("verifier.md") },
+        ],
+      },
+    },
     usageFs({}),
     {
       claude: {
         read: () => ({
-          rows: [
-            verifierLeadRow("implementation"),
-            verifierLeadRow("code review"),
-          ],
+          calls: [verifierLeadCall(1500), verifierLeadCall(2500)],
+          agents: [{ id: "v", launchPrompt: "Read design/verifier.md" }],
           response: { basis: "claude-assistant-message" },
         }),
       },

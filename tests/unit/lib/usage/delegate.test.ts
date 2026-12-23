@@ -194,7 +194,7 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
     },
     {
       role: "subagent",
-      actor: path.normalize(nestedSubagent),
+      actor: "sub1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -746,7 +746,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
-      actor: path.normalize(childFile),
+      actor: "1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -792,7 +792,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
     {
       role: "subagent",
-      actor: path.normalize(childFile),
+      actor: "1",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,

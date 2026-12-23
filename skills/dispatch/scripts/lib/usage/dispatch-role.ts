@@ -38,20 +38,8 @@ export interface LaunchScope {
 }
 
 /** The launch records whose files the prompt names under the scope's session folder. */
-export const launchesIn = (
-  prompt: string,
-  scope:
-    | {
-        sessionName: string | undefined;
-        launches: readonly LaunchRecord[] | undefined;
-      }
-    | undefined
-) => {
-  if (
-    scope?.sessionName === undefined ||
-    scope.launches === undefined ||
-    scope.launches.length === 0
-  ) {
+export const launchesIn = (prompt: string, scope: LaunchScope | undefined) => {
+  if (scope === undefined || scope.launches.length === 0) {
     return [];
   }
 
@@ -70,25 +58,18 @@ export const launchesIn = (
 
 /**
  * Matches the role of a launch from the first prompt of an agent. The prompt names a brief or prompt
- * file as `<session folder>/<relative path>.md`; the session's own launch records and the `parent` session's
- * records (an increment's design session) both match, and one launch record of one role gives that role.
+ * file as `<session folder>/<relative path>.md`; the records of every scope match (the session's own, and
+ * those of an increment's design session), and one launch record of one role gives that role.
  * No record or two roles give `unknown`.
  */
 export const dispatchRoleOf = (
   prompt: string | undefined,
-  sessionName: string | undefined,
-  launches: readonly LaunchRecord[] | undefined,
-  parent?: LaunchScope
+  scopes: readonly (LaunchScope | undefined)[]
 ): DispatchRole => {
-  if (prompt === undefined) {
-    return "unknown";
-  }
-
   const roles = new Set(
-    [
-      ...launchesIn(prompt, { sessionName, launches }),
-      ...launchesIn(prompt, parent),
-    ].map((launch) => launch.role)
+    scopes.flatMap((scope) =>
+      launchesIn(prompt ?? "", scope).map((launch) => launch.role)
+    )
   );
 
   const [only] = roles;

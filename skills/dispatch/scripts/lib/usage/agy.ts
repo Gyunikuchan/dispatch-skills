@@ -5,28 +5,27 @@ import { types } from "node:util";
 import { hasText } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
-import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
+  MAX_DESCENDANTS,
   MAX_FILE_BYTES,
   count,
   counter,
   note,
   readErrorReason,
   readRoleTranscript,
+  recordTime,
   row,
-  stageAt,
   transcriptRows,
 } from "./read.ts";
 import type {
   Generation,
   HostNotes,
   HostRole,
-  HostStage,
   HostUsageAdapter,
   HostUsageFs,
-  HostUsageQuery,
-  HostUsageResult,
-  UsageRow,
+  ModelCall,
+  StoreQuery,
+  StoreRead,
 } from "./rows.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
@@ -65,25 +64,25 @@ const agyStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
 };
 
 /* oxlint-disable eslint/complexity -- Agy JSONL folding mirrors the on-disk transcript schema; refactor deferred to avoid behavior drift. */
-const collectAgyUsage: (
-  query: HostUsageQuery,
-  fsPort: HostUsageFs,
-  options?: { appDataDir?: string; rootRole?: "host" | "delegate" }
-) => HostUsageResult = (query, fsPort, options) => {
+const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   const notes: HostNotes = {};
-  const result: HostUsageResult = { rows: [], notes };
-  const rootRole = options?.rootRole ?? "host";
+  const calls: ModelCall[] = [];
+  const agents: NonNullable<StoreRead["agents"]> = [];
 
-  if (query.collectResponses) {
-    result.response = { basis: "agy-planner-response" };
-  }
+  const result: StoreRead = {
+    calls,
+    agents,
+    response: { basis: "agy-planner-response" },
+    notes,
+  };
 
   if (!ID_REGEX.test(query.sessionId)) {
     return { ...result, unavailable: "invalid host id" };
   }
 
-  const appData = options?.appDataDir;
-  const root = hasText(appData) ? appData : agyStoreRoot(query.home, query.env);
+  const root = hasText(query.appDataDir)
+    ? query.appDataDir
+    : agyStoreRoot(query.home, query.env);
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);
 
@@ -135,18 +134,14 @@ const collectAgyUsage: (
     return {
       ...result,
       unavailable: result.unavailable ?? "host id file missing",
-      ...(rootRole === "delegate" && {
-        generations: readGenerations(query.sessionId, "host").map(generationOf),
-      }),
+      generations: readGenerations(query.sessionId, "host").map(generationOf),
     };
   }
 
   const subagentFallbackModels = new Map<string, string>();
   const visited = new Set<string>();
-  const childSessionIds = new Set<string>();
   visited.add(query.sessionId);
-  let userTurns = 0;
-  const userTurnsByStage: Partial<Record<HostStage, number>> = {};
+  const userMessages: number[] = [];
 
   const getDescriptorChildren = (parentId: string) => {
     const subDir = path.join(conversationDir(root, parentId), "subagents");
@@ -238,16 +233,16 @@ const collectAgyUsage: (
     );
 
     if (text === undefined) {
-      if (rootRole === "delegate" && role === "host") {
+      if (role === "host") {
         result.generations = readGenerations(id, role).map(generationOf);
       }
 
-      return { steps: [], discoveredChildren };
+      return { discoveredChildren, launchPrompt: undefined };
     }
 
+    let launchPrompt: string | undefined;
     const steps: ParsedStep[] = [];
     const pendingInvokeModels: string[] = [];
-    let launchPrompt: string | undefined;
 
     for (const entry of transcriptRows(text)) {
       if (entry === undefined) {
@@ -259,7 +254,7 @@ const collectAgyUsage: (
         continue;
       }
 
-      const createdAt = entry["created_at"];
+      const time = recordTime(entry["created_at"]);
 
       // The launch prompt is the system message of step 0 only; a brief named at a later step is not matched.
       const systemContent = entry["content"];
@@ -275,38 +270,29 @@ const collectAgyUsage: (
       if (
         entry["type"] === "USER_INPUT" &&
         role === "host" &&
-        rootRole === "host" &&
         entry["source"] === "USER_EXPLICIT"
       ) {
-        const at =
-          typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-
-        if (Number.isFinite(at) && at >= query.startMs && at <= query.endMs) {
-          userTurns += 1;
-          const stage = stageAt(query.stages, at);
-          userTurnsByStage[stage] = (userTurnsByStage[stage] ?? 0) + 1;
+        if (time) {
+          userMessages.push(time.atMs);
         }
 
         continue;
       }
 
       if (entry["type"] === "PLANNER_RESPONSE") {
-        const at =
-          typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
-
         const stepIndex = entry["step_index"];
         const input = entry["input_tokens"];
         const output = entry["output_tokens"];
         const cacheRead = entry["cache_read_tokens"];
         const rawCalls = entry["tool_calls"];
 
-        const calls: readonly unknown[] = Array.isArray(rawCalls)
+        const toolCalls: readonly unknown[] = Array.isArray(rawCalls)
           ? rawCalls
           : [];
 
         if (
           !counter(stepIndex) ||
-          !Number.isFinite(at) ||
+          !time ||
           !counter(input) ||
           !counter(output) ||
           (cacheRead !== undefined && !counter(cacheRead))
@@ -317,12 +303,10 @@ const collectAgyUsage: (
 
         const parsed: ParsedStep = {
           step_index: stepIndex,
-          atMs: at,
-          ...(typeof createdAt === "string" &&
-            !/\.\d+/u.test(createdAt) && { wholeSecond: true as const }),
+          time,
           input_tokens: input,
           output_tokens: output,
-          toolCalls: calls.length,
+          toolCalls: toolCalls.length,
         };
 
         if (cacheRead !== undefined) {
@@ -331,7 +315,7 @@ const collectAgyUsage: (
 
         steps.push(parsed);
 
-        for (const rawCall of calls) {
+        for (const rawCall of toolCalls) {
           const call = row(rawCall);
 
           if (call?.["name"] === "invoke_subagent") {
@@ -380,7 +364,7 @@ const collectAgyUsage: (
 
     const rows = readGenerations(id, role);
 
-    if (rootRole === "delegate" && role === "host") {
+    if (role === "host") {
       result.generations = rows.map(generationOf);
     }
 
@@ -435,102 +419,46 @@ const collectAgyUsage: (
       if (matched.size < steps.length || rows.length !== steps.length) {
         note(notes, role, "unparsed lines");
       }
-    } else if (
-      rootRole === "delegate" &&
-      steps.length > 0 &&
-      notes[role]?.["read budget reached"] === undefined &&
-      notes[role]?.["unreadable files"] === undefined
-    ) {
-      note(notes, role, "unreadable files");
     }
 
-    let inWindowCount = 0;
     const seenSteps = new Set<number>();
 
-    for (const [i, s] of steps.entries()) {
-      const repeated = seenSteps.has(s.step_index);
-      seenSteps.add(s.step_index);
+    for (const [i, step] of steps.entries()) {
+      const repeated = seenSteps.has(step.step_index);
+      seenSteps.add(step.step_index);
+      const generation = matched.get(i);
 
-      if (!(s.atMs >= query.startMs && s.atMs <= query.endMs)) {
-        continue;
-      }
-
-      inWindowCount += 1;
-      let model: string;
-      let effort: string | null;
-      let reasoning: number | undefined;
-
-      const r = matched.get(i);
-
-      if (r && r.model !== null) {
-        const {
-          model: foundModel,
-          effort: foundEffort,
-          reasoning: foundReasoning,
-        } = r;
-
-        model = foundModel;
-        effort = foundEffort;
-        reasoning = foundReasoning;
-      } else {
-        model = fallbackModel;
-        effort = null;
-        reasoning = undefined;
-      }
-
-      const hostRow: UsageRow & { stage: HostStage } = {
-        stage: stageAt(query.stages, s.atMs),
-        role: role === "host" ? rootRole : role,
-        model,
-        effort,
+      calls.push({
+        role,
+        ...(hasText(generation?.model)
+          ? {
+              model: generation.model,
+              effort: generation.effort,
+              ...(generation.reasoning !== undefined && {
+                reasoning: generation.reasoning,
+              }),
+            }
+          : { model: fallbackModel, effort: null, modelAssumed: true }),
         depth,
-        atMs: s.atMs,
-        ...(s.wholeSecond && { wholeSecond: true as const }),
+        ...step.time,
         reasoningInOutput: REASONING_IN_OUTPUT,
         ...(repeated
-          ? { skipResponse: true as const }
+          ? { skipResponse: true }
           : {
               turns: 1,
-              toolCalls: s.toolCalls,
-              toolTurns: s.toolCalls > 0 ? 1 : 0,
+              toolCalls: step.toolCalls,
+              toolTurns: step.toolCalls > 0 ? 1 : 0,
             }),
-        input: s.input_tokens,
-        output: s.output_tokens,
-      };
-
-      if (role === "subagent") {
-        hostRow.dispatchRole = dispatchRoleOf(
-          launchPrompt,
-          query.sessionName,
-          query.launches,
-          query.parentLaunches
-        );
-      }
-
-      if (s.cache_read_tokens !== undefined) {
-        hostRow.cacheRead = s.cache_read_tokens;
-      }
-
-      if (reasoning !== undefined && counter(reasoning)) {
-        hostRow.reasoning = reasoning;
-      }
-
-      if (result.response) {
-        hostRow.responseActor = id;
-
-        if (repeated) {
-          result.response.limited = true;
-        }
-      }
-
-      result.rows.push(hostRow);
+        input: step.input_tokens,
+        output: step.output_tokens,
+        ...(step.cache_read_tokens !== undefined && {
+          cacheRead: step.cache_read_tokens,
+        }),
+        responseActor: id,
+      });
     }
 
-    if (role === "host" && !inWindowCount && !result.unavailable) {
-      result.unavailable = "no usage records";
-    }
-
-    return { steps, discoveredChildren };
+    return { discoveredChildren, launchPrompt };
   };
 
   const { hostModel } = query;
@@ -554,14 +482,7 @@ const collectAgyUsage: (
     return result;
   }
 
-  if (
-    rootRole === "host" &&
-    !result.unavailable &&
-    !Object.keys(notes.host ?? {}).length
-  ) {
-    result.userTurns = userTurns;
-    result.userTurnsByStage = userTurnsByStage;
-  }
+  result.userMessages = userMessages;
 
   // Each level takes the unvisited children, sorted, and marks them visited.
   const unvisitedSorted = (candidates: readonly string[]) => {
@@ -613,7 +534,7 @@ const collectAgyUsage: (
         continue;
       }
 
-      if (liveCount < 256) {
+      if (liveCount < MAX_DESCENDANTS) {
         liveCount += 1;
         eligibleThisLevel.push(childId);
       } else {
@@ -641,7 +562,7 @@ const collectAgyUsage: (
         break;
       }
 
-      childSessionIds.add(childId);
+      agents.push({ id: childId, launchPrompt: childRes.launchPrompt });
 
       candidates.push(
         ...getDescriptorChildren(childId),
@@ -655,10 +576,6 @@ const collectAgyUsage: (
 
   if (excess > 0) {
     note(notes, "subagent", "too many candidates", excess);
-  }
-
-  if (childSessionIds.size > 0) {
-    result.childSessionIds = [...childSessionIds];
   }
 
   return result;
@@ -913,8 +830,7 @@ const generationOf = ({
 
 interface ParsedStep {
   step_index: number;
-  atMs: number;
-  wholeSecond?: true;
+  time: { atMs: number; wholeSecond?: true };
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens?: number;
@@ -923,20 +839,7 @@ interface ParsedStep {
 
 export const agy: HostUsageAdapter = {
   storeRoot: agyStoreRoot,
-  read(query, fsPort, delegate) {
-    return collectAgyUsage(
-      query,
-      fsPort,
-      delegate
-        ? {
-            rootRole: "delegate",
-            ...(hasText(delegate.appDataDir) && {
-              appDataDir: delegate.appDataDir,
-            }),
-          }
-        : undefined
-    );
-  },
+  read: readAgyStore,
 };
 
 interface AgyTurnMetadata {
