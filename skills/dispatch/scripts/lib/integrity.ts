@@ -128,11 +128,7 @@ export const checkIntegrity = (skillDir: string) => {
     return { status: "drift", violations: [MANIFEST_NAME] };
   }
 
-  if (
-    typeof manifest !== "object" ||
-    manifest === null ||
-    Array.isArray(manifest)
-  ) {
+  if (!isRecord(manifest)) {
     return { status: "drift", violations: [MANIFEST_NAME] };
   }
 
