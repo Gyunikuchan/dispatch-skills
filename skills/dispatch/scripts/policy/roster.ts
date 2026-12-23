@@ -297,16 +297,22 @@ const identify = (
   return [targets.map(slot(false)), reserves.map(slot(true))];
 };
 
-/** The platforms whose reasoning voices launch as native subagents first and take the CLI after a failure: the host, unless it is native-only. */
-export const nativeFirstOf = (
-  reasoning: PlatformMap<ReasoningEntry>,
-  orchestrator: Orchestrator | null
-) => {
-  const host = orchestrator?.platform;
+/** Whether `platform` is the host's own, so a native subagent answers its slots. */
+export const hostOwns = (
+  host: Pick<Orchestrator, "platform"> | null,
+  platform: string
+) => platform === host?.platform;
 
-  return host !== undefined && reasoning[host]?.nativeSubagentsOnly === false
-    ? [host]
-    : [];
+/** How `slot` launches: a native-only slot has no CLI, and the host answers its own platform's slots with a native subagent before any CLI. */
+export const slotRoute = (
+  slot: Pick<RosterSlot, "platform" | "native">,
+  host: Pick<Orchestrator, "platform"> | null
+) => {
+  if (slot.native) {
+    return "native-only";
+  }
+
+  return hostOwns(host, slot.platform) ? "native-first" : "cli";
 };
 
 const pinnedBreadth = (pins: Pins | null) => {

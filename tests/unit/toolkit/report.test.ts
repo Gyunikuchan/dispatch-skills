@@ -1754,6 +1754,14 @@ for (const roundKind of [
           responder: { slot: "codex[1]" },
         });
         assert.equal(await status(), "re-reviewed");
+
+        // A reviewed commit that Git pruned proves no review, and the report still renders.
+        const git = f.deps.run;
+        f.deps.run = async (argv, options) =>
+          argv[1] === "merge-base"
+            ? { exit: 128, stdout: "", stderr: "fatal: Not a valid commit" }
+            : await git(argv, options);
+        assert.equal(await status(), "not verified");
       }
     } finally {
       f.cleanup();

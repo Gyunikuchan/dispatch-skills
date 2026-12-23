@@ -9,25 +9,16 @@ import { describe, test } from "node:test";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  EmptyOutputKey,
-  QuotaKey,
-} from "../../skills/dispatch/scripts/lib/quota-record.ts";
-import {
-  publishQuotaFailure,
-  readEmptyOutputBreaker,
-  readQuotaState,
-} from "../../skills/dispatch/scripts/lib/quota-store.ts";
+import type { QuotaKey } from "../../skills/dispatch/scripts/lib/quota-record.ts";
+import { quotaStore } from "../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   listDocs,
   readDb,
 } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
-import {
-  H,
-  quotaSnapshot,
-} from "../../skills/dispatch/scripts/policy/quota.ts";
-import { defined, flag, narrow, text, withFields } from "../helpers/guards.ts";
+import { quotaBucket } from "../../skills/dispatch/scripts/policy/quota.ts";
+import { cliHealth } from "../../skills/dispatch/scripts/toolkit/cli-health.ts";
+import { flag, narrow, numeric, text, withFields } from "../helpers/guards.ts";
 
 const execute = async (
   file: string,
@@ -86,7 +77,8 @@ const jsonKey = (value: QuotaKey): JsonValue => ({
   mode: value.mode,
 });
 
-const now = 100 * H + 100;
+const HOUR = 3_600_000;
+const now = 100 * HOUR + 100;
 
 const quotaPrefix = `.state/quota/${crypto
   .createHash("sha256")
@@ -98,8 +90,8 @@ const storeUrl = new URL(
   import.meta.url
 ).href;
 
-const policyUrl = new URL(
-  "../../skills/dispatch/scripts/policy/quota.ts",
+const healthUrl = new URL(
+  "../../skills/dispatch/scripts/toolkit/cli-health.ts",
   import.meta.url
 ).href;
 
@@ -117,24 +109,13 @@ const setup = () => {
     now: new Date("2026-10-19T00:00:00Z"),
   }).path;
 
-  const options = { sessionDir, repositoryRoot: repo, bucketWidth: H };
+  const store = quotaStore(sessionDir, repo);
 
-  const capture = (keys: QuotaKey[] = [key], clock = now) => {
-    const state = readQuotaState(options, keys, clock);
+  const cooling = (clock: number) => cliHealth(store).quotaCooling(key, clock);
 
-    return {
-      ...state,
-      snapshot: quotaSnapshot(
-        keys,
-        state.generations,
-        state.observations,
-        clock
-      ),
-    };
-  };
-
+  /** Runs `body` in its own process, where `store` is this session's store and `x` is `value`. */
   const subprocess = async (body: string, value: JsonValue) => {
-    const script = `import * as store from ${JSON.stringify(storeUrl)}; import * as policy from ${JSON.stringify(policyUrl)}; const x=JSON.parse(process.argv[1]); ${body}`;
+    const script = `import { quotaStore } from ${JSON.stringify(storeUrl)}; import { cliHealth } from ${JSON.stringify(healthUrl)}; const store=quotaStore(${JSON.stringify(sessionDir)}, ${JSON.stringify(repo)}); const x=JSON.parse(process.argv[1]); ${body}`;
 
     const result = await execute(
       process.execPath,
@@ -177,9 +158,8 @@ const setup = () => {
 
   return {
     repo,
-    sessionDir,
-    options,
-    capture,
+    store,
+    cooling,
     subprocess,
     quotaRows,
     assertNoQuotaFolder,
@@ -192,19 +172,17 @@ describe("quota state survives sessions and reprobe races", () => {
     const f = setup();
 
     try {
-      const { generation } = defined(f.capture().generations[0], "generation");
-
       assert.equal(
-        publishQuotaFailure(f.options, key, generation, now).published,
+        f.store.observe(f.store.generation(key), quotaBucket(now), now),
         true
       );
 
       const state = await f.subprocess(
-        "const s=store.readQuotaState(x.options,[x.key],x.now); console.log(JSON.stringify(policy.quotaSnapshot([x.key],s.generations,s.observations,x.now).decisions[0]));",
-        { options: f.options, key: jsonKey(key), now: now + 1 }
+        "console.log(JSON.stringify({cooling: cliHealth(store).quotaCooling(x.key,x.now)}));",
+        { key: jsonKey(key), now: now + 1 }
       );
 
-      assert.equal(narrow(state, withFields({ skipped: flag })).skipped, true);
+      assert.equal(narrow(state, withFields({ cooling: flag })).cooling, true);
 
       const other = initSession({
         repositoryRoot: f.repo,
@@ -214,15 +192,10 @@ describe("quota state survives sessions and reprobe races", () => {
       }).path;
 
       assert.equal(
-        readQuotaState({ ...f.options, sessionDir: other }, [key], now + 1)
-          .observations.length,
-        0
-      );
-      assert.equal(
-        defined(f.capture([key], now + H).snapshot.decisions[0], "decision")
-          .skipped,
+        cliHealth(quotaStore(other, f.repo)).quotaCooling(key, now + 1),
         false
       );
+      assert.equal(f.cooling(now + HOUR), false);
 
       const records = f
         .quotaRows(quotaPrefix)
@@ -241,57 +214,37 @@ describe("quota state survives sessions and reprobe races", () => {
     const f = setup();
 
     try {
-      const { generation: old } = defined(
-        f.capture().generations[0],
-        "generation"
-      );
+      const old = f.store.generation(key);
 
-      publishQuotaFailure(f.options, key, old, now);
+      f.store.observe(old, quotaBucket(now), now);
 
       const results = await Promise.all(
         [1, 2].map(
           async () =>
             await f.subprocess(
-              "console.log(JSON.stringify(store.reprobeQuota(x.options,x.key)));",
-              {
-                options: f.options,
-                key: jsonKey(key),
-              }
+              "console.log(JSON.stringify(store.renewGeneration(x.key)));",
+              { key: jsonKey(key) }
             )
         )
       );
 
-      const { generation: active } = defined(
-        f.capture().generations[0],
-        "generation"
-      );
+      const active = f.store.generation(key);
 
       assert.ok(
         results.some(
           (result) =>
             narrow(result, withFields({ generation: text })).generation ===
-            active
+            active.generation
         )
       );
-      assert.notEqual(active, old);
+      assert.notEqual(active.generation, old.generation);
+      f.store.observe(old, quotaBucket(now + 1), now + 1);
+      assert.equal(f.cooling(now + 1), false);
       assert.equal(
-        publishQuotaFailure(f.options, key, old, now + 1).warning,
-        undefined
-      );
-      assert.equal(
-        defined(f.capture([key], now + 1).snapshot.decisions[0], "decision")
-          .skipped,
-        false
-      );
-      assert.equal(
-        publishQuotaFailure(f.options, key, active, now + 2).published,
+        f.store.observe(active, quotaBucket(now + 2), now + 2),
         true
       );
-      assert.equal(
-        defined(f.capture([key], now + 2).snapshot.decisions[0], "decision")
-          .skipped,
-        true
-      );
+      assert.equal(f.cooling(now + 2), true);
     } finally {
       f.cleanup();
     }
@@ -299,38 +252,32 @@ describe("quota state survives sessions and reprobe races", () => {
 });
 
 describe("empty-output breaker allocates sequences across processes", () => {
-  const target: EmptyOutputKey = { platform: "codex", model: "m" };
+  const target = { platform: "codex", model: "m" };
 
   test("failures from concurrent processes publish distinct sequence records", async () => {
     const f = setup();
 
     try {
-      const publish =
-        "console.log(JSON.stringify(store.recordEmptyOutputFailure(x.options,x.key,x.now)));";
-
       const published = await Promise.all(
         Array.from(
           { length: 4 },
           async () =>
-            await f.subprocess(publish, {
-              options: f.options,
-              key: { platform: target.platform, model: target.model },
-              now,
-            })
+            await f.subprocess(
+              'console.log(JSON.stringify(store.appendEmptyOutput(x.key,"empty-output-failure",x.now)));',
+              { key: target, now }
+            )
         )
       );
 
-      assert.equal(
-        published.every(
-          (result) => narrow(result, withFields({ published: flag })).published
-        ),
-        true
-      );
       assert.deepEqual(
-        readEmptyOutputBreaker(f.options, target)
-          .records.map((row) => row.seq)
+        published
+          .map((row) => narrow(row, withFields({ seq: numeric })).seq)
           .toSorted((a, b) => a - b),
         [1, 2, 3, 4]
+      );
+      assert.deepEqual(
+        f.store.emptyOutputs(target).map((row) => row?.seq),
+        [4, 3, 2, 1]
       );
       f.assertNoQuotaFolder();
     } finally {

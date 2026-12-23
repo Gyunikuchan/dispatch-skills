@@ -895,22 +895,6 @@ const MAX_LAUNCHES = 256;
 const dispatchRoleValue = (value: unknown) =>
   DISPATCH_ROLE_VALUES.find((x) => x === value);
 
-const modelsOf = (value: unknown) => {
-  const entries: [string, unknown][] = record(value)
-    ? Object.entries(value)
-    : [];
-
-  const models = Object.fromEntries(
-    entries.flatMap(([key, entry]) => {
-      const usage = counters(entry);
-
-      return usage === undefined ? [] : [[key, usage] as const];
-    })
-  );
-
-  return Object.keys(models).length > 0 ? boundModels(models) : undefined;
-};
-
 const launchesOf = (value: unknown): LaunchRecord[] | undefined => {
   if (!Array.isArray(value)) {
     return undefined;
@@ -1002,7 +986,10 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
         coverage,
         ...opt("agent", agent),
         ...opt("dispatchRole", dispatchRoleValue(item["dispatchRole"])),
-        ...opt("models", delegate ? undefined : modelsOf(item["models"])),
+        ...opt(
+          "models",
+          delegate ? undefined : keyedModels(item["models"], (usage) => usage)
+        ),
         ...opt("observed", observed),
         ...opt(
           "uncachedInput",

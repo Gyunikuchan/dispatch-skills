@@ -23,7 +23,7 @@ import type {
   RoundCause,
   StepBack,
 } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { headOf } from "./review-state.ts";

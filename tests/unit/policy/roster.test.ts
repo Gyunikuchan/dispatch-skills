@@ -10,7 +10,7 @@ import type {
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   codeReviewRequired,
-  nativeFirstOf,
+  slotRoute,
   parsePins,
   planApprovalRequired,
   resolveLevel,
@@ -347,19 +347,23 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
 // SECTION: Native-first route
 
-test("native-first covers the configured host unless it is native-only", () => {
-  const targets = [{ low: { model: "m" } }];
-  const host = { platform: "claude" } as const;
-  const both = configured({ claude: { targets }, codex: { targets } });
-
-  const nativeOnly = configured({
-    claude: { nativeSubagentsOnly: true, targets },
-  });
-
-  assert.deepEqual(nativeFirstOf(both, host), ["claude"]);
-  assert.deepEqual(nativeFirstOf(both, null), []);
-  assert.deepEqual(nativeFirstOf(configured({ codex: { targets } }), host), []);
-  assert.deepEqual(nativeFirstOf(nativeOnly, host), []);
+test("a slot routes by its native mark, then by whether the host owns its platform", () => {
+  for (const [platform, native, host, expected] of [
+    ["claude", false, "claude", "native-first"],
+    ["codex", false, "claude", "cli"],
+    ["claude", false, null, "cli"],
+    ["claude", true, "claude", "native-only"],
+    ["copilot", true, "claude", "native-only"],
+  ] as const) {
+    assert.equal(
+      slotRoute(
+        { platform, native },
+        host === null ? null : { platform: host }
+      ),
+      expected,
+      `${platform} native=${String(native)} host=${String(host)}`
+    );
+  }
 });
 
 // SECTION: Underfill

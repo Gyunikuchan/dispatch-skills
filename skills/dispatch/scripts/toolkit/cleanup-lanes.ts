@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isCount, isNonBlank, isRecord } from "../lib/json.ts";
-import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { isGitObjectId } from "./domain/ids.ts";
@@ -261,7 +261,7 @@ const readManifest = (session: string): LaneManifest | null => {
 };
 
 export const writeLaneManifest = (session: string, manifest: LaneManifest) => {
-  writeAtomic(manifestFile(session), `${JSON.stringify(manifest)}\n`);
+  writeJsonAtomic(manifestFile(session), manifest);
 };
 
 /** Removes the whole cleanup folder, reports included, so a new plan never meets an old report. */

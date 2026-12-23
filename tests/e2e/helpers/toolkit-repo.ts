@@ -802,6 +802,12 @@ export const captureIntegrationReview = (
       slot: "reviewer",
       state: "done",
       text: '{"status":"CLEAN","findings":[]}',
+      responder: {
+        slot: "reviewer",
+        platform: "codex",
+        model: null,
+        native: false,
+      },
     })
   );
   fs.writeFileSync(

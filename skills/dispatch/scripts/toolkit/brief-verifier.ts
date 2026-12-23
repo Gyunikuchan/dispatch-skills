@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
+import { isPositiveInteger } from "../lib/json.ts";
 import {
   briefQuality,
   briefShortPath,
@@ -68,9 +69,7 @@ const CYCLE = {
   accepts:
     "a positive integer or a digit string without leading zeros is required",
   read: (value: unknown) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 1
-      ? String(value)
-      : TEXT.read(value),
+    isPositiveInteger(value) ? String(value) : TEXT.read(value),
 };
 
 const VERIFIER_FIELDS = [

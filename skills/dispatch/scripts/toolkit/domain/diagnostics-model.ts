@@ -1,4 +1,4 @@
-import { FAILURE_CLASSES } from "../../lib/failure-class.ts";
+import { isFailureClass } from "../../lib/failure-class.ts";
 import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
@@ -1800,8 +1800,6 @@ const noLabelCountOf = (unlabelled: {
         unmeasured: unlabelled.unmeasured,
       };
 
-const failureCauses: ReadonlySet<string> = new Set(FAILURE_CLASSES);
-
 const attemptCauseOf = (
   attempt: InvocationFacts,
   prior: InvocationFacts | undefined
@@ -1824,7 +1822,7 @@ const attemptCauseOf = (
 
     let cause = "unknown cause";
 
-    if (outcome !== undefined && outcome !== "" && failureCauses.has(outcome)) {
+    if (isFailureClass(outcome)) {
       cause = outcome;
     } else if (validation) {
       cause = "validation";

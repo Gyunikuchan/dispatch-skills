@@ -1,12 +1,11 @@
 import { escalationReview } from "./domain/ids.ts";
 import type { StepBack } from "./domain/types.ts";
-import type { BlockedAttempt } from "./fanout.ts";
-import { slotFile } from "./fanout/state.ts";
+import type { BlockedAttempt } from "./fanout/store.ts";
+import { isSlotOutcome, slotFile } from "./fanout/store.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import {
-  isSlotOutcome,
   readRound,
   readStoredAs,
   reviewGenerationDirectory,
