@@ -8,6 +8,7 @@ import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { listOf, narrow, text, withFields } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const SPECIAL = "src/fïle.ts";
@@ -44,7 +45,7 @@ const candidate = async (
     undefined,
     true,
     undefined,
-    { handler: submit }
+    { handler: taskStep(submit) }
   );
 
   assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
@@ -68,7 +69,7 @@ const integrateStep = async (
     hook,
     true,
     undefined,
-    { handler: integrate }
+    { handler: taskStep(integrate) }
   );
 
 const crash = (point: string) => (at: string) => {

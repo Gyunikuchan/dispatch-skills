@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
+  lastSeq,
   listDocs,
   putDoc,
   readDb,
@@ -26,29 +27,28 @@ import type {
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
+import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import {
+  fallbackNote,
+  resolveLaunch,
+  parsePinsFlag,
+  underfillNote,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import {
   cliWaveState,
-  fallbackNote,
-  fanOut,
-  fanOutComplete,
-  parsePinsFlag,
-  resolveSlots,
-  underfillNote,
-} from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+  fallbacksOf,
+  readState,
+  sessionOf,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type {
   SlotOutcome,
   Validation,
-} from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import {
-  fallbacksOf,
-  sessionOf,
-} from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
-import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
+  FanOutInput,
+} from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
   defined,
-  flag,
   narrow,
   numeric,
   optional,
@@ -56,7 +56,7 @@ import {
   text as stringField,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { coolQuota, reviewLaunch, sessionFixture } from "./helpers/session.ts";
 
 /** Rows of one docs store under `prefix` in the fixture session's database. */
 const docRows = (
@@ -64,6 +64,17 @@ const docRows = (
   store: DocStore,
   prefix = ".state/quota/"
 ) => readDb(f.session, (db) => listDocs(db, store, prefix));
+
+/** The roster a launch of `kind` resolves; only a delegate's overrides shape it. */
+const rosterOf = (
+  f: ReturnType<typeof sessionFixture>,
+  kind: Parameters<typeof resolveLaunch>[1],
+  values: Parameters<typeof resolveLaunch>[0] = {},
+  level: Parameters<typeof resolveLaunch>[2] = "medium"
+) =>
+  resolveLaunch(values, kind, level, f.deps, {
+    overridesShapeRoster: kind === "delegate",
+  }).roster;
 
 /** Cooldown observation rows: every quota row except the generation markers. */
 const observationRows = (f: { session: string }) =>
@@ -105,17 +116,27 @@ const slot = (
   native,
 });
 
+/** Collects the slots whose failure a call saves. */
+const recordFailures = (f: ReturnType<typeof sessionFixture>) => {
+  const failed: string[] = [];
+
+  f.deps.diagnostics = (event) => {
+    if (
+      event.kind === "slot" &&
+      event.state === "failed" &&
+      event.replay !== true
+    ) {
+      failed.push(event.slot);
+    }
+  };
+
+  return failed;
+};
+
 const validate = (text: string) =>
   text.trim()
     ? { ok: true as const, text: text.trim() }
     : { ok: false as const, cls: "empty-output" as const, reason: "empty" };
-
-const quota = {
-  schemaVersion: 1 as const,
-  policyVersion: 1 as const,
-  decidedAt: 0,
-  decisions: [],
-};
 
 const gate = () => {
   let resolve!: () => void;
@@ -189,19 +210,17 @@ test("Copilot native effort follows physical launches and saved replay", async (
         slots: [target],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: nativeOnly ? [] : ["copilot"],
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const first = await fanOutComplete(input, f.deps);
+      const first = await fanOut(input, f.deps);
       const pending = first.find((r) => r.state === "native");
       assert.ok(pending?.state === "native");
       fs.writeFileSync(pending.replyPath, "answer");
       events.length = 0;
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await fanOutComplete(
+      await fanOut(
         {
           ...input,
           slots: [{ ...target, model: "changed-model", effort: "low" }],
@@ -209,7 +228,7 @@ test("Copilot native effort follows physical launches and saved replay", async (
         f.deps
       );
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await fanOutComplete(
+      await fanOut(
         {
           ...input,
           slots: [{ ...target, model: "changed-model", effort: "low" }],
@@ -254,24 +273,22 @@ test("Copilot native effort follows physical launches and saved replay", async (
       slots: [target, reserve],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["copilot"],
     };
 
-    const first = await fanOutComplete(input, f.deps);
+    const first = await fanOut(input, f.deps);
     const native = first.find((r) => r.state === "native");
     assert.ok(native?.state === "native");
     fs.writeFileSync(native.replyPath, "answer");
     events.length = 0;
-    await fanOutComplete(
+    await fanOut(
       {
         ...input,
         slots: [target, { ...reserve, model: "changed", effort: "low" }],
       },
       f.deps
     );
-    await fanOutComplete(
+    await fanOut(
       {
         ...input,
         slots: [target, { ...reserve, model: "changed", effort: "low" }],
@@ -323,7 +340,7 @@ test("rejected MUST validation retains logical source across direct reserve nati
     ];
 
     const first = await fanOut(
-      { dir, slots, prompt: "confirm", validate: check, quota },
+      { dir, slots, prompt: "confirm", validate: check },
       f.deps
     );
 
@@ -338,7 +355,7 @@ test("rejected MUST validation retains logical source across direct reserve nati
     fs.writeFileSync(native.replyPath, "native");
 
     const second = await fanOut(
-      { dir, slots, prompt: "confirm", validate: check, quota },
+      { dir, slots, prompt: "confirm", validate: check },
       f.deps
     );
 
@@ -371,7 +388,6 @@ test("diagnostics retain terminal routing and unlaunched failure classes", async
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -403,7 +419,6 @@ test("diagnostics retain terminal routing and unlaunched failure classes", async
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -465,7 +480,6 @@ test("fan-out launches concurrent slots in roster order and persists before hook
           slots: [slot("claude"), slot("agy"), slot("codex")],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       ),
@@ -485,7 +499,6 @@ test("fan-out launches concurrent slots in roster order and persists before hook
         slots: [slot("claude"), slot("agy"), slot("codex")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -572,7 +585,6 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
         slots: [slot("agy")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -624,8 +636,6 @@ test("fallbacks name each failed CLI model and the voice that took its slot", as
           ],
           prompt: "question",
           validate,
-          quota,
-          nativeFirstPlatforms: ["copilot"],
         },
         f.deps
       );
@@ -690,7 +700,7 @@ test("fallbacks name only the models that failed before the answering one", asyn
     };
 
     const [outcome] = await fanOut(
-      { dir, slots, prompt: "question", validate, quota },
+      { dir, slots, prompt: "question", validate },
       f.deps
     );
 
@@ -756,7 +766,6 @@ test("an open empty-output breaker reports only the model that tripped it", asyn
           slots: [slot("codex", models), reserve],
           prompt: "q",
           validate,
-          quota,
         },
         f.deps
       );
@@ -843,7 +852,6 @@ test("a fault in the fallback record never fails the voice or the report", async
         slots: [slot("claude", ["bad", "good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -870,12 +878,12 @@ test("fan-out reruns failed slots and only missing crash outcomes", async () => 
       cls: "auth",
       detail: "failed",
     });
-    await fanOut({ dir, slots, prompt: "question", validate, quota }, f.deps);
+    await fanOut({ dir, slots, prompt: "question", validate }, f.deps);
     f.launches.length = 0;
     f.script("codex", "good", "three");
 
     const fanOutResult2 = await fanOut(
-      { dir, slots, prompt: "question", validate, quota },
+      { dir, slots, prompt: "question", validate },
       f.deps
     );
 
@@ -889,7 +897,7 @@ test("fan-out reruns failed slots and only missing crash outcomes", async () => 
     );
     fs.unlinkSync(path.join(dir, "slots", "codex[0].json"));
     f.launches.length = 0;
-    await fanOut({ dir, slots, prompt: "question", validate, quota }, f.deps);
+    await fanOut({ dir, slots, prompt: "question", validate }, f.deps);
     assert.deepEqual(
       f.launches.map((x) => x.platform),
       ["codex"]
@@ -919,7 +927,7 @@ test("fan-out native-only roster remains available on its host", () => {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "codex" };
     f.deps.liveness = { codex: false };
-    const roster = resolveSlots("plan", "medium", f.deps);
+    const roster = rosterOf(f, "plan");
     assert.equal(roster.rounds, 2);
     assert.equal(roster.targets.length, 1);
     assert.equal(defined(roster.targets[0]).native, true);
@@ -928,7 +936,7 @@ test("fan-out native-only roster remains available on its host", () => {
   }
 });
 
-test("resolveSlots staffs one round for a partial code-review block and for a zero entry at another level", () => {
+test("resolveLaunch staffs one round for a partial code-review block and for a zero entry at another level", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -945,7 +953,7 @@ test("resolveSlots staffs one round for a partial code-review block and for a ze
           phases: { "code-review": review },
         })
       );
-      const roster = resolveSlots("code", level, f.deps);
+      const roster = rosterOf(f, "code", {}, level);
 
       return [roster.rounds, roster.targets.length];
     };
@@ -965,7 +973,7 @@ test("resolveSlots staffs one round for a partial code-review block and for a ze
   }
 });
 
-test("resolveSlots for delegate ignores phases and forwards model and effort overrides", () => {
+test("resolveLaunch for delegate ignores phases and forwards model and effort overrides", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -989,9 +997,9 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
     );
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "opencode" };
-    assert.equal(resolveSlots("plan", "medium", f.deps).targets.length, 0);
+    assert.equal(rosterOf(f, "plan").targets.length, 0);
 
-    const plain = resolveSlots("delegate", "medium", f.deps);
+    const plain = rosterOf(f, "delegate");
     assert.equal(plain.rounds, 1);
     assert.deepEqual(
       [...plain.targets, ...plain.reserves].map((s) => [s.model, s.effort]),
@@ -1001,7 +1009,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
       ]
     );
 
-    const overridden = resolveSlots("delegate", "medium", f.deps, null, {
+    const overridden = rosterOf(f, "delegate", {
       model: "m",
       effort: "low",
     });
@@ -1019,7 +1027,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
   }
 });
 
-test("resolveSlots applies pins and maps invalid pin errors to invalid-input", () => {
+test("resolveLaunch applies pins and maps invalid pin errors to invalid-input", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1042,23 +1050,12 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
     f.deps.orchestrator = { platform: "opencode" };
     f.deps.liveness = { claude: true, codex: true, agy: true };
     assert.equal(parsePinsFlag(undefined), null);
-    assert.equal(
-      resolveSlots("plan", "medium", f.deps, parsePinsFlag("(all)")).targets
-        .length,
-      3
-    );
-    assert.equal(
-      resolveSlots("plan", "medium", f.deps, parsePinsFlag("(2)")).targets
-        .length,
-      2
-    );
+    assert.equal(rosterOf(f, "plan", { pins: "(all)" }).targets.length, 3);
+    assert.equal(rosterOf(f, "plan", { pins: "(2)" }).targets.length, 2);
     assert.deepEqual(
-      resolveSlots(
-        "plan",
-        "medium",
-        f.deps,
-        parsePinsFlag("(codex,agy)")
-      ).targets.map((s) => s.platform),
+      rosterOf(f, "plan", { pins: "(codex,agy)" }).targets.map(
+        (s) => s.platform
+      ),
       ["codex", "agy"]
     );
     assert.throws(
@@ -1067,7 +1064,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
     assert.throws(
-      () => resolveSlots("plan", "medium", f.deps, parsePinsFlag("(unknown)")),
+      () => rosterOf(f, "plan", { pins: "(unknown)" }),
       (e: unknown) =>
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
     );
@@ -1076,7 +1073,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
       JSON.stringify({ reasoning: [] })
     );
     assert.throws(
-      () => resolveSlots("delegate", "medium", f.deps),
+      () => rosterOf(f, "delegate"),
       (e: unknown) =>
         e instanceof ToolError &&
         e.exit === 1 &&
@@ -1116,7 +1113,6 @@ test("voice deadline: targets share the wave budget across validation retries", 
         slots: [slot("claude", ["bad", "good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1194,7 +1190,6 @@ test("a report retry after a mistyped confirmation ID carries the expected and u
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1273,7 +1268,6 @@ test("no-report resume retries the session report and defers other verdicts", as
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1357,7 +1351,6 @@ test("no-report resume retries the session report and defers other verdicts", as
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1414,7 +1407,6 @@ for (const item of [
           slots: [slot("claude")],
           prompt: "question",
           validate: check,
-          quota,
         },
         f.deps
       );
@@ -1497,7 +1489,6 @@ test("the no-report resume limit resets for the next model", async () => {
         slots: [slot("claude", ["first", "second"])],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1549,7 +1540,6 @@ test("no-report resume starts no launch after the voice deadline", async () => {
         slots: [slot("claude", ["first", "second"])],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1599,7 +1589,6 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
         slots: [slot("claude"), slot("copilot", "good", true)],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1649,7 +1638,6 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
         slots: [slot("claude", ["slow", "good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1700,7 +1688,6 @@ test("voice deadline: a reserve started at minute 20 gets a fresh budget", async
         slots: [slot("claude"), slot("copilot", "good", true)],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1728,8 +1715,6 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
         slots: [slot("claude"), slot("copilot", "good", true)],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -1799,19 +1784,21 @@ test("diagnostics observe validation routing and native replay without changing 
     const slots = [slot("claude", "good", false, true)];
 
     const pending = await fanOut(
-      { dir, slots, prompt: "question", validate, quota },
+      { dir, slots, prompt: "question", validate },
       f.deps
     );
 
-    assert.equal(pending[0]?.state, "native");
+    const [native] = pending;
+    assert.ok(native?.state === "native");
+    const { replyPath } = native;
     assert.ok(events.some((e) => e.kind === "native" && e.state === "pending"));
-    fs.writeFileSync(path.join(dir, "replies", "claude[0].md"), " ");
-    await fanOut({ dir, slots, prompt: "question", validate, quota }, f.deps);
+    fs.writeFileSync(replyPath, " ");
+    await fanOut({ dir, slots, prompt: "question", validate }, f.deps);
     assert.ok(events.some((e) => e.kind === "native" && e.state === "invalid"));
-    fs.writeFileSync(path.join(dir, "replies", "claude[0].md"), "answer");
+    fs.writeFileSync(replyPath, "answer");
 
     const done = await fanOut(
-      { dir, slots, prompt: "question", validate, quota },
+      { dir, slots, prompt: "question", validate },
       f.deps
     );
 
@@ -1826,7 +1813,6 @@ test("diagnostics observe validation routing and native replay without changing 
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1848,7 +1834,6 @@ test("diagnostics observe validation routing and native replay without changing 
         slots: [slot("opencode"), slot("copilot", "good", true)],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1870,7 +1855,6 @@ test("diagnostics observe validation routing and native replay without changing 
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -1882,7 +1866,7 @@ test("diagnostics observe validation routing and native replay without changing 
     };
 
     assert.deepEqual(
-      await fanOut({ dir, slots, prompt: "question", validate, quota }, f.deps),
+      await fanOut({ dir, slots, prompt: "question", validate }, f.deps),
       done
     );
   } finally {
@@ -1908,7 +1892,6 @@ test("fan-out forwards the session root to the delegate request", async () => {
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
       },
       f.deps
@@ -1943,7 +1926,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
         slots: [slot("claude", ["bad", "good"])],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -1983,7 +1965,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
         slots: [slot("claude"), slot("copilot", "good", true)],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -2016,7 +1997,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
         slots: retrySlots,
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -2031,7 +2011,6 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
         slots: retrySlots,
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -2075,7 +2054,7 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
     const slots = [slot("claude", ["bad", "good"])];
 
     const fanOutResult3 = await fanOut(
-      { dir, slots, prompt: "question", validate: check, quota },
+      { dir, slots, prompt: "question", validate: check },
       f.deps
     );
 
@@ -2083,7 +2062,7 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
     f.script("claude", "good", "answer");
 
     const done = await fanOut(
-      { dir, slots, prompt: "question", validate: check, quota },
+      { dir, slots, prompt: "question", validate: check },
       f.deps
     );
 
@@ -2120,7 +2099,6 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
         slots: [slot("claude", models)],
         prompt: "question",
         validate: manyCheck,
-        quota,
       },
       f.deps
     );
@@ -2132,7 +2110,7 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
   }
 });
 
-test("coverage round failure evidence is written before the failed slot file, including retries", async () => {
+test("coverage round failure evidence is written before the failed slot file, including retries", async (t) => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2145,31 +2123,51 @@ test("coverage round failure evidence is written before the failed slot file, in
 
     const dir = path.join(f.session, "coverage");
     const file = path.join(dir, "slots", "claude[0].json");
-    const seen: string[] = [];
+    const attempts = path.join(dir, "attempts.json");
 
     const input = {
       dir,
       slots: [slot("claude"), slot("agy")],
       prompt: "question",
       validate,
-      quota,
-      onFailed: (name: string, outcome: { cls: string }) => {
-        seen.push(`${name}:${outcome.cls}:${fs.existsSync(file)}`);
-      },
+      review: reviewLaunch(f),
     };
+
+    const seq = lastSeq(f.session);
+
+    const attempt = {
+      slot: "claude[0]",
+      seq,
+      wholeTarget: true,
+      outcome: "auth",
+    };
+
+    const realRename = fs.renameSync;
+
+    // The slot file write fails, so only what came before it is on disk.
+    const rename = t.mock.method(
+      fs,
+      "renameSync",
+      (from: fs.PathLike, to: fs.PathLike) => {
+        if (String(to) === file) {
+          throw new Error("slot write interrupted");
+        }
+
+        realRename(from, to);
+      }
+    );
+
+    await assert.rejects(fanOut(input, f.deps), /slot write interrupted/u);
+    rename.mock.restore();
+    assert.deepEqual(readJson(attempts, anything), [attempt]);
+    assert.equal(fs.existsSync(file), false);
 
     const first = await fanOut(input, f.deps);
     assert.deepEqual(
       first.map((reply) => reply.state),
       ["failed", "done"]
     );
-    assert.deepEqual(seen, ["claude[0]:auth:false"]);
-    await fanOut(input, f.deps);
-    assert.deepEqual(
-      seen,
-      ["claude[0]:auth:false", "claude[0]:auth:true"],
-      "a retry reports again before it overwrites the saved failure"
-    );
+    assert.deepEqual(readJson(attempts, anything), [attempt, attempt]);
   } finally {
     f.cleanup();
   }
@@ -2200,9 +2198,7 @@ test("native-first launch defers CLI work and consume replays its saved result",
       slots,
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -2213,8 +2209,8 @@ test("native-first launch defers CLI work and consume replays its saved result",
     assert.ok(
       narrow(
         JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")),
-        withFields({ nativeFirst: flag })
-      ).nativeFirst
+        withFields({ wave: stringField })
+      ).wave === "pending"
     );
     await fanOut(input, f.deps);
     assert.deepEqual(
@@ -2224,8 +2220,8 @@ test("native-first launch defers CLI work and consume replays its saved result",
     assert.ok(
       narrow(
         JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")),
-        withFields({ cliWaveDone: flag })
-      ).cliWaveDone
+        withFields({ wave: stringField })
+      ).wave === "done"
     );
     replayed.length = 0;
     const resumed = await fanOut(input, f.deps);
@@ -2261,9 +2257,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2283,8 +2277,6 @@ test("native-first failure on host change runs the cli cascade", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2337,10 +2329,8 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
         slots,
         prompt: "question",
         validate,
-        quota,
         cwd: f.root,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2359,12 +2349,11 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
     assert.match(promptText, /\[PRIMARY WORKSPACE\]/u);
     assert.match(promptText, /\[SESSION ARTIFACTS\]/u);
 
-    const baseText = fs.readFileSync(
-      path.join(dir, "prompts", "claude[0].md"),
-      "utf-8"
+    assert.deepEqual(
+      fs.readdirSync(path.join(dir, "prompts")),
+      ["claude[0].native.md"],
+      "only a CLI launch writes the CLI prompt"
     );
-
-    assert.doesNotMatch(baseText, /\[PRIMARY WORKSPACE\]/u);
   } finally {
     f.cleanup();
   }
@@ -2387,9 +2376,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -2415,9 +2402,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -2438,9 +2423,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2466,9 +2449,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2495,12 +2476,11 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
     f.script("claude", "good", "cli answer");
     f.script("codex", "good", "cli answer");
 
-    for (const [name, slots, providers] of [
-      ["native-first", [slot("claude")], ["claude"]],
+    for (const [name, slots] of [
+      ["native-first", [slot("claude")]],
       [
         "native-first and native-only",
         [slot("claude"), { ...slot("codex"), native: true }],
-        ["claude"],
       ],
     ] as const) {
       const dir = path.join(f.session, `idle-${name}`);
@@ -2510,13 +2490,11 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const launched = await fanOutComplete(input, f.deps);
+      const launched = await fanOut(input, f.deps);
       const pending = launched.filter((outcome) => outcome.state === "native");
       assert.equal(pending.length, slots.length, name);
       assert.equal(cliWaveState(dir), "done", name);
@@ -2527,7 +2505,7 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const consumed = await fanOutComplete(input, f.deps);
+      const consumed = await fanOut(input, f.deps);
 
       assert.deepEqual(
         consumed.map((outcome) => outcome.state),
@@ -2542,20 +2520,26 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
   }
 });
 
-test("launch keeps the cli wave pending when cli work remains", async () => {
+test("launch keeps the cli wave pending only when cli work remains", async () => {
   const cases: {
     name: string;
     slots: RosterSlot[];
     seed?: (dir: string, f: ReturnType<typeof sessionFixture>) => void;
     reports?: FanOutInput["nativeFailures"];
+    wave: "pending" | "done";
   }[] = [
     {
       name: "cli target beside a native-first slot",
+      wave: "pending",
       slots: [slot("claude"), slot("agy")],
     },
     {
-      name: "saved fallback marker for the native-first slot",
-      slots: [slot("claude")],
+      name: "saved ended attempt beside a new native-first slot",
+      wave: "pending",
+      slots: [
+        slot("claude"),
+        { ...slot("claude"), slot: "claude[1]", index: 1 },
+      ],
       seed: (dir, f) => {
         fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
         fs.writeFileSync(
@@ -2569,14 +2553,14 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
             attempt: "claude[0]#m1",
             cwd: f.session,
             model: "good",
-            cliFallback: true,
-            nativeError: "host changed",
+            failure: { cls: "refusal", reason: "refusal: host changed" },
           })
         );
       },
     },
     {
-      name: "saved orphan voice outside the roster",
+      name: "saved answer of a slot outside the roster",
+      wave: "done",
       slots: [slot("claude")],
       seed: (dir) => {
         fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
@@ -2597,13 +2581,14 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
       },
     },
     {
-      name: "failure report in the call",
+      name: "stale failure report in the call",
+      wave: "done",
       slots: [slot("claude")],
       reports: [{ attempt: "claude[0]#gone", reason: "gone", reasonHash: "h" }],
     },
   ];
 
-  for (const { name, slots, seed, reports } of cases) {
+  for (const { name, slots, seed, reports, wave } of cases) {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -2619,15 +2604,13 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           ...(reports && { nativeFailures: reports }),
         },
         f.deps
       );
 
-      assert.equal(cliWaveState(dir), "pending", name);
+      assert.equal(cliWaveState(dir), wave, name);
     } finally {
       f.cleanup();
     }
@@ -2652,9 +2635,7 @@ const waveFixture = (nativeSlots: readonly RosterSlot[]) => {
     slots: [...nativeSlots, slot("agy")],
     prompt: "question",
     validate,
-    quota,
     sessionRoot: f.session,
-    nativeFirstPlatforms: ["claude"],
   } satisfies FanOutInput;
 
   // The subject is the per-fixture session directory.
@@ -2827,7 +2808,7 @@ test("cli-only roster reports no wave state", async () => {
     const dir = path.join(f.session, "cli-only");
 
     const outcomes = await fanOut(
-      { dir, slots: [slot("claude")], prompt: "question", validate, quota },
+      { dir, slots: [slot("claude")], prompt: "question", validate },
       f.deps
     );
 
@@ -2853,9 +2834,7 @@ test("blocked report shares one identity with a native reply and wins over the f
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2874,9 +2853,7 @@ test("blocked report shares one identity with a native reply and wins over the f
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -2920,8 +2897,6 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2949,8 +2924,6 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2979,7 +2952,6 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     f.script("claude", "good", "reserve cli answer");
     const dir = path.join(f.session, "reserve-consume");
     const slots = [slot("agy"), { ...slot("claude"), reserve: true }];
-    const providers = ["claude"];
 
     const first = await fanOut(
       {
@@ -2987,9 +2959,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3001,14 +2971,17 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     assert.ok(attempt.startsWith("claude[0]#"));
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const { reserveUsedBy, nativeLaunched } = JSON.parse(
+    const { reserve, nativeLaunched } = JSON.parse(
       fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")
     );
 
     assert.deepEqual(
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      { reserveUsedBy, nativeLaunched },
-      { reserveUsedBy: "agy[0]", nativeLaunched: true }
+      { reserve, nativeLaunched },
+      {
+        reserve: { owner: "agy[0]", state: "claimed" },
+        nativeLaunched: true,
+      }
     );
     const { replyPath } = pending;
 
@@ -3018,9 +2991,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3037,9 +3008,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3070,9 +3039,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3089,9 +3056,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -3110,9 +3075,9 @@ test("host change while a native reserve is pending runs the reserve cli", async
   }
 });
 
-for (const [title, nativeFirstPlatforms] of [
-  ["CLI-only concurrent failures claim one reserve", []],
-  ["native wave concurrent failures claim one reserve", ["codex"]],
+for (const [title, nativeWave] of [
+  ["CLI-only concurrent failures claim one reserve", false],
+  ["native wave concurrent failures claim one reserve", true],
 ] as const) {
   test(title, async () => {
     const f = sessionFixture({ memory: true });
@@ -3126,7 +3091,8 @@ for (const [title, nativeFirstPlatforms] of [
         slot("copilot", "good", true),
       ];
 
-      if (nativeFirstPlatforms.length) {
+      if (nativeWave) {
+        f.deps.orchestrator = { platform: "codex" };
         slots.push(slot("codex"));
       }
 
@@ -3156,7 +3122,7 @@ for (const [title, nativeFirstPlatforms] of [
             : undefined;
 
           // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          ownersAtLaunch.push(saved?.reserveUsedBy);
+          ownersAtLaunch.push(saved?.reserve?.owner);
         }
 
         const result = await delegate(platform, request, mode);
@@ -3184,21 +3150,24 @@ for (const [title, nativeFirstPlatforms] of [
         return result;
       };
 
+      f.deps.diagnostics = (event) => {
+        if (
+          event.kind === "slot" &&
+          event.state === "failed" &&
+          event.slot === "claude[0]"
+        ) {
+          contenderFinished.resolve();
+        }
+      };
+
       const input = {
         dir,
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms,
-        onFailed: (logical: string) => {
-          if (logical === "claude[0]") {
-            contenderFinished.resolve();
-          }
-        },
       };
 
-      if (nativeFirstPlatforms.length) {
+      if (nativeWave) {
         const initial = await fanOut(input, f.deps);
         assert.ok(
           initial.some(
@@ -3223,7 +3192,7 @@ for (const [title, nativeFirstPlatforms] of [
       assert.equal(
         JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
           // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          .reserveUsedBy,
+          .reserve.owner,
         "agy[0]"
       );
       const owner = outcomes.find((outcome) => outcome.slot === "agy[0]");
@@ -3258,7 +3227,7 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
     const dir = path.join(f.session, "interrupted-reserve");
     const reserve = { ...slot("copilot"), reserve: true };
     // No copilot script: the reserve launch throws, simulating a crash
-    // between persisting reserveUsedBy and launching the substitute.
+    // between persisting the claim and launching the substitute.
     await assert.rejects(
       fanOut(
         {
@@ -3266,8 +3235,6 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
           slots: [slot("agy"), reserve],
           prompt: "question",
           validate,
-          quota,
-          nativeFirstPlatforms: [],
         },
         f.deps
       ),
@@ -3276,7 +3243,7 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .reserveUsedBy,
+        .reserve.owner,
       "agy[0]"
     );
     assert.equal(fs.existsSync(path.join(dir, "slots", "agy[0].json")), false);
@@ -3295,8 +3262,6 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3333,13 +3298,12 @@ const interruptedNativeReserve = async (
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
+  f.deps.orchestrator = { platform: "claude" };
   f.script("agy", "good", {
     status: "fail",
     cls: "config",
@@ -3352,7 +3316,7 @@ const interruptedNativeReserve = async (
   );
   fs.writeFileSync(
     path.join(dir, "fanout.json"),
-    JSON.stringify({ reserveUsedBy: "agy[0]" })
+    JSON.stringify({ reserve: { owner: "agy[0]", state: "claimed" } })
   );
   f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
 
@@ -3431,14 +3395,12 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
 
   try {
     f.deps.orchestrator = { platform: "claude" };
-    f.script("claude", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "denied",
-    });
     const dir = path.join(f.session, "late-write");
-    const slots = [slot("claude"), { ...slot("agy"), reserve: true }];
-    const providers = ["claude", "agy"];
+
+    const slots = [
+      slot("claude"),
+      { ...slot("claude"), slot: "claude[1]", index: 1, reserve: true },
+    ];
 
     const first = await fanOut(
       {
@@ -3446,9 +3408,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3457,17 +3417,15 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
     assert.ok(pending?.state === "native");
     assert.ok(pending !== undefined && pending !== null);
 
-    // Reporting the launch attempt failed falls back to the CLI, which fails,
-    // so the host reserve takes a native descriptor with its own reply path.
+    // The host never runs its own CLI, so a reported launch attempt goes to
+    // the host reserve, which takes a native descriptor with its own reply path.
     const waved = await fanOut(
       {
         dir,
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
         nativeFailures: [
           { attempt: pending.attempt, reason: "stale voice", reasonHash: "h1" },
         ],
@@ -3488,9 +3446,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3513,9 +3469,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3528,7 +3482,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
   }
 });
 
-test("underfill names the sandbox gap through resolveSlots and the note", () => {
+test("underfill names the sandbox gap through resolveLaunch and the note", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3549,7 +3503,7 @@ test("underfill names the sandbox gap through resolveSlots and the note", () => 
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = { platform: "claude" };
     f.deps.sandboxSupported = { opencode: false };
-    const roster = resolveSlots("plan", "medium", f.deps);
+    const roster = rosterOf(f, "plan");
     assert.deepEqual(
       roster.targets.map((item) => item.slot),
       ["codex[0]"]
@@ -3577,8 +3531,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3596,8 +3548,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
         nativeFailures: [{ attempt, reason: "gone", reasonHash: "h1" }],
         // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
         onIgnoredReport: (attempt: string) => {
@@ -3625,8 +3575,6 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         slots,
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3656,9 +3604,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3691,9 +3637,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           slots: [slot("claude")],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3740,9 +3684,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
             slots: [slot("claude")],
             prompt: "question",
             validate,
-            quota,
             sessionRoot: f.session,
-            nativeFirstPlatforms: ["claude"],
           },
           f.deps
         ),
@@ -3783,9 +3725,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3793,7 +3733,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
     assert.ok(
       first.find((outcome) => outcome.slot === "claude[0]")?.state === "native"
     );
-    // Interrupt the wave between the substitute save and cliWaveDone: the
+    // Interrupt the wave between the substitute save and the wave end: the
     // unscripted codex delegate rejects the batch after agy minted.
     await assert.rejects(
       fanOut(
@@ -3802,9 +3742,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       ),
@@ -3833,9 +3771,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -3895,9 +3831,7 @@ test("host change while a native-only reserve is pending saves failed without a 
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3907,14 +3841,17 @@ test("host change while a native-only reserve is pending saves failed without a 
     assert.ok(pending.attempt.startsWith("codex[0]#"));
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const { reserveUsedBy, nativeLaunched } = JSON.parse(
+    const { reserve, nativeLaunched } = JSON.parse(
       fs.readFileSync(path.join(dir, "fanout.json"), "utf-8")
     );
 
     assert.deepEqual(
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      { reserveUsedBy, nativeLaunched },
-      { reserveUsedBy: "agy[0]", nativeLaunched: true }
+      { reserve, nativeLaunched },
+      {
+        reserve: { owner: "agy[0]", state: "claimed" },
+        nativeLaunched: true,
+      }
     );
     f.deps.orchestrator = { platform: "opencode" };
     f.launches.length = 0;
@@ -3925,9 +3862,7 @@ test("host change while a native-only reserve is pending saves failed without a 
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -3964,9 +3899,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3980,9 +3913,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -3993,9 +3924,9 @@ test("reported native-only reserve stays failed across retries", async () => {
     const failed = second.find((outcome) => outcome.slot === "agy[0]");
     assert.equal(failed?.state, "failed");
     assert.equal(
-      failed.cliOnly,
-      undefined,
-      "native history bars the cli-only retake marker"
+      readState(dir).reserve?.state,
+      "consumed",
+      "a failed native reserve is spent"
     );
     const launchesBefore = f.launches.length;
 
@@ -4005,9 +3936,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4050,8 +3979,6 @@ test("cli-only failed slot releases its reserve for another target after recover
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4074,8 +4001,6 @@ test("cli-only failed slot releases its reserve for another target after recover
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4103,10 +4028,13 @@ test("consume runs independent fallback cascades concurrently", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "opencode" };
+    f.deps.orchestrator = { platform: "claude" };
     const dir = path.join(f.session, "consume-concurrent");
-    const slots = [slot("claude"), slot("agy")];
-    const providers = ["claude", "agy"];
+
+    const slots = [
+      slot("claude"),
+      { ...slot("claude"), slot: "claude[1]", index: 1 },
+    ];
 
     const first = await fanOut(
       {
@@ -4114,9 +4042,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4131,18 +4057,12 @@ test("consume runs independent fallback cascades concurrently", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
 
     const attempts = first.flatMap((outcome) => {
-      if (outcome.slot !== "claude[0]" && outcome.slot !== "agy[0]") {
-        return [];
-      }
-
       assert.equal(outcome.state, "native");
 
       return [outcome.attempt];
@@ -4171,15 +4091,16 @@ test("consume runs independent fallback cascades concurrently", async () => {
       };
     };
 
+    // A CLI runs only once another host owns the round.
+    f.deps.orchestrator = { platform: "opencode" };
+
     const third = await fanOut(
       {
         dir,
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
         nativeFailures: attempts.map((attempt) => ({
           attempt,
           reason: "launch gone",
@@ -4193,7 +4114,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
       third.map((outcome) => outcome.state),
       ["done", "done"]
     );
-    assert.deepEqual(arrivals.toSorted(), ["agy", "claude"]);
+    assert.deepEqual(arrivals, ["claude", "claude"]);
   } finally {
     f.cleanup();
   }
@@ -4218,7 +4139,6 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
     f.script("agy", "good", "BLOCKED");
     const dir = path.join(f.session, "retry-blocked");
     const slots = [slot("claude"), slot("agy")];
-    const providers = ["claude"];
 
     const first = await fanOut(
       {
@@ -4226,9 +4146,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         slots,
         prompt: "question",
         validate: check,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4242,9 +4160,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         slots,
         prompt: "question",
         validate: check,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4259,9 +4175,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         slots,
         prompt: "question",
         validate: check,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -4294,9 +4208,7 @@ test("a native-only slot prompt holds the safety scope and one reply file, also 
         slots: [slot("codex", "good", false, true)],
         prompt: "question\n\n## Native reply\nquoted by the review text",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4317,7 +4229,7 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "codex" };
+    f.deps.orchestrator = { platform: "claude" };
     const seen: string[] = [];
     const { delegate } = f.deps;
     f.deps.delegate = async (platform, request, mode) => {
@@ -4339,9 +4251,7 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
       slots: [slot("claude"), slot("agy")],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     };
 
     await fanOut(waveInput, f.deps);
@@ -4357,7 +4267,7 @@ test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", 
   }
 });
 
-test("a failed-slot retry rewrites a base prompt modified by a native-only reserve", async () => {
+test("a failed-slot retry hands the CLI its own prompt after a native-only reserve", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -4374,34 +4284,29 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
     const dir = path.join(f.session, "retry-prompt-rewrite");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
-    const providers = ["claude"];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const waveInput = {
       dir,
       slots,
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: providers,
     };
 
     const launched = await fanOut(waveInput, f.deps);
 
-    const nativeClaude = launched.find(
-      (outcome) => outcome.slot === "claude[0]"
-    );
+    const nativeCodex = launched.find((outcome) => outcome.slot === "codex[0]");
 
-    assert.ok(nativeClaude?.state === "native");
+    assert.ok(nativeCodex?.state === "native");
     const waved = await fanOut(waveInput, f.deps);
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
@@ -4410,17 +4315,17 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       "native",
       "the cli failure mints the host native-only reserve"
     );
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
     assertWrappedNativePrompt(substitute);
     assert.equal(
       substitute.promptPath,
-      path.join(dir, "prompts", "agy[0].md"),
-      "the reserve mint wraps the logical slot's base prompt file"
+      path.join(dir, "prompts", "agy[0].native.md"),
+      "the reserve has its own prompt file under the logical slot"
     );
-    fs.writeFileSync(nativeClaude.replyPath, "native answer");
+    fs.writeFileSync(nativeCodex.replyPath, "native answer");
     const consumed = await fanOut(waveInput, f.deps);
     assert.equal(
-      consumed.find((outcome) => outcome.slot === "claude[0]")?.state,
+      consumed.find((outcome) => outcome.slot === "codex[0]")?.state,
       "done"
     );
     assert.equal(
@@ -4460,7 +4365,7 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       assert.doesNotMatch(
         prompt,
         /## Native reply/u,
-        "the retry hands the cli the base prompt, not the reserve-modified file"
+        "the retry hands the cli the base prompt, not the reserve's"
       );
     }
 
@@ -4490,9 +4395,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4513,9 +4416,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
           slots: withReserve,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
           ],
@@ -4533,11 +4434,14 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(saved.state, "native");
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.cliFallback, true);
+    assert.deepEqual(saved.failure, {
+      cls: "refusal",
+      reason: "refusal: gone",
+    });
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .reserveUsedBy,
+        .reserve.owner,
       "claude[0]"
     );
     f.launches.length = 0;
@@ -4550,9 +4454,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         slots: withReserve,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4583,9 +4485,7 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4600,7 +4500,11 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
     );
 
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const withFallback = { ...saved, cliFallback: true, nativeError: "gone" };
+    const withFallback = {
+      ...saved,
+      failure: { cls: "refusal", reason: "refusal: gone" },
+    };
+
     fs.writeFileSync(
       path.join(dir, "slots", "claude[0].json"),
       JSON.stringify(withFallback)
@@ -4614,9 +4518,7 @@ test("a saved cli fallback marker with a stale reply fails its native slot witho
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4652,9 +4554,7 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4669,9 +4569,7 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
         ],
@@ -4718,8 +4616,6 @@ test("completed substitute does not release the reserve to a second target", asy
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4741,8 +4637,6 @@ test("completed substitute does not release the reserve to a second target", asy
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        quota,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4770,16 +4664,13 @@ test("completed substitute does not release the reserve to a second target", asy
     g.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const dir = path.join(g.session, "native-substitute-holds");
     const reserve = { ...slot("claude"), reserve: true };
-    const providers = ["claude"];
 
     const input = {
       dir,
       slots: [slot("agy"), reserve],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: g.session,
-      nativeFirstPlatforms: providers,
     } satisfies FanOutInput;
 
     const first = await fanOut(input, g.deps);
@@ -4808,9 +4699,7 @@ test("completed substitute does not release the reserve to a second target", asy
         slots: [slot("agy"), slot("codex"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: g.session,
-        nativeFirstPlatforms: providers,
       },
       g.deps
     );
@@ -4854,8 +4743,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
         attempt: "claude[1]#m1",
         cwd: f.session,
         model: "good",
-        cliFallback: true,
-        nativeError: "gone",
+        failure: { cls: "refusal", reason: "refusal: gone" },
       })
     );
     fs.writeFileSync(replyPath, "stale answer");
@@ -4875,9 +4763,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4915,9 +4801,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4928,56 +4812,19 @@ test("host change to a native-first logical slot runs the physical cli", async (
     f.deps.orchestrator = { platform: "agy" };
     f.script("claude", "good", "reserve cli answer");
 
-    // The launch defers the host-changed fallback instead of running it
-    // before the new descriptors return; the wave resumes it next.
+    // No new native voice launches, so the same call runs the ended attempt's CLI.
     const second = await fanOut(
       {
         dir,
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
 
-    assert.ok(
-      !second.some((outcome) => outcome.slot === "agy[0]"),
-      `the deferred fallback never returns as pending: ${JSON.stringify(
-        second.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
-    assert.ok(
-      !f.launches.some((launch) => launch.platform === "claude"),
-      "no cli runs before the deferred return"
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const saved = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "agy[0].json"), "utf-8")
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.cliFallback, true);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.nativeError, "host changed");
-
-    const third = await fanOut(
-      {
-        dir,
-        slots: [slot("agy"), reserve],
-        prompt: "question",
-        validate,
-        quota,
-        sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
-      },
-      f.deps
-    );
-
-    const done = third.find((entry) => entry.slot === "agy[0]");
+    const done = second.find((entry) => entry.slot === "agy[0]");
     assert.equal(done?.state, "done");
     assert.equal(done.text, "reserve cli answer");
     assert.ok(
@@ -5002,7 +4849,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
     fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true })
+      JSON.stringify({ wave: "pending" })
     );
     fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
     const replyPath = path.join(dir, "replies", "agy[0].m1.md");
@@ -5034,9 +4881,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       slots: [slot("agy"), reserve],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     const waved = await fanOut(waveInput, f.deps);
@@ -5051,7 +4896,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
     );
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true, cliWaveDone: true })
+      JSON.stringify({ wave: "done" })
     );
 
     const input = {
@@ -5059,9 +4904,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       slots: [slot("agy"), reserve],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: [],
     } satisfies FanOutInput;
 
     const outcomes = await fanOut(input, f.deps);
@@ -5100,9 +4943,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5120,9 +4961,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5148,9 +4987,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5185,9 +5022,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5213,9 +5048,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -5245,43 +5078,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         second.map((outcome) => `${outcome.slot}:${outcome.state}`)
       )}`
     );
-    // The launch defers the reported reserve instead of running its cli: the
-    // marker persists with the reported reason and the wave resumes it next.
-    assert.ok(
-      !second.some((outcome) => outcome.slot === "codex[0]"),
-      `the reported reserve defers, never pending: ${JSON.stringify(
-        second.map((outcome) => `${outcome.slot}:${outcome.state}`)
-      )}`
-    );
-    assert.ok(
-      !f.launches.some((launch) => launch.platform === "claude"),
-      "no cli runs before the deferred return"
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const marked = JSON.parse(
-      fs.readFileSync(path.join(dir, "slots", "codex[0].json"), "utf-8")
-    );
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(marked.cliFallback, true);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(marked.nativeError, "BLOCKED: old host denied");
-
-    const third = await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        quota,
-        sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
-      },
-      f.deps
-    );
-
-    const done = third.find((outcome) => outcome.slot === "codex[0]");
+    const done = second.find((outcome) => outcome.slot === "codex[0]");
     assert.ok(done?.state === "done");
     assert.equal(
       done?.state,
@@ -5332,9 +5129,7 @@ test("native responder keeps the launched model and effort when the roster chang
         slots: launched,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5362,9 +5157,7 @@ test("native responder keeps the launched model and effort when the roster chang
         slots: changed,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5381,9 +5174,7 @@ test("native responder keeps the launched model and effort when the roster chang
         slots: changed,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5412,15 +5203,15 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
     const dir = path.join(f.session, "wave-native-only-reserve");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const first = await fanOut(
       {
@@ -5428,15 +5219,13 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     assert.equal(
-      first.find((outcome) => outcome.slot === "claude[0]")?.state,
+      first.find((outcome) => outcome.slot === "codex[0]")?.state,
       "native"
     );
 
@@ -5446,9 +5235,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5457,7 +5244,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
     assert.ok(substitute?.state === "native");
     assert.equal(substitute?.state, "native", JSON.stringify(waved));
     assert.equal(substitute.platform, "codex");
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
     assert.equal(
       f.launches.filter((launch) => launch.platform === "codex").length,
       0,
@@ -5510,9 +5297,7 @@ test("launch applies a matching failure report to a saved native-only attempt", 
         slots: [slot("agy"), only],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: "claude[0]#m1",
@@ -5562,9 +5347,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5584,9 +5367,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         slots: [slot("claude"), slot("agy"), only],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5609,9 +5390,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         slots: [slot("claude"), slot("agy"), only],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5640,7 +5419,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
     fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true, cliWaveDone: true })
+      JSON.stringify({ wave: "done" })
     );
     fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
     const replyPath = path.join(dir, "replies", "agy[0].m1.md");
@@ -5674,9 +5453,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
       slots: [slot("agy"), reserve],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     fs.writeFileSync(replyPath, "BLOCKED: host cannot write");
@@ -5734,9 +5511,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5747,7 +5522,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
     // old claude attempt carries a matching BLOCKED report.
     f.deps.orchestrator = { platform: "agy" };
     const ignored: string[] = [];
-    const failed: string[] = [];
+    const failed = recordFailures(f);
 
     const waved = await fanOut(
       {
@@ -5755,9 +5530,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -5767,10 +5540,6 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         ],
         onIgnoredReport: (attempt: string) => {
           ignored.push(attempt);
-        },
-        // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-        onFailed: (slot: string) => {
-          failed.push(slot);
         },
       },
       f.deps
@@ -5784,8 +5553,8 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .cliWaveDone,
-      undefined,
+        .wave,
+      "pending",
       "the wave stays recoverable"
     );
     const fresh = waved.find((outcome) => outcome.slot === "agy[0]");
@@ -5809,14 +5578,11 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
     );
 
-    assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      saved.cliFallback,
-      true,
-      `the deferred fallback marker persists: ${JSON.stringify(saved)}`
-    );
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.nativeError, "BLOCKED: old host denied");
+    assert.deepEqual(saved.failure, {
+      cls: "blocked",
+      reason: "blocked: old host denied",
+    });
     assert.ok(
       hasBlockedReason(saved, "rh-early"),
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -5835,9 +5601,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5869,7 +5633,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true })
+      JSON.stringify({ wave: "pending" })
     );
     fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
     const replyPath = path.join(dir, "replies", "agy[0].m1.md");
@@ -5896,19 +5660,17 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       native: false,
     };
 
-    // codex turns native-first with no saved slot while the agy substitute
+    // claude turns native-first with no saved slot while the agy substitute
     // carries a matching BLOCKED report.
-    const failed: string[] = [];
+    const failed = recordFailures(f);
 
     const waved = await fanOut(
       {
         dir,
-        slots: [slot("agy"), slot("codex"), reserve],
+        slots: [slot("agy"), slot("claude"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
         nativeFailures: [
           {
             attempt: "claude[1]#m1",
@@ -5916,10 +5678,6 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
             reasonHash: "rh-sub",
           },
         ],
-        // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-        onFailed: (slot: string) => {
-          failed.push(slot);
-        },
       },
       f.deps
     );
@@ -5929,7 +5687,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       0,
       "no cli launches before the new descriptors return"
     );
-    const fresh = waved.find((outcome) => outcome.slot === "codex[0]");
+    const fresh = waved.find((outcome) => outcome.slot === "claude[0]");
     assert.equal(fresh?.state, "native");
     assert.ok(
       !waved.some((outcome) => outcome.slot === "agy[0]"),
@@ -5945,7 +5703,10 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     );
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.cliFallback, true);
+    assert.deepEqual(saved.failure, {
+      cls: "blocked",
+      reason: "blocked: substitute host denied",
+    });
     assert.ok(
       hasBlockedReason(saved, "rh-sub"),
       "blocked evidence is retained"
@@ -5954,12 +5715,10 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     const resumed = await fanOut(
       {
         dir,
-        slots: [slot("agy"), slot("codex"), reserve],
+        slots: [slot("agy"), slot("claude"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5982,7 +5741,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     fs.mkdirSync(path.join(onlyDir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(onlyDir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true })
+      JSON.stringify({ wave: "pending" })
     );
     fs.writeFileSync(path.join(onlyDir, "prompts", "agy[0].md"), "question");
     const onlyReply = path.join(onlyDir, "replies", "agy[0].m1.md");
@@ -6010,7 +5769,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
     };
 
     const only = { ...slot("codex"), native: true };
-    const onlyFailed: string[] = [];
+    const onlyFailed = recordFailures(f);
 
     const onlyWaved = await fanOut(
       {
@@ -6018,9 +5777,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         slots: [slot("agy"), only, onlyReserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
         nativeFailures: [
           {
             attempt: "codex[1]#m1",
@@ -6028,10 +5785,6 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
             reasonHash: "rh-only",
           },
         ],
-        // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-        onFailed: (slot: string) => {
-          onlyFailed.push(slot);
-        },
       },
       f.deps
     );
@@ -6081,9 +5834,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         slots: [slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6112,9 +5863,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6154,9 +5903,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           slots: gslots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: g.session,
-          nativeFirstPlatforms: [],
         },
         g.deps
       );
@@ -6173,9 +5920,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           slots: [slot("agy")],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: g.session,
-          nativeFirstPlatforms: ["opencode"],
         },
         g.deps
       );
@@ -6210,7 +5955,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
     fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true })
+      JSON.stringify({ wave: "pending" })
     );
     fs.writeFileSync(path.join(dir, "prompts", "agy[0].md"), "question");
     const replyPath = path.join(dir, "replies", "claude[0].m1.md");
@@ -6227,8 +5972,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         attempt: "claude[0]#m1",
         cwd: f.session,
         model: "good",
-        cliFallback: true,
-        nativeError: "stopped mid fallback",
+        failure: { cls: "refusal", reason: "refusal: stopped mid fallback" },
       })
     );
 
@@ -6238,9 +5982,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6266,10 +6008,10 @@ test("wave early return omits a saved fallback marker and resumes it next call",
       fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
     );
 
-    assert.equal(
+    assert.deepEqual(
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      kept.cliFallback,
-      true,
+      kept.failure,
+      { cls: "refusal", reason: "refusal: stopped mid fallback" },
       `the marker stays saved for the wave: ${JSON.stringify(kept)}`
     );
 
@@ -6279,9 +6021,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6316,9 +6056,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6355,9 +6093,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
       slots: [slot("claude"), slot("agy")],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["agy"],
       nativeFailures: [
         {
           attempt: pending.attempt,
@@ -6379,14 +6115,11 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
       fs.readFileSync(path.join(dir, "slots", "claude[0].json"), "utf-8")
     );
 
-    assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      saved.cliFallback,
-      true,
-      `the marker persists before the quarantine: ${JSON.stringify(saved)}`
-    );
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.nativeError, "BLOCKED: old host denied");
+    assert.deepEqual(saved.failure, {
+      cls: "blocked",
+      reason: "blocked: old host denied",
+    });
     assert.ok(
       hasBlockedReason(saved, "rh-order"),
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -6403,9 +6136,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -6459,15 +6190,13 @@ test("a launch with no launchable native falls through to the cli wave in the sa
       })
     );
 
-    const outcomes = await fanOutComplete(
+    const outcomes = await fanOut(
       {
         dir,
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6501,15 +6230,15 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
     const dir = path.join(f.session, "wave-native-only-lowercase");
 
     const reserve = {
-      slot: "codex[0]",
+      slot: "codex[1]",
       platform: "codex",
-      index: 0,
+      index: 1,
       model: "good",
       reserve: true,
       native: true,
     };
 
-    const slots = [slot("claude"), slot("agy"), reserve];
+    const slots = [{ ...slot("codex"), native: true }, slot("agy"), reserve];
 
     const first = await fanOut(
       {
@@ -6517,15 +6246,13 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     assert.equal(
-      first.find((outcome) => outcome.slot === "claude[0]")?.state,
+      first.find((outcome) => outcome.slot === "codex[0]")?.state,
       "native"
     );
 
@@ -6535,16 +6262,14 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
-    assert.ok(substitute.attempt.startsWith("codex[0]#"));
+    assert.ok(substitute.attempt.startsWith("codex[1]#"));
 
     const reported = await fanOut(
       {
@@ -6552,9 +6277,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: substitute.attempt,
@@ -6621,15 +6344,13 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
       })
     );
 
-    const outcomes = await fanOutComplete(
+    const outcomes = await fanOut(
       {
         dir,
         slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6653,8 +6374,8 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(dir, "fanout.json"), "utf-8"))
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .cliWaveDone,
-      undefined,
+        .wave,
+      "pending",
       "the wave stays recoverable"
     );
   } finally {
@@ -6690,7 +6411,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
     fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, "fanout.json"),
-      JSON.stringify({ nativeFirst: true, cliWaveDone: true })
+      JSON.stringify({ wave: "done" })
     );
     const replyPath = path.join(dir, "replies", "claude[0].r1.md");
     fs.writeFileSync(
@@ -6753,9 +6474,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6818,9 +6537,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         slots: [slot("agy"), reserve],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6860,9 +6577,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6878,9 +6593,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6946,9 +6659,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       slots: [slot("claude")],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "agy[0]#orphan1",
@@ -6961,7 +6672,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       },
     };
 
-    const first = await fanOutComplete(input, f.deps);
+    const first = await fanOut(input, f.deps);
     assert.ok(
       first.some(
         (outcome) => outcome.slot === "claude[0]" && outcome.state === "native"
@@ -6990,14 +6701,11 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       fs.readFileSync(path.join(dir, "slots", "agy[0].json"), "utf-8")
     );
 
-    assert.equal(
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      marked.cliFallback,
-      true,
-      `the orphan failure persists its fallback marker: ${JSON.stringify(marked)}`
-    );
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(marked.nativeError, "BLOCKED: gone");
+    assert.deepEqual(marked.failure, {
+      cls: "blocked",
+      reason: "blocked: gone",
+    });
     assert.ok(
       hasBlockedReason(marked, "rh-orphan"),
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -7009,10 +6717,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     fs.writeFileSync(pending.replyPath, "  \n");
     f.launches.length = 0;
 
-    const second = await fanOutComplete(
-      { ...input, nativeFailures: [] },
-      f.deps
-    );
+    const second = await fanOut({ ...input, nativeFailures: [] }, f.deps);
 
     assert.equal(
       second.find((outcome) => outcome.slot === "claude[0]")?.state,
@@ -7061,10 +6766,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     // the marked orphan through the deferred cascade with its evidence.
     fs.writeFileSync(pending.replyPath, "native answer");
 
-    const third = await fanOutComplete(
-      { ...input, nativeFailures: [] },
-      f.deps
-    );
+    const third = await fanOut({ ...input, nativeFailures: [] }, f.deps);
 
     assert.equal(
       third.find((outcome) => outcome.slot === "claude[0]")?.state,
@@ -7128,9 +6830,7 @@ test("a launchable native returns first and defers unrelated orphans while forwa
       slots: [slot("claude")],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "codex[0]#stale",
@@ -7143,7 +6843,7 @@ test("a launchable native returns first and defers unrelated orphans while forwa
       },
     };
 
-    const first = await fanOutComplete(input, f.deps);
+    const first = await fanOut(input, f.deps);
     assert.ok(
       first.some(
         (outcome) => outcome.slot === "claude[0]" && outcome.state === "native"
@@ -7204,8 +6904,6 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
       const slotDef =
         only === true ? slot("claude", "good", false, true) : slot("claude");
 
-      const nativeFirst = only === true ? [] : ["claude"];
-
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const outcomes = await fanOut(
         {
@@ -7213,9 +6911,7 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
           slots: [slotDef],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: nativeFirst,
         },
         f.deps
       );
@@ -7247,9 +6943,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -7263,9 +6957,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -7302,9 +6994,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -7322,9 +7012,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: alonePending.attempt,
@@ -7367,9 +7055,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [only, reserve],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7392,9 +7078,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [only, reserve],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7422,9 +7106,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [only, reserve],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7441,9 +7123,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [only, reserve],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
           nativeFailures: [
             {
               attempt: reportPending.attempt,
@@ -7476,7 +7156,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
       fs.mkdirSync(path.join(aloneDir, "replies"), { recursive: true });
       fs.writeFileSync(
         path.join(aloneDir, "fanout.json"),
-        JSON.stringify({ nativeFirst: true, cliWaveDone: true })
+        JSON.stringify({ wave: "done" })
       );
       fs.writeFileSync(path.join(aloneDir, "prompts", "agy[0].md"), "question");
       const aloneReply = path.join(aloneDir, "replies", "agy[0].m1.md");
@@ -7501,9 +7181,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [slot("agy")],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7539,9 +7217,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7555,9 +7231,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             {
               attempt: pending.attempt,
@@ -7582,9 +7256,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7622,9 +7294,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [slot("claude")],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7645,9 +7315,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           slots: [slot("claude"), reserve],
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7673,7 +7341,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    f.deps.orchestrator = { platform: "claude" };
+    f.deps.orchestrator = { platform: "agy" };
     const dir = path.join(f.session, "offhost-keeps-cli");
     const slots = [slot("agy")];
 
@@ -7683,9 +7351,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -7702,9 +7368,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         slots,
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -7729,7 +7393,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
   }
 });
 
-test("native descriptors carry host-specific launchAs lines and normalize legacy saved outcomes", async () => {
+test("native descriptors carry host-specific launchAs lines", async () => {
   // Native-only descriptor with effort carries opencode launchAs.
   {
     const f = sessionFixture({ memory: true });
@@ -7751,7 +7415,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       ];
 
       const first = await fanOut(
-        { dir, slots, prompt: "question", validate, quota },
+        { dir, slots, prompt: "question", validate },
         f.deps
       );
 
@@ -7788,7 +7452,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       ];
 
       const first = await fanOut(
-        { dir, slots, prompt: "question", validate, quota },
+        { dir, slots, prompt: "question", validate },
         f.deps
       );
 
@@ -7815,7 +7479,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
         ];
 
         const aout = await fanOut(
-          { dir: adir, slots: aslots, prompt: "question", validate, quota },
+          { dir: adir, slots: aslots, prompt: "question", validate },
           g.deps
         );
 
@@ -7861,9 +7525,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: ["opencode"],
         },
         f.deps
       );
@@ -7910,9 +7572,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           slots,
           prompt: "question",
           validate,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7923,62 +7583,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
       assert.equal(pending.state, "native");
       assert.equal(pending.launchAs, "launch: model r/m, effort low");
-    } finally {
-      f.cleanup();
-    }
-  }
-
-  // Replaying a saved native outcome without launchAs populates launchAs.
-  {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      f.deps.orchestrator = { platform: "opencode" };
-      const dir = path.join(f.session, "native-legacy-replay");
-      fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
-      fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
-      fs.mkdirSync(path.join(dir, "replies"), { recursive: true });
-      const promptPath = path.join(dir, "prompts", "opencode[0].md");
-      const replyPath = path.join(dir, "replies", "opencode[0].md");
-      fs.writeFileSync(promptPath, "question");
-      fs.writeFileSync(
-        path.join(dir, "slots", "opencode[0].json"),
-        JSON.stringify({
-          slot: "opencode[0]",
-          state: "native",
-          promptPath,
-          replyPath,
-          platform: "opencode",
-          attempt: "opencode[0]#legacy1",
-          cwd: f.session,
-          model: "prov/legacy",
-          effort: "medium",
-        })
-      );
-
-      const slots = [
-        {
-          slot: "opencode[0]",
-          platform: "opencode",
-          index: 0,
-          model: "prov/legacy",
-          effort: "medium",
-          native: true,
-          reserve: false,
-        },
-      ];
-
-      const replayed = await fanOut(
-        { dir, slots, prompt: "question", validate, quota },
-        f.deps
-      );
-
-      const native = nativeOf(
-        replayed.find((outcome) => outcome.slot === "opencode[0]")
-      );
-
-      assert.equal(native.state, "native");
-      assert.equal(native.launchAs, "launch: model prov/legacy, effort medium");
     } finally {
       f.cleanup();
     }
@@ -8025,6 +7629,8 @@ const seedResumeState = (
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
+      origin: "own",
+      mode: "cli",
       ...extra,
     })
   );
@@ -8078,7 +7684,6 @@ test("interrupted launch: the slot state holds the open launch with its marks un
           slots: [slot("opencode", ["good"])],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -8119,7 +7724,6 @@ test("interrupted launch: a rerun that resumes the saved session passes the save
         slots: [slot("opencode", ["good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -8163,7 +7767,6 @@ test("interrupted launch: a rerun that starts fresh passes no saved open launch"
         slots: [slot("opencode", ["good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -8209,7 +7812,6 @@ test("interrupted launch: an invalid saved open launch is ignored and the slot s
           slots: [slot("opencode", ["good"])],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -8261,7 +7863,6 @@ test("interrupted launch: a recovered row updates the saved usage and leaves the
         slots: [slot("opencode", ["good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -8299,6 +7900,8 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         resumesUsed: 1,
         reportResumes: 0,
         sessionId: "ses_abc",
+        origin: "own",
+        mode: "cli",
       })
     );
     const calls: { resume: string | null; model: string | null }[] = [];
@@ -8321,14 +7924,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         "a fresh launch keeps the full guardrail"
       );
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const state = JSON.parse(
-        fs.readFileSync(path.join(logs, "opencode[0].state.json"), "utf-8")
-      );
-
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.match(state.restart, /failed cross-run resume/u);
-
       return {
         outcome: {
           status: "ok",
@@ -8345,7 +7940,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         slots: [slot("opencode", ["bad", "good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -8370,6 +7964,8 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "ses_abc",
+        origin: "own",
+        mode: "cli",
       })
     );
     let throws = 0;
@@ -8381,18 +7977,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       if ((req.resume ?? "") !== "") {
         throw new Error("spawn");
       }
-
-      assert.match(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(
-          fs.readFileSync(
-            path.join(throwLogs, "opencode[0].state.json"),
-            "utf-8"
-          )
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        ).restart,
-        /launch error/u
-      );
 
       return {
         outcome: {
@@ -8410,7 +7994,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         slots: [slot("opencode", ["bad", "good"])],
         prompt: "question",
         validate,
-        quota,
       },
       f.deps
     );
@@ -8453,6 +8036,8 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             resumesUsed: 1,
             reportResumes: 0,
             sessionId: "old",
+            origin: "own",
+            mode: "cli",
           })
         );
         const calls: { model: string | null; resume: string | null }[] = [];
@@ -8477,7 +8062,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             slots: [slot("opencode", ["first", "second"])],
             prompt: "question",
             validate,
-            quota,
           },
           f.deps
         );
@@ -8485,11 +8069,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           calls,
           [{ model: "first", resume: null }],
           outcome.state
-        );
-        assert.equal(
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-          "saved outcome retake"
         );
       }
     } finally {
@@ -8519,20 +8098,14 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "old",
+          origin: "own",
+          mode: "cli",
         })
       );
       fs.writeFileSync(path.join(logs, "opencode[0].log"), "previous");
       f.deps.delegate = async (_p, req) => {
         await Promise.resolve();
         assert.equal(req.resume, null);
-        assert.match(
-          // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-          JSON.parse(
-            fs.readFileSync(path.join(logs, "opencode[0].state.json"), "utf-8")
-            // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          ).restart,
-          /stale/u
-        );
 
         return {
           outcome: {
@@ -8550,7 +8123,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           slots: [slot("opencode")],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -8588,6 +8160,8 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: null,
+          origin: "own",
+          mode: "cli",
         })
       );
       fs.writeFileSync(logPath, "partial output without the exit envelope");
@@ -8613,7 +8187,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           slots: [slot(platform, ["first", "second"])],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -8621,11 +8194,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         calls,
         [{ model: "first", resume: null }],
         `${platform} does not recover an ID from partial exit-only output`
-      );
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-        "stale: no valid session ID"
       );
       assert.equal(
         fs.readFileSync(`${logPath}.stalled`, "utf-8"),
@@ -8678,7 +8246,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         slots: [slot("opencode")],
         prompt: "question",
         validate,
-        quota,
       };
 
       await assert.rejects(fanOut(input, f.deps), /interrupted/u);
@@ -8770,7 +8337,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           slots: [slot(platform)],
           prompt: "question",
           validate,
-          quota,
         };
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -8808,6 +8374,8 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 1,
           reportResumes: 0,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
         })
       );
       fs.writeFileSync(path.join(logs, "opencode[0].log"), "old log");
@@ -8833,7 +8401,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
       };
 
       await fanOut(
-        { dir, slots: [slot("opencode")], prompt: "question", validate, quota },
+        { dir, slots: [slot("opencode")], prompt: "question", validate },
         f.deps
       );
       assert.equal(
@@ -8857,6 +8425,8 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 2,
           reportResumes: 0,
           sessionId: null,
+          origin: "own",
+          mode: "cli",
         })
       );
       fs.writeFileSync(
@@ -8884,7 +8454,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           slots: [slot("opencode")],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -8920,6 +8489,8 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
         })
       );
       f.deps.delegate = async (_p, req) => {
@@ -8940,7 +8511,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
       };
 
       await fanOut(
-        { dir, slots: [slot("opencode")], prompt: "question", validate, quota },
+        { dir, slots: [slot("opencode")], prompt: "question", validate },
         f.deps
       );
     } finally {
@@ -9006,7 +8577,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         slots: [slot("opencode")],
         prompt: "question",
         validate: check,
-        quota,
       };
 
       await assert.rejects(fanOut(input, f.deps), /interrupted/u);
@@ -9086,7 +8656,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         slots: [slot("opencode")],
         prompt: "question",
         validate: check,
-        quota,
       };
 
       await assert.rejects(fanOut(input, f.deps), /interrupted/u);
@@ -9125,6 +8694,8 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_abc",
+          origin: "own",
+          mode: "cli",
           baseline: {
             known: true,
             counted: { input: 10, output: 2 },
@@ -9206,7 +8777,6 @@ test("saved session usage: new-layer record resumes without counting saved sessi
           slots: [slot("codex")],
           prompt: "question",
           validate: check,
-          quota,
         },
         f.deps
       );
@@ -9217,7 +8787,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
   }
 });
 
-test("saved session usage: a slot with an invalid or missing baseline takes a stale restart", async () => {
+test("saved session usage: a slot with an invalid or missing baseline launches fresh", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -9233,6 +8803,8 @@ test("saved session usage: a slot with an invalid or missing baseline takes a st
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_old",
+          origin: "own",
+          mode: "cli",
           baseline: { known: true, counted: { input: -1, output: 2 } },
         },
       },
@@ -9247,6 +8819,8 @@ test("saved session usage: a slot with an invalid or missing baseline takes a st
           resumesUsed: 0,
           reportResumes: 0,
           sessionId: "thread_nb2",
+          origin: "own",
+          mode: "cli",
         },
       },
     ];
@@ -9275,14 +8849,8 @@ test("saved session usage: a slot with an invalid or missing baseline takes a st
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await fanOut(
-        { dir, slots: [slot("codex")], prompt: "question", validate, quota },
+        { dir, slots: [slot("codex")], prompt: "question", validate },
         f.deps
-      );
-      assert.equal(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(statePath, "utf-8")).restart,
-        "stale: invalid session usage",
-        c.name
       );
     }
   } finally {
@@ -9290,7 +8858,7 @@ test("saved session usage: a slot with an invalid or missing baseline takes a st
   }
 });
 
-test("saved session usage: an unknown baseline resumes without restart and passes its window end to the report resume", async () => {
+test("saved session usage: an unknown baseline resumes and passes its window end to the report resume", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -9310,6 +8878,8 @@ test("saved session usage: an unknown baseline resumes without restart and passe
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "thread_none",
+        origin: "own",
+        mode: "cli",
         baseline: { known: false, endMs: 5000 },
       })
     );
@@ -9365,7 +8935,6 @@ test("saved session usage: an unknown baseline resumes without restart and passe
         slots: [slot("codex")],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -9373,7 +8942,6 @@ test("saved session usage: an unknown baseline resumes without restart and passe
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
     const saved = JSON.parse(fs.readFileSync(statePath, "utf-8"));
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(saved.restart, undefined);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(saved.baseline?.known, false);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -9440,7 +9008,6 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
         slots: [slot("claude")],
         prompt: "question",
         validate: check,
-        quota,
       },
       f.deps
     );
@@ -9473,7 +9040,6 @@ test("empty-output breaker routes a voice straight to reserve after two consecut
           slots,
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -9516,7 +9082,6 @@ test("empty-output breaker opens a voice whose open alias follows a healthy one"
           slots: [slot("codex", models), reserve],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -9557,7 +9122,6 @@ test("a settled success resets the empty-output streak before it can trip", asyn
           slots,
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -9603,7 +9167,6 @@ test("empty-output breaker faults fail open and keep the alias cascade", async (
           slots,
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -9633,7 +9196,7 @@ const deadRound = async (
   name: string,
   slots: ReturnType<typeof slot>[],
   round: number,
-  extra: Partial<FanOutInput> = {}
+  { pinned = false, ...extra }: Partial<FanOutInput> & { pinned?: boolean } = {}
 ) =>
   await fanOut(
     {
@@ -9641,8 +9204,7 @@ const deadRound = async (
       slots,
       prompt: "question",
       validate,
-      quota,
-      round: { review: "code:a", round },
+      review: reviewLaunch(f, { round: { review: "code:a", round }, pinned }),
       ...extra,
     },
     f.deps
@@ -9749,21 +9311,9 @@ test("dead-CLI breaker resets on a mixed cascade after a prior failure", async (
     await deadRound(f, "r3", slots, 3);
 
     // A quota-cooldown skip of the second alias also ends the dead streak.
-    const cooldown = {
-      ...quota,
-      decisions: [
-        {
-          key: { platform: "codex", model: "b", mode: "cli" },
-          generation: null,
-          skipped: true,
-          reason: "quota-cooldown" as const,
-          observedAt: 0,
-          expiresAt: 1000,
-        },
-      ],
-    };
+    coolQuota(f, { platform: "codex", model: "b", mode: "cli" });
 
-    await deadRound(f, "r4", slots, 4, { quota: cooldown });
+    await deadRound(f, "r4", slots, 4);
 
     assert.deepEqual(deadRows(f, "codex[0]"), [
       "round-failure:1:empty-output",
@@ -9842,6 +9392,8 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
       resumesUsed: 0,
       reportResumes: 0,
       sessionId: "ses_abc",
+      origin: "own",
+      mode: "cli",
     })
   );
 };
@@ -10115,7 +9667,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
     await deadRound(f, "r1", slots, 1);
     await deadRound(f, "r2", slots, 2);
     f.launches.length = 0;
-    await deadRound(f, "r3", slots, 3, { pinsBypass: true });
+    await deadRound(f, "r3", slots, 3, { pinned: true });
 
     assert.deepEqual(launched(f, "codex"), ["a"]);
     assert.deepEqual(deadRows(f, "codex[0]"), [
@@ -10126,7 +9678,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
 
     // A successful pinned launch closes the trip, so an unpinned round invokes the target again.
     f.script("codex", "a", "recovered answer");
-    await deadRound(f, "r4", slots, 4, { pinsBypass: true });
+    await deadRound(f, "r4", slots, 4, { pinned: true });
     f.launches.length = 0;
     await deadRound(f, "r5", slots, 5);
 
@@ -10200,19 +9752,17 @@ test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-leve
     for (const round of [1, 2, 3]) {
       const dir = `native-${round}`;
 
-      const input = {
-        sessionRoot: f.session,
-        nativeFirstPlatforms: ["codex"],
-      };
+      f.deps.orchestrator = { platform: "codex" };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const first = await deadRound(f, dir, slots, round, input);
+      const first = await deadRound(f, dir, slots, round);
       const pending = first.find((outcome) => outcome.state === "native");
       assert.ok(pending?.state === "native");
 
+      f.deps.orchestrator = { platform: "opencode" };
+
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const second = await deadRound(f, dir, slots, round, {
-        ...input,
         nativeFailures: [
           { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
         ],
@@ -10248,7 +9798,6 @@ test("dead-CLI breaker stays off without a review round", async () => {
           slots,
           prompt: "q",
           validate,
-          quota,
         },
         f.deps
       );
@@ -10262,112 +9811,6 @@ test("dead-CLI breaker stays off without a review round", async () => {
 });
 
 // SECTION: Mixed native and CLI recovery replay
-
-test("mixed native and cli recovery replays a saved failure once across repeated consume", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "claude" };
-    f.script("opencode", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "unavailable",
-    });
-    const replayed: string[] = [];
-    f.deps.diagnostics = (event) => {
-      if (
-        event.kind === "slot" &&
-        event.state === "failed" &&
-        event.replay === true
-      ) {
-        replayed.push(event.slot);
-      }
-    };
-
-    const input = {
-      dir: path.join(f.session, "mixed-recovery"),
-      slots: [slot("claude"), slot("opencode")],
-      prompt: "question",
-      validate,
-      quota,
-      sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
-    };
-
-    const first = await fanOut(input, f.deps);
-    await fanOut(input, f.deps);
-    const native = first.find((outcome) => outcome.state === "native");
-    assert.ok(native?.state === "native");
-    fs.writeFileSync(native.replyPath, "native");
-    replayed.length = 0;
-
-    await fanOut(input, f.deps);
-    await fanOut(input, f.deps);
-
-    assert.deepEqual(replayed, ["opencode[0]"]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a replay marker write fault surfaces instead of granting the replay claim", async (t) => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    f.deps.orchestrator = { platform: "claude" };
-    f.script("opencode", "good", {
-      status: "fail",
-      cls: "auth",
-      detail: "unavailable",
-    });
-    const replayed: string[] = [];
-    f.deps.diagnostics = (event) => {
-      if (event.kind === "slot" && event.replay === true) {
-        replayed.push(event.slot);
-      }
-    };
-
-    const input = {
-      dir: path.join(f.session, "marker-fault"),
-      slots: [slot("claude"), slot("opencode")],
-      prompt: "question",
-      validate,
-      quota,
-      sessionRoot: f.session,
-      nativeFirstPlatforms: ["claude"],
-    };
-
-    const first = await fanOut(input, f.deps);
-    await fanOut(input, f.deps);
-    const native = first.find((outcome) => outcome.state === "native");
-    assert.ok(native?.state === "native");
-    fs.writeFileSync(native.replyPath, "native");
-    replayed.length = 0;
-    const realLink = fs.linkSync;
-
-    const link = t.mock.method(
-      fs,
-      "linkSync",
-      (source: fs.PathLike, target: fs.PathLike) => {
-        if (String(target).includes("replay-emitted-")) {
-          throw Object.assign(new Error("EIO: marker"), { code: "EIO" });
-        }
-
-        realLink(source, target);
-      }
-    );
-
-    try {
-      await assert.rejects(fanOut(input, f.deps), /EIO/u);
-    } finally {
-      link.mock.restore();
-    }
-
-    assert.deepEqual(replayed, []);
-  } finally {
-    f.cleanup();
-  }
-});
 
 const finalReportOnly = (text: string): Validation =>
   text === "FINAL"
@@ -10390,8 +9833,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("claude")],
           prompt: "question",
           validate,
-          quota,
-          spillDir,
+          review: reviewLaunch(f, { spillDir }),
         },
         f.deps
       );
@@ -10421,7 +9863,6 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("claude")],
           prompt: "question",
           validate,
-          quota,
         },
         f.deps
       );
@@ -10460,8 +9901,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("claude")],
           prompt: "question",
           validate: finalReportOnly,
-          quota,
-          spillDir: path.join(f.session, "spill"),
+          review: reviewLaunch(f),
         },
         f.deps
       );
@@ -10503,6 +9943,8 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           resumesUsed: 1,
           reportResumes: 1,
           sessionId: "ses_abc",
+          origin: "own",
+          mode: "cli",
         })
       );
       f.deps.delegate = async (platform, request, mode) => {
@@ -10526,8 +9968,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           slots: [slot("opencode")],
           prompt: "question",
           validate,
-          quota,
-          spillDir: path.join(f.session, "spill"),
+          review: reviewLaunch(f),
         },
         f.deps
       );
@@ -10569,9 +10010,7 @@ const mixedNativeOnlyRound = (
     slots: [slot("claude"), slot("codex", "good", false, true)],
     prompt: "question",
     validate,
-    quota,
     sessionRoot: f.session,
-    nativeFirstPlatforms: [],
   } satisfies FanOutInput;
 
   return { dir, input };
@@ -10646,9 +10085,7 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
         slots: [slot("codex", "good", false, true)],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -10665,9 +10102,7 @@ test("unmixed native-only and CLI rounds keep their path", async () => {
         slots: [slot("claude")],
         prompt: "question",
         validate,
-        quota,
         sessionRoot: f.session,
-        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -10686,16 +10121,16 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
   try {
     const { input } = mixedNativeOnlyRound(f, "mixed-retry");
 
-    await fanOutComplete(input, f.deps);
+    await fanOut(input, f.deps);
 
-    const waved = await fanOutComplete(input, f.deps);
+    const waved = await fanOut(input, f.deps);
 
     const failedAttempt = nativeOf(
       waved.find((outcome) => outcome.slot === "codex[0]")
     );
 
     // The call that reports the failure returns it and starts no retry.
-    const reported = await fanOutComplete(
+    const reported = await fanOut(
       {
         ...input,
         nativeFailures: [
@@ -10713,7 +10148,7 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
     assert.equal(failed?.state, "failed");
     assert.ok(hasBlockedReason(failed, "rh-retry"));
 
-    const retried = await fanOutComplete(input, f.deps);
+    const retried = await fanOut(input, f.deps);
 
     const fresh = nativeOf(
       retried.find((outcome) => outcome.slot === "codex[0]")
@@ -10725,7 +10160,7 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
 
     fs.writeFileSync(fresh.replyPath, "native answer");
 
-    const done = await fanOutComplete(input, f.deps);
+    const done = await fanOut(input, f.deps);
 
     assert.deepEqual(outcomeStates(done), ["claude[0]:done", "codex[0]:done"]);
     assert.ok(
@@ -10739,21 +10174,20 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
   }
 });
 
-test("a reported native-only failure stays final for its call when a saved orphan forces a second pass", async () => {
+test("a reported native-only failure stays final for its call when a saved orphan joins the round", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     const { dir, input } = mixedNativeOnlyRound(f, "mixed-orphan");
 
-    await fanOutComplete(input, f.deps);
+    await fanOut(input, f.deps);
 
-    const waved = await fanOutComplete(input, f.deps);
+    const waved = await fanOut(input, f.deps);
 
     const pending = nativeOf(
       waved.find((outcome) => outcome.slot === "codex[0]")
     );
 
-    // A saved voice whose slot left the roster reconciles through a second pass.
     fs.writeFileSync(
       path.join(dir, "slots", "agy[0].json"),
       JSON.stringify({
@@ -10769,7 +10203,7 @@ test("a reported native-only failure stays final for its call when a saved orpha
       })
     );
 
-    const reported = await fanOutComplete(
+    const reported = await fanOut(
       {
         ...input,
         nativeFailures: [
@@ -10789,7 +10223,7 @@ test("a reported native-only failure stays final for its call when a saved orpha
       "codex[0]:failed",
     ]);
 
-    const retried = await fanOutComplete(input, f.deps);
+    const retried = await fanOut(input, f.deps);
 
     const fresh = nativeOf(
       retried.find((outcome) => outcome.slot === "codex[0]")
@@ -10802,7 +10236,7 @@ test("a reported native-only failure stays final for its call when a saved orpha
   }
 });
 
-test("a native-only-only round with a saved orphan still retries a reported failure in the same call", async () => {
+test("a native-only round with a saved orphan returns a reported failure and retries it in the next call", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -10815,12 +10249,10 @@ test("a native-only-only round with a saved orphan still retries a reported fail
       slots: [slot("codex", "good", false, true)],
       prompt: "question",
       validate,
-      quota,
       sessionRoot: f.session,
-      nativeFirstPlatforms: [],
     } satisfies FanOutInput;
 
-    const started = await fanOutComplete(input, f.deps);
+    const started = await fanOut(input, f.deps);
 
     const pending = nativeOf(
       started.find((outcome) => outcome.slot === "codex[0]")
@@ -10841,7 +10273,7 @@ test("a native-only-only round with a saved orphan still retries a reported fail
       })
     );
 
-    const reported = await fanOutComplete(
+    const reported = await fanOut(
       {
         ...input,
         nativeFailures: [
@@ -10855,8 +10287,15 @@ test("a native-only-only round with a saved orphan still retries a reported fail
       f.deps
     );
 
+    assert.deepEqual(outcomeStates(reported), [
+      "agy[0]:done",
+      "codex[0]:failed",
+    ]);
+
+    const retried = await fanOut(input, f.deps);
+
     const fresh = nativeOf(
-      reported.find((outcome) => outcome.slot === "codex[0]")
+      retried.find((outcome) => outcome.slot === "codex[0]")
     );
 
     assert.notEqual(fresh.attempt, pending.attempt);
@@ -10871,8 +10310,8 @@ test("a native-only-only round with a saved orphan still retries a reported fail
   }
 });
 
-/** Seeds the slot files that v0.9.0 left behind, with no wave flag in fanout.json. */
-const seedUnflaggedRound = (
+/** Seeds the slot files of a call that stopped before it saved its wave. */
+const seedInterruptedLaunch = (
   dir: string,
   files: Record<string, SlotOutcome>
 ) => {
@@ -10901,7 +10340,7 @@ const claudeDone: SlotOutcome = {
   },
 };
 
-test("an unflagged part-way round keeps its saved results and evidence", async () => {
+test("a launch interrupted before the wave is saved keeps its results and evidence", async () => {
   // A done CLI slot and a pending native slot replay without a second CLI launch.
   {
     const f = sessionFixture({ memory: true });
@@ -10910,7 +10349,7 @@ test("an unflagged part-way round keeps its saved results and evidence", async (
       const { dir, input } = mixedNativeOnlyRound(f, "unflagged-pending");
       const replyPath = path.join(dir, "replies", "codex[0].md");
 
-      seedUnflaggedRound(dir, {
+      seedInterruptedLaunch(dir, {
         "claude[0]": claudeDone,
         "codex[0]": {
           slot: "codex[0]",
@@ -10921,6 +10360,7 @@ test("an unflagged part-way round keeps its saved results and evidence", async (
           attempt: "codex[0]#a1b2c3",
           cwd: f.session,
           model: "good",
+          launchAs: "launch: model good, no effort set",
         },
       });
 
@@ -10949,7 +10389,7 @@ test("an unflagged part-way round keeps its saved results and evidence", async (
     try {
       const { dir, input } = mixedNativeOnlyRound(f, "unflagged-failed");
 
-      seedUnflaggedRound(dir, {
+      seedInterruptedLaunch(dir, {
         "claude[0]": claudeDone,
         "codex[0]": {
           slot: "codex[0]",
@@ -11088,22 +10528,9 @@ const handoffRun = async (
 
     const dir = path.join(f.session, extra.dirName ?? "handoff");
 
-    const cooldown =
-      extra.cooldown === undefined
-        ? quota
-        : {
-            ...quota,
-            decisions: [
-              {
-                key: { platform, model: extra.cooldown, mode: "cli" },
-                generation: null,
-                skipped: true,
-                reason: "quota-cooldown" as const,
-                observedAt: 0,
-                expiresAt: 1000,
-              },
-            ],
-          };
+    if (extra.cooldown !== undefined) {
+      coolQuota(f, { platform, model: extra.cooldown, mode: "cli" });
+    }
 
     const outcomes = await fanOut(
       {
@@ -11111,7 +10538,6 @@ const handoffRun = async (
         slots: [slot(platform, models)],
         prompt: "question",
         validate,
-        quota: cooldown,
       },
       f.deps
     );
@@ -11305,7 +10731,7 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
           assert.ok(isRecord(state));
           assert.equal(state["sessionId"], "S");
           assert.deepEqual(state["position"], { model: 1, mode: 0 });
-          assert.equal(state["handoff"], true);
+          assert.equal(state["origin"], "handoff");
 
           stopped = true;
           throw new Error("interrupted");
@@ -11335,7 +10761,6 @@ test("alias handoff: a rerun after the handoff checkpoint resumes on the new ali
             slots: [slot("codex", ["a", "b", "c"])],
             prompt: "question",
             validate,
-            quota,
           },
           f.deps
         );
@@ -11366,6 +10791,7 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
 
   try {
     f.deps.modes = () => ["cli", "desktop"];
+    coolQuota(f, { platform: "copilot", model: "b", mode: "cli" });
     const dir = path.join(f.session, "handoff-rerun-mode");
     const logs = path.join(dir, "logs");
 
@@ -11382,7 +10808,8 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
         resumesUsed: 0,
         reportResumes: 0,
         sessionId: "S",
-        handoff: true,
+        origin: "handoff",
+        mode: "cli",
       })
     );
     const seen: unknown[] = [];
@@ -11400,19 +10827,6 @@ test("alias handoff: a restored handoff that is skipped for quota cooldown gives
         slots: [slot("copilot", ["a", "b"])],
         prompt: "question",
         validate,
-        quota: {
-          ...quota,
-          decisions: [
-            {
-              key: { platform: "copilot", model: "b", mode: "cli" },
-              generation: null,
-              skipped: true,
-              reason: "quota-cooldown" as const,
-              observedAt: 0,
-              expiresAt: 1000,
-            },
-          ],
-        },
       },
       f.deps
     );
@@ -11469,9 +10883,7 @@ test("a JSON blocked reply from a host native-only slot leaves the round", async
           ],
           prompt: "question",
           validate: check,
-          quota,
           sessionRoot: f.session,
-          nativeFirstPlatforms: [],
         } satisfies FanOutInput;
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -11511,5 +10923,60 @@ test("a JSON blocked reply from a host native-only slot leaves the round", async
         f.cleanup();
       }
     }
+  }
+});
+
+test("a rejected native reply keeps the validator's class, and a retry with no voice left adds no second attempt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "native-class");
+
+    f.deps.orchestrator = { platform: "claude" };
+    f.script("agy", "good", "cli answer");
+
+    const input = {
+      dir,
+      slots: [slot("claude"), slot("agy")],
+      prompt: "question",
+      validate: (text: string) =>
+        text === "no verdict"
+          ? {
+              ok: false as const,
+              cls: "no-report" as const,
+              reason: "no report found",
+            }
+          : { ok: true as const, text },
+      review: reviewLaunch(f),
+    };
+
+    const [pending] = await fanOut(input, f.deps);
+    const native = nativeOf(pending);
+
+    assert.ok(native.state === "native");
+    await fanOut(input, f.deps);
+    fs.writeFileSync(native.replyPath, "no verdict");
+
+    const failed = {
+      slot: "claude[0]",
+      state: "failed",
+      cls: "no-report",
+      reason: "no report found",
+    };
+
+    const [first] = await fanOut(input, f.deps);
+    const [retried] = await fanOut(input, f.deps);
+
+    assert.deepEqual([first, retried], [failed, failed]);
+    assert.deepEqual(readJson(path.join(dir, "attempts.json"), anything), [
+      {
+        slot: "claude[0]",
+        seq: lastSeq(f.session),
+        wholeTarget: true,
+        outcome: "no-report",
+      },
+    ]);
+  } finally {
+    f.cleanup();
   }
 });

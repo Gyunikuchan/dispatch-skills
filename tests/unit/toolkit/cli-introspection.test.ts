@@ -8,10 +8,9 @@ import type {
   DelegateRequest,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
 const unusedRequest = () => ({
@@ -365,7 +364,8 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
 
     const base = {
       ...f.deps,
-      handler: ({ deps }: { deps: { orchestrator: unknown } }) => {
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async ({ deps }: { deps: { orchestrator: unknown } }) => {
         seen.push(deps.orchestrator);
 
         return { ok: true, value: null, summary: "seen", exit: 0 as const };
@@ -375,12 +375,7 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
     const call = async (deps: typeof base) => {
       f.lines.length = 0;
       assert.equal(
-        await main(
-          ["lint", "run", "x", "--session", f.session],
-          // SAFETY: base spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-          //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- fixture double reaches CliDeps only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-          deps as unknown as CliDeps
-        ),
+        await mainWith(["lint", "run", "x", "--session", f.session], deps),
         0
       );
     };

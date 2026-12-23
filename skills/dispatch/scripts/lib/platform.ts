@@ -5,7 +5,7 @@ import fs from "node:fs";
 import nodeOs from "node:os";
 import path from "node:path";
 
-import { hostSandbox, isPlatformId, modelEnv } from "./platform-registry.ts";
+import { hostSandbox, modelEnv } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
 
 const XDG_DEFAULTS = {
@@ -138,10 +138,6 @@ export const currentOs: () => OsEnv = () => {
 /** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. Lives here, not in `cli.ts`: `contracts.ts` imports `brief.ts`, so `brief.ts` cannot value-import the CLI. */
 export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
   deps.hostOs ?? process.platform;
-
-/** The orchestrator for a recorded host, or null when the value is not a PlatformId. */
-export const orchestratorFor = (host: unknown) =>
-  typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
 
 /** The host model that the environment names. */
 export const hostModel = (host: PlatformId, env: EnvGet) =>

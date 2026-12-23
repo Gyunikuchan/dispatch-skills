@@ -9,11 +9,9 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-  gate,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { gate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   defined,
   flag,
@@ -218,6 +216,7 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
       JSON.stringify({
         round,
         generation: 1,
+        mode: "full",
         cap: 1,
         roster: [],
         target,

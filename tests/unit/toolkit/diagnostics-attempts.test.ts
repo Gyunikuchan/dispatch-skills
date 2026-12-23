@@ -11,14 +11,12 @@ import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measur
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
@@ -32,6 +30,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
@@ -163,6 +162,7 @@ const saveRound = (input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: 4,
     level: "high",
     roster: input.roster,
@@ -2457,7 +2457,8 @@ test("status returns a recovery ref only after an enabled capture completes", as
     const deps = {
       ...f.deps,
       skillRoot: skill,
-      handler: () => ({
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async () => ({
         ok: true,
         summary: JSON.stringify(value),
         exit: 0,
@@ -2477,11 +2478,9 @@ test("status returns a recovery ref only after an enabled capture completes", as
     };
 
     const run = async () =>
-      await main(
+      await mainWith(
         ["status", "show", "--resume", "--session", f.session],
-        // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-        //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-        deps as unknown as CliDeps
+        deps
       );
 
     writeJson(config, { diagnostics: false });

@@ -5,10 +5,8 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   loadPlan,
   taskSection,

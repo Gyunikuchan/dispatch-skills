@@ -160,7 +160,7 @@
   },
   // Utility tier: cheap, diligent native agents for exploration, research, verification,
   // test cleanup, small fixes and well-specified tasks. Required per host platform; ignores level.
-  // The context-limit is total context in tokens. Briefs show it as KB of reading (200000 reads as 200 KB);
+  // The context-limit is total context in tokens. Doctor and briefs show it as KB of reading;
   // a higher value means fewer explorer splits.
   // Hint: pick a fast, cheap model with at least medium effort.
   "utility": {

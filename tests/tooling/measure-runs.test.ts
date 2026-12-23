@@ -15,7 +15,6 @@ import {
 import type { Comparison } from "../../scripts/measure-runs.ts";
 import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
-import { orchestratorFor } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import {
   createSessionDb,
@@ -38,6 +37,7 @@ import {
   writeDiagnosticsPair,
 } from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";

@@ -56,6 +56,7 @@ test("code review prompt renders the bound plan line and fills the walkthrough p
       skillRoot: path.resolve("skills/dispatch"),
       spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
       artifact: "worktree",
+      taskSummary: "Fix the retries",
       scope: "Full review",
       round: 1,
       // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
@@ -142,6 +143,7 @@ test("each review prompt names the blocked reply once", () => {
         skillRoot: path.resolve("skills/dispatch"),
         spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
         artifact: "work.md",
+        taskSummary: "Fix the retries",
         scope: "Full review",
         round: 1,
         native,
@@ -317,10 +319,18 @@ test("templates: skeletons parse under layered lint", async (t) => {
         planPath: "example.plan.md",
         planHash: `sha256:${"b".repeat(64)}`,
         risk: "med",
+        repositoryRoot: ".",
+        verificationContext: {
+          seams: [],
+          executedChecks: [],
+          waivedChecks: [],
+          inspectedChecks: [],
+          declaredUnrunChecks: [],
+        },
+        visuals: "",
         delivered: null,
         glance: {
           what: "The example shows the result.",
-          how: "The report reads the bound plan.",
           visuals: "",
         },
         focus: { bullets: [] },
@@ -329,7 +339,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
             id: "T1",
             title: "Add a file",
             outcome: "The new file supports the feature.",
-            behaviour: ["The report describes the feature."],
           },
         ],
         statuses: [

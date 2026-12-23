@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
+import { isPositiveInteger, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
@@ -73,6 +73,8 @@ import {
   reviewKindOf,
   reviewSubject,
   reviewSubjectPrefix,
+  parseReviewSubject,
+  STEP_BACK_SUBJECT,
 } from "./domain/ids.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
@@ -81,32 +83,41 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { isOmittedRating } from "./domain/severity.ts";
+import { isOmittedRating, latestRuling } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { Severity } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout/state.ts";
+import {
+  isSlotOutcome,
+  nativePromptName,
+  PROMPTS_DIR,
+} from "./fanout/store.ts";
+import type { SlotOutcome } from "./fanout/store.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { resultFilePattern, ToolError } from "./output.ts";
-import { isAlternativeFix, isPhase, latest, rowsOf } from "./records.ts";
+import { resultFilePattern } from "./output.ts";
+import {
+  binding,
+  isAlternativeFix,
+  isPhase,
+  latest,
+  rowsOf,
+} from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   entriesOrEmpty,
   isFindingsFile,
   isRoundFile,
-  isSlotOutcome,
   readStored,
-  readStoredJson,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewRoundDirectory,
   reviewSlotsDirectory,
   scanReviews,
 } from "./review-state.ts";
-import type { ReviewRound, StoredJson } from "./review-state.ts";
+import type { ReviewRound, Stored } from "./review-state.ts";
+import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writers.ts";
 
 // oxlint-disable-next-line eslint/complexity -- responder/model fallback chain spans slot state, roster entry, and configured model.
@@ -114,33 +125,24 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
   const target = round.roster.find((row) => row.slot === slot.slot);
 
   let responder:
-    | NonNullable<Extract<SlotOutcome, { state: "done" }>["responder"]>
     | {
         platform: string;
         model: string | null;
-        native: true;
+        native: boolean;
         effort?: string;
       }
     | undefined;
 
   if (slot.state === "done") {
     ({ responder } = slot);
-  } else if (
-    slot.state === "native" &&
-    slot.platform !== undefined &&
-    slot.platform !== ""
-  ) {
-    const nativeModel =
-      typeof slot.model === "string" ? slot.model : (slot.model?.[0] ?? null);
-
+  } else if (slot.state === "native") {
     responder = {
       platform: slot.platform,
-      model: nativeModel,
+      model:
+        typeof slot.model === "string" ? slot.model : (slot.model?.[0] ?? null),
       native: true,
       ...(slot.effort !== undefined && { effort: slot.effort }),
     };
-  } else {
-    responder = undefined;
   }
 
   const platform = responder?.platform ?? target?.platform ?? "unavailable";
@@ -165,19 +167,10 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
         : "unavailable";
   }
 
-  let surface: "native" | "cli";
-
-  if (slot.state === "done") {
-    if (responder) {
-      surface = responder.native ? "native" : "cli";
-    } else {
-      surface = target?.native === true ? "native" : "cli";
-    }
-  } else if (slot.state === "native" || target?.native === true) {
-    surface = "native";
-  } else {
-    surface = "cli";
-  }
+  const surface =
+    (responder?.native ?? target?.native === true)
+      ? ("native" as const)
+      : ("cli" as const);
 
   const base = {
     phase: round.review,
@@ -220,9 +213,7 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   const rulings = rowsOf(fold, "ruling");
 
   const rulingOf = (id: string) =>
-    rulings.findLast(
-      (record) => record.data.subject === reviewSubject(round.review, id)
-    )?.data.ruling;
+    latestRuling(rulings, round.review, id)?.data.ruling;
 
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
@@ -268,9 +259,6 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   };
 };
 
-const CHOICE_SUBJECT =
-  /^(?<kind>review|step-back):(?<review>[^:\s]+):(?<tail>[^:\s]+)$/u;
-
 /** Reads rulings only, never `findings.json`, so a step-back for a round without a findings file still counts. */
 const reviewChoiceFacts = (
   fold: Fold,
@@ -285,10 +273,11 @@ const reviewChoiceFacts = (
   >();
 
   for (const { data } of rowsOf(fold, "ruling")) {
-    const { kind, review, tail } =
-      CHOICE_SUBJECT.exec(data.subject)?.groups ?? {};
+    const finding = parseReviewSubject(data.subject);
+    const stepBack = STEP_BACK_SUBJECT.parse(data.subject) ?? {};
+    const { review = finding?.review, round } = stepBack;
 
-    if (kind === undefined || review === undefined || tail === undefined) {
+    if (review === undefined) {
       continue;
     }
 
@@ -299,15 +288,18 @@ const reviewChoiceFacts = (
 
     reviews.set(review, entry);
 
-    if (kind === "review") {
-      // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
-      entry.fixes.set(tail, data.ruling === "accepted" ? data.fix : undefined);
-    } else {
+    if (finding === null) {
       const outcome = STEP_BACK_OUTCOMES.find((name) => name === data.ruling);
 
       if (outcome !== undefined) {
-        entry.stepBacks.push({ round: Number(tail), outcome });
+        entry.stepBacks.push({ round: Number(round), outcome });
       }
+    } else {
+      // NOTE: the latest ruling per finding wins, as in the accepted and rejected counts; a later non-accepted ruling clears the choice.
+      entry.fixes.set(
+        finding.finding,
+        data.ruling === "accepted" ? data.fix : undefined
+      );
     }
   }
 
@@ -533,9 +525,9 @@ const reviewYieldFacts = (
     }
   }
 
+  const rulings = rowsOf(fold, "ruling");
   const issues: IssueDraft[] = [];
   const current = new Map<string, IssueDraft>();
-  const rulings = rowsOf(fold, "ruling");
   const duplicates: { issue: IssueDraft; original: string | undefined }[] = [];
 
   for (const round of rounds) {
@@ -568,10 +560,7 @@ const reviewYieldFacts = (
           }
 
           const subject = reviewSubject(round.review, item.id);
-
-          const ruled = rulings.findLast(
-            (record) => record.data.subject === subject
-          )?.data;
+          const ruled = latestRuling(rulings, round.review, item.id)?.data;
 
           const verdict = ruled?.ruling;
           const rationale = ruled?.rationale;
@@ -1023,8 +1012,7 @@ const roundTimeline = (
         round.slots.some(
           (o) =>
             o.slot === s.slot &&
-            (o.state === "native" ||
-              (o.state === "done" && o.responder?.native === true))
+            (o.state === "native" || (o.state === "done" && o.responder.native))
         ) ||
         invocations.some(
           (i) =>
@@ -1695,17 +1683,14 @@ const verbOf = (
     return "implement";
   }
 
-  const bind = latest(fold, "bind")?.data;
-
-  const bound = (kind: "spec" | "plan" | "design") =>
-    bind?.[kind] !== undefined;
+  const bound = binding(fold);
 
   // A plan session binds spec, plan and design together, so plan precedes design.
-  if (bound("plan")) {
+  if (bound?.plan !== undefined) {
     return "plan";
   }
 
-  if (bound("design")) {
+  if (bound?.design !== undefined) {
     return "design";
   }
 
@@ -1717,7 +1702,7 @@ const verbOf = (
     return "verify";
   }
 
-  return bound("spec") || fold.records.some((r) => r.kind === "confirm")
+  return bound !== undefined || fold.records.some((r) => r.kind === "confirm")
     ? "spec"
     : undefined;
 };
@@ -1745,9 +1730,6 @@ const readRetro = (file: string): RetroRead => {
     };
   }
 };
-
-const isPositiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 const aggregateOutcome = (values: (string | undefined)[]) => {
   const known = [
@@ -1862,7 +1844,7 @@ const designScopeOf = (
   fold: Fold,
   { manifest }: HostRenderContext
 ): LaunchScope | undefined => {
-  const bound = latest(fold, "bind")?.data.design;
+  const bound = binding(fold)?.design;
 
   if (manifest.increment === undefined || bound === undefined) {
     return undefined;
@@ -1903,22 +1885,16 @@ const nativeSpansOf = (
     const subject = diagnosticSubject(generation);
 
     for (const { slot } of round.roster) {
-      const files = new Set(
-        ["md", "native.md"].map((suffix) =>
-          launchDigest(
-            toPosixPath(
-              path.relative(
-                session,
-                path.join(generation, "prompts", `${slot}.${suffix}`)
-              )
-            )
+      const prompt = launchDigest(
+        toPosixPath(
+          path.relative(
+            session,
+            path.join(generation, PROMPTS_DIR, nativePromptName(slot))
           )
         )
       );
 
-      const named = spans.filter((span) =>
-        span.files.some((file) => files.has(file))
-      );
+      const named = spans.filter((span) => span.files.includes(prompt));
 
       const [only] = named;
 
@@ -1977,7 +1953,7 @@ export const sessionFacts = (
   };
 
   // A missing file reads as null, which no stored-shape guard accepts.
-  const counted = (stored: StoredJson) => {
+  const counted = (stored: Stored<unknown>) => {
     if (stored.state === "ok") {
       return stored.value;
     }
@@ -2314,26 +2290,21 @@ export const sessionFacts = (
       const key = [subject, slot.slot].join("|");
       const captured = native.get(key)?.row;
 
-      if (slot.state === "done" && slot.responder && !slot.responder.native) {
+      if (slot.state === "done" && !slot.responder.native) {
         continue;
       }
 
-      const descriptor =
-        slot.state === "native" && typeof slot.platform === "string";
-
-      const responder =
-        slot.state === "done" && slot.responder?.native === true;
+      const descriptor = slot.state === "native";
 
       if (
-        !descriptor &&
-        !responder &&
+        slot.state === "failed" &&
         row.surface !== "native" &&
         captured?.surface !== "native"
       ) {
         continue;
       }
 
-      const physical = descriptor || responder;
+      const physical = slot.state !== "failed";
       const matchingCapture = matchesPhysical(captured, row);
 
       let settings: InvocationFacts = row;
@@ -2348,7 +2319,7 @@ export const sessionFacts = (
         nativeState = "completed";
       } else if (slot.state === "failed") {
         nativeState = "failed";
-      } else if (slot.state === "native" && slot.cliFallback === true) {
+      } else if (slot.state === "native" && slot.failure) {
         nativeState = "failed";
       } else if (slot.state === "native" && slot.error !== undefined) {
         nativeState = "invalid";
@@ -2362,7 +2333,7 @@ export const sessionFacts = (
       // A matching descriptor can outlive its terminal capture if the final slot save was interrupted.
       if (
         descriptor &&
-        slot.cliFallback !== true &&
+        !slot.failure &&
         matchingCapture &&
         captured?.nativeState !== undefined &&
         captured.nativeState !== "pending" &&
@@ -2617,8 +2588,7 @@ export const sessionFacts = (
 
           const slotNative =
             slotOutcome?.state === "native" ||
-            (slotOutcome?.state === "done" &&
-              slotOutcome.responder?.native === true) ||
+            (slotOutcome?.state === "done" && slotOutcome.responder.native) ||
             invocations.some(
               (i) =>
                 i.subject === subject &&
@@ -2656,7 +2626,7 @@ export const sessionFacts = (
 
           const responder =
             slotOutcome?.state === "done"
-              ? slotOutcome.responder?.slot
+              ? slotOutcome.responder.slot
               : historyResponder;
 
           return {
@@ -2875,17 +2845,13 @@ export const retroWarning = (session: string) => {
       continue;
     }
 
-    let result: { kind?: unknown } | null;
+    const result = readStored(path.join(results, entry.name));
 
-    try {
-      result = readStoredJson<{ kind?: unknown }>(
-        path.join(results, entry.name)
-      );
-    } catch {
-      continue;
-    }
-
-    if (result?.kind === "map") {
+    if (
+      result.state === "ok" &&
+      isRecord(result.value) &&
+      result.value["kind"] === "map"
+    ) {
       return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
     }
   }
@@ -2896,7 +2862,7 @@ export const retroWarning = (session: string) => {
 
 /** The facts of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
 const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
-  const bound = latest(fold, "bind")?.data.design;
+  const bound = binding(fold)?.design;
 
   if (manifest.increment !== undefined || bound === undefined) {
     return { runs: [], logs: [], windows: [], warnings: [] };
@@ -2945,18 +2911,9 @@ const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,
-  args,
   deps,
   manifest,
 }: HandlerContext) => {
-  if (args.length) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "diagnostics render takes no positional arguments"
-    );
-  }
-
   if (!diagnosticsEnabled(deps.skillRoot)) {
     return {
       ok: true,

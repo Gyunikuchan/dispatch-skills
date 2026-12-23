@@ -3,7 +3,7 @@
 
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { isNonBlank, isRecord } from "../../lib/json.ts";
-import { findingId } from "./ids.ts";
+import { documentIds, findingId } from "./ids.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
 import { toPosixPath } from "./relative-path.ts";
 import { sanitizeText } from "./sanitize.ts";
@@ -22,9 +22,11 @@ const SECTION_LOCUS = /^§\s+\S.*$/u;
 const CODE_LOCUS =
   /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.(?:\/|$))[^:\\\r\n]+:L[1-9]\d*$/u;
 
-// The families a review prompt renders, plus the two tags that no quality-bar family carries.
+/** The two review tags that no quality-bar family carries. */
+export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
+
 const reviewTags = (kind: ReviewKind): ReadonlySet<string> =>
-  new Set([...REQUIRED_RULES_BY_CONSUMER[kind], "standards", "adjacent"]);
+  new Set([...REQUIRED_RULES_BY_CONSUMER[kind], ...TAGS_WITHOUT_FAMILY]);
 
 export const REVIEW_TAGS_BY_KIND: Readonly<
   Record<ReviewKind, ReadonlySet<string>>
@@ -145,6 +147,20 @@ const UNRESOLVED_LOCUS_BYTES = 120;
 
 export const isUnresolvedLocus = (locus: string) =>
   locus.startsWith(UNRESOLVED_LOCUS);
+
+/** The locus text the reviewer reported, without the mark of an unresolved one. */
+export const stripUnresolved = (locus: string) =>
+  isUnresolvedLocus(locus) ? locus.slice(UNRESOLVED_LOCUS.length) : locus;
+
+/** The file and line of a code locus `<file>:L<n>`; null for a section locus or an unresolved one. */
+export const parseCodeLocus = (locus: string) => {
+  const { file, line } =
+    /^(?<file>.+):L(?<line>\d+)$/u.exec(locus.trim())?.groups ?? {};
+
+  return file === undefined || isUnresolvedLocus(locus)
+    ? null
+    : { file, line: Number(line) };
+};
 
 /** Its 120-byte bound keeps the marked text visible inside a 200-byte summary item. */
 const unresolvedLocus = (reported: unknown) => {
@@ -299,7 +315,6 @@ type ReportFailureKind =
   | "empty-output"
   | "refusal"
   | "blocked"
-  | "truncated"
   | "uncovered-scope";
 
 interface ReportFailure {
@@ -331,11 +346,38 @@ export interface ExpectedRequest {
   alias: string;
 }
 
+/**
+ * Reviewers see and reply with the finding ID: the stored hash is a 64-hex string they mistype.
+ * Two requests for one finding (different ruling seqs) cannot share it, so each takes `<finding>@<rulingSeq>`.
+ */
+export const requestAliases = (
+  requests: readonly {
+    requestId: string;
+    finding: string;
+    rulingSeq: number;
+  }[]
+): ExpectedRequest[] =>
+  requests.map(({ requestId, finding, rulingSeq }) => ({
+    requestId,
+    alias: requests.some(
+      (other) => other.finding === finding && other.requestId !== requestId
+    )
+      ? `${finding}@${rulingSeq}`
+      : finding,
+  }));
+
+/** The confirmation requests that one reviewer slot answers. */
+export const slotRequests = <
+  Request extends { sourceSlots: readonly string[] },
+>(
+  requests: readonly Request[] | undefined,
+  slot: string
+) => (requests ?? []).filter((request) => request.sourceSlots.includes(slot));
+
 interface ReportInput {
   kind: ReviewKind;
   source: string;
   text: string;
-  truncated?: boolean;
   expectedRequests?: readonly ExpectedRequest[];
 }
 
@@ -675,21 +717,6 @@ const addAlternateTags = (
   }
 };
 
-const unparsedFailure = (
-  text: string,
-  truncated: boolean | undefined
-): ReportResult => {
-  if (truncated === true) {
-    return fail("truncated", "output was cut off before a complete report");
-  }
-
-  if (REFUSAL.test(text)) {
-    return fail("refusal", sanitizeText(text).slice(0, 200));
-  }
-
-  return fail("uncovered-scope", "no JSON report object found");
-};
-
 const blockedDetail = (value: JsonObject) => {
   if (value["status"] !== "BLOCKED") {
     return null;
@@ -740,9 +767,8 @@ const consistencyFailure = (
 };
 
 /**
- * Parses one delegate report. Failures: empty output; truncation (runner-reported and unparseable); refusal;
- * blocked (a `BLOCKED` report with a reason); uncovered scope (no structured `{status, findings}` review of the
- * requested scope). A truncated report that still parses is accepted. A nonempty
+ * Parses one delegate report. Failures: empty output; refusal; blocked (a `BLOCKED` report with a reason);
+ * uncovered scope (no structured `{status, findings}` review of the requested scope). A nonempty
  * tag outside the shared vocabulary is recovered, not a failure: the finding becomes `uncategorized` with a
  * sanitized `originalTag`. A locus outside the kind's grammar is also recovered: the finding keeps it marked with `UNRESOLVED_LOCUS`. A finding key outside the finding fields is recovered too: its string values join `defect`, the key drops, and the result warns with the count; the retired `severity` field or a missing field fails.
  */
@@ -757,7 +783,9 @@ export const parseReport = (input: ReportInput): ReportResult => {
   const parsed = parseJson(text);
 
   if (!parsed.ok) {
-    return unparsedFailure(text, input.truncated);
+    return REFUSAL.test(text)
+      ? fail("refusal", sanitizeText(text).slice(0, 200))
+      : fail("uncovered-scope", "no JSON report object found");
   }
 
   const { value } = parsed;
@@ -972,42 +1000,27 @@ export const identityKey = (
   alternateTags: finding.alternateTags,
 });
 
-const HEADING_ID = /^§\s+(?:Task\s+)?(?<prefix>AD-|[TI])0*(?<number>\d+)\b/iu;
-
-/** A section locus names its plan task, design increment or AD by ID; the title, separator, case and zero padding never decide identity. */
+/** A section locus names its plan task, design increment or AD by ID; the title and separator never decide identity. */
 const sectionKey = (locus: string) => {
-  const trimmed = locus.trim();
-  const { prefix, number } = HEADING_ID.exec(trimmed)?.groups ?? {};
+  const heading = locus.trim().replace(/^§\s+(?:Task\s+)?/iu, "");
+  const [first] = documentIds(heading);
 
-  return prefix === undefined
-    ? trimmed.toLowerCase()
-    : `${prefix.toUpperCase()}${number}`;
+  return first?.index === 0 ? first.key : locus.trim().toLowerCase();
 };
 
-const codeLocation = (locus: string) =>
-  /^(?<cap1>.+?):L(?<cap2>\d+)/u.exec(locus.trim());
-
-/** Code loci: same path (case-folded when `caseInsensitive`) within ±`window` lines; section loci: same heading; unresolved loci: never. */
-const sameLocation = (
-  a: string,
-  b: string,
-  caseInsensitive: boolean,
-  window: number
-) => {
+/** Code loci: same path within ±`window` lines; section loci: same heading; unresolved loci: never. */
+const sameLocation = (a: string, b: string, window: number) => {
   if (isUnresolvedLocus(a) || isUnresolvedLocus(b)) {
     return false;
   }
 
-  const left = codeLocation(a);
-  const right = codeLocation(b);
+  const left = parseCodeLocus(a);
+  const right = parseCodeLocus(b);
 
   if (left && right) {
-    const fold = (file: string) =>
-      caseInsensitive ? toPosixPath(file).toLowerCase() : toPosixPath(file);
-
     return (
-      fold(left[1] ?? "") === fold(right[1] ?? "") &&
-      Math.abs(Number(left[2]) - Number(right[2])) <= window
+      toPosixPath(left.file) === toPosixPath(right.file) &&
+      Math.abs(left.line - right.line) <= window
     );
   }
 
@@ -1019,15 +1032,11 @@ const sameLocation = (
 };
 
 /** Recurrence: location + category with loose text similarity; a category merged into either side's `alternateTags` also matches. */
-export const matchFinding = (
-  a: MatchKey,
-  b: MatchKey,
-  caseInsensitive = false
-) =>
+export const matchFinding = (a: MatchKey, b: MatchKey) =>
   (a.category === b.category ||
     a.alternateTags?.includes(b.category) === true ||
     b.alternateTags?.includes(a.category) === true) &&
-  sameLocation(a.locus, b.locus, caseInsensitive, MATCH_LINE_WINDOW) &&
+  sameLocation(a.locus, b.locus, MATCH_LINE_WINDOW) &&
   similarity(a.text, b.text) >= MATCH_JACCARD;
 
 /** Within one round: neighbouring categories of one group, a wider line window, the same text bar. */
@@ -1036,7 +1045,7 @@ const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
     CATEGORY_GROUPS.some(
       (group) => group.includes(a.category) && group.includes(b.category)
     )) &&
-  sameLocation(a.locus, b.locus, false, MERGE_LINE_WINDOW) &&
+  sameLocation(a.locus, b.locus, MERGE_LINE_WINDOW) &&
   similarity(a.text, b.text) >= MATCH_JACCARD;
 
 // SECTION: Collect and dedup
@@ -1047,13 +1056,12 @@ const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
  */
 export const collectFindings = (
   round: number,
-  drafts: readonly DraftFinding[],
-  firstOrdinal = 1
+  drafts: readonly DraftFinding[]
 ) => {
   const out: Finding[] = [];
 
   for (const [index, draft] of drafts.entries()) {
-    const id = findingId(round, firstOrdinal + index);
+    const id = findingId(round, index + 1);
     const key = identityKey(draft);
 
     // Round 1 has no earlier fix; later rounds keep a reviewer's known value and mark every other reply `unknown`.

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,7 +9,6 @@ import {
 } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { hostOsOf } from "../lib/platform.ts";
-import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "./output.ts";
 
 export interface GitResult {
@@ -318,6 +316,17 @@ export const withTempIndex = async <T>(
   }
 };
 
+const ancestry = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
+
+  return { args, out: await git(deps, root, args, readOnlyEnv()) };
+};
+
 /** Whether `ancestor` is reachable from `descendant`; Git exits 1 for no and above 1 for a fault. */
 export const isAncestor = async (
   deps: GitDeps,
@@ -325,12 +334,23 @@ export const isAncestor = async (
   ancestor: string,
   descendant: string
 ) => {
-  const args = ["merge-base", "--is-ancestor", ancestor, descendant];
-  const out = await git(deps, root, args, readOnlyEnv());
+  const { args, out } = await ancestry(deps, root, ancestor, descendant);
 
   if (out.exit > 1) {
     throw gitFault(args, root, out);
   }
+
+  return out.exit === 0;
+};
+
+/** Whether Git proves that `descendant` holds `ancestor`; a commit that Git pruned proves nothing. */
+export const provesAncestor = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const { out } = await ancestry(deps, root, ancestor, descendant);
 
   return out.exit === 0;
 };
@@ -353,6 +373,18 @@ export const gitPaths = async (
 
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+
+/** The commit that `ref` names; undefined for a missing ref (Git exits 1), and a fault for any other failure. */
+export const refCommit = async (deps: GitDeps, cwd: string, ref: string) => {
+  const args = ["rev-parse", "--verify", "--quiet", ref];
+  const found = await git(deps, cwd, args, readOnlyEnv());
+
+  if (found.exit !== 0 && found.exit !== 1) {
+    throw gitFault(args, cwd, found);
+  }
+
+  return found.exit === 0 ? found.stdout.trim() : undefined;
+};
 
 export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
   await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
@@ -380,8 +412,8 @@ export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
       "diff-tree",
       "--no-commit-id",
       "--name-only",
-      "-r",
       "--no-renames",
+      "-r",
       "-z",
       commit,
     ],
@@ -436,21 +468,6 @@ export const isClean = async (deps: GitDeps, cwd: string) => {
   );
 
   return status === "";
-};
-
-export const testedTree = async (
-  deps: GitDeps,
-  session: string,
-  cwd: string
-) => {
-  const index = statePath(session, "tmp", `${randomUUID()}.index`);
-
-  return await withTempIndex(index, async (env) => {
-    await gitOk(deps, cwd, ["read-tree", "HEAD"], env);
-    await gitOk(deps, cwd, ["add", "-A"], env);
-
-    return await gitOk(deps, cwd, ["write-tree"], env);
-  });
 };
 
 export const changedPaths = async (

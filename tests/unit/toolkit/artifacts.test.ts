@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { canonicalMarkdown } from "../../../skills/dispatch/scripts/lib/canonical-markdown.ts";
 import { sha256 } from "../../../skills/dispatch/scripts/lib/hash.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const spec = (status: string) =>

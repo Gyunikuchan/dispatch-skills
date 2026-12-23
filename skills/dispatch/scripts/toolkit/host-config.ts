@@ -1,7 +1,7 @@
 import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
 import type { loadConfig } from "../lib/config.ts";
 import { isLevel } from "../lib/level.ts";
-import { normalizePlatform } from "../lib/platform-registry.ts";
+import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import {
   resolveLevel,
   resolveSubagent,
@@ -10,6 +10,10 @@ import {
 import type { CliDeps, Phases } from "./handler.ts";
 import { isCodingTable, isPhaseTable, isUtilityTable } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+
+/** The orchestrator for a recorded host, or null when the value is not a PlatformId. */
+export const orchestratorFor = (host: unknown) =>
+  typeof host === "string" && isPlatformId(host) ? { platform: host } : null;
 
 type Config = ReturnType<typeof loadConfig>["config"];
 

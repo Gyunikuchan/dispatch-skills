@@ -14,7 +14,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   flag,
@@ -447,6 +447,8 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     const metadata = {
       round: 1,
       generation: 1,
+      mode: "full",
+      cap: 1,
       startSeq: 0,
       target: "captured",
       spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
@@ -1122,7 +1124,7 @@ test("report complete low session accepts bound evidence and a user contract wai
         diffRef: "plan-edit.diff",
       },
     });
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
     await deliver(f, HEAD_A);
 
     const result = await invoke(f, "report", "complete");

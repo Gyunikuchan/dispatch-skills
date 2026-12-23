@@ -6,12 +6,12 @@ import { test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import { integrationRecord } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -38,7 +38,7 @@ const reviewed = (r: CheckRepo, head: string) => {
   const { records } = foldLedger(r.session);
 
   const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
-  const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
+  const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
   const { base } = defined(
     integrationRecord(foldLedger(r.session)),
@@ -54,6 +54,7 @@ const reviewed = (r: CheckRepo, head: string) => {
       generation: 1,
       cap: 3,
       roster: [{ slot: "reviewer" }, { slot: "unused-reserve", reserve: true }],
+      mode: "full",
       scope: "Full review",
       artifacts: hashes,
       spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
@@ -118,8 +119,7 @@ const gateAfterSync = async (resolved: string[]) => {
         phases: {},
       },
       fold,
-      r.integration,
-      defined(integrationRecord(fold), "opened").seq
+      r.integration
     );
   } finally {
     r.cleanup();

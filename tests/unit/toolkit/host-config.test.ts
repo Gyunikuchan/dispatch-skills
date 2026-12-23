@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   launchLine,
+  orchestratorFor,
   summaryLaunch,
 } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
 
@@ -35,4 +37,16 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
     summaryLaunch(["claude-haiku-5-5"], "medium"),
     "launch: model claude-haiku-5-5, effort medium"
   );
+});
+
+test("orchestratorFor accepts exactly the registry platform ids", () => {
+  assert.deepEqual(
+    PLATFORMS.map((key) => orchestratorFor(key)),
+    PLATFORMS.map((platform) => ({ platform }))
+  );
+
+  // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
+  for (const host of [undefined, "github-copilot", "", 7, null, "toString"]) {
+    assert.equal(orchestratorFor(host), null, String(host));
+  }
 });

@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../helpers/guards.ts";
+import { taskStep } from "../helpers/task-step.ts";
 import {
   rows,
   base,
@@ -65,7 +66,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
         undefined,
         true,
         r.deps.run,
-        { handler: integrate }
+        { handler: taskStep(integrate) }
       );
 
       const committed = await r.run(["worktree", "commit", "--reason", "x"]);

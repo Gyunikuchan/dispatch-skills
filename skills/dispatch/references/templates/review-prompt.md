@@ -6,7 +6,6 @@ Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<
 
 Populate the template variables (kind blocks declare the rest):
 
-- `<User Focus Areas>` — structural `governing.finalFocusPaths`, or `General review` when absent or empty.
 - `<Diff Packet>` — the toolkit's changed-file and hunk block on its own lines, or empty.
 
 ````markdown
@@ -55,7 +54,7 @@ Otherwise use status `FINDINGS`, every field per finding:
 ### Context
 <<slot:context>>
 Spec Hash is lint's identity, not a raw-file hash.
-- Focus: <User Focus Areas>
+- Focus: General review
 - Scope: <Review Scope><Diff Packet>
 ````
 

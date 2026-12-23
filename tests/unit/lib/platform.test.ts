@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   currentOs,
   hostOsOf,
   hostModel,
   hostSandboxHelp,
-  orchestratorFor,
   osFacts,
 } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
@@ -66,18 +64,6 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
   assert.equal(hostOsOf({}), process.platform);
   const live: OsEnv = currentOs();
   assert.ok(["win32", "darwin", "linux"].includes(live.os));
-});
-
-test("orchestratorFor accepts exactly the registry platform ids", () => {
-  assert.deepEqual(
-    PLATFORMS.map((key) => orchestratorFor(key)),
-    PLATFORMS.map((platform) => ({ platform }))
-  );
-
-  // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
-  for (const host of [undefined, "github-copilot", "", 7, null, "toString"]) {
-    assert.equal(orchestratorFor(host), null, String(host));
-  }
 });
 
 test("the host model comes from that platform's own markers, first name first", () => {

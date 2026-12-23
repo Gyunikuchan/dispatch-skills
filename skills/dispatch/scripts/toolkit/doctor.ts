@@ -14,7 +14,6 @@ import {
   normalizePlatform,
   SANDBOX_PLATFORMS,
 } from "../lib/platform-registry.ts";
-import { orchestratorFor } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
@@ -30,8 +29,9 @@ import type {
   ResolvedUtility,
   SubagentEntry,
 } from "../policy/roster.ts";
+import { readingBudget } from "./domain/context.ts";
 import type { HandlerContext } from "./handler.ts";
-import { launchLine, utilityEntries } from "./host-config.ts";
+import { launchLine, orchestratorFor, utilityEntries } from "./host-config.ts";
 import { foldLedger } from "./ledger.ts";
 import { isCodingTable, isReasoningTable, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -162,7 +162,10 @@ const readDoctor = ({
 
   const codingByLevel: Record<string, ReturnType<typeof codingPerLevel>> = {};
 
-  const utility: Record<string, ResolvedUtility & { launchAs: string }> = {};
+  const utility: Record<
+    string,
+    ResolvedUtility & { launchAs: string; readingBudget: string }
+  > = {};
 
   let sandboxRemoved: string[] = [];
   let writeConcurrency = DEFAULT_WRITE_CONCURRENCY;
@@ -212,7 +215,10 @@ const readDoctor = ({
         utilityEntries(loaded.config)
       )) {
         if (!host || platform === host) {
-          utility[platform] = withLaunch(entry);
+          utility[platform] = {
+            ...withLaunch(entry),
+            readingBudget: readingBudget(entry.contextLimit),
+          };
         }
       }
 

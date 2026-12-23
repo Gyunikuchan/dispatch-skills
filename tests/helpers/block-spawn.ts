@@ -3,7 +3,7 @@
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
 
-import { isE2eFile } from "../../scripts/test-tiers.ts";
+import { inHermeticWorker } from "../../scripts/test-tiers.ts";
 
 export const BLOCKED_LAUNCHERS = [
   "spawn",
@@ -18,12 +18,7 @@ export const BLOCKED_LAUNCHERS = [
 export const SPAWN_RULE =
   "test rule: tiers 1-5 spawn no processes (incl. git); inject a fake Ports.spawn/Ports.git, or move the test under tests/e2e/";
 
-if (
-  process.env["NODE_TEST_CONTEXT"] !== undefined &&
-  process.env["NODE_TEST_CONTEXT"] !== null &&
-  process.env["NODE_TEST_CONTEXT"] !== "" &&
-  !process.argv.some(isE2eFile)
-) {
+if (inHermeticWorker()) {
   // NOTE: `node:child_process` and `child_process` resolve to this one module object; patch it, then
   // sync the ESM named-export bindings so `import { spawn }` sees the throwers too.
   const shared: unknown = createRequire(import.meta.url)("node:child_process");

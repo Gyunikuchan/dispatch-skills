@@ -6,10 +6,8 @@ import { describe, it } from "node:test";
 import type { TestContext } from "node:test";
 
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   isPhase,
   rowsOf,
@@ -27,6 +25,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import { write } from "./helpers/land-fixture.ts";
@@ -45,7 +44,7 @@ const blobId = (content: string) =>
 const isMessage = withFields({ message: text });
 
 const submitStep = async (r: CheckRepo, hook?: CliDeps["hook"]) =>
-  await r.run(["worktree", "land", "T1"], hook, { handler: submit });
+  await r.run(["worktree", "land", "T1"], hook, { handler: taskStep(submit) });
 
 const records = (r: CheckRepo) => rowsOf(foldLedger(r.session), "writer");
 

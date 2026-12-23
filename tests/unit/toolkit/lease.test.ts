@@ -13,7 +13,7 @@ import {
 import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import { withLease } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
 import type {
-  LeaseOwner,
+  LockOwner,
   LockDeps,
 } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
 import {
@@ -61,7 +61,7 @@ const rig = (step = 0): Rig => {
   };
 };
 
-const seedLease = (session: string, owner: LeaseOwner) => {
+const seedLease = (session: string, owner: LockOwner) => {
   writeDb(session, (db) => {
     db.prepare(
       "INSERT OR REPLACE INTO leases(name, pid, host, at) VALUES (?, ?, ?, ?)"

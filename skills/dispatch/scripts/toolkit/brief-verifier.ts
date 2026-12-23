@@ -6,44 +6,39 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import {
   briefQuality,
   briefShortPath,
+  cliPathFor,
   dispatchRulesFor,
-  prepareBriefDirectory,
-  publishUtilityBrief,
+  publishBrief,
+  renderBriefTemplate,
   resolveHost,
-  validateValues,
-  valueForm,
-  templatesDir,
 } from "./brief-shared.ts";
-import { cliPathFor } from "./brief-utility.ts";
+import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable, storedTable } from "./claim-table.ts";
 import type { ClaimDocument, ClaimRow } from "./claim-table.ts";
+import { cleanupScope, testTouchedPaths } from "./cleanup-scope.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { readingBudget } from "./domain/context.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
 import {
-  cleanupScope,
+  currentTree,
   eligibleEvidence,
-  isCleanupOwned,
+  isCleanTree,
   strictEvidence,
 } from "./evidence.ts";
-import { gitOk, gitPaths, treeOf, readOnlyEnv, testedTree } from "./git.ts";
+import { recordedLevel } from "./gates.ts";
+import { commitPaths, headCommit } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
 import {
   currentBase,
   integrationCheckout,
   integrationRecord,
-  isRecheckClosed,
-  lateFixes,
-  openingSeq,
-  verificationCycles,
 } from "./integration-state.ts";
-import { appendRecords, foldLedger, recordedLevel } from "./ledger.ts";
+import { appendRecords } from "./ledger-append.ts";
+import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { latest, rowsOf } from "./records.ts";
+import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { renderTemplate } from "./template-blocks.ts";
 import {
   claimsName,
   cycleFiles,
@@ -57,15 +52,38 @@ import {
   verificationCarrySource,
   verifiedReqScope,
 } from "./verification-record.ts";
+import {
+  openRechecks,
+  unaddressedFixes,
+  verificationCycles,
+} from "./verification-state.ts";
 
-const VERIFIER_REQUIRED_VALUES = [] as const;
+const CONSTRAINTS = {
+  ...TEXT,
+  accepts: `${TEXT.accepts}; constraints is one string`,
+};
 
-const VERIFIER_OPTIONAL_VALUES = [
-  "constraints",
-  "checkoutPath",
-  "base",
-  "specPath",
-  "cycle",
+/** A JSON number names the same directory as its digit string. */
+const CYCLE = {
+  accepts:
+    "a positive integer or a digit string without leading zeros is required",
+  read: (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+      ? String(value)
+      : TEXT.read(value),
+};
+
+const VERIFIER_FIELDS = [
+  {
+    flag: "constraints",
+    key: "constraints",
+    optional: true,
+    form: CONSTRAINTS,
+  },
+  { flag: "cycle", key: "cycle", optional: true, form: CYCLE },
+  { flag: "checkout-path", key: "checkoutPath", optional: true },
+  { flag: "base", key: "base", optional: true },
+  { flag: "spec-path", key: "specPath", optional: true },
 ] as const;
 
 // SECTION: Continuation files
@@ -108,16 +126,11 @@ const cycleState = (fold: Fold) => {
   );
 
   const highest = latestCycle?.cycle ?? 0;
-  const opening = openingSeq(fold);
+  const recorded = latestCycle?.record?.seq ?? 0;
 
-  const recheckOpen =
-    latestCycle?.record !== undefined &&
-    rowsOf(fold, "integrate", "verification-recheck").some(
-      (row) =>
-        row.data.cycle === highest &&
-        row.seq > (latestCycle.record?.seq ?? 0) &&
-        !isRecheckClosed(fold, opening, row)
-    );
+  const recheckOpen = openRechecks(fold).some(
+    (row) => row.data.cycle === highest && row.seq > recorded
+  );
 
   return { highest, recheckOpen };
 };
@@ -141,9 +154,7 @@ const recheckTestFiles = async (
 ): Promise<{ files: string[]; limited: boolean }> => {
   const { highest, recheckOpen } = cycleState(fold);
 
-  const pending = lateFixes(fold).fixes.filter(
-    (fix) => fix.state === "unaddressed"
-  );
+  const pending = unaddressedFixes(fold);
 
   if (!recheckOpen || cycle !== highest || pending.length === 0) {
     return { files: [], limited: false };
@@ -165,27 +176,14 @@ const recheckTestFiles = async (
   try {
     const changed = await Promise.all(
       pending.map(
-        async ({ commit }) =>
-          await gitPaths(
-            ctx.deps,
-            cwd,
-            [
-              "diff-tree",
-              "--no-commit-id",
-              "--name-only",
-              "-r",
-              "--no-renames",
-              "-z",
-              commit,
-            ],
-            readOnlyEnv()
-          )
+        async ({ commit }) => await commitPaths(ctx.deps, cwd, commit)
       )
     );
 
-    const files = [...new Set(changed.flat())]
-      .filter((file) => isCleanupOwned(file, cleanupScope(read.plan)))
-      .toSorted();
+    const files = testTouchedPaths(
+      [...new Set(changed.flat())],
+      cleanupScope(read.plan)
+    ).toSorted();
 
     return { files, limited: false };
   } catch {
@@ -208,24 +206,14 @@ const verifierDefaults = (
   fold: Fold
 ): Record<DefaultKey, string | undefined> => {
   const opened = integrationRecord(fold);
-  let checkoutPath: string | undefined;
-
-  if (opened) {
-    try {
-      checkoutPath = toPosixPath(
-        containedSessionPath(ctx.session, opened.data.path)
-      );
-    } catch {
-      // A removed or escaping checkout supplies no default.
-    }
-  }
+  const checkout = integrationCheckout(ctx.session, fold);
 
   const { highest, recheckOpen } = cycleState(fold);
 
   return {
-    checkoutPath,
+    checkoutPath: checkout === null ? undefined : toPosixPath(checkout),
     base: opened ? currentBase(fold) : undefined,
-    specPath: latest(fold, "bind")?.data.spec,
+    specPath: binding(fold)?.spec,
     cycle: opened ? String(recheckOpen ? highest : highest + 1) : undefined,
   };
 };
@@ -235,14 +223,14 @@ const verifierValues = (
   given: Partial<Record<DefaultKey, string>>,
   defaults: Record<DefaultKey, string | undefined>
 ) => {
-  const take = (key: DefaultKey) => {
+  const take = (key: DefaultKey, { accepts } = TEXT) => {
     const value = given[key] ?? defaults[key];
 
     if (value === undefined) {
       throw new ToolError(
         1,
         "invalid-input",
-        `Missing value ${key}; ${valueForm(key)}, and ${DEFAULT_SOURCE[key]} supplies no default`
+        `Missing value ${key}; ${accepts}, and ${DEFAULT_SOURCE[key]} supplies no default`
       );
     }
 
@@ -253,7 +241,7 @@ const verifierValues = (
     checkoutPath: take("checkoutPath"),
     base: take("base"),
     specPath: take("specPath"),
-    cycle: take("cycle"),
+    cycle: take("cycle", CYCLE),
   };
 };
 
@@ -328,7 +316,7 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
   let revision: string | undefined;
 
   try {
-    revision = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+    revision = await headCommit(ctx.deps, cwd);
   } catch {
     // An unreadable HEAD leaves the revision unnamed.
   }
@@ -356,10 +344,7 @@ const creditedChecks = async (
   }
 
   try {
-    const current = {
-      headTree: await treeOf(ctx.deps, cwd),
-      testedTree: await testedTree(ctx.deps, ctx.session, cwd),
-    };
+    const current = await currentTree(ctx.deps, ctx.session, cwd);
 
     const { checks } = read.plan;
 
@@ -370,7 +355,7 @@ const creditedChecks = async (
     });
 
     let why = "no passing check evidence is recorded (missing)";
-    const dirty = current.testedTree !== current.headTree;
+    const dirty = !isCleanTree(current);
 
     if (dirty) {
       why = "the checkout has uncommitted changes (dirty)";
@@ -413,25 +398,10 @@ const carriedList = (rows: readonly ClaimRow[]) => {
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const payload = readJsonPayload(ctx, {
-    positional: "values",
-    inlineFlag: "json",
-    optional: true,
-    direct: [
-      { flag: "constraints", key: "constraints", optional: true },
-      { flag: "cycle", key: "cycle", optional: true },
-      { flag: "checkout-path", key: "checkoutPath", optional: true },
-      { flag: "base", key: "base", optional: true },
-      { flag: "spec-path", key: "specPath", optional: true },
-    ],
-    label: "verifier values",
-  });
-
-  // Strict `undefined` only: a JSON `null` stays a malformed payload.
-  const { constraints, ...given } = validateValues(
-    payload === undefined ? {} : payload,
-    VERIFIER_REQUIRED_VALUES,
-    VERIFIER_OPTIONAL_VALUES
+  const { constraints, ...given } = readBriefValues(
+    ctx,
+    "verifier values",
+    VERIFIER_FIELDS
   );
 
   const fold = foldLedger(ctx.session);
@@ -464,12 +434,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
-  const template = fs.readFileSync(
-    path.join(templatesDir(ctx.deps.skillRoot), "verifier-brief.md"),
-    "utf-8"
-  );
-
-  const text = renderTemplate("verifier", template, {
+  const text = renderBriefTemplate(ctx.deps.skillRoot, "verifier", {
     blocks: [
       ["dispatch-rules", dispatchRules !== ""],
       ["revision", revision !== undefined],
@@ -529,18 +494,16 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   ];
 
   fs.mkdirSync(cycleDir, { recursive: true });
-  const directory = prepareBriefDirectory(ctx.session);
 
-  const published = publishUtilityBrief(
-    ctx,
-    directory,
-    "verifier",
-    "verifier-lead",
+  const published = publishBrief(ctx, {
+    kind: "verifier",
+    role: "verifier-lead",
     text,
-    { evidenceDir },
     resolved,
-    warnings
-  );
+    launch: resolved.launch,
+    details: { evidenceDir },
+    warnings,
+  });
 
   // The record follows the write: a failed append keeps the brief, which then misses the cycle metrics.
   await appendRecords(

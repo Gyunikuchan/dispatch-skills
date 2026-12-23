@@ -13,7 +13,7 @@ import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sen
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
@@ -22,6 +22,7 @@ import {
   reviewedRound,
   reviewRulingSnapshot,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   dictionaryOf,
@@ -67,13 +68,14 @@ const roundCheck = withFields({
   startSeq: numeric,
   roster: listOf(withFields({ slot: text, platform: text, reserve: flag })),
   coverage: optional(text),
-  narrowed: optional(flag),
-  rulingSnapshot: optional(text),
+  mode: text,
+  rulingSnapshot: text,
   interRound: optional(
     withFields({
       diff: text,
       accepted: listOf(jsonObject),
-      packet: optional(listOf(text)),
+      citations: optional(listOf(text)),
+      fixes: optional(listOf(jsonObject)),
     })
   ),
 });
@@ -195,8 +197,8 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult2.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
-      assert.equal(readRound(f, 1).narrowed, undefined);
-      assert.equal(readRound(f, 2).narrowed, true);
+      assert.equal(readRound(f, 1).mode, "full");
+      assert.equal(readRound(f, 2).mode, "narrowed");
     } finally {
       f.cleanup();
     }
@@ -242,7 +244,7 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
       assert.equal(callResult4.exit, 0);
       assert.deepEqual(targetSlots(readRound(f, 2)), everyTarget);
       assert.match(readRound(f, 2).scope, /^Re-review round 2 \(full\)/u);
-      assert.equal(readRound(f, 2).narrowed, undefined);
+      assert.equal(readRound(f, 2).mode, "rereview");
     } finally {
       f.cleanup();
     }
@@ -470,9 +472,11 @@ const rangeGit = (
     }
 
     if (argv[1] === "diff") {
+      const [from, to] = argv.slice(2).filter((arg) => !arg.startsWith("-"));
+
       return Promise.resolve({
         exit: 0,
-        stdout: (diffs[`${argv[4]}..${argv[5]}`] ?? [])
+        stdout: (diffs[`${from}..${to}`] ?? [])
           .map((file) => `${file}\0`)
           .join(""),
         stderr: "",
@@ -775,6 +779,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
         metadata: {
           round: 1,
           generation: 1,
+          mode: "full",
           startSeq: 0,
           target: { base: "a".repeat(40), head: "b".repeat(40) },
           spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
@@ -788,16 +793,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
             },
           ],
         },
-        findings: {
-          review: "plan-work.plan",
-          round: 1,
-          cap: 2,
-          level: "medium",
-          findings: [finding],
-          units: [],
-          clusters: [],
-          failed: [],
-        },
+        findings: { findings: [finding] },
       };
 
       const rulings = chain.map((step, index) => ({
@@ -862,6 +858,7 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
   metadata: {
     round: 1,
     generation: 1,
+    mode: "full",
     startSeq: 0,
     target: { base: "a".repeat(40), head: "b".repeat(40) },
     spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
@@ -875,16 +872,7 @@ const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
       },
     ],
   },
-  findings: {
-    review: "plan-work.plan",
-    round: 1,
-    cap: 2,
-    level: "medium",
-    findings: [refutedFinding],
-    units: [],
-    clusters: [],
-    failed: [],
-  },
+  findings: { findings: [refutedFinding] },
 });
 
 const requestFor = (...steps: RulingStep[]) =>
@@ -1891,12 +1879,17 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
     assert.equal(result.exit, 0, JSON.stringify(f.output()));
     assert.ok(calls.some((argv) => argv.includes("ls-files")));
 
-    const expected = [
+    const citations = [
       "Changed citations (readable and listed):",
       "- `src/git.ts:14-30`",
       "Citation check: 1 resolved, 1 unresolved, 1 withheld.",
       "- `nowhere.ts`: no match",
       "- `.env`: sensitive",
+    ];
+
+    // The proposed `back` choice has no entry, and Settled shows the whole defect of `front`.
+    const expected = [
+      ...citations,
       FIX_HEADER,
       [
         `- ${front.id}`,
@@ -1905,23 +1898,21 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
       ].join("\n"),
     ];
 
-    // The stored packet keeps the Defect line; the render drops it where Settled shows the defect whole. The proposed `back` choice has no entry.
-    const stored = [...expected];
-
-    stored[stored.length - 1] = [
-      `- ${front.id}`,
-      "  - Fix choice: alternative: use X",
-      `  - Defect: ${front.defect}`,
-      `  - Alternate fix: ${defined(front.alternateFixes?.[0])}`,
-    ].join("\n");
-
     assert.deepEqual(readRound(f, 2).interRound, {
       diff: interDiffText(f),
       accepted: [
         { id: front.id, locus: "§ Work" },
         { id: back.id, locus: "§ Notes" },
       ],
-      packet: stored,
+      citations,
+      fixes: [
+        {
+          id: front.id,
+          choice: "alternative: use X",
+          defect: front.defect,
+          alternates: front.alternateFixes,
+        },
+      ],
     });
 
     const delivered = promptsOf(f).slice(before);
@@ -1958,11 +1949,51 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
       "- `nowhere.ts`: no match",
     ];
 
-    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+    assert.deepEqual(readRound(f, 2).interRound?.citations, expected);
 
     for (const prompt of promptsOf(f).slice(before)) {
       assert.deepEqual(renderedPacket(prompt), expected);
       assert.doesNotMatch(prompt, /src\/work\.ts:3/u);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a code round names both paths of a renamed file", async () => {
+  const f = await fixture();
+
+  try {
+    roomy(f);
+    const state = { feature: "feature-1" };
+
+    rangeGit(f, state, {
+      "main-id..feature-1": ["src/new.ts", "src/old.ts"],
+      "main-id..feature-2": ["src/new.ts", "src/old.ts"],
+      "feature-1..feature-2": ["src/new.ts", "src/old.ts"],
+    });
+
+    const { run } = f.deps;
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv, options) =>
+      argv.includes("--name-only") && !argv.includes("--no-renames")
+        ? Promise.resolve({ exit: 0, stdout: "src/new.ts\0", stderr: "" })
+        : run(argv, options);
+
+    script(f, () => report("src/new.ts:L3", "Retries never stop", "SHOULD"));
+
+    for (const feature of ["feature-1", "feature-2"]) {
+      state.feature = feature;
+      const launched = f.launches.length;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the second round needs the first
+      const result = await f.call("code", "main..feature", "low");
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      for (const prompt of promptsOf(f).slice(launched)) {
+        assert.match(prompt, /changed paths: src\/new\.ts, src\/old\.ts/u);
+      }
     }
   } finally {
     f.cleanup();
@@ -2025,6 +2056,57 @@ test("packet: a code round 2 lists no files and no entry for a proposed fix choi
   }
 });
 
+// Git folds a rename into its new path unless the call turns renames off.
+const renamed = (argv: string[], old: string, now: string) =>
+  argv.includes("--no-renames") ? `${old}\0${now}\0` : `${now}\0`;
+
+test("a code round lists both paths of a rename in its range and since the previous round", async () => {
+  const f = await fixture();
+
+  try {
+    const state = { feature: "feature-1" };
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      let stdout = "";
+
+      if (argv[1] === "rev-parse") {
+        stdout = argv.at(-1) === "feature^{commit}" ? state.feature : "main-id";
+      } else if (argv[1] === "diff" && argv.includes("--name-only")) {
+        stdout = argv.includes("main-id")
+          ? renamed(argv, "src/old.ts", "src/new.ts")
+          : renamed(argv, "src/new.ts", "src/newer.ts");
+      }
+
+      return Promise.resolve({ exit: 0, stdout, stderr: "" });
+    };
+
+    const scopeOf = async () => {
+      const result = await f.call("code", "main..feature", "low");
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      const { path: file } = narrow(result.value, withFields({ path: text }));
+
+      return readJson(
+        path.join(path.dirname(file), "round.json"),
+        withFields({ scope: text })
+      ).scope;
+    };
+
+    script(f, () => CLEAN);
+    assert.match(
+      await scopeOf(),
+      /changed paths: src\/old\.ts, src\/new\.ts;/u
+    );
+
+    state.feature = "feature-2";
+    assert.match(await scopeOf(), /src\/new\.ts, src\/newer\.ts/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("packet: round 1 and a confirmation-only round store and render none", async () => {
   const f = await fixture();
 
@@ -2070,8 +2152,11 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
     const second = await f.call();
     assert.equal(second.exit, 0);
     assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
-    assert.equal(readRound(f, 2).narrowed, undefined);
-    assert.equal(readRound(f, 2).interRound?.packet, undefined);
+    assert.equal(readRound(f, 2).mode, "confirmation");
+    assert.deepEqual(Object.keys(readRound(f, 2).interRound ?? {}), [
+      "diff",
+      "accepted",
+    ]);
 
     const delivered = promptsOf(f).slice(before);
     assert.ok(delivered.length > 0);
@@ -2208,7 +2293,7 @@ test("packet: a cited untracked env file is withheld by name and never resolved"
       "- `.env`: sensitive",
     ];
 
-    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+    assert.deepEqual(readRound(f, 2).interRound?.citations, expected);
 
     for (const prompt of promptsOf(f).slice(before)) {
       assert.deepEqual(renderedPacket(prompt), expected);
@@ -2349,7 +2434,7 @@ const escalate = async (
   by: "user" | "orchestrator" | "tool",
   quote?: string
 ) =>
-  await appendRecords(
+  await appendOne(
     f.session,
     {
       kind: "escalation",
@@ -2839,9 +2924,6 @@ test("review run stores finding units for every round", async () => {
         const value = JSON.parse(fs.readFileSync(file, "utf-8"));
         // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
         saved = value.asOfSeq;
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        delete value.units;
-        fs.writeFileSync(file, JSON.stringify(value));
         throw new Error("interrupt");
       }
     };
@@ -3240,78 +3322,6 @@ test("spec snapshot: a failed snapshot write does not refuse the round", async (
     assert.equal(readRound(f, 1).round, 1);
   } finally {
     snapshotWrite.mock.restore();
-    f.cleanup();
-  }
-});
-
-// SECTION: Saved findings from an earlier version
-
-test("stale findings: one old finding among current ones refuses the review", async () => {
-  const f = await fixture();
-
-  try {
-    const first = await f.call();
-
-    assert.equal(first.exit, 0);
-    const file = path.join(f.directory, "round-1", "findings.json");
-
-    const payload = readJson(
-      file,
-      withFields({ findings: listOf(jsonObject) })
-    );
-
-    const [current] = payload.findings;
-
-    fs.writeFileSync(
-      file,
-      JSON.stringify({
-        ...payload,
-        findings: [
-          current,
-          { ...current, id: "R1-F099", proposedFix: undefined },
-        ],
-      })
-    );
-
-    const refused = await f.call();
-
-    assert.equal(refused.output.reason, "stale-findings");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("stale findings: current saved findings and another review's old findings do not refuse", async () => {
-  const f = await fixture();
-
-  try {
-    const first = await f.call();
-
-    assert.equal(first.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-
-    // An older review of another artifact holds old findings; it is a different review.
-    const other = path.join(
-      f.session,
-      ".state/reviews/plan-other.plan/round-1"
-    );
-
-    fs.mkdirSync(other, { recursive: true });
-    fs.writeFileSync(
-      path.join(other, "findings.json"),
-      JSON.stringify({ findings: [{ id: "R1-F001" }] })
-    );
-
-    const next = await f.call();
-
-    assert.equal(next.exit, 0, JSON.stringify(next.output));
-    assert.equal(readRound(f, 2).round, 2);
-  } finally {
     f.cleanup();
   }
 });
@@ -4487,7 +4497,7 @@ const seedStoredRound = (
   f: RoundFixture,
   review: string,
   round: number,
-  { generation = 1, confirmationOnly = false, done = true } = {}
+  { generation = 1, mode = "full", done = true } = {}
 ) => {
   const dir = path.join(
     f.session,
@@ -4505,9 +4515,11 @@ const seedStoredRound = (
     JSON.stringify({
       round,
       generation,
+      cap: 2,
+      roster: [],
       startSeq: 0,
       target: { base: "a".repeat(40), head: String(round).repeat(40) },
-      ...(confirmationOnly && { confirmationOnly: true }),
+      mode,
     })
   );
   fs.writeFileSync(
@@ -4554,7 +4566,7 @@ test("the reviewed round is the last done round that is not confirmation-only", 
 
     seedStoredRound(f, "code-integration", 1);
     seedStoredRound(f, "code-integration", 2, { done: false });
-    seedStoredRound(f, "code-integration", 3, { confirmationOnly: true });
+    seedStoredRound(f, "code-integration", 3, { mode: "confirmation" });
 
     const rounds = completedReviewRounds(f.session);
 
@@ -4686,29 +4698,6 @@ test("a native-only review prompt holds the safety scope, one reply-file excepti
   }
 });
 
-test("a round file of an earlier version, with a turn target and no narrowed field, reads and resumes", async () => {
-  const f = await fixture();
-
-  try {
-    nativeOnlyHost(f);
-    const pending = await f.call();
-    assert.equal(pending.output.reason, "native-pending");
-    const slot = nativeSlot(pending);
-    const file = path.join(f.directory, "round-1", "round.json");
-    const stored = readJson(file, jsonObject);
-    assert.equal("narrowed" in stored, false);
-    fs.writeFileSync(file, JSON.stringify({ ...stored, turnTarget: 8 }));
-    fs.writeFileSync(slot.replyPath, CLEAN);
-
-    const settled = await f.call();
-
-    assert.equal(settled.exit, 0, JSON.stringify(settled.output));
-    assert.equal(readRound(f, 1).round, 1);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("a review round passes its wrap-up policy to the voices and saves their records in findings.json", async () => {
   const f = await fixture();
 
@@ -4790,5 +4779,24 @@ test("review run returns every lint warning with the round that it starts or sup
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("a malformed findings file refuses the next round as review-corrupt", async () => {
+  const f = await fixture();
+
+  try {
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+
+    const file = path.join(f.directory, "round-1", "findings.json");
+    fs.writeFileSync(file, "{");
+
+    const refused = await f.call();
+
+    assert.equal(refused.exit, 2);
+    assert.equal(refused.output.reason, "review-corrupt");
+  } finally {
+    f.cleanup();
   }
 });

@@ -4,10 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { isPhase } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -143,12 +141,8 @@ const opened = async () => {
         }
 
         // A dirty integration ends the sync before its first record.
-        if (command === "diff") {
-          return out("dirty.txt\0");
-        }
-
-        if (command === "ls-files") {
-          return out();
+        if (command === "status") {
+          return out(" M dirty.txt\n");
         }
       }
 

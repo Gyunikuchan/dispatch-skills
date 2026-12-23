@@ -320,3 +320,45 @@ export const helpSection = (lines: readonly string[], heading: string) => {
       .trimEnd(),
   };
 };
+
+/** The trimmed body under each line that `heading` matches, by its `title`; a repeated title keeps the last body. */
+const bodiesByTitle = (source: string, heading: RegExp) => {
+  const bodies = new Map<string, string>();
+  let open: { title: string; rows: string[] } | undefined;
+
+  const save = () => {
+    if (open !== undefined) {
+      bodies.set(open.title, open.rows.join("\n").trim());
+    }
+  };
+
+  for (const line of structuralLines(source)) {
+    const title = heading.exec(line.text)?.groups?.["title"];
+
+    if (title === undefined) {
+      open?.rows.push(line.original);
+    } else {
+      save();
+      open = { title, rows: [] };
+    }
+  }
+
+  save();
+
+  return bodies;
+};
+
+/** The body of each `##` section, by title. */
+export const sectionBodies = (source: string) =>
+  bodiesByTitle(source, /^##\s+(?<title>.+?)\s*$/u);
+
+/** The `##` and `###` titles whose own body differs between two texts, or that only one of them has. */
+export const changedHeadings = (before: string, after: string) => {
+  const heading = /^#{2,3}\s+(?<title>.+?)\s*$/u;
+  const previous = bodiesByTitle(before, heading);
+  const current = bodiesByTitle(after, heading);
+
+  return [...new Set([...current.keys(), ...previous.keys()])].filter(
+    (title) => previous.get(title) !== current.get(title)
+  );
+};

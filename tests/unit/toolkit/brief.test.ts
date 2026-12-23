@@ -27,12 +27,13 @@ import {
   parsePlan,
   selectTaskBrief,
 } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
+  binding,
   latest,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -155,11 +156,11 @@ const fixture = async (design = false, source = PLAN) => {
   const f = { ...sharedFixture, cleanup: () => {} };
 
   // Reset scenario state while retaining the same physical session and templates.
-  const binding = bindings.get(design);
+  const cachedRows = bindings.get(design);
 
   writeDb(f.session, (tx) => {
     tx.exec("DELETE FROM ledger; DELETE FROM leases");
-    insertLedgerRows(tx, binding ?? []);
+    insertLedgerRows(tx, cachedRows ?? []);
   });
 
   if (design) {
@@ -173,7 +174,7 @@ const fixture = async (design = false, source = PLAN) => {
   delete f.deps.hook;
   f.lines.length = 0;
   const planPath = f.artifact("work.plan.md", source);
-  let key = binding === undefined ? 0 : 2;
+  let key = cachedRows === undefined ? 0 : 2;
   let lastSeq = key;
 
   const add = async (
@@ -202,7 +203,7 @@ const fixture = async (design = false, source = PLAN) => {
     return record;
   };
 
-  if (binding === undefined) {
+  if (cachedRows === undefined) {
     const seeded = [
       await add("bind", {
         spec: "mission.spec.md",
@@ -222,7 +223,7 @@ const fixture = async (design = false, source = PLAN) => {
   let hashes = source === PLAN ? cachedHashes.get(design) : undefined;
 
   if (!hashes) {
-    hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     if (source === PLAN) {
       cachedHashes.set(design, hashes);
@@ -687,10 +688,7 @@ describe("writer brief", () => {
     try {
       fs.writeFileSync(specFile, cites);
 
-      const respecced = currentHashes(
-        f.root,
-        latest(foldLedger(f.session), "bind")
-      );
+      const respecced = currentHashes(f.root, binding(foldLedger(f.session)));
 
       await f.add(
         "confirm",
@@ -713,7 +711,7 @@ describe("writer brief", () => {
         `${cites}${"x".repeat(WHOLE_SPEC_MAX_BYTES)}\n`
       );
       const bind = latest(foldLedger(f.session), "bind");
-      const padded = currentHashes(f.root, bind);
+      const padded = currentHashes(f.root, bind?.data);
       await f.add(
         "confirm",
         { spec: defined(padded.spec) },
@@ -832,7 +830,7 @@ const scenario = async (plan: string, spec: string, design = false) => {
   const respec = async (source: string) => {
     fs.writeFileSync(specFile, source);
 
-    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
     await f.add(
       "confirm",
@@ -2805,7 +2803,7 @@ const moveHead = (f: Fixture, head: string) => {
   const { run } = f.deps;
 
   f.deps.run = async (argv, options) =>
-    argv.includes("rev-parse") && !argv.includes("HEAD^")
+    argv.includes("rev-parse") || argv.includes("rev-list")
       ? { exit: 0, stdout: `${head}\n`, stderr: "" }
       : await run(argv, options);
 };
@@ -4823,8 +4821,7 @@ const seedDesignSession = async (
     data: { level },
   });
 
-  const hashes = () =>
-    currentHashes(f.root, latest(foldLedger(session), "bind"));
+  const hashes = () => currentHashes(f.root, binding(foldLedger(session)));
 
   await append({
     kind: "confirm",
@@ -5078,7 +5075,7 @@ const requirementDesign = () =>
   );
 
 const designRevision = (f: Fixture) =>
-  defined(currentHashes(f.root, latest(foldLedger(f.session), "bind")).design);
+  defined(currentHashes(f.root, binding(foldLedger(f.session))).design);
 
 test("brief orchestrator names the design revision, the inherited requirements and the design context maps after the paths", async () => {
   const { f } = await designFixture(

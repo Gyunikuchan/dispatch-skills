@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   codeReviewRequired,
-  nativeFirstRoute,
+  slotRoute,
   parsePins,
   planApprovalRequired,
   resolveLevel,
@@ -13,7 +13,6 @@ import {
   resolveWrapUp,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
-  Orchestrator,
   ReasoningEntry,
   RosterInput,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
@@ -332,59 +331,22 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
 // SECTION: Native-first route
 
-test("native-first route runs a host delegate unless it stays native-only", () => {
-  const targets = [{ low: { model: "m" } }];
-
-  const cases: [
-    string,
-    string,
-    Record<string, ReasoningEntry>,
-    Orchestrator | null,
-    boolean,
-  ][] = [
-    [
-      "host default",
-      "claude",
-      { claude: { targets } },
-      { platform: "claude" },
-      true,
-    ],
-    [
-      "normalized key",
-      "claude",
-      { "Claude-Code": { targets } },
-      { platform: "claude" },
-      true,
-    ],
-    [
-      "normalized host",
-      "Claude-Code",
-      { "Claude-Code": { targets } },
-      { platform: "claude" },
-      true,
-    ],
-    [
-      "another platform",
-      "codex",
-      { claude: { targets }, codex: { targets } },
-      { platform: "claude" },
-      false,
-    ],
-    ["no host", "claude", { claude: { targets } }, null, false],
-    [
-      "native-only",
-      "claude",
-      { claude: { nativeSubagentsOnly: true, targets } },
-      { platform: "claude" },
-      false,
-    ],
-  ];
-
-  for (const [name, platform, reasoning, orchestrator, expected] of cases) {
+test("a slot routes by its native mark, then by whether the host owns its platform", () => {
+  for (const [platform, native, host, expected] of [
+    ["claude", false, "claude", "native-first"],
+    ["Claude-Code", false, "claude", "native-first"],
+    ["codex", false, "claude", "cli"],
+    ["claude", false, null, "cli"],
+    ["claude", true, "claude", "native-only"],
+    ["copilot", true, "claude", "native-only"],
+  ] as const) {
     assert.equal(
-      nativeFirstRoute(platform, reasoning, orchestrator),
+      slotRoute(
+        { platform, native },
+        host === null ? null : { platform: host }
+      ),
       expected,
-      name
+      `${platform} native=${String(native)} host=${String(host)}`
     );
   }
 });

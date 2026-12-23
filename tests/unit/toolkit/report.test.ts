@@ -10,8 +10,9 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
-  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -19,8 +20,7 @@ import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { reviewFixTrailers } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   anything,
   defined,
@@ -414,8 +414,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
   const f = await fixture();
 
   try {
-    const hashes = () =>
-      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
     const edit = async (
       artifact: "spec" | "plan",
@@ -592,6 +591,7 @@ test("report render shows each completed review round link", async () => {
       writeJson(path.join(roundDir, "round.json"), {
         round,
         generation: 1,
+        mode: "full",
         cap: 4,
         roster: [],
       });
@@ -963,10 +963,6 @@ test("a landed delivery renders its caller commit from source with its retained 
   try {
     await completeFixture(f);
 
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const { appendRecords } =
-      await import("../../../skills/dispatch/scripts/toolkit/ledger.ts");
-
     await appendRecords(
       f.session,
       {
@@ -1102,6 +1098,16 @@ test("review fix status: no current verification leaves the fix not verified", a
     assert.match(text, /R3-F001/u);
     assert.match(text, /not verified/iu);
     assert.doesNotMatch(text, /verified but not re-reviewed/iu);
+
+    // Without its paths the fix would look empty, so a failed read stops the render.
+    const git = f.deps.run;
+    f.deps.run = async (argv, options) =>
+      argv[1] === "diff-tree"
+        ? { exit: 128, stdout: "", stderr: "fatal: unreadable commit" }
+        : await git(argv, options);
+    const failed = await invoke(f, "report", "render");
+    assert.equal(failed.exit, 2);
+    assert.match(failed.output.summary, /fatal: unreadable commit/u);
   } finally {
     f.cleanup();
   }
@@ -1233,6 +1239,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     writeJson(path.join(priorReview, "round.json"), {
       round: 1,
       generation: 1,
+      mode: "full",
       cap: 3,
       spec: { path: "/work.spec.md", hash: "x" },
       target: { base: "c".repeat(40), head: "d".repeat(40) },
@@ -1291,7 +1298,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     ];
 
     const fold = foldLedger(f.session);
-    const artifacts = currentHashes(f.root, latest(fold, "bind"));
+    const artifacts = currentHashes(f.root, binding(fold));
 
     const reviewFix = {
       review: "code-integration",
@@ -1323,6 +1330,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: fold.lastSeq,
       target: { base: "c".repeat(40), head: baseline },
+      mode: "full",
       scope: "Full review",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1378,13 +1386,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     await passPlanChecks(f, tree);
 
-    const message = [
-      `fix(dispatch): ${reason}`,
-      "",
-      `Dispatch-Fix: ${readManifest(f.session).safeSessionId}`,
-      reviewFixTrailers(reviewFix),
-      "",
-    ].join("\n");
+    const message = formatFixCommit({
+      session: readManifest(f.session).safeSessionId,
+      why: reason,
+      reviewFix,
+    }).join("\n\n");
 
     const git = fakeGit(state);
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -1507,7 +1513,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     assert.match(visuals, /\[design visuals\]\(/u);
     assert.doesNotMatch(visuals, /\| Component \| Boundary \|/u);
-    const bind = defined(latest(foldLedger(f.session), "bind"));
+    const bind = defined(binding(foldLedger(f.session)));
 
     const hashes = currentHashes(f.root, bind);
     const appendix = text.slice(text.indexOf("## Appendix"));
@@ -1535,6 +1541,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       cap: 3,
       startSeq: foldLedger(f.session).lastSeq,
       target: { base: "c".repeat(40), head: commit },
+      mode: "rereview",
       scope: "Re-review round 4 (full)",
       artifacts,
       spec: { path: "/work.spec.md", hash: artifacts.spec },
@@ -1583,6 +1590,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       round: 5,
       generation: 2,
       target: { head: commit },
+      mode: "rereview",
       scope: "Re-review round 5 (full)",
     });
 
@@ -1684,12 +1692,13 @@ for (const roundKind of [
       writeJson(path.join(dir, "round.json"), {
         round: 2,
         generation: 2,
+        cap: 2,
         target: { head: HEAD },
         scope:
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
-        ...(roundKind === "confirmation-only" && { confirmationOnly: true }),
+        mode: roundKind === "confirmation-only" ? "confirmation" : "rereview",
         roster,
       });
 
@@ -1744,6 +1753,14 @@ for (const roundKind of [
           responder: { slot: "codex[1]" },
         });
         assert.equal(await status(), "re-reviewed");
+
+        // A reviewed commit that Git pruned proves no review, and the report still renders.
+        const git = f.deps.run;
+        f.deps.run = async (argv, options) =>
+          argv[1] === "merge-base"
+            ? { exit: 128, stdout: "", stderr: "fatal: Not a valid commit" }
+            : await git(argv, options);
+        assert.equal(await status(), "not verified");
       }
     } finally {
       f.cleanup();
@@ -1789,6 +1806,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
       generation: 1,
       cap: 3,
       startSeq: 0,
+      mode: "full",
       scope: "Full review",
       target: { base: "c".repeat(40), head: HEAD },
       spec: {

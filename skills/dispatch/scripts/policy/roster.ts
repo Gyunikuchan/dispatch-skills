@@ -382,30 +382,22 @@ const identify = (
   return [targets.map(slot(false)), reserves.map(slot(true))];
 };
 
-export const nativeFirstRoute = (
-  platform: string,
-  reasoning: Readonly<Record<string, ReasoningEntry>>,
-  orchestrator: Orchestrator | null
+/** Whether `platform` is the host's own, so a native subagent answers its slots. */
+export const hostOwns = (
+  host: Pick<Orchestrator, "platform"> | null,
+  platform: string
+) => host !== null && normalizePlatform(platform) === host.platform;
+
+/** How `slot` launches: a native-only slot has no CLI, and the host answers its own platform's slots with a native subagent before any CLI. */
+export const slotRoute = (
+  slot: Pick<RosterSlot, "platform" | "native">,
+  host: Pick<Orchestrator, "platform"> | null
 ) => {
-  if (!orchestrator) {
-    return false;
+  if (slot.native) {
+    return "native-only";
   }
 
-  const host = orchestrator.platform;
-
-  if (normalizePlatform(platform) !== host) {
-    return false;
-  }
-
-  const delegate = Object.entries(reasoning).find(
-    ([key]) => normalizePlatform(key) === host
-  )?.[1];
-
-  if (delegate?.nativeSubagentsOnly === true) {
-    return false;
-  }
-
-  return true;
+  return hostOwns(host, slot.platform) ? "native-first" : "cli";
 };
 
 const resolveWanted = (input: RosterInput, pins: Pins | null) => {

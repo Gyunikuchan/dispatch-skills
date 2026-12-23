@@ -8,16 +8,20 @@ import {
   writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { readLaneFailures } from "../../../skills/dispatch/scripts/toolkit/cleanup-lanes.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
+  formatFixCommit,
+  parseFixCommit,
+} from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import type {
+  Handler,
   CliDeps,
   HandlerContext,
 } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  appendRecords,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   stepPrefix,
   SUMMARY_MAX_BYTES,
@@ -26,10 +30,6 @@ import {
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  reviewFixFromCommit,
-  reviewFixTrailers,
-} from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   defined,
   flag,
@@ -40,6 +40,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import type { StubDeps } from "../../helpers/main-with.ts";
+import { mainWith } from "../../helpers/main-with.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 import { planSource as cleanPlanSource, specSource } from "./helpers/spec.ts";
@@ -133,13 +135,9 @@ describe("toolkit CLI contract", () => {
         let stdout = "";
 
         if (args[0] === "rev-parse") {
-          if (args[1] === "HEAD") {
-            stdout = head;
-          } else if (args[1] === "HEAD^") {
-            stdout = from;
-          } else {
-            stdout = tree;
-          }
+          stdout = args[1] === "HEAD" ? head : tree;
+        } else if (args[0] === "rev-list") {
+          stdout = `${head} ${from}`;
         } else if (args[0] === "diff") {
           if (head === from || args.includes(from)) {
             stdout = "tests/step.ts\0";
@@ -231,13 +229,19 @@ describe("toolkit CLI contract", () => {
       );
       const prefix = `fix(dispatch): ${reason}\n\nDispatch-Fix: ${readManifest(f.session).safeSessionId}\n`;
 
-      const [digestLine = "", ...dataLines] = reviewFixTrailers({
-        review: "code-integration",
-        round: 3,
-        generation: 1,
-        findings: ["R3-F001"],
-        from: "b".repeat(40),
-      }).split("\n");
+      const trailers = formatFixCommit({
+        session: readManifest(f.session).safeSessionId,
+        why: reason,
+        reviewFix: {
+          review: "code-integration",
+          round: 3,
+          generation: 1,
+          findings: ["R3-F001"],
+          from: "b".repeat(40),
+        },
+      }).at(-1);
+
+      const [digestLine = "", ...dataLines] = (trailers ?? "").split("\n");
 
       const data = dataLines.join("\n");
 
@@ -261,12 +265,12 @@ describe("toolkit CLI contract", () => {
         throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
       };
 
-      for (const trailers of [
+      for (const damaged of [
         `${digestLine}\nDispatch-Review-Fix-Data: broken`,
         `Dispatch-Review-Fix: sha256:${"0".repeat(64)}\n${data}`,
         `${digestLine}\n${digestLine}\n${data}`,
       ]) {
-        message = prefix + trailers;
+        message = prefix + damaged;
         f.lines.length = 0;
         assert.equal(
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -574,7 +578,7 @@ describe("toolkit CLI contract", () => {
         lines.filter((line) => line.startsWith("Dispatch-Review-Fix-Data: "))
           .length > 1
       );
-      assert.deepEqual(reviewFixFromCommit(message), reviewFix);
+      assert.deepEqual(parseFixCommit(message)?.reviewFix, reviewFix);
       assert.deepEqual(
         rowsOf(foldLedger(f.session), "integrate", "fix")[0]?.data.reviewFix,
         reviewFix
@@ -605,7 +609,7 @@ describe("toolkit CLI contract", () => {
       });
       f.lines.length = 0;
       assert.equal(
-        await main(["lint", "run", "--session", f.session], f.deps),
+        await main(["lint", "run", "spec.md", "--session", f.session], f.deps),
         1
       );
       assert.equal(f.output().path, null);
@@ -687,7 +691,7 @@ describe("toolkit CLI contract", () => {
         f.lines.length = 0;
         assert.equal(
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await main(["lint", "run", "--session", f.session], {
+          await mainWith(["lint", "run", "spec.md", "--session", f.session], {
             ...f.deps,
             handler: () => {
               throw new ToolError(exit, reason, "input field rejected");
@@ -711,7 +715,7 @@ describe("toolkit CLI contract", () => {
         f.lines.length = 0;
         assert.equal(
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-          await main(["lint", "run", "--session", f.session], {
+          await mainWith(["lint", "run", "spec.md", "--session", f.session], {
             ...f.deps,
             // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
             handler: async () => {
@@ -741,7 +745,7 @@ describe("toolkit CLI contract", () => {
 
     try {
       assert.equal(
-        await main(["lint", "run", "--session", f.session], {
+        await mainWith(["lint", "run", "spec.md", "--session", f.session], {
           ...f.deps,
           // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
           handler: async () => ({
@@ -838,7 +842,7 @@ describe("toolkit CLI contract", () => {
 
         let seen: unknown;
 
-        const exit = await main(
+        const exit = await mainWith(
           [
             "brief",
             "test-cleanup",
@@ -852,7 +856,7 @@ describe("toolkit CLI contract", () => {
             ...f.deps,
             // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
             handler: async (ctx) => {
-              seen = ctx.laneFailures?.map(({ attempt, reason }) => [
+              seen = readLaneFailures(ctx).map(({ attempt, reason }) => [
                 attempt,
                 reason,
               ]);
@@ -906,7 +910,7 @@ describe("toolkit CLI contract", () => {
 
       f.lines.length = 0;
       assert.equal(
-        await main(
+        await mainWith(
           [
             "status",
             "show",
@@ -938,7 +942,7 @@ describe("toolkit CLI contract", () => {
         let seenPins: unknown;
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const exit = await main(
+        const exit = await mainWith(
           [
             ...action,
             "--session",
@@ -970,7 +974,7 @@ describe("toolkit CLI contract", () => {
 
       f.lines.length = 0;
       assert.equal(
-        await main(
+        await mainWith(
           [
             "doctor",
             "run",
@@ -1413,7 +1417,8 @@ test("host flag replaces recorded host and reroutes voices", async () => {
 
     const deps = {
       ...f.deps,
-      handler: (context: HandlerContext) => {
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async (context: HandlerContext) => {
         seen = {
           manifestHost: context.manifest.host,
           orchestrator: context.deps.orchestrator,
@@ -1425,11 +1430,9 @@ test("host flag replaces recorded host and reroutes voices", async () => {
 
     f.lines.length = 0;
     assert.equal(
-      await main(
+      await mainWith(
         ["doctor", "run", "--session", f.session, "--host", "opencode"],
-        // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-        //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-        deps as unknown as CliDeps
+        deps
       ),
       0
     );
@@ -1447,11 +1450,9 @@ test("host flag replaces recorded host and reroutes voices", async () => {
     assert.equal(captured.orchestrator.platform, "opencode");
     f.lines.length = 0;
     assert.equal(
-      await main(
+      await mainWith(
         ["doctor", "run", "--session", f.session, "--host", "github-copilot"],
-        // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-        //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-        deps as unknown as CliDeps
+        deps
       ),
       0
     );
@@ -1608,7 +1609,13 @@ test("cli ledger append formats array summary and refreshes findings for new and
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(
       path.join(directory, "round.json"),
-      JSON.stringify({ round: 1, generation: 1, cap: 2, roster: [] })
+      JSON.stringify({
+        round: 1,
+        generation: 1,
+        mode: "full",
+        cap: 2,
+        roster: [],
+      })
     );
     fs.writeFileSync(
       path.join(directory, "findings.json"),
@@ -1885,7 +1892,7 @@ test("retired worktree actions refuse with the worktree action list", async () =
       f.lines.length = 0;
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
-      const exit = await main([...argv, "--session", f.session], deps);
+      const exit = await mainWith([...argv, "--session", f.session], deps);
 
       assert.equal(exit, 1, argv.join(" "));
       assert.equal(f.output().reason, "usage");
@@ -1910,13 +1917,13 @@ test("refusal names the section for a resolved action and the call table otherwi
 
   const run = async (
     args: string[],
-    mutate: (deps: typeof f.deps) => void = () => {}
+    mutate: (deps: StubDeps) => void = () => {}
   ) => {
     f.lines.length = 0;
     const deps = { ...f.deps };
     mutate(deps);
 
-    return await main(args, deps);
+    return await mainWith(args, deps);
   };
 
   try {
@@ -1993,7 +2000,7 @@ test("check run is registered, accepts --no-reuse and no other option, and verif
   try {
     let seenReuse: unknown;
 
-    const exit = await main(
+    const exit = await mainWith(
       ["check", "run", "--session", f.session, "--no-reuse"],
       {
         ...f.deps,
@@ -2015,7 +2022,7 @@ test("check run is registered, accepts --no-reuse and no other option, and verif
     assert.equal(seenReuse, true);
     f.lines.length = 0;
     assert.equal(
-      await main(
+      await mainWith(
         ["check", "run", "--session", f.session, "--unknown-option"],
         f.deps
       ),
@@ -2024,7 +2031,7 @@ test("check run is registered, accepts --no-reuse and no other option, and verif
     assert.equal(f.output().reason, "usage");
     f.lines.length = 0;
     assert.equal(
-      await main(["verify", "run", "--session", f.session], f.deps),
+      await mainWith(["verify", "run", "--session", f.session], f.deps),
       1
     );
     assert.equal(f.output().reason, "usage");
@@ -2256,7 +2263,7 @@ test("accepts optional correlation on review runs only", async () => {
   try {
     const ref = "01234567-89ab-4def-8123-0123456789ab";
     assert.equal(
-      await main(
+      await mainWith(
         ["status", "show", "--resume-ref", ref, "--session", f.session],
         f.deps
       ),
@@ -2267,7 +2274,8 @@ test("accepts optional correlation on review runs only", async () => {
 
     const deps = {
       ...f.deps,
-      handler: (ctx: HandlerContext) => {
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      handler: async (ctx: HandlerContext) => {
         seen.push(ctx.values["resume-ref"]);
 
         return { ok: true, exit: 0, summary: "ok", value: {} };
@@ -2284,15 +2292,8 @@ test("accepts optional correlation on review runs only", async () => {
       f.session,
     ];
 
-    // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-    //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-    assert.equal(await main(review, deps as unknown as CliDeps), 0);
-    assert.equal(
-      // SAFETY: deps spreads the live CliDeps fixture, so the unknown step preserves the CliDeps shape.
-      //oxlint-disable-next-line anti-slop/no-chained-type-assertions, typescript/no-unsafe-type-assertion -- CliDeps is reachable only through unknown; the direct assertion lacks overlap; test restores the static fixture type the double was built with; the runtime shape is asserted below
-      await main([...review, "--resume-ref", ref], deps as unknown as CliDeps),
-      0
-    );
+    assert.equal(await mainWith(review, deps), 0);
+    assert.equal(await mainWith([...review, "--resume-ref", ref], deps), 0);
     assert.deepEqual(seen, [undefined, ref]);
   } finally {
     f.cleanup();
@@ -2359,11 +2360,11 @@ describe("stepped outcomes", () => {
   const run = async (
     f: ReturnType<typeof sessionFixture>,
     args: string[],
-    handler: NonNullable<CliDeps["handler"]>
+    handler: Handler
   ) => {
     f.lines.length = 0;
 
-    const exit = await main([...args, "--session", f.session], {
+    const exit = await mainWith([...args, "--session", f.session], {
       ...f.deps,
       handler,
     });
@@ -2750,7 +2751,7 @@ describe("bookkeeping flags", () => {
     try {
       const seen: unknown[] = [];
 
-      const exit = await main(
+      const exit = await mainWith(
         [
           "lint",
           "run",
@@ -3069,7 +3070,7 @@ const valueOfBytes = (size: number) => ({
 });
 
 const respond =
-  (value: unknown): NonNullable<CliDeps["handler"]> =>
+  (value: unknown): Handler =>
   // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
   async () => ({
     ok: true,
@@ -3088,12 +3089,12 @@ const respond =
 const framed = async (
   f: ReturnType<typeof sessionFixture>,
   args: string[],
-  handler: NonNullable<CliDeps["handler"]>,
+  handler: Handler,
   deps: Partial<CliDeps> = {}
 ) => {
   f.lines.length = 0;
 
-  const exit = await main([...args, "--session", f.session], {
+  const exit = await mainWith([...args, "--session", f.session], {
     ...f.deps,
     ...deps,
     handler,

@@ -158,6 +158,7 @@ const saveRound = (input: {
   writeJson(path.join(roundDir, "round.json"), {
     round: input.round,
     generation,
+    mode: "full",
     cap: 4,
     level: "high",
     roster: input.roster,
@@ -251,7 +252,7 @@ test("review yield credits every source of an issue and counts each issue once",
       outcomes: [
         done("claude[0]", "claude", "model-a"),
         done("codex[0]", "codex", "model-b"),
-        { slot: "agy[0]", state: "done", text: "ok" },
+        done("agy[0]", "agy", "model-c"),
         {
           slot: "native[0]",
           state: "done",

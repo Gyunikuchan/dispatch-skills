@@ -4,128 +4,41 @@ import { describe, test } from "node:test";
 import type {
   DeadCliRecord,
   EmptyOutputRecord,
-  QuotaGeneration,
-  QuotaKey,
-  QuotaObservation,
 } from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import {
-  H,
+  coolingBuckets,
   deadCliBreakerOpen,
+  deadCliFailures,
   emptyOutputBreakerOpen,
-  quotaSnapshot,
+  quotaBucket,
+  quotaCooling,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
-import { defined } from "../../helpers/guards.ts";
 
-// SECTION: Quota cooldown eligibility
+const HOUR = 3_600_000;
 
-describe("quota eligibility preserves exact keys and bounded expiry", () => {
-  const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
+// SECTION: Quota cooldown
 
-  const marker: QuotaGeneration = {
-    schemaVersion: 2,
-    key,
-    generation: "00000000-0000-4000-8000-000000000001",
-  };
+test("a quota failure cools its key until its exact expiry, and a backwards clock never suppresses", () => {
+  const observedAt = 4 * HOUR - 1;
+  const cooling = (now: number) => quotaCooling([{ observedAt }], now);
 
-  const observation: QuotaObservation = {
-    ...marker,
-    bucket: 3,
-    observedAt: 4 * H - 1,
-  };
+  assert.equal(quotaCooling([], observedAt), false);
+  assert.equal(cooling(observedAt), true);
+  assert.equal(cooling(observedAt + HOUR - 1), true);
+  assert.equal(cooling(observedAt + HOUR), false);
+  assert.equal(cooling(observedAt - 1), false);
+  assert.equal(
+    quotaCooling([{ observedAt: 3 * HOUR + 1 }, { observedAt }], 4 * HOUR + 1),
+    true,
+    "an expired failure does not hide a newer one"
+  );
+});
 
-  const decide = (
-    now: number,
-    rows: readonly unknown[] = [observation],
-    markers: readonly unknown[] = [marker]
-  ) => defined(quotaSnapshot([key], markers, rows, now).decisions[0]);
+test("the cooling buckets hold every failure that still cools", () => {
+  const now = 100 * HOUR + 100;
 
-  test("only the exact platform model and mode are suppressed in configured order", () => {
-    const keys = [
-      key,
-      { ...key, platform: "claude" },
-      { ...key, model: "default" },
-      { ...key, model: "../alias" },
-      { ...key, mode: "desktop" },
-    ];
-
-    const result = quotaSnapshot(keys, [marker], [observation], 4 * H);
-    assert.deepEqual(
-      result.decisions.map((row) => row.key),
-      keys
-    );
-    assert.deepEqual(
-      result.decisions.map((row) => row.skipped),
-      [true, false, false, false, false]
-    );
-    assert.equal(result.schemaVersion, 1);
-    assert.equal(result.policyVersion, 1);
-    assert.equal(result.decidedAt, 4 * H);
-    assert.equal(defined(result.decisions[0]).reason, "quota-cooldown");
-    const current = decide(4 * H);
-    assert.equal(
-      "expiresAt" in current ? current.expiresAt : undefined,
-      observation.observedAt + H
-    );
-  });
-
-  test("next bucket retains evidence until exact expiry and a backwards clock never suppresses", () => {
-    assert.equal(decide(4 * H).skipped, true);
-    assert.equal(decide(observation.observedAt + H - 1).skipped, true);
-    assert.equal(decide(observation.observedAt + H).skipped, false);
-    assert.equal(decide(observation.observedAt - 1).skipped, false);
-    assert.equal(decide(Number.NaN).skipped, false);
-    const earlier = { ...observation, observedAt: 3 * H + 1 };
-    const retained = decide(4 * H, [observation, earlier]);
-    assert.equal(
-      "expiresAt" in retained ? retained.expiresAt : undefined,
-      earlier.observedAt + H
-    );
-  });
-
-  test("changed generation and invalid evidence cannot suppress", () => {
-    const invalid = [
-      null,
-      {},
-      { ...observation, schemaVersion: 1 },
-      { ...observation, schemaVersion: 3 },
-      {
-        ...observation,
-        key: { provider: "codex", model: null, mode: "cli" },
-      },
-      { ...observation, key: { ...key, model: "default" } },
-      { ...observation, generation: "00000000-0000-4000-8000-000000000002" },
-      { ...observation, bucket: 2 },
-      { ...observation, observedAt: Number.POSITIVE_INFINITY },
-      { ...observation, extra: "x".repeat(4096) },
-    ];
-
-    for (const row of invalid) {
-      assert.equal(decide(4 * H, [row]).skipped, false);
-    }
-
-    for (const badMarker of [
-      { ...marker, schemaVersion: 1 },
-      { ...marker, schemaVersion: 3 },
-      { ...marker, key: { provider: "codex", model: null, mode: "cli" } },
-    ]) {
-      assert.equal(decide(4 * H, [observation], [badMarker]).skipped, false);
-    }
-
-    assert.equal(
-      decide(
-        4 * H,
-        [observation],
-        [{ ...marker, generation: "00000000-0000-4000-8000-000000000002" }]
-      ).skipped,
-      false
-    );
-    assert.equal(
-      decide(4 * H, [observation], [{ ...marker, extra: "x".repeat(8192) }])
-        .skipped,
-      false
-    );
-    assert.equal(decide(4 * H, [observation], []).skipped, false);
-  });
+  assert.deepEqual(coolingBuckets(now), [100, 99]);
+  assert.equal(quotaBucket(now - HOUR + 1), 99);
 });
 
 // SECTION: Empty-output breaker
@@ -149,8 +62,12 @@ const failure = (seq: number, observedAt?: number) =>
 const reset = (seq: number, observedAt?: number) =>
   record("empty-output-reset", seq, observedAt);
 
+/** Rows as the store returns them: newest first by seq. */
+const newestFirst = <T extends { seq: number }>(records: readonly T[]) =>
+  records.toSorted((a, b) => b.seq - a.seq);
+
 const open = (records: readonly EmptyOutputRecord[]) =>
-  emptyOutputBreakerOpen({ records });
+  emptyOutputBreakerOpen(newestFirst(records));
 
 describe("empty-output breaker trips only on strictly consecutive failures", () => {
   test("one failure leaves the breaker closed and two consecutive failures trip it", () => {
@@ -166,6 +83,14 @@ describe("empty-output breaker trips only on strictly consecutive failures", () 
       open([failure(1), failure(2), reset(3), failure(4), failure(5)]),
       true
     );
+  });
+
+  test("a malformed row since the latest reset closes the breaker, and an older one is never judged", () => {
+    const tripped = [failure(4), failure(3)];
+
+    assert.equal(emptyOutputBreakerOpen([null, ...tripped]), false);
+    assert.equal(emptyOutputBreakerOpen([...tripped, null]), false);
+    assert.equal(emptyOutputBreakerOpen([...tripped, reset(2), null]), true);
   });
 
   test("same-timestamp records order strictly by seq, never by observedAt", () => {
@@ -215,7 +140,8 @@ const deadOpen = (
   records: readonly DeadCliRecord[],
   review: string,
   round: number
-) => deadCliBreakerOpen({ records }, { review, round });
+) =>
+  deadCliBreakerOpen(deadCliFailures(newestFirst(records)), { review, round });
 
 describe("dead-CLI breaker opens on two consecutive failed rounds of one review", () => {
   test("one failed round and same-round duplicates keep it closed", () => {
