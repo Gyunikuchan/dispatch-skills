@@ -54,8 +54,17 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+  recordApproved,
+  openedIntegration,
+} from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { integrationGit } from "./helpers/integration-git.ts";
+import { integrationGit, openIntegration } from "./helpers/integration-git.ts";
 import {
   confirmRejection,
   escalateRejection,
@@ -89,14 +98,14 @@ test("status report exposes bindings approval gate open escalations without a le
         f.deps
       );
 
-    await append("bind", "bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
     });
     const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await append("confirm", "confirm", { spec: hashes.spec }, "user");
-    await append("approval", "approval", hashes, "user");
-    await append("level", "level", { level: "high" });
+    await recordConfirmed(f);
+    await recordApproved(f);
+    await recordLevel(f, "high");
     await append("escalation", "open-a", {
       id: "a",
       state: "open",
@@ -190,33 +199,8 @@ test("status retains missing automated criteria for manual completions and waive
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
-    const { base } = await integrationGit(f);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    await openIntegration(f);
     await appendRecords(
       f.session,
       {
@@ -310,16 +294,7 @@ test("status opens every criterion when the Git tree reads fail", async (t) => {
   t.after(f.cleanup);
   f.artifact("mission.spec.md", "mission");
   f.artifact("work.plan.md", PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   const { git, base } = await integrationGit(f);
 
   f.deps.run = async (argv, options) => {
@@ -330,22 +305,7 @@ test("status opens every criterion when the Git tree reads fail", async (t) => {
     return await git.run(argv, options);
   };
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      key: "opened",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, base);
 
   await main(["status", "show", "--session", f.session], f.deps);
 
@@ -372,43 +332,9 @@ test("status retains recovery status with broken and missing plan", async () => 
   try {
     f.artifact("mission.spec.md", "mission");
     const plan = f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "level",
-        key: "level",
-        by: "orchestrator",
-        data: { level: "low" },
-      },
-      f.deps
-    );
-    const { base } = await integrationGit(f);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordLevel(f, "low");
+    const { base } = await openIntegration(f);
     await appendRecords(
       f.session,
       {
@@ -514,35 +440,10 @@ test("landed delivery sets the status source: a written delivery has none until 
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "tool",
-        key: "bind",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const dest = { path: f.root, branch: "main" };
-    const relative = ".state/worktrees/integration";
-    const { base, head: source } = await integrationGit(f);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: relative,
-          branch: "integration",
-          base,
-          dest,
-        },
-      },
-      f.deps
-    );
+    const { base, head: source } = await openIntegration(f);
     await appendRecords(
       f.session,
       {
@@ -792,59 +693,20 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
-    const { base, tree } = await integrationGit(f);
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    const { tree } = await openIntegration(f);
 
-    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
+    const [first] = loadPlan(
+      foldLedger(f.session),
+      readManifest(f.session)
+    ).checks;
 
     // One run: every plan command records a result; `exit` is the result of the first.
-    const appendEv = async (seqTag: string, exit: number) => {
-      for (const [index, command] of checks.entries()) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-        await appendRecords(
-          f.session,
-          {
-            kind: "evidence",
-            key: `${seqTag}-${index}`,
-            by: "tool",
-            data: {
-              command,
-              tree,
-              clean: true,
-              before: tree,
-              after: tree,
-              exit: index === 0 ? exit : 0,
-              path: `.state/evidence/${seqTag}-${index}.json`,
-            },
-          },
-          f.deps
-        );
-      }
+    const runChecks = async (run: string, exit: number) => {
+      await recordPlanChecks(f, tree, {
+        run,
+        exits: { [defined(first)]: exit },
+      });
     };
 
     const readStatus = async () => {
@@ -871,17 +733,17 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
       };
     };
 
-    await appendEv("pass-1", 0);
+    await runChecks("pass-1", 0);
     assert.deepEqual(await readStatus(), {
       state: "verified",
       needsCheck: false,
     });
-    await appendEv("fail-1", 1);
+    await runChecks("fail-1", 1);
     assert.deepEqual(await readStatus(), {
       state: "missing",
       needsCheck: true,
     });
-    await appendEv("pass-2", 0);
+    await runChecks("pass-2", 0);
     assert.deepEqual(await readStatus(), {
       state: "verified",
       needsCheck: false,
@@ -950,16 +812,7 @@ test("compact status reports plan-pending before binding, including an empty led
     f.lines.length = 0;
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.design.md", "design");
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind-spec-design",
-        by: "tool",
-        data: { spec: "mission.spec.md", design: "work.design.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
     assert.equal(
       await main(
         ["status", "show", "--resume", "--session", f.session],
@@ -1022,16 +875,7 @@ test("cleanup checkpoints require a clean descendant of the integration base and
     // The skip checkpoint reads the bound plan's declared tests.
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const relative = ".state/worktrees/integration";
     fs.mkdirSync(path.join(f.session, relative), { recursive: true });
@@ -1041,24 +885,7 @@ test("cleanup checkpoints require a clean descendant of the integration base and
     const second = "c".repeat(40);
     const tree = "d".repeat(40);
 
-    const dest = { path: f.root, branch: "main" };
-
-    const opening = await appendOne(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: relative,
-          branch: "integration",
-          base,
-          dest,
-        },
-      },
-      f.deps
-    );
+    const opening = await recordOpened(f, base);
 
     let head = first;
     let dirty = false;
@@ -1209,22 +1036,16 @@ const activeRound = async (
       f.deps
     );
 
-  await append("bind", "bind", {
+  await recordBound(f, {
     spec: "mission.spec.md",
     plan: "work.plan.md",
   });
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await append("level", "level", { level: "low" });
-  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
   const relative = ".state/worktrees/integration";
   fs.mkdirSync(path.join(f.session, relative), { recursive: true });
-  await append("integrate", "opened", {
-    phase: "opened",
-    path: relative,
-    branch: "integration",
-    base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, base);
   await append("integrate", "done", {
     phase: "done",
     task: "T1",
@@ -1581,55 +1402,10 @@ const resumeCompact = async (f: ReturnType<typeof sessionFixture>) => {
 const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "mission");
   const planFile = f.artifact("work.plan.md", PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await appendRecords(
-    f.session,
-    {
-      kind: "level",
-      key: "level",
-      by: "orchestrator",
-      data: { level: "low" },
-    },
-    f.deps
-  );
-  await appendRecords(
-    f.session,
-    {
-      kind: "confirm",
-      key: "confirm",
-      by: "user",
-      quote: "confirmed",
-      data: { spec: hashes.spec },
-    },
-    f.deps
-  );
-  const { checkout: integrationDir, base } = await integrationGit(f);
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      key: "opened",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
+  const { checkout: integrationDir, base } = await openIntegration(f);
 
   return { planFile, integrationDir, base };
 };
@@ -1676,41 +1452,10 @@ const checkTerminalResumeState = async (
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: hashes,
-      },
-      f.deps
-    );
+    await recordConfirmed(f);
+    await recordApproved(f);
 
     const base = "a".repeat(40);
     const source = "b".repeat(40);
@@ -1723,22 +1468,7 @@ const checkTerminalResumeState = async (
     f.deps.run = () =>
       assert.fail(`${terminal} must resume from the ledger alone`);
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest,
-        },
-      },
-      f.deps
-    );
+    await recordOpened(f, base);
 
     if (terminal.startsWith("sync-")) {
       await appendRecords(
@@ -1949,16 +1679,7 @@ const checkTerminalResumeState = async (
 
       assert.deepEqual(await resumeCompact(f), complete);
 
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          key: "level:late",
-          by: "orchestrator",
-          data: { level: "low" },
-        },
-        f.deps
-      );
+      await recordLevel(f, "low");
       assert.deepEqual(await resumeCompact(f), delivered);
       await appendCompletionNote();
       assert.deepEqual(await resumeCompact(f), complete);
@@ -2027,26 +1748,8 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
     try {
       f.artifact("mission.spec.md", "mission");
       f.artifact("work.plan.md", PLAN);
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "bind",
-          by: "tool",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          key: "level",
-          by: "orchestrator",
-          data: { level: "medium" },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+      await recordLevel(f, "medium");
 
       assert.deepEqual(await resumeCompact(f), {
         next: "inspect",
@@ -2054,36 +1757,14 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         action: "approval",
       });
 
-      const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "confirm",
-          key: "confirm",
-          by: "user",
-          quote: "confirmed",
-          data: { spec: hashes.spec },
-        },
-        f.deps
-      );
+      await recordConfirmed(f);
       assert.deepEqual(await resumeCompact(f), {
         next: "inspect",
         reason: "approval-pending",
         action: "approval",
       });
 
-      await appendRecords(
-        f.session,
-        {
-          kind: "approval",
-          key: "approval",
-          by: "user",
-          quote: "approved",
-          data: hashes,
-        },
-        f.deps
-      );
+      await recordApproved(f);
       assert.deepEqual(await resumeCompact(f), {
         next: "continue",
         reason: "baseline-pending",
@@ -2177,16 +1858,7 @@ const resumeWithVerification = async (
           rounds: { low: 1, medium: 1 },
         },
       });
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          key: "level",
-          by: "orchestrator",
-          data: { level: codeReview.level },
-        },
-        f.deps
-      );
+      await recordLevel(f, codeReview.level);
     }
 
     const planWithReview = planOf(
@@ -2214,39 +1886,9 @@ const resumeWithVerification = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", planWithReview);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: hashes,
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordConfirmed(f);
+    await recordApproved(f);
 
     const base = "a".repeat(40);
     const head = "b".repeat(40);
@@ -2273,22 +1915,7 @@ const resumeWithVerification = async (
       return Promise.resolve({ exit: 0, stdout, stderr: "" });
     };
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordOpened(f, base);
     await appendRecords(
       f.session,
       {
@@ -2329,32 +1956,7 @@ const resumeWithVerification = async (
       f.deps
     );
 
-    const { checks: commands } = loadPlan(
-      foldLedger(f.session),
-      readManifest(f.session)
-    );
-
-    for (const [index, command] of commands.entries()) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          key: `ev-${index}`,
-          by: "tool",
-          data: {
-            command,
-            tree,
-            clean: true,
-            before: tree,
-            after: tree,
-            exit: 0,
-            path: `.state/evidence/${index}.json`,
-          },
-        },
-        f.deps
-      );
-    }
+    await recordPlanChecks(f, tree);
 
     fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
     fs.writeFileSync(path.join(f.session, "verification/report.txt"), "# R\n");
@@ -2609,41 +2211,10 @@ const checkEscapingWriterPath = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: hashes,
-      },
-      f.deps
-    );
+    await recordConfirmed(f);
+    await recordApproved(f);
 
     const base = "a".repeat(40);
     const tree = "b".repeat(40);
@@ -2652,22 +2223,7 @@ const checkEscapingWriterPath = async (
 
     fs.mkdirSync(integrationDir, { recursive: true });
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordOpened(f, base);
 
     const realSession = fs.realpathSync(f.session);
     const cwds: string[] = [];
@@ -2779,41 +2335,10 @@ const checkEscapingIntegrationPath = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: hashes,
-      },
-      f.deps
-    );
+    await recordConfirmed(f);
+    await recordApproved(f);
 
     const base = "a".repeat(40);
     const cwds: string[] = [];
@@ -2831,13 +2356,7 @@ const checkEscapingIntegrationPath = async (
         kind: "integrate",
         key: "opened",
         by: "tool",
-        data: {
-          phase: "opened",
-          path: stored,
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
+        data: { ...openedIntegration(f.root, base), path: stored },
       },
       f.deps
     );
@@ -2918,59 +2437,16 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
     const head = "b".repeat(40);
     const specPath = f.artifact("mission.spec.md", "# Mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "level",
-        key: "level",
-        by: "orchestrator",
-        data: { level: "low" },
-      },
-      f.deps
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        key: "confirm",
-        by: "user",
-        quote: "confirmed",
-        data: { spec: hashes.spec },
-      },
-      f.deps
-    );
+    await recordLevel(f, "low");
+    await recordConfirmed(f);
     fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
       recursive: true,
     });
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        key: "opened",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base,
-          dest: { path: f.root, branch: "main" },
-        },
-      },
-      f.deps
-    );
+    await recordOpened(f, base);
     await appendRecords(
       f.session,
       {
@@ -3079,28 +2555,8 @@ test("compact status reports gate-blocked in open integration before review roun
 
   try {
     const { planFile } = await setupLowOpened(f);
-    await appendRecords(
-      f.session,
-      {
-        kind: "level",
-        key: "level-medium",
-        by: "orchestrator",
-        data: { level: "medium" },
-      },
-      f.deps
-    );
-    const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-    await appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval",
-        by: "user",
-        quote: "approved",
-        data: hashes,
-      },
-      f.deps
-    );
+    await recordLevel(f, "medium");
+    await recordApproved(f);
 
     // Unrecorded parsable plan drift blocks the gate before taskPhaseReason runs.
     fs.writeFileSync(planFile, `${PLAN}\n<!-- unrecorded edit -->\n`);
@@ -3713,25 +3169,19 @@ const syncFixture = async (plan = PLAN) => {
       f.deps
     );
 
-  await append("bind", "bind", {
+  await recordBound(f, {
     spec: "mission.spec.md",
     plan: "work.plan.md",
   });
 
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
 
-  await append("level", "level", { level: "low" });
-  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
   });
-  await append("integrate", "opened", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "integration",
-    base: SYNC.base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, SYNC.base);
   await append("writer", "launched", {
     phase: "launched",
     task: "T1",
@@ -4699,16 +4149,7 @@ test("status show lists pending MUST rejections and stays silent once they are c
   try {
     f.artifact("s.spec.md", "Spec");
     f.artifact("p.plan.md", "A");
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "s.spec.md", plan: "p.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
     const warnings = async () => {
       f.lines.length = 0;
@@ -6399,16 +5840,7 @@ const noteLite = async (
 const bindPlan = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "mission");
   f.artifact("work.plan.md", PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind",
-      by: "tool",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 };
 
 test("an owed plan round routes fix-review-lite-pending ahead of approval and baseline, and its note restores them", async () => {
@@ -6691,16 +6123,7 @@ test("status show warns spec-status-pending only while the confirmed spec lacks 
     const file = f.artifact("work.spec.md", draft);
     f.artifact("work.plan.md", PLAN);
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
     const warnings = async () => {
       f.lines.length = 0;

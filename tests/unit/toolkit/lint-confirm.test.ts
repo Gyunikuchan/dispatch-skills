@@ -23,6 +23,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const SPEC = minimalSpec();
@@ -41,16 +42,7 @@ const fixture = async (
   f.artifact("other.spec.md", source);
   f.artifact("p.plan.md", "# Plan\n");
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "s.spec.md", plan: "p.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
   const confirms = () =>
     foldLedger(f.session).records.filter((row) => row.kind === "confirm");

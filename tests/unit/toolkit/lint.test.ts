@@ -30,6 +30,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -209,16 +210,7 @@ test("lintArtifact reports broken-citation while loadPlan stays immune", async (
   const designLint = lintArtifact(designFile, { repositoryRoot: f.root });
   assert.ok(designLint.errors.some((d) => d.code === "broken-citation"));
   f.artifact("s.spec.md", SPEC);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "s.spec.md", plan: "drifted.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "s.spec.md", plan: "drifted.plan.md" });
   const loaded = loadPlan(foldLedger(f.session), readManifest(f.session));
   assert.equal(loaded.tasks[0]?.id, "T1");
 });

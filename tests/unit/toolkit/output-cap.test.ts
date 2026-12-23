@@ -33,6 +33,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
 import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
@@ -127,16 +128,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
       f.artifact("mission.spec.md", MISSION_SPEC);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
       f.artifact("work.plan.context.md", "# Context map: work\n");
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await appendRecords(
@@ -352,7 +344,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
         f.deps
       );
 
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "large-multibyte.plan.md",
     });
@@ -537,16 +529,7 @@ test("summary byte cap keeps all report rows in its result file", async () => {
 
     f.artifact("report.spec.md", "# Mission\n");
     f.artifact("report.plan.md", source);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "report.spec.md", plan: "report.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "report.spec.md", plan: "report.plan.md" });
 
     const quotes = ids.map((_, i) => `由用户批准界😀 ${i}`);
 

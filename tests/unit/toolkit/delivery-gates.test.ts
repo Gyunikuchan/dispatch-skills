@@ -28,6 +28,13 @@ import {
   withHeader,
 } from "../../helpers/artifacts.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+} from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 
@@ -282,22 +289,16 @@ const build = async (plan = PLAN) => {
 
   const unique = (name: string) => `${name}-${(counter += 1)}`;
 
-  await append("bind", "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
 
   const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await append("level", "level", { level: "low" });
-  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  await recordLevel(f, "low");
+  await recordConfirmed(f);
   fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
     recursive: true,
   });
 
-  await append("integrate", "opened", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "integration",
-    base: BASE,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, BASE);
 
   const spec = {
     path: fs.realpathSync.native(specPath),
@@ -494,22 +495,7 @@ const build = async (plan = PLAN) => {
 
   // Current check evidence for the head tree.
   const evidence = async () => {
-    const tree = treeAt(script, script.head);
-
-    const { checks } = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-    for (const [index, command] of checks.entries()) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await append("evidence", `ev-${index}-${tree}`, {
-        command,
-        tree,
-        clean: true,
-        before: tree,
-        after: tree,
-        exit: 0,
-        path: `.state/evidence/${index}.json`,
-      });
-    }
+    await recordPlanChecks(f, treeAt(script, script.head));
   };
 
   // The predicate reads the criteria rows, so a session has current evidence unless the case withholds it.

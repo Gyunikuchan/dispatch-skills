@@ -20,7 +20,6 @@ import type {
   CliDeps,
   HandlerContext,
 } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   stepPrefix,
@@ -41,6 +40,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  openedIntegration,
+  recordOpened,
+  recordBound,
+} from "../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import {
@@ -88,31 +92,8 @@ describe("toolkit CLI contract", () => {
           { checks: ["node --version"] }
         )
       );
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "commit-inputs",
-          by: "orchestrator",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: from,
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+      await recordOpened(f, from);
 
       const file = path.join(f.root, "test-cleanup.json");
       fs.writeFileSync(file, JSON.stringify(cleanup));
@@ -193,31 +174,8 @@ describe("toolkit CLI contract", () => {
       fs.mkdirSync(directory, { recursive: true });
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", "# Work\n");
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "commit-inputs",
-          by: "orchestrator",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: "b".repeat(40),
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+      await recordOpened(f, "b".repeat(40));
       const prefix = `fix(dispatch): ${reason}\n\nDispatch-Fix: ${readManifest(f.session).safeSessionId}\n`;
 
       const trailers = formatFixCommit({
@@ -476,31 +434,8 @@ describe("toolkit CLI contract", () => {
       });
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", "# Work\n");
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "commit-inputs",
-          by: "orchestrator",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: "b".repeat(40),
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+      await recordOpened(f, "b".repeat(40));
 
       const reviewFix = {
         review: "code-integration",
@@ -1035,16 +970,7 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
 
     assert.equal(await lint(), 0, "an unbound plan has no governing spec");
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "mission.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     assert.equal(await lint(), 4);
     assert.equal(f.output().reason, "lint-errors");
@@ -1644,13 +1570,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
     await append("opened", {
       kind: "integrate",
       by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
+      data: openedIntegration(f.root, "a".repeat(40)),
     });
 
     const lateFix = await append("late-fix", {
@@ -1929,16 +1849,7 @@ const boundSession = async () => {
 
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact("work.plan.md", planSource());
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
   return f;
 };
@@ -2446,16 +2357,7 @@ describe("refusals before any Git write", () => {
 
     f.artifact("work.spec.md", "# Spec\n");
     f.artifact("work.plan.md", TWO_TASK_PLAN);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "orchestrator",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
     return f;
   };
@@ -2467,21 +2369,7 @@ describe("refusals before any Git write", () => {
       fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
         recursive: true,
       });
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: "a".repeat(40),
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
+      await recordOpened(f, "a".repeat(40));
       fs.rmSync(path.join(f.root, "work.plan.md"));
 
       const calls: string[][] = [];

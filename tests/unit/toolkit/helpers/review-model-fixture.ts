@@ -22,6 +22,7 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import { recordOpened } from "../../../helpers/ledger-setup.ts";
 import { CLEAN, fixture } from "../../../helpers/review-fixture.ts";
 import { gitModel } from "./git-model.ts";
 
@@ -422,13 +423,7 @@ export const coverageReview = async (rounds: number) => {
 
   const head = git.commit(checkout);
 
-  await f.add("integrate", {
-    phase: "opened",
-    path: relative,
-    branch: "integration",
-    base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, base);
   await f.add("integrate", { phase: "done", task: "T1", commit: head });
 
   const failing = new Set<string>();
@@ -557,13 +552,7 @@ export const openIntegration = async (
   const checkout = path.join(f.session, relative);
 
   git.worktree(checkout, base);
-  await f.add("integrate", {
-    phase: "opened",
-    path: relative,
-    branch: "integration",
-    base,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, base);
 
   let head = base;
 

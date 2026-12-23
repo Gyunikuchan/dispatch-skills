@@ -51,6 +51,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import {
   designSource,
   fixture,
@@ -2529,7 +2530,7 @@ test("owed lite round: a bind holding a plan and a design matches the plan", asy
       designSource("Single writer.", "Design")
     );
 
-    await f.add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
       design: "work.design.md",
@@ -2563,7 +2564,7 @@ test("owed lite round: a design bind owes its newest accepted design round", asy
       designSource("Single writer.", "Design")
     );
 
-    await f.add("bind", { spec: "mission.spec.md", design: "work.design.md" });
+    await recordBound(f, { spec: "mission.spec.md", design: "work.design.md" });
     await f.confirm();
 
     const designRound = await f.call("design", design);
@@ -2674,13 +2675,7 @@ const syncedIntegration = async (f: Fixture, closed = false) => {
     await appendRecords(f.session, { kind, by: "tool", key, data }, f.deps);
   };
 
-  await append("opened", "integrate", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "integration",
-    base: SHA("a"),
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, SHA("a"));
   await append("synced-1", "integrate", {
     phase: "synced",
     from: SHA("a"),
@@ -2898,22 +2893,7 @@ const CODE_REVIEW = "code-integration";
 const owedCode = (f: Fixture) => owedLite(f.session, foldLedger(f.session));
 
 const openIntegration = async (f: Fixture, closed = false) => {
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "opened",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base: SHA("a"),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, SHA("a"));
 
   if (closed) {
     await appendRecords(

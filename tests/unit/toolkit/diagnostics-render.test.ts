@@ -5,10 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
-import {
-  isRecord,
-  sortedJson,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -40,13 +37,9 @@ import {
   pricedRunsOf,
 } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
-  flag,
   nullable,
   numeric,
   optional,
@@ -58,10 +51,16 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
+import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
-import { integrationGit } from "./helpers/integration-git.ts";
-import { reportPlan } from "./helpers/report-fixture.ts";
+import { openIntegration } from "./helpers/integration-git.ts";
+import {
+  reportPlan,
+  reportFixture,
+  invoke,
+  recordDelivered,
+} from "./helpers/report-fixture.ts";
 import {
   captureRuns,
   dropDocs,
@@ -464,136 +463,6 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-let hostTest_eventNumber = 0;
-
-async function hostTest_append(
-  f: ReturnType<typeof sessionFixture>,
-  record: JsonObject
-) {
-  const file = f.artifact(
-    `event-${(hostTest_eventNumber += 1)}.json`,
-    JSON.stringify(record)
-  );
-
-  const result = await hostTest_invoke(f, "ledger", "append", file);
-  assert.equal(result.exit, 0, result.output.summary);
-
-  return result.output;
-}
-
-const hostTest_fixture = async () => {
-  const f = sessionFixture({ memory: true });
-  const skillRoot = path.join(f.root, "isolated-skill");
-  fs.mkdirSync(skillRoot);
-  fs.writeFileSync(
-    path.join(skillRoot, "config.local.jsonc"),
-    '{"diagnostics": false}\n'
-  );
-  f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", cleanSpec());
-  f.artifact("report.plan.md", reportPlan(1));
-  await hostTest_append(f, {
-    kind: "bind",
-    by: "tool",
-    key: `bind:${(hostTest_eventNumber += 1)}`,
-    data: { spec: "brief.spec.md", plan: "report.plan.md" },
-  });
-
-  return { ...f, skillRoot };
-};
-
-const hostTest_invoke = async (
-  f: ReturnType<typeof sessionFixture>,
-  tool: string,
-  action: string,
-  ...args: string[]
-) => {
-  f.lines.splice(0);
-
-  const exit = await main(
-    [tool, action, ...args, "--session", f.session],
-    f.deps
-  );
-
-  assert.equal(f.lines.length, 1);
-
-  return {
-    exit,
-    output: parseJson(
-      defined(f.lines[0]),
-      withFields({
-        ok: flag,
-        reason: optional(text),
-        summary: text,
-        path: nullable(text),
-      })
-    ),
-  };
-};
-
-/** Opens an integration checkout with a passed check run and a delivery to the caller. */
-const hostTest_deliver = async (f: ReturnType<typeof sessionFixture>) => {
-  const { base, head, tree } = await integrationGit(f);
-  const dest = { path: f.root, branch: "main" };
-
-  await hostTest_append(f, {
-    kind: "integrate",
-    by: "tool",
-    data: {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base,
-      dest,
-    },
-  });
-
-  for (const command of loadPlan(foldLedger(f.session), readManifest(f.session))
-    .checks) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one ledger keeps one append order
-    await hostTest_evidence(f, command, tree);
-  }
-
-  await hostTest_append(f, {
-    kind: "integrate",
-    by: "tool",
-    data: { phase: "delivered", dest, from: head, source: head, noop: true },
-  });
-};
-
-const hostTest_evidence = async (
-  f: ReturnType<typeof sessionFixture>,
-  command: string,
-  tree: string
-) => {
-  const data = {
-    command,
-    tree,
-    clean: true,
-    before: tree,
-    after: tree,
-    exit: 0,
-  };
-
-  const digest = crypto
-    .createHash("sha256")
-    .update(sortedJson(data))
-    .digest("hex");
-
-  const evidencePath = `.state/evidence/${digest}.json`;
-  const evidenceFile = path.join(f.session, evidencePath);
-  fs.mkdirSync(path.dirname(evidenceFile), { recursive: true });
-  fs.writeFileSync(evidenceFile, JSON.stringify(data));
-  await hostTest_append(f, {
-    kind: "evidence",
-    by: "tool",
-    key: `evidence:${digest}`,
-    data: { ...data, path: evidencePath },
-  });
-
-  return evidencePath;
-};
-
 // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 const stageRow = (text: string) =>
   defined(
@@ -949,7 +818,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
 
   // report render and complete collect host usage without gating outcomes
   {
-    const f = await hostTest_fixture();
+    const f = await reportFixture(reportPlan(1), { diagnostics: false });
 
     try {
       patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
@@ -981,52 +850,38 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         decompress: null,
         readDb: missingDb,
       };
-      await hostTest_deliver(f);
+      const { head, tree } = await openIntegration(f);
+      await recordPlanChecks(f, tree);
+      await recordDelivered(f, head);
       fs.writeFileSync(
         path.join(f.skillRoot, "config.local.jsonc"),
         '{"diagnostics":false}'
       );
 
-      const hostTest_invokeResult = await hostTest_invoke(
-        f,
-        "report",
-        "render"
-      );
+      const invokeResult = await invoke(f, "report", "render");
 
-      assert.equal(hostTest_invokeResult.exit, 0);
+      assert.equal(invokeResult.exit, 0);
 
-      const hostTest_invokeResult2 = await hostTest_invoke(
-        f,
-        "report",
-        "complete"
-      );
+      const invokeResult2 = await invoke(f, "report", "complete");
 
-      assert.equal(hostTest_invokeResult2.exit, 0);
+      assert.equal(invokeResult2.exit, 0);
       assert.equal(reads, 0);
       fs.writeFileSync(
         path.join(f.skillRoot, "config.local.jsonc"),
         '{"diagnostics":true}'
       );
 
-      const hostTest_invokeResult3 = await hostTest_invoke(
-        f,
-        "report",
-        "render"
-      );
+      const invokeResult3 = await invoke(f, "report", "render");
 
-      assert.equal(hostTest_invokeResult3.exit, 0);
+      assert.equal(invokeResult3.exit, 0);
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         /\| claude \| 12 \|/u
       );
 
-      const hostTest_invokeResult4 = await hostTest_invoke(
-        f,
-        "report",
-        "complete"
-      );
+      const invokeResult4 = await invoke(f, "report", "complete");
 
-      assert.equal(hostTest_invokeResult4.exit, 0);
+      assert.equal(invokeResult4.exit, 0);
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         /\| claude \| 12 \|/u
@@ -1673,16 +1528,10 @@ test("a design session render aggregates its completed increment sessions and wa
     fs.mkdirSync(path.join(f.root, "docs"));
     fs.writeFileSync(path.join(f.root, "docs", "done.md"), "done\n");
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind",
-        by: "tool",
-        data: { spec: "mission.spec.md", design: "mission.design.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, {
+      spec: "mission.spec.md",
+      design: "mission.design.md",
+    });
 
     const complete = async (id: string, folder: string) => {
       await appendRecords(

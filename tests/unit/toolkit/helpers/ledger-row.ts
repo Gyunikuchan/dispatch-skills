@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { SeedRow } from "../../../../skills/dispatch/scripts/lib/session-db.ts";
 import { recordSchemas } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   LedgerRecord,
   RecordInput,
 } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { JsonObject } from "../../../helpers/guards.ts";
 
-interface Input {
+/** An append input before its kind and phase are checked. */
+export interface LedgerInput {
   kind: string;
   by: string;
   key?: string;
@@ -17,14 +18,14 @@ interface Input {
   data: JsonObject;
 }
 
-interface Row extends Input {
+interface Row extends LedgerInput {
   seq: number;
   key: string;
   at: string;
 }
 
 /** The kind is a ledger kind and a phased kind's data names one of its phases; field rules stay unchecked. */
-const knownPhase = ({ kind, data }: Input) => {
+const knownPhase = ({ kind, data }: LedgerInput) => {
   const schema = recordSchemas().find((entry) => entry.kind === kind);
 
   return (
@@ -36,8 +37,9 @@ const knownPhase = ({ kind, data }: Input) => {
 
 const isLedgerRow = (row: Row): row is Row & LedgerRecord => knownPhase(row);
 
-const isRecordInput = (input: Input): input is Input & RecordInput =>
-  knownPhase(input);
+const isRecordInput = (
+  input: LedgerInput
+): input is LedgerInput & RecordInput => knownPhase(input);
 
 /** An in-memory fixture row as a `LedgerRecord`, so a fixture may hold data that `validateRecord` refuses. */
 export const ledgerRow = (row: Row): LedgerRecord => {
@@ -50,7 +52,7 @@ export const ledgerRow = (row: Row): LedgerRecord => {
 };
 
 /** A fixture append input as a `RecordInput`, so a fixture may hold data that `validateRecord` refuses. */
-export const recordInput = (input: Input): RecordInput => {
+export const recordInput = (input: LedgerInput): RecordInput => {
   assert.ok(
     isRecordInput(input),
     `fixture ${input.kind} is not a ledger kind and phase`

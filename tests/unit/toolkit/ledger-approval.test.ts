@@ -32,6 +32,11 @@ import {
 } from "../../helpers/artifacts.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
 import { designSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import {
@@ -99,11 +104,11 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     f.artifact("mission.spec.md", "# Mission\n");
     const design = f.artifact("strategy.design.md", "# Strategy\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
-    await add("level", { level: "low" });
+    await recordLevel(f, "low");
 
     const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
@@ -195,15 +200,9 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     assert.equal(callResult2.exit, 0);
     const git = "a".repeat(40);
-    await add("integrate", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: git,
-      dest: { branch: "main", path: f.root },
-    });
+    await recordOpened(f, git);
     await add("integrate", { phase: "done", task: "T1", commit: git });
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
@@ -219,7 +218,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
 
     assert.equal(effects, 0);
     f.artifact("work.plan.md", "# Work\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
       design: "strategy.design.md",
@@ -482,7 +481,7 @@ const boundPlan = async () => {
 
   f.artifact("s.spec.md", "Spec");
   f.artifact("p.plan.md", "A");
-  await add("bind", { spec: "s.spec.md", plan: "p.plan.md" });
+  await recordBound(f, { spec: "s.spec.md", plan: "p.plan.md" });
   await add(
     "confirm",
     { spec: hashes().spec },
@@ -806,7 +805,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
     const user = { by: "user", quote: "Approve the design" };
     f.artifact("mission.spec.md", "# Mission\n");
     f.artifact("strategy.design.md", "# Strategy\n");
-    await add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });

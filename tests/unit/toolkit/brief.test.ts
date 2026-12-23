@@ -59,6 +59,12 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  openedIntegration,
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { dropAttemptStates, storedAttempts } from "./helpers/lane-manifest.ts";
@@ -267,17 +273,9 @@ const fixture = async (design = false, source = PLAN) => {
       recursive: true,
     });
 
-    await add(
-      "integrate",
-      {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-      { by: "tool" }
-    );
+    await add("integrate", openedIntegration(f.root, "a".repeat(40)), {
+      by: "tool",
+    });
 
     f.deps.run = async (argv) => {
       await Promise.resolve();
@@ -365,7 +363,7 @@ describe("writer brief", () => {
       assert.equal(missing.exit, 4);
       assert.equal(missing.output.reason, "missing-approval");
       await f.approve();
-      await f.add("level", { level: "medium" });
+      await recordLevel(f, "medium");
       // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
       const unknown = await f.call("UNKNOWN");
       assert.equal(unknown.exit, 1);
@@ -422,7 +420,7 @@ describe("writer brief", () => {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.add("bind", bound);
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.add("level", { level: "low" });
+        await recordLevel(f, "low");
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.launch();
         const worktree = path.join(f.session, ".state/worktrees/T1-1");
@@ -3386,9 +3384,9 @@ test("brief results name the host model and effort", async () => {
     );
     assert.ok(expClaude.summary.includes(expClaude.launchAs));
     // No utility entry gives null launch values, independent of writer entries or level.
-    await f.add("level", { level: "high" });
+    await recordLevel(f, "high");
     const expAgyHigh = await explorerValue("agy");
-    await f.add("level", { level: "low" });
+    await recordLevel(f, "low");
     const expAgyLow = await explorerValue("agy");
 
     for (const value of [expAgyHigh, expAgyLow]) {
@@ -3836,7 +3834,7 @@ const tierFixture = async (source: string, config: string) => {
 
   await f.approve();
   await f.launch();
-  await f.add("level", { level: "high" });
+  await recordLevel(f, "high");
   f.deps.orchestrator = { platform: "codex" };
   f.deps.skillRoot = workerSkill(f, "tier-skill", config);
 
@@ -5540,32 +5538,9 @@ const openVerifyIntegration = async (
   f.artifact("work.plan.md", PLAN);
   fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind-verify",
-      data: { spec: BOUND_SPEC, plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: INTEGRATION_PATH,
-        branch: "dispatch/test/integration",
-        base: INTEGRATION_BASE,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, INTEGRATION_BASE);
 };
 
 /** Runs `brief verifier` with only the values given, so every other value must come from a record. */
@@ -5765,16 +5740,7 @@ test("verifier values: a value with neither a given value nor a record refuses b
     f.artifact(BOUND_SPEC, specWithCriteria(3));
     f.artifact("work.plan.md", "# Plan");
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind-only",
-        data: { spec: BOUND_SPEC, plan: "work.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: BOUND_SPEC, plan: "work.plan.md" });
 
     for (const missing of ["checkoutPath", "base", "cycle"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

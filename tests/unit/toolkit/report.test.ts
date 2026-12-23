@@ -9,7 +9,6 @@ import {
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -25,134 +24,38 @@ import { withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
-  flag,
   listOf,
-  nullable,
   numeric,
   optional,
-  parseJson,
   readJson,
   text as jsonText,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import {
+  checkEvidence,
+  recordPlanChecks,
+  recordBound,
+} from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { integrationGit } from "./helpers/integration-git.ts";
+import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
-import { reportPlan } from "./helpers/report-fixture.ts";
-import { writeCapture } from "./helpers/session.ts";
+import {
+  reportPlan,
+  append,
+  reportFixture,
+  invoke,
+  recordDelivered,
+} from "./helpers/report-fixture.ts";
+import { writeCapture, writeJson } from "./helpers/session.ts";
 
 // Record data only: no test reads these two from Git.
 const HEAD = "a".repeat(40);
 const TREE = "b".repeat(40);
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
-
-const fixture = async (count = 4, source = reportPlan(count)) => {
-  const f = sessionFixture({ memory: true });
-  const skillRoot = path.join(f.root, "isolated-skill");
-  fs.mkdirSync(skillRoot);
-  f.deps.skillRoot = skillRoot;
-  f.artifact("brief.spec.md", "# Brief\n");
-  f.artifact("report.plan.md", source);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "tool",
-      key: "bind:report",
-      data: { spec: "brief.spec.md", plan: "report.plan.md" },
-    },
-    f.deps
-  );
-
-  return { ...f, skillRoot };
-};
-
-const invoke = async (
-  f: ReturnType<typeof sessionFixture>,
-  tool: string,
-  action: string,
-  ...args: string[]
-) => {
-  f.lines.splice(0);
-
-  const exit = await main(
-    [tool, action, ...args, "--session", f.session],
-    f.deps
-  );
-
-  assert.equal(f.lines.length, 1);
-
-  return {
-    exit,
-    output: parseJson(
-      defined(f.lines[0]),
-      withFields({
-        ok: flag,
-        reason: optional(jsonText),
-        summary: jsonText,
-        path: nullable(jsonText),
-      })
-    ),
-  };
-};
-
-// Records one clean passing run per plan command on a tree.
-const passPlanChecks = async (
-  f: Awaited<ReturnType<typeof fixture>>,
-  tree: string
-) => {
-  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
-
-  for (const [index, command] of plan.checks.entries()) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        data: {
-          command,
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 0,
-          path: `.state/evidence/check-${index}.json`,
-        },
-      },
-      f.deps
-    );
-  }
-};
-
-const openIntegration = async (f: Awaited<ReturnType<typeof fixture>>) => {
-  const repo = await integrationGit(f);
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:opened",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: repo.base,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
-
-  return repo;
-};
+const fixture = async (count = 4, source = reportPlan(count)) =>
+  await reportFixture(source);
 
 const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
   const repo = await openIntegration(f);
@@ -179,22 +82,7 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
     );
   }
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:delivered",
-      data: {
-        phase: "delivered",
-        dest: { path: f.root, branch: "main" },
-        from: repo.head,
-        source: repo.head,
-        noop: true,
-      },
-    },
-    f.deps
-  );
+  await recordDelivered(f, repo.head);
 
   return repo;
 };
@@ -406,16 +294,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
     );
 
     f.artifact("next.plan.md", editedPlan);
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "tool",
-        key: "bind:next",
-        data: { spec: "./brief.spec.md", plan: "next.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: "./brief.spec.md", plan: "next.plan.md" });
     assert.equal(hashes().plan, updated.plan);
     f.artifact(
       "next.plan.md",
@@ -464,7 +343,7 @@ test("report render keeps tool evidence for review criteria in the missing secti
 
   try {
     const { tree } = await openIntegration(f);
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const result = await invoke(f, "report", "render");
     assert.match(
@@ -999,20 +878,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         "",
       ].join("\n")
     );
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        by: "tool",
-        key: "bind:report:design",
-        data: {
-          spec: "brief.spec.md",
-          plan: "report.plan.md",
-          design: "parent.design.md",
-        },
-      },
-      f.deps
-    );
+    await recordBound(f, {
+      spec: "brief.spec.md",
+      plan: "report.plan.md",
+      design: "parent.design.md",
+    });
     await appendRecords(
       f.session,
       {
@@ -1162,7 +1032,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const result = await invoke(f, "report", "render");
     assert.equal(result.exit, 0);
@@ -1396,7 +1266,7 @@ for (const roundKind of [
       const repo = await completeFixture(f);
       const { head, tree } = await commitReviewFix(f, repo, 1, "repair");
 
-      await passPlanChecks(f, tree);
+      await recordPlanChecks(f, tree);
 
       const dir = path.join(
         f.session,
@@ -1694,7 +1564,7 @@ test("report render reports missing after a later failure on the same tree", asy
 
   try {
     const { tree } = await openIntegration(f);
-    await passPlanChecks(f, tree);
+    await recordPlanChecks(f, tree);
 
     const [command] = loadPlan(
       foldLedger(f.session),
@@ -1708,24 +1578,11 @@ test("report render reports missing after a later failure on the same tree", asy
       /SC verified 2, manual 0, waived 0, missing 0/u
     );
 
-    await appendRecords(
-      f.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: "ev-sc1-fail",
-        data: {
-          command: defined(command),
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 1,
-          path: ".state/evidence/sc1-fail.json",
-        },
-      },
-      f.deps
-    );
+    await append(f, {
+      kind: "evidence",
+      by: "tool",
+      data: checkEvidence(defined(command), tree, { exit: 1 }),
+    });
 
     const failed = await invoke(f, "report", "render");
     assert.equal(failed.exit, 0);
@@ -1764,23 +1621,15 @@ const summaryAfterCleanSync = async (changed: boolean) => {
   try {
     const repo = await openIntegration(f);
 
-    const append = async (
-      kind: string,
-      key: string,
-      data: JsonObject,
-      by = "tool"
-    ) => await appendRecords(f.session, { kind, by, key, data }, f.deps);
-
-    await append(
-      "ruling",
-      "inspection-1",
-      {
+    await append(f, {
+      kind: "ruling",
+      by: "orchestrator",
+      data: {
         subject: "inspection:SC1",
         ruling: "met",
         rationale: "read src/task-1.ts",
       },
-      "orchestrator"
-    );
+    });
 
     const callerFile = {
       [changed ? "src/task-1.ts" : "src/caller.ts"]: "caller\n",
@@ -1793,12 +1642,16 @@ const summaryAfterCleanSync = async (changed: boolean) => {
     const caller = repo.git.commit(f.root);
     const merge = await repo.commit(callerFile);
 
-    await append("integrate", "integrate:synced", {
-      phase: "synced",
-      from: repo.base,
-      to: caller,
-      head: repo.head,
-      merge: merge.head,
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "synced",
+        from: repo.base,
+        to: caller,
+        head: repo.head,
+        merge: merge.head,
+      },
     });
 
     const rendered = await invoke(f, "report", "render");
@@ -2312,6 +2165,7 @@ test("report render proof warnings name each spec form and stay silent for a no-
 
     await withProof(async (f) => {
       putRoot(f, SPEC, specSource(1));
+      putRoot(f, "brief.spec.md", "# Brief\n");
 
       await (noOp
         ? addNoOp(f, 1, data)
@@ -2755,11 +2609,7 @@ const unboundFixture = async (bind?: JsonObject) => {
       }
     }
 
-    await appendRecords(
-      f.session,
-      { kind: "bind", by: "tool", key: "bind:unbound", data: bind },
-      f.deps
-    );
+    await recordBound(f, bind);
   }
 
   return f;

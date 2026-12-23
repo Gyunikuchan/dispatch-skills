@@ -35,6 +35,7 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
+import { openedIntegration, recordLevel } from "../../helpers/ledger-setup.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
@@ -545,16 +546,7 @@ const landing = async (plan = PLAN_SOURCE, second = "T2") => {
     ["confirm", { spec: hashes().spec ?? null }, "user"],
     ["approval", { ...hashes() }, "user"],
     ["level", { level: "low" }, "orchestrator"],
-    [
-      "integrate",
-      {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: COMMIT_A,
-        dest: { path: f.root, branch: "main" },
-      },
-    ]
+    ["integrate", openedIntegration(f.root, COMMIT_A)]
   );
   await append(launched("T1"), launched(second));
   await append(finished(second, COMMIT_C), finished("T1", COMMIT_B));
@@ -1266,16 +1258,7 @@ describe("stepHint state machine and router hint envelope", () => {
         currentHashes(f.root, { spec: "s.spec.md" }).spec
       );
 
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: "level",
-          data: { level: "medium" },
-        },
-        f.deps
-      );
+      await recordLevel(f, "medium");
       await appendRecords(
         f.session,
         {

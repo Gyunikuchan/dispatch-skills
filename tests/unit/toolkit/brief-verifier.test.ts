@@ -23,6 +23,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened, checkEvidence } from "../../helpers/ledger-setup.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
@@ -259,16 +260,7 @@ const recordEvidence = async (
       kind: "evidence",
       by: "tool",
       key: `evidence:${command}:${evidencePath}`,
-      data: {
-        command,
-        tree: TREE,
-        before: TREE,
-        after: TREE,
-        clean: true,
-        exit: 0,
-        path: evidencePath,
-        ...over,
-      },
+      data: checkEvidence(command, TREE, { path: evidencePath, ...over }),
     },
     f.deps
   );
@@ -1072,13 +1064,7 @@ const recheckWorld = async (
     });
   }
 
-  await add(f, "integrate", "tool", {
-    phase: "opened",
-    path: ".state/worktrees/integration",
-    branch: "dispatch/test/integration",
-    base: "a".repeat(40),
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, "a".repeat(40));
 
   await add(f, "integrate", "orchestrator", {
     phase: "verification",

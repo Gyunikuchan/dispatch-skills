@@ -28,6 +28,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordBound,
+  recordLevel,
+} from "../../helpers/ledger-setup.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { taskStep } from "../../helpers/task-step.ts";
@@ -54,16 +59,7 @@ const bound = async () => {
 
   f.artifact("work.spec.md", minimalSpec());
   f.artifact("work.plan.md", PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind",
-      by: "orchestrator",
-      data: { spec: "work.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
   const hashes = () => currentHashes(f.root, binding(foldLedger(f.session)));
 
@@ -241,13 +237,7 @@ const withCleanup = async () => {
   );
 
   const open = async () => {
-    await append("integrate", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "dispatch/test/integration",
-      base: commitOf("a"),
-      dest: { path: f.root, branch: "main" },
-    });
+    await recordOpened(f, commitOf("a"));
   };
 
   await open();
@@ -742,16 +732,7 @@ test("the integrate step follows the plan-review config: zero low targets skip a
       ["low", "no-candidate"],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- the later level record replaces the earlier one
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level-${level}`,
-          data: { level },
-        },
-        f.deps
-      );
+      await recordLevel(f, level);
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
       const refused = await step("T1");

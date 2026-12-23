@@ -12,6 +12,7 @@ import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("ledger bindings validate paths and gate stale approvals", async () => {
@@ -105,7 +106,7 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     );
     f.artifact("d.design.md", "design");
 
-    const addResult = await add("bind", {
+    const addResult = await recordBound(f, {
       ...bindInput.data,
       design: "d.design.md",
     });
@@ -175,7 +176,7 @@ test("a plan-and-design bind keeps requiring an approval of all three artifacts"
     f.artifact("p.plan.md", "plan");
     f.artifact("d.design.md", "design");
 
-    await add("bind", {
+    await recordBound(f, {
       spec: "s.spec.md",
       plan: "p.plan.md",
       design: "d.design.md",

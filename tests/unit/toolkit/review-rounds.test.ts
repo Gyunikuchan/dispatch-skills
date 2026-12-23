@@ -37,6 +37,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -3893,22 +3894,7 @@ const deadCoverage = async (
   const checkout = ".state/worktrees/integration";
   fs.mkdirSync(path.join(f.session, checkout), { recursive: true });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:opened",
-      data: {
-        phase: "opened",
-        path: checkout,
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, "a".repeat(40));
 
   await appendRecords(
     f.session,

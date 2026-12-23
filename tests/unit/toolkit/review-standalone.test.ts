@@ -16,6 +16,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordBound } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -36,7 +37,7 @@ test("plan and design review rounds update the bound findings section", async ()
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    await f.add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       plan: "work.plan.md",
       design: "strategy.design.md",
@@ -418,7 +419,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     const noSpec = await call("plan", f.plan, null);
     assert.equal(noSpec.exit, 4);
     assert.equal(noSpec.output.reason, "lint-errors");
-    await f.add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const override = f.artifact(
       "override.spec.md",
@@ -561,7 +562,7 @@ test("design-stage review binds its spec and preserves an in-place revision with
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    await f.add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });

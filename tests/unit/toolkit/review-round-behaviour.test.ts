@@ -23,6 +23,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -605,7 +606,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     f.deps.delegate = async () => {
       if (rebind) {
         rebind = false;
-        await f.add("bind", {
+        await recordBound(f, {
           spec: "mission.spec.md",
           design: "strategy.design.md",
         });
@@ -1491,7 +1492,7 @@ test("code review without a bound plan names no literal undefined plan path", as
   try {
     f.artifact("strategy.design.md", designSource());
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
-    await f.add("bind", {
+    await recordBound(f, {
       spec: "mission.spec.md",
       design: "strategy.design.md",
     });
@@ -1935,17 +1936,11 @@ test("integration review refuses a lint-failing bound plan before any reviewer l
 
   try {
     fs.writeFileSync(f.plan, taskPlan([["T1", "File", "Keeps work correct."]]));
-    await f.add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const head = "a".repeat(40);
 
-    await f.add("integrate", {
-      phase: "opened",
-      path: ".state/worktrees/integration",
-      branch: "integration",
-      base: head,
-      dest: { path: f.root, branch: "main" },
-    });
+    await recordOpened(f, head);
     await f.add("integrate", { phase: "done", task: "T1", commit: head });
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.run = (argv) =>
@@ -1964,7 +1959,7 @@ test("integration review refuses a lint-failing bound plan before any reviewer l
     assert.equal(f.launches.length, 0);
 
     fs.writeFileSync(f.plan, taskPlan([["T1", "File", "Keeps work correct."]]));
-    await f.add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
     const accepted = await f.call("code", "integration");
 

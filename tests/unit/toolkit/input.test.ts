@@ -12,10 +12,8 @@ import {
   readJsonPayload,
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
@@ -29,6 +27,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  recordOpened,
+  recordPlanChecks,
+  recordBound,
+} from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const makeContext = (
@@ -77,16 +80,7 @@ const kindOf = (rendered: { value?: unknown }) =>
 const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact("work.plan.md", FILE_PLAN);
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-brief",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   f.deps.orchestrator = { platform: "codex" };
 
   // test-cleanup classifies the open integration's diff through Git; this stub reports one test path.
@@ -94,21 +88,7 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
     recursive: true,
   });
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, "a".repeat(40));
 
   f.deps.run = async (argv) => {
     await Promise.resolve();
@@ -149,55 +129,10 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
       { checks: ["node --version"] }
     )
   );
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-brief",
-      by: "orchestrator",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      key: "opened-1",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: from,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
+  await recordOpened(f, from);
 
-  const command = defined(
-    loadPlan(foldLedger(f.session), readManifest(f.session)).checks[0]
-  );
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "evidence",
-      key: "ev-1",
-      by: "tool",
-      data: {
-        command,
-        tree,
-        before: tree,
-        after: tree,
-        clean: true,
-        exit: 0,
-        path: ".state/evidence/test.json",
-      },
-    },
-    f.deps
-  );
+  await recordPlanChecks(f, tree);
 
   let head = from;
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await

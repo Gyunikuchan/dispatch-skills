@@ -30,6 +30,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
+import { recordOpened, recordLevel } from "../../helpers/ledger-setup.ts";
 import {
   CLEAN,
   designSource,
@@ -2718,7 +2719,7 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
       await seedAcceptedCeiling(f);
       await grantCeiling(f);
       setPlanRounds(f, "high", 8);
-      await f.add("level", { level: "high" });
+      await recordLevel(f, "high");
       await seedAcceptedRound(f, 5);
       await seedAcceptedRound(f, 6);
       const result = await callDefaultLevel(f);
@@ -2742,7 +2743,7 @@ test("saved ceiling and round cap ignore subsequent level cap raises", async () 
       singlePlanTarget(f);
       setPlanRounds(f, "high", 8);
       seedCompletedRound(f, 1, []);
-      await f.add("level", { level: "high" });
+      await recordLevel(f, "high");
       const second = await callDefaultLevel(f);
       assert.equal(second.exit, 0, JSON.stringify(second));
       assert.equal(
@@ -3212,13 +3213,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       base: "c".repeat(40),
       head: "d".repeat(40),
       seed: async (f: ReviewFixture) => {
-        await f.add("integrate", {
-          phase: "opened",
-          path: ".state/worktrees/integration",
-          branch: "integration",
-          base: "c".repeat(40),
-          dest: { path: f.root, branch: "main" },
-        });
+        await recordOpened(f, "c".repeat(40));
         await f.add("integrate", {
           phase: "done",
           task: "T1",
@@ -4219,13 +4214,7 @@ const integrationPath = ".state/worktrees/integration";
 
 const openReviewIntegration = async (f: ReviewFixture) => {
   fs.mkdirSync(path.join(f.session, integrationPath), { recursive: true });
-  await f.add("integrate", {
-    phase: "opened",
-    path: integrationPath,
-    branch: "integration",
-    base: INTEGRATION_BASE,
-    dest: { path: f.root, branch: "main" },
-  });
+  await recordOpened(f, INTEGRATION_BASE);
   await f.add("integrate", {
     phase: "done",
     task: "T1",

@@ -36,6 +36,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/verification-state.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
+import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { patchManifest } from "./helpers/session.ts";
 
@@ -1282,16 +1283,7 @@ test("spec identity refuses a missing spec or a directory and names the bound sp
     putRoot(f, SPEC_PATH, specSource(1));
     putRoot(f, "docs/verified.plan.md", "# Plan\n");
     put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
-    await appendRecords(
-      f.session,
-      {
-        kind: "bind",
-        key: "bind-spec",
-        by: "orchestrator",
-        data: { spec: SPEC_PATH, plan: "docs/verified.plan.md" },
-      },
-      f.deps
-    );
+    await recordBound(f, { spec: SPEC_PATH, plan: "docs/verified.plan.md" });
 
     for (const spec of ["docs/missing.spec.md", "docs"]) {
       for (const data of [{ spec }, { ...NO_OP, spec }]) {
@@ -2143,22 +2135,7 @@ test("concern ruling leaves rulings of other subjects without a concern warning"
 const FIX_A = "1".repeat(40);
 const FIX_B = "2".repeat(40);
 
-const appendOpened = async (f: Fixture) =>
-  await appendOne(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: HEAD,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+const appendOpened = async (f: Fixture) => await recordOpened(f, HEAD);
 
 const appendFix = async (f: Fixture, commit: string) =>
   await appendOne(
@@ -2564,16 +2541,7 @@ const bindIncrement = async (f: Fixture, increment: string) => {
   putRoot(f, SPEC_PATH, specSource(3));
   putRoot(f, DESIGN_PATH, incrementDesign());
   patchManifest(f.session, { increment });
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      key: "bind-increment",
-      by: "orchestrator",
-      data: { spec: SPEC_PATH, design: DESIGN_PATH },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: SPEC_PATH, design: DESIGN_PATH });
 };
 
 const failedRow = (id: string, req: string, issue: string) =>

@@ -9,14 +9,8 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  binding,
-  rowsOf as foldedRows,
-} from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf as foldedRows } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   contextMap,
@@ -31,6 +25,11 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import {
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+} from "../../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../../helpers/main-with.ts";
 import { mainWith } from "../../../helpers/main-with.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
@@ -192,30 +191,9 @@ export const checkRepo = async (
   git.init(f.root);
   git.commit(f.root, "base");
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "work.spec.md", plan: "work.plan.md" },
-    },
-    f.deps
-  );
+  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
-  const bound = currentHashes(f.root, binding(foldLedger(f.session)));
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "confirm",
-      by: "user",
-      quote: "confirmed",
-      key: "confirm",
-      data: { spec: bound.spec },
-    },
-    f.deps
-  );
+  await recordConfirmed(f);
 
   const exec = async (
     args: string[],
@@ -253,17 +231,7 @@ export const checkRepo = async (
     git,
     run: exec,
     /** Appends the orchestrator's `level` record, as a plan with a brief needs. */
-    level: async (value = "low") =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level:${foldLedger(f.session).lastSeq}`,
-          data: { level: value },
-        },
-        f.deps
-      ),
+    level: async (value = "low") => await recordLevel(f, value),
     /** Appends an orchestrator `edit` record; without a change of the hash it only marks the affected tasks stale. */
     edit: async (data: JsonObject) =>
       await appendRecords(

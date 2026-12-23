@@ -25,6 +25,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { openedIntegration } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 describe("toolkit CLI rulings contract", () => {
@@ -484,13 +485,7 @@ const rulingFixture = () => {
     return await append({
       kind: "integrate",
       by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: "a".repeat(40),
-        dest: { path: f.root, branch: "main" },
-      },
+      data: openedIntegration(f.root, "a".repeat(40)),
     });
   };
 

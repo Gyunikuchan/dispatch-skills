@@ -15,10 +15,7 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import {
-  initSession,
-  readManifest,
-} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nextNoteOrdinal } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -29,7 +26,6 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { STRUCTURED_SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import {
   binding,
   rowsOf,
@@ -44,6 +40,13 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import {
+  recordPlanChecks,
+  recordBound,
+  recordLevel,
+  recordConfirmed,
+  recordApproved,
+} from "../../helpers/ledger-setup.ts";
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { sessionManifest } from "../../helpers/session-world.ts";
@@ -221,70 +224,22 @@ const repoAt = async (root: string, bind: boolean) => {
 
   // Each session folder binds the same spec and plan and gets its own run helpers.
   const attach = async (target: string, seed = true) => {
+    const world = { session: target, deps };
+
     if (seed) {
-      await appendRecords(
-        target,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "work.spec.md", plan: "work.plan.md" },
-        },
-        deps
-      );
-      const bound = currentHashes(root, binding(foldLedger(target)));
-      await appendRecords(
-        target,
-        {
-          kind: "confirm",
-          by: "user",
-          quote: "confirmed",
-          key: "confirm",
-          data: { spec: bound.spec },
-        },
-        deps
-      );
+      await recordBound(world, { spec: "work.spec.md", plan: "work.plan.md" });
+      await recordConfirmed(world);
     }
 
     const approve = async () => {
-      const hashes = currentHashes(root, binding(foldLedger(target)));
-      await appendRecords(
-        target,
-        {
-          kind: "confirm",
-          by: "user",
-          quote: "confirmed",
-          key: `confirm:${foldLedger(target).lastSeq}`,
-          data: { spec: hashes.spec },
-        },
-        deps
-      );
+      await recordConfirmed(world);
 
-      return await appendRecords(
-        target,
-        {
-          kind: "approval",
-          by: "user",
-          quote: "approved",
-          key: `approval:${foldLedger(target).lastSeq}`,
-          data: hashes,
-        },
-        deps
-      );
+      return await recordApproved(world);
     };
 
     // The base overlay keeps `plan-review` targets at 1 for `low`, so a low session needs the plan approval its flows once skipped.
     const level = async (value = "low") => {
-      const recorded = await appendRecords(
-        target,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: `level:${foldLedger(target).lastSeq}`,
-          data: { level: value },
-        },
-        deps
-      );
+      const recorded = await recordLevel(world, value);
 
       if (value === "low") {
         await approve();
@@ -589,29 +544,7 @@ const recordPassingChecks = async (r: {
     encoding: "utf-8",
   }).stdout.trim();
 
-  const { checks } = loadPlan(foldLedger(r.session), readManifest(r.session));
-
-  for (const command of checks) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-    await appendRecords(
-      r.session,
-      {
-        kind: "evidence",
-        by: "tool",
-        key: `ev-${command}-${tree}`,
-        data: {
-          command,
-          tree,
-          clean: true,
-          before: tree,
-          after: tree,
-          exit: 0,
-          path: `.state/evidence/${checks.indexOf(command)}.json`,
-        },
-      },
-      r.deps
-    );
-  }
+  await recordPlanChecks(r, tree);
 };
 
 // The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact, and notes its lite review.

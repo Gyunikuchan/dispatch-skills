@@ -23,6 +23,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
 import { defined, flag, narrow, withFields } from "../../helpers/guards.ts";
+import { recordBound, recordLevel } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 
@@ -302,16 +303,7 @@ describe("worktree create --brief gates", () => {
     try {
       f.artifact("work.spec.md", minimalSpec());
       f.artifact("work.plan.md", PLAN);
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "work.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
       const attempt = async (task: string) => {
         f.lines.length = 0;
@@ -338,16 +330,7 @@ describe("worktree create --brief gates", () => {
       assert.equal(unapproved.exit, 4);
       assert.equal(unapproved.output.reason, "missing-confirmation");
 
-      await appendRecords(
-        f.session,
-        {
-          kind: "level",
-          by: "orchestrator",
-          key: "level",
-          data: { level: "low" },
-        },
-        f.deps
-      );
+      await recordLevel(f, "low");
 
       const unknown = await attempt("T9");
 
@@ -548,16 +531,7 @@ describe("writer commands without an open launch", () => {
     try {
       f.artifact("work.spec.md", minimalSpec());
       f.artifact("work.plan.md", PLAN);
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          by: "orchestrator",
-          key: "bind",
-          data: { spec: "work.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
+      await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
       const before = foldLedger(f.session).records.length;
 

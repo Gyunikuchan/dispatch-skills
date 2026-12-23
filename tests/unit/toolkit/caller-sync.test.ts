@@ -7,6 +7,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { isPhase } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { recordOpened } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 const BASE = "a".repeat(40);
@@ -85,21 +86,7 @@ const opened = async () => {
   const integration = path.join(f.session, ".state/worktrees/integration");
 
   fs.mkdirSync(integration, { recursive: true });
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "opened",
-        path: ".state/worktrees/integration",
-        branch: "dispatch/test/integration",
-        base: BASE,
-        dest: { path: f.root, branch: "main" },
-      },
-    },
-    f.deps
-  );
+  await recordOpened(f, BASE);
 
   // Scripts only the Git reads that precede a sync merge; any other call fails the test.
   const script = (caller: Caller, held = UNHELD) => {

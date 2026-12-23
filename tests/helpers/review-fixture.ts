@@ -17,6 +17,7 @@ import {
 } from "./artifacts.ts";
 import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson } from "./guards.ts";
+import { recordBound } from "./ledger-setup.ts";
 import { sessionFixture } from "./session-world.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
@@ -245,7 +246,7 @@ export const fixture = async (bound = true, confirmed = true) => {
   };
 
   if (bound) {
-    await add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
   }
 
   const confirm = async (specPath = spec) => {
