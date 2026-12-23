@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** What the lookup reads from the host; tests replace it to cover each operating system. */
-export interface GitHost {
+interface GitHost {
   os: NodeJS.Platform;
   /** Output of `git --exec-path`; undefined when Git did not answer. */
   execPath: () => string | undefined;

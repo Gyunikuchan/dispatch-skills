@@ -6,7 +6,7 @@ import { briefRenders, renderAll, withBriefFixture } from "./brief-fixture.ts";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-export const BRIEF_GOLDEN_DIR = path.join(
+const BRIEF_GOLDEN_DIR = path.join(
   REPO_ROOT,
   "tests",
   "fixtures",
@@ -15,7 +15,7 @@ export const BRIEF_GOLDEN_DIR = path.join(
 
 const REGENERATE = "run npm run maintain";
 
-export interface BriefGoldenOptions {
+interface BriefGoldenOptions {
   /** Directory that holds the throwaway fixture; defaults to the OS temp directory. */
   fixtureParent?: string;
   /** Skill tree that the fixture copies; defaults to this checkout's. Its config files never reach a render. */
