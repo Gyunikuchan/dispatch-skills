@@ -749,6 +749,50 @@ test("H2 reports no continuation label for a past-cap round whose recurrences we
   assert.match(defined(flagged).evidence, /continued past the cap \(3\)/u);
 });
 
+test("H2 flags a review that answers step-back with patch in three rounds in a row", () => {
+  type Outcome = "patch" | "rewrite";
+
+  const h2 = (...stepBacks: [round: number, outcome: Outcome][]) =>
+    only(
+      heuristics(
+        facts({
+          reviews: [2, 3, 4, 5].map((round) => ({
+            phase: "review",
+            round,
+            accepted: 1,
+            rejected: 0,
+          })),
+          reviewChoices: [
+            {
+              phase: "review",
+              proposed: 0,
+              alternative: 0,
+              stepBacks: stepBacks.map(([round, outcome]) => ({
+                round,
+                outcome,
+              })),
+            },
+          ],
+        })
+      ),
+      "H2"
+    );
+
+  const [flagged] = h2([2, "patch"], [3, "patch"], [4, "patch"]);
+
+  assert.match(defined(flagged).evidence, /`patch` in 3 rounds in a row/u);
+  assert.match(defined(flagged).proposedFix, /`rewrite`/u);
+  assert.doesNotMatch(defined(flagged).proposedFix, /re-raised/u);
+
+  assert.deepEqual(h2([2, "patch"], [3, "patch"]), []);
+  assert.deepEqual(h2([2, "patch"], [3, "patch"], [5, "patch"]), []);
+  assert.deepEqual(
+    h2([2, "patch"], [3, "patch"], [4, "patch"], [3, "rewrite"]),
+    [],
+    "the latest outcome of a round counts"
+  );
+});
+
 test("diagnostics report: orders findings by severity", () => {
   const run = facts({
     invocations: [

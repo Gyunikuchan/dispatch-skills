@@ -35,6 +35,7 @@ import {
 const DIAGNOSTIC_THRESHOLDS = {
   minSamples: 3,
   rejectedShare: 0.5,
+  repeatedPatches: 3,
   cacheReadShare: 0.5,
   invocationShare: 0.5,
   minCacheTokens: 100_000,
@@ -347,12 +348,40 @@ const h1Failures = (
   }
 };
 
+/** The longest streak of consecutive rounds whose latest step-back outcome is `patch`. */
+const patchStreak = (
+  stepBacks: NonNullable<RunFacts["reviewChoices"]>[number]["stepBacks"]
+) => {
+  const outcomes = new Map(stepBacks.map((s) => [s.round, s.outcome]));
+  let longest = 0;
+
+  for (const [round, outcome] of outcomes) {
+    let length = 0;
+
+    if (outcome === "patch") {
+      while (outcomes.get(round + length) === "patch") {
+        length += 1;
+      }
+    }
+
+    longest = Math.max(longest, length);
+  }
+
+  return longest;
+};
+
 const h2Reviews = (run: RunFacts, add: AddFinding) => {
   for (const [key, rows] of Map.groupBy(run.reviews, (r) => r.phase ?? "")) {
     const rounds = Math.max(...rows.map((r) => r.round));
     const reraised = [...new Set(rows.flatMap((r) => r.reraised ?? []))];
 
-    if (!reraised.length) {
+    const patches = patchStreak(
+      run.reviewChoices?.find((choice) => choice.phase === key)?.stepBacks ?? []
+    );
+
+    const repeated = patches >= DIAGNOSTIC_THRESHOLDS.repeatedPatches;
+
+    if (!reraised.length && !repeated) {
       continue;
     }
 
@@ -363,7 +392,27 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       ...(cap !== undefined && rounds > cap
         ? [`continued past the cap (${cap})`]
         : []),
-      `${plural(reraised.length, "finding")} re-raised across rounds${idList(reraised)}`,
+      ...(reraised.length
+        ? [
+            `${plural(reraised.length, "finding")} re-raised across rounds${idList(reraised)}`,
+          ]
+        : []),
+      ...(repeated
+        ? [`step-back answered \`patch\` in ${patches} rounds in a row`]
+        : []),
+    ];
+
+    const fixes = [
+      ...(repeated
+        ? [
+            "Name the shared cause that the patches left in place, then record `rewrite`, `re-author` or `user` at the next step-back.",
+          ]
+        : []),
+      ...(reraised.length
+        ? [
+            "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it.",
+          ]
+        : []),
     ];
 
     add({
@@ -372,8 +421,7 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       component: "references/review-rules.md",
       evidence: `${phaseName(run, key)}: ${detail.join("; ")}.`,
       impact: "Each extra round adds voice launches and a host ruling turn.",
-      proposedFix:
-        "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it.",
+      proposedFix: fixes.join(" "),
       sources: reviewSourcesOf(key),
     });
   }
