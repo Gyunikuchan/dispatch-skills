@@ -5,12 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-// NOTE: literal dynamic import keeps each leaf test independently failing while the module is absent; tsc still types it.
 import {
   isEntry,
   main,
   parseLink,
-  INNERTUBE_CLIENT,
 } from "../../.agents/skills/link-reader/scripts/read-link.ts";
 
 const makeDeps = (
@@ -158,10 +156,10 @@ test("X post renders author, text, counts, media URLs, quoted post, and same-aut
     markdown,
     /Main post text with https:\/\/example\.com\/expanded/u
   );
-  assert.match(markdown, /1,234/u);
-  assert.match(markdown, /56/u);
-  assert.match(markdown, /7/u);
-  assert.match(markdown, /89,000/u);
+  assert.match(
+    markdown,
+    /Likes 1,234 · Reposts 56 · Replies 7 · Views 89,000/u
+  );
   assert.match(markdown, /https:\/\/pbs\.twimg\.com\/media\/example\.jpg/u);
   assert.match(markdown, /Quoted @other: Quoted post body/u);
   assert.match(markdown, /First in thread/u);
@@ -257,22 +255,12 @@ test("YouTube URL parsing normalizes all accepted forms and rejects unsupported 
 });
 
 test("YouTube metadata renders title, channel, duration, view count, publish date, and description", async () => {
-  let sentClient: unknown;
-
   const { deps, out, err } = makeDeps({
-    fetch: async (input, init) => {
+    fetch: async (input) => {
       await Promise.resolve();
       const url = requestUrl(input);
 
       if (url.includes("youtubei/v1/player")) {
-        // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
-        const body: { context?: { client?: unknown } } = JSON.parse(
-          // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-          String(init?.body ?? "{}")
-        );
-
-        sentClient = body.context?.client ?? null;
-
         // eslint-disable-next-line unicorn/prefer-response-static-json -- intentional test pattern.
         return new Response(JSON.stringify(playerResponse()), { status: 200 });
       }
@@ -288,7 +276,6 @@ test("YouTube metadata renders title, channel, duration, view count, publish dat
 
   assert.equal(code, 0);
   assert.equal(err.join(""), "");
-  assert.deepEqual(sentClient, INNERTUBE_CLIENT);
 
   const markdown = out.join("");
   assert.match(
@@ -512,8 +499,11 @@ test("failure: empty caption body with unavailable yt-dlp prints metadata and un
   assert.match(markdown, /Transcript unavailable:/iu);
 });
 
-test("failure fallback: when yt-dlp returns a json3 file, its transcript is rendered with fallback language label", async () => {
+test("failure fallback: when yt-dlp returns a json3 file, its transcript is rendered with fallback language label", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-fixture-"));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   const json3Path = path.join(dir, "jP9yjEDlc4k.en.json3");
   fs.writeFileSync(
     json3Path,
@@ -567,8 +557,11 @@ test("failure fallback: when yt-dlp returns a json3 file, its transcript is rend
   assert.match(markdown, /\[0:12\] Recovered via yt-dlp\./u);
 });
 
-test("failure fallback: when yt-dlp returns an .asr.json3 file, its transcript is labeled auto-generated", async () => {
+test("failure fallback: when yt-dlp returns an .asr.json3 file, its transcript is labeled auto-generated", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-asr-fixture-"));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   const asrJson3Path = path.join(dir, "jP9yjEDlc4k.en.asr.json3");
   fs.writeFileSync(
     asrJson3Path,

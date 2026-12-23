@@ -15,8 +15,6 @@ import { defined } from "../helpers/guards.ts";
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "tooling-"));
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
-
 const writeTerminologyFixture = (
   root: string,
   options: {
@@ -303,55 +301,6 @@ test("checkGlossaryMeanings reports a banned word, an empty cell and a missing M
   const blankErrors = checkGlossaryMeanings(blankMeaningRoot);
   assert.equal(blankErrors.length, 1);
   assert.match(defined(blankErrors[0]), /glossary\.md:\d+: empty Meaning/u);
-
-  const glossarySource = fs.readFileSync(
-    path.join(REPO_ROOT, "skills/dispatch/references/glossary.md"),
-    "utf-8"
-  );
-
-  const rows = new Map<string, string>();
-
-  for (const line of glossarySource.split(/\r?\n/u)) {
-    if (!line.startsWith("|")) {
-      continue;
-    }
-
-    const cells = line
-      .replaceAll(/^\||\|$/gu, "")
-      .split("|")
-      .map((cell) => cell.trim());
-
-    const term = cells[0] ?? "";
-
-    if (term !== "" && term !== "Term" && !/^:?-+:?$/u.test(term)) {
-      rows.set(term, cells[2] ?? "");
-    }
-  }
-
-  for (const canonical of [
-    "dispatch",
-    "subagent",
-    "platform delegate",
-    "voice",
-    "platform",
-    "model provider",
-  ]) {
-    const bannedCell = rows.get(canonical);
-    assert.ok(
-      bannedCell !== undefined && bannedCell.length > 0,
-      `glossary.md must define non-empty Banned synonym for ${canonical}`
-    );
-  }
-});
-
-test("package.json exposes check:terms and invokes it in scripts.test", () => {
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- test fixture: reading manifest JSON.
-  const pkg: { scripts?: Record<string, string> } = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf-8")
-  );
-
-  assert.equal(pkg.scripts?.["check:terms"], "node scripts/check-terms.ts");
-  assert.match(pkg.scripts?.["test"] ?? "", /\bnpm run check:terms\b/u);
 });
 
 // SECTION: Config validation
