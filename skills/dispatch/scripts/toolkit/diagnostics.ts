@@ -55,13 +55,17 @@ import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { billedTokens } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
 import {
+  CATEGORIES,
   completeDelegateResponses,
+  DIAGNOSTIC_LIMITS,
+  RETRO_REJECTIONS,
   reviewKey,
   yieldRowKey,
 } from "./domain/diagnostics-types.ts";
 import type {
   InvocationFacts,
   ModelUsage,
+  RetroRejection,
   ReviewChoiceFacts,
   RoundWorkload,
   RunFacts,
@@ -2807,23 +2811,47 @@ export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
 
 const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
 
-export const retroWarning = (session: string) => {
-  const file = statePath(session, "retro.json");
-  const { retroState, observations } = readRetro(file);
+/** The accepted form that the warning states for each refusal reason. */
+const RETRO_FORMS: Record<RetroRejection, string> = {
+  "over cap": `at most ${DIAGNOSTIC_LIMITS.observations} notes`,
+  "invalid id": "1-48 letters, digits, _ or -, no UUID or long hex string",
+  "duplicate id": "each id used once",
+  "unknown component":
+    "a shipped Dispatch file, relative to the skill root, such as SKILL.md",
+  "unknown category": Object.keys(CATEGORIES).join(", "),
+  "invalid text": `evidence, impact and proposedFix each non-empty, at most ${DIAGNOSTIC_LIMITS.fieldBytes} bytes, with no absolute path, URL, email, UUID or secret`,
+};
 
-  if (retroState === "missing") {
-    return `Host retro missing: merge retro notes into ${file} (write [] when none), then run diagnostics render.`;
+const RETRO_NAMED_MAX = 8;
+
+// NOTE: Only a gated id is repeated, because a refused field can hold private text.
+const refusedNotes = (
+  rejections: ReturnType<typeof retroObservations>["rejections"]
+) => {
+  const named = rejections
+    .slice(0, RETRO_NAMED_MAX)
+    .map(
+      ({ position, id, reason }) => `${id ?? `note ${position}`} (${reason})`
+    );
+
+  const left = rejections.length - named.length;
+
+  if (left > 0) {
+    named.push(`+${left} more`);
   }
 
-  if (!Array.isArray(observations)) {
-    return `Host retro uncollected. Write a JSON array [{id,component,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
-  }
+  const forms = RETRO_REJECTIONS.filter((reason) =>
+    rejections.some((rejection) => rejection.reason === reason)
+  ).map((reason) => `${reason}: ${RETRO_FORMS[reason]}`);
 
-  if (
-    retroObservations(observations).values.some((item) =>
-      item.id.startsWith("grounding-")
-    )
-  ) {
+  return `Retro notes refused: ${named.join(", ")}. Accepted forms: ${forms.join("; ")}. Fix ${stateRel("retro.json")}, then run diagnostics render.`;
+};
+
+const missingGrounding = (
+  session: string,
+  values: ReturnType<typeof retroObservations>["values"]
+) => {
+  if (values.some((item) => item.id.startsWith("grounding-"))) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the ungrounded and warning branches.
     return undefined;
   }
@@ -2856,6 +2884,26 @@ export const retroWarning = (session: string) => {
 
   // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the warning and ungrounded branches.
   return undefined;
+};
+
+export const retroWarning = (session: string) => {
+  const file = statePath(session, "retro.json");
+  const { retroState, observations } = readRetro(file);
+
+  if (retroState === "missing") {
+    return `Host retro missing: merge retro notes into ${file} (write [] when none), then run diagnostics render.`;
+  }
+
+  if (!Array.isArray(observations)) {
+    return `Host retro uncollected. Write a JSON array [{id,component,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
+  }
+
+  const { values, rejections } = retroObservations(observations);
+
+  return joinWarnings(
+    rejections.length ? refusedNotes(rejections) : undefined,
+    missingGrounding(session, values)
+  );
 };
 
 /** The facts of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */

@@ -1031,12 +1031,24 @@ test("retro rejection reasons name each rejected item", () => {
     Object.values(attributed.rejectedBy).reduce((sum, n) => sum + n, 0),
     attributed.rejected
   );
+  assert.deepEqual(attributed.rejections, [
+    { position: 2, id: "ok", reason: "duplicate id" },
+    { position: 3, reason: "invalid id" },
+    { position: 4, id: "readme", reason: "unknown component" },
+    { position: 5, id: "vibes", reason: "unknown category" },
+    { position: 6, id: "empty-text", reason: "invalid text" },
+    { position: 7, id: "ok", reason: "duplicate id" },
+    { position: 8, id: "fine", reason: "unknown category" },
+  ]);
 
   const overCap = retroObservations(
     Array.from({ length: 21 }, (_, i) => observation({ id: `o${i + 1}` }))
   );
 
   assert.deepEqual(overCap.rejectedBy, { "over cap": 1 });
+  assert.deepEqual(overCap.rejections, [
+    { position: 21, id: "o21", reason: "over cap" },
+  ]);
   assert.equal(overCap.rejected, 1);
 
   assert.deepEqual(retroObservations("bad").rejectedBy, {});
@@ -1073,6 +1085,29 @@ test("retro rejection reasons name each rejected item", () => {
   );
 });
 
+test("grounding notes in the old and the counted form, with a slashed model ID, pass the gate and print", () => {
+  const notes = [
+    "changed 2, missed 0, host vendor/host-model, explorer route/vendor/explorer-model; one consumer changed the scope",
+    "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+  ].map((evidence, i) =>
+    observation({
+      id: `grounding-${i === 0 ? "plan" : "spec"}`,
+      component: "references/grounding.md",
+      category: "information-access",
+      evidence,
+    })
+  );
+
+  assert.equal(retroObservations(notes).rejected, 0);
+
+  const text = render([facts({ observations: notes })]);
+  const table = defined(text.split("### Grounding")[1]);
+
+  for (const { evidence } of notes) {
+    assert.ok(table.includes(`| ${evidence} |`), text);
+  }
+});
+
 test("retro observations: validates ids, components, categories, content, and size", () => {
   const ids = Array.from({ length: 21 }, (_, i) => `o${i + 1}`);
   const result = retroObservations(ids.map((id) => observation({ id })));
@@ -1086,6 +1121,7 @@ test("retro observations: validates ids, components, categories, content, and si
     values: [],
     rejected: 0,
     rejectedBy: {},
+    rejections: [],
   });
 
   for (const component of [
@@ -1102,6 +1138,7 @@ test("retro observations: validates ids, components, categories, content, and si
         values: [],
         rejected: 1,
         rejectedBy: { "unknown component": 1 },
+        rejections: [{ position: 1, id: "o1", reason: "unknown component" }],
       },
       component
     );

@@ -89,7 +89,7 @@ After you write the map, run `node "{{cliPath}}" lint run "{{outputPath}}" --ses
 
 - the map path
 - the lint status
-- the counts of `Surprises` and `Not covered` entries
+- the counts of `Surprises` and `Not covered` entries{{friction}}
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 <!-- /nesting -->
@@ -112,7 +112,7 @@ Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the call
 
 - the distilled answer
 - the cited sources
-- open items: any unread remainder and unresolved dynamic dispatch
+- open items: any unread remainder and unresolved dynamic dispatch{{friction}}
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 

@@ -848,10 +848,10 @@ test("verify guide states the skip, rejection, approval, re-check and record rul
     /rejects and the verifier lead upholds/u
   );
 
-  // The budget holds the host verifications rule of the brief.
+  // The budget holds the host verifications rule and the friction slot of the brief.
   assert.ok(
-    Buffer.byteLength(verify) + Buffer.byteLength(brief) < 11_600,
-    "verify guide and verifier brief template stay under 11,600 bytes"
+    Buffer.byteLength(verify) + Buffer.byteLength(brief) < 11_612,
+    "verify guide and verifier brief template stay under 11,612 bytes"
   );
 });
 

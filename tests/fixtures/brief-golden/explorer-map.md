@@ -96,6 +96,7 @@ After you write the map, run `node "<skill-root>/scripts/dispatch.ts" lint run "
 - the map path
 - the lint status
 - the counts of `Surprises` and `Not covered` entries
+- only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path
 - the model and tokens of each explorer you launched, or `unavailable`
 - for a scope round with a spec-phase map: the entries added, corrected and removed and new `Surprises`, or "no material delta"
 

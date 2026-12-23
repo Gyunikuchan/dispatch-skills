@@ -7,6 +7,7 @@ import {
   briefQuality,
   cliPathFor,
   dispatchRulesFor,
+  frictionRequest,
   nextBriefPath,
   publishBrief,
   readingBudget,
@@ -112,6 +113,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     budget,
     dispatchRules: solo ? "" : dispatchRulesFor(ctx, "explorer", resolved),
+    friction: frictionRequest(ctx, "\n- "),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {

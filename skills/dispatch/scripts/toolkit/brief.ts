@@ -5,6 +5,7 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   briefQuality,
   briefSummary,
+  frictionRequest,
   resolveHost,
   templatesDir,
   warningCount,
@@ -332,6 +333,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     }),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
+    friction: frictionRequest(ctx, "; and "),
     scratchDir: statePath(ctx.session, "scratch"),
     contracts: parsed.plan.checks
       .map((command) => `- \`${command}\``)

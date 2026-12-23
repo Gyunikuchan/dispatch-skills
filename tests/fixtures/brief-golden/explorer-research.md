@@ -66,6 +66,7 @@ Write no files. Reply inline within 8,192 UTF-8 bytes, because the caller reads 
 - the distilled answer
 - the cited sources
 - open items: any unread remainder and unresolved dynamic dispatch
+- only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path
 - the model and tokens of each explorer you launched, or `unavailable`
 
 Each explorer you launch replies inline to you within the same limit. Consolidate their replies into your one reply and preserve their citations.

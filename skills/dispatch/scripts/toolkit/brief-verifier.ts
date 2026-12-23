@@ -8,6 +8,7 @@ import {
   briefShortPath,
   cliPathFor,
   dispatchRulesFor,
+  frictionRequest,
   publishBrief,
   renderBriefTemplate,
   resolveHost,
@@ -453,6 +454,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ...values,
       constraints: constraints ?? "",
       level: recordedLevel(fold),
+      friction: frictionRequest(ctx, "; and "),
       contextLimit: resolved.utility
         ? readingBudget(resolved.utility.contextLimit)
         : "",
