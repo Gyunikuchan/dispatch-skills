@@ -5,7 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { renderDispatchRules } from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
+import {
+  DISPATCH_RULES_ROLES,
+  renderDispatchRules,
+} from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import type {
   DispatchRulesInput,
   DispatchRulesRole,
@@ -13,13 +16,6 @@ import type {
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 
 const skillRoot = path.resolve("skills/dispatch");
-
-const ROLES: readonly DispatchRulesRole[] = [
-  "host",
-  "child-orchestrator",
-  "explorer",
-  "verifier-lead",
-];
 
 const UTILITY = {
   launchAs: "launch: model util-a, effort medium, else util-b",
@@ -158,7 +154,7 @@ test("each role keeps only the rule blocks tagged for it, on every platform", ()
   );
 
   for (const platform of [null, ...PLATFORMS]) {
-    for (const role of ROLES) {
+    for (const role of DISPATCH_RULES_ROLES) {
       const text = render(role, { platform });
 
       for (const block of blocks) {
@@ -174,7 +170,7 @@ test("each role keeps only the rule blocks tagged for it, on every platform", ()
 
 test("every role states the launch rule, every launcher states the write-capable rule, the explorer launchers add the read-only rule, and the verifier lead continues retained agents beside the orchestrators", () => {
   for (const platform of [null, ...PLATFORMS]) {
-    for (const role of ROLES) {
+    for (const role of DISPATCH_RULES_ROLES) {
       const where = `${String(platform)} ${role}`;
       const launch = renderedSection(render(role, { platform }), "Launch");
 
@@ -305,7 +301,7 @@ test("the explorer render holds no writer, verifier or reviewer launch text on a
 });
 
 test("Antigravity maps research explorers to the research type and write-capable roles to self", () => {
-  for (const role of ROLES) {
+  for (const role of DISPATCH_RULES_ROLES) {
     const text = render(role, { platform: "agy" });
 
     assert.match(text, /TypeName: research/u, role);
@@ -366,12 +362,14 @@ test("the renders read no SKILL.md: a missing copy changes no role's render", ()
   const root = skillCopy();
 
   try {
-    const before = ROLES.map((role) => render(role, { skillRoot: root }));
+    const before = DISPATCH_RULES_ROLES.map((role) =>
+      render(role, { skillRoot: root })
+    );
 
     fs.rmSync(path.join(root, "SKILL.md"));
 
     assert.deepEqual(
-      ROLES.map((role) => render(role, { skillRoot: root })),
+      DISPATCH_RULES_ROLES.map((role) => render(role, { skillRoot: root })),
       before
     );
   } finally {
@@ -397,7 +395,7 @@ const HOST_FILE_ROLES: Record<PlatformId, readonly DispatchRulesRole[]> = {
 };
 
 test("a platform adds its host file after the template blocks only for the roles its file names", () => {
-  for (const role of ROLES) {
+  for (const role of DISPATCH_RULES_ROLES) {
     const bare = render(role, { platform: null });
 
     assert.notEqual(bare, "", role);
@@ -458,7 +456,7 @@ test("the pins rule renders for the host role on every platform, OS and diagnost
 
 test("the generic launch rule states the no-effort rule once for each launching role on every platform, and Antigravity keeps its model-only mapping beside it", () => {
   for (const platform of [null, ...PLATFORMS]) {
-    for (const role of ROLES) {
+    for (const role of DISPATCH_RULES_ROLES) {
       const text = render(role, { platform });
 
       assert.equal(
@@ -469,7 +467,7 @@ test("the generic launch rule states the no-effort rule once for each launching 
     }
   }
 
-  for (const role of ROLES) {
+  for (const role of DISPATCH_RULES_ROLES) {
     const text = render(role, { platform: "agy" });
 
     // NOTE: anchor: the Antigravity host file states the model-only mapping and its lack of effort control.
@@ -506,7 +504,7 @@ test("the host render states the child orchestrator model rule once, and only th
 
 test("a host file with only a title renders no section", () => {
   for (const platform of ["codex", "copilot"] as const) {
-    for (const role of ROLES) {
+    for (const role of DISPATCH_RULES_ROLES) {
       const text = render(role, { platform });
 
       assert.equal(
@@ -592,7 +590,7 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
     text
   );
 
-  for (const role of ROLES) {
+  for (const role of DISPATCH_RULES_ROLES) {
     assert.doesNotMatch(
       render(role, { hostOs: "win32", diagnostics: true }),
       /\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?![#<])[^)]+\)/u,
@@ -602,7 +600,7 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
 });
 
 test("rendered text holds no placeholder, role marker or document title", () => {
-  for (const role of ROLES) {
+  for (const role of DISPATCH_RULES_ROLES) {
     const text = render(role, { hostOs: "win32", diagnostics: true });
 
     assert.doesNotMatch(text, /\{\{\w+\}\}/u, role);

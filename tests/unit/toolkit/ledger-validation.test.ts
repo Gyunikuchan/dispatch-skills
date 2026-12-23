@@ -18,6 +18,7 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
+  KINDS,
   latest,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -114,6 +115,225 @@ const INCREMENT_PHASES = {
 };
 
 type IncrementPhase = keyof typeof INCREMENT_PHASES;
+
+type FieldValue =
+  | string
+  | number
+  | boolean
+  | FieldValue[]
+  | { [field: string]: FieldValue };
+
+interface Fields {
+  [field: string]: FieldValue;
+}
+
+test("ledger authority is limited to approval, exceptions and user-selected levels", () => {
+  const hash = `sha256:${"a".repeat(64)}`;
+  const commit = "b".repeat(40);
+
+  const dest = { branch: "main", path: "/repo" };
+
+  const data = new Map<string, Fields[]>(
+    Object.entries({
+      bind: [{ spec: "spec.md", plan: "plan.md", design: "design.md" }],
+      approval: [{ spec: hash, plan: hash, design: hash }],
+      confirm: [{ spec: hash }],
+      level: ["low", "medium", "high", "xhigh", "max"].map((level) => ({
+        level,
+      })),
+      waiver: [{ criterion: "SC1", reason: "User accepted the limit" }],
+      "manual-complete": [
+        { criterion: "SC1", evidence: "User observed the result" },
+      ],
+      escalation: [
+        { id: "decision", state: "open", summary: "Need an intent decision" },
+      ],
+      ruling: [
+        {
+          subject: "review:plan-work.plan:R1-F001",
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Verified defect",
+        },
+      ],
+      note: [{ text: "Resume from status" }],
+      edit: [
+        {
+          artifact: "plan",
+          before: hash,
+          after: hash,
+          class: "non-intent",
+          affects: [],
+          rationale: "Clarify command",
+          diffRef: "diff.md",
+        },
+      ],
+      evidence: [
+        {
+          command: "npm test",
+          tree: commit,
+          clean: true,
+          before: commit,
+          after: commit,
+          exit: 0,
+          path: "result.json",
+        },
+      ],
+      writer: [
+        {
+          phase: "launched",
+          task: "task",
+          path: "/writer",
+          base: { commit, taskSection: hash, seq: 0 },
+        },
+        { phase: "finished", task: "task", launch: 1, candidate: commit },
+        { phase: "abandoned", task: "task", launch: 1, reason: "Retry" },
+      ],
+      integrate: [
+        {
+          phase: "opened",
+          path: "/integration",
+          branch: "session",
+          base: commit,
+          dest,
+        },
+        {
+          phase: "verification",
+          cycle: 1,
+          outcome: "no-op",
+          head: commit,
+          reason: "Nothing runnable",
+          open: [],
+        },
+        {
+          phase: "final-integration",
+          head: commit,
+          checks: ["npm test"],
+          outcome: "passed",
+        },
+        { phase: "started", task: "task", candidate: commit },
+        { phase: "conflict", task: "task", paths: ["source.ts"] },
+        { phase: "done", task: "task", commit },
+        {
+          phase: "abandoned",
+          task: "task",
+          candidate: commit,
+          reason: "Retry",
+        },
+        { phase: "fix", commit, reason: "Review repair" },
+        {
+          phase: "test-cleanup",
+          from: commit,
+          fromTree: commit,
+          to: commit,
+          deleted: 1,
+          merged: 0,
+        },
+        {
+          phase: "deliver-started",
+          dest,
+          from: commit,
+          source: commit,
+        },
+        {
+          phase: "delivered",
+          dest,
+          from: commit,
+          source: commit,
+        },
+        { phase: "closed", reason: "Session complete" },
+      ],
+      focus: [
+        {
+          bullets: [
+            { text: "Review the completion gate", evidence: "src/report.ts" },
+          ],
+        },
+      ],
+      increment: [
+        { phase: "seeded", increment: "I01", sessionDir: "session" },
+        { phase: "launched", increment: "I01", sessionDir: "session" },
+        {
+          phase: "completed",
+          increment: "I01",
+          sessionDir: "session",
+          commit,
+          walkthrough: "walkthrough.md",
+        },
+        {
+          phase: "blocked",
+          increment: "I01",
+          sessionDir: "session",
+          reason: "Needs a decision",
+        },
+      ],
+    })
+  );
+
+  assert.deepEqual([...data.keys()].toSorted(), [...KINDS].toSorted());
+
+  for (const kind of KINDS) {
+    for (const value of defined(data.get(kind))) {
+      // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
+      const tag = String(value["phase"] ?? value["level"] ?? "record");
+
+      const input = {
+        kind,
+        key: kind === "increment" ? `increment:I01:${tag}:1` : `${kind}:${tag}`,
+        data: value,
+      };
+
+      const userOnly =
+        ["approval", "confirm", "waiver", "manual-complete"].includes(kind) ||
+        // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
+        (kind === "level" && ["xhigh", "max"].includes(String(value["level"])));
+
+      const label = input.key;
+      assert.doesNotThrow(
+        () =>
+          validateRecord({
+            ...input,
+            by: "user",
+            quote: "I approve this action.",
+          }),
+        label
+      );
+
+      if (userOnly) {
+        for (const by of ["orchestrator", "tool"]) {
+          assert.throws(
+            () =>
+              validateRecord({
+                ...input,
+                by,
+                quote: "I approve this action.",
+              }),
+            { reason: "user-only" },
+            `${label} rejects ${by}`
+          );
+        }
+
+        for (const quote of [undefined, "", "   "]) {
+          assert.throws(
+            () =>
+              validateRecord({
+                ...input,
+                by: "user",
+                ...(!(quote === undefined) && { quote }),
+              }),
+            { reason: "user-only" },
+            `${label} requires a user quote`
+          );
+        }
+      } else {
+        assert.doesNotThrow(
+          () => validateRecord({ ...input, by: "orchestrator" }),
+          label
+        );
+      }
+    }
+  }
+});
 
 test("each increment phase accepts exactly its fields and refuses a missing one", () => {
   for (const [phase, data] of Object.entries(INCREMENT_PHASES)) {

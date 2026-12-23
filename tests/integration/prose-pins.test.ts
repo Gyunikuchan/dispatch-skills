@@ -15,7 +15,7 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { slotText } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import { defined } from "../helpers/guards.ts";
-import { lineAt, OVERLAY_ROOT, tokensOf } from "./scan.ts";
+import { lineAt, OVERLAY_ROOT, readOverlay, tokensOf } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
 export const SENTENCE_FLOOR = 3;
@@ -533,10 +533,7 @@ const CANONICAL_DOCUMENTS = [
 ] as const;
 
 const reference = (file: string) =>
-  fs.readFileSync(
-    path.join(OVERLAY_ROOT, "skills/dispatch/references", file),
-    "utf-8"
-  );
+  readOverlay(`skills/dispatch/references/${file}`);
 
 test("the five canonical documents keep one home each for the layout rules", () => {
   const glossaryRow = reference("glossary.md")

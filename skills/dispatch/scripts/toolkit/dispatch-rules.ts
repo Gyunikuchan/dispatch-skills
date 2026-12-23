@@ -6,14 +6,14 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "./output.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
-const ROLES = [
+export const DISPATCH_RULES_ROLES = [
   "host",
   "child-orchestrator",
   "explorer",
   "verifier-lead",
 ] as const;
 
-export type DispatchRulesRole = (typeof ROLES)[number];
+export type DispatchRulesRole = (typeof DISPATCH_RULES_ROLES)[number];
 
 export interface DispatchRulesInput {
   skillRoot: string;
@@ -34,7 +34,7 @@ const ROLE_BLOCK =
   /<!--[ \t]*role:[ \t]*(?<roles>[^\r\n]*?)[ \t]*-->\r?\n(?<body>[\s\S]*?)<!--[ \t]*\/role:[ \t]*\k<roles>[ \t]*-->\r?\n?/gu;
 
 const isRole = (value: string): value is DispatchRulesRole =>
-  ROLES.some((role) => role === value);
+  DISPATCH_RULES_ROLES.some((role) => role === value);
 
 const listsRole = (roles: string, role: DispatchRulesRole) =>
   roles.split(",").some((listed) => listed.trim() === role);
@@ -112,7 +112,7 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     throw new ToolError(
       1,
       "invalid-input",
-      `Unknown dispatch-rules role ${String(role)}; expected one of ${ROLES.join(", ")}`
+      `Unknown dispatch-rules role ${String(role)}; expected one of ${DISPATCH_RULES_ROLES.join(", ")}`
     );
   }
 
