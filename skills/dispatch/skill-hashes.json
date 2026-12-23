@@ -218,7 +218,7 @@
   "scripts/toolkit/fanout/wrap-up.ts": "66153b583081837fdbd6e23954de60f8d7833115ca07327cb4edd159d115ed3f",
   "scripts/toolkit/findings.ts": "ac9ff8ecdb70e086bc15e25b5ab8e05d0bfbf3773c40980c6fbdea76a93325a6",
   "scripts/toolkit/fix-commit.ts": "c82bb7d780b81908fa826b83769dc75cdedde1babbaf3480ebbc820cdeb8c144",
-  "scripts/toolkit/fix-review-lite.ts": "1d2f43bde8ad3ec9695ae6926916f265014e62753a19fbd5c7f919af80562904",
+  "scripts/toolkit/fix-review-lite.ts": "96373fe78f51c789f72a45848bdcae5862ddf3a41e927f9de1ccee91c6b4fdaf",
   "scripts/toolkit/gates.ts": "a0744606904b31dafe4fd64a23b00f5e664a70b8ddae795fadb7c56591a6ffb8",
   "scripts/toolkit/git.ts": "8e969074a1f41820567002bde56bd7738872f1f4854042b6bfc47a6cfdf27ddd",
   "scripts/toolkit/handler.ts": "fd8910b90cb34870b9d4065a7304f729098fddae477091ecb6cfa51f91de1c26",
