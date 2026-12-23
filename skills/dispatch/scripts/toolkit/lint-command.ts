@@ -28,7 +28,8 @@ import {
   validateEditInput,
 } from "./records.ts";
 import type { EditInput, Fold, LedgerRecord } from "./records.ts";
-import { reviewDirectory, savedRounds, valueOrRefuse } from "./review-state.ts";
+import { reviewDirectory, savedRounds } from "./review-state.ts";
+import { valueOrRefuse } from "./stored-file.ts";
 
 /** The artifact hash that the latest completed round of a review snapshotted as its target. */
 const reviewedTarget = (session: string, review: string) => {

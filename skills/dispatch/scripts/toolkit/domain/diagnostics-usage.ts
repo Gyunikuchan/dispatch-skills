@@ -79,7 +79,6 @@ const bandMap: Gate<Bands> = (raw) => {
     : undefined;
 };
 
-/** Bands whose sum is the row's own counters. */
 const bandsOf = (raw: unknown, expected: Counters) => {
   const bands = bandMap(raw);
   const summed: Counters = { input: 0, output: 0 };

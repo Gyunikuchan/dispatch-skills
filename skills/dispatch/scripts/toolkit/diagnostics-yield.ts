@@ -10,7 +10,7 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "./domain/diagnostics-facts.ts";
-import { yieldRowKey } from "./domain/diagnostics-facts.ts";
+import { yieldRowKey, yieldRowOf } from "./domain/diagnostics-facts.ts";
 import type { reviewKindOf } from "./domain/ids.ts";
 import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
 import {
@@ -95,12 +95,9 @@ export const reviewYieldFacts = (
 ): Pick<RunFacts, "reviewYield" | "yieldIssues"> => {
   const rows = new Map<string, YieldRowFacts>();
 
-  const rowOf = (
-    row: Omit<YieldRowFacts, "attempts" | "rounds" | "raised">
-  ) => {
+  const rowOf = (row: Omit<YieldRowFacts, "rounds" | "raised">) => {
     const found = rows.get(yieldRowKey(row)) ?? {
       ...row,
-      attempts: [],
       rounds: 0,
       raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
     };
@@ -110,40 +107,8 @@ export const reviewYieldFacts = (
     return found;
   };
 
-  for (const i of invocations) {
-    const native = i.surface === "native";
-
-    if (
-      i.reviewRound === undefined ||
-      !(native ? i.nativeState === "completed" : i.launched)
-    ) {
-      continue;
-    }
-
-    const {
-      usage,
-      usageSource,
-      reportedModels,
-      reportedModelAmbiguous,
-      coverage,
-      startMs,
-      endMs,
-    } = i;
-
-    rowOf({
-      kind: native ? "native" : "platform",
-      platform: i.platform,
-      model: i.model,
-      effort: i.effort ?? null,
-    }).attempts.push({
-      ...(usage && { usage }),
-      ...(usageSource && { usageSource }),
-      ...(reportedModels && { reportedModels }),
-      ...(reportedModelAmbiguous && { reportedModelAmbiguous }),
-      ...(coverage && { coverage }),
-      ...(startMs !== undefined && { startMs }),
-      ...(endMs !== undefined && { endMs }),
-    });
+  for (const row of invocations.flatMap((i) => yieldRowOf(i) ?? [])) {
+    rowOf(row);
   }
 
   const toolRow = () =>

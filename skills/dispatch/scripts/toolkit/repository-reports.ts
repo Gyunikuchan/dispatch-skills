@@ -6,21 +6,19 @@ import { parseRepositoryNoteKey } from "./domain/ids.ts";
 import { isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
-  entriesOrEmpty,
   isWholeTargetRound,
-  readStoredAs,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewGenerationNumber,
   savedRound,
   savedRounds,
-  valueOrRefuse,
 } from "./review-state.ts";
 import type {
   RepositoryComparison,
   RepositoryReport,
   SavedRound,
 } from "./review-state.ts";
+import { entriesOrEmpty, readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
 // SECTION: Report files
 

@@ -28,7 +28,7 @@ import {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 import type { DispatchTier } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 
-export interface TriageFinding {
+interface TriageFinding {
   code: string;
   component: string;
   evidence: string;
@@ -46,7 +46,7 @@ export type Session =
     }
   | { folder: string; skipped: string };
 
-export type ChangedState =
+type ChangedState =
   | { state: "yes"; sha: string }
   | { state: "no" }
   | { state: "n/a" };
@@ -63,7 +63,7 @@ export interface Group {
   evidence: string[];
 }
 
-export interface Triage {
+interface Triage {
   sessions: number;
   skipped: { folder: string; reason: string }[];
   groups: Group[];
@@ -75,7 +75,7 @@ interface CostRange {
 }
 
 /** One session of `--view runs`; `null` marks an unmeasured value. */
-export interface RunRow {
+interface RunRow {
   date: string | null;
   session: string;
   runs: number | null;
@@ -290,7 +290,6 @@ const sessionTargets = (ports: Ports, dir: string, name = "diagnostics.json") =>
       file: `${dir}/${folder}/${name}`,
     }));
 
-/** The named file of one session folder (`session`) or of every session under `dir`. */
 const targetsOf = (
   ports: Ports,
   dir: string,
@@ -316,7 +315,7 @@ export const loadSessions = (ports: Ports, dir: string): Session[] =>
   readEach(ports, sessionTargets(ports, dir), parseSession);
 
 /** Reads the stored reports of one session folder (`session`) or of every session under `dir`. */
-export const loadReports = (
+const loadReports = (
   ports: Ports,
   dir: string,
   session?: string
@@ -347,7 +346,7 @@ const unknownSection = (key: string, entries: ReportEntry[]) => {
 };
 
 /** Prints one section per session: a heading, then the section as JSON; a skipped session prints one skip line. */
-export const renderSections = (entries: ReportEntry[], key: string) =>
+const renderSections = (entries: ReportEntry[], key: string) =>
   entries
     .map((entry) =>
       "skipped" in entry
@@ -379,7 +378,7 @@ const failedChecks = (report: JsonObject): FailedCheck[] => {
 };
 
 /** Lists each session's failed reconciliation checks; a session with none prints nothing, a skipped one prints its skip line. */
-export const renderReconcile = (entries: ReportEntry[]) => {
+const renderReconcile = (entries: ReportEntry[]) => {
   const lines = entries.flatMap((entry) => {
     if ("skipped" in entry) {
       return [`${entry.folder}: skipped: ${entry.skipped}`];
@@ -482,7 +481,7 @@ const parseRunRow = (
 };
 
 /** One row per readable session, newest first; a session without a start sorts last. */
-export const runsOf = (entries: ReportEntry[]) => {
+const runsOf = (entries: ReportEntry[]) => {
   const parsed = entries.map((entry) =>
     "skipped" in entry ? entry : parseRunRow(entry.folder, entry.report)
   );
@@ -679,10 +678,7 @@ const RUN_COLUMNS = [
 
 const tableRow = (cells: (string | number)[]) => `| ${cells.join(" | ")} |`;
 
-export const renderRuns = ({
-  sessions,
-  skipped,
-}: ReturnType<typeof runsOf>) => {
+const renderRuns = ({ sessions, skipped }: ReturnType<typeof runsOf>) => {
   const lines = [
     `# Diagnostics runs: ${sessions.length} sessions, ${skipped.length} skipped`,
     tableRow(RUN_COLUMNS),
@@ -818,7 +814,6 @@ const GROUNDING_PREFIX = "grounding-";
 const GROUNDING_RE =
   /^changed (?<changed>\d+), missed (?<missed>\d+), host (?<host>[^\s;]+), explorer (?<explorer>[^\s;]+);/u;
 
-/** One-line text of a raw field of a refused note. */
 const rawText = (value: unknown) =>
   (isText(value) && value.replaceAll(SPACES_RE, " ").trim()) || DASH;
 

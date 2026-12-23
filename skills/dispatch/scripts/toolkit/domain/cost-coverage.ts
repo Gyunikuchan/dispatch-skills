@@ -1,14 +1,13 @@
 import { sumCost } from "../../lib/pricing.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import type { HostRole, HostUsageFacts } from "../../lib/usage/rows.ts";
-import { defined } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
 import { ROLE_KEYS, sourceOfUsage, sourcesOf } from "./report-vocabulary.ts";
-import { billedTokens, measured, sum, isLaunchedCli } from "./usage-math.ts";
-import { costsOf } from "./usage-units.ts";
+import { measured, sum, isLaunchedCli } from "./usage-math.ts";
+import { costBasisOf, costsOf } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
 /** Code-unit order with `null` compared as its text, as a bare `sort()` orders these values. */
@@ -23,7 +22,6 @@ const byText = (a: string | null, b: string | null) => {
   return left < right ? -1 : 1;
 };
 
-/** The rate basis of each priced unit. */
 export const basesOf = (units: readonly Unit[]) =>
   costsOf(units).flatMap((cost) =>
     cost.priced && cost.rateBasis ? [cost.rateBasis] : []
@@ -165,15 +163,6 @@ export const costCoverage = (
   const roles = ROLE_KEYS.map((role) => {
     const own = units.filter((u) => u.role === role);
     const observed = own.filter((u) => u.usage);
-    const cost = sumCost(costsOf(own));
-
-    const tokens = observed.length
-      ? observed.reduce(
-          (n, u) => n + billedTokens(defined(u.usage), u.reasoningInOutput),
-          0
-        )
-      : null;
-
     const gaps = roleGapsOf(role);
 
     if (gaps.size > 0) {
@@ -197,7 +186,7 @@ export const costCoverage = (
       sources: role === "delegate" ? sources : { state: "notApplicable" },
     };
 
-    return { role, tokens, cost, gaps, counts };
+    return { role, basis: costBasisOf(own), gaps, counts };
   });
 
   const bases = basesOf(units);
@@ -267,7 +256,6 @@ export const knownSourceNotes = (units: readonly Unit[]) =>
     ...new Set(units.flatMap((u) => (u.usageSource ? [sourceOfUsage(u)] : []))),
   ].toSorted();
 
-/** A delegate coverage cell: the measured launches of all launched, then any reasons for the rest. */
 export const measuredText = (
   count: number,
   launched: number,
@@ -278,7 +266,6 @@ export const measuredText = (
   return `${count}/${launched} measured${why ? ` (${why})` : ""}`;
 };
 
-/** The coverage cell of launched CLI invocations; `—` with none. */
 export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
   const launched = items.filter(isLaunchedCli);
 

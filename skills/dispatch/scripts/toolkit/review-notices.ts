@@ -7,12 +7,11 @@ import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import {
   readRound,
-  readStoredAs,
   reviewGenerationDirectory,
   reviewRoundDirectory,
   savedRounds,
-  valueOrRefuse,
 } from "./review-state.ts";
+import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
 type BlockedEntry = { slot: string } & BlockedAttempt;
 

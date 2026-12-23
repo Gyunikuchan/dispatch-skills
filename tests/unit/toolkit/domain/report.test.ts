@@ -2946,7 +2946,7 @@ test("grounding retro observations pass the gate and render only in the Overview
       /grounding/u,
       "summary top findings"
     );
-    assert.equal(renderDiagnostics([run]).findings, 1);
+    assert.match(text, /Finding details \(1\)/u);
     assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
     assert.doesNotMatch(
       render([facts()]),

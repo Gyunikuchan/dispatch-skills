@@ -7,14 +7,11 @@ export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
 export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
 export const DELEGATE_CHILD_PREFIX = "delegate-child-";
 
-/** The phase key of a review subject. */
 export const reviewKey = (subject: string) => `review-${subject}`;
 
-/** The agent id of a delegate (or its child subagent) from a 16-hex identity hash. */
 export const delegateAgentId = (child: boolean, hash: string) =>
   `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
 
-/** Whether a value is an actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
 export const isActorAgent = (value: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
 

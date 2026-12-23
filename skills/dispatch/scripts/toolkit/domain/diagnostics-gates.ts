@@ -166,7 +166,6 @@ export const count: Gate<number> = (v) => (isCount(v) ? v : undefined);
 export const positive: Gate<number> = (v) =>
   isCount(v) && v > 0 ? v : undefined;
 
-/** A finite, non-negative factor. */
 export const factor: Gate<number> = (v) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 

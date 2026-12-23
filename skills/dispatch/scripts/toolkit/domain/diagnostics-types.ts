@@ -39,7 +39,6 @@ export type RetroRejection = (typeof RETRO_REJECTIONS)[number];
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
 
-/** One cited row: its run and its id, as two fields. */
 export interface SourceRef {
   run: number;
   id: string;
@@ -57,7 +56,6 @@ export type FindingSources =
       omitted: CountValue;
     };
 
-/** What a finding has at stake: an estimated cost, else a time, else nothing. */
 export type Stake = CostValue | { ms: number };
 
 /** `source` is a heuristic id (`H1`…) or `retro`. */
@@ -117,7 +115,7 @@ export interface AgentRow {
 }
 
 /** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
-export interface ListOmitted {
+interface ListOmitted {
   groundingRows: number;
   roundsPastCapLines: number;
   fixChoiceLines: number;
@@ -132,16 +130,13 @@ export type RatioValue =
   | { state: "unavailable" }
   | { state: "notApplicable" };
 
-/** A text cell: its value, no value, or a cell with no meaning. */
 export type TextValue =
   | { state: "value"; value: string }
   | { state: "unavailable" }
   | { state: "notApplicable" };
 
-/** A cost cell: the priced range, or `unavailable` where the cell prints `—`. */
 export type CostValue = CostRange | { state: "unavailable" };
 
-/** The values of one row of the Role, Tier or Stage table; each field is the value its cell formats. */
 export interface TurnRowValues {
   /** The printed integer percentage of the Share cell. */
   share: CountValue;
@@ -154,14 +149,13 @@ export interface TurnRowValues {
   toolTurns: CountValue;
 }
 
-/** The counts of a Role row's Coverage cell: usage groups (host and subagent rows), unpriced units and, on the delegate row, launches by usage source. */
 export interface RoleCoverageValues {
   usageGroups: CountValue;
   unpricedUnits: number;
   sources: Record<string, number> | { state: "notApplicable" };
 }
 
-export interface RoleRowValues extends TurnRowValues {
+interface RoleRowValues extends TurnRowValues {
   role: string;
   label: string;
   coverage: RoleCoverageValues;
@@ -169,7 +163,7 @@ export interface RoleRowValues extends TurnRowValues {
   limited: boolean;
 }
 
-export interface StageRowValues extends TurnRowValues {
+interface StageRowValues extends TurnRowValues {
   stage: string;
   coverage: RoleCoverageValues;
   limited: boolean;
@@ -354,7 +348,6 @@ export interface ReviewYieldRowValues {
 /** The responder-yield Total row: each distinct issue of the report once, with its canonical issue's ruling. */
 export interface ReviewYieldTotalValues {
   unique: number;
-  /** The sum of all rows. */
   raised: SeverityCounts;
   accepted: number;
   rejected: number;
@@ -387,7 +380,6 @@ export type ReviewChoiceRowValues =
       omittedEntries: number;
     };
 
-/** The Review health section; the row lists hold the rows the fold kept. */
 export interface ReviewHealthValues {
   reviews: number;
   rounds: number;
@@ -400,8 +392,7 @@ export interface ReviewHealthValues {
   choices: ReviewChoiceRowValues[];
 }
 
-/** One row of the tier table: the Role table's cells over the roles of one tier. `roles` are the sorted dispatch roles in the tier. */
-export interface TierRowValues extends TurnRowValues {
+interface TierRowValues extends TurnRowValues {
   tier: DispatchTier;
   label: string;
   roles: string[];
@@ -409,7 +400,7 @@ export interface TierRowValues extends TurnRowValues {
   limited: boolean;
 }
 
-export interface RateBasisValues {
+interface RateBasisValues {
   tableAsOf: TextValue;
   effectiveDay: TextValue;
   originCounts: { shipped: number; override: number };
@@ -424,7 +415,6 @@ export interface CollectionHealthValues {
   storageFailed: number;
 }
 
-/** The report's Provenance block: run-wide values, each joined or first-run-wins across runs. */
 export interface ProvenanceValues {
   version: TextValue;
   build: TextValue;
@@ -447,7 +437,7 @@ export interface GroundingRowValues {
 }
 
 /** The token classes of one platform or stage row; `costNotes` are the Cost cell's notes. */
-export interface TokenClassValues {
+interface TokenClassValues {
   input: CountValue;
   cacheRead: CountValue;
   cacheWrite: CountValue;
@@ -489,7 +479,7 @@ export interface PhaseRowValues {
   cost: CostValue;
 }
 
-export interface RecoveryCauseValues {
+interface RecoveryCauseValues {
   count: number;
   cost: CostValue;
   partial: boolean;
@@ -568,7 +558,6 @@ export interface RoundWorkloadRowValues {
   reviewerTurns: CountValue;
 }
 
-/** The identity a reconciliation check compares between two independent sources. */
 export type ReconcileId =
   | "usage-counted-once"
   | "drivers-sum"

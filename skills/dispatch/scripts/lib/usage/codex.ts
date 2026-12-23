@@ -39,7 +39,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
 
   const result: StoreRead = {
     calls,
-    response: { basis: "codex-token-count", limited: true },
+    response: { basis: "codex-token-count" },
     notes,
   };
 

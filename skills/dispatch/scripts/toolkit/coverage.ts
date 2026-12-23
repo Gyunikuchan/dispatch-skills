@@ -19,14 +19,13 @@ import { roundApplies } from "./review-binding.ts";
 import {
   isBoundRound,
   isWholeTargetRound,
-  readStoredAs,
   reviewDirectory,
   reviewGenerationDirectory,
   reviewGenerationNumber,
   savedRounds,
-  valueOrRefuse,
 } from "./review-state.ts";
-import type { Stored } from "./review-state.ts";
+import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
+import type { Stored } from "./stored-file.ts";
 
 export type CoverageDecision = "none" | "rerun" | "majority" | "user";
 

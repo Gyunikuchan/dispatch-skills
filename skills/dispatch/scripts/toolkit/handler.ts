@@ -49,6 +49,14 @@ export type SessionScope = Pick<
 
 export type Handler = (context: HandlerContext) => Promise<HandlerResult>;
 
+/** One CLI launch: the runner's request, and the slot that it serves in the call of `directory`. */
+export interface SlotRequest extends DelegateRequest {
+  directory: string;
+  slot: string;
+  /** Logical slot a reserve substitutes for; set only on reserve attempts. */
+  targetSlot?: string;
+}
+
 export interface CliDeps {
   probe?: ProbeDeps;
   readStdin?: () => string;
@@ -66,7 +74,7 @@ export interface CliDeps {
     | undefined;
   delegate: (
     platform: PlatformId,
-    request: DelegateRequest,
+    request: SlotRequest,
     mode: ModeId
   ) => Promise<RunResult>;
   modes: (platform: PlatformId) => readonly ModeId[];

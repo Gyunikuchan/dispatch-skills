@@ -22,13 +22,15 @@ import {
   readManifest,
 } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import type {
-  DelegateRequest,
   ModeId,
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import { cliHealth } from "../../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import type { ReviewLaunch } from "../../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import type {
+  CliDeps,
+  SlotRequest,
+} from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { memoryFs } from "../../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../../helpers/session-db.ts";
 
@@ -229,7 +231,7 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
 
   const launches: {
     platform: PlatformId;
-    request: DelegateRequest;
+    request: SlotRequest;
     mode: ModeId;
   }[] = [];
 

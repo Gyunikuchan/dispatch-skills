@@ -75,6 +75,7 @@ import {
 } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
@@ -91,22 +92,6 @@ import {
   captureBody,
 } from "./helpers/session.ts";
 import { specSource } from "./helpers/spec.ts";
-
-const requestForLog = (logPath: string) => {
-  const cwd = path.dirname(path.dirname(logPath));
-
-  return {
-    logPath,
-    cwd,
-    promptPath: path.join(cwd, "prompt.md"),
-    briefPath: path.join(cwd, "brief.md"),
-    model: null,
-    effort: null,
-    sandbox: true,
-    resume: null,
-    timeoutMs: 1000,
-  };
-};
 
 /** The capture bodies of `session` in name order. */
 const captureBodies = (session: string) =>
@@ -221,17 +206,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await observer.deps.delegate(
           "copilot",
-          {
-            promptPath: "/brief",
-            model: null,
-            effort: "high",
-            sandbox: false,
-            resume: null,
-            cwd: f.session,
-            timeoutMs: 1000,
-            logPath: path.join(f.session, "logs", "copilot[0].log"),
-            briefPath: "/spill",
-          },
+          slotRequest(f.session, "copilot[0]", { effort: "high" }),
           "cli"
         );
         observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1189,7 +1164,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
       "claude",
-      requestForLog(path.join(dir, "logs", "claude[0].log")),
+      slotRequest(dir, "claude[0]"),
       "cli"
     );
 
@@ -1354,7 +1329,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     assert.equal(cli?.slotState, "failed");
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1373,10 +1348,9 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
 
     const render = () =>
       fs.readFileSync(
-        writeDiagnosticsPair(
-          f.session,
-          sessionFacts(f.session, fold, "complete")
-        ).path,
+        writeDiagnosticsPair(f.session, [
+          sessionFacts(f.session, fold, "complete"),
+        ]).path,
         "utf-8"
       );
 
@@ -1689,7 +1663,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1780,7 +1754,7 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
     ]);
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2078,7 +2052,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     );
     assert.equal(invocations[0]?.platform, "codex");
 
-    const outputPath = writeDiagnosticsPair(fixture.session, facts).path;
+    const outputPath = writeDiagnosticsPair(fixture.session, [facts]).path;
     assert.equal(path.basename(outputPath), "diagnostics.md");
     const report = fs.readFileSync(outputPath, "utf-8");
     assert.ok(report.startsWith("# Dispatch diagnostics"));
@@ -2094,10 +2068,9 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     const malformedRetroFacts = sessionFacts(fixture.session, fold, "pass");
     assert.equal("observations" in malformedRetroFacts, false);
 
-    const malformedRetroPath = writeDiagnosticsPair(
-      fixture.session,
-      malformedRetroFacts
-    ).path;
+    const malformedRetroPath = writeDiagnosticsPair(fixture.session, [
+      malformedRetroFacts,
+    ]).path;
 
     assert.match(
       fs.readFileSync(malformedRetroPath, "utf-8"),
@@ -2115,7 +2088,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     assert.deepEqual(emptyRounds, []);
     assert.deepEqual(emptyFacts.reviews, []);
     assert.deepEqual(emptyFacts.invocations, []);
-    const emptyPath = writeDiagnosticsPair(empty.session, emptyFacts).path;
+    const emptyPath = writeDiagnosticsPair(empty.session, [emptyFacts]).path;
     assert.match(fs.readFileSync(emptyPath, "utf-8"), /Host retro: missing/u);
   } finally {
     empty.cleanup();
@@ -2281,7 +2254,7 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(fixture.session, facts).path,
+      writeDiagnosticsPair(fixture.session, [facts]).path,
       "utf-8"
     );
 
@@ -2379,7 +2352,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
     assert.deepEqual(
       pastCapLines(
         fs.readFileSync(
-          writeDiagnosticsPair(fixture.session, facts).path,
+          writeDiagnosticsPair(fixture.session, [facts]).path,
           "utf-8"
         )
       ),
@@ -2706,17 +2679,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     const handler: Handler = async ({ deps }) => {
       await deps.delegate(
         "codex",
-        {
-          promptPath: "unused",
-          model: "second",
-          effort: "high",
-          sandbox: true,
-          resume: null,
-          cwd: f.root,
-          timeoutMs: 10_000,
-          logPath: "codex[0].log",
-          briefPath: "unused",
-        },
+        slotRequest(".", "codex[0]", { model: "second", effort: "high" }),
         "cli"
       );
 
@@ -2766,7 +2729,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     assert.equal(facts.phases[0]?.outcome, "fault");
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2810,7 +2773,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     await assert.rejects(
       observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       ),
       (e) => e === error
@@ -3228,11 +3191,10 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           row.platform,
           row.model,
           row.effort,
-          row.attempts.length,
         ]),
         [
-          ["opencode", "model-a", null, 1],
-          ["opencode", "model-a", "low", 1],
+          ["opencode", "model-a", null],
+          ["opencode", "model-a", "low"],
         ]
       );
 
@@ -3837,7 +3799,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       await observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -5280,7 +5242,7 @@ test("review choices count the latest fix choice per finding and list every step
 
     assert.match(
       fs.readFileSync(
-        writeDiagnosticsPair(fixture.session, facts).path,
+        writeDiagnosticsPair(fixture.session, [facts]).path,
         "utf-8"
       ),
       /- Fix choices: review-.*: 1 proposed, 2 alternative\n- Step-backs: review-.*: R2 patch, R1 rewrite, R2 patch/u
@@ -5949,7 +5911,7 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
       const report = fs.readFileSync(
         writeDiagnosticsPair(
           session,
-          sessionFacts(session, emptyFold, "complete"),
+          [sessionFacts(session, emptyFold, "complete")],
           pricer
         ).path,
         "utf-8"
@@ -6216,7 +6178,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await observer.deps.delegate(
         "claude",
-        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -6982,6 +6944,29 @@ test("a subagent stays its own host session when its parent's extended read fail
   }
 });
 
+test("a host transcript that cannot be read counts as an unread session and names the error", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const hostFs = claudeFamilyFs({
+      "parent-id": { lines: [usageLine("p1", 1050, 10, 1)] },
+    });
+
+    hostFs.failAfterStats.set("parent-id.jsonl", 0);
+    hostCapture(f, "parent-id", 1000, 1100);
+
+    const facts = familyFacts(f, hostFs);
+
+    assert.equal(facts.unreadHostSessions, 1);
+    assert.deepEqual(
+      facts.hostUsages?.map(({ rows, unavailable }) => [rows, unavailable]),
+      [[[], "read-error:EACCES"]]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("response labels stop at the shared cap across kept host sessions", () => {
   const f = sessionFixture({ memory: true });
 
@@ -7518,6 +7503,41 @@ test("a capture whose start no clock can give counts as corrupt, and a start of 
       ["zero"]
     );
     assert.equal(corrupt, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a capture that dispatch 0.9.2 stored counts as corrupt, and the report states the loss", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeCapture(f.session, "old.json", {
+      os: "linux",
+      host: "claude",
+      phases: [{ key: "lint-run", name: "implementation", outcome: "ok" }],
+      invocations: [],
+      reviews: [],
+      capture: { state: "completed", start: 1000, end: 1100 },
+    });
+    writeCapture(
+      f.session,
+      "new.json",
+      captureBody("lint-run", { start: 2000, end: 2100 })
+    );
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.equal(facts.collection?.completed, 1);
+    assert.equal(facts.collection?.corrupt, 1);
+    assert.match(
+      renderDiagnostics([facts]).text,
+      /Collection health: partial.*corrupt 1/u
+    );
   } finally {
     f.cleanup();
   }

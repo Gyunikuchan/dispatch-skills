@@ -22,7 +22,6 @@ export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
 export const neutralizeComments = (text: string) =>
   text.replaceAll("<!--", "&lt;!--").replaceAll(/--!?>/gu, "--&gt;");
 
-/** One rendered Markdown line: newlines become spaces and comment markers are neutralised. */
 export const line = (value: unknown) =>
   neutralizeComments(
     // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
@@ -32,7 +31,6 @@ export const line = (value: unknown) =>
       .trim()
   );
 
-/** One Markdown table cell: a `line` that also escapes backslashes and pipes. */
 export const cell = (value: unknown) =>
   neutralizeComments(
     // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.

@@ -38,9 +38,9 @@ import {
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { orchestratorFor } from "../../skills/dispatch/scripts/toolkit/host-config.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
 import { useMemorySessionDb } from "../helpers/session-db.ts";
+import { slotRequest } from "../helpers/slot-request.ts";
 import { writeCapture, captureBody } from "../unit/toolkit/helpers/session.ts";
 
 const CREATED = "2020-01-01T00:00:00.000Z";
@@ -868,9 +868,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
 
     await observer.deps.delegate(
       "opencode",
-      delegateRequest({
-        logPath: path.join(qualified, "logs", "opencode[0].log"),
-      }),
+      slotRequest(qualified, "opencode[0]"),
       "cli"
     );
     now += 10;
@@ -938,7 +936,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
     const report = fs.readFileSync(
       writeDiagnosticsPair(
         qualified,
-        sessionFacts(qualified, foldLedger(qualified), "measured"),
+        [sessionFacts(qualified, foldLedger(qualified), "measured")],
         resolvePricing(table, undefined)
       ).path,
       "utf-8"
@@ -1360,7 +1358,7 @@ test("comparison and report reject the same malformed host model attribution", (
     });
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(session, run, resolvePricing(PRICING, undefined))
+      writeDiagnosticsPair(session, [run], resolvePricing(PRICING, undefined))
         .path,
       "utf-8"
     );

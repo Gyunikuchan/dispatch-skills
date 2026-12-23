@@ -25,7 +25,7 @@ import {
   midOf,
 } from "./report-values.ts";
 import { sum, isLaunchedCli } from "./usage-math.ts";
-import { costsOf, hasPartialCost, priceUnitFor } from "./usage-units.ts";
+import { costsOf, hasPartialCost, priceUnit } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
 const attemptCauseOf = (
@@ -36,25 +36,16 @@ const attemptCauseOf = (
     return { cause: "superseded generation", rework: 1, extra: 0 };
   }
 
-  if (
-    prior !== undefined ||
-    (attempt.targetSlot !== undefined && attempt.targetSlot !== "")
-  ) {
-    const outcome =
-      prior?.outcome === "ok" ? prior.validationOutcome : prior?.outcome;
-
-    const validation =
-      prior?.validationOutcome !== undefined &&
-      prior.validationOutcome !== "" &&
-      prior.validationOutcome !== "ok";
-
+  if (prior !== undefined || hasText(attempt.targetSlot)) {
+    const validation = prior?.validationOutcome;
+    const outcome = prior?.outcome === "ok" ? validation : prior?.outcome;
     let cause = "unknown cause";
 
     if (isFailureClass(outcome)) {
       cause = outcome;
-    } else if (validation) {
+    } else if (hasText(validation) && validation !== "ok") {
       cause = "validation";
-    } else if (attempt.targetSlot !== undefined && attempt.targetSlot !== "") {
+    } else if (hasText(attempt.targetSlot)) {
       cause = "reserve or fallback";
     }
 
@@ -101,7 +92,6 @@ export const reviewRoundsOf = (run: RunFacts) => {
   });
 };
 
-/** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
 export const reviewLabel = (run: RunFacts, key: string) =>
   reviewSubjectKey(key) ?? phaseName(run, key);
 
@@ -154,17 +144,16 @@ const churnOfRun = (
       const workload = worked.find((w) => w.round === round);
       const host = Object.entries(workload?.hostModels ?? {});
 
-      const hostCosts = pricer
-        ? host.map(([model, usage]) =>
-            priceUnitFor(
-              pricer,
-              model,
-              usage,
-              workload?.hostReasoningInOutput,
-              run.startedAt
-            )
-          )
-        : [];
+      const hostCosts = host.flatMap(
+        ([model, usage]) =>
+          priceUnit(
+            pricer,
+            model,
+            usage,
+            workload?.hostReasoningInOutput,
+            run.startedAt
+          ) ?? []
+      );
 
       const delegates = units.filter(
         ({ launch }) => launch?.phase === key && launch.reviewRound === round

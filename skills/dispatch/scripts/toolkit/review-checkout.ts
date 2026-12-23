@@ -11,16 +11,13 @@ import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
-import {
-  canonical,
-  readStored,
-  reviewGenerationDirectory,
-} from "./review-state.ts";
+import { canonical, reviewGenerationDirectory } from "./review-state.ts";
 import type {
   RepositoryChange,
   RepositoryCheckState,
   RepositoryComparison,
 } from "./review-state.ts";
+import { readStored } from "./stored-file.ts";
 import { launches } from "./writers.ts";
 
 type CheckoutEntryMap = Record<string, string>;

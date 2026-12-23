@@ -11,7 +11,7 @@ import type { DiagnosticEvent } from "../domain/diagnostic-events.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
 import { launchLine, summaryLaunch } from "../host-config.ts";
-import { ToolError } from "../output.ts";
+import { readStoredAs, valueOrRefuse } from "../stored-file.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 
@@ -199,32 +199,14 @@ export const isFailedAttempts = (value: unknown): value is FailedAttempt[] =>
       typeof item["wholeTarget"] === "boolean"
   );
 
-const savedAttempts = (file: string) => {
-  const text = readTextIfPresent(file);
-  let saved: unknown;
-
-  try {
-    saved = text === null ? [] : parseJson(text);
-  } catch {
-    saved = undefined;
-  }
-
-  if (!isFailedAttempts(saved)) {
-    throw new ToolError(
-      2,
-      "review-corrupt",
-      `Malformed review JSON at ${file}`
-    );
-  }
-
-  return saved;
-};
-
 /** Appends one failed attempt. It precedes the failed slot file, because coverage reads a failed slot without an entry as unreadable. */
 export const appendFailedAttempt = (dir: string, attempt: FailedAttempt) => {
   const file = attemptsFile(dir);
 
-  writeJsonAtomic(file, [...savedAttempts(file), attempt]);
+  writeJsonAtomic(file, [
+    ...(valueOrRefuse(readStoredAs(file, isFailedAttempts)) ?? []),
+    attempt,
+  ]);
 };
 
 const ATTEMPT_ID = new RegExp(

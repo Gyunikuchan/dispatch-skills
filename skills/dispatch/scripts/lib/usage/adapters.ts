@@ -4,6 +4,7 @@ import { claudeCode } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { copilot } from "./copilot.ts";
 import { opencode } from "./opencode.ts";
+import { LIMITED_RESPONSE_BASES } from "./rows.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
@@ -57,7 +58,9 @@ export const readSessionTree = (
       ),
     }),
     ...(all.response &&
-      repeated && { response: { ...all.response, limited: true } }),
+      (repeated || LIMITED_RESPONSE_BASES.has(all.response.basis)) && {
+        response: { ...all.response, limited: true },
+      }),
     ...(silent &&
       all.unavailable === undefined &&
       all.notes?.host?.["read budget reached"] === undefined && {

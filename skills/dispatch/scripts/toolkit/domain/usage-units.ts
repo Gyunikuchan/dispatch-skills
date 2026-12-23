@@ -3,6 +3,7 @@ import { priceRebuilds, sumCost } from "../../lib/pricing.ts";
 import type { Cost, Pricer } from "../../lib/pricing.ts";
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
+  LIMITED_RESPONSE_BASES,
   STAGE_ORDER,
   splitUsageKey,
   withoutActivity,
@@ -37,7 +38,6 @@ import {
 import { billedTokens, measured, isLaunchedCli } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 
-/** The launches with an unrecorded step among the rows, each counted once however many rows it has. */
 export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
   new Set(rows.flatMap((r) => r.unrecorded ?? [])).size;
 
@@ -84,7 +84,6 @@ const cacheMissing = (
     (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
   );
 
-// Usage rows that report a cache-read counter; the others make cache shares partial or unavailable.
 const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
   units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
 
@@ -163,13 +162,17 @@ interface TurnRow {
   unrecorded?: object;
 }
 
-export const priceUnitFor = (
-  pricer: Pricer,
+export const priceUnit = (
+  pricer: Pricer | undefined,
   model: string,
   usage: ModelUsage | undefined,
   inOutput: boolean | undefined,
   onDate: string | undefined
-): Cost => {
+): Cost | undefined => {
+  if (!pricer) {
+    return undefined;
+  }
+
   if (usage && model !== DASH) {
     return pricer.price(model, usage, inOutput, onDate);
   }
@@ -180,15 +183,6 @@ export const priceUnitFor = (
   };
 };
 
-const priceUnit = (
-  pricer: Pricer | undefined,
-  model: string,
-  usage: ModelUsage | undefined,
-  inOutput: boolean | undefined,
-  onDate: string | undefined
-) =>
-  pricer ? priceUnitFor(pricer, model, usage, inOutput, onDate) : undefined;
-
 /** The host stage a phase reports; `integration review` counts as `code review`. */
 export const hostStageOfPhase = (phase: string | undefined) =>
   phase === "integration review"
@@ -198,40 +192,28 @@ export const hostStageOfPhase = (phase: string | undefined) =>
 const stageForPhase = (run: RunFacts, phaseKey: string | undefined) =>
   hostStageOfPhase(run.phases.find((p) => p.key === phaseKey)?.name) ?? DASH;
 
-const delegateFallbackUsageFor = (i: {
-  usage: Usage;
-  usageSource?: InvocationFacts["usageSource"] | undefined;
-  coverage?: readonly CoverageReason[] | undefined;
-  responses?: readonly DelegateResponseFacts[] | undefined;
-}) => {
+const delegateFallbackUsage = (
+  usage: Usage,
+  i: Parameters<typeof completeDelegateResponses>[0]
+) => {
   if (i.usageSource === "stdout") {
-    return withoutActivity(i.usage);
+    return withoutActivity(usage);
   }
 
   const delegates =
-    i.usage.turns === undefined ? completeDelegateResponses(i) : undefined;
+    usage.turns === undefined ? completeDelegateResponses(i) : undefined;
 
   if (!delegates) {
-    return i.usage;
+    return usage;
   }
 
   return {
-    ...i.usage,
+    ...usage,
     turns: delegates.reduce((n, r) => n + r.observed, 0),
     ...opt("toolCalls", exactOf(countOf(delegates.map((r) => r.toolCalls)))),
     ...opt("toolTurns", exactOf(countOf(delegates.map((r) => r.toolTurns)))),
   };
 };
-
-const delegateFallbackUsage = (i: {
-  usage?: Usage | undefined;
-  usageSource?: InvocationFacts["usageSource"] | undefined;
-  coverage?: readonly CoverageReason[] | undefined;
-  responses?: readonly DelegateResponseFacts[] | undefined;
-}) =>
-  i.usage === undefined
-    ? undefined
-    : delegateFallbackUsageFor({ ...i, usage: i.usage });
 
 // NOTE: stdout usage has no turn count, so it is already one unmeasured unit.
 const unrecordedMarkOf = (i: {
@@ -287,9 +269,7 @@ export const invocationUnits = (
       configured,
       ...(cleanPart && { usage: cleanPart }),
       ...opt("dispatchRole", i.dispatchRole),
-      ...(!(usage?.reasoningInOutput === undefined) && {
-        reasoningInOutput: usage.reasoningInOutput,
-      }),
+      ...opt("reasoningInOutput", usage?.reasoningInOutput),
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
       ...opt("unrecorded", unrecorded),
@@ -332,7 +312,7 @@ export const invocationUnits = (
       unit(
         ambiguous ? DASH : (observed ?? i.model),
         effort,
-        delegateFallbackUsage(i),
+        usage && delegateFallbackUsage(usage, i),
         !ambiguous && observed === undefined
       )
     );
@@ -341,7 +321,6 @@ export const invocationUnits = (
   return out;
 };
 
-/** The label prefix that keeps the same agent label of different runs apart; empty for a single run. */
 export const runPrefixOf = (index: number, runCount: number) =>
   runCount > 1 ? `run ${index + 1} ` : "";
 
@@ -374,9 +353,7 @@ const hostUnitOf = (
   ...opt("dispatchRole", h.dispatchRole),
   ...(hasText(h.agent) && { agent: `${runPrefix}${h.agent}` }),
   ...(h.advisor === true && { advisor: true as const }),
-  ...(!(h.reasoningInOutput === undefined) && {
-    reasoningInOutput: h.reasoningInOutput,
-  }),
+  ...opt("reasoningInOutput", h.reasoningInOutput),
   cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
 });
 
@@ -483,9 +460,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
     role: u.role,
     ...opt("dispatchRole", u.dispatchRole),
     ...(u.usage && { usage: u.usage }),
-    ...(!(u.reasoningInOutput === undefined) && {
-      reasoningInOutput: u.reasoningInOutput,
-    }),
+    ...opt("reasoningInOutput", u.reasoningInOutput),
     cost: u.cost,
     ...opt("unrecorded", u.unrecorded),
   }));
@@ -506,13 +481,13 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
         continue;
       }
 
-      const codexLimited =
-        r.basis === "codex-token-count" &&
+      const limited =
+        LIMITED_RESPONSE_BASES.has(r.basis) &&
         r.observed !== undefined &&
         isSessionDelegate(i);
 
       const turns =
-        r.coverage === "complete" || codexLimited ? r.observed : undefined;
+        r.coverage === "complete" || limited ? r.observed : undefined;
 
       out.push({
         platform: i.platform,
@@ -527,7 +502,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
           ...opt("toolCalls", turns === undefined ? undefined : r.toolCalls),
           ...opt("toolTurns", turns === undefined ? undefined : r.toolTurns),
         },
-        ...(codexLimited && { limited: true }),
+        ...(limited && { limited: true }),
       });
     }
   }
@@ -595,31 +570,31 @@ export const computeShares = (
   return out;
 };
 
-/** The one Dispatch role of a group's records, `host` for host records; records that disagree, or lack the field, give `unknown`. */
+export const roleLabelOf = (row: {
+  role: string;
+  dispatchRole?: DispatchRole | undefined;
+}): RoleLabel =>
+  row.role === "host" ? "host" : (row.dispatchRole ?? "unknown");
+
+/** The one Dispatch role of a group's records; records that disagree give `unknown`. */
 export const groupDispatchRole = (
-  entries: readonly {
-    role?: string;
-    dispatchRole?: DispatchRole | undefined;
-  }[]
+  entries: readonly Parameters<typeof roleLabelOf>[0][]
 ): RoleLabel => {
-  const roles = new Set<RoleLabel>(
-    entries.map((entry) =>
-      entry.role === "host" ? "host" : (entry.dispatchRole ?? "unknown")
-    )
-  );
+  const roles = new Set(entries.map(roleLabelOf));
 
   const [only] = roles;
 
   return roles.size === 1 && only !== undefined ? only : "unknown";
 };
 
-export const tokensOf = (units: readonly Unit[]) =>
+type SpendRow = Pick<Unit, "cost" | "usage" | "reasoningInOutput">;
+
+export const tokensOf = (units: readonly SpendRow[]) =>
   units.reduce(
     (n, u) => n + (u.usage ? billedTokens(u.usage, u.reasoningInOutput) : 0),
     0
   );
 
-/** LLM turns of the units, one extra unmeasured unit per launch with an unrecorded step. */
 export const unitTurnsOf = (units: readonly Unit[]) =>
   countOf(
     units.map((u) => u.usage?.turns),
@@ -629,81 +604,39 @@ export const unitTurnsOf = (units: readonly Unit[]) =>
 export const hasPartialCost = (unit: Unit) =>
   (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false;
 
-export const unitGroupOf = (u: Unit, key: string) => {
-  const units: Unit[] = [];
+export const unitGroupsOf = (units: readonly Unit[], byAgent = false) =>
+  [
+    ...Map.groupBy(units, (u) =>
+      [
+        u.stage,
+        u.platform,
+        u.role,
+        u.model,
+        u.effort,
+        String(u.configured),
+        String(u.advisor === true),
+        ...(byAgent ? [u.agent ?? "", u.dispatchRole ?? ""] : []),
+      ].join("\0")
+    ),
+  ].map(([key, own]) => {
+    const u = defined(own[0]);
 
-  return {
-    key,
-    stage: u.stage,
-    platform: u.platform,
-    role: u.role,
-    model: u.model,
-    effort: u.effort,
-    configured: u.configured,
-    advisor: u.advisor === true,
-    units,
-    tokens: 0,
-  };
-};
+    return {
+      key,
+      stage: u.stage,
+      platform: u.platform,
+      role: u.role,
+      model: u.model,
+      effort: u.effort,
+      configured: u.configured,
+      advisor: u.advisor === true,
+      units: own,
+      tokens: tokensOf(own),
+    };
+  });
 
-/** Row units grouped by stage, platform, role, model, effort, configured flag and advisor flag, in first-seen order; `byAgent` also splits them by agent and Dispatch role. */
-export const unitGroupsOf = (units: readonly Unit[], byAgent = false) => {
-  const groups = new Map<string, ReturnType<typeof unitGroupOf>>();
-
-  for (const u of units) {
-    const key = [
-      u.stage,
-      u.platform,
-      u.role,
-      u.model,
-      u.effort,
-      String(u.configured),
-      String(u.advisor === true),
-      ...(byAgent ? [u.agent ?? "", u.dispatchRole ?? ""] : []),
-    ].join("\0");
-
-    const group = groups.get(key) ?? unitGroupOf(u, key);
-    group.units.push(u);
-
-    if (u.usage) {
-      group.tokens += billedTokens(u.usage, u.reasoningInOutput);
-    }
-
-    groups.set(key, group);
-  }
-
-  return [...groups.values()];
-};
-
-export const roleLabelOf = (u: Unit): RoleLabel =>
-  u.role === "host" ? "host" : (u.dispatchRole ?? "unknown");
-
-export const unitsBy = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
-  const groups = new Map<string, Unit[]>();
-
-  for (const u of units) {
-    const key = keyOf(u);
-    const own = groups.get(key);
-
-    if (own) {
-      own.push(u);
-    } else {
-      groups.set(key, [u]);
-    }
-  }
-
-  return groups;
-};
-
-export const costBasisOf = (units: readonly Unit[]) => ({
+export const costBasisOf = (units: readonly SpendRow[]) => ({
   cost: sumCost(costsOf(units)),
   tokens: tokensOf(units),
   hasUsage: units.some((u) => u.usage),
 });
-
-/** A group names an agent only when every unit of it carries the same label. */
-export const agentOf = (units: readonly Unit[]) => {
-  const [agent, ...rest] = new Set(units.map((u) => u.agent));
-
-  return agent !== undefined && rest.length === 0 ? { agent } : {};
-};

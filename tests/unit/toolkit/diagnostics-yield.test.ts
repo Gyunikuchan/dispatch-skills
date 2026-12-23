@@ -11,7 +11,12 @@ import {
   sessionFacts,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import {
+  yieldRowKey,
+  yieldRowOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
+  InvocationFacts,
   RunFacts,
   YieldRowFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
@@ -19,6 +24,7 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import {
   captureRuns,
   sessionFixture,
@@ -207,11 +213,19 @@ const issueView = (facts: RunFacts) => {
 const rowLabel = (row: YieldRowFacts) =>
   `${row.kind}:${row.platform}/${row.model ?? "-"}/${row.effort ?? "-"}`;
 
+/** The launches that the report counts under a row. */
+const launchesOf = (facts: RunFacts, row: YieldRowFacts) =>
+  facts.invocations.filter((i) => {
+    const own = yieldRowOf(i);
+
+    return own !== undefined && yieldRowKey(own) === yieldRowKey(row);
+  });
+
 const rowLabels = (facts: RunFacts) =>
   defined(facts.reviewYield).rows.map(rowLabel).toSorted();
 
 const reportOf = (session: string, facts: RunFacts) =>
-  fs.readFileSync(writeDiagnosticsPair(session, facts).path, "utf-8");
+  fs.readFileSync(writeDiagnosticsPair(session, [facts]).path, "utf-8");
 
 const done = (slot: string, platform: string, model: string, body = "ok") => ({
   slot,
@@ -539,7 +553,7 @@ test("review yield credits the model of the answering attempt when a reserve ser
     assert.deepEqual(
       defined(facts.reviewYield).rows.map((row) => [
         rowLabel(row),
-        row.attempts.map((a) => a.usage?.input),
+        launchesOf(facts, row).map((i) => i.usage?.input),
       ]),
       [
         ["platform:claude/model-a/-", [100]],
@@ -630,7 +644,7 @@ test("review yield keeps a row per attempted model and counts its cost and runti
     assert.deepEqual(
       defined(facts.reviewYield).rows.map((row) => [
         rowLabel(row),
-        row.attempts.map((a) => a.usage?.input),
+        launchesOf(facts, row).map((i) => i.usage?.input),
       ]),
       [
         ["platform:claude/model-a/-", [100, 300]],
@@ -1074,7 +1088,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
     );
 
     const table = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1156,17 +1170,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
       "claude",
-      {
-        promptPath: path.join(dir, "logs", "claude[0].prompt.md"),
-        model: null,
-        effort: null,
-        sandbox: true,
-        resume: null,
-        cwd: f.root,
-        timeoutMs: 1000,
-        logPath: path.join(dir, "logs", "claude[0].log"),
-        briefPath: path.join(dir, "logs", "claude[0].brief.md"),
-      },
+      slotRequest(dir, "claude[0]"),
       "cli"
     );
 
@@ -1182,7 +1186,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
     });
 
     const table = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -1258,10 +1262,6 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations[1]?.reportedModelAmbiguous, true);
     assert.deepEqual(facts.invocations[1]?.reportedModels, [observed]);
-    assert.equal(
-      facts.reviewYield?.rows[0]?.attempts[1]?.reportedModelAmbiguous,
-      true
-    );
 
     const pricer = defined(
       resolvePricing(
@@ -1293,19 +1293,33 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
   }
 });
 
-/** A row without the reply counts, which hand-built facts default to none. */
+/** A row without the reply counts, which hand-built facts default to none, and the launches it ran. */
 type RowSeed = Omit<YieldRowFacts, "rounds" | "raised"> &
-  Partial<Pick<YieldRowFacts, "rounds" | "raised">>;
+  Partial<Pick<YieldRowFacts, "rounds" | "raised">> & {
+    attempts?: Partial<InvocationFacts>[];
+  };
 
 const handBuilt = (
   rows: RowSeed[],
   issues: [number[], "accepted" | "rejected" | undefined][]
 ): RunFacts => ({
   phases: [],
-  invocations: [],
+  invocations: rows.flatMap(({ platform, model, effort, attempts = [] }) =>
+    attempts.map((launch) => ({
+      phase: "review",
+      platform,
+      model: model ?? "",
+      ...(effort !== null && { effort }),
+      surface: "cli" as const,
+      launched: true,
+      outcome: "ok",
+      reviewRound: 1,
+      ...launch,
+    }))
+  ),
   reviews: [],
   reviewYield: {
-    rows: rows.map((row) => ({
+    rows: rows.map(({ attempts: _launches, ...row }) => ({
       rounds: 0,
       raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
       ...row,
@@ -1333,7 +1347,6 @@ test("count value: a tool row prints n/a for Model, Effort, Runtime, Cost and Co
           platform: "tool",
           model: null,
           effort: null,
-          attempts: [],
         },
       ],
       [[[0], "accepted"]]
@@ -1399,7 +1412,7 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
   );
 });
 
-const alphaHighRow = (attempts: YieldRowFacts["attempts"]): RowSeed => ({
+const alphaHighRow = (attempts: RowSeed["attempts"] = []): RowSeed => ({
   kind: "platform",
   platform: "claude",
   model: "alpha",
@@ -1632,7 +1645,6 @@ test("the yield Total row sums Raised over folded rows and the report defines th
     platform: "claude",
     model: `model-${index}`,
     effort: null,
-    attempts: [],
     rounds: 1,
     raised: { MUST: 1, SHOULD: 1, CONSIDER: 0 },
   }));

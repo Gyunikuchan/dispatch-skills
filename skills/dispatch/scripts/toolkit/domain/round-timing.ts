@@ -66,7 +66,6 @@ export const timingSlotsOf = (round: RoundTiming) => {
   });
 };
 
-/** A round's critical slot and its wall (first start to critical end); `lowerBound` when any slot is unmeasured. */
 export const roundSpanOf = (round: RoundTiming) => {
   const slots = timingSlotsOf(round);
   const critical = slots.find((slot) => slot.critical);

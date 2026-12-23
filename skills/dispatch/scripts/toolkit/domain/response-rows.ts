@@ -36,7 +36,7 @@ import {
   cacheHitOf,
   groupDispatchRole,
   hostStageOfPhase,
-  priceUnitFor,
+  priceUnit,
   runPrefixOf,
   tokensOf,
   unitTurnsOf,
@@ -92,7 +92,7 @@ const labelledEntry = (
       };
 };
 
-// NOTE: Rule 12: a record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
+// A record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
 const recordsHidingAgentsOf = (run: RunFacts) => {
   const host = (run.hostUsages ?? []).filter(
     (h) => h.agentsDropped !== false
@@ -252,33 +252,21 @@ export const groupResponseRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean
 ) => {
-  const groups = new Map<string, ResponseEvidence[]>();
+  const agentOf = (entry: ResponseEvidence) =>
+    agentDetail ? (entry.agent ?? UNNAMED_AGENT) : undefined;
 
-  for (const entry of rows) {
-    const key = [
-      entry.stage,
-      entry.role,
-      entry.basis,
-      agentDetail ? (entry.agent ?? UNNAMED_AGENT) : "",
-    ].join("|");
+  const groups = Map.groupBy(rows, (entry) =>
+    [entry.stage, entry.role, entry.basis, agentOf(entry)].join("|")
+  );
 
-    const group = groups.get(key);
-
-    if (group) {
-      group.push(entry);
-    } else {
-      groups.set(key, [entry]);
-    }
-  }
-
-  return [...groups.entries()].map(([key, entries]) => {
-    const [stage = "", role = "", basis = "", agent] = key.split("|");
+  return [...groups.values()].map((entries) => {
+    const first = defined(entries[0]);
 
     return {
-      stage,
-      role,
-      basis,
-      ...opt("agent", agent === undefined || agent === "" ? undefined : agent),
+      stage: first.stage,
+      role: first.role,
+      basis: first.basis,
+      ...opt("agent", agentOf(first)),
       entries,
     };
   });
@@ -291,11 +279,10 @@ const entriesCostOf = (
 ) =>
   sumCostIfAll(
     entries.map((entry) =>
-      pricer === undefined || entry.coverage !== "complete"
-        ? undefined
-        : sumCostIfAll(
+      entry.coverage === "complete"
+        ? sumCostIfAll(
             Object.entries(entry.models ?? {}).map(([model, usage]) =>
-              priceUnitFor(
+              priceUnit(
                 pricer,
                 model,
                 usage,
@@ -304,10 +291,10 @@ const entriesCostOf = (
               )
             )
           )
+        : undefined
     )
   );
 
-/** The model with the largest billed-token share over the entries, whatever its effort. */
 const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
   const tokens = new Map<string, number>();
 
@@ -334,7 +321,6 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
 const turnsOf = (count: CountValue) =>
   count.state === "exact" || count.state === "lowerBound" ? count.value : 0;
 
-/** The cost and usage values of a host or subagent agent row, from its own entries. */
 const entriesUsageOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
@@ -480,7 +466,6 @@ export const agentRowsOf = (
 
 const UNNAMED_AGENT = "Unnamed or folded";
 
-/** The values of one agent-table row, from the same group that `responseCells` formats. */
 export const agentResponseValuesOf = (
   g: ReturnType<typeof responseTableGroups>[number]
 ): AgentResponseRowValues => ({

@@ -50,7 +50,7 @@ import { foldLedger } from "./ledger.ts";
 import { resultFilePattern } from "./output.ts";
 import { binding, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { entriesOrEmpty, readStored } from "./review-state.ts";
+import { entriesOrEmpty, readStored } from "./stored-file.ts";
 import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writers.ts";
 
@@ -150,7 +150,7 @@ const captureSpanOf = (
 };
 
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
-export interface HostRenderContext {
+interface HostRenderContext {
   manifest: HandlerContext["manifest"];
   deps: HostPorts;
   envOnly?: true;
@@ -186,7 +186,6 @@ const designScopeOf = (
   }
 };
 
-/** A run's facts, and what its host read consumed for a report that holds several runs. */
 interface RunRead {
   facts: RunFacts;
   hostLog: HostReadLog;
@@ -494,7 +493,7 @@ const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
 /** A written report: its path, and the JSON warning when the report was written but its JSON was not. */
-export interface DiagnosticsWritten {
+interface DiagnosticsWritten {
   path: string;
   jsonWarning?: string;
 }
@@ -507,14 +506,10 @@ const jsonWarningOf = (error: unknown) => {
   return `diagnostics.json not written (${named ? code : "error"})`;
 };
 
-const isRunList = (
-  facts: RunFacts | readonly RunFacts[]
-): facts is readonly RunFacts[] => Array.isArray(facts);
-
 /** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
 export const writeDiagnosticsPair = (
   session: string,
-  facts: RunFacts | readonly RunFacts[],
+  runs: readonly RunFacts[],
   pricer?: Pricer
 ): DiagnosticsWritten => {
   const output = path.join(session, "diagnostics.md");
@@ -522,10 +517,7 @@ export const writeDiagnosticsPair = (
 
   fs.rmSync(json, { force: true });
 
-  const rendered = renderDiagnostics(
-    isRunList(facts) ? facts : [facts],
-    pricer
-  );
+  const rendered = renderDiagnostics(runs, pricer);
 
   writeAtomic(output, rendered.text);
 
@@ -576,7 +568,6 @@ export const optionalDiagnostics = (
   }
 };
 
-/** Joins the warnings that are present, in the order given; `undefined` when none is present. */
 export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
   const kept = parts.filter((part) => part !== undefined && part !== "");
 
@@ -585,7 +576,6 @@ export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
 
 const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
 
-/** The accepted form that the warning states for each refusal reason. */
 const RETRO_FORMS: Record<RetroRejection, string> = {
   "over cap": `at most ${DIAGNOSTIC_LIMITS.observations} notes`,
   "invalid id": "1-48 letters, digits, _ or -, no UUID or long hex string",

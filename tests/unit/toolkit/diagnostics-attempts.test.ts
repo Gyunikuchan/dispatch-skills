@@ -9,7 +9,6 @@ import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
@@ -31,6 +30,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { mainWith } from "../../helpers/main-with.ts";
+import { slotRequest } from "../../helpers/slot-request.ts";
 import { agyDb } from "../../helpers/usage-db.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "../platforms/helpers/runner-harness.ts";
@@ -118,26 +118,6 @@ const attempt = (
     usage: { input: input.tokens, output: 0 },
   }),
 });
-
-const delegateReq = (logPath: string, targetSlot?: string) => {
-  const req: DelegateRequest = {
-    promptPath: "/p.md",
-    model: null,
-    effort: null,
-    sandbox: false,
-    resume: null,
-    cwd: "/repo",
-    timeoutMs: 5000,
-    logPath,
-    briefPath: "/b.md",
-  };
-
-  if (targetSlot !== undefined) {
-    req.targetSlot = targetSlot;
-  }
-
-  return req;
-};
 
 interface RoundOutcome {
   slot: string;
@@ -259,7 +239,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
       await assert.rejects(
         observer.deps.delegate(
           platform,
-          delegateReq(path.join(f.session, "logs", `${platform}[0].log`)),
+          slotRequest(f.session, `${platform}[0]`),
           "cli"
         )
       );
@@ -337,11 +317,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
     );
 
     const dir = path.join(f.session, "work");
-    await observer.deps.delegate(
-      "codex",
-      delegateReq(path.join(dir, "logs", "codex[0].log")),
-      "cli"
-    );
+    await observer.deps.delegate("codex", slotRequest(dir, "codex[0]"), "cli");
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
     const facts = sessionFacts(
@@ -357,7 +333,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
     );
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -407,7 +383,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
     assert.ok(facts.invocations.every((i) => !("nudge" in i)));
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(g.session, facts).path,
+      writeDiagnosticsPair(g.session, [facts]).path,
       "utf-8"
     );
 
@@ -708,7 +684,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
       );
 
       const report = fs.readFileSync(
-        writeDiagnosticsPair(f.session, facts).path,
+        writeDiagnosticsPair(f.session, [facts]).path,
         "utf-8"
       );
 
@@ -860,7 +836,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(f.session, "logs", "claude[0].log")),
+      slotRequest(f.session, "claude[0]"),
       "cli"
     );
     assert.equal(
@@ -901,7 +877,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
     await assert.rejects(
       observer.deps.delegate(
         "claude",
-        delegateReq(path.join(g.session, "logs", "claude[0].log")),
+        slotRequest(g.session, "claude[0]"),
         "cli"
       ),
       /launch/u
@@ -962,17 +938,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
 
     const result = await observer.deps.delegate(
       "opencode",
-      {
-        promptPath: "/unused",
-        model: null,
-        effort: null,
-        sandbox: false,
-        resume: null,
-        cwd: f.root,
-        timeoutMs: 60_000,
-        logPath: path.join(f.session, "logs", "opencode[0].log"),
-        briefPath: "/unused",
-      },
+      slotRequest(f.session, "opencode[0]", { cwd: f.root, timeoutMs: 60_000 }),
       "cli"
     );
 
@@ -1058,7 +1024,7 @@ test("attempt persistence retries a failed write without repeating successful wr
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(f.session, "logs", "claude[0].log")),
+      slotRequest(f.session, "claude[0]"),
       "cli"
     );
     assert.equal(takeWrites(), 1, "return retries failed callback persistence");
@@ -1094,7 +1060,7 @@ test("attempt persistence retries a failed write without repeating successful wr
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(f.session, "logs", "claude[0].log")),
+      slotRequest(f.session, "claude[0]"),
       "cli"
     );
     assert.equal(
@@ -1170,7 +1136,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(f.session, "logs", "claude[0].log")),
+      slotRequest(f.session, "claude[0]"),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1313,7 +1279,7 @@ test("response evidence retains verified aliases across captures and distinguish
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await observer.deps.delegate(
         "claude",
-        delegateReq(path.join(f.session, "logs", "claude[0].log")),
+        slotRequest(f.session, "claude[0]"),
         "cli"
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1508,32 +1474,16 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const dir = path.join(f.session, "work");
     await observer.deps.delegate(
       "agy",
-      {
-        promptPath: "/p.md",
-        model: "launch-m1",
-        effort: "low",
-        sandbox: false,
-        resume: null,
-        cwd: f.root,
-        timeoutMs: 5000,
-        logPath: path.join(dir, "logs", "agy[0].log"),
-        briefPath: "/b.md",
-      },
+      slotRequest(dir, "agy[0]", { model: "launch-m1", effort: "low" }),
       "cli"
     );
     await observer.deps.delegate(
       "agy",
-      {
-        promptPath: "/p.md",
+      slotRequest(dir, "agy[0]", {
         model: "launch-m2",
         effort: "low",
-        sandbox: false,
         resume: "conv-1",
-        cwd: f.root,
-        timeoutMs: 5000,
-        logPath: path.join(dir, "logs", "agy[0].log"),
-        briefPath: "/b.md",
-      },
+      }),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1543,7 +1493,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 2);
 
-    const reportPath = writeDiagnosticsPair(f.session, facts).path;
+    const reportPath = writeDiagnosticsPair(f.session, [facts]).path;
     const report = fs.readFileSync(reportPath, "utf-8");
 
     // Tokens by stage should render resolved models without (configured)
@@ -1601,17 +1551,9 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
 
     await observer.deps.delegate(
       "copilot",
-      {
-        promptPath: "/p.md",
+      slotRequest(path.join(f.session, "work"), "copilot[0]", {
         model: "auto",
-        effort: null,
-        sandbox: false,
-        resume: null,
-        cwd: f.root,
-        timeoutMs: 5000,
-        logPath: path.join(f.session, "work", "logs", "copilot[0].log"),
-        briefPath: "/b.md",
-      },
+      }),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1688,18 +1630,14 @@ test("review timing joins current generation and reserve attempts", async () => 
       observeTool(f.session, "review", "run", "plan", f.deps)
     );
 
-    const generation = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      "plan-a",
-      "round-1",
-      "gen-2"
-    );
+    const review = path.join(f.session, ".state", "reviews", "plan-a");
+    const generation = path.join(review, "round-1", "gen-2");
+    const earlierGeneration = path.join(review, "round-1", "gen-1");
+    const nextRound = path.join(review, "round-2", "gen-1");
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(generation, "logs", "claude[0].log"), "codex[0]"),
+      slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
     defined(defined(observer).deps.diagnostics)({
@@ -1712,30 +1650,12 @@ test("review timing joins current generation and reserve attempts", async () => 
     });
     await observer.deps.delegate(
       "claude",
-      delegateReq(
-        path.join(
-          f.session,
-          ".state",
-          "reviews",
-          "plan-a",
-          "round-1",
-          "gen-1",
-          "logs",
-          "codex[0].log"
-        )
-      ),
+      slotRequest(earlierGeneration, "codex[0]"),
       "cli"
     );
     defined(defined(observer).deps.diagnostics)({
       kind: "native",
-      subject: path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "plan-a",
-        "round-1",
-        "gen-1"
-      ),
+      subject: earlierGeneration,
       slot: "codex[0]",
       platform: "native",
       attempt: 1,
@@ -1743,47 +1663,17 @@ test("review timing joins current generation and reserve attempts", async () => 
     });
     await observer.deps.delegate(
       "claude",
-      delegateReq(
-        path.join(
-          f.session,
-          ".state",
-          "reviews",
-          "plan-a",
-          "round-2",
-          "gen-1",
-          "logs",
-          "codex[0].log"
-        )
-      ),
+      slotRequest(nextRound, "codex[0]"),
       "cli"
     );
     await observer.deps.delegate(
       "claude",
-      delegateReq(
-        path.join(
-          f.session,
-          ".state",
-          "reviews",
-          "plan-a",
-          "round-2",
-          "gen-1",
-          "logs",
-          "claude[0].log"
-        ),
-        "native[0]"
-      ),
+      slotRequest(nextRound, "claude[0]", { targetSlot: "native[0]" }),
       "cli"
     );
     defined(defined(observer).deps.diagnostics)({
       kind: "native",
-      subject: path.join(
-        f.session,
-        ".state",
-        "reviews",
-        "plan-a",
-        "round-2",
-        "gen-1"
-      ),
+      subject: nextRound,
       slot: "native[0]",
       platform: "native",
       attempt: 1,
@@ -1874,7 +1764,7 @@ test("review timing drops a reserve responder once the target retries", async ()
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(generation, "logs", "claude[0].log"), "codex[0]"),
+      slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
     defined(defined(observer).deps.diagnostics)({
@@ -1887,7 +1777,7 @@ test("review timing drops a reserve responder once the target retries", async ()
     });
     await observer.deps.delegate(
       "codex",
-      delegateReq(path.join(generation, "logs", "codex[0].log")),
+      slotRequest(generation, "codex[0]"),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -1975,7 +1865,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
 
     await observer.deps.delegate(
       "claude",
-      delegateReq(path.join(generation, "logs", "claude[0].log"), "codex[0]"),
+      slotRequest(generation, "claude[0]", { targetSlot: "codex[0]" }),
       "cli"
     );
     defined(defined(observer).deps.diagnostics)({
@@ -2068,7 +1958,7 @@ test("review timing takes the responder from a saved done outcome without a rese
 
     await observer.deps.delegate(
       "codex",
-      delegateReq(path.join(generation, "logs", "codex[0].log")),
+      slotRequest(generation, "codex[0]"),
       "cli"
     );
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
@@ -2155,7 +2045,7 @@ test("native substitution keeps the measured CLI span", () => {
     }
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2245,7 +2135,7 @@ test("failed native reserve keeps the measured CLI spans", () => {
     ]);
 
     const report = fs.readFileSync(
-      writeDiagnosticsPair(f.session, facts).path,
+      writeDiagnosticsPair(f.session, [facts]).path,
       "utf-8"
     );
 
@@ -2397,12 +2287,12 @@ test("links a completed explicit selection to observed logical slot work", async
     ordinary.finish({ ok: true, exit: 0, summary: "ok", value: {} });
     await review.deps.delegate(
       "claude",
-      delegateReq(path.join(subject, "logs", "claude[1].log"), "opencode[0]"),
+      slotRequest(subject, "claude[1]", { targetSlot: "opencode[0]" }),
       "cli"
     );
     await review.deps.delegate(
       "claude",
-      delegateReq(path.join(subject, "logs", "claude[2].log"), "opencode[0]"),
+      slotRequest(subject, "claude[2]", { targetSlot: "opencode[0]" }),
       "cli"
     );
     defined(defined(review).deps.diagnostics)({

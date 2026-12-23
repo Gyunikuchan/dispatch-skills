@@ -6,6 +6,7 @@ import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
 import type { costDriversOf } from "./cost-drivers.ts";
 import type { SeverityCounts, RunFacts } from "./diagnostics-facts.ts";
 import { reportData, reportModel } from "./diagnostics-model.ts";
+import type { Shown } from "./diagnostics-model.ts";
 import {
   CATEGORIES,
   DIAGNOSTIC_LIMITS,
@@ -85,7 +86,6 @@ const tableHeader = (columns: readonly string[]) => [
   row(columns.map((column) => (column.startsWith(":") ? "---:" : "---"))),
 ];
 
-/** A table whose empty state is one row of `empty` cells. */
 const tableOrEmpty = (
   columns: readonly string[],
   rows: readonly string[],
@@ -102,11 +102,9 @@ const tokenCells = (t: Totals | undefined, prefix = "") =>
     n === undefined ? DASH : `${prefix}${num(n)}`
   );
 
-/** The marker line of a bullet list at its cap; no line when the list is whole. */
 const capMarkerLines = (prefix: string, omitted: number) =>
   omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
 
-/** A blank line and the omitted-row note when a folded table kept fewer rows than it holds. */
 const foldNote = (kept: number | undefined, total: number, label: string) =>
   kept !== undefined && kept < total
     ? ["", `${total - kept} ${label} omitted.`]
@@ -157,11 +155,9 @@ const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
   return parts.length === 0 ? "none" : parts.join(" · ");
 };
 
-/** One side of a tool cell: a lower bound keeps its `≥`, every other state prints as `countText` does. */
 const countSide = (count: CountValue) =>
   count.state === "lowerBound" ? `≥${num(count.value)}` : countText(count);
 
-/** The unmeasured counts of a tool cell: one shared count, or `<calls> / <turns>` when the two lower bounds differ. */
 const unmeasuredText = (calls: CountValue, turns: CountValue) => {
   const callsUnmeasured =
     calls.state === "lowerBound" ? calls.unmeasured : undefined;
@@ -182,7 +178,6 @@ const unmeasuredText = (calls: CountValue, turns: CountValue) => {
   return shared === undefined ? "" : `${num(shared)} unmeasured`;
 };
 
-/** `<calls> (<tool turns>)` with one suffix that states the unmeasured counts, then `limited`. */
 export const toolCellOf = (
   calls: CountValue,
   turns: CountValue,
@@ -199,7 +194,6 @@ export const toolCellOf = (
   return `${countSide(calls)} (${countSide(turns)})${flags.length ? ` (${flags.join(", ")})` : ""}`;
 };
 
-/** The printed form of a ratio cell: the rounded percentage, with `(partial)` when an unmeasured unit lies inside it. */
 export const ratioText = (ratio: RatioValue) => {
   if (ratio.state === "unavailable") {
     return DASH;
@@ -349,7 +343,6 @@ const rebuildCellOf = (
     : `${costText(rebuilds.cost)} · ${num(rebuilds.count)} · ${formatDuration(rebuilds.longestWaitMs)}`;
 };
 
-/** Ranked `## Cost drivers` section: every driver of up to 10, else the rows to 80% cumulative share (5 to 12) and one remainder row with its cost per tier. */
 const costDriverLines = (
   drivers: ReturnType<typeof costDriversOf>,
   units: readonly Unit[]
@@ -395,8 +388,8 @@ const costDriverLines = (
         ),
         listText(g.stages.map((s) => `${s.stage} ${shareText(s.share)}`)),
         costText(g.cost),
-        shareBar(shareValueOf(drivers.shares[idx] ?? null)),
-        shareText(drivers.cumulative[idx] ?? null),
+        shareBar(shareValueOf(g.share)),
+        shareText(g.cumulative),
         ...(["input", "cacheWrite", "cacheRead", "output"] as const).map(
           (key) => {
             const part = g.cost.priced ? g.cost.parts?.[key] : undefined;
@@ -438,7 +431,6 @@ const responseCells = (
   toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
 
-/** The `<n> failed · <duration>` pair; empty when no attempt failed. */
 const failedText = (recovery: RecoveryValues) => {
   const { failedAttempts, failedDriverMs } = recovery;
 
@@ -449,7 +441,6 @@ const failedText = (recovery: RecoveryValues) => {
     : "";
 };
 
-/** The review-churn text shared by the Summary and the recovery block; empty with no churn round. */
 const churnText = (churn: ReviewChurnValues) =>
   churn.rounds === 0
     ? ""
@@ -524,7 +515,6 @@ const roundTimingLines = (
   return lines;
 };
 
-/** A yield cost cell: the priced range with its `partial` suffix, `—` when unavailable, `n/a` when not applicable. */
 export const yieldCostText = (
   value: ReviewYieldRowValues["cost"],
   partial: boolean
@@ -536,7 +526,6 @@ export const yieldCostText = (
   return value.state === "unavailable" ? DASH : NA;
 };
 
-/** The `Cost / accepted` cell: `0 accepted` for a row with no accepted finding, else the cost cell's form of the value. */
 export const costPerAcceptedText = (
   yieldValue: Pick<
     ReviewYieldRowValues,
@@ -549,7 +538,6 @@ export const costPerAcceptedText = (
     ? "0 accepted"
     : yieldCostText(yieldValue.costPerAccepted, yieldValue.costPartial);
 
-/** A round's wall-span cell; `(lower bound)` marks a span that excludes an unmeasured slot. */
 const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
   wallMs.state === "exact"
     ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
@@ -566,7 +554,6 @@ const tokenColumns = [
   ":Cost",
 ];
 
-/** The cells of `tokenColumns`. */
 const tokenRowCells = (r: TokenPlatformRowValues | TokenStageRowValues) => [
   ...[r.input, r.cacheRead, r.cacheWrite, r.output, r.reasoning].map((n) =>
     countText(n)
@@ -586,18 +573,8 @@ const responseColumns = [
   ":Tool calls (tool turns)",
 ];
 
-/** A yield runtime cell: the summed span, `≥` when a launch has no span, `—` when none has, `n/a` on a tool row. */
-const runtimeText = (value: CountValue) => {
-  if (value.state === "exact") {
-    return formatDuration(value.value);
-  }
-
-  if (value.state === "lowerBound") {
-    return `≥${formatDuration(value.value)}`;
-  }
-
-  return value.state === "unavailable" ? DASH : NA;
-};
+const runtimeText = (value: CountValue) =>
+  value.state === "notApplicable" ? NA : spanText(value);
 
 const raisedText = ({ MUST, SHOULD, CONSIDER }: SeverityCounts) =>
   `${MUST + SHOULD + CONSIDER} (${MUST}/${SHOULD}/${CONSIDER})`;
@@ -666,7 +643,6 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
       : "none",
   ]);
 
-/** The sections below the Summary, formatted from `sectionsOf` per fold. */
 // oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
   {
@@ -1217,7 +1193,6 @@ const CAUSE_TEXTS = [
   ["Proposed fix (unverified)", (f: Finding) => f.proposedFix],
 ] as const;
 
-/** The block of one printed finding: its stake, the texts all causes share, then each cause's source and own texts. */
 const findingDetailLines = (
   { category, stake, causes }: PrintedFinding,
   number: number,
@@ -1549,10 +1524,10 @@ export const renderDiagnostics = (
   const tail = appendix(runs);
   const { counts } = data;
 
-  const assemble = (withAppendix: boolean, keep: number, fold: Fold = {}) =>
+  const assemble = ({ appendixPrinted, keep, fold }: Shown) =>
     [
       ...leadHead,
-      ...leadTail(fold, keep, withAppendix),
+      ...leadTail(fold, keep, appendixPrinted),
       ...sections.reviewHealth(fold),
       ...sections.groundingLines(),
       ...glossaryLines,
@@ -1564,28 +1539,28 @@ export const renderDiagnostics = (
         counts.accounting,
         fold.accounting
       ),
-      ...(withAppendix
+      ...(appendixPrinted
         ? tail
         : folded("Invocations, provenance, and configuration", [
             "Omitted at the report size limit.",
           ])),
     ].join("\n");
 
-  // The printed state of the text: whether the appendix prints and how many findings it keeps; the model holds the same.
-  let shown = { appendixPrinted: true, keep: findings.length };
-  let text = assemble(true, findings.length);
+  let shown: Shown = { appendixPrinted: true, keep: findings.length, fold: {} };
+  let text = assemble(shown);
+
+  const show = (next: Partial<Shown>) => {
+    shown = { ...shown, ...next };
+    text = assemble(shown);
+  };
 
   if (!fits(text)) {
-    shown = { appendixPrinted: false, keep: findings.length };
-    text = assemble(false, findings.length);
+    show({ appendixPrinted: false });
   }
 
   for (let keep = findings.length - 1; !fits(text) && keep >= 0; keep -= 1) {
-    shown = { appendixPrinted: false, keep };
-    text = assemble(false, keep);
+    show({ keep });
   }
-
-  const fold: Fold = {};
 
   for (const table of FOLD_ORDER) {
     if (fits(text)) {
@@ -1596,22 +1571,28 @@ export const renderDiagnostics = (
       continue;
     }
 
-    const render = (n: number) => assemble(false, 0, { ...fold, [table]: n });
+    const before = shown;
+
+    const foldTo = (n: number): Shown => ({
+      ...before,
+      fold: { ...before.fold, [table]: n },
+    });
+
+    const fitsAt = (n: number) => fits(assemble(foldTo(n)));
+
     let lo = 0;
 
-    for (let hi = fits(render(0)) ? counts[table] - 1 : 0; lo < hi;) {
+    for (let hi = fitsAt(0) ? counts[table] - 1 : 0; lo < hi;) {
       const mid = Math.floor((lo + hi + 1) / 2);
 
-      if (fits(render(mid))) {
+      if (fitsAt(mid)) {
         lo = mid;
       } else {
         hi = mid - 1;
       }
     }
 
-    fold[table] = lo;
-    text = render(lo);
-    shown = { appendixPrinted: false, keep: 0 };
+    show(foldTo(lo));
   }
 
   const truncated = !fits(text);
@@ -1626,16 +1607,11 @@ export const renderDiagnostics = (
 
   const model: ReportModel = truncated
     ? { truncated: true }
-    : reportModel(data, shown, fold);
+    : reportModel(data, shown);
 
-  return {
-    text,
-    findings: findings.reduce((n, f) => n + f.causes.length, 0),
-    model,
-  };
+  return { text, model };
 };
 
-/** The accounting appendix; `keep` rows print, past the detail cap or a fold the rest are counted. */
 const accountingLines = (
   values: ReturnType<typeof accountingRowsOf>,
   count: number,

@@ -9,7 +9,7 @@ import {
   rateNotes,
 } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
-import { yieldRowKey } from "./diagnostics-facts.ts";
+import { yieldRowKey, yieldRowOf } from "./diagnostics-facts.ts";
 import type {
   InvocationFacts,
   PhaseFacts,
@@ -26,6 +26,7 @@ import type {
   GroundingRowValues,
   PastCapRowValues,
   PhaseRowValues,
+  ReviewChoiceRowValues,
   ReviewHealthValues,
   ReviewRoundRowValues,
   ReviewYieldRowValues,
@@ -67,7 +68,7 @@ import {
   unitGroupsOf,
   unitSamples,
 } from "./usage-units.ts";
-import type { Unit, unitGroupOf } from "./usage-units.ts";
+import type { Unit } from "./usage-units.ts";
 
 const addSeverities = (total: SeverityCounts, counts: SeverityCounts) => {
   total.MUST += counts.MUST;
@@ -152,7 +153,6 @@ const overviewPhase = (p: PhaseFacts) => {
     : `${p.name} · ${p.key}`;
 };
 
-/** A row's runtime: the summed span of its launches, a lower bound when some launch has none, unavailable when none has. */
 const yieldRuntimeOf = (
   launches: number,
   untimed: number,
@@ -167,7 +167,6 @@ const yieldRuntimeOf = (
     : { state: "exact", value: ms };
 };
 
-/** The value of the `Cost / accepted` cell: no meaning on a tool row or with no accepted finding. */
 const costPerAcceptedValueOf = (
   accepted: number,
   isToolRow: boolean,
@@ -183,7 +182,7 @@ const costPerAcceptedValueOf = (
 };
 
 /** A usage group of the stage token table; a merged row carries its own coverage text. */
-const tokenRowOf = (g: ReturnType<typeof unitGroupOf>) => ({
+const tokenRowOf = (g: ReturnType<typeof unitGroupsOf>[number]) => ({
   ...g,
   samples: unitSamples(g.units),
   measured: g.units.filter((u) => u.usage).length,
@@ -240,7 +239,6 @@ const coverageRow = (r: TokenRow) =>
 
 const costNotesOf = (r: TokenRow) => [...r.costNotes, ...rateNotes(r.units)];
 
-/** The token classes of a row's usage samples; a class the samples lack is unavailable. */
 const tokenClassesOf = (samples: UsageSample[]) => {
   const t = totals(samples);
 
@@ -278,7 +276,6 @@ export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
   };
 };
 
-/** The slots of one timed review round, as the timing table prints them. */
 const timingValuesOf = (
   round: RoundTiming,
   run: number
@@ -543,13 +540,19 @@ export const sectionsOf = (
       untimed: number;
       rounds: number;
       raised: SeverityCounts;
-      attempts: YieldRowFacts["attempts"][number][];
+      attempts: InvocationFacts[];
     }
   >();
 
   const yieldIssues = new Map<string, YieldIssueFacts>();
 
   for (const run of runs) {
+    const attemptsByRow = Map.groupBy(run.invocations, (i) => {
+      const row = yieldRowOf(i);
+
+      return row && yieldRowKey(row);
+    });
+
     const buckets = (run.reviewYield?.rows ?? []).map((row) => {
       const key = yieldRowKey(row);
 
@@ -565,23 +568,13 @@ export const sectionsOf = (
       };
 
       yieldBuckets.set(key, bucket);
-      bucket.attempts.push(...row.attempts);
       bucket.rounds += row.rounds;
       addSeverities(bucket.raised, row.raised);
 
-      for (const attempt of row.attempts) {
+      for (const attempt of attemptsByRow.get(key) ?? []) {
+        bucket.attempts.push(attempt);
         bucket.units.push(
-          ...invocationUnits(
-            {
-              ...attempt,
-              platform: row.platform,
-              model: row.model ?? DASH,
-              effort: row.effort,
-            },
-            "code review",
-            pricer,
-            run.startedAt
-          )
+          ...invocationUnits(attempt, "code review", pricer, run.startedAt)
         );
 
         const span =
@@ -705,20 +698,8 @@ export const sectionsOf = (
   const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
-  const roundEntries: {
-    run: number;
-    review: string;
-    round: number;
-    totalRounds: number;
-    wallMs: number | undefined;
-    lowerBound: boolean;
-    hostTurns?: number;
-    reviewerTurns?: number;
-    reviewerTurnsUnmeasured?: number;
-    accepted?: number;
-    rejected?: number;
-    recurring?: number;
-  }[] = [];
+  const roundRows: ReviewRoundRowValues[] = [];
+  const roundWorkloads: (RoundWorkload | undefined)[] = [];
 
   for (const [runIndex, run] of runs.entries()) {
     for (const {
@@ -759,19 +740,19 @@ export const sectionsOf = (
         const tm = tList.find((t) => t.round === rn);
         const span = tm && roundSpanOf(tm);
 
-        roundEntries.push({
+        roundWorkloads.push(wl);
+        roundRows.push({
           run: runIndex + 1,
           review,
           round: rn,
           totalRounds,
-          wallMs: span?.wallMs,
+          wallMs: countOf([span?.wallMs]),
           lowerBound: span?.lowerBound ?? false,
-          ...opt("hostTurns", wl?.hostTurns),
-          ...opt("reviewerTurns", wl?.reviewerTurns),
-          ...opt("reviewerTurnsUnmeasured", wl?.reviewerTurnsUnmeasured),
-          ...opt("accepted", rev?.accepted),
-          ...opt("rejected", rev?.rejected),
-          ...opt("recurring", rev?.recurring),
+          hostTurns: countOf([wl?.hostTurns]),
+          reviewerTurns: reviewerCountOf([wl ?? {}]),
+          accepted: countOf([rev?.accepted]),
+          rejected: countOf([rev?.rejected]),
+          recurring: countOf([rev?.recurring]),
         });
       }
     }
@@ -782,7 +763,7 @@ export const sectionsOf = (
   // Fix choices and Step-backs lines interleave in print order; each kind keeps its own line cap.
   const choiceLines = runs.flatMap((run, runIndex) =>
     (run.reviewChoices ?? []).flatMap((choice) => {
-      const review = reviewLabel(run, choice.phase);
+      const at = { run: runIndex + 1, review: reviewLabel(run, choice.phase) };
 
       const steps = capList(
         choice.stepBacks.map((s) => ({ round: s.round, outcome: s.outcome })),
@@ -794,13 +775,9 @@ export const sectionsOf = (
           ? [
               {
                 kind: "fix" as const,
-                row: {
-                  kind: "fix" as const,
-                  run: runIndex + 1,
-                  review,
-                  proposed: choice.proposed,
-                  alternative: choice.alternative,
-                },
+                ...at,
+                proposed: choice.proposed,
+                alternative: choice.alternative,
               },
             ]
           : []),
@@ -808,13 +785,9 @@ export const sectionsOf = (
           ? [
               {
                 kind: "step-backs" as const,
-                row: {
-                  kind: "step-backs" as const,
-                  run: runIndex + 1,
-                  review,
-                  steps: steps.kept,
-                  omittedEntries: steps.omitted,
-                },
+                ...at,
+                steps: steps.kept,
+                omittedEntries: steps.omitted,
               },
             ]
           : []),
@@ -832,29 +805,16 @@ export const sectionsOf = (
     LIST_CAPS.stepBackLines
   );
 
-  // Line objects are compared by identity: each kept line is one object of `choiceLines`.
-  const keptChoices = new Set([...fixCut.kept, ...stepBackCut.kept]);
+  const keptChoices = new Set<ReviewChoiceRowValues>([
+    ...fixCut.kept,
+    ...stepBackCut.kept,
+  ]);
 
-  const roundRows = roundEntries.map((e): ReviewRoundRowValues => ({
-    run: e.run,
-    review: e.review,
-    round: e.round,
-    totalRounds: e.totalRounds,
-    wallMs: countOf([e.wallMs]),
-    lowerBound: e.lowerBound,
-    hostTurns: countOf([e.hostTurns]),
-    reviewerTurns: reviewerCountOf([e]),
-    accepted: countOf([e.accepted]),
-    rejected: countOf([e.rejected]),
-    recurring: countOf([e.recurring]),
-  }));
-
-  // The header counts of the Review health section, shared by its text and its JSON.
   const reviewHeader = {
     reviews: reviewKeys.size,
-    rounds: roundEntries.length,
-    hostTurns: countOf(roundEntries.map((e) => e.hostTurns)),
-    reviewerTurns: reviewerCountOf(roundEntries),
+    rounds: roundRows.length,
+    hostTurns: countOf(roundWorkloads.map((w) => w?.hostTurns)),
+    reviewerTurns: reviewerCountOf(roundWorkloads.map((w) => w ?? {})),
   };
 
   const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
@@ -878,9 +838,7 @@ export const sectionsOf = (
       yields: yieldEntries.slice(0, fold.yield).map((y) => y.value),
       yieldTotal,
       pastCap: pastCapCut.kept,
-      choices: choiceLines.flatMap((line) =>
-        keptChoices.has(line) ? [line.row] : []
-      ),
+      choices: choiceLines.filter((line) => keptChoices.has(line)),
     }),
     groundingValues: groundingCut.kept,
     platformValues: (fold: Fold): TokenPlatformRowValues[] =>

@@ -62,7 +62,8 @@ import {
   unreadableStep,
 } from "./review-resume.ts";
 import type { ReviewStep } from "./review-resume.ts";
-import { entriesOrEmpty, reviewRoot } from "./review-state.ts";
+import { reviewRoot } from "./review-state.ts";
+import { entriesOrEmpty } from "./stored-file.ts";
 import {
   currentRuntimeVerification,
   lateFixes,

@@ -18,18 +18,18 @@ import { isSlotOutcome } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isAlternativeFix } from "./records.ts";
-import type { ReviewRound, Stored } from "./review-state.ts";
+import type { ReviewRound } from "./review-state.ts";
 import {
   reviewDirectory,
   reviewSlotsDirectory,
-  entriesOrEmpty,
-  readStored,
   scanReviews,
   isRoundFile,
   reviewGenerationDirectory,
   isFindingsFile,
   slotRecord,
 } from "./review-state.ts";
+import { entriesOrEmpty, readStored } from "./stored-file.ts";
+import type { Stored } from "./stored-file.ts";
 
 /** One generation of a round: the subject hash its launches carry, its directory, and its slot outcomes. */
 export interface RoundGeneration {
@@ -163,7 +163,6 @@ export const modelName = (
   return first !== undefined && first.trim() !== "" ? first : "unavailable";
 };
 
-/** The round and generation that own a launch's subject. */
 export const placesOf = (rounds: readonly ReviewedRound[]) =>
   new Map(
     rounds.flatMap((round) =>

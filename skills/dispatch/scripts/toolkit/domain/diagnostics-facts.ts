@@ -66,10 +66,9 @@ import { SEVERITIES } from "./severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
-/** No counter of a report grows past this. */
 export const COUNTER_MAX = 1_000_000;
 
-export const PHASE_NAMES = [
+const PHASE_NAMES = [
   "plan",
   "plan review",
   "implementation",
@@ -186,7 +185,6 @@ const coverage: Gate<CoverageReason[]> = (raw) => {
 
 const USAGE_SOURCE = oneOf(["session", "stdout"] as const);
 
-/** The measured use of one launch. */
 const USAGE = {
   usage: optional(normalizeUsage),
   usageSource: optional(USAGE_SOURCE),
@@ -375,12 +373,7 @@ const reviewFacts = object({
   fixInduced: optional(positive),
 });
 
-export type ReviewFacts = Infer<typeof reviewFacts>;
-
-/**
- * Per-review fix-choice counts and step-back outcomes, built from ledger rulings alone.
- * `phase` is the review key `ReviewFacts` uses; `stepBacks` keeps ledger order, repeats included.
- */
+/** Built from ledger rulings alone; `stepBacks` keeps ledger order, repeats included. */
 const reviewChoiceFacts = refine(
   object({
     phase: phaseKey,
@@ -454,16 +447,6 @@ export type RoundWorkload = Infer<typeof roundWorkload>;
 
 // SECTION: Reviewer yield
 
-/** One launch of a reviewer row: usage and span, with the row's own platform, model and effort. */
-const yieldAttempt = refine(
-  object(USAGE),
-  ({ usageSource, ...attempt }, raw) => ({
-    ...attempt,
-    ...opt("usageSource", attempt.usage ? usageSource : undefined),
-    ...reportedModelsOf(raw, attempt.usage),
-  })
-);
-
 export type SeverityCounts = Record<(typeof SEVERITIES)[number], number>;
 
 const severityCounts: (raw: unknown) => SeverityCounts = orElse(
@@ -475,14 +458,13 @@ const severityCounts: (raw: unknown) => SeverityCounts = orElse(
   { MUST: 0, SHOULD: 0, CONSIDER: 0 }
 );
 
-/** A reviewer row: one platform, model and effort, with every launch it ran in the run's review rounds. A tool row has no model, effort or launch. */
+/** A reviewer row: one platform, model and effort. A tool row has no model or effort. */
 const yieldRow = refine(
   object({
     kind: oneOf(["platform", "native", "tool"] as const),
     platform: token,
     model: orElse(modelName, DASH),
     effort: orElse(token, null),
-    attempts: listOf(yieldAttempt),
     /** Review rounds in which the row gave a completed reply. */
     rounds: zero,
     /** Every finding in the row's own replies, by the severity that reviewer gave. */
@@ -512,7 +494,7 @@ const yieldIssue = object({
 
 export type YieldIssueFacts = Infer<typeof yieldIssue>;
 
-export interface YieldFacts {
+interface YieldFacts {
   rows: YieldRowFacts[];
   issues: YieldIssueFacts[];
 }
@@ -542,10 +524,24 @@ const reviewYield: Gate<YieldFacts> = refine(
   }
 );
 
-/** The run-independent identity of a reviewer row. */
 export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
 ) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");
+
+/** The reviewer row that a review launch counts under; `undefined` outside the review rounds and for one that never ran. */
+export const yieldRowOf = (i: InvocationFacts) => {
+  const native = i.surface === "native";
+
+  return i.reviewRound === undefined ||
+    !(native ? i.nativeState === "completed" : i.launched)
+    ? undefined
+    : {
+        kind: native ? ("native" as const) : ("platform" as const),
+        platform: i.platform,
+        model: i.model,
+        effort: i.effort ?? null,
+      };
+};
 
 // SECTION: Recovery
 
