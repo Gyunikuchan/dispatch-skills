@@ -16,28 +16,7 @@ Dispatch first grounds the objective, settles the spec, and you confirm its exac
    - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
    - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). An already-delivered run returns the recorded result; further changes need a new run. See [delivery and recovery](../toolkit.md#worktree-deliver).
 
-### Flow at a glance
-
-```mermaid
-flowchart TD
-    Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
-    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
-    Spec --> Scope{"Multi-increment?"}
-    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (unless config skips it)"]
-    Scope -->|No| Plan
-    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
-    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
-    Tasks --> Checks["✅ Plan checks"]
-    Checks --> Verify["🧪 Runtime verification<br/>(verifier lead)"]
-    Checks --> Review["⚡ Multi-platform code review"]
-    Verify --> Fixes["🛠️ One batch of accepted fixes"]
-    Review --> Fixes
-    Fixes --> SignOff["🔁 Review sign-off, then verification sign-off"]
-    SignOff --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
-    Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
-    Deliver -.->|Next increment| Plan
-    Deliver --> Handoff(["✅ Walkthrough"])
-```
+See the [flow diagram](../../README.md#what-happens-in-a-run) for the whole sequence.
 
 ## How to use it
 

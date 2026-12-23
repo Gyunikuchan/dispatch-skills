@@ -42,30 +42,23 @@ Outside `implement`, the host may assign workspace edits to utility workers or w
 
 A retained agent is continued only for an immediate follow-up in the stage it worked; a later stage or a late fix gets a fresh, short brief, while a verifier lead and a child orchestrator continue across stages. A new review round launches fresh reviewers, except that a confirmation-only round resumes each source reviewer's platform delegate session where it can ([await and continue](../templates/dispatch-rules.md#await-and-continue)).
 
-## What happens during implementation
-
-1. **Plan & tasks:** After spec settlement and scope grounding, the plan defines tasks with owned paths, prerequisites, criteria, and checks. Ready tasks run in isolated worktrees (concurrently up to `write-concurrency`, default `5`).
-2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence, lands accepted work with one call (`worktree land`), which lands the tasks in order. The agent passes `--no-check` to skip the plan checks there unless a task not yet launched depends on a landed one.
-3. **Verify & review:** Dispatch runs every plan check once on the integrated tree, then runtime verification and code review at the same time. Their accepted fixes land as one batch, review signs off first and verification second. A later fix that changes proved behaviour gets a targeted re-check. Last, each `review` criterion waits for your decision on the tree you judged; a later commit voids it. You can also waive one failing check by its exact command, which excuses it on every tree.
-4. **Recover safely:** Interruptions resume from retained handles without relaunching duplicate writers, and already-delivered sources return the recorded outcome.
-
 ## Session folder
 
 Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
-- **Top level:** `session.db` (manifest, ledger, tool-internal records and leases; see [Inspect a session database](troubleshooting.md#inspect-a-session-database)) and human deliverables (specs, designs, plans, walkthroughs, reports, and optional `diagnostics.md`).
+- **Top level:** `session.db` (tool records; see [Inspect a session database](troubleshooting.md#inspect-a-session-database)) and human deliverables (specs, designs, plans, walkthroughs, reports, and optional `diagnostics.md`).
 - **`.state/`:** Tool internals (prompts, logs, and `.state/evidence/` with `index.json`, the latest passing evidence per check command) and `.state/scratch/` for helper scripts, intermediate data, and backups.
 - **Continuity:** Continuing in the same chat reuses the session folder; design runs link separate increment sessions from the primary design session. On every host, each increment runs in a child orchestrator that gets the parent's model by the host's rule (Claude Code inherits model and effort; the other hosts set them explicitly, and Antigravity maps only `Model`); a child that cannot launch agents returns `blocked` and the parent runs that increment itself.
 
 ## What Dispatch verifies
 
-Dispatch records evidence for every plan criterion, cleans up redundant tests, verifies runtime behavior alongside code review, and runs final checks before reporting completion. Open decisions or failed checks are surfaced explicitly rather than marked complete.
+Dispatch records evidence for every plan criterion, runs the plan checks, then verifies runtime behavior alongside code review, and confirms that proof is current before delivery. Open decisions or failed checks are surfaced explicitly rather than marked complete.
 
-Internal task and integration commits stay in Dispatch's worktrees; final delivery lands the verified source as **one local commit** on your current branch (no push or PR; see [design delivery](implement.md#design-delivery) for increments). Review with `git show`, undo with `git revert`, or restore any file from `refs/dispatch/<id>/delivered-source` with `git restore --source=refs/dispatch/<id>/delivered-source -- <path>`.
+Internal commits stay in Dispatch's worktrees; you get **one local commit**, never pushed. [Implement](implement.md#what-happens) covers the steps, delivery checks, undo and [design increments](implement.md#design-delivery).
 
 ## Optional session diagnostics
 
-When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retrospective at each verb's final handoff (or `report complete`; a design report also covers each completed increment session) with a compact executive dashboard (`Summary` with the cost of cache rebuilds, `Findings` ranked by what is at stake, `Spend & Turns` with inline share bars and User/LLM/Tool turns, `Cost drivers` with one row per host or subagent and its cost by token class, and `Review health`, which lists rounds past the cap by cause), 4 collapsed `<details>` deep-dive sections, and estimated `~$` costs (using `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates)). Your host agent writes terse retro notes itself when friction happens, completes them at the final handoff and may use a research explorer when investigating logs or chat. A note that the report refuses is named in the command's `warning`, so the agent can repair it. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` (and in child orchestrator briefs) at session start and applies them as it works and at its final handoff; with diagnostics off, none of those bytes load. The report stays in the session folder and is never uploaded automatically.
+When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retrospective at each verb's final handoff (or `report complete`; a design report also covers each completed increment session) with a compact executive dashboard (`Summary` with the cost of cache rebuilds, `Findings` ranked by what is at stake, `Spend & Turns` with inline share bars and User/LLM/Tool turns, `Cost drivers` with one row per host or subagent and its cost by token class, and `Review health`, which lists rounds past the cap by cause), collapsed detail sections, and estimated `~$` costs (using `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates)). Your host agent writes terse retro notes itself when friction happens, completes them at the final handoff and may use a research explorer when investigating logs or chat. A note that the report refuses is named in the command's `warning`, so the agent can repair it. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` (and in child orchestrator briefs) at session start and applies them as it works and at its final handoff; with diagnostics off, none of those bytes load. The report stays in the session folder and is never uploaded automatically.
 
 <details>
 <summary>How token &amp; cost measurement works</summary>

@@ -10,7 +10,7 @@ Preserve the whole session folder when moving or recovering a run. Missing or co
 
 If no spec exists, your host agent writes one from your request and the discussion (for a review also the diff, with inferred requirements labelled). If several session specs exist, say which one you mean, or pass its path with `--spec`. Restore a missing governing file.
 
-An intent change preserves completed work and review history, and does not stop agents that are still writing. At `medium` and above, any required authoring approval must cover the new contents; approval of an earlier version is insufficient. Standalone code review rechecks against the new spec without adding an authoring approval gate.
+An intent change preserves completed work and review history, and does not stop agents that are still writing. Any required plan or design approval must cover the new contents; approval of an earlier version is insufficient. Standalone code review rechecks against the new spec without adding an authoring approval gate.
 
 | Work in progress | Next action after an intent change |
 | --- | --- |

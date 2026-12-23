@@ -40,14 +40,14 @@ flowchart TD
     Verify --> Fixes["🛠️ One batch of accepted fixes"]
     Review --> Fixes
     Fixes --> SignOff["🔁 Review sign-off, then verification sign-off"]
-    SignOff --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
+    SignOff --> Manual["✋ You decide review-only criteria<br/>(when the plan has any)"]
     Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
     Deliver -.->|Next increment| Plan
     Deliver --> Handoff(["✅ Walkthrough"])
 ```
 
 - `design` and `plan` stop once the reviewed artifact is approved.
-- `review` and `verify` run one stage on work that already exists, with no approval gate.
+- `review` and `verify` run one stage on work that already exists. Only a plan or design review waits for you, to confirm its spec.
 - With no verb, Dispatch first grounds the request with an explorer, then does what you asked, using subagents as needed. It may suggest a verb but starts one only when you name it.
 
 ## Try it

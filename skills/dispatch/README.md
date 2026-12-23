@@ -105,7 +105,7 @@ flowchart TD
 - **Review-only criteria:** checks the plan leaves to human judgement wait for your decision, asked last because a later commit voids it. To accept a command that still fails, you waive that one command by its exact text; the waiver excuses every later failure of it.
 - **Big decisions:** a change of intent, deleting existing code, or a risky check (for example one that touches an external service).
 
-Questions, `review` and `verify` skip the spec and plan approvals.
+Questions, code reviews and `verify` have no spec or plan approval. A plan or design review waits until you confirm the spec.
 
 ## What you get back
 

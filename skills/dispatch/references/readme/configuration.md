@@ -72,7 +72,7 @@ Each entry in a platform's `targets` list is a separate voice. A model array ins
 
 The optional `phases` setting controls how many independent targets review a change and how many review rounds they can take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round.
 
-The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample sets `low` to `0`. A repo that relied on the removed fixed `low` skip adds `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
+The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample skips it at `low` with `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 
 Start with the sample's defaults. Increase breadth or rounds when the work needs more scrutiny, and keep review settings proportional to the change.
 
@@ -230,7 +230,7 @@ Dispatch ignores a malformed entry (unknown key, missing `input` or `output`, ne
 <details>
 <summary>Advanced platform settings</summary>
 
-- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped. In a round that also has CLI reviewers, the host starts these native subagents first and the rerun then starts the CLI reviewers, so both run at the same time.
+- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped. Each of its level entries needs `effort`, because a native launch has no CLI default. In a round that also has CLI reviewers, the host starts these native subagents first and the rerun then starts the CLI reviewers, so both run at the same time.
 - OpenCode reads its selected native configuration, including `OPENCODE_CONFIG_DIR`; Dispatch does not copy inline settings into another platform's configuration.
 - Doctor reports configured writer models without launching writers; it does not establish native capacity.
 

@@ -2,33 +2,25 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-18
-- **Updated**: 2026-12-14
+- **Updated**: 2026-12-23
 - **Audience**: Maintainers
 
 ## Context
 
-Passing unverified delegate claims and routine coordination decisions to the user adds work and review fatigue. The orchestrator needs a clear boundary between factual adjudication and decisions that require user authority.
+Unverified delegate claims and routine coordination decisions add work and review fatigue for the user. The orchestrator needs a clear boundary between facts that it adjudicates and decisions that need user authority.
 
-One design invocation now delivers every increment through parent and child orchestrators, so per-increment plan approvals would stop the run at each increment, and deviation requests from a child need a ruling that is not a fault.
+One design invocation delivers every increment through parent and child orchestrators, so a plan approval per increment would stop the run at each one, and a child's deviation request needs a ruling.
 
 ## Decision
 
-Act as the user's executive deputy. Verify claims against governing intent and actual artifacts, resolve technical trade-offs within approved scope, and distill material decisions before escalation. Delegate findings are evidence to assess, not votes.
-
-Escalate material intent changes, new external dependencies or runtime prerequisites, discarded work and unresolved blockers under the [Decision Frame](../../skills/dispatch/references/decision-frame.md). Present the conflict, verified facts, a recommendation and the consequences of alternatives. Routine progress remains autonomous within approved scope.
-
-After approval the orchestrator decides in-scope calls and reports each ruling in chat, in its next user update, in Decision Frame form with a summary of changes. An outcome-preserving REQ deviation (smallest measured fix, reversible) is an orchestrator ruling recorded as `deviation:REQ-<n>` plus a Review Focus bullet, not a spec edit. A criterion that the plan's commands prove uses `Evidence: check`; one checkable from artifacts uses `Evidence: inspect` and completes by an orchestrator `inspection:<criterion>` ruling; `Evidence: review` and manual completion stay user-only for judgement only a person can make.
-
-User authorization records contain actual user words. Autonomous technical adjudication does not authorize invented approvals or changes to the user's intent.
-
-At design approval the user may approve all increments at once, recorded as `approval.data.allIncrements: true` on the design approval, with the user's quote. With that opt-in the parent appends each increment plan's approval tuple as `by: "orchestrator"` with `delegatedFrom` and the opt-in quote after reading the plan against its design increment; without it each plan still needs its own user tuple, except at a level whose `plan-review` targets entry is `0`, where the plan gate is skipped. See [approval](../../skills/dispatch/references/spec-stage.md#approval).
-
-The parent adjudicates every deviation from the design increment, whether raised by the child, found in the parent's plan read or accepted in review. A deviation request is not a fault. The parent accepts a deviation that keeps user intent and settled decisions, records it as a design edit in both sessions and reports it without blocking; declines with an in-scope route when the increment can be met without it; and takes to the user, before ruling or implementing, any change of intent or settled decision, any disagreement or uncertainty about intent or trade-offs, or any other [user gate](../../skills/dispatch/references/decision-frame.md#user-gate-boundaries). A deviation the parent and every reviewer miss is implemented; the toolkit checks paths, not behaviour. See [the design loop](../../skills/dispatch/references/verbs/design.md#implement-an-approved-design).
-
-No toolkit or parent check can stop a child from recording a user decision, since parent and child share one file system. The instruction is the control, as it is for the single orchestrator today: the child never asks the user and never appends a `by: "user"` or approval record. The increment session lands its own caller commit through `worktree deliver`; plan approval authorises it and the all-increments opt-in covers plan approval only. A child that ignores the first rule is visible in the final report and the Git log.
-
-Scripts are a spine, not a cage: add a check only when it prevents a likely, costly fault that instructions and review cannot; prefer trusting an instructed agent over guarding against it. A check warns and lets the agent decide, blocking only to protect a user gate or prevent loss of work. The plan path rule warns `outside-increment` for a plan pinned through `Parent:` and blocks as `design-traceability` for a plan bound to its design in the ledger. Delivery refuses `commit-differs` when a hook changed the landed commit, because that content was not checked; hook edits outside the delivered paths stay and are not detected.
+- **Deputy boundary:** The orchestrator acts as the user's executive deputy. It verifies claims against governing intent and actual artifacts, resolves technical trade-offs within approved scope and escalates material decisions. Delegate findings are evidence to assess, not votes. The [Decision Frame](../../skills/dispatch/references/decision-frame.md) owns the escalation form and the [user gates](../../skills/dispatch/references/decision-frame.md#user-gate-boundaries).
+- **Authorization is the user's words:** Autonomous adjudication never authorizes an invented approval or a change to user intent.
+- **Deviation ruling:** A REQ deviation that keeps the stated outcome, is the smallest measured fix and is reversible is an orchestrator ruling, not a spec edit and not a user gate ([user gates](../../skills/dispatch/references/decision-frame.md#user-gate-boundaries)).
+- **All-increments opt-in:** At design approval the user may approve all increment plans at once ([approval](../../skills/dispatch/references/spec-stage.md#approval)). The trade: the per-increment plan gates give way to parent adjudication, with accepted deviations reported without blocking. The opt-in covers plan approval only.
+- **Parent adjudicates deviations:** A deviation from the design increment is not a fault, and the parent rules on it ([design loop](../../skills/dispatch/references/verbs/design.md#implement-an-approved-design)). A deviation that the parent and every reviewer miss is implemented, because the toolkit checks paths, not behaviour.
+- **The instruction is the control:** No toolkit or parent check can stop a child from recording a user decision, because parent and child share one file system. The child is instructed never to ask the user and never to append a `by: "user"` or approval record. A child that asks the user is visible in the final report and the Git log.
+- **Scripts are a spine, not a cage:** Add a check only when it prevents a likely, costly fault that instructions and review cannot; prefer trust in an instructed agent. A check warns and lets the agent decide, and blocks only to protect a user gate or to prevent loss of work. For example, a plan path outside its increment warns for a plan pinned through `Parent:` and blocks for a plan bound to its design. Delivery refuses `commit-differs` when a hook changes the landed commit, because that content was not checked; hook edits outside the delivered paths stay undetected.
 
 ## Consequences
 
-The user receives fewer routine questions and better evidence for material choices. The orchestrator carries the cost of investigation and adjudication. The Decision Frame owns the operational escalation contract; removed engine frames and await names no longer define this role. The opt-in trades per-increment gates for parent adjudication with unblocked reporting of accepted deviations.
+The user gets fewer routine questions and better evidence for material choices. The orchestrator carries the cost of investigation and adjudication.

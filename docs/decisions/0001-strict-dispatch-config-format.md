@@ -2,28 +2,26 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-24
-- **Updated**: 2026-12-03
+- **Updated**: 2026-12-23
 - **Audience**: Maintainers
 
 ## Context
 
-Permissive configuration shapes (flat `model`/`effort` fields, bare provider arrays, and nested sandbox flags) made it ambiguous whether an array meant independent review voices or model fallbacks within one voice, and forced `effort` onto models that reject it.
+Permissive configuration shapes (flat `model`/`effort` fields, bare provider arrays, nested sandbox flags) leave it unclear whether an array means independent review voices or model fallbacks within one voice, and they force `effort` onto models that reject it.
 
 ## Decision
 
-Use one strict schema validated by `doctor run` (with `--probe` for live readiness and sandbox capability), pointing invalid shapes to `config.sample.jsonc`:
+Use one strict schema. `doctor run` validates it (`--probe` adds live readiness and sandbox capability) and points an invalid shape to `config.sample.jsonc`. The [configuration guide](../../skills/dispatch/references/readme/configuration.md) owns the tables, keys, level resolution and pins. Capability-tier names follow [ADR 0015](0015-subagent-routing-and-dispatch-rules.md).
 
-- **Root tables:** `reasoning`, `coding`, `utility` (with a required `context-limit`), `phases`, and optional `diagnostics`, `write-concurrency`, and `pricing`. Capability-tier naming follows [ADR 0015](0015-subagent-routing-and-dispatch-rules.md).
-- **Reasoning providers and models (`reasoning`):**
-  - Each provider is `{ sandbox?, targets: [...] }`. `targets` is a non-empty array of sparse level maps, one per independent voice with positional identity `<provider>[<index>]`. Provider declaration order, then target order, determines counts, `all`, reserves, completion, and review affinity ([review rules](../../skills/dispatch/references/review-rules.md#rejections-and-confirmation)). `only` selects providers, not individual targets; structurally identical targets are rejected.
-  - Sparse level maps draw keys from `low`, `medium`, `high`, `xhigh`, and `max`, resolving to the exact level, else nearest lower, else lowest higher. Each entry allows only `{ model, effort? }` and stands alone so an inherited `effort` cannot leak into a model that rejects it.
-  - `model` is a nonblank string or ordered non-empty array of distinct aliases that cascade _within one voice_ across failures (including auth and quota). The next alias resumes the failed alias's session when one exists, also after a resumed launch that throws (`launch-error`); a mode change or reserve starts fresh. Optional `effort` is a nonblank provider-defined string; omitting it passes no effort flag (`null` or blank is rejected). CLI `--model`/`--effort` overrides still apply per run.
-- **Sandbox and coding tier:**
-  - `sandbox` lives on the provider wrapper, defaults to `true`, and is accepted for Claude, Copilot, OpenCode (Bubblewrap), and Codex, not `agy`. With `sandbox: true`, a provider that cannot activate its sandbox fails the slot as `sandbox-unsupported` and cascades to reserves rather than running unsandboxed ([delegate runner](../../skills/dispatch/scripts/platforms/runner.ts)); running unsandboxed requires explicit `sandbox: false`. Delegates run read-write and auto-approved, so `sandbox` is their optional OS containment (for Codex, `true` limits writes to the workspace).
-  - `coding` uses a bare level map without `targets` or `sandbox` because native writers need workspace writes and do not represent multiple review voices.
-- **Review policy (`phases`):**
-  - Accepts `plan-review` and `code-review` only. Design reviews keep distinct `design-review` records and identities while sharing `plan-review` target counts, rounds, and provider allowlists under [ADR 0005](0005-review-rounds-policy.md).
+- **An array has one meaning:** A `model` array inside one target is a fallback list for that one voice. Each entry of `targets` is a separate voice. Structurally identical targets are rejected.
+- **A failed model cascades to the next one of its voice:** Auth and quota failures cascade too, because models hold independent quotas. The next model resumes the failed one's session when one exists, so its work is kept; a mode change or a reserve starts fresh.
+- **Voice identity is positional:** A target is `<provider>[<index>]`. Provider declaration order, then target order, determines counts, `all`, reserves, completion and review affinity ([review rules](../../skills/dispatch/references/review-rules.md#rejections-and-confirmation)). `only` and platform pins select providers, not single targets.
+- **Each level entry stands alone:** An entry never inherits a field from another level, so an inherited `effort` cannot reach a model that rejects it. An omitted `effort` passes no effort flag; a `null` or blank value is rejected.
+- **Native-only providers:** A `reasoning` provider also accepts `nativeSubagentsOnly` (a boolean). When it is `true`, each level entry needs `effort`, because a native subagent launch has no CLI default effort.
+- **The sandbox fails closed:** `sandbox` sits on the provider wrapper, defaults to `true` and is rejected for a platform without a sandbox mode. A provider that cannot activate its sandbox fails the slot as `sandbox-unsupported` and cascades to reserves. It never runs unsandboxed without an explicit `sandbox: false`, because delegates run read-write and auto-approved and the sandbox is their only OS containment.
+- **The coding tier is a bare level map:** `coding` has no `targets` or `sandbox`, because native writers need workspace writes and are not several review voices.
+- **Two review policies:** `phases` accepts only `plan-review` and `code-review`. Design reviews keep their own records and identities and share the `plan-review` policy ([ADR 0005](0005-review-rounds-policy.md)).
 
 ## Consequences
 
-Validation, selection, retries, sandbox reporting, and `doctor` output enforce one unambiguous shape. Hosts where a provider cannot sandbox (e.g., Claude on native Windows or OpenCode without Linux Bubblewrap) require explicit `sandbox: false`.
+Validation, selection, retries, sandbox reports and `doctor` output enforce one unambiguous shape. A host where a provider cannot sandbox (for example Claude on native Windows, or OpenCode without Linux Bubblewrap) needs an explicit `sandbox: false`.

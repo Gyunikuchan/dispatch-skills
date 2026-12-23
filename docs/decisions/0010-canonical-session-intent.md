@@ -2,7 +2,8 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-16
-- **Updated**: 2026-12-03
+- **Updated**: 2026-12-23
+- **Absorbs**: ADR 0024 (fail-closed lint and traceability)
 - **Audience**: Maintainers
 
 ## Context
@@ -29,10 +30,22 @@ Governing documents follow a strict hierarchy where each downstream layer cites 
 ### Identity, approval, and readers
 
 - **Canonical hashing:** Artifact identity uses the formatting-tolerant canonical SHA-256 hash from [`lint run`](../../skills/dispatch/references/toolkit.md#lint-run) (excluding generated `Review Findings & Resolutions` sections).
-- **Settlement and approval:** Settle governing intent before `design`, `plan`, `implement`, or `review` (the base layer and `delegate run` need no spec). Confirm new-spec intent at every level before planning. At `medium` and above, implementation requires a user-quoted approval tuple binding spec, plan, and optional design hashes ([spec operation](../../skills/dispatch/references/spec-stage.md)).
+- **Settlement and approval:** Settle governing intent before `design`, `plan`, `implement`, or `review` (the base layer and `delegate run` need no spec). Confirm new-spec intent at every level before planning. At every level whose `plan-review` targets entry is not `0`, implementation requires a user-quoted approval tuple binding spec, plan, and optional design hashes ([spec operation](../../skills/dispatch/references/spec-stage.md)).
 - **Readers and review:** Authors and reviewers read the full governing spec so material decisions are never lost to summarization; writers read a small spec whole and a larger one in the sections their brief names, plus shared plan context and their assigned task ([ADR 0009](0009-quality-bar-and-context-packs.md), [review rules](../../skills/dispatch/references/review-rules.md#adjudicate), [ADR 0005](0005-review-rounds-policy.md)).
 - **In-place revision:** Edit canonical artifacts in place and append a ledger `edit` record ([toolkit](../../skills/dispatch/references/toolkit.md#edit)). Non-intent edits extend an approved chain; intent edits require a recorded user quote, a new spec `confirm`, and a new approval tuple where applicable ([revision protocol](../../skills/dispatch/references/spec-stage.md#revision-protocol)).
 
+### Fail-closed lint and traceability
+
+Why: reviewers must not launch on broken artifacts, because a multi-reviewer round is spent on an artifact that cannot pass lint. [`lint run`](../../skills/dispatch/references/toolkit.md#lint-run) owns the codes.
+
+- **Structural design defects refuse.** A structural defect in a design is an error, not a warning.
+- **A design cites every governing REQ.**
+- **A design-bound plan is checked against its increment only.** It answers for the REQs, paths and contracts of that increment, not for the whole spec.
+- **Citations must resolve.** An invalid repo-relative `path:line` or `path:start-end` in governed prose fails `lint run` and `review run`.
+- **`review run` refuses `lint-errors` before it takes a snapshot.**
+
+Rejected: warning-only traceability at `review run` (it burns multi-reviewer rounds on broken artifacts).
+
 ## Consequences
 
-Deliverables and evidence stay recoverable in one workspace session, and intent remains durable and hash-bound across layers withoutupstream hash churn during tactical edits. Full-spec reads and explicit ID tracing trade reading tokens for shared authority.
+Deliverables and evidence stay recoverable in one workspace session, and intent remains durable and hash-bound across layers without upstream hash churn during tactical edits. Full-spec reads and explicit ID tracing trade reading tokens for shared authority.
