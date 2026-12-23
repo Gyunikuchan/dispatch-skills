@@ -12,7 +12,6 @@ import {
   each,
   prepared,
   callerCommit,
-  deliver,
   refused,
   hook,
   resolveInIntegration,
@@ -21,6 +20,7 @@ import {
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
 import type { Repo } from "./helpers/sync-fixture.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 // Plan variants: generated outputs that nobody edits by hand, and criteria that only a person settles.
 const generatedSource = FILE_PLAN.replace(

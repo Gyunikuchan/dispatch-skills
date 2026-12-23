@@ -41,13 +41,9 @@ const candidate = async (
   }
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
-  const submitted = await r.run(
-    ["worktree", "land", task],
-    undefined,
-    true,
-    undefined,
-    { handler: taskStep(submit) }
-  );
+  const submitted = await r.run(["worktree", "land", task], undefined, {
+    handler: taskStep(submit),
+  });
 
   assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
@@ -68,8 +64,6 @@ const integrateStep = async (
       ...(ackStale === undefined ? [] : ["--ack-stale", ackStale]),
     ],
     hook,
-    true,
-    undefined,
     { handler: taskStep(integrate) }
   );
 

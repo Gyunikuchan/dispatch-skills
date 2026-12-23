@@ -119,8 +119,7 @@ const nativeBesideCli = async () => {
         "low",
       ],
       undefined,
-      true,
-      countingRun
+      { run: countingRun }
     );
 
     return {

@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 
 import { caller, prepared, rows } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
-import { DELIVER } from "./helpers/toolkit-repo.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 const integrate = async (r: Repo, mode: string) => {
   const from = r.git(["rev-parse", "HEAD"]);
@@ -93,7 +93,7 @@ const refuses = async (r: Repo, mode: string) => {
 
   const before = caller(r);
 
-  const result = await r.run(DELIVER, (p) => {
+  const result = await deliver(r, (p) => {
     if (p !== "deliver:before-apply") {
       return;
     }

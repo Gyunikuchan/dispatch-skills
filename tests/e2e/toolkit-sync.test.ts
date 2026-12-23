@@ -13,11 +13,11 @@ import {
   tree,
   callerCommit,
   callerState,
-  deliver,
   refused,
   parentsOf,
   checked,
 } from "./helpers/sync-fixture.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("caller sync into integration", () => {
   it("merges a new caller commit into integration, leaves the caller unchanged and lands on the new base", async () => {

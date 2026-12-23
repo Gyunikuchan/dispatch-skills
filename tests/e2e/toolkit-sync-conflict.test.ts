@@ -16,7 +16,6 @@ import {
   integrationHead,
   callerCommit,
   callerState,
-  deliver,
   refused,
   stopAt,
   hook,
@@ -27,6 +26,7 @@ import {
   checked,
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 const conflicted = async () => {
   const r = await prepared();
@@ -61,13 +61,9 @@ describe("sync conflict in integration", { concurrency: true }, () => {
       });
 
       // Integration-writing actions wait for the sync.
-      const integrated = await r.run(
-        ["worktree", "land", "T1"],
-        undefined,
-        true,
-        r.deps.run,
-        { handler: taskStep(integrate) }
-      );
+      const integrated = await r.run(["worktree", "land", "T1"], undefined, {
+        handler: taskStep(integrate),
+      });
 
       const committed = await r.run(["worktree", "commit", "--reason", "x"]);
 

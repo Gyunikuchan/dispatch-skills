@@ -23,7 +23,7 @@ import {
   rows,
 } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery and cleanup", () => {
   it("delivery lands the verified tree as one caller commit and retains the source ref", async () => {
@@ -42,7 +42,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(DELIVER);
+      const first = await deliver(r);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
@@ -118,7 +118,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const recorded = foldLedger(r.session).records.length;
 
-      const again = await r.run(DELIVER);
+      const again = await deliver(r);
 
       assert.equal(again.exit, 0);
 
@@ -182,7 +182,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(DELIVER);
+      const first = await deliver(r);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
@@ -205,7 +205,7 @@ describe("toolkit delivery and cleanup", () => {
         true
       );
 
-      const repeat = await r.run(DELIVER);
+      const repeat = await deliver(r);
 
       assert.equal(narrow(repeat.value, deliverGuard).committed, false);
       assert.equal(rows(r, "delivered").length, 1);
@@ -242,7 +242,7 @@ describe("toolkit delivery and cleanup", () => {
         }
 
         if (mode === "changed-completed") {
-          const delivered = await r.run(DELIVER);
+          const delivered = await deliver(r);
 
           assert.equal(delivered.exit, 0);
           fs.writeFileSync(path.join(r.integration, "src/file.ts"), "later");
@@ -261,7 +261,7 @@ describe("toolkit delivery and cleanup", () => {
 
         const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
 
-        const retry = await r.run(DELIVER);
+        const retry = await deliver(r);
 
         assert.equal(retry.exit, 4, mode + JSON.stringify(retry));
         assert.equal(retry.output.reason, "recovery-blocked");
@@ -335,7 +335,7 @@ describe("deliver coverage gate", () => {
     const { r } = await prepared();
 
     try {
-      const crash = await r.run(DELIVER, (p) => {
+      const crash = await deliver(r, (p) => {
         if (p === "deliver:after-started") {
           throw new Error("injected");
         }
@@ -365,7 +365,7 @@ describe("deliver coverage gate", () => {
         r.deps
       );
 
-      const retry = await r.run(DELIVER);
+      const retry = await deliver(r);
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
       assert.equal(narrow(retry.value, deliverGuard).committed, true);

@@ -12,14 +12,13 @@ import {
   each,
   head,
   tree,
-  deliver,
   refused,
   resolveInIntegration,
   checked,
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
 import type { Repo } from "./helpers/sync-fixture.ts";
-import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const parallelPlan = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",

@@ -112,7 +112,7 @@ const submitOnly = async (
   f: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "run">,
   task = "T1"
 ) =>
-  await f.run(["worktree", "land", task], undefined, true, undefined, {
+  await f.run(["worktree", "land", task], undefined, {
     handler: taskStep(submit),
   });
 

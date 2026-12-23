@@ -16,7 +16,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { snapshot } from "./repo-snapshot.ts";
-import { DELIVER, toolkitRepo } from "./toolkit-repo.ts";
+import { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -124,11 +124,6 @@ export const callerState = (r: Pick<Repo, "git">) => ({
   status: r.git(["status", "--porcelain", "--untracked-files=all"]),
   diff: r.git(["diff"]),
 });
-
-export const deliver = async (
-  r: Pick<Repo, "run">,
-  hook?: Parameters<Repo["run"]>[1]
-) => await r.run(DELIVER, hook);
 
 export const refused = (
   result: { exit: number; output: { reason: string | undefined } },

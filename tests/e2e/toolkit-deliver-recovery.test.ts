@@ -15,7 +15,7 @@ import {
   ref,
   rows,
 } from "./helpers/deliver-fixture.ts";
-import { DELIVER } from "./helpers/toolkit-repo.ts";
+import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery recovery", () => {
   it("delivery recovery resumes every durable boundary to one caller commit", async () => {
@@ -36,7 +36,7 @@ describe("toolkit delivery recovery", () => {
 
           const beforeRetry = caller(r);
 
-          const crash = await r.run(DELIVER, (p) => {
+          const crash = await deliver(r, (p) => {
             if (p === `deliver:${boundary}`) {
               fired += 1;
 
@@ -66,7 +66,7 @@ describe("toolkit delivery recovery", () => {
 
             const before = caller(r);
 
-            const refusedDelivery = await r.run(DELIVER);
+            const refusedDelivery = await deliver(r);
 
             assert.equal(
               refusedDelivery.exit,
@@ -87,7 +87,7 @@ describe("toolkit delivery recovery", () => {
             fs.writeFileSync(path.join(r.root, "src/file.ts"), "final\n");
           }
 
-          const retry = await r.run(DELIVER);
+          const retry = await deliver(r);
 
           assert.equal(retry.exit, 0, boundary + JSON.stringify(retry));
           assert.equal(narrow(retry.value, deliverGuard).committed, true);
@@ -104,7 +104,7 @@ describe("toolkit delivery recovery", () => {
           assert.equal(rows(r, "delivered").length, 1);
           assert.equal(rows(r, "committed").length, 1);
 
-          const repeat = await r.run(DELIVER);
+          const repeat = await deliver(r);
 
           assert.equal(narrow(repeat.value, deliverGuard).committed, false);
           assert.equal(rows(r, "delivered").length, 1);

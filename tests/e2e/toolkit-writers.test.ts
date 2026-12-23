@@ -19,7 +19,7 @@ const submitStep = async (
   r: Awaited<ReturnType<typeof toolkitRepo>>,
   hook?: CliDeps["hook"]
 ) =>
-  await r.run(["worktree", "land", "T1"], hook, true, undefined, {
+  await r.run(["worktree", "land", "T1"], hook, {
     handler: taskStep(submit),
   });
 

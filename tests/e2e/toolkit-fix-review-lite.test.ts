@@ -24,7 +24,7 @@ import {
 } from "../helpers/guards.ts";
 import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -206,8 +206,6 @@ const callerCommit = (r: Repo, files: Record<string, string>) => {
 
   return r.git(["rev-parse", "HEAD"]);
 };
-
-const deliver = async (r: Repo) => await r.run(DELIVER);
 
 const expectRefusal = (
   result: { exit: number; output: { reason?: string | undefined } },

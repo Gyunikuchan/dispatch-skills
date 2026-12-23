@@ -21,7 +21,10 @@ import { toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export type Session = Pick<Repo, "session" | "run" | "level">;
+export type Session = Pick<
+  Repo,
+  "session" | "run" | "level" | "seedDeliverable"
+>;
 
 export const createdGuard = withFields({
   path: text,
@@ -237,9 +240,13 @@ export const message = (r: Pick<Repo, "session">) => {
 
 /** Delivers with a commit message file; `hook` fires at the named delivery points. */
 export const deliverCommit = async (
-  r: Pick<Session, "session" | "run">,
+  r: Pick<Session, "session" | "run" | "seedDeliverable">,
   hook?: Parameters<Repo["run"]>[1]
-) => await r.run(["worktree", "deliver", "--commit", message(r)], hook);
+) => {
+  await r.seedDeliverable();
+
+  return await r.run(["worktree", "deliver", "--commit", message(r)], hook);
+};
 
 export const gitHook = (r: Repo, name: string, body: string) => {
   fs.writeFileSync(

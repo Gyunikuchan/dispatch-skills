@@ -9,14 +9,13 @@ import {
   integrationHead,
   tree,
   callerCommit,
-  deliver,
   refused,
   stopAt,
   resolveInIntegration,
   checked,
   noteSyncReview,
 } from "./helpers/sync-fixture.ts";
-import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
+import { deliver, ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
 describe("stale caller write through a sync", () => {
   it("leaves a stale uncommitted write in the caller through a conflicting sync and withdraws it only when landing", async () => {

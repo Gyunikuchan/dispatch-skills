@@ -71,6 +71,16 @@ export const DELIVER = [
   "deliver the increment",
 ];
 
+/** Delivers after seeding what the test did not record itself; `hook` fires at the named delivery points. */
+export const deliver = async (
+  r: Pick<ToolkitRepo, "run" | "seedDeliverable">,
+  hook?: CliDeps["hook"]
+) => {
+  await r.seedDeliverable();
+
+  return await r.run(DELIVER, hook);
+};
+
 /** Initializes a Git repository on branch main with a fixed identity and no line-ending conversion; a `message` commits `files`. */
 export const initRepo = (
   dir: string,
@@ -255,7 +265,7 @@ const repoAt = async (root: string, bind: boolean) => {
         deps
       );
 
-    // Delivery needs a completed review of the integration; a test that saved no round gets a clean one at HEAD.
+    // A test that saved no integration round gets a clean one at HEAD.
     const seedReviewed = () => {
       const fold = foldLedger(target);
       const reviews = path.join(target, ".state/reviews/code-integration");
@@ -280,7 +290,6 @@ const repoAt = async (root: string, bind: boolean) => {
       }
     };
 
-    // Delivery needs a current verification outcome; tests that drive the CLI directly seed it here.
     const seedProof = async () => {
       const fold = foldLedger(target);
 
@@ -319,7 +328,7 @@ const repoAt = async (root: string, bind: boolean) => {
       }
     };
 
-    // Delivery needs current check evidence on the integration tree; a test that ran no check gets it at the first delivery of a session, so a later tree move still needs its own check.
+    // Seeded once per session, so a later tree move still needs its own check.
     let evidenceSeeded = false;
 
     const seedEvidence = async () => {
@@ -342,32 +351,22 @@ const repoAt = async (root: string, bind: boolean) => {
       });
     };
 
-    const seedVerified = async () => {
+    /** Records what `worktree deliver` needs and the test did not record: a review round, check evidence and a verification outcome. */
+    const seedDeliverable = async () => {
       seedReviewed();
+      await seedEvidence();
       await seedProof();
     };
 
     const run = async (
       args: string[],
       hook?: CliDeps["hook"],
-      seedVerification = true,
-      gitRun = deps.run,
       overrides: Partial<StubDeps> = {}
     ) => {
-      if (args[0] === "worktree" && args[1] === "deliver") {
-        seedReviewed();
-
-        if (seedVerification) {
-          await seedEvidence();
-          await seedProof();
-        }
-      }
-
       const lines: string[] = [];
 
       const exit = await mainWith([...withHost(args), "--session", target], {
         ...deps,
-        run: gitRun,
         stdout: (line) => {
           lines.push(line);
         },
@@ -450,7 +449,7 @@ const repoAt = async (root: string, bind: boolean) => {
     return {
       session: target,
       run,
-      seedVerified,
+      seedDeliverable,
       spawned,
       concurrent,
       publish,

@@ -8,7 +8,7 @@ import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger-appe
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { snapshot } from "./helpers/repo-snapshot.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -61,8 +61,6 @@ const callerCommit = (r: Repo, files: Record<string, string>) => {
 
   return r.git(["rev-parse", "HEAD"]);
 };
-
-const deliver = async (r: Repo) => await r.run(DELIVER);
 
 const expectRefusal = (
   result: { exit: number; output: { reason?: string | undefined } },
