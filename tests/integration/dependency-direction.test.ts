@@ -21,7 +21,7 @@ type Layer = "dispatch" | "policy" | "platforms" | "lib" | "toolkit";
 // Design § Layers: anything not listed is forbidden (which also rules out cycles).
 type LayerRules = { readonly [K in Layer]: readonly Layer[] };
 
-export const ALLOWED: LayerRules = {
+const ALLOWED: LayerRules = {
   dispatch: ["lib", "platforms", "policy", "toolkit"],
   policy: [],
   platforms: ["lib"],
@@ -76,7 +76,7 @@ const layerOf = (file: string) => {
 };
 
 // eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
-export const checkDependencies = (files: FileTable) => {
+const checkDependencies = (files: FileTable) => {
   const errors: string[] = [];
 
   for (const { path: file, text } of files) {

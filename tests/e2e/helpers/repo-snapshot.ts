@@ -131,7 +131,7 @@ const rewrite = (file: string, data: Buffer) => {
  * worktree links, result files and session databases. Throws when a file or database cell still names the old root, so
  * a copy never acts on the template.
  */
-export const restoreRepo = (dir: string, forms: readonly string[]) => {
+const restoreRepo = (dir: string, forms: readonly string[]) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
 
   fs.cpSync(dir, root, { recursive: true, verbatimSymlinks: true });

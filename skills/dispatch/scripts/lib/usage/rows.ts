@@ -122,7 +122,7 @@ export const LIMITED_RESPONSE_BASES: ReadonlySet<string> = new Set(
   PLATFORMS.filter(hasLimitedResponses).map(responseBasis)
 );
 
-export type ResponseStage = (typeof RESPONSE_STAGES)[number];
+type ResponseStage = (typeof RESPONSE_STAGES)[number];
 
 export type ResponseCoverage = (typeof RESPONSE_COVERAGES)[number];
 
@@ -201,7 +201,7 @@ export const COVERAGE_REASONS = [
 
 export type CoverageReason = (typeof COVERAGE_REASONS)[number];
 
-export type UsageSource = "session" | "stdout";
+type UsageSource = "session" | "stdout";
 
 export interface HostResponseAggregate {
   stage: ResponseStage;

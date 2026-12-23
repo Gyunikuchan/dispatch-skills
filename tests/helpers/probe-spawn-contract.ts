@@ -16,7 +16,7 @@ export interface ProbeProgram {
   missing?: true;
 }
 
-export interface ProbeObservation {
+interface ProbeObservation {
   exit: number | null;
   stdout: string;
   stderrBytes: number;
@@ -25,7 +25,7 @@ export interface ProbeObservation {
   errorCode: string | undefined;
 }
 
-export interface ProbeScenario {
+interface ProbeScenario {
   name: string;
   program: ProbeProgram;
   timeoutMs: number;
@@ -44,7 +44,7 @@ const base: ProbeObservation = {
   errorCode: undefined,
 };
 
-export const PROBE_SCENARIOS: readonly ProbeScenario[] = [
+const PROBE_SCENARIOS: readonly ProbeScenario[] = [
   {
     name: "returns the exit code and both streams",
     program: { stdout: "v1\n", stderr: "warn", exit: 4 },

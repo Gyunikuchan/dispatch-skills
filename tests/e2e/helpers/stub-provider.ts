@@ -11,7 +11,7 @@ export interface Scenario {
   responses: unknown[];
 }
 
-export interface StubLaunch {
+interface StubLaunch {
   index: number;
   pid: number;
   prompt: string;

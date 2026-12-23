@@ -4,10 +4,10 @@ import { test } from "node:test";
 import { scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
-export const GOLDEN_DIR = "tests/fixtures/brief-golden/";
+const GOLDEN_DIR = "tests/fixtures/brief-golden/";
 
 /** Snapshots, golden files, and expected-output `.md` fixtures live only in the brief golden dir. */
-export const checkSnapshots = (files: FileTable) => {
+const checkSnapshots = (files: FileTable) => {
   const errors: string[] = [];
 
   for (const { path: file } of files) {

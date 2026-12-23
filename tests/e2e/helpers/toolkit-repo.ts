@@ -676,7 +676,7 @@ export type ToolkitRepo = Awaited<ReturnType<typeof repoAt>>;
 export const openRepo = async (root: string) => await repoAt(root, false);
 
 /** Records one passing evidence row per automated criterion for the integration head tree, as a clean `check run` there leaves it. */
-export const recordPassingChecks = async (r: {
+const recordPassingChecks = async (r: {
   session: string;
   deps: CliDeps;
   integration: string;

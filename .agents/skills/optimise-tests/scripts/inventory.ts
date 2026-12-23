@@ -18,12 +18,12 @@ const COVERAGE_INCLUDE = [
   ".agents/skills/**/scripts/**",
 ] as const;
 
-export const SLOW_TEST_MS = 100;
-export const DENSE_FILE_TEST_THRESHOLD = 15;
+const SLOW_TEST_MS = 100;
+const DENSE_FILE_TEST_THRESHOLD = 15;
 
 const SLOW_TEST_LIMIT = 20;
 
-export interface TestEntry {
+interface TestEntry {
   name: string;
   durationMs: number;
   line: number;
@@ -43,40 +43,40 @@ export interface Failure {
   line: number;
 }
 
-export interface DuplicateTitle {
+interface DuplicateTitle {
   name: string;
   files: { path: string; line: number }[];
 }
 
-export interface SharedImports {
+interface SharedImports {
   imports: string[];
   files: string[];
 }
 
-export interface MergeCluster {
+interface MergeCluster {
   file: string;
   prefix: string;
   tests: { name: string; line: number }[];
 }
 
-export interface BudgetOverrun {
+interface BudgetOverrun {
   path: string;
   durationMs: number;
 }
 
-export interface DenseFile {
+interface DenseFile {
   path: string;
   testCount: number;
 }
 
-export interface SlowTest {
+interface SlowTest {
   file: string;
   name: string;
   line: number;
   durationMs: number;
 }
 
-export interface Candidates {
+interface Candidates {
   duplicateTitles: DuplicateTitle[];
   sharedImports: SharedImports[];
   mergeClusters: MergeCluster[];
@@ -321,7 +321,7 @@ const IMPORT_RE =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](?<specifier>[^'"]+)['"]/gu;
 
 /** Extracts production modules a test imports: relative specifiers resolving outside `tests/`. */
-export const productionImports = (file: string, text: string) => {
+const productionImports = (file: string, text: string) => {
   const found = new Set<string>();
 
   for (const match of text.matchAll(IMPORT_RE)) {

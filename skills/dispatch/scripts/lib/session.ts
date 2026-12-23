@@ -57,7 +57,7 @@ const waitForClaim = (
 };
 
 /** Names the files of the retired session layout; only the legacy check reads them. */
-export const MANIFEST = "manifest.json";
+const MANIFEST = "manifest.json";
 const LEDGER_FILE = "ledger.jsonl";
 export const SESSION_ROOT = ".scratch/dispatch-skills";
 export const CLAIM_WAIT_MS = 5000;

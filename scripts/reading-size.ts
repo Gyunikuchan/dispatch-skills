@@ -15,7 +15,7 @@ export const VERBS = [
 export type Verb = (typeof VERBS)[number];
 
 /** What the text of `SKILL.md` and a guide does not state about the reads of a normal run. */
-export interface VerbReads {
+interface VerbReads {
   /** `SKILL.md` links that every normal run of the verb follows. */
   skill: readonly string[];
   /** Per conditional guide link, the phrase that states its condition where no pattern of `requiredLinks` reads it. */
