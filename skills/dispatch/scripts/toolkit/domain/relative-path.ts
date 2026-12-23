@@ -55,12 +55,35 @@ export const isPlainPath = (file: string) =>
   !/[\\:\0]/u.test(file) &&
   !file.split("/").some((segment) => !segment.trim() || segment === "..");
 
-/** A `path:line` or `path:start-end` reference; the path is everything before the last `:<line>`. */
-export const LINE_REF = /^(?<cap1>.+):(?<cap2>\d+)(?:-(?<cap3>\d+))?$/u;
+interface LineRef {
+  path: string;
+  start: number;
+  end: number;
+}
+
+/** A cited file, with its lines or whole. */
+export type FileRef = LineRef | { path: string; start: null; end: null };
+
+const LINE_REF = /^(?<cap1>.+):L?(?<cap2>\d+)(?:-L?(?<cap3>\d+))?$/u;
+
+/** Parses `path:line` or `path:start-end`, each line with or without an `L`; the path is everything before the last `:<line>`. */
+export const parseLineRef = (token: string): LineRef | null => {
+  const [, file, start, end = start] = LINE_REF.exec(token) ?? [];
+
+  return file === undefined
+    ? null
+    : { path: file, start: Number(start), end: Number(end) };
+};
 
 /** Lines of a file as an editor numbers them; a final newline adds no line. */
 export const lineCount = (content: string) =>
   content === "" ? 0 : content.replace(/\r?\n$/u, "").split(/\r?\n/u).length;
+
+export const lineRangeFits = ({ start, end }: LineRef, content: string) =>
+  Number.isSafeInteger(end) &&
+  start >= 1 &&
+  start <= end &&
+  end <= lineCount(content);
 
 /** A path with every backslash turned to `/`: tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
 export const toPosixPath = (value: string) => value.replaceAll("\\", "/");

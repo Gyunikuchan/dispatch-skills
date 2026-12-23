@@ -4,15 +4,8 @@ import { defined } from "./defined.ts";
 import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
 import { structuralLines } from "./markdown-structure.ts";
 import { PLAN_HEADINGS } from "./plan-schema.ts";
-
-export interface Citation {
-  path: string;
-  start: number | null;
-  end: number | null;
-}
-
-const LINE_REF = /^(?<cap1>[^\s:`]+):L?(?<cap2>\d+)(?:-L?(?<cap3>\d+))?$/u;
-const CONTINUATION = /^:L?(?<cap1>\d+)(?:-L?(?<cap2>\d+))?$/u;
+import { parseLineRef } from "./relative-path.ts";
+import type { FileRef } from "./relative-path.ts";
 
 // A leading-dot name such as `.env` has its extension in the last segment, so it counts.
 const WHOLE_FILE = /^[^\s:`]*\.[A-Za-z0-9]{1,8}$/u;
@@ -25,7 +18,7 @@ export const safePathspec = (value: string) =>
 
 // Citations come only from added lines (`+`, not the `+++` header); removed and context lines carry no claim.
 export const addedCitations = (diff: string) => {
-  const citations: Citation[] = [];
+  const citations: FileRef[] = [];
 
   for (const line of diff.split(/\r?\n/u)) {
     if (!line.startsWith("+") || line.startsWith("+++")) {
@@ -49,27 +42,14 @@ export const addedCitations = (diff: string) => {
   return citations;
 };
 
-const citationOf = (span: string, last: string | null) => {
-  const range = LINE_REF.exec(span);
+/** A bare `:<line>` continues the last path cited on its line. */
+const citationOf = (span: string, last: string | null): FileRef | null => {
+  const ref = parseLineRef(
+    last !== null && span.startsWith(":") ? last + span : span
+  );
 
-  if (range) {
-    return {
-      path: defined(range[1]),
-      start: Number(range[2]),
-      end: Number(range[3] ?? range[2]),
-    };
-  }
-
-  const continuation = CONTINUATION.exec(span);
-
-  if (continuation) {
-    return last === null
-      ? null
-      : {
-          path: last,
-          start: Number(continuation[1]),
-          end: Number(continuation[2] ?? continuation[1]),
-        };
+  if (ref && !/[\s:]/u.test(ref.path)) {
+    return ref;
   }
 
   return WHOLE_FILE.test(span) ? { path: span, start: null, end: null } : null;
