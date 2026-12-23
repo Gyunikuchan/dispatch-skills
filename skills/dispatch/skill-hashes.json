@@ -176,7 +176,7 @@
   "scripts/toolkit/domain/prerequisite-graph.ts": "4140dc215b5770a8a35443930c38e7cd385d870759e640341a6b834ae67d7167",
   "scripts/toolkit/domain/prompt.ts": "0346499f6cc1e3098cdedb8092f5b69a2606f2e1be18158ab482be8df81e63be",
   "scripts/toolkit/domain/relative-path.ts": "803795e4d27810f31619845d2821c343255d7d5f42df48c9717d3fa3e8ba7601",
-  "scripts/toolkit/domain/report.ts": "082204cc46e9a82c273a10f46721ed6645122572d64dff6e11701c4511c451ba",
+  "scripts/toolkit/domain/report.ts": "524c6148c39be6addb187b4081cd186940b3f62591d3c9c4d7ffaf5c6422fca2",
   "scripts/toolkit/domain/sanitize.ts": "59118a6273644ba9c933e47893d6455f5319b4d0ea7934f4fcc2c37dfa60beed",
   "scripts/toolkit/domain/severity.ts": "adb21a3ea0f3a9821ff06f08633526dd23409d2d114674c61d3f86ef3a9adf45",
   "scripts/toolkit/domain/spec.ts": "21e89541dadc5301a44927b96d740ddbac4e7658d0bb176822285772e37cc0b9",

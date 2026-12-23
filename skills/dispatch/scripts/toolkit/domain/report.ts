@@ -2,7 +2,7 @@
 // Parse failures are named so the wave can fall back; findings dedup with `dupOf`.
 
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
-import { isNonBlank, isRecord } from "../../lib/json.ts";
+import { isNonBlank, isRecord, parseJson } from "../../lib/json.ts";
 import { documentIds, findingId } from "./ids.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
 import { toPosixPath } from "./relative-path.ts";
@@ -204,6 +204,17 @@ const endOfPrior = (text: string, i: number) => {
   return index;
 };
 
+/** Where the line of `at` starts, or null when text other than an indent stands before `at` on it. */
+const indentedLineStart = (text: string, at: number) => {
+  let start = at;
+
+  while (start > 0 && (text[start - 1] === " " || text[start - 1] === "\t")) {
+    start -= 1;
+  }
+
+  return start === 0 || text[start - 1] === "\n" ? start : null;
+};
+
 /** A line-start or json-tagged opener; a raw newline cannot occur in a JSON string, so embedded fences never qualify. */
 const fencedBody = (text: string) => {
   const close = text.length - FENCE.length;
@@ -214,18 +225,9 @@ const fencedBody = (text: string) => {
     open = open === 0 ? -1 : text.lastIndexOf(FENCE, open - 1)
   ) {
     const body = text.slice(open + FENCE.length, close);
-    let lineStart = open;
-
-    while (
-      lineStart > 0 &&
-      (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
-    ) {
-      lineStart -= 1;
-    }
-
     const tagged = /^json[ \t]*\r?\n/iu.test(body);
 
-    if (tagged || lineStart === 0 || text[lineStart - 1] === "\n") {
+    if (tagged || indentedLineStart(text, open) !== null) {
       return (tagged ? body.slice(4) : body).trim();
     }
   }
@@ -281,20 +283,9 @@ const extractJsonText = (raw: string) => {
     brace >= 0 && tried < MAX_CANDIDATES;
     brace = brace === 0 ? -1 : text.lastIndexOf("{", brace - 1)
   ) {
-    let lineStart = brace;
+    const lineStart = indentedLineStart(text, brace);
 
-    while (
-      lineStart > 0 &&
-      (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
-    ) {
-      lineStart -= 1;
-    }
-
-    if (lineStart > 0 && text[lineStart - 1] !== "\n") {
-      continue;
-    }
-
-    if (continuesContainer(text, lineStart)) {
+    if (lineStart === null || continuesContainer(text, lineStart)) {
       continue;
     }
 
@@ -386,14 +377,12 @@ const fail = (kind: ReportFailureKind, detail: string): ReportResult => ({
   failure: { kind, detail },
 });
 
-const parseJson = (
-  text: string
-): { ok: true; value: unknown } | { ok: false } => {
+/** The JSON value a reply ends with, or undefined when it holds none. */
+const replyValue = (text: string): JsonValue | undefined => {
   try {
-    // SAFETY: JSON.parse returns any; narrowing to unknown forces downstream validation via isRecord.
-    return { ok: true, value: JSON.parse(extractJsonText(text)) as unknown };
+    return parseJson(extractJsonText(text));
   } catch {
-    return { ok: false };
+    return undefined;
   }
 };
 
@@ -780,15 +769,13 @@ export const parseReport = (input: ReportInput): ReportResult => {
     return fail("empty-output", "the delegate returned no text");
   }
 
-  const parsed = parseJson(text);
+  const value = replyValue(text);
 
-  if (!parsed.ok) {
+  if (value === undefined) {
     return REFUSAL.test(text)
       ? fail("refusal", sanitizeText(text).slice(0, 200))
       : fail("uncovered-scope", "no JSON report object found");
   }
-
-  const { value } = parsed;
 
   if (!isRecord(value)) {
     return fail("uncovered-scope", "report must be a JSON object");
