@@ -4,7 +4,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
@@ -67,6 +66,7 @@ import {
   reviewRoot,
   reviewRoundEntries,
 } from "../skills/dispatch/scripts/toolkit/review-state.ts";
+import { isMain } from "./cli-args.ts";
 
 // SECTION: Types
 export interface PairSide {
@@ -1953,10 +1953,7 @@ export const runMeasureRuns = (argv: readonly string[], io: RunIo) => {
   }
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   process.exitCode = runMeasureRuns(process.argv.slice(2), {
     cwd: process.cwd(),
     home: os.homedir(),

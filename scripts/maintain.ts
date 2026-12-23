@@ -10,6 +10,7 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
+import { isMain } from "./cli-args.ts";
 import { validatePathLinks } from "./path-bytes.ts";
 
 const TOOLKIT = "references/toolkit.md";
@@ -427,9 +428,6 @@ const main = async (args: readonly string[]) => {
   }
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }

@@ -4,11 +4,11 @@ import { availableParallelism } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { run } from "node:test";
-import { pathToFileURL } from "node:url";
 
+import { isMain } from "./cli-args.ts";
 import { directGitFolder } from "./direct-git.ts";
 import reporter from "./test-reporter.ts";
-import { E2E_TIER, isE2eFile } from "./test-tiers.ts";
+import { E2E_TIER, isE2eFile, TIERS } from "./test-tiers.ts";
 
 /** Preloads of every test process: per-run temp isolation and the spawn block outside the e2e tier. */
 export const TEST_IMPORTS = [
@@ -38,7 +38,9 @@ const COMPILE_CACHE_DIR = path.join(
 const SUITES = {
   default: {
     concurrency: DEFAULT_CONCURRENCY,
-    patterns: ["tests/{unit,integration,tooling}/**/*.test.ts"],
+    patterns: TIERS.filter((tier) => tier !== E2E_TIER).map(
+      (tier) => `${tier}**/*.test.ts`
+    ),
   },
   "--e2e": {
     concurrency: E2E_CONCURRENCY,
@@ -98,10 +100,7 @@ export const fileArgv = (rest: readonly string[]) => [
   ...rest,
 ];
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   const [mode, ...rest] = process.argv.slice(2);
 
   if (mode === undefined || (mode === "--e2e" && rest.length === 0)) {

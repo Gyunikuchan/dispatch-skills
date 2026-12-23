@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import {
   loadConfig,
   validateConfig,
 } from "../skills/dispatch/scripts/lib/config.ts";
-import { toolingRoot } from "./cli-args.ts";
+import { isMain, toolingRoot } from "./cli-args.ts";
 
 export const validateConfigs = (root: string) => {
   const skill = path.resolve(root, "skills/dispatch");
@@ -25,10 +24,7 @@ export const validateConfigs = (root: string) => {
   }
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+if (isMain(import.meta.url)) {
   const errors = validateConfigs(toolingRoot(process.argv.slice(2)));
 
   if (errors.length) {
