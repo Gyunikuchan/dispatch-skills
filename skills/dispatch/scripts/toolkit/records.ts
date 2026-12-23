@@ -43,6 +43,7 @@ import {
 } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import { textValue } from "./narrow.ts";
 import { ToolError, clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 
 interface Envelope {
@@ -425,21 +426,26 @@ const assertEnvelope: (
 export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
-// Summary options of a user ceiling resolution: a grant adds rounds; close and defer grant none.
-export const CEILING_GRANTS = [
-  "re-author",
-  "upgrade-review",
-  "extend",
-  "relax-split",
-];
+/** What each summary option of a user ceiling resolution decides: a grant adds rounds; close and defer grant none. */
+const CEILING_DECISIONS: ReadonlyMap<string, "grant" | "close" | "defer"> =
+  new Map([
+    ["re-author", "grant"],
+    ["upgrade-review", "grant"],
+    ["extend", "grant"],
+    ["relax-split", "grant"],
+    ["close", "close"],
+    ["defer", "defer"],
+  ]);
 
-const CEILING_CLOSINGS = ["close", "defer"];
+/** The decision that the summary of a ceiling resolution opens with, or null when it names no option. */
+export const ceilingDecision = (summary: string) =>
+  CEILING_DECISIONS.get(/^[^:]+(?=:)/u.exec(summary)?.[0] ?? "") ?? null;
 
 /** The ceiling resolution options of a review; only a plan or design review may close or defer. */
 export const ceilingOptions = (review: string) =>
-  isArtifactReview(review)
-    ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
-    : CEILING_GRANTS;
+  [...CEILING_DECISIONS].flatMap(([option, decision]) =>
+    decision === "grant" || isArtifactReview(review) ? [option] : []
+  );
 
 /** Rulings without a reviewed finding: the subject grammar and the one outcome that a ruling of that subject carries. */
 const ORCHESTRATOR_RULINGS = [
@@ -610,20 +616,16 @@ const checkEscalation = (data: JsonObject) => {
   const { id } = data;
 
   if (data["state"] === "resolved" && CEILING_ID.has(id)) {
-    const options = [...CEILING_GRANTS, ...CEILING_CLOSINGS];
+    const decision = ceilingDecision(textValue(data["summary"]));
 
-    // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-    const summary = String(data["summary"]);
-    const option = options.find((name) => summary.startsWith(`${name}:`));
-
-    if (option === undefined) {
+    if (decision === null) {
       invalid(
         "data.summary",
-        `one of ${options.map((name) => `${name}:`).join(", ")}`
+        `one of ${[...CEILING_DECISIONS.keys()].map((name) => `${name}:`).join(", ")}`
       );
     }
 
-    if (!ceilingOptions(ceilingReview(id)).includes(option)) {
+    if (decision !== "grant" && !isArtifactReview(ceilingReview(id))) {
       invalid(
         "data.id",
         "a plan or design review id for a close or defer resolution"

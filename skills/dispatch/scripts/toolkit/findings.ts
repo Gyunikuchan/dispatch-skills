@@ -39,7 +39,7 @@ import type {
 import type { SlotOutcome } from "./fanout.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { CEILING_GRANTS, latestEscalations, rowsOf } from "./records.ts";
+import { ceilingDecision, latestEscalations, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
 import {
   checkoutReportAttempt,
@@ -643,8 +643,6 @@ export const findingUnits = (input: {
 };
 
 // SECTION: Review budget
-const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
-
 /**
  * cap₁ + 2 + 2 × R, where R counts ceiling ids that a tool opened and a later quoted user grant resolved.
  * Close and defer grant nothing and apply only to the current ceiling id.
@@ -681,10 +679,10 @@ const ceilingState = (
       continue;
     }
 
-    if (CEILING_GRANT.test(summary)) {
-      grants.add(id);
-    } else if (summary.startsWith("close:") || summary.startsWith("defer:")) {
-      defers.add(id);
+    const decision = ceilingDecision(summary);
+
+    if (decision !== null) {
+      (decision === "grant" ? grants : defers).add(id);
     }
   }
 

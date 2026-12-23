@@ -13,7 +13,11 @@ import {
   optionalDiagnostics,
   retroWarning,
 } from "./diagnostics.ts";
-import { CEILING_ID, INTEGRATION_REVIEW } from "./domain/ids.ts";
+import {
+  CEILING_ID,
+  INTEGRATION_REVIEW,
+  parseReviewSubject,
+} from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
@@ -45,7 +49,13 @@ import {
   riskOf,
 } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
-import { binding, latest, latestEscalations, rowsOf } from "./records.ts";
+import {
+  binding,
+  ceilingDecision,
+  latest,
+  latestEscalations,
+  rowsOf,
+} from "./records.ts";
 import type { BoundPaths, Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
@@ -517,7 +527,9 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
 
   const deferredEscalations = [...escalations.values()].flatMap(
     ({ data: { id, state, summary } }) =>
-      state === "resolved" && CEILING_ID.has(id) && summary.startsWith("defer:")
+      state === "resolved" &&
+      CEILING_ID.has(id) &&
+      ceilingDecision(summary) === "defer"
         ? [{ id, summary }]
         : []
   );
@@ -530,17 +542,10 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   );
 
   const deferredRulings = [...rulings.values()].flatMap((record) => {
-    const match = /^review:(?<cap1>[^:]+):(?<cap2>.+)$/u.exec(
-      record.data.subject
-    );
+    const reviewed = parseReviewSubject(record.data.subject);
 
-    return record.data.ruling === "deferred" && match
-      ? [
-          {
-            review: present(match[1], "the review ID"),
-            finding: present(match[2], "the finding ID"),
-          },
-        ]
+    return record.data.ruling === "deferred" && reviewed
+      ? [{ review: reviewed.review, finding: reviewed.finding }]
       : [];
   });
 
