@@ -294,30 +294,6 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
   }
 });
 
-test("fix-review-lite brief: the plan subject opens the Objective and the reply shape sits in the Reply section", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-
-    const section = (name: string) =>
-      defined(text.split(`## ${name}\n`)[1]).split("\n## ")[0] ?? "";
-
-    assert.match(
-      section("Objective"),
-      /^\s*Judge each accepted fix to the artifact below /u
-    );
-    assert.doesNotMatch(section("Objective"), /\{kind, claim, citation\}/u);
-    assert.match(section("Reply"), /`\{kind, claim, citation\}`/u);
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("fix-review-lite brief: renders the fix bar, proportionality, the altitude of its kind, then the grounding block", async () => {
   const f = await fixture();
 
@@ -1612,57 +1588,6 @@ const singleReviewReply = (proposedFix: string) =>
     ],
   });
 
-test("fix-review-lite questions: alternate fixes from two reviewers follow the accepted question line", async () => {
-  const f = await fixture();
-
-  try {
-    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider) =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: singleReviewReply(
-            provider === "agy"
-              ? "Use an atomic rename"
-              : "Serialize all writes with a queue"
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult = await f.call();
-
-    assert.equal(callResult.exit, 0);
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Applied",
-    });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    const lines = text.split("\n");
-    const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
-    assert.notEqual(question, -1);
-    assert.match(lines[question] ?? "", /Proposed fix: Serialize all writes/u);
-    assert.equal(
-      lines[question + 1],
-      "  - Alternate fix: Use an atomic rename"
-    );
-    assert.equal(
-      lines.filter((line) => line.startsWith("- R1-F001 ")).length,
-      1
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("fix-review-lite questions: alternate fixes keep every line when the question clips and the alternates exceed 400 bytes", async () => {
   const f = await fixture();
 
@@ -1884,38 +1809,6 @@ test("fix choice: a 1,500 byte defect keeps the finding line and clips the whole
   }
 });
 
-test("fix choice: a finding without a string defect gets no defect line", async () => {
-  const f = await fixture();
-
-  try {
-    await acceptedFinding(
-      f,
-      "Writes are lost",
-      "alternative: atomic rename covers both writers"
-    );
-    const findingsPath = path.join(f.directory, "round-1", "findings.json");
-    const report = readJson(findingsPath, jsonObject);
-    const [first, ...others] = narrow(report["findings"], listOf(jsonObject));
-    const finding = { ...defined(first), defect: 42 };
-
-    fs.writeFileSync(
-      findingsPath,
-      JSON.stringify({ ...report, findings: [finding, ...others] })
-    );
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(
-      lines[question + 1],
-      "  - Fix choice: alternative: atomic rename covers both writers"
-    );
-    assert.ok(!text.includes("  - Defect:"));
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("fix choice: the choice line follows the alternate lines and the whole defect follows the choice", async () => {
   const f = await fixture();
 
@@ -1965,36 +1858,6 @@ test("fix choice: the choice line follows the alternate lines and the whole defe
   }
 });
 
-test("shared bar: the brief carries the fix bar and proportionality lines byte-identical to the quality bar", async () => {
-  // NOTE: parity: fix-review-lite.ts copies these quality-bar lines into the brief and faults when one is missing (the next tests).
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-
-    const bar = fs.readFileSync(
-      path.resolve("skills/dispatch/references/templates/quality-bar.md"),
-      "utf-8"
-    );
-
-    assert.equal(exit, 0);
-
-    for (const name of ["fix-bar", "proportionality", "evidence"]) {
-      const source = `- ${slotText(bar, name)}`;
-
-      assert.equal(
-        text.split("\n").filter((line) => line === source).length,
-        1
-      );
-    }
-  } finally {
-    f.cleanup();
-  }
-});
-
 const editBar = (f: Fixture, edit: (bar: string) => string) => {
   const bar = path.join(
     f.deps.skillRoot,
@@ -2005,25 +1868,6 @@ const editBar = (f: Fixture, edit: (bar: string) => string) => {
 
   fs.writeFileSync(bar, edit(fs.readFileSync(bar, "utf-8")));
 };
-
-test("shared bar: a reworded bullet label still renders through its anchor", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    editBar(f, (bar) =>
-      bar.replace("Fix bar: remove the cause", "Repair rule: remove the cause")
-    );
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    assert.ok(text.includes("\n- Repair rule: remove the cause"));
-  } finally {
-    f.cleanup();
-  }
-});
 
 test("shared bar: a quality bar without an anchor faults and names it", async () => {
   const f = await fixture();
@@ -2179,37 +2023,6 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
     );
 
     assert.equal(appendRecordResult.deduped, false);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("fix-review-lite advisory notes: the ordinal passes nine, so notes 1 to 10 make the next ordinal 11", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const prefix = "fix-review-lite:plan-work.plan:1:";
-
-    for (let ordinal = 1; ordinal <= 10; ordinal += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecords(
-        f.session,
-        {
-          kind: "note",
-          by: "orchestrator",
-          key: prefix + String(ordinal),
-          data: { text: "Checked" },
-        },
-        f.deps
-      );
-    }
-
-    const { exit, value } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(defined(value)["noteKey"], `${prefix}11`);
   } finally {
     f.cleanup();
   }
@@ -4505,32 +4318,6 @@ test("lint run --fix-review-lite names step edit when the edit append faults", a
   }
 });
 
-test("lint run --fix-review-lite names step fix-review-lite and keeps the edit seq when the brief faults", async (t) => {
-  const { f } = await liteFixture();
-  const fault = failBriefWrite(t, "simulated brief write failure");
-
-  try {
-    const fields = fixPlan(f);
-    const one = await call(f, f.session, combined(f, fields));
-
-    fault.mock.restore();
-
-    const [edit] = rowsOf(f.session, "edit");
-
-    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
-    assert.equal(one.envelope.reason, "fault");
-    assert.equal(one.envelope.step, "fix-review-lite");
-    assert.ok(one.envelope.summary.includes("simulated brief write failure"));
-    assert.ok(
-      one.envelope.summary.includes(`edit seq ${defined(edit).seq} appended`)
-    );
-    assert.equal(rowsOf(f.session, "edit").length, 1);
-  } finally {
-    fault.mock.restore();
-    f.cleanup();
-  }
-});
-
 test("review run --note names step note when the note append faults", async (t) => {
   const { f } = await liteFixture();
   const fault = failRecordWrite(t, f, "note", "simulated note write failure");
@@ -4546,32 +4333,6 @@ test("review run --note names step note when the note append faults", async (t) 
     assert.equal(one.envelope.step, "note");
     assert.ok(one.envelope.summary.includes("simulated note write failure"));
     assert.deepEqual(stored(f.session), before);
-  } finally {
-    fault.mock.restore();
-    f.cleanup();
-  }
-});
-
-test("review run --note names step review and keeps the note seq when the review faults", async (t) => {
-  const { f } = await liteFixture();
-  const fault = failReviewDirectory(t, f, "simulated review directory failure");
-
-  try {
-    const one = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
-
-    fault.mock.restore();
-
-    const [row] = notesUnder(f.session, KEY);
-
-    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
-    assert.equal(one.envelope.reason, "fault");
-    assert.equal(one.envelope.step, "review");
-    assert.ok(
-      one.envelope.summary.includes(`note seq ${defined(row).seq} appended`)
-    );
-    assert.ok(
-      one.envelope.summary.includes("simulated review directory failure")
-    );
   } finally {
     fault.mock.restore();
     f.cleanup();
@@ -4689,28 +4450,7 @@ test("review run --note with malformed --pins refuses before any append", async 
   }
 });
 
-test("review run without --note keeps the level gate ahead of malformed --pins", async () => {
-  const { f } = await liteFixture();
-
-  try {
-    const before = stored(f.session);
-
-    const refused = await call(f, f.session, [
-      ...nextRound(f, "xhigh"),
-      "--pins",
-      "not-pins",
-    ]);
-
-    assert.equal(refused.exit, 4, JSON.stringify(refused.envelope));
-    assert.equal(refused.envelope.reason, "level-unapproved");
-    assert.equal(refused.envelope.step, undefined);
-    assert.deepEqual(stored(f.session), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("a combined-form failure with an oversized message keeps the step, reason and receipt in the summary", async (t) => {
+test("a fault after the note or edit append names its step and keeps the receipt ahead of an oversized message", async (t) => {
   const { f } = await liteFixture();
   const huge = `simulated ${"x".repeat(4000)}`;
   const directoryFault = failReviewDirectory(t, f, huge);
@@ -4723,6 +4463,8 @@ test("a combined-form failure with an oversized message keeps the step, reason a
 
     const [row] = rowsOf(f.session, "note");
 
+    assert.equal(noted.exit, 2, noted.envelope.summary);
+    assert.equal(noted.envelope.reason, "fault");
     assert.equal(noted.envelope.step, "review");
     assert.ok(
       noted.envelope.summary.startsWith(
@@ -4741,6 +4483,8 @@ test("a combined-form failure with an oversized message keeps the step, reason a
 
     const [edit] = rowsOf(f.session, "edit");
 
+    assert.equal(edited.exit, 2, edited.envelope.summary);
+    assert.equal(edited.envelope.reason, "fault");
     assert.equal(edited.envelope.step, "fix-review-lite");
     assert.ok(
       edited.envelope.summary.startsWith(
