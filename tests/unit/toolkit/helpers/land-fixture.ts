@@ -31,7 +31,7 @@ const envelopeShape = withFields({
   help: optional(text),
 });
 
-export const landSummary = withFields({
+const landSummary = withFields({
   tasks: listOf(
     withFields({
       task: text,

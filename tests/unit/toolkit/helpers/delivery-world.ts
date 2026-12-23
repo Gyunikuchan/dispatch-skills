@@ -28,13 +28,13 @@ import {
   recordBound,
   recordLevel,
   recordConfirmed,
+  INTEGRATION_BRANCH,
+  INTEGRATION_PATH,
 } from "../../../helpers/ledger-setup.ts";
 import { saveIntegrationRound } from "../../../helpers/review-round.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
 
-export const BRANCH = "dispatch/test/integration";
-export const INTEGRATION = ".state/worktrees/integration";
 export const HASH = `sha256:${"a".repeat(64)}`;
 
 const cleanupValue = withFields({
@@ -118,7 +118,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
   }
 
   const dest = { path: root, branch: "main" };
-  const integration = path.join(session, INTEGRATION);
+  const integration = path.join(session, INTEGRATION_PATH);
 
   const registered = async () => {
     const listing = await git(root, "worktree", "list", "--porcelain");
@@ -137,7 +137,15 @@ export const world = async (options: { bound?: boolean } = {}) => {
     );
   };
 
-  await git(root, "worktree", "add", "-b", BRANCH, integration, base);
+  await git(
+    root,
+    "worktree",
+    "add",
+    "-b",
+    INTEGRATION_BRANCH,
+    integration,
+    base
+  );
   control(integration);
   await recordOpened(f, base);
 

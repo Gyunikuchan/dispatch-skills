@@ -42,14 +42,14 @@ const envelope = withFields({
   path: optional(nullable(text)),
 });
 
-export interface ShellResult {
+interface ShellResult {
   exit?: number;
   stdout?: string;
   stderr?: string;
 }
 
 /** What a plan command does in `cwd`: the files it writes, and its result. */
-export type ShellScript = (
+type ShellScript = (
   cwd: string
 ) => ShellResult | undefined | Promise<ShellResult | undefined>;
 

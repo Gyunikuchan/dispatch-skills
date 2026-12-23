@@ -90,7 +90,7 @@ export const FindingsFile = withFields({
   failed: listOf(withFields({ slot: text })),
 });
 
-export const CheckoutReport = withFields({
+const CheckoutReport = withFields({
   asOfSeq: optional(numeric),
   repositoryChanges: optional(listOf(RepoChange)),
 });
@@ -182,7 +182,7 @@ export const modelRepository = (
 const TASK_PATH = ".state/worktrees/T1-1";
 
 /** T1 holds one candidate commit in its own worktree, as `worktree create` and the submit step of `worktree land` leave it. */
-export const submittedTask = async (f: ReviewFixture) => {
+const submittedTask = async (f: ReviewFixture) => {
   const { git, base, unmodelled } = modelRepository(f);
   const worktree = path.join(f.session, TASK_PATH);
 

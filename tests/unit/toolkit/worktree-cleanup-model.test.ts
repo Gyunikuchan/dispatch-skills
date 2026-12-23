@@ -10,13 +10,10 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/refs.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
-  BRANCH,
-  INTEGRATION,
-  landed,
-  row,
-  same,
-  world,
-} from "./helpers/delivery-world.ts";
+  INTEGRATION_BRANCH,
+  INTEGRATION_PATH,
+} from "../../helpers/ledger-setup.ts";
+import { landed, row, same, world } from "./helpers/delivery-world.ts";
 
 const copy = (from: string, to: string) => {
   fs.mkdirSync(to, { recursive: true });
@@ -42,11 +39,11 @@ describe("worktree cleanup on the Git model", () => {
 
       assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
       assert.deepEqual(cleaned.value.removed, [writer.relative]);
-      assert.equal(row(cleaned.value, INTEGRATION).reason, "non-terminal");
+      assert.equal(row(cleaned.value, INTEGRATION_PATH).reason, "non-terminal");
       assert.ok(!fs.existsSync(writer.dir));
       assert.ok(!(await w.isRegistered(writer.dir)));
       assert.equal(await w.ref(candidateRef("test", "T1", 1)), undefined);
-      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
     } finally {
       w.f.cleanup();
     }
@@ -75,7 +72,11 @@ describe("worktree cleanup on the Git model", () => {
         assert.ok(!JSON.stringify(cleaned.value).includes("unpreserved"), mode);
 
         if (mode === "delivered") {
-          assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined, mode);
+          assert.equal(
+            await w.ref(`refs/heads/${INTEGRATION_BRANCH}`),
+            undefined,
+            mode
+          );
         }
       } finally {
         w.f.cleanup();
@@ -190,7 +191,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
       assert.ok(!(await w.isRegistered(w.integration)));
       assert.ok(
-        !cleaned.value.kept.some((one) => one.path === INTEGRATION),
+        !cleaned.value.kept.some((one) => one.path === INTEGRATION_PATH),
         JSON.stringify(cleaned)
       );
       assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
@@ -221,7 +222,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(blocked.reason, "prune-failed");
       assert.equal(blocked.code, "GIT_EXIT_1");
       assert.ok(await w.has(candidateRef("test", "T1", 1)));
-      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
 
       const retry = await w.cleanup();
 
@@ -243,7 +244,7 @@ describe("worktree cleanup on the Git model", () => {
         const [refused, ref, relative] =
           release === "candidate"
             ? ["update-ref", candidateRef("test", "T1", 1), writer.relative]
-            : ["branch", `refs/heads/${BRANCH}`, INTEGRATION];
+            : ["branch", `refs/heads/${INTEGRATION_BRANCH}`, INTEGRATION_PATH];
 
         w.model.fail(
           (args) => args[0] === refused && ["-d", "-D"].includes(args[1] ?? ""),
@@ -259,13 +260,13 @@ describe("worktree cleanup on the Git model", () => {
         assert.equal(row(partial.value, relative).code, "GIT_EXIT_1");
         assert.ok(await w.has(ref));
         // A kept path of any owned worktree also keeps the branch for the retry.
-        assert.ok(await w.has(`refs/heads/${BRANCH}`));
+        assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
 
         const retry = await w.cleanup();
 
         assert.equal(retry.exit, 0, JSON.stringify(retry));
         assert.ok(!(await w.has(ref)));
-        assert.ok(!(await w.has(`refs/heads/${BRANCH}`)));
+        assert.ok(!(await w.has(`refs/heads/${INTEGRATION_BRANCH}`)));
       } finally {
         w.f.cleanup();
       }
@@ -329,13 +330,13 @@ describe("worktree cleanup on the Git model", () => {
       assert.ok(fs.existsSync(path.join(first.dir, ".git")));
       assert.ok(await w.isRegistered(first.dir));
       assert.ok(await w.has(candidateRef("test", "T1", 1)));
-      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
 
       const retry = await w.cleanup();
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
       assert.ok(!fs.existsSync(first.dir));
-      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+      assert.equal(await w.ref(`refs/heads/${INTEGRATION_BRANCH}`), undefined);
     } finally {
       w.f.cleanup();
     }
@@ -436,7 +437,7 @@ describe("worktree cleanup on the Git model", () => {
           same(options.cwd, w.root) &&
           argv[1] === "rev-parse" &&
           argv[2] === "--verify" &&
-          argv[4] === `refs/heads/${BRANCH}`
+          argv[4] === `refs/heads/${INTEGRATION_BRANCH}`
         ) {
           probes += 1;
           throw new Error("simulated integration branch verification failure");
@@ -451,7 +452,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(partial.exit, 2, JSON.stringify(partial));
       assert.equal(partial.reason, "cleanup-incomplete");
 
-      const blocked = row(partial.value, INTEGRATION);
+      const blocked = row(partial.value, INTEGRATION_PATH);
 
       assert.equal(blocked.reason, "registration-check-failed");
       assert.equal(blocked.code, "CLEANUP_FAILED");
@@ -461,7 +462,7 @@ describe("worktree cleanup on the Git model", () => {
       );
       assert.ok(partial.value.removed.includes(writer.relative));
       assert.ok(!fs.existsSync(writer.dir));
-      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
     } finally {
       w.f.cleanup();
     }
@@ -483,7 +484,7 @@ describe("worktree cleanup on the Git model", () => {
 
       assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
       assert.ok(!fs.existsSync(w.integration));
-      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+      assert.equal(await w.ref(`refs/heads/${INTEGRATION_BRANCH}`), undefined);
     } finally {
       w.f.cleanup();
     }
@@ -543,7 +544,7 @@ describe("worktree cleanup on the Git model", () => {
       const cleaned = await w.cleanup();
 
       assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
-      assert.equal(row(cleaned.value, INTEGRATION).reason, "non-terminal");
+      assert.equal(row(cleaned.value, INTEGRATION_PATH).reason, "non-terminal");
       assert.ok(fs.existsSync(w.integration));
     } finally {
       w.f.cleanup();
@@ -615,7 +616,7 @@ describe("worktree cleanup on the Git model", () => {
 
       assert.equal(interrupted, 1, JSON.stringify(failed));
       assert.equal(failed.exit, 2);
-      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+      assert.equal(await w.ref(`refs/heads/${INTEGRATION_BRANCH}`), undefined);
 
       const cleaned = await w.cleanup();
 
@@ -662,7 +663,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.ok(!fs.existsSync(first.dir));
       assert.ok(!fs.existsSync(second.dir));
       assert.ok(!fs.existsSync(w.integration));
-      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+      assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
     } finally {
       w.f.cleanup();
     }
@@ -680,7 +681,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(partial.exit, 2, JSON.stringify(partial));
       assert.equal(partial.reason, "cleanup-incomplete");
 
-      const held = row(partial.value, INTEGRATION);
+      const held = row(partial.value, INTEGRATION_PATH);
 
       assert.equal(held.reason, "caller-cwd");
       assert.equal(held.code, "WORKTREE_HOLDS_CALLER_CWD");
@@ -727,7 +728,7 @@ describe("worktree cleanup on the Git model", () => {
 
       assert.equal(partial.exit, 2, JSON.stringify(partial));
 
-      const held = row(partial.value, INTEGRATION);
+      const held = row(partial.value, INTEGRATION_PATH);
 
       assert.equal(held.reason, "caller-cwd");
       assert.equal(held.recoveryPath, w.relative(recovery));
@@ -900,7 +901,7 @@ describe("worktree cleanup on the Git model", () => {
         assert.equal(partial.reason, "cleanup-incomplete");
         assert.deepEqual(
           partial.value.removed.toSorted(),
-          [other.relative, INTEGRATION].toSorted()
+          [other.relative, INTEGRATION_PATH].toSorted()
         );
 
         const blocked = row(partial.value, locked.relative);
@@ -914,7 +915,7 @@ describe("worktree cleanup on the Git model", () => {
         assert.ok(fs.existsSync(locked.dir));
         assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
         assert.equal(await w.ref(candidateRef("test", "T1", 2)), undefined);
-        assert.ok(await w.has(`refs/heads/${BRANCH}`));
+        assert.ok(await w.has(`refs/heads/${INTEGRATION_BRANCH}`));
       } finally {
         rm.mock.restore();
       }
@@ -924,7 +925,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(retry.exit, 0, JSON.stringify(retry));
       assert.ok(!fs.existsSync(locked.dir));
       assert.equal(await w.ref(candidateRef("test", "T1", 1)), undefined);
-      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+      assert.equal(await w.ref(`refs/heads/${INTEGRATION_BRANCH}`), undefined);
       assert.equal(row(retry.value, outside).reason, "unowned");
       assert.ok(await w.isRegistered(outside));
       assert.equal(await w.ref("refs/dispatch/unrelated"), w.base);
