@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
 import { readTextIfPresent } from "../lib/node-fs-ext.ts";
-import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   briefBarBullet,
@@ -14,7 +13,6 @@ import {
   warningCount,
   writeBrief,
 } from "./brief-shared.ts";
-import { roundApplies } from "./confirmations.ts";
 import { DEFAULT_RESEARCH_REPLY_LIMIT } from "./domain/context.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
@@ -23,7 +21,7 @@ import {
   liteNoteSkeleton,
   nextNoteOrdinal,
   skipBlockers,
-  parseLiteNote,
+  skippedNote,
 } from "./domain/fix-review-lite.ts";
 import type { LiteReviewKind } from "./domain/fix-review-lite.ts";
 import {
@@ -31,7 +29,6 @@ import {
   INTEGRATION_REVIEW,
   isArtifactReviewKind,
   liteNoteKey,
-  liteNoteKeyPrefix,
   reviewId,
   syncReviewKeyPrefix,
   VERIFICATION_SUBJECT,
@@ -46,18 +43,28 @@ import {
   integrationCheckout,
   integrationClosed,
   integrationRecord,
-  isSyncRepair,
   liteCoveredCommits,
   openingSeq,
   owedSyncReview,
   syncedRecords,
 } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
+import {
+  briefSources,
+  codeFixes,
+  fixOf,
+  nextLiteOrdinal,
+  NO_CHANGE,
+  owedLite,
+  owedLiteRound,
+  reviewedSeqOf,
+} from "./lite-debt.ts";
+import type { Fix } from "./lite-debt.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { latest, rowsOf } from "./records.ts";
-import { admission } from "./review-admission.ts";
+import { rowsOf } from "./records.ts";
+import { boundReviews, roundApplies } from "./review-binding.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   acceptedFixes,
@@ -83,291 +90,13 @@ import {
   reviewedRound,
   reviewerInputPath,
   savedRound,
-  savedRounds,
   specSnapshotFile,
 } from "./review-state.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 
-type Round = NonNullable<ReturnType<typeof latestArtifactRound>>;
-
 const list = (items: readonly string[]) =>
   items.length ? items.join("\n") : "- None.";
-
-const NO_CHANGE = "No change since the reviewed round input";
-
-/** The next ordinal of the lite notes recorded for one round of a review; 1 means none yet. */
-const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
-  nextNoteOrdinal(fold.records, liteNoteKeyPrefix(review, round));
-
-/** The spec and artifact text a round's brief reads; refuses with the reason a round cannot be briefed. */
-const briefSources = (round: Round, artifact: string) => {
-  const specPath = round.spec?.path;
-  const specHash = round.spec?.hash;
-
-  if (typeof specPath !== "string" || typeof specHash !== "string") {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Round records no spec path and hash"
-    );
-  }
-
-  const specText = readTextIfPresent(specPath);
-
-  if (specText === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
-  }
-
-  const source = readTextIfPresent(artifact);
-
-  if (source === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
-  }
-
-  return { specPath, specHash, specText, source };
-};
-
-export interface OwedRound {
-  review: string;
-  round: number;
-}
-
-export interface OwedRoundResult {
-  owed?: OwedRound;
-  /** A round whose accepted fixes the next admitted round reviews, so no lite review is owed. */
-  followup?: OwedRound;
-  warning?: string;
-}
-
-/** An owed lite review of a review round; a code review also names the commits that no note covers, oldest first. */
-export type OwedLite =
-  | (OwedRound & { kind: "code"; commits: string[] })
-  | (OwedRound & { kind: "plan" | "design" });
-
-export interface OwedLiteResult {
-  owed?: OwedLite;
-  warning?: string;
-}
-
-/** The bound plan, else the bound design, as an absolute path with its review kind; undefined when the latest bind names neither. */
-const boundArtifact = (session: string, fold: Fold) => {
-  const { plan, design } = latest(fold, "bind")?.data ?? {};
-  const target = plan ?? design;
-
-  if (target !== undefined) {
-    return {
-      kind: plan === undefined ? "design" : "plan",
-      artifact: path.resolve(readManifest(session).repositoryRoot, target),
-    } as const;
-  }
-
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the bound and unbound branches.
-  return undefined;
-};
-
-/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity. */
-const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
-  try {
-    return admission(session, fold, review).budget.state === "allowed";
-  } catch {
-    // NOTE: a round file that cannot be read proves no later round, so the lite review stays owed.
-    return false;
-  }
-};
-
-/** Whether the newest lite note of a round clears its debt: it parses, names the `current` governed hash, and is either a reviewed note or a skipped note that the tool minted. Older notes and a legacy note clear nothing. */
-const liteNoteClears = (
-  fold: Fold,
-  review: string,
-  round: number,
-  current: string
-) => {
-  const last = nextLiteOrdinal(fold, review, round) - 1;
-  const key = liteNoteKey(review, round, last);
-
-  const note =
-    last > 0 ? rowsOf(fold, "note").find((row) => row.key === key) : undefined;
-
-  const parsed = note ? parseLiteNote(note.data.text) : null;
-
-  return (
-    parsed?.hash === current &&
-    (parsed.mode === "reviewed" || note?.by === "tool")
-  );
-};
-
-/** The bound plan or design round whose accepted fixes still lack a current lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
-export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
-  const bound = boundArtifact(session, fold);
-
-  if (bound === undefined) {
-    return {};
-  }
-
-  const { artifact } = bound;
-  const review = reviewId(bound.kind, artifact);
-  const reviewDir = reviewDirectory(session, review);
-  const round = latestArtifactRound(reviewDir, artifact);
-
-  if (!round || acceptedFixes(fold, review, round.findings).length === 0) {
-    return {};
-  }
-
-  try {
-    const { source } = briefSources(round, artifact);
-
-    if (
-      liteNoteClears(
-        fold,
-        review,
-        round.number,
-        artifactHash(bound.kind, source)
-      )
-    ) {
-      return {};
-    }
-
-    // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
-    const input = readTextIfPresent(reviewerInputPath(reviewDir, round.number));
-
-    if (input === governedText(source)) {
-      throw new ToolError(4, "nothing-to-review", NO_CHANGE);
-    }
-  } catch (error) {
-    if (error instanceof ToolError) {
-      return {
-        warning: `fix-review-lite round ${round.number} of ${review} is not owed: ${error.message}`,
-      };
-    }
-
-    throw error;
-  }
-
-  const debt = { review, round: round.number };
-
-  return reviewedByNextRound(session, fold, review)
-    ? { followup: debt }
-    : { owed: debt };
-};
-
-// SECTION: code lite debt
-
-/** One recorded fix commit: its reason, and the review findings it names; a plain fix names none. */
-const fixOf = ({
-  data: { commit, reason, reviewFix },
-}: Extract<LedgerRecord<"integrate">, { data: { phase: "fix" } }>) => ({
-  commit,
-  reason,
-  plain: reviewFix === undefined,
-  findings: reviewFix?.findings ?? [],
-});
-
-type Fix = ReturnType<typeof fixOf>;
-
-/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, oldest first. */
-const codeFixes = (fold: Fold, reviewedSeq: number) => {
-  const firstSync = syncedRecords(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
-
-  return rowsOf(fold, "integrate", "fix")
-    .filter(
-      (row) =>
-        row.seq > Math.max(openingSeq(fold), reviewedSeq) &&
-        !(row.seq > firstSync && isSyncRepair(row))
-    )
-    .map((row) => fixOf(row));
-};
-
-const integrationReviewed = (session: string, fold: Fold) =>
-  reviewedRound(
-    completedReviewRounds(session, {
-      applies: roundApplies(session, fold, INTEGRATION_REVIEW),
-    })
-  );
-
-/** The `startSeq` of the integration review's reviewed round; 0 without one, or when a round file cannot be read. */
-export const reviewedSeqOf = (session: string, fold: Fold) => {
-  try {
-    return integrationReviewed(session, fold)?.startSeq ?? 0;
-  } catch {
-    // NOTE: `owedCodeRound` reports the unreadable file; here it proves no reviewed round.
-    return 0;
-  }
-};
-
-/** Whether a round after `round` is a full round that has not finalized. It reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
-const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
-  savedRounds(reviewDir).some(
-    (saved) =>
-      saved.number > round &&
-      saved.round.state !== "missing" &&
-      !(
-        saved.round.state === "ok" && saved.round.value.mode === "confirmation"
-      ) &&
-      !saved.complete
-  );
-
-/** The integration review's reviewed round, when a fix commit after it is named by no lite note and no unfinished round will review it. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
-export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
-  if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
-    return {};
-  }
-
-  try {
-    const reviewed = integrationReviewed(session, fold);
-
-    if (!reviewed) {
-      return {};
-    }
-
-    const covered = liteCoveredCommits(fold);
-
-    const commits = codeFixes(fold, reviewed.startSeq)
-      .map(({ commit }) => commit)
-      .filter((commit) => !covered.has(commit));
-
-    if (
-      commits.length === 0 ||
-      hasUnfinishedFullRound(
-        reviewDirectory(session, INTEGRATION_REVIEW),
-        reviewed.round
-      )
-    ) {
-      return {};
-    }
-
-    return {
-      owed: {
-        kind: "code",
-        review: INTEGRATION_REVIEW,
-        round: reviewed.round,
-        commits,
-      },
-    };
-  } catch (error) {
-    return {
-      warning: `fix-review-lite round of ${INTEGRATION_REVIEW} is not owed: ${errorMessage(error)}`,
-    };
-  }
-};
-
-/** The oldest owed lite review of a round: the integration review's code debt, else the bound plan or design round. Reads files only. */
-export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
-  const code = owedCodeRound(session, fold);
-
-  if (code.owed) {
-    return code;
-  }
-
-  const { owed, warning } = owedLiteRound(session, fold);
-  const bound = owed && boundArtifact(session, fold);
-  const warnings = [code.warning, warning].filter((text) => text !== undefined);
-
-  return {
-    ...(owed && bound && { owed: { ...owed, kind: bound.kind } }),
-    ...(warnings.length > 0 && { warning: warnings.join("; ") }),
-  };
-};
 
 /** What one review kind supplies to the shared brief core. */
 interface LiteCollected<Identity extends object, Counts extends object> {
@@ -1197,8 +926,7 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
     }
   }
 
-  const { owed, warning } = owedLite(ctx.session, fold);
-  const bound = boundArtifact(ctx.session, fold);
+  const { owed, artifact, warning } = owedLite(ctx.session, fold);
 
   if (!owed) {
     throw new ToolError(
@@ -1208,18 +936,12 @@ const owedReview = (ctx: HandlerContext, fold: Fold) => {
     );
   }
 
-  if (owed.kind === "code") {
-    return {
-      kind: "code",
-      selection: { review: owed.review, round: owed.round, reviewedSeq },
-    } as const;
-  }
-
-  if (bound === undefined) {
-    throw new ToolError(4, "nothing-to-review", "No lite review is owed");
-  }
-
-  return { kind: bound.kind, artifact: bound.artifact } as const;
+  return artifact === undefined
+    ? ({
+        kind: "code",
+        selection: { review: owed.review, round: owed.round, reviewedSeq },
+      } as const)
+    : ({ kind: "artifact", artifact } as const);
 };
 
 // A review ID holds no path separator, so it names one review directory of the session.
@@ -1301,7 +1023,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   }
 
   return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {
-    const bound = boundArtifact(ctx.session, fold);
+    const [bound] = boundReviews(fold, ctx.manifest);
 
     if (
       target !== undefined &&
@@ -1361,7 +1083,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
       kind: "note",
       by: "tool",
       key: noteKey,
-      data: { text: `mode=skipped; hash=${hash}; reason=${reason.trim()}` },
+      data: { text: skippedNote(hash, reason.trim()) },
     });
 
     return {

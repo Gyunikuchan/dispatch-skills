@@ -18,8 +18,6 @@ import {
   parsePinsFlag,
   resolveLaunch,
 } from "./fanout.ts";
-import { owedLiteRound } from "./fix-review-lite.ts";
-import type { OwedRoundResult } from "./fix-review-lite.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -29,6 +27,8 @@ import {
   levelGate,
   selectedLevel,
 } from "./ledger.ts";
+import { owedLiteRound } from "./lite-debt.ts";
+import type { OwedRoundResult } from "./lite-debt.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, SUMMARY_MAX_BYTES, ToolError } from "./output.ts";

@@ -5,12 +5,12 @@ import { isRecord } from "../lib/json.ts";
 import { readDeadCliBreaker } from "../lib/quota-store.ts";
 import { readManifest } from "../lib/session.ts";
 import { deadCliBreakerOpen, H } from "../policy/quota.ts";
-import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
 import { atomic, slotFile } from "./fanout/state.ts";
 import { ToolError } from "./output.ts";
 import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
+import { roundApplies } from "./review-binding.ts";
 import {
   isBoundRound,
   isSlotOutcome,

@@ -1,4 +1,4 @@
-import { boundRejections, roundApplies } from "./confirmations.ts";
+import { boundRejections } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
@@ -13,8 +13,6 @@ import {
   unaddressedRequiredFixes,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
-import { owedCodeRound, reviewedSeqOf } from "./fix-review-lite.ts";
-import type { OwedLite } from "./fix-review-lite.ts";
 import { gitOk, treeOf, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
@@ -27,6 +25,8 @@ import {
 } from "./integration-state.ts";
 import { codeReviewOwed } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
+import { owedCodeRound, reviewedSeqOf } from "./lite-debt.ts";
+import type { OwedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
@@ -34,6 +34,7 @@ import { focusRefusal, openRechecks } from "./proof-view.ts";
 import { openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
+import { roundApplies } from "./review-binding.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
 

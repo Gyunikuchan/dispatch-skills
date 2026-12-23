@@ -7,9 +7,7 @@ import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import {
-  INTEGRATION_REVIEW,
   rejectionId,
-  reviewId,
   reviewKindOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
@@ -23,13 +21,12 @@ import {
 } from "./domain/severity.ts";
 import type { Finding } from "./domain/types.ts";
 import { slotFile } from "./fanout/state.ts";
-import { integrationRecord, openingBases } from "./integration-state.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { latest, rowsOf } from "./records.ts";
+import { rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
+import { applicableReviewIds } from "./review-binding.ts";
 import {
-  canonical,
   isBoundRound,
   reviewDirectory,
   reviewGenerationDirectory,
@@ -379,58 +376,6 @@ const isReplyBacked = (
     return false;
   }
 };
-
-export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
-  const bind = latest(fold, "bind");
-
-  const selected = new Map<
-    string,
-    (metadata: ConfirmationRound["metadata"]) => boolean
-  >();
-
-  if (!bind) {
-    return selected;
-  }
-
-  const spec = canonical(path.resolve(manifest.repositoryRoot, bind.data.spec));
-
-  for (const kind of ["plan", "design"] as const) {
-    const file = bind.data[kind];
-
-    if (file !== undefined) {
-      const artifact = canonical(path.resolve(manifest.repositoryRoot, file));
-
-      selected.set(
-        reviewId(kind, artifact),
-        (metadata) =>
-          canonical(metadata.spec.path) === spec &&
-          (metadata.artifactPath === undefined ||
-            canonical(metadata.artifactPath) === artifact)
-      );
-    }
-  }
-
-  if (integrationRecord(fold)) {
-    // A review of an earlier base still applies after a sync moved the base.
-    const bases = openingBases(fold);
-
-    selected.set(
-      INTEGRATION_REVIEW,
-      (metadata) =>
-        canonical(metadata.spec.path) === spec &&
-        typeof metadata.target !== "string" &&
-        bases.includes(metadata.target.base)
-    );
-  }
-
-  return selected;
-};
-
-/** One review's round predicate under the bound artifacts; without a bind or an entry for the review every round applies. */
-export const roundApplies = (session: string, fold: Fold, review: string) =>
-  (fold.records.some((record) => record.kind === "bind")
-    ? applicableReviewIds(readManifest(session), fold).get(review)
-    : undefined) ?? (() => true);
 
 export const loadRejections = (
   session: string,

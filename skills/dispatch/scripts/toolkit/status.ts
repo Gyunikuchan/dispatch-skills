@@ -7,7 +7,6 @@ import type { PhasePolicy } from "../policy/roster.ts";
 import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
 import { hasCleanupCheckpoint, resumeLanes } from "./cleanup-checkpoint.ts";
 import {
-  applicableReviewIds,
   boundRejections,
   loadRejections,
   pendingRejectionWarnings,
@@ -48,8 +47,6 @@ import {
   REPLIES_DIR,
   replyName,
 } from "./fanout/state.ts";
-import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
-import type { OwedRound } from "./fix-review-lite.ts";
 import { gitOk, treeOf, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates } from "./increments.ts";
@@ -83,6 +80,8 @@ import {
   levelGate,
   recordedLevel,
 } from "./ledger.ts";
+import { owedLite, owedLiteRound } from "./lite-debt.ts";
+import type { OwedRound } from "./lite-debt.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan, boundPlanPath, checks } from "./plan-view.ts";
@@ -97,6 +96,7 @@ import type { Fold, LedgerRecord } from "./records.ts";
 import { openRepositoryReports } from "./repository-reports.ts";
 import { admission } from "./review-admission.ts";
 import type { ReviewBudget } from "./review-admission.ts";
+import { applicableReviewIds } from "./review-binding.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
   entriesOrEmpty,
