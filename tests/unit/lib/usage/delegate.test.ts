@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-import { loadPricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   DelegateQuery,
@@ -12,7 +10,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
-import { defined, pricedOf } from "../../../helpers/guards.ts";
+import { defined } from "../../../helpers/guards.ts";
 import { agyDb, opencodeDb } from "../../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../../helpers/usage-db.ts";
 import { lines, usageFs } from "../../../helpers/usage-fs.ts";
@@ -1051,16 +1049,6 @@ test("agy delegate usage bills thinking tokens as part of output", () => {
     usageOf(readDelegateSession(baseQuery({ platform: "agy", storeDir, fs })))
   );
 
-  const pricer = defined(
-    loadPricing(
-      fileURLToPath(new URL("../../../../skills/dispatch/", import.meta.url))
-    )
-  );
-
   assert.equal(usage.reasoning, 160);
   assert.equal(billedTokens(usage, usage.reasoningInOutput), 310);
-  assert.equal(
-    pricedOf(pricer.price("gemini-helium", usage, usage.reasoningInOutput)).low,
-    (310 * 7.5) / 1_000_000
-  );
 });

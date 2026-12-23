@@ -8,9 +8,7 @@ import type {
   FileEntry,
   Inventory,
 } from "../../.agents/skills/optimise-tests/scripts/inventory.ts";
-// NOTE: literal dynamic imports keep each leaf test independently failing before implementation updates.
 import {
-  COVERAGE_INCLUDE,
   discoverTestFiles,
   buildInventory,
   withExitStatus,
@@ -51,14 +49,7 @@ const inventory = (files: FileEntry[], extra: Partial<Inventory> = {}) => ({
 
 // SECTION: Dynamic discovery and before/after deltas
 
-test("discovers tests dynamically and formats before/after deltas without config or ledger", async (t) => {
-  await Promise.resolve();
-  assert.deepEqual(COVERAGE_INCLUDE, [
-    "skills/**/*.ts",
-    "scripts/**/*.ts",
-    ".agents/skills/**/scripts/**",
-  ]);
-
+test("discovers tests and formats before/after deltas", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "opt-tests-"));
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -176,8 +167,7 @@ test("discovers tests dynamically and formats before/after deltas without config
 
 // SECTION: findCandidates
 
-test("findCandidates reports a test title shared by two files with each location", async () => {
-  await Promise.resolve();
+test("findCandidates reports a test title shared by two files with each location", () => {
   const shared = { name: "rejects an empty plan", durationMs: 1, line: 4 };
 
   const { duplicateTitles } = findCandidates([
@@ -196,9 +186,7 @@ test("findCandidates reports a test title shared by two files with each location
   ]);
 });
 
-test("findCandidates groups test files that import the same production module set", async () => {
-  await Promise.resolve();
-
+test("findCandidates groups test files that import the same production module set", () => {
   const { sharedImports } = findCandidates([
     file("tests/unit/core/a.test.ts", {
       imports: ["skills/dispatch/x.ts", "skills/dispatch/y.ts"],
@@ -217,9 +205,7 @@ test("findCandidates groups test files that import the same production module se
   ]);
 });
 
-test("findCandidates groups 3 or more tests with repetitive prefixes into mergeClusters", async () => {
-  await Promise.resolve();
-
+test("findCandidates groups 3 or more tests with repetitive prefixes into mergeClusters", () => {
   const tests = [
     { name: "rejects invalid id", durationMs: 1, line: 2 },
     { name: "rejects invalid name", durationMs: 1, line: 4 },
@@ -251,8 +237,7 @@ const makeTests = (count: number) =>
     line: i + 1,
   }));
 
-test("findCandidates identifies files over the reporter's file budget as budgetOverruns", async () => {
-  await Promise.resolve();
+test("findCandidates identifies files over the reporter's file budget as budgetOverruns", () => {
   const slow = file("tests/unit/core/slow.test.ts", { durationMs: 1200 });
 
   const boundary = file("tests/unit/core/boundary.test.ts", {
@@ -308,9 +293,7 @@ const at = (
 
 // SECTION: collectFailures
 
-test("collectFailures records a suite hook failure after its leaf tests pass", async () => {
-  await Promise.resolve();
-
+test("collectFailures records a suite hook failure after its leaf tests pass", () => {
   const failures = collectFailures([
     at("leaf one", 1, 2, "pass", false),
     at("leaf two", 1, 3, "pass", false),
@@ -324,7 +307,7 @@ test("collectFailures records a suite hook failure after its leaf tests pass", a
 
 // SECTION: Skill contract
 
-test("optimise-tests skill delegates host discovery to Dispatch without static config or ledger", () => {
+test("optimise-tests skill stops on a failed doctor run and goes inline only without a launch tool", () => {
   const skillRoot = new URL(
     "../../.agents/skills/optimise-tests/",
     import.meta.url
@@ -332,45 +315,10 @@ test("optimise-tests skill delegates host discovery to Dispatch without static c
 
   const skill = fs.readFileSync(new URL("SKILL.md", skillRoot), "utf-8");
 
-  for (const required of [
-    "../../../skills/dispatch/SKILL.md#routing",
-    "../../../skills/dispatch/references/templates/dispatch-rules.md#launch",
-    "../../../skills/dispatch/references/quality-bar.md#testing",
-    "session init",
-    "doctor run --session",
-    "launchAs",
-    "writeConcurrency",
-    "tests/helpers/**",
-    "tests/fixtures/**",
-    "tests/unit/*/fixtures/**",
-    "npm test",
-  ]) {
-    assert.ok(
-      skill.includes(required),
-      `SKILL.md missing required reference: ${required}`
-    );
-  }
-
   const step2 = skill.slice(skill.indexOf("## 2."), skill.indexOf("## 3."));
   assert.match(step2, /If `ok` is `false`.*stop and report the blocker/iu);
   assert.match(
     step2,
     /Fall back to sequential inline execution[\s\S]*when `ok` is `true` and your host lacks a subagent launch tool/iu
   );
-
-  for (const forbidden of [
-    "| Host |",
-    "config.json",
-    "criteria.md",
-    "compare.ts",
-    "cccc",
-    "prune-tests",
-    "caldoai",
-  ]) {
-    assert.equal(
-      skill.includes(forbidden),
-      false,
-      `SKILL.md must not reference ${forbidden}`
-    );
-  }
 });

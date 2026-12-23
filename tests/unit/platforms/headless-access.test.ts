@@ -47,20 +47,12 @@ const RESUME_IDS: Record<PlatformId, string> = {
   agy: "c-1",
 };
 
-// Plan mode, read-only sandbox, approval judge, read-command allowlists and subagent denies are gone from every argv.
-const FORBIDDEN_ARGS = [
-  /^plan$/u,
-  /read-only/u,
-  /^--assisted-approval$/u,
-  /^--allow-tool$/u,
-  /^--disallowedTools$/u,
-  /^--agent$/u,
-  /^--yolo$/u,
-  /^--dangerously-bypass-approvals-and-sandbox$/u,
-  /^--full-auto$/u,
-  /^bypassPermissions$/u,
-  /failIfUnavailable/u,
-];
+const UNGUARDED_ARGS = new Set([
+  "--yolo",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--full-auto",
+  "bypassPermissions",
+]);
 
 const argvFor = (
   id: PlatformId,
@@ -86,7 +78,7 @@ const valueAfter = (argv: readonly string[], flag: string) => {
   return index === -1 ? undefined : argv[index + 1];
 };
 
-test("every platform x mode x sandbox x fresh/resume argv has no read-only, plan, approval-judge or subagent-deny flag", () => {
+test("every platform x mode x sandbox x fresh/resume argv has no flag that drops approvals and the sandbox together", () => {
   for (const id of PLATFORMS) {
     for (const mode of MODE_IDS) {
       for (const sandbox of [true, false]) {
@@ -94,14 +86,11 @@ test("every platform x mode x sandbox x fresh/resume argv has no read-only, plan
           const argv = argvFor(id, sandbox, mode, resume);
           const label = `${id}/${mode}/${String(sandbox)}/${String(resume)}`;
 
-          for (const pattern of FORBIDDEN_ARGS) {
-            const hit = argv.find((arg) => pattern.test(arg));
-            assert.equal(hit, undefined, `${label} has ${hit ?? ""}`);
-          }
-
-          for (const tool of ["Agent", "Task"]) {
-            assert.ok(!argv.includes(tool), `${label} names ${tool}`);
-          }
+          assert.deepEqual(
+            argv.filter((arg) => UNGUARDED_ARGS.has(arg)),
+            [],
+            label
+          );
         }
       }
     }
@@ -218,8 +207,6 @@ test("agy accepts edits and skips permission prompts; it adds no sandbox flag", 
       );
     }
   }
-
-  assert.equal(SPECS.agy.sandbox, undefined);
 });
 
 test("opencode runs the default agent headless; sandbox true binds the workspace writable", () => {

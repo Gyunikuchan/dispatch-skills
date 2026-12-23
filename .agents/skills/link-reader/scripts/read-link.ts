@@ -16,7 +16,7 @@ export interface Deps {
 }
 
 // NOTE: WEB client returns UNPLAYABLE/empty captions; bump clientVersion from yt-dlp's InnerTube ANDROID client if captions stop returning.
-export const INNERTUBE_CLIENT = {
+const INNERTUBE_CLIENT = {
   clientName: "ANDROID",
   clientVersion: "20.10.38",
 } as const;

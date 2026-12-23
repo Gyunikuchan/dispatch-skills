@@ -79,7 +79,7 @@
   "scripts/lib/tool-error.ts": "70d861b6053be866c8599f6bd1e2ebb2e7ef6dd692eab5108093e16db16aff96",
   "scripts/lib/usage/adapters.ts": "c4221ea920b4293dd73b01d3867e568fd1d86776a9338e570d56885e1574f73f",
   "scripts/lib/usage/agy.ts": "40067708fbb84b87a592bff6ddcda7d6da4bfd23530fcdc32da768fc3836e713",
-  "scripts/lib/usage/bands.ts": "50e55357f35066392ccec80f3fc06f56739d7043cb1275b972b47e93f0582d10",
+  "scripts/lib/usage/bands.ts": "847c7412b6fada5ab73e35111f527293b681f274e2cff0b72b88650b9bd5c8e6",
   "scripts/lib/usage/claude.ts": "a7197e8c8b5fb7a909f2d29ccc670ea2ea09f3b17b80951749aab386455cade4",
   "scripts/lib/usage/codex.ts": "48c2ac03bbd2afa2bc060b63a01fc5dc02c73681465effe3659d29e5f67237f6",
   "scripts/lib/usage/copilot.ts": "31065f4742eda2cf5624b2c4f80e78b3c634debe8741609bfb0604e47a543722",

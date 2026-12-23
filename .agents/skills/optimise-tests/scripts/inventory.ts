@@ -7,7 +7,7 @@ import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
 import { FILE_BUDGET_MS } from "../../../../scripts/test-reporter.ts";
 import type { EventLine, TestLine } from "./timing-reporter.ts";
 
-export const COVERAGE_INCLUDE = [
+const COVERAGE_INCLUDE = [
   "skills/**/*.ts",
   "scripts/**/*.ts",
   ".agents/skills/**/scripts/**",

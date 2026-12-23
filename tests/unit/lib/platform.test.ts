@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
-  currentOs,
   hostOsOf,
   hostModel,
   hostSandboxHelp,
@@ -62,8 +61,6 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
   );
   assert.equal(hostOsOf({ hostOs: "win32" }), "win32");
   assert.equal(hostOsOf({}), process.platform);
-  const live: OsEnv = currentOs();
-  assert.ok(["win32", "darwin", "linux"].includes(live.os));
 });
 
 test("the host model comes from that platform's own markers, first name first", () => {

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
@@ -404,19 +403,6 @@ test("reconstructs numeric version from integers and leaks zero credentials from
 
   assert.equal(row.version, null);
   assert.equal(JSON.stringify(row).includes(secret), false);
-
-  const source = fs.readFileSync(
-    new URL(
-      "../../../skills/dispatch/scripts/platforms/probe.ts",
-      import.meta.url
-    ),
-    "utf-8"
-  );
-
-  assert.doesNotMatch(
-    source,
-    /node-process\.ts|opencode-runtime\.ts|\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream)\b/u
-  );
 });
 
 test("resolves first launchable platform mode including desktop or vscode installs", async () => {

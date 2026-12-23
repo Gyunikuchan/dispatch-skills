@@ -20,7 +20,7 @@ const compareKeys = (a: string, b: string) => {
 };
 
 export const BAND_EDGES = [100_000, 200_000, 272_000] as const;
-export const MAX_MODEL_KEYS = 32;
+const MAX_MODEL_KEYS = 32;
 export const OTHER_KEY = "other";
 
 export const promptOf = (row: Counters) =>

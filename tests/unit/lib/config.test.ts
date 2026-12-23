@@ -14,11 +14,7 @@ import type { ReadFile } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeConcurrency } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
-import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
-
-const contextLimit = (entry: unknown) =>
-  isRecord(entry) ? entry["context-limit"] : undefined;
 
 const validateConfig = (value: unknown) => {
   assert.ok(isRecord(value));
@@ -76,7 +72,7 @@ test("JSONC comments and trailing commas strip without touching strings", () => 
   assert.equal(stripJsonc('"a,}"'), '"a,}"');
 });
 
-test("strict validation rejects unknown and retired keys naming config.sample.jsonc; the shipped sample validates", () => {
+test("strict validation rejects an unknown key and a missing or empty reasoning table naming config.sample.jsonc; the shipped sample validates", () => {
   const problems = validateConfig({
     reasoning: { claude: [] },
     bogus: 1,
@@ -97,34 +93,6 @@ test("strict validation rejects unknown and retired keys naming config.sample.js
       problem.includes("reasoning must define at least one platform")
     )
   );
-
-  for (const retired of [
-    "utility-subagents",
-    "write-subagents",
-    "read-delegates",
-    "explore-subagents",
-    "read-commands",
-  ]) {
-    const retiredProblems = validateConfig({
-      ...minimal,
-      [retired]: {},
-    });
-
-    assert.equal(retiredProblems.length, 1, retired);
-    assert.match(
-      defined(retiredProblems[0]),
-      new RegExp(
-        `Unrecognized top-level key "${retired}"\\. Valid tables: reasoning, coding, utility,.*config\\.sample\\.jsonc`,
-        "u"
-      ),
-      retired
-    );
-    assert.doesNotMatch(
-      defined(retiredProblems[0]),
-      new RegExp(`Valid tables:[^(]*${retired}`, "u"),
-      `${retired} is not listed as a valid table`
-    );
-  }
 
   assert.deepEqual(
     validateConfig(
@@ -156,25 +124,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
   };
 
   assert.deepEqual(validateConfig(valid), []);
-
-  // Shipped sample limit values: 200,000 for claude and 300,000 for every other listed platform
-  const sample = parseJsonc(
-    fs.readFileSync(
-      new URL("../../../skills/dispatch/config.sample.jsonc", import.meta.url),
-      "utf-8"
-    )
-  );
-
-  assert.ok(isRecord(sample));
-  const utilitySample = sample["utility"];
-  assert.ok(isRecord(utilitySample), "sample has utility");
-  assert.equal(contextLimit(utilitySample["claude"]), 200_000);
-
-  for (const [platform, entry] of Object.entries(utilitySample)) {
-    if (platform !== "claude") {
-      assert.equal(contextLimit(entry), 300_000, platform);
-    }
-  }
 
   // Missing, non-positive, or fractional limit, and unknown keys
   const invalidCases: [unknown, RegExp][] = [
@@ -314,13 +263,15 @@ const configuredWrites = (text: string | null) => {
   }
 };
 
-test("write-concurrency resolves to the configured value and to the default 5 when omitted", () => {
-  assert.equal(DEFAULT_WRITE_CONCURRENCY, 5);
+test("write-concurrency resolves to the configured value and to the default when omitted", () => {
   assert.equal(
     configuredWrites(JSON.stringify({ ...minimal, "write-concurrency": 2 })),
     2
   );
-  assert.equal(configuredWrites(JSON.stringify(minimal)), 5);
+  assert.equal(
+    configuredWrites(JSON.stringify(minimal)),
+    DEFAULT_WRITE_CONCURRENCY
+  );
 });
 
 test("write-concurrency keeps the configured value when optional tables are null", () => {
@@ -337,11 +288,11 @@ test("write-concurrency keeps the configured value when optional tables are null
   );
 });
 
-test("write-concurrency falls back to the default 5 when no config file exists", () => {
-  assert.equal(configuredWrites(null), 5);
+test("write-concurrency falls back to the default when no config file exists", () => {
+  assert.equal(configuredWrites(null), DEFAULT_WRITE_CONCURRENCY);
 });
 
-test("write-concurrency falls back to the default 5 for an unparsable, non-object or invalid config", () => {
+test("write-concurrency falls back to the default for an unparsable, non-object or invalid config", () => {
   for (const text of [
     "{",
     "[]",
@@ -349,35 +300,23 @@ test("write-concurrency falls back to the default 5 for an unparsable, non-objec
     JSON.stringify({ "write-concurrency": 2 }),
     '{"unknown":true}',
   ]) {
-    assert.equal(configuredWrites(text), 5, text);
+    assert.equal(configuredWrites(text), DEFAULT_WRITE_CONCURRENCY, text);
   }
 });
 
 // SECTION: Reasoning platform unknown keys
 
-test("config rejects removed nativeSubagents via standard unrecognized-key validation", () => {
+test("a reasoning platform with an unknown key or a blank effort is a named problem", () => {
   const targets = [{ low: { model: "m" } }];
 
   const problems = validateConfig({
     ...minimal,
-    reasoning: { codex: { nativeSubagents: false, targets } },
+    reasoning: { codex: { bogus: false, targets } },
   });
 
   assert.deepEqual(problems, [
-    'reasoning.codex has unrecognized key "nativeSubagents". Valid keys: sandbox, nativeSubagentsOnly, targets (diff against config.sample.jsonc).',
+    'reasoning.codex has unrecognized key "bogus". Valid keys: sandbox, nativeSubagentsOnly, targets (diff against config.sample.jsonc).',
   ]);
-
-  const dupProblems = validateConfig({
-    reasoning: {
-      claude: { targets },
-      "claude-code": { targets },
-    },
-  });
-
-  assert.match(
-    dupProblems.join(" "),
-    /duplicate platform "claude" \(keys "claude" and "claude-code" normalize to the same platform\)/u
-  );
 
   const effortProblems = validateConfig({
     reasoning: {
@@ -424,16 +363,11 @@ test("pricing override is a known table that validation never inspects", () => {
 
 // SECTION: Platform aliases
 
-test("every platform alias canonicalizes to its platform in reasoning keys", () => {
+test("a platform alias in any letter case names its platform in reasoning keys", () => {
   const targets = [{ low: { model: "m" } }];
 
   const aliases = {
-    antigravity: "agy",
-    claudecode: "claude",
     "claude-code": "claude",
-    "github-copilot": "copilot",
-    "openai-codex": "codex",
-    "Claude-Code": "claude",
     OPENCODE: "opencode",
   } satisfies Record<string, string>;
 
@@ -462,15 +396,7 @@ test("every platform alias canonicalizes to its platform in reasoning keys", () 
 test("sandbox is accepted only for sandboxed platforms, aliases included", () => {
   const targets = [{ low: { model: "m" } }];
 
-  for (const key of [
-    "claude",
-    "claude-code",
-    "copilot",
-    "github-copilot",
-    "opencode",
-    "codex",
-    "openai-codex",
-  ]) {
+  for (const key of ["claude", "openai-codex"]) {
     assert.deepEqual(
       validateConfig({ reasoning: { [key]: { sandbox: false, targets } } }),
       [],

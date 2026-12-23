@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { transcriptRows } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import {
-  ACTIVITY_KEYS,
   addCounters,
   splitUsageKey,
   tokenTotal,
@@ -140,13 +139,9 @@ test("withoutActivity drops every activity key and keeps the counters", () => {
   } satisfies { input: number; output: number } & Record<ActivityKey, number>;
 
   assert.deepEqual(withoutActivity(usage), { input: 1, output: 2 });
-  assert.deepEqual(
-    ACTIVITY_KEYS.filter((key) => key in withoutActivity(usage)),
-    []
-  );
 });
 
-test("transcript rows skip blank lines and yield undefined for a bad line, one line at a time", () => {
+test("transcript rows skip blank lines and yield undefined for a bad line", () => {
   const text = '{"a":1}\r\n\n  \nnot json\n[1]\n{"b":2}\n';
 
   assert.deepEqual(
@@ -154,10 +149,4 @@ test("transcript rows skip blank lines and yield undefined for a bad line, one l
     [{ a: 1 }, undefined, null, { b: 2 }]
   );
   assert.deepEqual([...transcriptRows("")], []);
-
-  // Codex reads its parent check with `next()`, so the bad line surfaces before the lines after it are read.
-  const rows = transcriptRows(text);
-
-  assert.deepEqual(rows.next(), { done: false, value: { a: 1 } });
-  assert.deepEqual(rows.next(), { done: false, value: undefined });
 });

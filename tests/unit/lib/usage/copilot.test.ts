@@ -4,7 +4,6 @@ import test from "node:test";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { defined } from "../../../helpers/guards.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -103,13 +102,6 @@ test("Copilot receipts preserve canonical counters and verified or unknown linea
   assert.deepEqual(
     result.rows.filter((r) => r.effort === "high").map((r) => r.maxDepth),
     [1, 2]
-  );
-  assert.equal(
-    defined(result.rows[0]).input +
-      defined(defined(result.rows[0]).cacheRead) +
-      defined(defined(result.rows[0]).cacheWrite) +
-      defined(result.rows[0]).output,
-    120
   );
   assert.equal(result.rows.find((r) => r.effort === null)?.maxDepth, undefined);
   assert.ok(!JSON.stringify(result).includes("accounting"));

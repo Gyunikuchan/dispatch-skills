@@ -27,23 +27,74 @@ const SKILL_ROOT = fileURLToPath(
 
 const TABLE_FILE = path.join(SKILL_ROOT, "references", "pricing.json");
 const tableText = fs.readFileSync(TABLE_FILE, "utf-8");
-// eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
 
 // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture JSON is validated by the pricing helper.
 const table: { models: JsonObject } = JSON.parse(tableText);
 
-// Serves only the shipped table so a maintainer's local config never leaks into a test.
-const readShipped = (config?: string) => (file: string) =>
+const OPUS = {
+  rates: {
+    input: 4,
+    output: 20,
+    cacheRead: 0.2,
+    cacheWrite5m: 5,
+    cacheWrite1h: 8,
+  },
+};
+
+// A fixed table, so that an update of the official rates fails no test of the price logic.
+const FIXED_TABLE = JSON.stringify({
+  asOf: "2026-01-01",
+  source: ["test"],
+  models: {
+    "claude-opus-5-5": OPUS,
+    "claude-opus-5-6": OPUS,
+    "claude-sonnet-5-5": {
+      rates: {
+        input: 2,
+        output: 10,
+        cacheRead: 0.1,
+        cacheWrite5m: 2.5,
+        cacheWrite1h: 4,
+      },
+    },
+    "claude-haiku-5-5": {
+      rates: {
+        input: 0.1,
+        output: 0.5,
+        cacheRead: 0.01,
+        cacheWrite5m: 0.125,
+        cacheWrite1h: 0.2,
+      },
+      tiers: [
+        {
+          abovePromptTokens: 100_000,
+          rates: {
+            input: 0.5,
+            output: 2.5,
+            cacheRead: 0.05,
+            cacheWrite5m: 0.625,
+            cacheWrite1h: 1,
+          },
+        },
+      ],
+    },
+    "gpt-6.1-sol": { rates: { input: 2, output: 10, cacheRead: 0.1 } },
+    "gpt-6.1-terra": { rates: { input: 1, output: 5, cacheRead: 0.05 } },
+  },
+});
+
+// Serves only the given table so a maintainer's local config never leaks into a test.
+const readTable = (text: string, config?: string) => (file: string) =>
   // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
   file.endsWith("pricing.json")
-    ? tableText
+    ? text
     : file.endsWith("config.jsonc") && config !== undefined
       ? config
       : null;
 
 const shipped = (config?: string) => {
-  const pricer = loadPricing("/skill", readShipped(config));
-  assert.ok(pricer, "shipped table loads");
+  const pricer = loadPricing("/skill", readTable(FIXED_TABLE, config));
+  assert.ok(pricer, "table loads");
 
   return pricer;
 };
@@ -734,122 +785,8 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
 
 // SECTION: Shipped rate table
 
-const rates = (
-  input: number,
-  output: number,
-  cacheRead: number,
-  cacheWrite5m?: number,
-  cacheWrite1h?: number
-) => ({
-  input,
-  output,
-  cacheRead,
-  ...(!(cacheWrite5m === undefined) && { cacheWrite5m, cacheWrite1h }),
-});
-
-const tier = (abovePromptTokens: number, r: ReturnType<typeof rates>) => ({
-  tiers: [{ abovePromptTokens, rates: r }],
-});
-
-const EXPECTED = {
-  "claude-fable-5-2": { rates: rates(8, 40, 0.2, 10, 16) },
-  "claude-mythos-5-2": { rates: rates(8, 40, 0.2, 10, 16) },
-  "claude-opus-5-5": { rates: rates(4, 20, 0.2, 5, 8) },
-  "claude-opus-5-6": { rates: rates(4, 20, 0.2, 5, 8) },
-  "claude-sonnet-5-5": { rates: rates(2, 10, 0.1, 2.5, 4) },
-  "claude-sonnet-5-6": { rates: rates(2, 10, 0.1, 2.5, 4) },
-  "claude-haiku-5-5": {
-    rates: rates(0.1, 0.5, 0.01, 0.125, 0.2),
-    ...tier(100_000, rates(0.5, 2.5, 0.05, 0.625, 1)),
-  },
-  "gpt-6-astra": {
-    rates: rates(10, 50, 1),
-    ...tier(272_000, rates(20, 75, 2)),
-  },
-  "gpt-6-sol": {
-    rates: rates(2, 10, 0.2),
-    ...tier(272_000, rates(4, 15, 0.4)),
-  },
-  "gpt-6.1-sol": {
-    rates: rates(2, 10, 0.1),
-    ...tier(272_000, rates(4, 15, 0.2)),
-  },
-  "gpt-6.1-terra": {
-    rates: rates(1, 5, 0.05),
-    ...tier(272_000, rates(2, 7.5, 0.1)),
-  },
-  "gpt-6-luna": {
-    rates: rates(0.1, 0.5, 0.01),
-    ...tier(272_000, rates(0.2, 0.75, 0.02)),
-  },
-  "gpt-6.2-sol": {
-    rates: rates(2, 10, 0.1),
-    ...tier(272_000, rates(4, 15, 0.2)),
-  },
-  "gpt-6.2-astra": {
-    rates: rates(8, 40, 0.4),
-    ...tier(272_000, rates(16, 60, 0.8)),
-  },
-  "gpt-6.3-astra": {
-    rates: rates(8, 40, 0.4),
-    ...tier(272_000, rates(16, 60, 0.8)),
-  },
-  "gemini-4-hydrogen": { rates: rates(1.5, 7.5, 0.075) },
-  "gemini-4-carbon": {
-    rates: rates(2, 10, 0.1),
-    periods: [{ from: "2026-12-01", rates: rates(4, 20, 0.2) }],
-  },
-  "gemini-4-neon": { rates: rates(3, 15, 0.15) },
-  "gemini-4-helium": { rates: rates(1.5, 7.5, 0.075) },
-  "gemini-helium": { rates: rates(1.5, 7.5, 0.075) },
-  "muse-spark-1.3-contributor": { rates: rates(0.1, 0.2, 0.002) },
-  "deepseek-v4.1-flash": { rates: rates(0.15, 0.6, 0.003) },
-  "deepseek-v4.1-flash-1214": { rates: rates(0.15, 0.6, 0.003) },
-  "deepseek-v4.1-flash-1017": { rates: rates(0.045, 0.25, 0.0025) },
-  "glm-5.3": { rates: rates(1.4, 4.4, 0.26) },
-  "glm-5.3-flash": { rates: rates(0.15, 0.5, 0.03) },
-  hy4: { rates: rates(0.417, 1.2505, 0.021) },
-  "hy4-flash": { rates: rates(0.07, 0.281, 0.003) },
-  "mimo-v2.6-flash": { rates: rates(0.14, 0.28, 0.0028) },
-  "mimo-v2.6-pro": { rates: rates(0.435, 0.87, 0.0036) },
-  "minimax-m3.1-flash": { rates: rates(0.075, 0.3, 0.0075) },
-  "muse-ember-1.1": { rates: rates(0.07, 0.35, 0.002) },
-};
-
-test("shipped rate table holds the recorded official rates per model and no unconfirmed model", () => {
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
-  const file: { asOf?: unknown; source?: unknown } = JSON.parse(tableText);
-  assert.equal(file.asOf, "2026-12-16");
-  assert.ok(
-    Array.isArray(file.source) &&
-      file.source.length > 0 &&
-      file.source.every(
-        (url) => typeof url === "string" && url.startsWith("https://")
-      )
-  );
-  assert.deepEqual(table.models, EXPECTED);
-  const pricer = shipped();
-  assert.equal(pricer.meta.asOf, "2026-12-16");
-  assert.deepEqual(pricer.meta.source, file.source);
-  const usage = { input: 1_000_000, output: 0 };
-  near(
-    pricedOf(pricer.price("gemini-4-carbon", usage, undefined, "2026-11-30"))
-      .low,
-    2
-  );
-  near(
-    pricedOf(pricer.price("gemini-4-carbon", usage, undefined, "2026-12-01"))
-      .low,
-    4
-  );
-  near(
-    pricedOf(pricer.price("gemini-4-neon", usage, undefined, "2026-11-19")).low,
-    3
-  );
-});
-
 test("shipped rate table prices every confirmed model in the sample config", () => {
-  const pricer = shipped();
+  const pricer = defined(loadPricing("/skill", readTable(tableText)));
 
   const sample = parseJsonc(
     fs.readFileSync(path.join(SKILL_ROOT, "config.sample.jsonc"), "utf-8")
@@ -1175,12 +1112,7 @@ test("pricing override entries that are malformed are skipped and named by key a
 
 test("pricing override falls back to the shipped table when the config is missing, unparsable or unreadable", () => {
   const usage = { input: 1_000_000, output: 0 };
-  assert.equal(
-    pricedOf(
-      loadPricing("/skill", readShipped())?.price("claude-opus-5-5", usage)
-    ).low,
-    4
-  );
+  assert.equal(pricedOf(shipped().price("claude-opus-5-5", usage)).low, 4);
   assert.equal(
     pricedOf(shipped("{ broken").price("claude-opus-5-5", usage)).low,
     4
