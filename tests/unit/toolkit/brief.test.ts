@@ -5715,15 +5715,17 @@ test("verifier flags render the same brief as the JSON values, and flags beside 
       "4",
       "--base",
       "d".repeat(40),
+      "--checkout-path",
+      "other-checkout",
     ]);
 
     assert.equal(all.exit, 0, all.out.summary);
     assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
-    assert.ok(
-      fs
-        .readFileSync(defined(all.value).briefPath, "utf-8")
-        .includes("d".repeat(40))
-    );
+
+    const brief = fs.readFileSync(defined(all.value).briefPath, "utf-8");
+
+    assert.ok(brief.includes("d".repeat(40)));
+    assert.ok(brief.includes("other-checkout"));
   } finally {
     f.cleanup();
   }

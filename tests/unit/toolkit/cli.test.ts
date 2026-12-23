@@ -43,7 +43,11 @@ import {
 import type { StubDeps } from "../../helpers/main-with.ts";
 import { mainWith } from "../../helpers/main-with.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
-import { patchManifest, sessionFixture } from "./helpers/session.ts";
+import {
+  listCaptures,
+  patchManifest,
+  sessionFixture,
+} from "./helpers/session.ts";
 import { planSource as cleanPlanSource, specSource } from "./helpers/spec.ts";
 
 const inlineNote = (key: string) => ({
@@ -2626,6 +2630,18 @@ const framed = async (
   return { exit, out: f.output() };
 };
 
+/** A skill root whose config turns diagnostics on. */
+const diagnosticsSkill = (f: ReturnType<typeof sessionFixture>) => {
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({ diagnostics: true })
+  );
+
+  return skill;
+};
+
 describe("structured summary framing", () => {
   const resume = ["status", "show", "--resume"];
   const doctor = ["doctor", "run", "--host", "codex"];
@@ -2740,16 +2756,66 @@ describe("structured summary framing", () => {
     }
   });
 
+  test("diagnostics capture an action but not the ones that read the captures", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const skillRoot = diagnosticsSkill(f);
+      const captures = () => listCaptures(f.session).length;
+
+      for (const args of [
+        ["report", "render"],
+        ["report", "complete"],
+        ["diagnostics", "render"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each action is captured on its own
+        await framed(f, args, respond({}), { skillRoot });
+        assert.equal(captures(), 0, args.join(" "));
+      }
+
+      await framed(f, resume, respond({}), { skillRoot });
+      assert.equal(captures(), 1);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("review run hands --resume-ref to its handler", async () => {
+    const f = sessionFixture({ memory: true });
+    const ref = "01234567-89ab-4def-8123-0123456789ab";
+    const seen: unknown[] = [];
+
+    try {
+      const { exit } = await framed(
+        f,
+        [
+          "review",
+          "run",
+          "integration",
+          "--host",
+          "codex",
+          "--resume-ref",
+          ref,
+        ],
+        async (ctx) => {
+          seen.push(ctx.values["resume-ref"]);
+
+          return await respond({})(ctx);
+        }
+      );
+
+      assert.equal(exit, 0);
+      assert.deepEqual(seen, [ref]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("with diagnostics on, the resume reference joins the value whatever the summary size", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill, { recursive: true });
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: true })
-      );
+      const skill = diagnosticsSkill(f);
 
       const small = await framed(f, resume, respond(valueOfBytes(100)), {
         skillRoot: skill,
