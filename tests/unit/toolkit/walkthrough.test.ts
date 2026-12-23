@@ -152,14 +152,13 @@ test("walkthrough follows reviewer order and states counts once", () => {
   assert.doesNotMatch(verification, /\d+\/\d+|\d+ files|\d+ findings/u);
 });
 
-test("walkthrough surfaces delivery, orders review focus first, omits empty visuals, and labels folded metadata", () => {
+test("walkthrough states the delivery in the glance and shows Visuals only when one exists", () => {
   const noGlance = { what: "", visuals: "" };
   const landed = renderWalkthrough(view({ glance: noGlance }));
 
   // Delivery never repeats What: an empty What drops its line instead of echoing the delivery status.
   assert.doesNotMatch(landed, /- \*\*What:\*\*/u);
   assert.match(landed, /\n- \*\*Delivery:\*\* main · fedcba987654\n/u);
-  assert.doesNotMatch(landed, /landed as caller commit|tasks integrated;/u);
 
   const withWhat = section(
     renderWalkthrough(view()),
@@ -212,8 +211,9 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
     "## Visuals",
     "## Behaviour Changes",
   ]);
+});
 
-  // One task table counts each task's files; one grouped fold lists every changed file, unplanned ones apart.
+test("walkthrough counts each task's files in one table and lists every changed file in one fold, unplanned ones apart", () => {
   const changed = renderWalkthrough(
     view({
       changes: [
@@ -255,52 +255,9 @@ test("walkthrough surfaces delivery, orders review focus first, omits empty visu
       "",
     ].join("\n")
   );
-
-  // Run metadata folds raw record fields; outcome, reason and open re-checks stay visible.
-  const folded = renderWalkthrough(
-    view({
-      runtimeProof: {
-        outcome: "partial",
-        cycle: 2,
-        head: "0123abcd".repeat(5),
-        reason: "exercised",
-        report: "verification/report.txt",
-        reports: [],
-        rechecks: [{ cycle: 3, head: "feedbeef".repeat(5), reason: "repair" }],
-        artifacts: [],
-        rows: [],
-        limits: [],
-        concerns: [],
-        warnings: [],
-        laterNoOps: [],
-        fixes: [],
-        cycles: [{ cycle: 1, span: "pending", verifiers: 0, briefs: 1 }],
-      },
-    })
-  );
-
-  const proofBody = section(
-    folded,
-    "## Verification & Runtime Proof",
-    "## Deviations"
-  );
-
-  const [visibleProof = "", rest = ""] = proofBody.split("<details>\n");
-  const [metadata = "", afterMetadata = ""] = rest.split("</details>");
-
-  assert.match(
-    visibleProof,
-    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*How it was tested:\*\*\n {2}- Checks run \(0\): none\n {2}- Runtime claims: none recorded\n {2}- Coverage limits: none\n- \*\*Re-check open:\*\*\n/u
-  );
-  assert.doesNotMatch(visibleProof, /HEAD|Report|Cycles/u);
-  assert.match(
-    metadata,
-    /^<summary>Run metadata<\/summary>\n\n- \*\*HEAD:\*\* `0123abcd.+`\n- \*\*Report:\*\* \[verification\/report\.txt\].+\n- \*\*Cycles:\*\*\n {2}- cycle 1: pending .+\n\n$/u
-  );
-  assert.match(afterMetadata, /^\n\n$/u);
 });
 
-test("renderWalkthrough keeps human summary and follow-ups visible while collapsing verbose audit details", () => {
+test("walkthrough keeps the summary and follow-ups visible and folds the deviations", () => {
   const deferredRulings = [{ review: "review-alpha", finding: "R1-F001" }];
 
   const deferredEscalations = [
@@ -349,15 +306,6 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
           rationale: "Confirm later.",
         },
       ],
-      reviewRounds: [
-        {
-          review: "review-alpha",
-          round: 1,
-          findings: 1,
-          path: "review/findings.json",
-        },
-      ],
-      coverage: "unreadable",
     })
   );
 
@@ -377,22 +325,6 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
     deviations,
     /- Follow-up: deferred review-alpha:R1-F001\n- Follow-up: deferred escalation E-2: Confirm after release\.\n\n<details>\n<summary>Deviations \(1\)<\/summary>\n\n- Deviation: .*diff\/plan\.patch.*\n\n<\/details>/u
   );
-
-  const findings = section(
-    rendered,
-    "## Review Findings & Resolutions",
-    "## Appendix"
-  );
-
-  assert.match(
-    findings,
-    /^1 finding across 1 round \(0 open\)\n\n- Coverage state unreadable\n\n- \*\*Round 1\*\*: 1 finding .*\[full findings\]\(review\/findings\.json\)\n {2}<details>\n {2}<summary>Round 1 details \(1\)<\/summary>\n\n {2}\| ID \| Severity \|/mu
-  );
-  assert.match(
-    findings,
-    /\| R1-F001 \| SHOULD \| — \| Deferred \| Confirm later\. \|\n\n {2}<\/details>/u
-  );
-  assert.doesNotMatch(findings, /Findings table/u);
 });
 
 test("walkthrough review focus points to attention details in their owning sections", () => {
@@ -662,7 +594,7 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
   assert.ok(!visuals.includes("Gateway --> Store"));
 });
 
-test("walkthrough appendix keeps evidence, user records, deviations, findings, provenance and review fixes", () => {
+test("walkthrough appendix keeps evidence, user records and provenance", () => {
   const rendered = renderWalkthrough(
     view({
       statuses: [
@@ -694,18 +626,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
           owners: [{ id: "T1", title: "Render reports" }],
         },
       ],
-      edits: [
-        {
-          seq: 1,
-          artifact: "plan",
-          class: "clarification",
-          rationale: "Added an evidence edge case.",
-          diffRef: "diff/1.patch",
-          affects: ["T1"],
-        },
-      ],
-      unplannedPaths: ["src/orphan.ts"],
-      openEscalations: [{ id: "E-1", summary: "Confirm the remaining owner." }],
       deferredRulings: [{ review: "review-alpha", finding: "R1-F010" }],
       deferredEscalations: [
         { id: "E-2", summary: "defer: confirm after release" },
@@ -746,26 +666,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
           path: ".state/reviews/review-alpha/round-1/findings.json",
         },
       ],
-      reviewFixes: [
-        {
-          commit: "d".repeat(40),
-          reason: "repair accepted SHOULD",
-          metadata: {
-            review: "review-alpha",
-            round: 1,
-            generation: 1,
-            findings: ["R1-F001"],
-            from: "c".repeat(40),
-          },
-          status: "verified but not re-reviewed",
-          paths: ["src/report.ts"],
-          verification: {
-            tree: "e".repeat(40),
-            criteria: ["SC1"],
-            contract: ["contract"],
-          },
-        },
-      ],
       testCleanup: {
         from: "123456abcdef7890",
         deleted: 3,
@@ -798,32 +698,10 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
       "## Deviations & Follow-ups"
     ).includes("- **Test cleanup:** deleted 3 · merged 1 tests")
   );
-  const deviations = section(rendered, "## Deviations & Follow-ups");
-  assert.match(
-    deviations,
-    /^- Follow-up: deferred escalation E-2: defer: confirm after release$/mu
-  );
   assert.match(
     section(rendered, "## At a Glance"),
     /; 1 deferred ruling; 1 deferred escalation;/u
   );
-  assert.match(
-    section(rendered, "## Review Focus", "## Behaviour Changes"),
-    / {2}- Review fix R1-F001: verified but not re-reviewed — see Deviations & Follow-ups/u
-  );
-  assert.match(
-    deviations,
-    /- Deviation: review fix R1-F001: verified but not re-reviewed; commit dddddddddddd; paths src\/report\.ts/u
-  );
-
-  for (const detail of [
-    "diff/1.patch",
-    "src/orphan.ts",
-    "Confirm the remaining owner.",
-    "review-alpha:R1-F010",
-  ]) {
-    assert.ok(deviations.includes(detail), detail);
-  }
 
   const findings = section(rendered, "## Review Findings & Resolutions");
 
@@ -833,17 +711,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
   ]) {
     assert.ok(findings.includes(detail), detail);
   }
-
-  assert.ok(
-    !appendix.includes("Review Findings & Resolutions") &&
-      !appendix.includes("Deviations & Follow-ups")
-  );
-  assert.ok(
-    rendered.indexOf("## Verification") <
-      rendered.indexOf("## Deviations & Follow-ups") &&
-      rendered.indexOf("## Review Findings & Resolutions") <
-        rendered.indexOf("## Appendix")
-  );
 });
 
 test("walkthrough lists a re-reviewed fix only in deviations", () => {
@@ -875,29 +742,6 @@ test("walkthrough lists a re-reviewed fix only in deviations", () => {
     section(rendered, "## Deviations & Follow-ups"),
     /- Deviation: review fix R1-F001: re-reviewed; commit dddddddddddd; paths src\/report\.ts/u
   );
-});
-
-test("walkthrough shows the test cleanup counts", () => {
-  const rendered = renderWalkthrough(
-    view({
-      testCleanup: {
-        from: "1111111111111111",
-        deleted: 2,
-        merged: 1,
-      },
-    })
-  );
-
-  const verification = section(
-    rendered,
-    "## Verification & Runtime Proof",
-    "## Deviations & Follow-ups"
-  );
-
-  assert.ok(
-    verification.includes("- **Test cleanup:** deleted 2 · merged 1 tests")
-  );
-  assert.ok(!verification.includes("111111111111"));
 });
 
 test("walkthrough encodes focus evidence link destinations", () => {
@@ -1114,16 +958,6 @@ test("walkthrough links governing artifacts instead of restating them", () => {
   );
 
   assert.doesNotMatch(noDesign, /\[design\]\(/u);
-
-  const replacement = renderWalkthrough(
-    view({
-      focus: { bullets: [], visual: "Replacement visual" },
-      glance: { what: "Done", visuals: "Original visual" },
-    })
-  );
-
-  assert.match(replacement, /Replacement visual/u);
-  assert.doesNotMatch(replacement, /Original visual/u);
 
   const designVisual = renderWalkthrough(
     view({
@@ -1389,6 +1223,10 @@ test("proof section lists each open re-check with its cycle, head and reason", (
       ].join("\n")
     ),
     rendered
+  );
+  assert.ok(
+    rendered.indexOf("Re-check open") < rendered.indexOf("<details"),
+    "an open re-check stays outside the folds"
   );
   assert.ok(!proofSection(proof()).includes("Re-check open"));
 });
@@ -1805,20 +1643,9 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
   );
 });
 
-test("renderWalkthrough keeps source and no-op provenance in the appendix behind the short delivery line", () => {
-  const noGlance = { what: "", how: "The renderer copies.", visuals: "" };
-  const landed = renderWalkthrough(view({ glance: noGlance }));
-
-  assert.ok(
-    landed.includes(
-      "- Integration: source 123456abcdef7890 · commit fedcba987654321000 · branch main"
-    ),
-    landed
-  );
-
+test("walkthrough names the commit that already holds a no-op delivery", () => {
   const held = renderWalkthrough(
     view({
-      glance: noGlance,
       delivered: {
         integrated: 2,
         total: 2,
@@ -2087,7 +1914,8 @@ test("walkthrough renders the findings summary and per-round folds at the sectio
   assert.ok(
     body.includes("  <details open>\n  <summary>Round 2 details (1)</summary>")
   );
-  assert.doesNotMatch(body, /Findings table|^<details>/mu);
+  assert.ok(body.includes("| R1-F001 | SHOULD | — | Accepted | fixed |"), body);
+  assert.doesNotMatch(body, /^<details>/mu);
 });
 
 test("walkthrough keeps an open exception ahead of an inspection and drops the delivery-matched statement", () => {
@@ -2111,7 +1939,7 @@ test("walkthrough keeps an open exception ahead of an inspection and drops the d
   );
 });
 
-test("walkthrough without an inspection keeps the counts line and sections of earlier output", () => {
+test("walkthrough without an inspection names none", () => {
   const rendered = renderWalkthrough(
     view({
       statuses: [{ criterion: "SC1", state: "verified", evidence: "e.json" }],

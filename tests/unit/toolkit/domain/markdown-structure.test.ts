@@ -124,6 +124,20 @@ test("a fence that opens on a list marker closes at its own closer and hides its
   assert.equal(lines[0]?.text, "- ```sh");
 });
 
+/** The lines that a reader of prose sees: outside each fence and comment. */
+const texts = (source: readonly string[]) =>
+  structuralLines(source.join("\n")).flatMap(({ fenced, text }) =>
+    fenced || text === "" ? [] : [text]
+  );
+
+test("only a bare fence line closes a fence, and a fence inside a comment opens none", () => {
+  assert.deepEqual(
+    texts(["```", "```markdown", "## Success Criteria", "```", "## Real"]),
+    ["## Real"]
+  );
+  assert.deepEqual(texts(["<!--", "```", "-->", "## Real"]), ["## Real"]);
+});
+
 test("a list fence with under-indented code runs to its closer at every list depth", () => {
   for (const indent of ["  ", "    "]) {
     const lines = structuralLines(
