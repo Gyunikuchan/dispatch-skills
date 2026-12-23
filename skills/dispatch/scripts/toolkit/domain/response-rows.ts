@@ -31,6 +31,7 @@ import {
   midOrNone,
   perTurnRatio,
 } from "./report-values.ts";
+import { isUnattributed } from "./report-vocabulary.ts";
 import { billedTokens, sum, isLaunchedCli } from "./usage-math.ts";
 import {
   cacheHitOf,
@@ -318,8 +319,10 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
     : { state: "value", value: best[0] || DASH };
 };
 
-const turnsOf = (count: CountValue) =>
-  count.state === "exact" || count.state === "lowerBound" ? count.value : 0;
+const turnsOf = (count: CountValue, unmeasured = 0) =>
+  count.state === "exact" || count.state === "lowerBound"
+    ? count.value
+    : unmeasured;
 
 const entriesUsageOf = (
   entries: readonly ResponseEvidence[],
@@ -369,7 +372,7 @@ const launchUsageOf = (units: readonly Unit[]) => ({
   llmTurns: unitTurnsOf(units),
 });
 
-/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model, cost and usage, and those groups sort by cost midpoint (unpriced last), then observed turns. */
+/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. An agent-detail group also holds its model, cost and usage, and those groups sort by cost midpoint (unpriced last), then observed turns; the other groups sort by observed turns (unmeasured last), with the unattributed stage last. */
 export const responseTableGroups = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean,
@@ -407,13 +410,15 @@ export const responseTableGroups = (
     entries,
   }));
 
-  return agentDetail
-    ? groups.toSorted(
-        (a, b) =>
+  return groups.toSorted(
+    agentDetail
+      ? (a, b) =>
           (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
           turnsOf(b.observed) - turnsOf(a.observed)
-      )
-    : groups;
+      : (a, b) =>
+          Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
+          turnsOf(b.observed, -1) - turnsOf(a.observed, -1)
+  );
 };
 
 /** The labelled identities of the rows, each with its records, in first-seen order. */

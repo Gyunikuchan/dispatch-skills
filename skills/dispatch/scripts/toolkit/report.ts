@@ -662,7 +662,9 @@ const publishReport = (
 
   const warning = joinWarnings(
     written?.jsonWarning,
-    complete && diagnostics ? retroWarning(ctx.session) : undefined
+    complete && diagnostics
+      ? retroWarning(ctx.session, ctx.deps.skillRoot)
+      : undefined
   );
 
   const counts = criterionStatusCounts(facts.statuses);

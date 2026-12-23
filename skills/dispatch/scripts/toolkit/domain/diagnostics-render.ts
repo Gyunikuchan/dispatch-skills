@@ -469,7 +469,8 @@ const criticalMarkOf = (slot: { critical: boolean; lowerBound: boolean }) => {
 
 const roundTimingLines = (
   rounds: Sections["timing"],
-  limit: number | undefined
+  limit: number | undefined,
+  singleRun: boolean
 ) => {
   const kept = rounds.slice(0, limit ?? rounds.length);
 
@@ -477,6 +478,7 @@ const roundTimingLines = (
     "### Review round timing",
     "",
     ...tableHeader([
+      ...(singleRun ? [] : ["Run"]),
       "Review",
       ":Round",
       "Slot",
@@ -491,6 +493,7 @@ const roundTimingLines = (
     for (const slot of round) {
       lines.push(
         row([
+          ...(singleRun ? [] : [String(slot.run)]),
           slot.review,
           String(slot.round),
           slot.slot,
@@ -624,6 +627,35 @@ const yieldLineOf = ({
   ]);
 };
 
+const raisedCellOf = (raised: ReviewRoundRowValues["raised"]) => {
+  if ("state" in raised) {
+    return DASH;
+  }
+
+  return raised.MUST + raised.SHOULD + raised.CONSIDER === 0
+    ? "0"
+    : raisedText(raised);
+};
+
+/** Each ruling that occurs in a round, and its findings without one as `open`. */
+const rulingsCellOf = (v: ReviewRoundRowValues) => {
+  if (!("value" in v.accepted)) {
+    return DASH;
+  }
+
+  const parts = (
+    ["accepted", "rejected", "duplicate", "deferred", "open"] as const
+  ).flatMap((ruling) => {
+    const count = v[ruling];
+
+    return "value" in count && count.value > 0
+      ? [`${num(count.value)} ${ruling}`]
+      : [];
+  });
+
+  return parts.join(" · ") || "none";
+};
+
 /** The Total row sums Raised and counts each distinct issue once; its Rounds, Exclusive, Shared, Runtime and cost cells have no total. */
 const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
   row([
@@ -644,6 +676,46 @@ const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
       ? plural(total.unresolvedDuplicates, "unresolved duplicate")
       : "none",
   ]);
+
+const recoveryCount = (n: number | undefined) =>
+  n === undefined ? "uncollected" : num(n);
+
+const recoveryLines = (runs: readonly RunFacts[]) => {
+  const selections = runs
+    .flatMap((run) => run.recoverySelections ?? [])
+    .toSorted(
+      (a, b) =>
+        a.round - b.round ||
+        a.generation - b.generation ||
+        a.ref.localeCompare(b.ref)
+    );
+
+  if (!selections.length) {
+    return [];
+  }
+
+  const executions = runs.flatMap((run) => run.recoveryExecutions ?? []);
+
+  const lines = selections.slice(0, 5).map(({ ref, round, generation }) => {
+    const observed = executions.filter((execution) => execution.ref === ref);
+
+    const details = observed
+      .slice(0, 3)
+      .map(
+        ({ reused, launched, unresolved }) =>
+          `reused ${recoveryCount(reused)}, launched ${recoveryCount(launched)}, unresolved ${recoveryCount(unresolved)}`
+      )
+      .join(" · ");
+
+    return `  - Code integration R${round} g${generation} (${ref}) · ${details || "Execution uncollected"}${observed.length > 3 ? ` · ${observed.length - 3} more calls` : ""}`;
+  });
+
+  if (selections.length > 5) {
+    lines.push(`  - ${selections.length - 5} more selections`);
+  }
+
+  return ["- Explicit review recovery (logical slots per call)", ...lines];
+};
 
 // oxlint-disable-next-line eslint/complexity -- section text branches per run count and fold state.
 const sectionText = (
@@ -685,13 +757,11 @@ const sectionText = (
     row([
       ...(singleRun ? [] : [String(v.run)]),
       v.review,
-      `${v.round}/${v.totalRounds}`,
+      v.cap === undefined ? String(v.round) : `${v.round} (past cap ${v.cap})`,
       spanTextOf(v.wallMs, v.lowerBound),
-      countText(v.hostTurns),
-      countText(v.reviewerTurns),
-      countText(v.accepted),
-      countText(v.rejected),
-      countText(v.recurring),
+      raisedCellOf(v.raised),
+      "value" in v.fromFixes ? num(v.fromFixes.value) : DASH,
+      rulingsCellOf(v),
     ]);
 
   const reviewHealth = (fold: Fold) => {
@@ -714,12 +784,10 @@ const sectionText = (
           ...(singleRun ? [] : ["Run"]),
           "Review",
           ":Round",
-          ":Wall span",
-          ":Host turns",
-          ":Reviewer turns",
-          ":Accepted",
-          ":Rejected",
-          ":Recurring",
+          ":Time",
+          ":Raised (M/S/C)",
+          ":From fixes",
+          "Rulings",
         ]),
         ...health.roundRows.map(healthRowOf),
         ...foldNote(fold.health, health.rounds, "review round rows"),
@@ -734,8 +802,6 @@ const sectionText = (
     if (yieldLines.length) {
       out.push(
         "### Responder yield",
-        "",
-        "Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
         "",
         ...tableHeader([
           "Platform",
@@ -896,7 +962,11 @@ const sectionText = (
   const tier2Execution = (fold: Fold) => {
     const { timing, workload } = s;
 
+    const recovered = recoveryLines(runs);
+
     const out: string[] = [
+      ...recovered,
+      ...(recovered.length ? [""] : []),
       "### Phases",
       "",
       "Delegate and toolkit phases only: coverage and cost cover the delegates of each recorded phase. Host and subagent spend is in Spend & Turns by Stage.",
@@ -927,7 +997,7 @@ const sectionText = (
     ];
 
     if (timing.length) {
-      out.push(...roundTimingLines(timing, fold.timing));
+      out.push(...roundTimingLines(timing, fold.timing, singleRun));
     }
 
     if (workload.length) {
@@ -941,7 +1011,10 @@ const sectionText = (
 
       if (fold.workload === undefined) {
         overText = over
-          .map(({ value }) => `${value.review} round ${value.round}`)
+          .map(
+            ({ value }) =>
+              `${singleRun ? "" : `run ${value.run} `}${value.review} round ${value.round}`
+          )
           .join(", ");
       } else if (over.length > 0) {
         overText = plural(over.length, "round");
@@ -950,15 +1023,26 @@ const sectionText = (
       out.push(
         "### Review round workload",
         "",
-        ...tableHeader(["Review", ":Round", "Toolkit calls", ":Host tokens"]),
+        ...tableHeader([
+          ...(singleRun ? [] : ["Run"]),
+          "Review",
+          ":Round",
+          "Toolkit calls",
+          ":Host tokens",
+          ":Host turns",
+          ":Reviewer turns",
+        ]),
         ...workload
           .slice(0, fold.workload)
           .map(({ value, callsByPhase }) =>
             row([
+              ...(singleRun ? [] : [String(value.run)]),
               value.review,
               String(value.round),
               `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
               countText(value.hostTokens),
+              countText(value.hostTurns),
+              countText(value.reviewerTurns),
             ])
           ),
         "",
@@ -1113,46 +1197,6 @@ const appendix = (runs: readonly RunFacts[]) => {
   return folded("Invocations, provenance, and configuration", lines);
 };
 
-const recoveryCount = (n: number | undefined) =>
-  n === undefined ? "uncollected" : num(n);
-
-const recoveryLines = (runs: readonly RunFacts[]) => {
-  const selections = runs
-    .flatMap((run) => run.recoverySelections ?? [])
-    .toSorted(
-      (a, b) =>
-        a.round - b.round ||
-        a.generation - b.generation ||
-        a.ref.localeCompare(b.ref)
-    );
-
-  if (!selections.length) {
-    return [];
-  }
-
-  const executions = runs.flatMap((run) => run.recoveryExecutions ?? []);
-
-  const lines = selections.slice(0, 5).map(({ ref, round, generation }) => {
-    const observed = executions.filter((execution) => execution.ref === ref);
-
-    const details = observed
-      .slice(0, 3)
-      .map(
-        ({ reused, launched, unresolved }) =>
-          `reused ${recoveryCount(reused)}, launched ${recoveryCount(launched)}, unresolved ${recoveryCount(unresolved)}`
-      )
-      .join(" · ");
-
-    return `  - Code integration R${round} g${generation} (${ref}) · ${details || "Execution uncollected"}${observed.length > 3 ? ` · ${observed.length - 3} more calls` : ""}`;
-  });
-
-  if (selections.length > 5) {
-    lines.push(`  - ${selections.length - 5} more selections`);
-  }
-
-  return ["- Explicit review recovery (logical slots per call)", ...lines];
-};
-
 const fitsReport = (text: string, limit: number) =>
   Buffer.byteLength(text) <= limit;
 
@@ -1215,13 +1259,16 @@ const findingDetailLines = (
   return [
     `### ${number}. ${CATEGORIES[category]} · \`${first.component}\``,
     "",
-    `- At stake: ${stakeText(stake)}`,
+    ...("state" in stake ? [] : [`- At stake: ${stakeText(stake)}`]),
     ...shared.map((text) => lineOf(first, text)),
     ...causes.flatMap((f) => [
       sourceLine(f),
-      ...CAUSE_TEXTS.flatMap((text) =>
-        shared.includes(text) ? [] : [lineOf(f, text)]
-      ),
+      ...CAUSE_TEXTS.flatMap((text) => [
+        ...(shared.includes(text) ? [] : [lineOf(f, text)]),
+        ...(text[0] === "Evidence" && f.rule !== undefined
+          ? [`- Rule: ${f.rule === "none" ? f.rule : `\`${f.rule}\``}`]
+          : []),
+      ]),
     ]),
     "",
   ];
@@ -1372,18 +1419,21 @@ export const renderDiagnostics = (
   ];
 
   const glossaryLines = folded("Glossary & metric definitions", [
+    "- Responder yield: Raised: every finding in the row's own replies, across all rounds and generations, at the severity that reviewer gave; repeats, duplicates, shared and rejected findings all count. Rounds: review rounds in which the row gave a completed reply. Unique: distinct issues the row raised; Unique = Exclusive + Shared. Exclusive: unique issues that no other row raised. Shared: unique issues that another row also raised. Accepted and Rejected: unique issues that the orchestrator accepted or rejected.",
     "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable or held only unrecorded steps), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
-    "- At stake: what a finding's causes cost: an estimated cost, else driver time, else `—`. Findings rank by it.",
+    "- At stake: what a finding's causes cost: an estimated cost, else driver time, else `—`. Retro notes print first, by category; the other findings follow, ranked by it.",
+    "- Rule: the shipped Dispatch rule that a retro note names; `none` when no rule covers its case.",
+    "- From fixes: the findings of a review round that an earlier fix caused.",
     "- `none`: a notes cell with no source or rate note, or a finding whose Source line cites no row.",
-    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review subject keys), `attempts` (attempt ids), or a record kind. `omitted N`: cited rows not printed. `not recorded`: a retro finding (no recorded sources).",
+    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review names), `attempts` (attempt ids), or a record kind. `omitted N`: cited rows not printed. `not recorded`: a retro finding (no recorded sources).",
     "- `toolkit refusals`: H8 reads rejected toolkit operations; `writer launches`: H9 reads writer relaunches. Neither cites a row.",
     "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
-    "- Review subject key: the `review-<16 hex>` key of a review, which its round rows print.",
+    "- Review name: the kind of a review, numbered from the second review of that kind in a run (`code review 2`).",
     "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read, or one platform delegate launch with session usage and an unrecorded step, counts in each row it can lower; a lower-bound capture span states no count.",
     "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `child-orchestrator`, `verifier-lead`); `unknown` when no launch record matches, or the records of one agent disagree.",
     "- Agents with no label: identities past the label cap of a run; `≥` marks records that may hold more.",
@@ -1431,7 +1481,13 @@ export const renderDiagnostics = (
 
     if (kept.length > 0) {
       lines.push(
-        ...tableHeader(["#", ":At stake", "Component", "Finding"]),
+        ...tableHeader([
+          "#",
+          "Component",
+          "Finding",
+          "Proposed fix",
+          ":At stake",
+        ]),
         ...kept.map(({ stake, causes }, i) => {
           const more =
             causes.length > 1
@@ -1440,9 +1496,10 @@ export const renderDiagnostics = (
 
           return row([
             String(i + 1),
-            stakeText(stake),
             `\`${causes[0].component}\``,
             `${causes[0].evidence}${more}`,
+            causes[0].proposedFix,
+            stakeText(stake),
           ]);
         }),
         "",
@@ -1476,7 +1533,6 @@ export const renderDiagnostics = (
   };
 
   const leadTail = (fold: Fold, keep: number, appendixPrinted: boolean) => [
-    ...recoveryLines(runs),
     `- Waste / recovery: ${wasteText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}${failedText(recovery)}${churn ? ` · review churn ${churn}` : ""}`,
     ...warnings,
     "",

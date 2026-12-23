@@ -2487,8 +2487,8 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
 
     assert.deepEqual(rows, [
-      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
       "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | max | 120 | — | — | 20 | — | 1/1 measured | — | — |",
+      "| code review | opencode | delegate | opencode-go/deepseek-v4.1-flash | high | 100 | — | — | 10 | — | 1/1 measured | — | — |",
       "| code review | opencode | delegate | opencode-go/muse-spark-1.3-contributor | low | 80 | — | — | 10 | — | 1/1 measured | — | — |",
     ]);
   }
@@ -2587,10 +2587,10 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
 
     assert.deepEqual(rows, [
-      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | high | 10 | — | — | 1 | — | — | — | — |",
-      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | max | 20 | — | — | 2 | — | — | — | — |",
-      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | high | 30 | — | — | 3 | — | — | — | — |",
       "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | low | 40 | — | — | 4 | — | — | — | — |",
+      "| plan | opencode | subagent | opencode-go/muse-spark-1.3-contributor | high | 30 | — | — | 3 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | max | 20 | — | — | 2 | — | — | — | — |",
+      "| plan | opencode | host | opencode-go/deepseek-v4.1-flash | high | 10 | — | — | 1 | — | — | — | — |",
     ]);
   }
 

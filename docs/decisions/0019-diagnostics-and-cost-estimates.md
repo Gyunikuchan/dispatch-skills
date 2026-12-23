@@ -47,7 +47,9 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Shared columns:** The Role, Tier and Stage tables share their columns, so a reader compares one measure across them. A cache-read share column is left out because it nearly repeats `Cache hit`.
 - **Rejected: attributing host and subagent spend to a phase by time.** It guesses at overlap; that spend stays in the Stage table.
 - **One driver row per agent:** A row per agent and stage splits one costly agent into rows that each look small. Cost parts show what to change.
-- **Findings rank by stake:** An order by category puts seconds of lost time above most of a run's cost.
+- **Notes first, then findings by stake:** A retro note names a cause and a file to change, while an automatic finding names a symptom. Among automatic findings, an order by category puts seconds of lost time above most of a run's cost.
+- **No host cost finding:** It fired in every run and repeated the cost tables, and Dispatch controls neither the host's brief nor its model.
+- **Review names, not keys:** A review key leads the reader to no file, and its folder name can hold private text, so a review prints as its kind and number.
 
 ### Cache rebuilds
 
@@ -62,6 +64,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 ### Retro notes
 
+- **Rule is checked, not refused:** A note with a missing or wrong rule stays, because refusing it loses the note; the warning asks for the rule without repeating the value, which can hold private text.
 - **Gate warns:** An unknown component or category is refused, because the component gate keeps private paths out of a report that users share. The refusal is a non-blocking warning, so the host that wrote the note repairs it ([retro rules](../../skills/dispatch/references/diagnostics.md)).
 - **One note per grounding round:** It counts the facts that changed the work and the facts that the round missed. A falling `changed` count with a low `missed` count shows when a trial without that round is worth it; the counts alone prove nothing.
 - **Recurrence lives in the maintainer triage skill:** Only a maintainer compares sessions, so shipped runs pay nothing, and raw `retro.json` does not change with the report schema.

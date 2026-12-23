@@ -9,12 +9,13 @@ import {
   hostCoverageOf,
 } from "./cost-coverage.ts";
 import {
+  byCost,
   costDriversOf,
   rebuildContextOf,
   rebuildTotalOf,
   rebuildValuesOf,
 } from "./cost-drivers.ts";
-import { defined } from "./defined.ts";
+import { defined, opt } from "./defined.ts";
 import { sanitizeFacts } from "./diagnostics-facts.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { retroObservations } from "./diagnostics-gates.ts";
@@ -67,6 +68,7 @@ import {
   tokenCountOf,
 } from "./report-values.ts";
 import {
+  isUnattributed,
   ROLE_KEYS,
   ROLE_LABELS,
   STAGE_NAMES,
@@ -111,9 +113,19 @@ const spendRowsOf = <V extends object>(
     reasons: readonly string[];
   }[]
 ) => {
-  const shares = computeShares(groups);
+  // Rows of equal cost keep their present order, and the unattributed stage stays last.
+  const isLast = ({ own }: { own: V }) =>
+    "stage" in own &&
+    typeof own.stage === "string" &&
+    isUnattributed(own.stage);
 
-  return groups.map((g, i) => ({
+  const ranked = groups.toSorted(
+    (a, b) => Number(isLast(a)) - Number(isLast(b)) || byCost(a, b)
+  );
+
+  const shares = computeShares(ranked);
+
+  return ranked.map((g, i) => ({
     value: {
       share: shareValueOf(shares[i] ?? null),
       cost: costValueOf(g.cost),
@@ -299,6 +311,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
           id: o.id,
           category: o.category,
           component: o.component,
+          ...opt("rule", o.rule),
           stake: { state: "unavailable" as const },
           evidence: o.evidence,
           impact: o.impact,

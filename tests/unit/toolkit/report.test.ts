@@ -562,16 +562,33 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
   }
 });
 
-test("report complete returns the refused-note warning of the render", async () => {
+const ruledNote = (id: string, rule: string) => ({
+  id,
+  component: "SKILL.md",
+  rule,
+  category: "speed",
+  evidence: "e",
+  impact: "i",
+  proposedFix: "p",
+});
+
+test("report complete returns the note warnings of the render, checked against the shipped headings", async () => {
   const f = await fixture(1);
 
   try {
     enableDiagnostics(f);
     await completeFixture(f);
+    fs.mkdirSync(path.join(f.skillRoot, "references"), { recursive: true });
     fs.writeFileSync(
-      path.join(f.session, ".state", "retro.json"),
-      '[{"id":"readme","component":"README.md"}]\n'
+      path.join(f.skillRoot, "references", "review-rules.md"),
+      "# Rules\n\n## Adjudicate\n"
     );
+
+    writeJson(path.join(f.session, ".state", "retro.json"), [
+      { id: "readme", component: "README.md" },
+      ruledNote("kept", "references/review-rules.md#adjudicate"),
+      ruledNote("stale", "references/review-rules.md#private-heading"),
+    ]);
     const completed = await invoke(f, "report", "complete");
     assert.equal(completed.exit, 0, completed.output.summary);
     const warning = defined(warningOf(completed.output));
@@ -580,6 +597,8 @@ test("report complete returns the refused-note warning of the render", async () 
     assert.equal(rendered.exit, 0, rendered.output.summary);
     assert.equal(warning, warningOf(rendered.output));
     assert.ok(warning.includes("readme (unknown component)"), warning);
+    assert.match(warning, /Retro notes without a valid rule: stale\. /u);
+    assert.doesNotMatch(warning, /private/u);
   } finally {
     f.cleanup();
   }

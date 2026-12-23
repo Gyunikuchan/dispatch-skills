@@ -18,6 +18,8 @@ export type Category = keyof typeof CATEGORIES;
 export interface RetroObservation {
   id: string;
   component: string;
+  /** `none`, or `<file>.md#<heading>` of the Dispatch rule that covers the case. */
+  rule?: string;
   category: Category;
   evidence: string;
   impact: string;
@@ -65,6 +67,7 @@ export interface Finding {
   id?: string;
   category: Category;
   component: string;
+  rule?: string;
   stake: Stake;
   evidence: string;
   impact: string;
@@ -309,19 +312,23 @@ export interface SummaryValues {
   };
 }
 
-/** One round row of the review-health table. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
+/** One round row of the review-health table. `cap` is set only on a round past it. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
 export interface ReviewRoundRowValues {
   run: number;
   review: string;
   round: number;
-  totalRounds: number;
+  cap?: number;
   wallMs: CountValue;
   lowerBound: boolean;
-  hostTurns: CountValue;
-  reviewerTurns: CountValue;
+  raised: SeverityCounts | { state: "unavailable" };
+  /** `notApplicable` in round 1, which follows no fix. */
+  fromFixes: CountValue;
   accepted: CountValue;
   rejected: CountValue;
-  recurring: CountValue;
+  duplicate: CountValue;
+  deferred: CountValue;
+  /** Findings without a ruling. */
+  open: CountValue;
 }
 
 /** One row of the responder-yield table. `platform` reads `<platform> (native)` for a native row; the counts other than `rounds` and `raised` are over the row's unique issues. */

@@ -715,6 +715,7 @@ const retroNote = (
     category?: string;
     impact?: number;
     evidence?: string;
+    rule?: string;
   } = {}
 ) => ({
   id,
@@ -850,6 +851,7 @@ test("triage --view retro prints refused notes, grounding rounds by phase and sk
           evidence: "bad evidence",
           impact: "—",
           proposedFix: "bad fix",
+          rule: null,
           refused: "unknown category",
         },
         {
@@ -859,6 +861,7 @@ test("triage --view retro prints refused notes, grounding rounds by phase and sk
           evidence: "No Id evidence",
           impact: "No Id impact",
           proposedFix: "No Id fix",
+          rule: null,
           refused: "invalid id",
         },
       ],
@@ -899,6 +902,40 @@ test("triage --view retro prints refused notes, grounding rounds by phase and sk
   );
   assert.ok(lines.includes("  - refused: invalid id"));
   assert.match(lines.at(-1) ?? "", /private/u);
+});
+
+test("triage --view retro prints a note's rule only when a shipped heading answers it", () => {
+  const known = "references/review-rules.md#adjudicate";
+
+  const files = {
+    "skills/dispatch/references/review-rules.md": "# Rules\n\n## Adjudicate\n",
+    "root/a/.state/retro.json": JSON.stringify([
+      retroNote("cited", "SKILL.md", { rule: known }),
+      retroNote("none", "SKILL.md", { rule: "none" }),
+      retroNote("stale", "SKILL.md", {
+        rule: "references/review-rules.md#private-stale",
+      }),
+      retroNote("refused", "SKILL.md", { category: "other", rule: known }),
+      retroNote("old", "SKILL.md"),
+    ]),
+  };
+
+  const { parsed } = retroJson(files);
+
+  assert.deepEqual([parsed.notes, parsed.refused], [5, 1]);
+
+  const { ports, out } = fakePorts({ files });
+
+  assert.equal(main(["--dir", "root", "--view", "retro"], ports), 0);
+
+  assert.deepEqual(
+    out
+      .join("")
+      .split("\n")
+      .filter((line) => line.startsWith("  - rule: ")),
+    [`  - rule: ${known}`, "  - rule: none"]
+  );
+  assert.doesNotMatch(out.join(""), /private-stale/u);
 });
 
 test("triage skill maps to plan and is user-invoked only", () => {

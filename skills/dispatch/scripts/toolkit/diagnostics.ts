@@ -35,7 +35,11 @@ import { reviewYieldFacts } from "./diagnostics-yield.ts";
 import { opt } from "./domain/defined.ts";
 import { REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
-import { retroObservations } from "./domain/diagnostics-gates.ts";
+import {
+  retroObservations,
+  ruleOfForm,
+  shippedRule,
+} from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
 import {
@@ -96,9 +100,38 @@ const verbOf = (
     : undefined;
 };
 
-const readRetro = (file: string): RetroRead => {
+/** The note without its `rule` when its form is wrong or the shipped file lacks its heading; without a skill root only `none` stays. */
+const checkedNote = (note: unknown, skillRoot: string | undefined) => {
+  if (!isRecord(note) || !("rule" in note)) {
+    return note;
+  }
+
+  const rule = ruleOfForm(note["rule"]);
+
+  const readShipped = (component: string) => {
+    if (skillRoot === undefined) {
+      return null;
+    }
+
+    try {
+      return fs.readFileSync(path.join(skillRoot, component), "utf-8");
+    } catch {
+      return null;
+    }
+  };
+
+  if (rule !== undefined && shippedRule(rule, readShipped) !== undefined) {
+    return note;
+  }
+
+  const { rule: _dropped, ...rest } = note;
+
+  return rest;
+};
+
+const readRetro = (file: string, skillRoot?: string): RetroRead => {
   try {
-    const observations: unknown = JSON.parse(
+    let observations: unknown = JSON.parse(
       stripBom(fs.readFileSync(file, "utf-8"))
     );
 
@@ -106,6 +139,9 @@ const readRetro = (file: string): RetroRead => {
 
     if (Array.isArray(observations)) {
       retroState = observations.length ? "collected" : "empty";
+      observations = observations.map((note: unknown) =>
+        checkedNote(note, skillRoot)
+      );
     }
 
     return { retroState, observations };
@@ -153,7 +189,7 @@ const captureSpanOf = (
 /** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
 interface HostRenderContext {
   manifest: HandlerContext["manifest"];
-  deps: HostPorts;
+  deps: HostPorts & { skillRoot?: string };
   envOnly?: true;
   /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows?: readonly HostWindow[];
@@ -318,13 +354,11 @@ const phasesOf = (
   );
 
   const milestones: PhaseMilestone[] = [];
+  // The captures are in start order, so the first call of a phase sets its place.
+  const starts = new Map<string, number>();
 
   for (const capture of captures) {
     const { start, result, invocations } = capture;
-
-    if (!result) {
-      continue;
-    }
 
     const [review, ...others] = new Set(
       invocations.flatMap(
@@ -334,6 +368,14 @@ const phasesOf = (
 
     const key =
       review !== undefined && others.length === 0 ? review : callKeyOf(capture);
+
+    if (!starts.has(key)) {
+      starts.set(key, start);
+    }
+
+    if (!result) {
+      continue;
+    }
 
     const previous = phases.get(key);
 
@@ -348,7 +390,11 @@ const phasesOf = (
   }
 
   return {
-    phases: [...phases.values()].toSorted((a, b) => a.key.localeCompare(b.key)),
+    phases: [...phases.values()].toSorted(
+      (a, b) =>
+        (starts.get(a.key) ?? Infinity) - (starts.get(b.key) ?? Infinity) ||
+        a.key.localeCompare(b.key)
+    ),
     milestones,
   };
 };
@@ -460,7 +506,7 @@ const readRun = (
     ...(verifications.length > 0 && {
       verification: verificationOf(verifications),
     }),
-    ...readRetro(statePath(session, "retro.json")),
+    ...readRetro(statePath(session, "retro.json"), hostContext?.deps.skillRoot),
     collection: {
       completed,
       ...faults,
@@ -589,27 +635,30 @@ const RETRO_FORMS: Record<RetroRejection, string> = {
 
 const RETRO_NAMED_MAX = 8;
 
+const namedNotes = (notes: readonly string[]) => {
+  const left = notes.length - RETRO_NAMED_MAX;
+
+  return [
+    ...notes.slice(0, RETRO_NAMED_MAX),
+    ...(left > 0 ? [`+${left} more`] : []),
+  ].join(", ");
+};
+
 // NOTE: Only a gated id is repeated, because a refused field can hold private text.
 const refusedNotes = (
   rejections: ReturnType<typeof retroObservations>["rejections"]
 ) => {
-  const named = rejections
-    .slice(0, RETRO_NAMED_MAX)
-    .map(
+  const named = namedNotes(
+    rejections.map(
       ({ position, id, reason }) => `${id ?? `note ${position}`} (${reason})`
-    );
-
-  const left = rejections.length - named.length;
-
-  if (left > 0) {
-    named.push(`+${left} more`);
-  }
+    )
+  );
 
   const forms = RETRO_REJECTIONS.filter((reason) =>
     rejections.some((rejection) => rejection.reason === reason)
   ).map((reason) => `${reason}: ${RETRO_FORMS[reason]}`);
 
-  return `Retro notes refused: ${named.join(", ")}. Accepted forms: ${forms.join("; ")}. Fix ${stateRel("retro.json")}, then run diagnostics render.`;
+  return `Retro notes refused: ${named}. Accepted forms: ${forms.join("; ")}. Fix ${stateRel("retro.json")}, then run diagnostics render.`;
 };
 
 const missingGrounding = (
@@ -651,22 +700,38 @@ const missingGrounding = (
   return undefined;
 };
 
-export const retroWarning = (session: string) => {
+/** The friction notes that name no rule; a grounding note needs none. */
+const unruledNotes = (
+  values: ReturnType<typeof retroObservations>["values"]
+) => {
+  const ids = values.flatMap((note) =>
+    note.rule === undefined && groundingPhaseOf(note) === undefined
+      ? [note.id]
+      : []
+  );
+
+  return ids.length
+    ? `Retro notes without a valid rule: ${namedNotes(ids)}. Accepted forms: none, or <file>.md#<heading> for a heading of a shipped Dispatch file, such as references/review-rules.md#adjudicate. Fix ${stateRel("retro.json")}, then run diagnostics render.`
+    : undefined;
+};
+
+export const retroWarning = (session: string, skillRoot: string) => {
   const file = statePath(session, "retro.json");
-  const { retroState, observations } = readRetro(file);
+  const { retroState, observations } = readRetro(file, skillRoot);
 
   if (retroState === "missing") {
     return `Host retro missing: merge retro notes into ${file} (write [] when none), then run diagnostics render.`;
   }
 
   if (!Array.isArray(observations)) {
-    return `Host retro uncollected. Write a JSON array [{id,component,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
+    return `Host retro uncollected. Write a JSON array [{id,component,rule,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
   }
 
   const { values, rejections } = retroObservations(observations);
 
   return joinWarnings(
     rejections.length ? refusedNotes(rejections) : undefined,
+    unruledNotes(values),
     missingGrounding(session, values)
   );
 };
@@ -750,7 +815,7 @@ export const diagnosticsRender = async ({
 
   const warning = joinWarnings(
     written.jsonWarning,
-    retroWarning(session),
+    retroWarning(session, deps.skillRoot),
     ...increments.warnings
   );
 

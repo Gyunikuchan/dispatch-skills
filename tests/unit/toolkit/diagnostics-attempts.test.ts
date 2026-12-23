@@ -1972,8 +1972,8 @@ test("native substitution keeps the measured CLI span", () => {
 
     assert.match(report, /codex\[0\][^|]* \| <1s \| 1s \| <1s \| ✓ \|/u);
     assert.doesNotMatch(report, /\(lower bound\)/u);
-    assert.match(report, /\| review-[a-f0-9]{16} \| 1\/2 \| 1s \|/u);
-    assert.match(report, /\| review-[a-f0-9]{16} \| 2\/2 \| 1s \|/u);
+    assert.match(report, /\| delegate \| 1 \| 1s \|/u);
+    assert.match(report, /\| delegate \| 2 \| 1s \|/u);
   } finally {
     f.cleanup();
   }
@@ -2062,7 +2062,7 @@ test("failed native reserve keeps the measured CLI spans", () => {
 
     assert.match(report, /claude\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u);
     assert.match(report, /codex\[0\] \| <1s \| 1s \| 4s \| — \|/u);
-    assert.match(report, /\| review-[a-f0-9]{16} \| 1\/1 \| 5s \|/u);
+    assert.match(report, /\| delegate \| 1 \| 5s \|/u);
   } finally {
     f.cleanup();
   }

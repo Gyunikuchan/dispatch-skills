@@ -8,6 +8,7 @@ import {
   measuredText,
   rateNotes,
 } from "./cost-coverage.ts";
+import { byCost } from "./cost-drivers.ts";
 import { defined, opt } from "./defined.ts";
 import { yieldRowKey, yieldRowOf } from "./diagnostics-facts.ts";
 import type {
@@ -37,8 +38,9 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
-import { reviewLabel, reviewRoundsOf } from "./recovery.ts";
+import { reviewRoundsOf } from "./recovery.ts";
 import {
+  NOT_APPLICABLE_COUNT,
   NOT_APPLICABLE_TEXT,
   UNAVAILABLE_COUNT,
   UNAVAILABLE_TEXT,
@@ -48,7 +50,7 @@ import {
   countOf,
   reviewerCountOf,
 } from "./report-values.ts";
-import { ROLE_NAMES, stageRank } from "./report-vocabulary.ts";
+import { isUnattributed, ROLE_NAMES, stageRank } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableGroups } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
@@ -143,9 +145,9 @@ export type PhaseRow = Foldable & {
   pinned: boolean;
 };
 
-const overviewPhase = (p: PhaseFacts) => {
+const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
   if (reviewSubjectKey(p.key) !== undefined) {
-    return `${p.name} · ${p.key}`;
+    return phaseName(run, p.key);
   }
 
   return p.key === p.name || p.key === p.name.replaceAll(" ", "-")
@@ -180,6 +182,12 @@ const costPerAcceptedValueOf = (
     ? { low: totalCost.low / accepted, high: totalCost.high / accepted }
     : { state: "unavailable" };
 };
+
+const byUnitCost = (a: Foldable, b: Foldable) =>
+  byCost(
+    { cost: sumCost(costsOf(a.units)), tokens: a.tokens },
+    { cost: sumCost(costsOf(b.units)), tokens: b.tokens }
+  );
 
 /** A usage group of the stage token table; a merged row carries its own coverage text. */
 const tokenRowOf = (g: ReturnType<typeof unitGroupsOf>[number]) => ({
@@ -278,11 +286,12 @@ export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
 
 const timingValuesOf = (
   round: RoundTiming,
-  run: number
+  run: number,
+  review: string
 ): RoundTimingRowValues[] =>
   timingSlotsOf(round).map((slot) => ({
     run,
-    review: round.review,
+    review,
     round: round.round,
     slot: slot.slot,
     startOffsetMs: countCell(slot.startOffsetMs),
@@ -299,10 +308,10 @@ const timingValuesOf = (
 export const ADVISORY_BUDGET = { calls: 10, hostTurns: 25 } as const;
 
 /** A workload row with what only the text prints: the calls per phase, and the advisory budget that a lightweight fix review has. */
-const workloadRowOf = (round: RoundWorkload, run: number) => ({
+const workloadRowOf = (round: RoundWorkload, run: number, review: string) => ({
   value: {
     run,
-    review: round.review,
+    review,
     round: round.round,
     kind: round.kind ?? DASH,
     callsTotal: countCell(round.calls?.total),
@@ -357,7 +366,7 @@ export const sectionsOf = (
     phaseRows.push(
       ...run.phases.map((p) =>
         mkRow(
-          overviewPhase(p),
+          overviewPhase(run, p),
           p.outcome,
           p.wallMs,
           run.invocations.filter((i) => i.phase === p.key),
@@ -392,6 +401,7 @@ export const sectionsOf = (
     }
   }
 
+  // Rows of equal cost keep the workflow order, and the unattributed stage stays last.
   const tokenRows: TokenRow[] = unitGroupsOf(allUnits)
     .map(tokenRowOf)
     .toSorted(
@@ -401,6 +411,11 @@ export const sectionsOf = (
         ROLE_NAMES.indexOf(a.role) - ROLE_NAMES.indexOf(b.role) ||
         a.model.localeCompare(b.model) ||
         a.effort.localeCompare(b.effort)
+    )
+    .toSorted(
+      (a, b) =>
+        Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
+        byUnitCost(a, b)
     );
 
   const platforms = new Set([
@@ -492,6 +507,8 @@ export const sectionsOf = (
       key: platform,
     });
   }
+
+  platformRows.sort(byUnitCost);
 
   const mergePlatforms = (rest: PlatformRow[]) => ({
     platform: smaller(rest),
@@ -683,23 +700,9 @@ export const sectionsOf = (
     ),
   };
 
-  const timing = runs.flatMap((run, idx) =>
-    (run.roundTiming ?? []).map((round) => timingValuesOf(round, idx + 1))
-  );
-
-  const workload = runs.flatMap((run, idx) =>
-    (run.roundWorkload ?? []).map((round) => workloadRowOf(round, idx + 1))
-  );
-
-  const reviews = runs.flatMap((run) => run.reviews);
-
-  const hasReviewHealth =
-    reviews.length > 0 ||
-    timing.length > 0 ||
-    workload.length > 0 ||
-    yieldEntries.length > 0 ||
-    runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
-
+  // The timing, workload and round rows follow one review order.
+  const timing: RoundTimingRowValues[][] = [];
+  const workload: ReturnType<typeof workloadRowOf>[] = [];
   const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
@@ -716,8 +719,7 @@ export const sectionsOf = (
       cap,
     } of reviewRoundsOf(run)) {
       reviewKeys.add(`${runIndex}\0${rk}`);
-      const totalRounds = Math.max(...roundNums);
-      const review = reviewLabel(run, rk);
+      const review = phaseName(run, rk);
 
       const pastCap = roundNums.filter((rn) => cap !== undefined && rn > cap);
 
@@ -745,30 +747,50 @@ export const sectionsOf = (
         const tm = tList.find((t) => t.round === rn);
         const span = tm && roundSpanOf(tm);
 
+        if (tm) {
+          timing.push(timingValuesOf(tm, runIndex + 1, review));
+        }
+
+        if (wl) {
+          workload.push(workloadRowOf(wl, runIndex + 1, review));
+        }
+
         roundWorkloads.push(wl);
         roundRows.push({
           run: runIndex + 1,
           review,
           round: rn,
-          totalRounds,
+          ...(cap !== undefined && rn > cap && { cap }),
           wallMs: countOf([span?.wallMs]),
           lowerBound: span?.lowerBound ?? false,
-          hostTurns: countOf([wl?.hostTurns]),
-          reviewerTurns: reviewerCountOf([wl ?? {}]),
+          raised: rev?.raised ?? { state: "unavailable" },
+          fromFixes:
+            rn === 1
+              ? NOT_APPLICABLE_COUNT
+              : countOf([rev && (rev.fixInduced ?? 0)]),
           accepted: countOf([rev?.accepted]),
           rejected: countOf([rev?.rejected]),
-          recurring: countOf([rev?.recurring]),
+          duplicate: countOf([rev?.duplicate]),
+          deferred: countOf([rev?.deferred]),
+          open: countOf([rev?.open]),
         });
       }
     }
   }
+
+  const hasReviewHealth =
+    runs.some((run) => run.reviews.length > 0) ||
+    timing.length > 0 ||
+    workload.length > 0 ||
+    yieldEntries.length > 0 ||
+    runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
 
   const pastCapCut = capList(pastCapRows, LIST_CAPS.roundsPastCapLines);
 
   // Fix choices and Step-backs lines interleave in print order; each kind keeps its own line cap.
   const choiceLines = runs.flatMap((run, runIndex) =>
     (run.reviewChoices ?? []).flatMap((choice) => {
-      const at = { run: runIndex + 1, review: reviewLabel(run, choice.phase) };
+      const at = { run: runIndex + 1, review: phaseName(run, choice.phase) };
 
       const steps = capList(
         choice.stepBacks.map((s) => ({ round: s.round, outcome: s.outcome })),

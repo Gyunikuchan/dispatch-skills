@@ -169,25 +169,24 @@ export const rebuildContextOf = (units: readonly Unit[]) => {
       };
 };
 
-/** Priced entries by cost midpoint, then unpriced ones by tokens, each with its share and cumulative share. */
+/** The order of every cost table: priced before unpriced, then cost midpoint, then tokens. */
+export const byCost = (
+  a: { cost: Cost; tokens: number },
+  b: { cost: Cost; tokens: number }
+) =>
+  Number(b.cost.priced) - Number(a.cost.priced) ||
+  (midOrNone(b.cost) ?? 0) - (midOrNone(a.cost) ?? 0) ||
+  b.tokens - a.tokens;
+
+/** The entries in cost order, each with its share and cumulative share. */
 const rankByCost = <
   T extends { key: string; cost: Cost; tokens: number; hasUsage: boolean },
 >(
   entries: readonly T[]
 ) => {
-  const byTokens = (a: T, b: T) =>
-    b.tokens - a.tokens || a.key.localeCompare(b.key);
-
-  // NOTE: With no priced entry, the priced half is empty and every entry sorts by tokens.
-  const ordered = [
-    ...entries
-      .filter((g) => g.cost.priced)
-      .toSorted(
-        (a, b) =>
-          (midOrNone(b.cost) ?? 0) - (midOrNone(a.cost) ?? 0) || byTokens(a, b)
-      ),
-    ...entries.filter((g) => !g.cost.priced).toSorted(byTokens),
-  ];
+  const ordered = entries.toSorted(
+    (a, b) => byCost(a, b) || a.key.localeCompare(b.key)
+  );
 
   const shares = computeShares(ordered);
   let running = 0;

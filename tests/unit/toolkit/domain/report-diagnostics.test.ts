@@ -21,7 +21,10 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import {
+  retroObservations,
+  ruleOfForm,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
@@ -319,14 +322,7 @@ test("diagnostics render one subject per phase cell and bound observed collectio
     }),
   ]);
 
-  for (const line of text
-    .split("\n")
-    .filter(
-      (candidate) =>
-        candidate.startsWith("|") && /review-[a-f0-9]{16}/u.test(candidate)
-    )) {
-    assert.equal(line.match(/review-[a-f0-9]{16}/gu)?.length, 1, line);
-  }
+  assert.doesNotMatch(text, /review-[a-f0-9]{16}/u);
 
   for (const identity of [
     `${generations[0]}/1`,
@@ -334,9 +330,7 @@ test("diagnostics render one subject per phase cell and bound observed collectio
     `${generations[1]}/1`,
   ]) {
     assert.ok(
-      text.includes(
-        `code review · review-${subject} · launch ${identity} · slot codex[0]`
-      ),
+      text.includes(`code review · launch ${identity} · slot codex[0]`),
       identity
     );
   }
@@ -793,7 +787,7 @@ test("H2 flags a review that answers step-back with patch in three rounds in a r
   );
 });
 
-test("diagnostics report: orders findings by severity", () => {
+test("diagnostics report: prints retro notes first, then findings by severity", () => {
   const run = facts({
     invocations: [
       invocation({ outcome: "quota" }),
@@ -825,10 +819,10 @@ test("diagnostics report: orders findings by severity", () => {
   assert.deepEqual(
     [...new Set(headings)],
     [
+      "Instruction clarity",
       "Correctness / protocol",
       "Token economy",
       "Review convergence",
-      "Instruction clarity",
     ]
   );
 });
@@ -1743,7 +1737,8 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     ];
 
     const text = render([facts({ roundTiming: timing })]);
-    assert.match(text, /review-1234567890abcdef/u);
+    assert.match(text, /\| review \| 1 \| codex\[0\] \|/u);
+    assert.doesNotMatch(text, /review-1234567890abcdef/u);
     assert.match(text, /claude\[0\].*✓ \|/u);
 
     const unknown = render([
@@ -1794,10 +1789,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     ]);
 
     const health = defined(cliText.split("## Review health")[1]);
-    assert.match(
-      health,
-      /\| review-1234567890abcdef \| 1\/4 \| 7s \(lower bound\) \|/u
-    );
+    assert.match(health, /\| review \| 1 \| 7s \(lower bound\) \|/u);
     assert.match(
       cliText,
       /\| 1 \| empty\[0\] \| — \| — \| — \| not launched \|/u
@@ -1843,23 +1835,11 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     ];
 
     const text = render([sanitizeFacts({ ...facts(), roundTiming: rounds })]);
-    assert.match(
-      text,
-      /\| review-1234567890abcdef \| 1 \| a\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u
-    );
-    assert.match(
-      text,
-      /\| review-1234567890abcdef \| 1 \| b\[0\] \| 4s \| 1s \| <1s \| — \|/u
-    );
+    assert.match(text, /\| review \| 1 \| a\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u);
+    assert.match(text, /\| review \| 1 \| b\[0\] \| 4s \| 1s \| <1s \| — \|/u);
     // An invalid retry endpoint leaves the slot to its valid attempt.
-    assert.match(
-      text,
-      /\| review-1234567890abcdef \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u
-    );
-    assert.match(
-      text,
-      /\| review-1234567890abcdef \| 3 \| native\[0\] \| — \| — \|/u
-    );
+    assert.match(text, /\| review \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u);
+    assert.match(text, /\| review \| 3 \| native\[0\] \| — \| — \|/u);
     assert.equal((text.match(/✓/gu) ?? []).length, 2);
     assert.doesNotMatch(text, /slot removal|remove.*slot/iu);
   }
@@ -1882,18 +1862,15 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     assert.ok(count > 1);
     assert.match(text, /\d+ review timing rounds omitted/u);
     const kept = 3000 - count;
-    assert.match(
-      text,
-      new RegExp(`\\| review-1234567890abcdef \\| ${kept}/3000 \\|`, "u")
-    );
+    assert.match(text, new RegExp(`\\| review \\| ${kept} \\|`, "u"));
     assert.doesNotMatch(
       text,
-      new RegExp(`\\| review-1234567890abcdef \\| ${kept + 1}/3000 \\|`, "u")
+      new RegExp(`\\| review \\| ${kept + 1} \\|`, "u")
     );
 
     const next = text.replace(
       `\n\n${count} review round rows omitted.`,
-      `\n| review-1234567890abcdef | ${kept + 1}/3000 | — | — | — | — | — | — |\n\n${count - 1} review round rows omitted.`
+      `\n| review | ${kept + 1} | 1s | — | — | — |\n\n${count - 1} review round rows omitted.`
     );
 
     assert.ok(
@@ -1922,10 +1899,7 @@ test("review timing renders attempts, gaps and compaction without leaking names"
     ]);
 
     assert.doesNotMatch(text, /private\/path/u);
-    assert.match(
-      text,
-      /\| review-1234567890abcdef \| 2 \| a\[0\] \| — \| — \|/u
-    );
+    assert.match(text, /\| review \| 2 \| a\[0\] \| — \| — \|/u);
   }
 
   // malformed timing slots and attempts stay unknown without leaking names
@@ -2004,21 +1978,15 @@ test("round workload renders observed calls, dashes for unavailable cells, and t
 
   assert.match(
     text,
-    /### Review round workload\n\n\| Review \| Round \| Toolkit calls \| Host tokens \|\n\| --- \| ---: \| --- \| ---: \|/u
+    /### Review round workload\n\n\| Review \| Round \| Toolkit calls \| Host tokens \| Host turns \| Reviewer turns \|\n\| --- \| ---: \| --- \| ---: \| ---: \| ---: \|/u
   );
   assert.match(
     text,
-    /\| review-1234567890abcdef \| 1 \| 9: ledger-append 4 · lint-run 3 · brief-explorer 1 · review-run-plan 1 \| 8,214,330 \|/u
+    /\| review \| 1 \| 9: ledger-append 4 · lint-run 3 · brief-explorer 1 · review-run-plan 1 \| 8,214,330 \|/u
   );
-  assert.match(
-    text,
-    /\| review-1234567890abcdef \| 2 \| 1: review-run-plan 1 \| 2,901,550 \|/u
-  );
-  assert.match(text, /\| review-1234567890abcdef \| 3 \| — \| — \|/u);
-  assert.match(
-    text,
-    /\| review-1234567890abcdef \| 4 \| 1: review-run-plan 1 \| — \|/u
-  );
+  assert.match(text, /\| review \| 2 \| 1: review-run-plan 1 \| 2,901,550 \|/u);
+  assert.match(text, /\| review \| 3 \| — \| — \|/u);
+  assert.match(text, /\| review \| 4 \| 1: review-run-plan 1 \| — \|/u);
   assert.match(
     text,
     /Observed toolkit calls only \(`report`, `diagnostics`, and outside-window work excluded\)\./u
@@ -2065,8 +2033,20 @@ test("advisory fix-review budget flags plan and design rounds only above 10 tool
 
   assert.match(
     text,
-    /Advisory budget \(lightweight fix review\): <=10 toolkit calls, <=25 host turns; over: review-1234567890abcdef round 2, review-1234567890abcdef round 4/u
+    /Advisory budget \(lightweight fix review\): <=10 toolkit calls, <=25 host turns; over: review round 2, review round 4/u
   );
+
+  // Two runs print the same review name, so the Run column and the budget line tell them apart.
+  const over = facts({
+    roundWorkload: [
+      { review, kind: "plan", round: 2, calls: { total: 11, phases: [] } },
+    ],
+  });
+
+  const both = render([over, over]);
+  assert.match(both, /over: run 1 review round 2, run 2 review round 2/u);
+  assert.match(both, /\| Run \| Review \| Round \| Toolkit calls \|/u);
+  assert.match(both, /\| 2 \| review \| 2 \| 11 \|/u);
 
   assert.doesNotMatch(
     render([
@@ -2846,17 +2826,26 @@ test("findings: a summary table precedes one fold of per-finding blocks, and the
 
   const section = sectionOf(text, "## Findings", "### Spend & Turns by Role");
   const lines = section.trimEnd().split("\n");
-  const header = lines.indexOf("| # | At stake | Component | Finding |");
+
+  const header = lines.indexOf(
+    "| # | Component | Finding | Proposed fix | At stake |"
+  );
+
   const fold = lines.indexOf("<details>");
   const detailsBody = lines.slice(fold);
 
   assert.ok(header !== -1 && header < fold, "table opens the section");
   assert.equal(lines.filter(isFindingRow).length, 2);
+  // A retro note has an unmeasured stake: a dash in the table and no detail line.
+  assert.ok(
+    lines.filter(isFindingRow).every((line) => line.endsWith(" | — |")),
+    section
+  );
+  assert.ok(!detailsBody.some((line) => line.startsWith("- At stake:")));
   assert.equal(lines[fold + 1], "<summary>Finding details (2)</summary>");
   assert.equal(lines.at(-1), "</details>");
 
   for (const label of [
-    "- At stake:",
     "- Source:",
     "- Evidence:",
     "- Impact:",
@@ -3839,14 +3828,9 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
   );
 
   assert.match(text, /Host turns ≥4 \(1 unmeasured\)/u);
-  assert.match(
-    text,
-    /\| review-1234567890abcdef \| 1\/2 \| 5s \| 4 \| 2 \| 1 \| 0 \| — \|/u
-  );
-  assert.match(
-    text,
-    /\| review-1234567890abcdef \| 2\/2 \| 3s \| — \| 1 \| 0 \| 1 \| — \|/u
-  );
+  assert.match(text, /\| review \| 1 \| 5s \| — \| — \| 1 accepted \|/u);
+  assert.match(text, /\| review \| 2 \| 3s \| — \| 0 \| 1 rejected \|/u);
+  assert.match(text, /\| review \| 1 \| [^|]* \| 100 \| 4 \| 2 \|/u);
   assert.match(text, /\| plan, delegate \| ok \| <1s \|/u);
 
   // Legacy partial-only collection without completed/incomplete does not emit Toolkit calls 0,
@@ -3891,11 +3875,11 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
   );
   assert.match(
     multiRun,
-    /\| 1 \| review-1234567890abcdef \| 1\/3 \| — \| 2 \|/u
+    /\| 1 \| review \| 1 \| — \| — \| — \| 2 accepted \|/u
   );
   assert.match(
     multiRun,
-    /\| 2 \| review-1234567890abcdef \| 3\/3 \| — \| 1 \|/u
+    /\| 2 \| review \| 3 \| — \| — \| 0 \| 1 rejected \|/u
   );
 });
 
@@ -4474,7 +4458,7 @@ test("count value: limited joins the suffix beside a lower bound", () => {
   );
 });
 
-test("count value: the Review health bullet and round cell state reviewer launches that were not measured", () => {
+test("count value: the Review health bullet and workload cell state reviewer launches that were not measured", () => {
   const review = "review-1234567890abcdef";
 
   const { text } = renderDiagnostics([
@@ -4496,7 +4480,12 @@ test("count value: the Review health bullet and round cell state reviewer launch
     /^- 1 review · 1 round · Host turns 3 · Reviewer turns ≥4 \(2 unmeasured\)$/mu
   );
   assert.equal(
-    cellsOf(lineOf(text, "| review-1234567890abcdef | 1/1 |"))[4],
+    cellsOf(
+      lineOf(
+        defined(text.split("### Review round workload")[1]),
+        "| review | 1 |"
+      )
+    ).at(-1),
     "≥4 (2 unmeasured)"
   );
 });
@@ -5693,16 +5682,16 @@ test("finding sources: a two-run review source resolves to the round row of its 
   );
 
   assert.ok(
-    sourceLinesOf(text).includes(`- Source: H3 · run 1 · reviews run 1 ${key}`)
+    sourceLinesOf(text).includes("- Source: H3 · run 1 · reviews run 1 review")
   );
   assert.ok(
-    sourceLinesOf(text).includes(`- Source: H3 · run 2 · reviews run 2 ${key}`)
+    sourceLinesOf(text).includes("- Source: H3 · run 2 · reviews run 2 review")
   );
   assert.equal(
     text
       .split("\n")
       .filter(
-        (line) => line.startsWith("| 2 |") && line.includes(`| ${key} | 1/1 |`)
+        (line) => line.startsWith("| 2 |") && line.includes("| review | 1 |")
       ).length,
     1
   );
@@ -5756,9 +5745,7 @@ test("finding sources: invocation rows print an attempt id in print order and th
   assert.ok(text.includes("| Phase | Attempt id | Platform |"));
   assert.ok(text.includes("| code review · launch 2 | 1 | codex |"));
   assert.ok(
-    text.includes(
-      "| code review · review-1234567890abcdef · launch 1234567890abcdef/1 | 2 | codex |"
-    )
+    text.includes("| code review · launch 1234567890abcdef/1 | 2 | codex |")
   );
 });
 
@@ -6043,12 +6030,24 @@ test("diagnostics json: review health numbers and rows equal the Review health c
       const expected = defined(health.roundRows[index]);
 
       assert.equal(cells[0], expected.review);
-      assert.equal(cells[1], `${expected.round}/${expected.totalRounds}`);
-      assert.equal(cells[3], cellFormatters.countText(expected.hostTurns));
-      assert.equal(cells[4], cellFormatters.countText(expected.reviewerTurns));
-      assert.equal(cells[5], cellFormatters.countText(expected.accepted));
-      assert.equal(cells[6], cellFormatters.countText(expected.rejected));
-      assert.equal(cells[7], cellFormatters.countText(expected.recurring));
+      assert.equal(
+        cells[1],
+        expected.cap === undefined
+          ? String(expected.round)
+          : `${expected.round} (past cap ${expected.cap})`
+      );
+      assert.equal(
+        cells[3],
+        "state" in expected.raised ? "—" : raisedCell(expected.raised)
+      );
+      assert.equal(
+        cells[4],
+        "value" in expected.fromFixes ? String(expected.fromFixes.value) : "—"
+      );
+      assert.equal(
+        cells[5]?.includes("accepted"),
+        "value" in expected.accepted && expected.accepted.value > 0
+      );
     }
 
     // The last row is the Total row, which counts each distinct issue once.
@@ -6889,8 +6888,31 @@ const hotFacts = (overrides: Partial<RunFacts> = {}) =>
 const findingsOf = (runs: RunFacts[], source: string) =>
   only(whole(renderDiagnostics(runs, testPricer()).model).findings, source);
 
-test("H11: a host driver group above 35% of the run cost and $1 fires with a host usage source", () => {
-  const found = findingsOf([hotFacts()], "H11");
+/** The churn host usage as one subagent group. */
+const subagentUsage = (input: number) => {
+  const usage = churnHostUsage(input);
+
+  return {
+    ...usage,
+    rows: usage.rows.map((row) => ({ ...row, role: "subagent" as const })),
+  };
+};
+
+test("H11: a subagent driver group above 35% of the run cost and $1 fires with a host usage source, and a dominant host does not", () => {
+  assert.deepEqual(findingsOf([hotFacts()], "H11"), []);
+
+  const host = churnHostUsage(600_000);
+
+  const found = findingsOf(
+    [
+      hotFacts({
+        hostUsages: [
+          { ...host, rows: [...host.rows, ...subagentUsage(400_000).rows] },
+        ],
+      }),
+    ],
+    "H11"
+  );
 
   assert.equal(found.length, 1);
   assertStructure(found[0], "token-economy");
@@ -6906,7 +6928,7 @@ test("H11: a host driver group above 35% of the run cost and $1 fires with a hos
 
 test("H11: a group at or below $1 stays silent however large its share", () => {
   assert.deepEqual(
-    findingsOf([hotFacts({ hostUsages: [churnHostUsage(60_000)] })], "H11"),
+    findingsOf([hotFacts({ hostUsages: [subagentUsage(60_000)] })], "H11"),
     []
   );
 });
@@ -7552,8 +7574,8 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
     json.tiers.map((row) => [row.tier, row.userTurns]),
     [
       ["host", { state: "exact", value: 3 }],
-      ["reasoning", { state: "notApplicable" }],
       ["unknown", { state: "notApplicable" }],
+      ["reasoning", { state: "notApplicable" }],
     ]
   );
   assert.deepEqual(
@@ -7564,8 +7586,8 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
     ]),
     [
       ["Host", "3", "host · 1 usage groups"],
-      ["Reasoning", "n/a", "unknown · 1 session"],
       ["Unknown", "n/a", "unknown · 1 usage groups"],
+      ["Reasoning", "n/a", "unknown · 1 session"],
     ]
   );
 });
@@ -7949,7 +7971,7 @@ const findingRows = (text: string) =>
     .filter(isFindingRow)
     .map(cellsOf);
 
-test("findings rank by cost, then time, then the former order", () => {
+test("findings rank retro notes first, then by cost, then time", () => {
   const { text } = renderDiagnostics(
     [
       facts({
@@ -7966,9 +7988,34 @@ test("findings rank by cost, then time, then the former order", () => {
   const rows = findingRows(text);
 
   assert.equal(rows.length, 3);
-  assert.match(defined(rows[0])[1] ?? "", /^~\$/u);
-  assert.match(defined(rows[1])[1] ?? "", /^\d+m/u);
-  assert.equal(defined(rows[2])[1], "—");
+  assert.equal(defined(rows[0])[4], "—", "the note leads a costed finding");
+  assert.match(defined(rows[1])[4] ?? "", /^~\$/u);
+  assert.match(defined(rows[2])[4] ?? "", /^\d+m/u);
+});
+
+test("the report size limit drops automatic findings before retro notes", () => {
+  const note = observation({ rule: "none" });
+
+  const scenario = facts({
+    invocations: failedTwice("quota", "gpt-6-sol"),
+    observations: [note],
+  });
+
+  const full = renderDiagnostics([scenario], testPricer()).text;
+  assert.equal(findingRows(full).length, 2);
+  assert.match(full, /^- Rule: none$/mu);
+
+  // The largest limit that drops a finding.
+  let limit = Buffer.byteLength(full);
+  let cut = full;
+
+  while (!cut.includes("lower-ranked finding omitted")) {
+    limit -= 250;
+    cut = renderDiagnostics([scenario], testPricer(), limit).text;
+  }
+
+  assert.equal(findingRows(cut).length, 1);
+  assert.match(defined(findingRows(cut)[0])[2] ?? "", /reply template/u);
 });
 
 test("findings of one heuristic and component print once with every cause, the costliest first", () => {
@@ -7985,9 +8032,10 @@ test("findings of one heuristic and component print once with every cause, the c
 
   assert.equal(rows.length, 1);
   assert.match(
-    defined(rows[0])[3] ?? "",
+    defined(rows[0])[2] ?? "",
     /^`quota`: 3 of 3 .*\(\+1 more cause\)$/u
   );
+  assert.equal(defined(rows[0])[3], defined(causes[0]).proposedFix);
   assert.equal(causes.length, 2);
 
   for (const cause of causes) {
@@ -8059,5 +8107,222 @@ test("Phases drop token columns and fold short successful phases into one row", 
     serializeJson(model).phases?.length,
     5,
     "each phase and all phases"
+  );
+});
+
+// SECTION: Report signals
+
+test("a retro rule is kept only as none or a shipped-style heading reference", () => {
+  assert.deepEqual(
+    [
+      "none",
+      "SKILL.md#route",
+      "skills/dispatch/references/review-rules.md#adjudicate",
+      "references/review-rules.md",
+      "references/review-rules.md#Adjudicate it",
+      "private rule",
+      7,
+      undefined,
+    ].map((rule) => ruleOfForm(rule)),
+    [
+      "none",
+      "SKILL.md#route",
+      "references/review-rules.md#adjudicate",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]
+  );
+});
+
+test("a checked rule prints in the finding details and in the JSON", () => {
+  const rule = "references/review-rules.md#adjudicate";
+
+  const { text, model } = renderDiagnostics(
+    [facts({ observations: [observation({ rule })] })],
+    testPricer()
+  );
+
+  assert.ok(text.split("\n").includes(`- Rule: \`${rule}\``), text);
+  assert.equal(only(serializeJson(model).findings, "retro")[0]?.rule, rule);
+});
+
+test("the round table shows past-cap, fix-induced and each ruling, per review of one kind in start order", () => {
+  // The review that started first has the key that sorts last.
+  const first = "review-bbbbbbbbbbbbbbbb";
+  const second = "review-aaaaaaaaaaaaaaaa";
+  const none = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
+
+  const ruled = {
+    accepted: 0,
+    rejected: 0,
+    duplicate: 0,
+    deferred: 0,
+    open: 0,
+  };
+
+  const slots = [{ slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] }];
+
+  const { text, model } = renderDiagnostics(
+    [
+      facts({
+        phases: [first, second].map((key) => ({ key, name: "code review" })),
+        invocations: [],
+        reviews: [
+          {
+            ...ruled,
+            phase: second,
+            round: 3,
+            cap: 2,
+            raised: none,
+          },
+          {
+            ...ruled,
+            phase: first,
+            round: 1,
+            accepted: 9,
+            duplicate: 8,
+            raised: { MUST: 8, SHOULD: 9, CONSIDER: 0 },
+          },
+          {
+            ...ruled,
+            phase: first,
+            round: 2,
+            rejected: 1,
+            deferred: 1,
+            open: 1,
+            fixInduced: 1,
+            raised: { MUST: 0, SHOULD: 2, CONSIDER: 1 },
+          },
+        ],
+        // Round 1 of the second review has no saved findings.
+        roundTiming: [
+          { review: second, round: 1, slots },
+          { review: first, round: 1, slots },
+        ],
+        roundWorkload: [
+          { review: second, round: 1 },
+          { review: first, round: 1 },
+        ],
+      }),
+    ],
+    testPricer()
+  );
+
+  assert.deepEqual(tableRowsAfter(text, "## Review health"), [
+    ["code review", "1", "1s", "17 (8/9/0)", "—", "9 accepted · 8 duplicate"],
+    [
+      "code review",
+      "2",
+      "—",
+      "3 (0/2/1)",
+      "1",
+      "1 rejected · 1 deferred · 1 open",
+    ],
+    ["code review 2", "1", "1s", "—", "—", "—"],
+    ["code review 2", "3 (past cap 2)", "—", "0", "0", "none"],
+  ]);
+
+  for (const heading of [
+    "### Review round timing",
+    "### Review round workload",
+  ]) {
+    assert.deepEqual(
+      tableRowsAfter(text, heading).map((cells) => cells[0]),
+      ["code review", "code review 2"],
+      heading
+    );
+  }
+
+  assert.doesNotMatch(text, /review-[a-f0-9]{16}/u);
+  assert.deepEqual(
+    serializeJson(model).phases?.map((phase) => phase.phase),
+    ["code review", "code review 2", "all phases"]
+  );
+  assert.ok(
+    text.includes(
+      "- Responder yield: Raised: every finding in the row's own replies"
+    )
+  );
+});
+
+test("H12 cites a review without a key as omitted", () => {
+  const found = findingsOf(
+    [
+      churnFacts({
+        reviews: [1, 2, 3].map((round) => ({
+          phase: "review",
+          round,
+          accepted: 1,
+          rejected: 0,
+          cap: 1,
+        })),
+        roundWorkload: [],
+        // Only the launches price these rounds; their phase is no review key.
+        invocations: [2, 3].map((reviewRound) =>
+          invocation({
+            phase: "review",
+            reviewRound,
+            model: "claude-opus-5-5",
+            usage: { input: 800_000, output: 0 },
+          })
+        ),
+      }),
+    ],
+    "H12"
+  );
+
+  assert.deepEqual(defined(found[0]).sources, {
+    state: "listed",
+    attempts: [],
+    reviews: [],
+    omitted: { state: "exact", value: 1 },
+  });
+});
+
+const stageResponse = (
+  stage: "plan" | "implementation" | "unattributed",
+  observed: number
+) => ({
+  stage,
+  agent: `subagent-${observed}`,
+  role: "subagent" as const,
+  basis: "claude-assistant-message" as const,
+  coverage: "complete" as const,
+  observed,
+  uncachedInput: 1,
+});
+
+test("the stage and role context table lists the most observed turns first and unattributed last", () => {
+  const text = render([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [],
+          responses: [
+            stageResponse("unattributed", 20),
+            stageResponse("plan", 1),
+            stageResponse("implementation", 9),
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  assert.deepEqual(
+    tableRowsAfter(text, "### Context efficiency by stage and role").map(
+      (cells) => cells[0]
+    ),
+    [
+      // An unmeasured row follows the measured ones; the unattributed rows stay last.
+      "implementation",
+      "plan",
+      "code review",
+      "unattributed",
+      "unattributed",
+    ]
   );
 });

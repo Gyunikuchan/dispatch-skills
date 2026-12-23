@@ -1,6 +1,7 @@
 import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import { keysOf } from "./defined.ts";
+import { DASH } from "./format.ts";
 import { REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 
 export const ROLE_LABELS = {
@@ -72,6 +73,10 @@ export const tierOf = (row: {
 };
 
 export const STAGE_NAMES: readonly string[] = STAGE_ORDER;
+
+/** A stage row that no stage holds; it stays last in every stage table. */
+export const isUnattributed = (stage: string) =>
+  stage === DASH || stage === "unattributed";
 
 export const stageRank = (stage: string) => {
   const rank = STAGE_NAMES.indexOf(stage);

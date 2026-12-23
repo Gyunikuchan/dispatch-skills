@@ -74,26 +74,29 @@ export const reviewRoundsOf = (run: RunFacts) => {
     ...workload.map((w) => w.review),
   ]);
 
-  return [...keys].map((key) => {
-    const reviews = run.reviews.filter((r) => (r.phase ?? DASH) === key);
-    const timed = timing.filter((t) => t.review === key);
-    const worked = workload.filter((w) => w.review === key);
+  // The reviews read in the order of the run's phases, which is their start order.
+  const places = new Map(run.phases.map((p, index) => [p.key, index]));
+  const placeOf = (key: string) => places.get(key) ?? run.phases.length;
 
-    const rounds = [
-      ...new Set([...reviews, ...worked, ...timed].map((r) => r.round)),
-    ].toSorted((a, b) => a - b);
+  return [...keys]
+    .toSorted((a, b) => placeOf(a) - placeOf(b))
+    .map((key) => {
+      const reviews = run.reviews.filter((r) => (r.phase ?? DASH) === key);
+      const timed = timing.filter((t) => t.review === key);
+      const worked = workload.filter((w) => w.review === key);
 
-    const cap = [...reviews, ...timed]
-      .filter((r) => r.cap !== undefined)
-      .toSorted((a, b) => a.round - b.round)
-      .at(-1)?.cap;
+      const rounds = [
+        ...new Set([...reviews, ...worked, ...timed].map((r) => r.round)),
+      ].toSorted((a, b) => a - b);
 
-    return { key, reviews, timed, worked, rounds, cap };
-  });
+      const cap = [...reviews, ...timed]
+        .filter((r) => r.cap !== undefined)
+        .toSorted((a, b) => a.round - b.round)
+        .at(-1)?.cap;
+
+      return { key, reviews, timed, worked, rounds, cap };
+    });
 };
-
-export const reviewLabel = (run: RunFacts, key: string) =>
-  reviewSubjectKey(key) ?? phaseName(run, key);
 
 /** One run's review churn: the rounds past the cap or with a fix-induced finding, priced from the round's host counters and its delegate launches. */
 const churnOfRun = (
@@ -124,7 +127,7 @@ const churnOfRun = (
     rounds: nums,
     cap,
   } of reviewRoundsOf(run)) {
-    const label = reviewLabel(run, key);
+    const label = phaseName(run, key);
     let churned = false;
 
     for (const round of nums) {

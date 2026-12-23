@@ -83,7 +83,9 @@ const byStake = (a: { stake: Stake }, b: { stake: Stake }) => {
   return kindB - kindA || sizeB - sizeA;
 };
 
-/** Merges the causes of one heuristic and component, the largest stake first and a retro finding standing alone, and ranks them by stake, then category, then the order raised. */
+const isNote = ({ causes }: PrintedFinding) => causes[0].source === "retro";
+
+/** Merges the causes of one heuristic and component, the largest stake first and a retro finding standing alone. Retro notes rank first, by category; the other findings follow by stake, then category; equal ones keep the order raised. */
 export const printedFindingsOf = (
   raised: readonly Finding[]
 ): PrintedFinding[] => {
@@ -108,5 +110,7 @@ export const printedFindingsOf = (
       stake: stakeSumOf(causes),
       causes,
     }))
-  ).toSorted(byStake);
+  )
+    .toSorted(byStake)
+    .toSorted((a, b) => Number(isNote(b)) - Number(isNote(a)));
 };

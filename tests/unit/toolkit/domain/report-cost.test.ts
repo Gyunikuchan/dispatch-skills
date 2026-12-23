@@ -242,6 +242,19 @@ const rankOrder = (rows: readonly Source[]) =>
       byKey(a.key, b.key)
   );
 
+const rangeSum = (r: Source) =>
+  costRangeOf(r.cost).low + costRangeOf(r.cost).high;
+
+/** The keys of the `count` best-ranked rows in print order: the cost midpoint, then tokens, then key. */
+const printOrder = (rows: readonly Source[], count: number) =>
+  rankOrder(rows)
+    .slice(0, count)
+    .toSorted(
+      (a, b) =>
+        rangeSum(b) - rangeSum(a) || b.tokens - a.tokens || byKey(a.key, b.key)
+    )
+    .map((r) => r.key);
+
 const totalOf = (rows: readonly Source[]) =>
   costValueText(costValueOf(sumCost(rows.map((r) => r.cost))));
 
@@ -664,6 +677,40 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
   }
 });
 
+test("the cost tables rank a costlier later row first and an unpriced row last", () => {
+  const rows = [
+    host(undefined, "host", "mystery", M),
+    { ...host(undefined, "subagent", "alpha", 1), stage: "design" as const },
+    {
+      ...host(undefined, "subagent", "alpha", 1000),
+      stage: "implementation" as const,
+    },
+  ];
+
+  const text = costRender([
+    facts({
+      hostUsages: [{ platform: "claude", rows }],
+      invocations: [
+        mega("unlisted", "low", M, { platform: "agy" }),
+        mega("alpha", "low", M, { platform: "codex", slot: "codex[0]" }),
+      ],
+    }),
+  ]);
+
+  const firstCells = (heading: string) =>
+    tableCells(text, heading).map((cells) => cells[0]);
+
+  assert.deepEqual(firstCells("### Tokens by platform"), [
+    "codex",
+    "claude",
+    "agy",
+  ]);
+
+  const stages = firstCells("### Tokens by stage");
+  assert.ok(stages.indexOf("implementation") < stages.indexOf("design"), text);
+  assert.ok(stages.indexOf("design") < stages.lastIndexOf("plan"), text);
+});
+
 test("cost folding folds the lowest-ranked Tokens by stage rows into one trailing row", () => {
   const rows = Array.from({ length: 3000 }, (_, index) => ({
     ...sourceRow(index),
@@ -725,13 +772,9 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
     "Cost notes unions the folded reasons"
   );
   assert.deepEqual(
-    kept,
-    [...kept].toSorted(
-      (a, b) =>
-        defined(a[3]).localeCompare(defined(b[3])) ||
-        defined(a[4]).localeCompare(defined(b[4]))
-    ),
-    "kept rows keep their normal order"
+    kept.map((cells) => `${cells[3]}/${cells[4]}`),
+    printOrder(all, kept.length),
+    "kept rows print the costliest first"
   );
   assert.ok(
     rest.some((r) => r.cost.priced && r.cost.low < r.cost.high),
@@ -797,7 +840,12 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
   assert.match(text, /Omitted at the report size limit\./u);
 
   const overview = overviewCells(text);
-  const subject = "code review · ";
+
+  // Reviews of one kind are numbered in start order, so a printed name gives the row's subject.
+  const keyOf = (cells: string[]) =>
+    defined(
+      rows[Number(defined(cells[0]).slice("code review ".length) || 1) - 1]
+    ).key;
 
   const everything = defined(
     overview.find((cells) => cells[0] === "all phases")
@@ -806,19 +854,12 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
   const folded = defined(overview.at(-1));
 
   const kept = overview.filter((cells) =>
-    defined(cells[0]).startsWith(subject)
+    defined(cells[0]).startsWith("code review")
   );
 
   assert.equal(folded[1], "—", "dimension cells other than the count");
 
-  const rest = assertFolded(
-    kept,
-    folded,
-    (cells) => defined(cells[0]).slice(subject.length),
-    all,
-    undefined,
-    5
-  );
+  const rest = assertFolded(kept, folded, keyOf, all, undefined, 5);
 
   assert.equal(
     folded[2],
@@ -898,8 +939,8 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
   );
   assert.deepEqual(
     kept.map((cells) => cells[0]),
-    kept.map((cells) => defined(cells[0])).toSorted(),
-    "kept rows keep their normal order"
+    printOrder(all, kept.length),
+    "kept rows print the costliest first"
   );
 
   const expected = totalOf(all);

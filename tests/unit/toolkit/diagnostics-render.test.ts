@@ -1032,7 +1032,7 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
         assert.ok(
           defined(value.warning).includes(
             warning === "array"
-              ? "[{id,component,category,evidence,impact,proposedFix}]"
+              ? "[{id,component,rule,category,evidence,impact,proposedFix}]"
               : "grounding-<phase>"
           )
         );
@@ -1054,6 +1054,13 @@ const renderedRetroWarning = async (notes: readonly unknown[]) => {
     writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
       diagnostics: true,
     });
+    fs.mkdirSync(path.join(f.deps.skillRoot, "references"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "references", "review-rules.md"),
+      "# Rules\n\n## Adjudicate\n"
+    );
     writeJson(path.join(f.session, ".state", "retro.json"), notes);
     writeJson(
       path.join(
@@ -1126,6 +1133,27 @@ test("diagnostics render names each refused note with its reason and accepted fo
 
   assert.ok(!warning.includes("grounding-<phase>"), warning);
   assert.equal(await renderedRetroWarning([groundingItem]), undefined);
+});
+
+test("diagnostics render names a note without a valid rule and repeats none of its value", async () => {
+  const warning = defined(
+    await renderedRetroWarning([
+      groundingItem,
+      retroNote("absent"),
+      retroNote("malformed", { rule: "private-rule" }),
+      retroNote("unknown", {
+        rule: "references/review-rules.md#private-heading",
+      }),
+      retroNote("valid", { rule: "references/review-rules.md#adjudicate" }),
+      retroNote("none-found", { rule: "none" }),
+    ])
+  );
+
+  assert.match(
+    warning,
+    /Retro notes without a valid rule: absent, malformed, unknown\. Accepted forms: none, or <file>\.md#<heading>/u
+  );
+  assert.doesNotMatch(warning, /private|valid,|none-found/u);
 });
 
 test("diagnostics render bounds the refused-note warning and repeats no refused value", async () => {
@@ -1233,11 +1261,11 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
     assert.match(
       markdown,
-      /\| review-0123456789abcdef \| 1 \| codex\[0\] → claude\[0\] \| <1s \| <1s \| <1s \| ✓ \|/u
+      /\| review \| 1 \| codex\[0\] → claude\[0\] \| <1s \| <1s \| <1s \| ✓ \|/u
     );
     assert.match(
       markdown,
-      /\| review-0123456789abcdef \| 1 \| native\[0\] \| <1s \| <1s \| <1s \| — \|/u
+      /\| review \| 1 \| native\[0\] \| <1s \| <1s \| <1s \| — \|/u
     );
   } finally {
     f.cleanup();
@@ -1299,6 +1327,13 @@ const roundWall = (json: JsonObject) => {
   return isRecord(rows[0]) ? rows[0] : {};
 };
 
+/** A row of the round timing table for the fixture's one review round. */
+const cell = (slot: string, ...cells: string[]) =>
+  new RegExp(
+    `\\| review \\| 1 \\| ${slot.replaceAll(/[[\]]/gu, "\\$&")} \\| ${cells.join(" \\| ")} \\|`,
+    "u"
+  );
+
 test("round timing marks a lower-bound critical slot and names each unmeasured slot's reason", () => {
   const { markdown, json, span } = timedRound([
     {
@@ -1324,12 +1359,6 @@ test("round timing marks a lower-bound critical slot and names each unmeasured s
     { slot: "native[0]", attempts: [{ surface: "native" }] },
   ]);
 
-  const cell = (slot: string, ...cells: string[]) =>
-    new RegExp(
-      `\\| ${TIMING_REVIEW} \\| 1 \\| ${slot.replaceAll(/[[\]]/gu, "\\$&")} \\| ${cells.join(" \\| ")} \\|`,
-      "u"
-    );
-
   assert.match(
     markdown,
     cell("codex[0]", "<1s", "3s", "<1s", "✓ \\(lower bound\\)")
@@ -1341,10 +1370,7 @@ test("round timing marks a lower-bound critical slot and names each unmeasured s
     markdown,
     cell("native[0]", "—", "—", "—", "native without timing")
   );
-  assert.match(
-    markdown,
-    new RegExp(`\\| ${TIMING_REVIEW} \\| 1/1 \\| 3s \\(lower bound\\) \\|`, "u")
-  );
+  assert.match(markdown, /\| review \| 1 \| 3s \(lower bound\) \|/u);
 
   const rows = timingRows(json);
 
@@ -1406,17 +1432,11 @@ test("round timing measures a slot by its valid attempt and times a native slot 
   assert.doesNotMatch(markdown, /\(lower bound\)/u);
   assert.match(
     markdown,
-    new RegExp(
-      `\\| ${TIMING_REVIEW} \\| 1 \\| native\\[0\\] \\| <1s \\| 5s \\| <1s \\| ✓ \\|`,
-      "u"
-    )
+    /\| review \| 1 \| native\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u
   );
   assert.match(
     markdown,
-    new RegExp(
-      `\\| ${TIMING_REVIEW} \\| 1 \\| codex\\[0\\] \\| 1s \\| 1s \\| 3s \\| — \\|`,
-      "u"
-    )
+    /\| review \| 1 \| codex\[0\] \| 1s \| 1s \| 3s \| — \|/u
   );
 
   assert.deepEqual(
@@ -1697,12 +1717,6 @@ test("round workload render reads each host session once", async () => {
       .digest("hex")
       .slice(0, 16);
 
-    const label = crypto
-      .createHash("sha256")
-      .update(path.join(f.session, ".state", "reviews", "plan-w"))
-      .digest("hex")
-      .slice(0, 16);
-
     f.deps.orchestrator = { platform: "claude" };
     f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
     f.deps.clock = () => 4000;
@@ -1761,7 +1775,7 @@ test("round workload render reads each host session once", async () => {
     assert.equal(reads, 1);
     assert.match(
       fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\|`, "u")
+      /\| plan review \| 1 \| — \| — \|/u
     );
 
     writeRun();
@@ -1773,10 +1787,7 @@ test("round workload render reads each host session once", async () => {
     assert.equal(reads, 2);
     assert.match(
       fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-      new RegExp(
-        `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\|`,
-        "u"
-      )
+      /\| plan review \| 1 \| 1: review-run-plan 1 \| 15 \|/u
     );
   } finally {
     f.cleanup();
@@ -1804,7 +1815,12 @@ test("reports linked restart work and unavailable coverage beside retry metrics"
 
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const { text } = renderDiagnostics([facts]);
-  assert.match(text, /Explicit review recovery/u);
+  // The recovery list opens the collapsed execution section and is not a Summary line.
+  assert.match(
+    text,
+    /<details>\r?\n<summary>[^\n]*<\/summary>\r?\n\r?\n- Explicit review recovery/u
+  );
+  assert.equal(text.split("Explicit review recovery").length, 2);
   assert.match(
     text,
     /Code integration R2.*reused 1.*launched uncollected.*unresolved 0/u
@@ -1845,48 +1861,51 @@ const subjectKey = (index: number) =>
   `review-${index.toString(16).padStart(16, "0")}`;
 
 test("the rounds-past-cap bullet survives the review-health row fold", () => {
-  // 30 reviews of 100 rounds exceed the report cap, so the health rows fold.
+  // 30 reviews of 100 rounds exceed the lowered report cap, so the health rows fold.
   const keys = Array.from({ length: 30 }, (_, i) => subjectKey(i));
 
-  const { text: report } = renderDiagnostics([
-    {
-      phases: [],
-      invocations: [],
-      reviews: [
-        {
-          phase: defined(keys[0]),
-          round: 99,
-          accepted: 1,
-          rejected: 0,
-          cause: "recurring",
-        },
-      ],
-      roundTiming: keys.flatMap((review) =>
-        Array.from({ length: 100 }, (_, i) => ({
-          review,
-          round: i + 1,
-          cap: 98,
-          slots: [
-            { slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] },
-          ],
-        }))
-      ),
-    },
-  ]);
+  const { text: report } = renderDiagnostics(
+    [
+      {
+        phases: [],
+        invocations: [],
+        reviews: [
+          {
+            phase: defined(keys[0]),
+            round: 99,
+            accepted: 1,
+            rejected: 0,
+            cause: "recurring",
+          },
+        ],
+        roundTiming: keys.flatMap((review) =>
+          Array.from({ length: 100 }, (_, i) => ({
+            review,
+            round: i + 1,
+            cap: 98,
+            slots: [
+              { slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] },
+            ],
+          }))
+        ),
+      },
+    ],
+    undefined,
+    65_536
+  );
 
   assert.match(report, /\d+ review round rows omitted\./u);
-  assert.doesNotMatch(report, /\| review-000000000000001d \| 100\/100 \|/u);
 
   // The bullets stop at the list cap of eight lines, then print the omitted count of the other twenty-two.
   const bullets = pastCapLines(report);
   assert.equal(bullets.length, 9);
   assert.equal(
     bullets[0],
-    "- Rounds past cap: review-0000000000000000 (cap 98): R99 recurring, R100 unrecorded"
+    "- Rounds past cap: review (cap 98): R99 recurring, R100 unrecorded"
   );
   assert.equal(
     bullets[7],
-    "- Rounds past cap: review-0000000000000007 (cap 98): R99 unrecorded, R100 unrecorded"
+    "- Rounds past cap: review (cap 98): R99 unrecorded, R100 unrecorded"
   );
   assert.equal(bullets[8], "- Rounds past cap: +22 omitted at the list cap");
 });
@@ -1911,8 +1930,8 @@ test("a multi-run report prefixes each rounds-past-cap bullet with its run numbe
       renderDiagnostics([pastCapRun("failed"), pastCapRun("clean")]).text
     ),
     [
-      "- Rounds past cap: run 1 review-1234567890abcdef (cap 1): R2 failed",
-      "- Rounds past cap: run 2 review-1234567890abcdef (cap 1): R2 clean",
+      "- Rounds past cap: run 1 review (cap 1): R2 failed",
+      "- Rounds past cap: run 2 review (cap 1): R2 clean",
     ]
   );
 });
@@ -2010,10 +2029,10 @@ test("review health lists fix-choice counts and each step-back in ledger order p
   ]);
 
   assert.deepEqual(choiceLines(report), [
-    "- Fix choices: review-1234567890abcdef: 3 proposed, 1 alternative",
-    "- Step-backs: review-1234567890abcdef: R2 patch, R2 patch, R3 rewrite",
+    "- Fix choices: review: 3 proposed, 1 alternative",
+    "- Step-backs: review: R2 patch, R2 patch, R3 rewrite",
   ]);
-  assert.match(report, /\| review-1234567890abcdef \| 2\/2 \|/u);
+  assert.match(report, /\| review \| 2 \|/u);
 });
 
 test("review health omits the part of a review-choice entry that has nothing to show", () => {
@@ -2030,11 +2049,11 @@ test("review health omits the part of a review-choice entry that has nothing to 
     );
 
   assert.deepEqual(linesOf(choiceEntry({ proposed: 2 })), [
-    "- Fix choices: review-1234567890abcdef: 2 proposed, 0 alternative",
+    "- Fix choices: review: 2 proposed, 0 alternative",
   ]);
   assert.deepEqual(
     linesOf(choiceEntry({ stepBacks: [{ round: 4, outcome: "user" }] })),
-    ["- Step-backs: review-1234567890abcdef: R4 user"]
+    ["- Step-backs: review: R4 user"]
   );
 });
 
@@ -2058,8 +2077,8 @@ test("review health renders for a run whose only review fact is a review-choice 
   );
 
   assert.deepEqual(choiceLines(health), [
-    "- Fix choices: review-1234567890abcdef: 0 proposed, 1 alternative",
-    "- Step-backs: review-1234567890abcdef: R2 re-author",
+    "- Fix choices: review: 0 proposed, 1 alternative",
+    "- Step-backs: review: R2 re-author",
   ]);
   assert.doesNotMatch(health, /\| Review \|/u);
 });
@@ -2068,8 +2087,8 @@ test("a multi-run report prefixes each review-choice line with its run number", 
   assert.deepEqual(
     choiceLines(renderDiagnostics([choiceRun(1), choiceRun(2)]).text),
     [
-      "- Fix choices: run 1 review-1234567890abcdef: 1 proposed, 0 alternative",
-      "- Fix choices: run 2 review-1234567890abcdef: 2 proposed, 0 alternative",
+      "- Fix choices: run 1 review: 1 proposed, 0 alternative",
+      "- Fix choices: run 2 review: 2 proposed, 0 alternative",
     ]
   );
 });
@@ -2134,7 +2153,7 @@ const verificationRun = (
   ...(verification && { verification }),
 });
 
-test("verification stage renders its stage row between implementation and code review and one aggregate line", () => {
+test("verification stage renders its stage row by cost and one aggregate line", () => {
   const { text: report } = renderDiagnostics([
     {
       ...verificationRun({ cycles: 2, durationMs: 849_000, verifiers: 2 }),
@@ -2153,7 +2172,7 @@ test("verification stage renders its stage row between implementation and code r
 
   const stageTable = report.slice(report.indexOf("### Spend & Turns by Stage"));
 
-  const order = ["implementation", "verification", "code review"].map((name) =>
+  const order = ["code review", "verification", "implementation"].map((name) =>
     stageTable.indexOf(`| ${name} |`)
   );
 
@@ -2324,7 +2343,11 @@ test("json write: the JSON warning comes first and the retro warning follows it 
       await main(["diagnostics", "render", "--session", f.session], f.deps),
       0
     );
-    const retro = toolkitDiagnostics.retroWarning(f.session);
+
+    const retro = toolkitDiagnostics.retroWarning(
+      f.session,
+      defined(f.deps.skillRoot)
+    );
 
     assert.ok(retro !== undefined && retro !== "");
     assert.equal(
@@ -2829,7 +2852,7 @@ test("diagnostics render reads every host session and marks a missing transcript
       const written = writeDiagnosticsPair(session, [facts]);
       const report = fs.readFileSync(written.path, "utf-8");
       assert.match(report, /host sessions unread 1/u);
-      assert.match(report, /\| review-[0-9a-f]{16} \| 1 \| [^|]+ \| — \|/u);
+      assert.match(report, /\| [a-z ]*review(?: \d+)? \| 1 \| [^|]+ \| — \|/u);
     }
   );
 });

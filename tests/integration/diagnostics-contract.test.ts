@@ -16,12 +16,14 @@ const read = (name: string) =>
 test("retro instruction matches the toolkit's field, id, category and size contract", () => {
   const instruction = read("diagnostics.md");
   assert.ok(
-    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <= 1900
+    Buffer.byteLength(instruction.replaceAll(/\r?\n/gu, "\r\n")) <= 2260
   );
   // NOTE: parity: diagnostics.ts reads `.state/retro.json` and emits this item shape in its uncollected hint.
   assert.ok(instruction.includes("<session>/.state/retro.json"));
   assert.ok(
-    instruction.includes("{id,component,category,evidence,impact,proposedFix}")
+    instruction.includes(
+      "{id,component,rule,category,evidence,impact,proposedFix}"
+    )
   );
   // NOTE: parity: diagnostics-gates.ts validates ids with /^[A-Za-z0-9_-]{1,48}$/.
   assert.ok(instruction.includes("1-48 A-Za-z0-9_- chars"));

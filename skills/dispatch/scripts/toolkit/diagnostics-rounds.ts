@@ -12,7 +12,8 @@ import {
   reviewKindOf,
   STEP_BACK_SUBJECT,
 } from "./domain/ids.ts";
-import { latestRuling } from "./domain/severity.ts";
+import { isRuling, latestRuling, SEVERITIES } from "./domain/severity.ts";
+import type { FindingRuling, SeverityCounts } from "./domain/severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { isSlotOutcome } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
@@ -264,8 +265,15 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
     return null;
   }
 
-  let accepted = 0;
-  let rejected = 0;
+  const ruled: Record<FindingRuling | "open", number> = {
+    accepted: 0,
+    rejected: 0,
+    duplicate: 0,
+    deferred: 0,
+    open: 0,
+  };
+
+  const raised: SeverityCounts = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
   const reraised = new Set<string>();
   let recurring = 0;
   let fixInduced = 0;
@@ -278,12 +286,12 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
   for (const finding of findings) {
     const ruling = rulingOf(finding.id);
 
-    if (ruling === "accepted") {
-      accepted += 1;
-    }
+    ruled[isRuling(ruling) ? ruling : "open"] += 1;
 
-    if (ruling === "rejected") {
-      rejected += 1;
+    const severity = SEVERITIES.find((name) => name === finding.severity);
+
+    if (severity !== undefined) {
+      raised[severity] += 1;
     }
 
     if (finding.recurrence || finding.unresolved) {
@@ -310,8 +318,8 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
     phase: round.key,
     round: round.round,
     cap: round.cap,
-    accepted,
-    rejected,
+    ...ruled,
+    raised,
     recurring,
     ...(reraised.size && { reraised: [...reraised] }),
     ...(cause && { cause }),

@@ -17,6 +17,7 @@ import type {
   RetroRejection,
 } from "./diagnostics-types.ts";
 import type { Gate } from "./gate.ts";
+import { headingSlug, sectionOf } from "./markdown-structure.ts";
 
 // SECTION: Field gates
 
@@ -206,6 +207,41 @@ const componentOf = (v: unknown) =>
     (relative) => COMPONENTS.has(relative)
   );
 
+/** The normalized rule of a note by its form alone: `none`, or a shipped `.md` component and a heading anchor; `undefined` for any other value. */
+export const ruleOfForm = (v: unknown) => {
+  const text = safeText(v);
+
+  if (text === undefined || text === "none") {
+    return text;
+  }
+
+  const at = text.indexOf("#");
+  const file = componentOf(text.slice(0, at));
+  const anchor = text.slice(at + 1);
+
+  return at > 0 &&
+    file?.endsWith(".md") === true &&
+    anchor !== "" &&
+    headingSlug(anchor) === anchor
+    ? `${file}#${anchor}`
+    : undefined;
+};
+
+/** A rule of the right form when it is `none` or its shipped file, as `readShipped` gives it, has its heading. */
+export const shippedRule = (
+  rule: string,
+  readShipped: (component: string) => string | null
+) => {
+  if (rule === "none") {
+    return rule;
+  }
+
+  const [file = "", anchor = ""] = rule.split("#");
+  const text = readShipped(file);
+
+  return text !== null && sectionOf(text, anchor) !== null ? rule : undefined;
+};
+
 const isCategory = (key: string): key is Category =>
   Object.hasOwn(CATEGORIES, key);
 
@@ -272,7 +308,15 @@ export const retroObservations = (value: unknown) => {
     ) {
       reject("invalid text");
     } else {
-      values.push({ id, component, category, evidence, impact, proposedFix });
+      values.push({
+        id,
+        component,
+        ...opt("rule", ruleOfForm(row["rule"])),
+        category,
+        evidence,
+        impact,
+        proposedFix,
+      });
     }
   }
 

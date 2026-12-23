@@ -353,6 +353,11 @@ const reviewFacts = object({
   round: positive,
   accepted: zero,
   rejected: zero,
+  duplicate: optional(zero),
+  deferred: optional(zero),
+  /** Findings without a ruling. */
+  open: optional(zero),
+  raised: optional(object({ MUST: zero, SHOULD: zero, CONSIDER: zero })),
   recurring: optional(count),
   /** Sits on a review's last round; it is the driver's own convergence result, never a re-derivation. */
   reraised: optional(someOf(itemId)),

@@ -1589,7 +1589,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
 
     assert.match(report, /code review/u);
     assert.match(report, /plan review/u);
-    assert.match(report, /review-[a-f0-9]{16}/u);
+    assert.doesNotMatch(report, /review-[a-f0-9]{16}/u);
     assert.match(report, /unknown historical/u);
 
     const stored = listCaptures(f.session);
@@ -1929,6 +1929,10 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         cap: 4,
         accepted: 1,
         rejected: 1,
+        duplicate: 0,
+        deferred: 0,
+        open: 0,
+        raised: { MUST: 0, SHOULD: 2, CONSIDER: 0 },
         recurring: 0,
       },
       {
@@ -1937,6 +1941,10 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         cap: 4,
         accepted: 0,
         rejected: 0,
+        duplicate: 0,
+        deferred: 0,
+        open: 2,
+        raised: { MUST: 0, SHOULD: 2, CONSIDER: 0 },
         recurring: 2,
         reraised: ["F002"],
       },
@@ -2122,6 +2130,17 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
       });
     }
 
+    // The captures fix the review order: alpha started first.
+    for (const [start, review] of [alpha, "review-beta"].entries()) {
+      workloadCapture(
+        fixture.session,
+        review,
+        { start: start + 1, end: start + 2 },
+        "review-run-code",
+        [reviewRun(roundSubject(fixture.session, review, 1))]
+      );
+    }
+
     const facts = sessionFacts(
       fixture.session,
       { records: [], lastSeq: 0 },
@@ -2157,8 +2176,8 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
     );
 
     assert.deepEqual(pastCapLines(report), [
-      `- Rounds past cap: review-${alphaKey.slice(7)} (cap 2): R3 fix-induced, R4 coverage, R5 unknown-origin, R6 unrecorded`,
-      `- Rounds past cap: review-${betaKey.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
+      "- Rounds past cap: code review (cap 2): R3 fix-induced, R4 coverage, R5 unknown-origin, R6 unrecorded",
+      "- Rounds past cap: code review 2 (cap 1): R2 unrecorded, R3 unrecorded",
     ]);
   } finally {
     fixture.cleanup();
@@ -2238,8 +2257,6 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
       ]
     );
 
-    const key = defined(defined(facts.reviews[0]).phase);
-
     assert.deepEqual(
       pastCapLines(
         fs.readFileSync(
@@ -2247,9 +2264,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
           "utf-8"
         )
       ),
-      [
-        `- Rounds past cap: review-${key.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
-      ]
+      ["- Rounds past cap: code review (cap 1): R2 unrecorded, R3 unrecorded"]
     );
   } finally {
     fixture.cleanup();
@@ -4802,6 +4817,88 @@ const choiceFold = (...records: ReturnType<typeof choiceRuling>[]) => {
   return fold;
 };
 
+test("review facts count the findings by severity and by each ruling", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    saveReviewedRound({
+      session: f.session,
+      review: "review-alpha",
+      round: 1,
+      roster: [rosterSlot("claude[0]", "claude")],
+      outcomes: doneOutcomes,
+      findings: [
+        finding("F001", { severity: "MUST" }),
+        finding("F002"),
+        finding("F003"),
+        finding("F004", { severity: "CONSIDER" }),
+        finding("F005", { severity: "CONSIDER" }),
+      ],
+    });
+
+    const [review] = sessionFacts(
+      f.session,
+      choiceFold(
+        choiceRuling(1, "review:review-alpha:F001", "accepted"),
+        choiceRuling(2, "review:review-alpha:F002", "rejected"),
+        choiceRuling(3, "review:review-alpha:F003", "duplicate"),
+        choiceRuling(4, "review:review-alpha:F004", "deferred")
+      ),
+      "pass"
+    ).reviews;
+
+    const { raised, accepted, rejected, duplicate, deferred, open } =
+      defined(review);
+
+    assert.deepEqual(
+      { raised, accepted, rejected, duplicate, deferred, open },
+      {
+        raised: { MUST: 1, SHOULD: 2, CONSIDER: 2 },
+        accepted: 1,
+        rejected: 1,
+        duplicate: 1,
+        deferred: 1,
+        open: 1,
+      }
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("phases list in start order, a review whose first call has no result included", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    saveRound(f.session, "plan-a", 1);
+    const subject = roundSubject(f.session, "plan-a", 1);
+    workloadCapture(f.session, "open", { start: 1000 }, "review-run-plan", [
+      reviewRun(subject),
+    ]);
+    workloadCapture(f.session, "lint", { start: 2000, end: 2100 }, "lint-run");
+    workloadCapture(
+      f.session,
+      "retry",
+      { start: 3000, end: 3100 },
+      "review-run-plan",
+      [reviewRun(subject)]
+    );
+
+    const { phases } = sessionFacts(f.session, choiceFold(), "pass");
+
+    // The review's key sorts after the lint key, so only its first start puts it first.
+    assert.deepEqual(
+      phases.map((phase) => [phase.name, phase.wallMs]),
+      [
+        ["plan review", 100],
+        ["implementation", 100],
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a re-raise counts only when the earlier finding was rejected", () => {
   const f = sessionFixture({ memory: true });
 
@@ -4957,7 +5054,7 @@ test("review choices count the latest fix choice per finding and list every step
         writeDiagnosticsPair(fixture.session, [facts]).path,
         "utf-8"
       ),
-      /- Fix choices: review-.*: 1 proposed, 2 alternative\n- Step-backs: review-.*: R2 patch, R1 rewrite, R2 patch/u
+      /- Fix choices: [a-z ]*review: 1 proposed, 2 alternative\n- Step-backs: [a-z ]*review: R2 patch, R1 rewrite, R2 patch/u
     );
   } finally {
     fixture.cleanup();

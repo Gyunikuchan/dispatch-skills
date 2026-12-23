@@ -15,7 +15,10 @@ import type {
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/components.ts";
-import { retroObservations } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import {
+  retroObservations,
+  shippedRule,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import {
   hasPartialCoverage,
   parseDiagnostics,
@@ -775,6 +778,8 @@ interface RetroNote {
   session: string;
   id: string;
   category: string;
+  /** `null` for a refused note, a note without a rule and a rule whose heading the shipped file lacks. */
+  rule: string | null;
   evidence: string;
   impact: string;
   proposedFix: string;
@@ -860,6 +865,7 @@ const parseRetro = (
 
 /** The notes of one session in file order, each with the component that groups it. */
 const notesOf = (
+  ports: Ports,
   session: string,
   items: unknown[]
 ): (RetroNote & { component: string })[] => {
@@ -873,7 +879,18 @@ const notesOf = (
     if (refusal === undefined) {
       const { value } = accepted.next();
 
-      return value === undefined ? [] : [{ ...value, session, refused: null }];
+      if (value === undefined) {
+        return [];
+      }
+
+      const rule =
+        value.rule === undefined
+          ? undefined
+          : shippedRule(value.rule, (component) =>
+              ports.readText(`${COMPONENT_ROOT}/${component}`)
+            );
+
+      return [{ ...value, session, rule: rule ?? null, refused: null }];
     }
 
     const row = isRecord(item) ? item : {};
@@ -884,6 +901,7 @@ const notesOf = (
         id: refusal.id ?? `note ${refusal.position}`,
         component: rawText(row["component"]).replace(`${COMPONENT_ROOT}/`, ""),
         category: rawText(row["category"]),
+        rule: null,
         evidence: rawText(row["evidence"]),
         impact: rawText(row["impact"]),
         proposedFix: rawText(row["proposedFix"]),
@@ -951,7 +969,11 @@ const loadRetro = (
       `${path.posix.dirname(path.posix.dirname(targets[index]?.file ?? ""))}/diagnostics.json`
     );
 
-    for (const { component, ...note } of notesOf(entry.folder, entry.items)) {
+    for (const { component, ...note } of notesOf(
+      ports,
+      entry.folder,
+      entry.items
+    )) {
       notes += 1;
       refused += note.refused === null ? 0 : 1;
 
@@ -1025,6 +1047,7 @@ const roundRow = (round: GroundingRound) =>
 
 const noteLines = (note: RetroNote) => [
   `- ${note.session} · ${note.id} · ${note.category}`,
+  ...(note.rule === null ? [] : [`  - rule: ${note.rule}`]),
   `  - evidence: ${note.evidence}`,
   `  - impact: ${note.impact}`,
   `  - proposed fix: ${note.proposedFix}`,

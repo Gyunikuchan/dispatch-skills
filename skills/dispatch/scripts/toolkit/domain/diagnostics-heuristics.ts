@@ -2,7 +2,6 @@ import { hasText } from "../../lib/json.ts";
 import { formatCost, sumCost, sumCostIfAll } from "../../lib/pricing.ts";
 import type { Cost, CostRange, PricedCost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
-import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
@@ -100,18 +99,31 @@ const tally = (values: readonly string[]) =>
 export const reviewSubjectKey = (key: string | undefined) =>
   key !== undefined && REVIEW_KEY.test(key) ? key : undefined;
 
+/** The name of a phase; a review reads as its kind, numbered from the second review of that kind in the run, so no review key prints. */
 export const phaseName = (run: RunFacts, key: string | undefined) => {
-  const name = run.phases.find((p) => p.key === key)?.name ?? DASH;
-  const subject = reviewSubjectKey(key);
+  const name = run.phases.find((p) => p.key === key)?.name;
 
-  return subject === undefined ? name : `${name} · ${subject}`;
+  if (reviewSubjectKey(key) === undefined) {
+    return name ?? DASH;
+  }
+
+  if (name === undefined) {
+    return "review";
+  }
+
+  const ordinal =
+    run.phases
+      .filter((p) => p.name === name && reviewSubjectKey(p.key) !== undefined)
+      .findIndex((p) => p.key === key) + 1;
+
+  return ordinal > 1 ? `${name} ${ordinal}` : name;
 };
 
-/** The `reviews` source of a review key: the key cites its round rows only when it is a subject key. */
-const reviewSourcesOf = (key: string): DraftSources =>
+/** The `reviews` source of a review key: the review name cites its round rows only when the key is a subject key. */
+const reviewSourcesOf = (run: RunFacts, key: string): DraftSources =>
   reviewSubjectKey(key) === undefined
     ? { omitted: exactCount(1) }
-    : { reviews: [key] };
+    : { reviews: [phaseName(run, key)] };
 
 /** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
 const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
@@ -421,7 +433,7 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       evidence: `${phaseName(run, key)}: ${detail.join("; ")}.`,
       impact: "Each extra round adds voice launches and a host ruling turn.",
       proposedFix: fixes.join(" "),
-      sources: reviewSourcesOf(key),
+      sources: reviewSourcesOf(run, key),
     });
   }
 };
@@ -445,7 +457,7 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
         "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
       proposedFix:
         "Read the rejection rulings; where reviewers misread scope or criteria, state that boundary in the artifact the prompt cites.",
-      sources: reviewSourcesOf(r.phase ?? ""),
+      sources: reviewSourcesOf(run, r.phase ?? ""),
     });
   }
 };
@@ -715,16 +727,16 @@ export interface CostContext {
   pastCap?: { reviews: readonly string[]; rounds: number; cost: CostValue };
 }
 
-const COST_COMPONENTS: Partial<Record<DispatchRole, string>> = {
+const COST_COMPONENTS: Partial<Record<RoleLabel, string>> = {
   explorer: "references/grounding.md",
   writer: "references/verbs/implement.md",
   "verifier-lead": "references/verbs/verify.md",
   reviewer: "references/review-rules.md",
 };
 
-/** The Dispatch file that routes a role's work; host, utility and unmatched roles route through the skill itself. */
+/** The Dispatch file that routes a role's work; utility and unmatched roles route through the skill itself. */
 const costComponentOf = (role: RoleLabel) =>
-  role === "host" ? "SKILL.md" : (COST_COMPONENTS[role] ?? "SKILL.md");
+  COST_COMPONENTS[role] ?? "SKILL.md";
 
 const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -734,10 +746,12 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
     return;
   }
 
-  const heavy = <Row extends { cost?: Cost }>(
+  // Dispatch controls no brief, model or effort of the host, so no finding names it.
+  const heavy = <Row extends { cost?: Cost; dispatchRole: RoleLabel }>(
     items: readonly Row[]
   ): (Row & { cost: PricedCost })[] =>
     items.flatMap((item) =>
+      item.dispatchRole !== "host" &&
       item.cost?.priced === true &&
       midOf(item.cost) > T.hotspotMinUsd &&
       midOf(item.cost) / midOf(total) > T.hotspotShare
@@ -771,7 +785,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
         stake: covered ? NO_STAKE : costValueOf(g.cost),
         evidence: groupEvidence,
         impact:
-          "One host or subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
+          "One subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
         proposedFix:
           "Narrow what that role reads and repeats, lower its effort, or route that work to a cheaper model.",
         sources: { recordKind: "host usage" },
@@ -832,7 +846,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     return;
   }
 
-  const keys = pastCap.reviews.filter((r) => reviewSubjectKey(r) !== undefined);
+  const named = pastCap.reviews.filter((r) => r !== DASH);
 
   add({
     source: "H12",
@@ -845,8 +859,8 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     proposedFix:
       "Follow the step-back procedure at the cap: rewrite the churning units, re-author the artifact, or narrow scope.",
     sources: {
-      reviews: keys,
-      omitted: exactCount(pastCap.reviews.length - keys.length),
+      reviews: named,
+      omitted: exactCount(pastCap.reviews.length - named.length),
     },
   });
 };
