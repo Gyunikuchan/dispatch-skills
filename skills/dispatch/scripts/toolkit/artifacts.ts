@@ -3,7 +3,7 @@ import { sha256 } from "../lib/hash.ts";
 import { readRepositoryFile } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
-import { parseSpec } from "./domain/spec.ts";
+import { parseSpec, splitSpecStatus } from "./domain/spec.ts";
 
 /** The governed artifact kinds: the kinds a bind, an approval and `Hashes` name. */
 export const ARTIFACT_KINDS = ["spec", "plan", "design"] as const;
@@ -33,13 +33,13 @@ export const defaultReviewKind = (target: string) => {
   return isArtifactReviewKind(kind) ? kind : "code";
 };
 
-const STATUS_LINE = /^> \*\*Status:\*\*.*(?:\r?\n|$)/mu;
-
-/** A spec without its `> **Status:**` line (header block before the first `##` heading), so the approval edit that follows a confirmation keeps the confirmed hash. */
+/** A spec without its Status line, so the approval edit that follows a confirmation keeps the confirmed hash. */
 const specWithoutStatus = (source: string) => {
-  const [head = "", ...sections] = source.split(/^(?=## )/mu);
+  const parts = splitSpecStatus(source);
 
-  return head.replace(STATUS_LINE, "") + sections.join("");
+  return parts === null
+    ? source
+    : parts.before + parts.after.replace(/^\r?\n/u, "");
 };
 
 export const artifactHash = (kind: DocumentKind, source: string) => {

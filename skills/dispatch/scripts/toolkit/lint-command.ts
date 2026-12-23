@@ -7,7 +7,7 @@ import { readManifest } from "../lib/session.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
 import { reviewId } from "./domain/ids.ts";
-import { specStatusLine, withSpecApproval } from "./domain/spec.ts";
+import { withSpecApproval } from "./domain/spec.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -387,7 +387,6 @@ const confirmSpec = async (
 
     const file = fs.realpathSync(artifactPath);
     const source = fs.readFileSync(file, "utf-8");
-    const status = specStatusLine(source);
 
     const stamped = withSpecApproval(
       source,
@@ -395,7 +394,7 @@ const confirmSpec = async (
       new Date(ctx.deps.clock()).toISOString().slice(0, 10)
     );
 
-    // `artifactHash` is the hash authority: refuse before any record if the stamp would move it.
+    // A line separator in the quote would end the Status line, so refuse before any record if the stamp moves the hash.
     if (artifactHash("spec", stamped) !== value.hash) {
       throw refuse("would change the spec hash; drop line separators");
     }
@@ -408,7 +407,7 @@ const confirmSpec = async (
       data: { spec: value.hash },
     });
 
-    const needsStamp = specStatusLine(stamped) !== status;
+    const needsStamp = stamped !== source;
 
     if (needsStamp) {
       writeAtomic(file, stamped);

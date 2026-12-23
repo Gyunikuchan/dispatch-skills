@@ -29,7 +29,7 @@ import {
   findingRulings,
   reviewRulings,
 } from "./domain/severity.ts";
-import { specApproval, specStatusLine } from "./domain/spec.ts";
+import { specApproval, splitSpecStatus } from "./domain/spec.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -709,7 +709,7 @@ export const statusReport = async (
     specPath !== undefined &&
       confirm?.quote !== undefined &&
       confirm.data.spec === current.spec &&
-      specStatusLine(bytes.spec ?? "")?.includes(
+      splitSpecStatus(bytes.spec ?? "")?.status.includes(
         specApproval(confirm.quote)
       ) !== true &&
       `spec-status-pending: ${specPath} Status line lacks the confirmed quote; rerun lint run ${specPath} --confirm "${confirm.quote}"`,
